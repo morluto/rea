@@ -24,7 +24,6 @@ it("keeps the identifier octet and number for a low tag", () => {
 });
 
 it("decodes a private high-tag-number four-character code", () => {
-  // [PRIVATE 'MANB'] { SEQUENCE {} }: 0x4d414e42 in base-128 groups.
   const node = read([0xff, 0x84, 0xea, 0x85, 0x9c, 0x42, 0x02, 0x30, 0x00]);
   expect(node).toMatchObject({
     tag: 0xff,
@@ -57,13 +56,9 @@ it("reports identifier and header lengths without reading content", () => {
 
 it("rejects malformed and unbounded high tag numbers", () => {
   const malformed = [
-    // Tag number 1 must use the low-tag form.
     [0x1f, 0x01, 0x00],
-    // A leading zero continuation octet.
     [0x1f, 0x80, 0x20, 0x00],
-    // Continuation never ends inside the value.
     [0x1f, 0x81],
-    // More continuation octets than the allowance.
     [0x1f, ...Array<number>(ASN1_MAX_TAG_NUMBER_OCTETS).fill(0x81), 0x01, 0x00],
   ];
   for (const bytes of malformed) {

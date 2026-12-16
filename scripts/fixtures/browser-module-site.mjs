@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 
-/** Source-owned module graph with actual native loading and an uncalled lazy edge. */
 export async function startBrowserModuleSite() {
   const requests = [];
   const main = `

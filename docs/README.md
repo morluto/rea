@@ -103,6 +103,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
 
@@ -159,6 +160,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
+- [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)

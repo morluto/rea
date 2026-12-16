@@ -26,7 +26,6 @@ cliTest(
       environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(1);
-    // open_binary's pairing rule refuses before the target is opened.
     expect(result.json).toMatchObject({
       code: "invalid_request",
       details: {
@@ -72,7 +71,6 @@ cliTest(
         XDG_CACHE_HOME: root,
       },
     });
-    // Detection never assumes raw-binary; the refusal names the explicit load.
     expect(before.exitCode).not.toBe(0);
     expect(before.json).toMatchObject({
       details: { constraint: "file_format_rejected" },

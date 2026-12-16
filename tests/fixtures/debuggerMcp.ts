@@ -15,15 +15,12 @@ import { createToolResultDelivery } from "../../src/server/toolResult.js";
 
 type RecordEvidence = ConstructorParameters<typeof EvidenceMcpServer>[2];
 
-/** Session-ledger dependencies a debugger server records into and reads. */
 export interface DebuggerMcpLedger {
   readonly recordEvidence?: RecordEvidence;
   readonly evidenceById?: EvidenceLookup;
-  /** Response budget; the delivery default when omitted. */
   readonly maxResponseBytes?: number;
 }
 
-/** An MCP server binding only the given debugger services from the shared table. */
 const debuggerMcpServer = (
   name: string,
   services: Partial<ToolServices>,
@@ -43,7 +40,6 @@ const debuggerMcpServer = (
   return server;
 };
 
-/** An MCP server binding only the Rizin debugger tools over `manager`. */
 export const rizinDebugMcpServer = (
   name: string,
   manager: RizinDebugToolOptions["manager"],
@@ -56,7 +52,6 @@ export const rizinDebugMcpServer = (
     { recordEvidence },
   );
 
-/** An MCP server binding only the GDB session tools over `manager`. */
 export const gdbMcpServer = (
   name: string,
   manager: GdbToolOptions["manager"],
@@ -65,7 +60,6 @@ export const gdbMcpServer = (
 ): EvidenceMcpServer =>
   debuggerMcpServer(name, { gdb: { manager, session } }, ledger);
 
-/** An MCP server binding only the Cutter tools over `service`. */
 export const cutterMcpServer = (
   name: string,
   service: CutterToolOptions["service"],

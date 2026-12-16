@@ -43,7 +43,6 @@ import { parseCaptureEvidence } from "./environmentSource.js";
 const fixture = environmentStateServeFixture(timedCaptureEvidence(BOOK_ROWS));
 const source = environmentServeSource(fixture);
 
-/** The books application re-seeded: the same books under other ids and creation times. */
 const LIVE_FIRST = book(101, "First Book", "2026-10-20T09:00:00Z");
 const LIVE_SECOND = book(102, "Second Book", "2026-10-20T10:00:00Z");
 const LIVE_FOURTH = book(103, "Fourth Book", "2026-10-20T11:00:00Z");
@@ -207,7 +206,6 @@ describe("matchProbeRequest", () => {
       body: undefined,
     });
     expect(item?.tool.path_template).toBe("/api/books/{numeric}");
-    // The environment decodes this once, as replay decodes a recorded segment once.
     expect(item?.args).toEqual({ id: "%31" });
   });
 
@@ -284,7 +282,6 @@ describe("collections under different parents", () => {
     expect(collectionScope(nestedUsers, plain)).toBe(
       collectionScope(nestedUsers, encoded),
     );
-    // Decoding again would make this parent the same as `2`. Encoding the once-decoded segment keeps it distinct.
     expect(collectionScope(nestedUsers, twice)).toBe("/api/orgs/%2532/users");
     const map = new IdMap();
     map.learn(101, 10, "/api/orgs/1/users");
@@ -299,7 +296,6 @@ describe("collections under different parents", () => {
         (index) => literals.has(index),
       );
     };
-    // Org 1 taught 101 → 10 globally. The child learned under `%32` is the one `/api/orgs/2/users/101` names.
     expect(translate(plain, "/api/orgs/2/users/101")).toBe(
       "/api/orgs/2/users/20",
     );
@@ -430,7 +426,6 @@ describe("compareEnvironment", () => {
 });
 
 describe("what the comparison translates and learns", () => {
-  /** The books capture with a paged, filtered list and reports the state does not model, so other reports replay this one. */
   const extra = environmentStateServeFixture(
     timedCaptureEvidence([
       ...BOOK_ROWS,
@@ -458,7 +453,6 @@ describe("what the comparison translates and learns", () => {
   };
 
   it("translates a path id by the collection it names when two collections reuse a live id", async () => {
-    // Live book 101 is the environment's book 1, while live author 101 is its author 2.
     const probe = await compareExtra([
       ["GET", "/api/books", [LIVE_FIRST, LIVE_SECOND]],
       [
@@ -475,7 +469,6 @@ describe("what the comparison translates and learns", () => {
   });
 
   it("refuses arguments the served tool's input schema refuses, as the server would", async () => {
-    // A search replays its recording whatever it is sent, but the server refuses a body that is not an object.
     const [step] = (
       await compareExtra([
         ["POST", "/api/books/search", [FIRST_BOOK], 200, ["First"]],
@@ -509,7 +502,6 @@ describe("what the comparison translates and learns", () => {
         ])
       ).ids_mapped,
     ).toBe(1);
-    // A body the probe did not send is not the body the recording sent.
     expect(
       (await compareExtra([["POST", "/api/tags/search", [{ id: 102 }], 200]]))
         .ids_mapped,
@@ -892,7 +884,6 @@ const registerProbeCoverageCases = () => {
           exchange(1, "GET", null, 200),
           { startedDateTime: at(2) },
           exchange(3, "GET", "http://app.example/api/books", 0),
-          // A 204 carries no body, so its missing body is known to be empty.
           exchange(4, "DELETE", "http://app.example/api/books/2", 204),
         ]),
       ),
@@ -947,7 +938,6 @@ const registerProbeCoverageCases = () => {
     const report = await run(
       analysisViewCaptureEvidence(
         environmentManifestCaptureFixture([
-          // The probe also called another server's API, at a path the application's tools match.
           exchange(0, "DELETE", "http://cdn.example/api/books/2", 204),
           answered(1, "http://app.example/api/books/1", FIRST_BOOK),
           answered(2, "http://app.example/api/books/2", SECOND_BOOK),
@@ -981,7 +971,6 @@ const registerProbeOrderingAndCaptureCases = () => {
             },
             {
               ...exchange(1, "GET", "http://app.example/api/books/2", 404),
-              // The read leads if dated requests sort first or February 30 rolls into March 2.
               startedDateTime: "2026-03-01T09:00:00Z",
               response: {
                 status: 404,

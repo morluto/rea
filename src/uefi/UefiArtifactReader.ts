@@ -42,7 +42,6 @@ const volumeLimitation = (header: FirmwareVolumeHeader): string =>
     ? unsupportedVolumeBodyReason(header)
     : `Firmware volume at ${hex(header.absoluteBase)} declares PI firmware file system ${header.fileSystem === "ffs2" ? "2 (FFS2)" : "3 (FFS3)"}; inspect_uefi_firmware maps its sections and compression.`;
 
-/** Read-only FV/FFS level adapter over one PI flash image. */
 export class UefiArtifactReader implements ArtifactReader {
   readonly format = "uefi" as const;
   #source: StableRegularFileDescriptor | undefined;
@@ -190,7 +189,6 @@ export class UefiArtifactReader implements ArtifactReader {
     });
   }
 
-  /** One FFS file occurrence per parseable header; erased tails end the walk. */
   async *#volumeFiles(
     header: FirmwareVolumeHeader,
     image: Buffer,
@@ -393,7 +391,6 @@ export class UefiArtifactReader implements ArtifactReader {
   }
 
   provenance(): readonly ArtifactCommand[] {
-    // A pure TypeScript parser runs no native commands.
     return [];
   }
 
@@ -467,7 +464,6 @@ export class UefiArtifactReader implements ArtifactReader {
     );
   }
 
-  /** Whole-image read bounded by the admission limit; the parsers need bytes. */
   async #readImage(
     source: StableRegularFileDescriptor,
     signal?: AbortSignal,

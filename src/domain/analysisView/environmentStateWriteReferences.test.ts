@@ -95,7 +95,6 @@ describe("objects that repeat the entity a member names", () => {
     expect(
       referenceRule("shelf", { id: 2 }, { shelf_id: 2 }, shelves),
     ).toBeUndefined();
-    // One id naming a shelf in two collections names neither.
     expect(
       referenceRule("shelf", SHELF, { shelf_id: 2 }, (id) =>
         id === "2"
@@ -132,7 +131,7 @@ describe("objects that repeat the entity a member names", () => {
         "tags",
         [
           { id: "1", name: "Tools" },
-          { id: "2", name: "Winter" },
+          { name: "Winter", id: "2" },
         ],
         { tagIds: ["1", "2"] },
         named,
@@ -144,6 +143,17 @@ describe("objects that repeat the entity a member names", () => {
         [
           { id: "1", name: "Tools" },
           { id: "2", name: "Winter", color: "#aa0000" },
+        ],
+        { tagIds: ["1", "2"] },
+        named,
+      ),
+    ).toBeUndefined();
+    expect(
+      referenceRule(
+        "tags",
+        [
+          { id: "1", name: "Tools" },
+          { id: "2", color: "#aa0000" },
         ],
         { tagIds: ["1", "2"] },
         named,

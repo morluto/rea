@@ -9030,117 +9030,127 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "回到頂部"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:204
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "將此節複製為 Markdown"
+
+#: website/public/assets/main.js:225
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "手動複製"
+
+#: website/public/assets/main.js:71 website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copied"
 msgstr "已複製"
 
-#: website/public/assets/main.js:84
+#: website/public/assets/main.js:82
 msgctxt "runtime"
 msgid "Selected"
 msgstr "已選取"
 
-#: website/public/assets/main.js:75
+#: website/public/assets/main.js:73
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr "程式碼已複製到剪貼簿。"
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:84
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr "程式碼已選取，請用鍵盤快捷鍵複製。"
 
-#: website/public/assets/main.js:12
+#: website/public/assets/main.js:10
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "GitHub 上的 REA（{count}）"
 
-#: website/public/assets/dino-demo.js:77
+#: website/public/assets/dino-demo.js:75
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "距離 {distance}"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "撞到仙人掌了，試試其他速度。"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "空格鍵或「跳躍」 ↑"
 
-#: website/public/assets/dino-demo.js:97
+#: website/public/assets/dino-demo.js:95
 msgctxt "runtime"
 msgid "Play again"
 msgstr "再玩一次"
 
-#: website/public/assets/dino-demo.js:97
-#: website/public/assets/dino-demo.js:111
+#: website/public/assets/dino-demo.js:95
+#: website/public/assets/dino-demo.js:109
 msgctxt "runtime"
 msgid "Play"
 msgstr "開始"
 
-#: website/public/assets/dino-demo.js:172
+#: website/public/assets/dino-demo.js:169
 msgctxt "runtime"
 msgid "Pause"
 msgstr "暫停"
 
-#: website/public/assets/dino-demo.js:112
+#: website/public/assets/dino-demo.js:110
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "點選「開始」，再跳過仙人掌。"
 
-#: website/public/assets/dino-demo.js:147
+#: website/public/assets/dino-demo.js:145
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr "撞到仙人掌了。再點選「開始」，或調整速度後重新開始。"
 
-#: website/public/assets/dino-demo.js:173
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "遊戲執行中。按空格鍵或「跳躍」越過仙人掌。"
 
-#: website/public/assets/dino-demo.js:184
-#: website/public/assets/dino-demo.js:220
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:181
+#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:222
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "已暫停。點選「開始」繼續。"
 
-#: website/public/assets/dino-demo.js:204
+#: website/public/assets/dino-demo.js:201
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "固定速度：{speed}。按空格鍵或「跳躍」越過仙人掌。"
 
-#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:204
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "固定速度：{speed}。點選「開始」試試。"
 
-#: website/public/assets/dino-demo.js:216
+#: website/public/assets/dino-demo.js:213
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "還原的規則：速度從 6 開始，逐漸增加到 13。"
 
-#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:214
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "固定速度：{speed}。"
 
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
 "game check when rounded to three decimals."
 msgstr "已重放還原出的規則。保留三位小數時，四個值都與受控的原版遊戲檢查結果一致。"
 
-#: website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:250
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -10364,12 +10374,12 @@ msgctxt "page:showcase/notion/index.html"
 msgid "main/{ph0} · clipboard receiver"
 msgstr "main/{ph0} · 剪貼簿接收函式"
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:44
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr "切換至淺色模式"
 
-#: website/public/assets/theme.js:48
+#: website/public/assets/theme.js:45
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr "切換至深色模式"
@@ -16783,6 +16793,27 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "搜尋指南"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "沒有符合的指南"
+
+#: website/public/assets/guide-search.js:79
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "暫時無法搜尋指南"
+
+#: website/public/assets/guide-search.js:70
+#, python-brace-format
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "結果 ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

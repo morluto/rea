@@ -40,12 +40,10 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
     "pe-cli-directory",
     z.strictObject({ rva: byteOffset, bytes: byteOffset }),
   ),
-  /** The CLI header's Resources directory: the assembly embeds manifest resources. */
   fact(
     "pe-cli-resources",
     z.strictObject({ rva: byteOffset, bytes: byteOffset }),
   ),
-  /** UniFFI scaffolding names in the PE export directory. */
   fact(
     "uniffi-export-convention",
     z.strictObject({ namespace: z.string().nullable() }),
@@ -56,6 +54,22 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
       name: z.string(),
       token: z.string(),
       managed_directory: z.string(),
+    }),
+  ),
+  fact(
+    "dotnet-deps-manifest",
+    z.strictObject({
+      runtime_target: z.string().nullable(),
+      targets: z.array(z.string()),
+      assets: z.array(
+        z.strictObject({
+          target: z.string(),
+          library: z.string(),
+          asset_path: z.string(),
+          file_name: z.string(),
+          asset_kind: z.enum(["runtime", "native", "resource"]),
+        }),
+      ),
     }),
   ),
   fact(
@@ -179,6 +193,9 @@ export const desktopComponentSchema = z.strictObject({
     "protection",
     "ui-framework",
     "runtime-library",
+    "crash-reporting",
+    "analytics",
+    "auto-update",
   ]),
   basis_file_ids: z.array(prefixedDigestSchema("dsf")).min(1),
   confidence: z.literal("inferred"),
@@ -203,17 +220,10 @@ export const desktopProbeSchema = z.strictObject({
   file_id: prefixedDigestSchema("dsf"),
   rationale: z.string(),
   confidence: z.literal("inferred"),
-  /**
-   * `application` probes read code the release names as its own;
-   * `dependency` probes read everything else that is not a runtime facade.
-   * Probes are ordered by priority.
-   */
   priority: z.enum(["application", "dependency"]),
 });
-/** Probes left out of `next_probes` as one counted group. */
 export const desktopDeferredProbeSchema = z.strictObject({
   operation: desktopProbeSchema.shape.operation,
-  /** Runtime facades, or localized satellite resource assemblies. */
   reason: z.enum(["runtime-facade", "satellite-resources"]),
   count: z.number().int().positive(),
   example_file_id: prefixedDigestSchema("dsf"),

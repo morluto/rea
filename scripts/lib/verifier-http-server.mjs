@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
-/** Own admitted fixture requests through transport closure and report unexpected failures. */
 export function createVerifierHttpServer(handleRequest) {
   const pending = new Set();
   let failure;

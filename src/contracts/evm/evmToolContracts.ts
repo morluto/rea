@@ -10,14 +10,12 @@ import {
 } from "../analysisDetail.js";
 import { evmInterfaceSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/evmInterfaceSummarySchema.js";
 
-/** Delivery selection leaves the existing provider input and original Evidence unchanged. */
 const evmInterfaceInspectionInputSchema = inspectEvmInterfaceInputSchema.extend(
   {
     detail: analysisDetailSchema,
   },
 );
 
-/** Target-free EVM capabilities are independent of archive/Apple artifact providers. */
 export const INSPECT_EVM_INTERFACE_CONTRACT = {
   name: "inspect_evm_interface",
   availability: { host: "evmInterface" },
@@ -54,7 +52,6 @@ export const INSPECT_EVM_INTERFACE_CONTRACT = {
   ],
 } as const satisfies ToolContract;
 
-/** Preserve the default catalog's exact operation and ordering. */
 export const EVM_TOOL_CONTRACTS = [
   INSPECT_EVM_INTERFACE_CONTRACT,
 ] as const satisfies readonly ToolContract[];

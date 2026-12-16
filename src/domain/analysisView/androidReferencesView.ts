@@ -26,12 +26,10 @@ type Trace = z.output<typeof traceSchema>;
 type Reference = Trace["references"][number];
 type ReferencesView = z.output<typeof androidReferencesViewSchema>;
 
-/** Packages listed in a summary, most referenced first. */
 const SUMMARY_PACKAGES = 32;
 
 const count = z.int().nonnegative();
 
-/** The trace target and coverage, with counts in place of the using nodes. */
 export const androidReferencesSummarySchema = traceSchema
   .omit({ references: true })
   .extend({
@@ -53,19 +51,16 @@ export const androidReferencesSummarySchema = traceSchema
       ),
   });
 
-/** One using node with its position in the complete inventory. */
 export const androidReferenceRowSchema = traceSchema.shape.references.element
   .partial()
   .extend({ index: count });
 
-/** One distinct top class and how many using nodes it contains. */
 export const androidReferenceTopClassRowSchema = z.strictObject({
   top_class: z.string(),
   package: z.string(),
   references: count,
 });
 
-/** The trace target every page carries, so a page names what it traced. */
 export const androidReferencesTargetSchema = traceSchema.pick({
   target_definition: true,
   reference_scope: true,
@@ -80,7 +75,6 @@ export const androidReferencesTargetSchema = traceSchema.pick({
   reference_unit: true,
 });
 
-/** The package of a class name: the part before its last dot. */
 const packageOf = (name: string) => {
   const dot = name.lastIndexOf(".");
   return dot === -1 ? "" : name.slice(0, dot);
@@ -117,7 +111,6 @@ const summarize = (
   };
 };
 
-/** One top class's using nodes, counted by kind. */
 interface TopClassGroup {
   readonly top_class: string;
   readonly package: string;
@@ -125,7 +118,6 @@ interface TopClassGroup {
   readonly references: number;
 }
 
-/** Top classes sorted by name, grouped once per retained trace. */
 const buildTopClassGroups = (trace: Trace): readonly TopClassGroup[] => {
   const groups = new Map<string, Map<string, number>>();
   for (const row of trace.references) {
@@ -144,7 +136,6 @@ const buildTopClassGroups = (trace: Trace): readonly TopClassGroup[] => {
 
 const cachedTopClassGroups = cachedImmutableJsonIndex(buildTopClassGroups);
 
-/** Exact filters shared by both facets; undefined fields match everything. */
 const filtersOf = (view: ReferencesView) => ({
   kinds: filterSet(view.kinds),
   packages: filterSet(view.packages),
@@ -161,7 +152,6 @@ const matcher = (view: ReferencesView) => {
     (tops === undefined || tops.has(row.top_class));
 };
 
-/** A group's using nodes of the selected kinds. */
 const groupCount = (
   group: TopClassGroup,
   kinds: ReadonlySet<string> | undefined,
@@ -172,7 +162,6 @@ const groupCount = (
   return count;
 };
 
-/** One page of distinct top classes, counted by the selected kinds. */
 const topClassesPage = (
   trace: Trace,
   view: Extract<ReferencesView, { facet: "top-classes" }>,
@@ -201,7 +190,6 @@ const topClassesPage = (
   );
 };
 
-/** One page of using nodes with only the selected fields. */
 const referencesPage = (
   references: readonly Reference[],
   view: Extract<ReferencesView, { facet: "references" }>,
@@ -222,13 +210,11 @@ const referencesPage = (
   );
 };
 
-/** Project a retained reference trace's summary, using nodes or top classes. */
 export const projectAndroidReferencesView = createReportProjector(
   traceSchema,
   ["summary", "android-references"],
   "Select an android-references or summary view.",
   (parent, admitted: SummaryAnalysisView | ReferencesView, trace) => {
-    // The engine digest identifies the JAR, never the APK subject.
     const artifactContext = subjectContext(
       parent,
       TRACE_ANDROID_REFERENCES_OPERATION,

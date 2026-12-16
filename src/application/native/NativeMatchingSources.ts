@@ -17,15 +17,12 @@ import type { NativeMatchingAdmission } from "./NativeMatchingAdmission.js";
 
 import { nativeMatchingInputError } from "./NativeMatchingInputError.js";
 
-/** The operations one selected role admits, and how to produce them. */
 interface MatchingSourceRole {
   readonly operations: readonly string[];
-  /** Matching borrows the record when it never copies the result. */
   readonly borrowable: boolean;
   readonly remediationAction?: string;
 }
 
-/** A filtered search cannot replace the inventory, so its refusal names the producers. */
 const INVENTORY_ROLE: MatchingSourceRole = {
   operations: ["list_procedures"],
   borrowable: true,
@@ -42,7 +39,6 @@ const OBSERVATION_ROLE: MatchingSourceRole = {
   borrowable: false,
 };
 
-/** Authenticate selected roles and their closure without interpreting dependencies as observations. */
 export const resolveNativeMatchingSources = async (
   input: MatchNativeFunctionsInput,
   admission: NativeMatchingAdmission,
@@ -56,13 +52,6 @@ export const resolveNativeMatchingSources = async (
   readonly sources: readonly Evidence[];
 }> => {
   const sources = new Map<string, Evidence>();
-  /**
-   * Charge only what matching copies. A retained immutable record is borrowed
-   * without cloning. When matching never parses its result, or charges the
-   * representation it derives from it (inventory rows), only its envelope is
-   * charged; walking the result would charge resident memory as if matching
-   * had allocated it.
-   */
   const resolve = async (
     input: unknown,
     path?: readonly (string | number)[],
@@ -119,7 +108,6 @@ export const resolveNativeMatchingSources = async (
     }
     return evidence;
   };
-  // readFunctionInventory charges each inventory row before parsing it.
   const left = await select(input.left, ["left"], INVENTORY_ROLE);
   const right = await select(input.right, ["right"], INVENTORY_ROLE);
   const observations = async (
@@ -170,7 +158,6 @@ export const resolveNativeMatchingSources = async (
   for (const source of sources.values())
     for (const id of source.evidence_links)
       if (!sources.has(id))
-        // Closure records are only returned for retention, never parsed.
         await resolve(
           { kind: "retained-evidence", evidence_id: id },
           undefined,

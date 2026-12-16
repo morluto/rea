@@ -88,7 +88,6 @@ afterEach(async () => {
 
 const fixture = async (
   options: {
-    /** Holds deferred runtime loading after its cleanup is owned. */
     readonly startup?: PhaseGate;
     readonly analysisSettings?: AnalysisSettings;
     readonly execute?: () => Promise<void>;
@@ -372,7 +371,6 @@ it("discovers without initialization, then shares one canonical runtime and pres
   const startup = phaseGate();
   const f = await fixture({ startup });
   const before = await f.client.listTools();
-  // Listings omit the recorded output schemas (the default `off` profile).
   expect(before.tools).toEqual(
     catalog.tools.map(({ outputSchema: _output, ...tool }) => tool),
   );
@@ -445,8 +443,6 @@ it.each(["legacy", "auto"] as const)(
       name: "fixture",
       arguments: {},
     });
-    // The handler actually returned malformed data. A server-side validation
-    // error must arrive, rather than success or only a client-validator throw.
     expect(invalid.calls).toHaveBeenCalledOnce();
     expect(rejected.isError).toBe(true);
     expect(rejected.structuredContent).toBeUndefined();
@@ -499,7 +495,6 @@ it("does not execute a tool cancelled while canonical loading is pending", async
     { name: "fixture", arguments: {} },
     { signal: controller.signal },
   );
-  // The SDK reports a caller abort as REQUEST_TIMEOUT.
   const rejected = expect(pending).rejects.toMatchObject({
     code: SdkErrorCode.RequestTimeout,
   });
@@ -602,7 +597,6 @@ it("cancels in-flight initialization when the server closes", async () => {
     new ToolResultDelivery(1024 * 1024),
     async (_target, signal) => {
       startupSignals.push(signal);
-      // Startup that only ends when cancelled: close must not wait it out.
       await new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
@@ -629,6 +623,37 @@ it("retains failed cleanup for retry without loading a replacement runtime", asy
   denied = false;
   await f.server.close();
   expect(f.closed).toHaveBeenCalledTimes(2);
+  expect(f.loads()).toBe(1);
+});
+
+it("runs every deferred close hook and keeps failures available for retry", async () => {
+  const f = await fixture();
+  await f.server.ensureRuntime();
+  let failing = true;
+  const first = new Error("first close hook failed");
+  const second = new Error("second close hook failed");
+  const completed: string[] = [];
+  f.server.registerCloseHook(() => {
+    if (failing) throw first;
+    return Promise.resolve();
+  });
+  f.server.registerCloseHook(async () => {
+    await Promise.resolve();
+    completed.push("second");
+    if (failing) throw second;
+  });
+
+  const result: unknown = await f.server
+    .close()
+    .catch((cause: unknown) => cause);
+  failing = false;
+  await f.server.close();
+
+  expect(result).toBeInstanceOf(AggregateError);
+  expect((result as AggregateError).errors).toEqual([
+    expect.objectContaining({ errors: [first, second] }),
+  ]);
+  expect(completed).toEqual(["second", "second"]);
   expect(f.loads()).toBe(1);
 });
 

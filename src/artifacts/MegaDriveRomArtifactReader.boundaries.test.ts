@@ -49,8 +49,6 @@ const readRejected = async (bytes: Buffer) =>
 it("refuses a header cut short", async () => {
   const bytes = megaDriveRom().subarray(0, 0x180);
   await expect(readRejected(bytes)).rejects.toThrow(/truncated/u);
-  // A recognized header that stops short is truncated, with its measured
-  // extent, not malformed.
   await expect(readRejected(bytes)).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: {

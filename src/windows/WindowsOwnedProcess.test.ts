@@ -48,7 +48,6 @@ const idlePoll = {
   activeProcesses: 1,
 };
 
-/** Native authority double that records calls and replays exact poll observations. */
 const authority = (
   options: {
     readonly jobMemoryLimit?: true;
@@ -448,7 +447,6 @@ it("backs off when idle and drains sustained stdout and stderr without the idle 
     expect(polls()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(polls()).toBe(2);
-    // Each active poll needs the next tick, including stderr-only polls.
     await vi.advanceTimersByTimeAsync(10);
     expect(polls()).toBe(12);
     expect(closed).toHaveBeenCalledExactlyOnceWith(3, null);
@@ -600,7 +598,6 @@ describe("Windows output poll failure", () => {
       child.once("close", () => (closed = true));
       const polls = () =>
         calls.filter((call) => call.operation === "process_poll").length;
-      // Failed polls back off 250 ms instead of retrying at the idle cadence.
       await vi.advanceTimersByTimeAsync(25);
       expect(polls()).toBe(1);
       await vi.advanceTimersByTimeAsync(249);
@@ -611,7 +608,6 @@ describe("Windows output poll failure", () => {
       expect(polls()).toBe(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(polls()).toBe(3);
-      // Output resumes the immediate cadence (Node clamps a 0 ms timer to 1 ms).
       await vi.advanceTimersByTimeAsync(1);
       expect(polls()).toBe(4);
       expect(errors).toHaveLength(1);

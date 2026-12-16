@@ -16,7 +16,6 @@ import {
   webArtifactReadError,
 } from "./WebArtifactReads.js";
 
-/** Read one verified capture source and the caller-selected map, without fetching. */
 export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifactPort {
   readonly scripts: WebScriptArtifactPort;
   readonly #cleanup: WebArtifactCleanup;
@@ -37,7 +36,6 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
     return this.#cleanup.close();
   }
 
-  /** Preserve actual map identity separately from the selected deployment URL. */
   async load(input: WebSourceLocationInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {

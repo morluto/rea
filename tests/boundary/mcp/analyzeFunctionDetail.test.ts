@@ -31,8 +31,6 @@ const partialCallees = {
   limited_directions: ["callees"] as const,
 };
 
-// A fixed provider that returns the fixture dossier for any analyze_function
-// call, after validating the request exactly as the production Ghidra client does.
 const connect = async (
   retain = true,
   result = dossier,
@@ -226,23 +224,18 @@ it("defaults to a retained summary and strips delivery detail before the provide
   const parentId = (
     evidence.normalized_result as { parent_evidence_id: string }
   ).parent_evidence_id;
-  // The complete dossier is retained in-session so the summary's parent can be paged.
   expect(records.hasEvidence(parentId)).toBe(true);
-  // Delivery detail never crosses into the provider request.
   const providerParameters = execute.mock.calls[0]?.[1] ?? {};
   expect(providerParameters).not.toHaveProperty("detail");
   expect(providerParameters).toMatchObject({ procedure: "main" });
-  // Partial caller/callee discovery stays with the summary that reports their counts.
   expect(evidence.relationship_coverage).toEqual(partialCallees);
   expect(records.evidenceById(parentId)?.relationship_coverage).toEqual(
     partialCallees,
   );
-  // The summary envelope locates the function it describes.
   expect(evidence.locations).toEqual([
     { kind: "artifact-path", path: "/fixtures/native.exe" },
     { kind: "address", address: dossier.procedure.address },
   ]);
-  // Optional records the fixture omits stay unknown rather than reading as empty.
   expect(evidence.normalized_result).toMatchObject({
     summary: {
       counts: { unresolved_calls: null, swift_string_literals: null },
@@ -251,7 +244,6 @@ it("defaults to a retained summary and strips delivery detail before the provide
 });
 
 it("keeps value-flow counts unknown in the default summary when the provider records none", async () => {
-  // IDA and Kuna dossiers carry native_value_flow: null.
   const { client } = await connect(true, {
     ...dossier,
     native_value_flow: null,

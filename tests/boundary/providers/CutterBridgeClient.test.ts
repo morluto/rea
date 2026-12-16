@@ -22,11 +22,15 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { waitFor } from "../../support/testWait.js";
 
 import { CutterBridgeClient } from "../../../src/cutter/CutterBridgeClient.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
 import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
+import { MINIMUM_BRIDGE_MAX_REQUEST_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+
+const CANCELLATION_WINDOW_MS = 5_000;
 
 const statusServer = (
   token: string,
@@ -99,14 +103,18 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
   const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
   const token = "synthetic-cutter-bridge-token-for-test";
   let markDispatched: (() => void) | undefined;
+  let closed = false;
   const dispatched = new Promise<void>((resolve) => {
     markDispatched = resolve;
   });
   const server = authenticatedServer(
     token,
     sessionId,
-    (request, _respond, _connection) => {
+    (request, _respond, connection) => {
       expect(request.kind).toBe("command");
+      connection.once("close", () => {
+        closed = true;
+      });
       markDispatched?.();
     },
   );
@@ -114,6 +122,9 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
     const port = await listen(server);
     await writeDescriptor(directory, sessionId, port, token);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const execution = createClient({
       REA_CUTTER_BRIDGE_DIR: directory,
     }).execute({
@@ -124,6 +135,7 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       signal: controller.signal,
     });
     await dispatched;
+    const cancelledAt = performance.now();
     controller.abort();
     await expect(execution).resolves.toMatchObject({
       executionState: "unknown",
@@ -131,18 +143,27 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
       message: expect.stringContaining("do not retry automatically"),
       documentGeneration: null,
     });
+    await waitFor(() => expect(closed).toBe(true));
+    expect(performance.now() - cancelledAt).toBeLessThan(
+      CANCELLATION_WINDOW_MS,
+    );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 };
 
-it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
+it
+  .skipIf(process.platform === "win32")
+  .each(["discovery", "hello probe", "command"] as const)(
   "retains closed sockets and completed facts when %s is cancelled",
   async (operation) => {
     const directory = await createTestTempDirectory("rea-cutter-close-order-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "close-order-test-token";
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = new Error("opaque caller cancellation after response");
     let commandReplied = false;
     let accepted!: () => void;
@@ -150,10 +171,9 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
       accepted = resolve;
     });
     const peer =
-      operation === "discovery"
+      operation !== "command"
         ? createServer((socket) => {
-            socket.resume();
-            accepted();
+            socket.once("data", accepted);
           })
         : authenticatedServer(token, sessionId, (request, respond) => {
             if (request.kind === "ack") {
@@ -185,7 +205,15 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
     });
     try {
       const port = await listen(peer);
-      await writeDescriptor(directory, sessionId, port, token);
+      await writeDescriptor(
+        directory,
+        sessionId,
+        port,
+        token,
+        operation === "hello probe"
+          ? { maxRequestBytes: MINIMUM_BRIDGE_MAX_REQUEST_BYTES }
+          : {},
+      );
       const { CutterBridgeClient: ObservedClient } =
         await import("../../../src/cutter/CutterBridgeClient.js");
       const { CutterBridgeService: ObservedService } =
@@ -193,14 +221,19 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
       const service = new ObservedService(
         new ObservedClient({ REA_CUTTER_BRIDGE_DIR: directory }),
       );
-      if (operation === "discovery") {
+      if (operation !== "command") {
         const discovery = service.listSessions({ signal: controller.signal });
         await connected;
-        controller.abort();
+        const cancelledAt = performance.now();
+        controller.abort(reason);
         expect(await discovery).toMatchObject({
           ok: false,
-          error: { _tag: "AnalysisCancelledError" },
+          error: { _tag: "AnalysisCancelledError", cause: reason },
         });
+        await waitFor(() => expect(closed).toBe(true));
+        expect(performance.now() - cancelledAt).toBeLessThan(
+          CANCELLATION_WINDOW_MS,
+        );
       } else {
         const result = await service.execute(
           {
@@ -678,7 +711,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
         ).toBe(0o600);
       }
     }
-    // Each skipped candidate stays counted beside the found session.
     const result = await client.listSessions();
     expect(result).toMatchObject({
       discovery_status: "sessions_found",
@@ -703,8 +735,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
       port,
       "synthetic-cutter-bridge-token-for-test",
     );
-    // A published session whose status probe fails is a no-live discovery
-    // that counts the unanswered session.
     await expect(
       createClient({ REA_CUTTER_BRIDGE_DIR: directory }).listSessions(),
     ).resolves.toMatchObject({
@@ -856,7 +886,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         command: "pd 4",
         json: true,
       });
-    // An undeclared generation and truncation stay unknown, not inferred.
     await expect(run()).resolves.toMatchObject({
       executionState: "complete",
       output: null,
@@ -921,7 +950,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
         },
       ],
     });
-    // Omitting execution_state never declares the command complete.
     response = { ok: true, unexpected: true };
     await expect(run()).resolves.toMatchObject({
       executionState: "unknown",
@@ -1404,7 +1432,6 @@ describe("CutterBridgeClient: conservative platform checks", () => {
         "CutterBridge",
       ),
     });
-    // Neither client receives a home override, so the account home applies.
     const accountBridgeDirectory = join(
       userInfo().homedir,
       ".cache",

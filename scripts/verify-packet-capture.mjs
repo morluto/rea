@@ -66,7 +66,6 @@ const transport = await createOwnedMcpStdioTransport({
   sweepTokenOwnedProcesses: true,
 });
 
-// Independently synthesize PCAP bytes; no external captures or device access.
 const pcap = (linktype, packets) => {
   const header = Buffer.alloc(24);
   header.writeUInt32LE(0xa1b2c3d4, 0);
@@ -112,7 +111,6 @@ const source = pcap(1, [
   udp(5555, dnsQuery),
   udp(5555, dnsQuery),
 ]);
-// LINKTYPE_BLUETOOTH_HCI_H4 = 187; H4 command packet, HCI Reset opcode 0x0c03, no parameters.
 const bluetoothSource = pcap(187, [Buffer.from("01030c00", "hex")]);
 let cases = 0;
 const discoveryMeasurements = [];
@@ -121,7 +119,6 @@ const verifyAddressSpace = await captureAddressSpaceVerifier(
   process.env.REA_TSHARK_PRLIMIT_COMMAND,
 );
 
-// The root is removed only after the client and transport confirm.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport.close());
 root.releaseAfter(() => commands.close());
@@ -270,8 +267,6 @@ await withVerifierFixture(root, async () => {
   const hci = await inspect({ path: bluetooth, fields: ["bthci_cmd.opcode"] });
   assert.deepEqual(hci.packets[0]["bthci_cmd.opcode"], ["0x0c03"]);
   assert.deepEqual(await readFile(path), source);
-  // Exercise the incremental summary workflow against the same owned bytes
-  // using real installed Wireshark tools; these inputs are format fixtures.
   const pcapTool = (await client.listTools()).tools.find(
     (t) => t.name === "inspect_pcap_capture",
   );
@@ -291,8 +286,6 @@ await withVerifierFixture(root, async () => {
         },
       )
     ).stdout;
-    // Expected instants come from the independently authored PCAP records above,
-    // rather than a second implementation of the product's epoch decoder.
     const captureStartText = /^(?:Earliest|First) packet time:[ \t]*(.+)$/mu
       .exec(capinfosOutput)?.[1]
       ?.trim();
@@ -468,7 +461,6 @@ await withVerifierFixture(root, async () => {
       returned: expectedPage.length,
       has_more:
         Math.max(0, expectedMatches.length - offset) > expectedPage.length,
-      // Verified selections fit one page; the page budget is covered by boundary tests.
       record_budget_reached: false,
     });
     discoveryMeasurements.push({

@@ -79,7 +79,6 @@ it.each(
           },
         });
       await reader.close();
-      // The admitted descriptor is borrowed; only its original caller closes it.
       expect(handle.fd).toBeGreaterThanOrEqual(0);
     } finally {
       await reader.close();
@@ -95,8 +94,6 @@ it("binds extraction to the original carrier even if a changed directory names i
   const bytes = buildGodotPck(4, [{ path: "res://a.txt", data: "unchanged" }]);
   await writeFile(source, bytes);
   const snapshot = await scanArtifactInventory(source);
-  // A version field changes the carrier identity without changing any member's
-  // path, length or bytes. Per-member SHA-256 checks alone cannot detect this.
   bytes.writeUInt32LE(7, 12);
   await writeFile(source, bytes);
   const output = join(root, "out");

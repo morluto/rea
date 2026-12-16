@@ -21,7 +21,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 const it = test.skipIf(process.platform === "win32");
 
-/** Minimal ELF64 x86-64 header; the fake Kuna never parses the program. */
 const elfProgram = (): Buffer => {
   const header = Buffer.alloc(64);
   header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
@@ -71,7 +70,6 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
   try {
     const opened = await call("open_binary", { path: program });
     expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    // The single-function answer returns while the project export stays live.
     const text = await call("procedure_pseudo_code", { procedure: "main" });
     expect(text.isError, JSON.stringify(text.content)).not.toBe(true);
     await expect.poll(() => exportsOf(fixture.kuna)).toHaveLength(1);
@@ -92,7 +90,6 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
         diagnostics: { reason: "decompile-project stop unproven" },
       },
     });
-    // The owner's guidance stays first; the retry offer is appended once.
     expect(failed.error.remediation.action).toBe(
       `${analysisErrorRemediationAction(delivered)} ${cleanupRetryRemediation({ operation: "close_binary" })}`,
     );
@@ -112,14 +109,12 @@ it("names the same-connection close_binary retry for an unproven Kuna export sto
         cleanupRetryRemediation({ operation: "close_binary" }),
       ),
     });
-    // Reopening stays blocked; only close_binary offers its retry.
     const blocked = parseMcpToolError(
       await call("open_binary", { path: program }),
     );
     expect(blocked.error.code).toBe("cleanup_incomplete");
     expect(blocked.error).not.toHaveProperty("recovery");
 
-    // A retry that still cannot prove the stop keeps the same conditional offer.
     const repeated = parseMcpToolError(await call("close_binary"));
     expect(repeated.error).toMatchObject({
       code: "cleanup_incomplete",

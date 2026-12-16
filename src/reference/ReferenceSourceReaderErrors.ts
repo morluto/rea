@@ -33,8 +33,6 @@ export const FILESYSTEM_ERROR_CODES = new Set([
   "EISDIR",
   "ELOOP",
   "EMFILE",
-  // A traversed child can exceed the platform's absolute path limit even
-  // though the selected root and every component are valid.
   "ENAMETOOLONG",
   "ENFILE",
   "ENOENT",
@@ -45,13 +43,10 @@ export const FILESYSTEM_ERROR_CODES = new Set([
 ]);
 
 export interface FilesystemFailureDetail {
-  /** Relocation-independent operation and parsed errno; location lives in entry.path. */
   readonly message: string;
-  /** Exact host diagnostic, retained separately from semantic graph commitments. */
   readonly localDiagnostic?: string;
 }
 
-/** Parse known filesystem failures once, separating semantics from host presentation. */
 export const filesystemFailureDetail = (
   cause: unknown,
   operation: string,

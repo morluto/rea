@@ -101,8 +101,6 @@ for (const file of new Set(files.filter((path) => path.endsWith(".ts")))) {
     process.exitCode = 1;
   }
 }
-// Unit layering and cycles are whole-graph facts; a file selection cannot
-// establish them.
 if (selected.length === 0) {
   const baselinePath = resolve(root, "scripts/lib/module-layers.baseline.json");
   const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
