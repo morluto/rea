@@ -87,8 +87,6 @@ await withVerifierCleanup(async () => {
       { timeout: 120_000 },
     );
     if (complete.isError === true) {
-      // Large inventories exceed the stdio budget; the result must stay
-      // retained and addressable rather than truncated.
       const error = requireMcpToolError(complete);
       assert.equal(error.code, "resource_constraint");
       assert.equal(error.details.reported_limits.boundary, "mcp-response");
@@ -128,7 +126,6 @@ await withVerifierCleanup(async () => {
       console.log("[ok] CLI/MCP complete Evidence parity");
     }
 
-    // Cross-check independently reported ranges against the row tables.
     assert.equal(
       report.images.reduce((total, image) => total + image.type_count, 0),
       report.types.length,
@@ -161,7 +158,6 @@ await withVerifierCleanup(async () => {
       events: report.events.length,
       parameters: report.parameters.length,
       string_literals: report.string_literals.length,
-      // The verifier selects no binary, so native observations are unrequested.
       code_gen_modules: null,
       method_addresses: null,
       method_address_states: null,

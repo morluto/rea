@@ -30,10 +30,6 @@ def run_bundle(*args, **kwargs):
     return Result()
 '''
 
-# Ack at the read boundary. The baseline's BufferedReader already holds its lock
-# when it calls FileIO.readall. The fixed helper reads the descriptor directly.
-# Windows exercises the registered handlers with an in-process signal because
-# Popen.send_signal cannot deliver an external POSIX SIGTERM on that platform.
 SIGNAL_DRIVER = '''import os, runpy, signal, sys, threading
 helper, signum, bundle, trigger = sys.argv[1:]
 signum = int(signum)
@@ -110,7 +106,6 @@ class ComputerHelperTests(unittest.TestCase):
                              str(root), trigger]
             child = subprocess.Popen(arguments, env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            # Bound readiness too: communicate() would close stdin and hide this regression.
             watchdog = threading.Timer(10, child.kill)
             watchdog.start()
             try:

@@ -38,8 +38,6 @@ describe("CLI option aliases", () => {
       ))
         if (typeof short !== "string" || short.length !== 1)
           invalid.push(`${command} ${option}: ${String(short)}`);
-      // Incur parses `-abc` as stacked one-letter flags, so help must never
-      // advertise a multi-letter single-dash spelling.
       const help = await serve(cli, [command, "--help"]);
       expect(help.exitCode, `${command} --help`).toBe(0);
       expect(help.stdout, `${command} --help`).not.toBe("");

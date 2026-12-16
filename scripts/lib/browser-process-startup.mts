@@ -1,14 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
-/** Terminal states that can prevent Chrome from publishing a CDP port. */
 export type BrowserStartupFailure =
   | "spawn-error"
   | "exited"
   | "signalled"
   | "timeout";
 
-/** Safe diagnostics for a browser process that did not publish a CDP port. */
 export class BrowserStartupError extends Error {
   readonly _tag = "BrowserStartupError" as const;
   readonly failure: BrowserStartupFailure;
@@ -42,18 +40,9 @@ export class BrowserStartupError extends Error {
   }
 }
 
-/**
- * Single owner of the wait for Chrome to publish its DevToolsActivePort.
- *
- * Callers that need a different budget pass `timeoutMs`; nobody else should
- * restate this number, because a per-caller literal silently changes how long
- * a cold Chrome launch is tolerated before the failure names its ceiling.
- */
 export const BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS = 60_000;
 
-/** Owned child process and startup policy for Chrome CDP discovery. */
 export interface BrowserStartupOptions {
-  /** Caller retains process error handling through its complete resource lifetime. */
   readonly child: ChildProcess;
   readonly executable: string;
   readonly activePortPath: string;
@@ -62,7 +51,6 @@ export interface BrowserStartupOptions {
   readonly pollIntervalMs?: number;
 }
 
-/** Wait for Chrome's valid DevToolsActivePort or a terminal process outcome. */
 export const waitForBrowserDevtoolsPort = async (
   options: BrowserStartupOptions,
 ): Promise<number> => {
@@ -178,7 +166,6 @@ const readDevtoolsPort = async (path: string): Promise<number | null> => {
       ? port
       : null;
   } catch (cause: unknown) {
-    // Missing or unreadable port files mean the port is unknown.
     void cause;
     return null;
   }

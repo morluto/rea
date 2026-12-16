@@ -77,8 +77,6 @@ it("lets a listing that arrives while the export starts wait for its inventory",
   });
   const client = open();
   try {
-    // The pseudocode request is still deciding between the cache and a build
-    // when the search arrives; the search must not start its own inventory.
     const [text, search] = await Promise.all([
       run(client, "procedure_pseudo_code", { procedure: "main" }),
       run(client, "search_procedures", { pattern: "parse" }),

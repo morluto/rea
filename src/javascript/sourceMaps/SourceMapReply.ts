@@ -20,7 +20,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "trace_web_source_location";
 
-/** Interpret the complete codec reply before its command owner finalizes. */
 export const parseSourceMapReply = (
   text: string,
   path: string,
@@ -63,7 +62,6 @@ export const parseSourceMapReply = (
     : err(new AnalysisOutputError(OPERATION, runtimeFailure));
 };
 
-/** Only the launched Node runtime's V8 heap, or Bun's process limit, is admitted. */
 const codecRuntimeFailure = (
   runtime: WebSourceMapReport["runtime"],
   processMemoryLimitBytes: number | null,

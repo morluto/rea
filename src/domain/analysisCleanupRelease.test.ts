@@ -147,8 +147,6 @@ it("keeps a composed failure incomplete until the primary's own owner releases",
   expect(composed.cleanupResources).toEqual([]);
 });
 
-// A close rejection whose cleanup record is not live has unknown completion:
-// the composite must not read as complete because nothing was left to bind.
 it("keeps a composition with an unknown-completion close rejection incomplete", () => {
   const primaryRelease = new AnalysisCleanupRelease();
   const rejectionRelease = new AnalysisCleanupRelease();

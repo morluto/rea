@@ -172,7 +172,6 @@ await withVerifierCleanup(async () => {
         text.startsWith("<untrusted_tool_result ") &&
         text.endsWith("</untrusted_tool_result>")
       ) {
-        // Hermes wraps external MCP content with its own banner; retain original request artifacts.
         const start = text.indexOf("\n\n");
         if (start >= 0)
           return decodeNativeAgentResult(
@@ -248,7 +247,6 @@ await withVerifierCleanup(async () => {
             ...(search?.description ?? "").matchAll(/^- mcp__rea__(\w+):/gmu),
           ].map((m) => m[1]);
           const native = [...new Set([...exposed, ...deferred])];
-          // Hermes advertises MCP prompt utilities beside server tools.
           if (native.length)
             catalog = native.filter(
               (name) => !["get_prompt", "list_prompts"].includes(name),
@@ -392,7 +390,6 @@ await withVerifierCleanup(async () => {
           cwd: workspace,
           timeout: 120_000,
           maxBuffer: 10 * 1024 * 1024,
-          // Pi consumes piped input before its first prompt; an unused open pipe is not EOF.
           stdin: "closed-pipe",
         }),
       {

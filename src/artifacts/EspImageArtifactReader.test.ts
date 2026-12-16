@@ -30,7 +30,6 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 const APP = espImage({ segments: ESP32C3_APP_SEGMENTS });
-// An erased slot between two blocks must not hide the later block.
 const SIGNED = signedEspImage(APP, ["rsa", null, "ecdsa-p256"]);
 
 const writeImage = async (bytes: Uint8Array, name = "app.bin") => {
