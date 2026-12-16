@@ -23,6 +23,7 @@ async function workflow(name: string) {
             steps: z
               .array(
                 z.object({
+                  id: z.string().optional(),
                   if: z.string().optional(),
                   run: z.string().optional(),
                   uses: z.string().optional(),
@@ -57,9 +58,10 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   const jobs = Object.values(title.jobs);
   expect(jobs).toHaveLength(1);
   expect(jobs[0]?.name).toBe("Conventional PR title");
-  expect(jobs[0]?.if).toBeUndefined(); // A skipped check must not green-light an invalid title on body edits.
+  expect(jobs[0]?.if).toBeUndefined();
   const steps = jobs[0]?.steps ?? [];
   expect(steps).toHaveLength(1);
+  expect(steps[0]?.if).toBeUndefined();
   expect(steps[0]?.uses).toBeUndefined();
   expect(steps[0]?.env).toEqual({
     PR_TITLE: "${{ github.event.pull_request.title }}",
@@ -99,7 +101,6 @@ it("qualifies only ci:full label additions at the caller's merge revision", asyn
     },
   ]);
   expect(full.jobs.qualification).not.toHaveProperty("secrets");
-  // Metadata events must not create skipped replacements for the main CI checks.
   expect(full.jobs.required).toBeUndefined();
   expect(full.concurrency).toBeUndefined();
 });
@@ -112,14 +113,19 @@ it("checks new comments against the tested merge parent before restoring the sta
   expect(checkout?.with?.["fetch-depth"]).toBe(
     "${{ github.event_name == 'pull_request' && 2 || 1 }}",
   );
-  const lint = steps.find((step) => step.run?.includes("lint:comments"));
-  expect(lint).toMatchObject({
+  const lintIndex = steps.findIndex((step) =>
+    step.run?.includes("lint:comments"),
+  );
+  expect(steps[lintIndex]).toMatchObject({
     if: "github.event_name == 'pull_request'",
     env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
     run: expect.stringContaining(
       'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnpm run lint:comments -- --staged HEAD^1',
     ),
   });
+  expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
+    lintIndex,
+  );
 });
 
 it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {
