@@ -40,11 +40,10 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
 
 export class ProgressiveToolCatalog {
   readonly identity: CatalogIdentity;
-  private readonly tools: ReadonlyMap<
-    string,
-    CatalogListing & SearchableCatalogTool
-  >;
+  private readonly tools: ReadonlyMap<string, CatalogListing>;
   private readonly inventory: ReadonlyMap<string, CatalogListing>;
+  private browseNames: readonly string[] | undefined;
+  private searchableTools: readonly SearchableCatalogTool[] | undefined;
   private readonly inputSchemas = new WeakMap<
     RegisteredTool,
     Record<string, unknown>
@@ -58,21 +57,13 @@ export class ProgressiveToolCatalog {
     private readonly delivery: () => ToolResultDelivery,
   ) {
     this.identity = progressiveCatalogIdentity(identity);
-    this.tools = new Map(
-      [...registrations]
-        .filter(([, tool]) => tool.enabled)
-        .map(([name, registered]) => [
-          name,
-          {
-            ...catalogListing(registered),
-            ...createSearchableCatalogTool(name, registered.description),
-          },
-        ]),
-    );
-    this.inventory = new Map<string, CatalogListing>([
-      ...this.tools,
-      [DISCOVER_TOOLS.name, catalogListing(adapter)],
-    ]);
+    const tools = new Map<string, CatalogListing>();
+    for (const [name, registered] of registrations)
+      if (registered.enabled) tools.set(name, catalogListing(registered));
+    this.tools = tools;
+    const inventory = new Map(tools);
+    inventory.set(DISCOVER_TOOLS.name, catalogListing(adapter));
+    this.inventory = inventory;
     this.reset();
   }
 
@@ -104,16 +95,16 @@ export class ProgressiveToolCatalog {
   }
 
   private rankMatches(query: string | undefined): readonly string[] {
-    const words = [
-      ...new Set(
-        (query ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean),
-      ),
-    ];
-    return rankCatalogToolMatches(
-      this.tools.values(),
-      words,
-      words.length === 0 ? "all" : "any",
+    const normalized = (query ?? "").trim().toLowerCase();
+    if (normalized === "")
+      return (this.browseNames ??= [...this.tools.keys()].sort());
+    const words = [...new Set(normalized.split(/\s+/u))];
+    this.searchableTools ??= Array.from(
+      this.tools,
+      ([name, { fullDescription }]) =>
+        createSearchableCatalogTool(name, fullDescription),
     );
+    return rankCatalogToolMatches(this.searchableTools, words, "any");
   }
 
   discover(input: z.infer<typeof DISCOVER_TOOLS.inputSchema>) {

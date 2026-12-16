@@ -78,6 +78,8 @@
 
 ### Fixes
 
+- Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
