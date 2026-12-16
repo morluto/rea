@@ -277,9 +277,11 @@ export class UefiScanContext {
     depth: number,
     format: UefiDecodeFormat,
   ): Promise<UefiDecodedStream | null> {
+    const aggregateRemaining =
+      UEFI_FIRMWARE_LIMITS.decodedBytes - this.decodedBytes;
     const maxOutputBytes = Math.min(
       UEFI_FIRMWARE_LIMITS.lzmaOutputBytes,
-      UEFI_FIRMWARE_LIMITS.decodedBytes - this.decodedBytes,
+      aggregateRemaining,
     );
     if (depth >= this.limits.maxDepth)
       return this.noteCarrierGap(
@@ -288,12 +290,12 @@ export class UefiScanContext {
         "depth-limited",
         `max_depth ${this.limits.maxDepth} reached at a compressed stream under ${logicalPath}.`,
       );
-    if (maxOutputBytes <= 0)
+    if (aggregateRemaining <= 0)
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
-        `Aggregate decoded output limit reached under ${logicalPath}.`,
+        "decode-output-limit",
+        `Aggregate decoded-output budget ${String(UEFI_FIRMWARE_LIMITS.decodedBytes)} bytes reached under ${logicalPath}.`,
       );
     if (payload.bytes.length === 0)
       return this.noteCarrierGap(
@@ -325,6 +327,10 @@ export class UefiScanContext {
         },
       };
     }
+    const outputLimit =
+      aggregateRemaining < UEFI_FIRMWARE_LIMITS.lzmaOutputBytes
+        ? `the ${String(maxOutputBytes)}-byte remaining aggregate decoded-output budget`
+        : `the ${String(maxOutputBytes)}-byte per-stream decoded-output ceiling`;
     const decodedResult = await this.decodeLzma({
       payload: carrier.bytes,
       format,
@@ -332,13 +338,14 @@ export class UefiScanContext {
     });
     this.checkpoint();
     if (!decodedResult.ok) {
+      const outputLimited = decodedResult.reason === "output-limit";
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        decodedResult.reason === "output-limit"
-          ? "size-truncated"
-          : "unparsed-region",
-        `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
+        outputLimited ? "decode-output-limit" : "unparsed-region",
+        outputLimited
+          ? `${format} decode reached ${outputLimit} at ${logicalPath}: ${decodedResult.message}`
+          : `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
       );
     }
     const outcome = decodedResult.outcome;
@@ -346,8 +353,8 @@ export class UefiScanContext {
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
-        `Decoded output exceeded its byte limit at ${logicalPath}.`,
+        "decode-output-limit",
+        `Decoded output exceeded ${outputLimit} at ${logicalPath}.`,
       );
     }
     if (outcome.consumedBytes < carrier.range.length) {

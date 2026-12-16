@@ -68,6 +68,8 @@
 
 - Report unknown release exposure as `null` in `summary.no_exposure_observed_in_assessed_checks` when no check was assessed. Consumers must accept the nullable value. [#15133](https://github.com/morluto/rea/pull/15133). Thanks @lennartorlando.
 
+- Distinguish UEFI extraction gaps for volume limits, malformed lengths, and decode-output limits. Consumers that match `size-truncated` should also handle `volume-limit`, `malformed-length`, and `decode-output-limit`. Decode-limit gaps name the effective bound. [#16174](https://github.com/morluto/rea/pull/16174). Thanks @shengzhaowei.
+
 - Recognize React Native JavaScript bundles and report Hermes bytecode as unanalyzed JavaScript with partial coverage. Consumers with a fixed artifact-format list must accept `hermes-bytecode` or regenerate from the updated tool schema. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando.
 
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
