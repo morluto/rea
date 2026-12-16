@@ -131,7 +131,9 @@ describe("loadEnvironmentState", () => {
   });
 
   it("refuses a state defining one collection template twice", () => {
-    const duplicated = structuredClone(fixture.state) as typeof fixture.state & {
+    const duplicated = structuredClone(
+      fixture.state,
+    ) as typeof fixture.state & {
       normalized_result: {
         types: { collection_template: string; id_field: string }[];
       };
@@ -146,7 +148,8 @@ describe("loadEnvironmentState", () => {
       evidenceSemanticContent(duplicated),
       "Evidence",
     )}`;
-    expect(refusal(duplicated)).toMatchObject({
+    const error = refusal(duplicated);
+    expect(error).toMatchObject({
       details: {
         issues: [
           {
@@ -157,10 +160,12 @@ describe("loadEnvironmentState", () => {
               duplicated.normalized_result.types.length - 1,
               "collection_template",
             ],
+            reason: "invalid_value",
           },
         ],
       },
     });
+    expect(JSON.stringify(error)).not.toContain(first.collection_template);
   });
 
   it("refuses a state whose views name a tool the manifest lacks", () => {

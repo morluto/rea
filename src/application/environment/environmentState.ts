@@ -167,7 +167,8 @@ const stateMismatch = (
       {
         path: ["types", duplicate, "collection_template"],
         reason: "invalid_value",
-        message: `The state defines collection template ${view.types[duplicate]?.collection_template} more than once; each template must have one type definition.`,
+        message:
+          "The state defines the same collection template more than once; each template must have one type definition.",
       },
       "The state defines the same collection template more than once.",
     );
