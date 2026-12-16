@@ -170,12 +170,18 @@ export class OwnedMcpStdioTransport implements Transport {
     spawned.process.stdin.on("error", this.#error);
     if (this.#closed)
       throw new Error(`${this.settings.label} transport closed during startup`);
+    if (this.#supervisor.observedExit() !== undefined) this.#exit();
   }
 
   /** Writes SDK-serialized messages and observes stream backpressure. */
   async send(message: JSONRPCMessage): Promise<void> {
     const input = this.#spawned?.process.stdin;
-    if (this.#writesEnded || input === undefined || input === null)
+    if (
+      this.#closed ||
+      this.#writesEnded ||
+      input === undefined ||
+      input === null
+    )
       throw new Error(
         `${this.settings.label} protocol process is not writable`,
       );
@@ -201,7 +207,6 @@ export class OwnedMcpStdioTransport implements Transport {
   /** Verifies owned process exit before declaring the transport closed. */
   close(): Promise<void> {
     this.#closed = true;
-    this.#endWrites();
     return this.#cleanup.release();
   }
 
@@ -290,6 +295,7 @@ export class OwnedMcpStdioTransport implements Transport {
     const stopped = await this.#supervisor?.stop();
     input?.destroy();
     await inputClosed;
+    this.#endWrites();
     input?.off("error", this.#error);
     // Detach the stderr observer only after bounded cleanup and draining have
     // settled, so shutdown diagnostics still reach the caller's report.

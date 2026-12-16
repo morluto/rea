@@ -271,3 +271,33 @@ it("settles backpressured sends on exit before stdin drains and rejects later se
     await owned.close();
   }
 });
+
+it("rejects sends when the owned child exited before transport adoption", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    pid: 99999,
+    exitCode: 0,
+    signalCode: null,
+    killed: false,
+    kill: () => true,
+  });
+  const owned = transport(async () => ({
+    process: child as never,
+    ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
+    cleanup: async () => ({ cleaned: true, signaled: false }),
+  }));
+  try {
+    await owned.start();
+    await expect(
+      owned.send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    ).rejects.toThrow("not writable");
+    expect(owned.observedFailure()).toEqual({ kind: "exit" });
+  } finally {
+    child.stdout.end();
+    child.stderr.end();
+    child.emit("close", 0, null);
+    await owned.close();
+  }
+});
