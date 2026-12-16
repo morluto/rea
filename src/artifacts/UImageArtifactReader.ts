@@ -34,7 +34,6 @@ type UImageEntry = PositionalArtifactEntry & {
   readonly formatMetadata: UImageEntryMetadata;
 };
 
-/** Read a U-Boot legacy uImage without running, decompressing, or altering it. */
 export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadata> {
   override readonly format = "uimage" as const;
   readonly #integrity: ArtifactIntegrityPolicyName;
@@ -80,8 +79,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
           requiredBytes: header.payloadSize,
         },
       );
-    // Admit the bounded size table first, then include those same bytes in the
-    // native CRC stream. No payload byte needs to be read twice for verification.
     let dataCrc32 = 0;
     let read = 0;
     let subImages: readonly UImageSubImage[] = [];
@@ -135,11 +132,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
   }
 }
 
-/**
- * Coverage is complete only when the entries account for every file byte and
- * any size table split them. U-Boot does not pad a legacy image, so bytes past
- * the declared payload belong to no entry.
- */
 const uImageCoverage = (
   header: UImageHeaderFields,
   fileBytes: number,

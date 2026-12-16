@@ -172,7 +172,6 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  // Parent identity is checked on every read, independently of reusable facts.
   const subject = evidenceSubjectTarget(parent.subject);
   if (
     subject !== undefined &&
@@ -184,7 +183,6 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
   return ok(checked(report) ?? buildChecked(report));
 };
 
-/** Borrow canonical parsed facts; allocate rows only as this selected collection is visited. */
 function* records(
   report: ApkSignatureResult,
   selection: Selection,

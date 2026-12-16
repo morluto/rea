@@ -43,7 +43,6 @@ export const createReader = (
   });
 };
 
-/** Decide traversal scope and availability once, independently of diagnostic wording. */
 export const inventoryCoverage = (
   format: ArtifactOccurrence["artifact_format"],
   reader: ArtifactReader | undefined,
@@ -67,7 +66,6 @@ export const inventoryCoverage = (
       ],
     };
   const absent = artifactFormatDescriptor(format)?.absentInventory ?? "root";
-  // dmg reaches here only after classifyRootFormat matched its bytes.
   const limitation =
     absent === "platform"
       ? `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`

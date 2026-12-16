@@ -52,7 +52,6 @@ describe("deletes the application answers for afterwards", () => {
       shape: "item",
       deleted_flag: "deleted",
     });
-    // Reads with a query, such as a cache-busting parameter, show the flag as well.
     expect(item(SOFT_DELETED_QUERY_ROWS)).toMatchObject({
       deleted_flag: "deleted",
     });

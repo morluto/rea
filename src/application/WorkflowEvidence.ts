@@ -60,22 +60,10 @@ import {
   type SourceLimitation,
 } from "./SourceLimitations.js";
 
-/**
- * Bound for caveats a workflow observes once per item. Provider caveats can
- * name per-item addresses, so they do not deduplicate and would otherwise grow
- * with the number of items.
- */
 export interface ComposedLimitationBudget {
-  /** Operations whose caveats the workflow admits after checking the item. */
   readonly perItemOperations: ReadonlySet<AnalysisOperation>;
-  /**
-   * First distinct per-item caveats retained, grouped by provider and text.
-   * Kept lines are rendered in the usual sorted order.
-   */
   readonly maxDistinct: number;
-  /** Retained caveat text as JSON-encoded UTF-8 bytes; defaults to 8,000. */
   readonly maxBytes?: number;
-  /** Where the omitted per-item caveats remain, as a clause. */
   readonly retainedIn: string;
 }
 
@@ -86,13 +74,11 @@ const DECOMPILE_ALL_LIMITATIONS: ComposedLimitationBudget = {
     "decompile-index.json keeps the latest record for each function; decompile-journal.jsonl keeps each attempt and its caveats",
 };
 
-/** The caveat budget for a composed workflow, when it has one. */
 export const composedLimitationBudget = (
   operation: string,
 ): ComposedLimitationBudget | undefined =>
   operation === "decompile_all" ? DECOMPILE_ALL_LIMITATIONS : undefined;
 
-/** What one composed call answered, or admitted before a failure stopped it. */
 export interface ComposedWorkflowObservation {
   readonly result: JsonValue;
   readonly limitations: readonly string[];
@@ -100,21 +86,18 @@ export interface ComposedWorkflowObservation {
   readonly evidenceLinks?: readonly string[];
 }
 
-/** A composed outcome; only a stopped failure carries its admitted observation. */
 export type ComposedWorkflowResult =
   AnalysisResultWithSources<ComposedWorkflowObservation> & {
     readonly partial?: ComposedWorkflowObservation;
   };
 
 export interface WorkflowAnalysisPort extends AnalysisOperationPort {
-  /** Publish caveats only after admitting an observation for a workflow item. */
   recordItemLimitations?(
     operation: AnalysisOperation,
     execution: Pick<AnalysisExecution, "provider" | "limitations">,
   ): void;
 }
 
-/** Retain the limits of exactly the observations used by one composed call. */
 export const executeComposedWorkflow = async (
   analysis: AnalysisOperationPort,
   execute: (observed: WorkflowAnalysisPort) => EnhancedResult,
@@ -139,8 +122,6 @@ export const executeComposedWorkflow = async (
         limitation,
       } satisfies SourceLimitation;
       if (budget?.perItemOperations.has(operation) === true) {
-        // Reject oversized text before allocating a grouping key. Complete
-        // caveats are already retained by the export's per-function owner.
         const maxBytes = budget.maxBytes ?? 8_000;
         const bytes = jsonStringByteLength(limitation, maxBytes);
         if (bytes > maxBytes) {
@@ -249,11 +230,9 @@ export const executeComposedWorkflow = async (
   );
 };
 
-/** Scope of the exact-address reference lookups composed by trace_feature. */
 const TRACE_FEATURE_REFERENCE_LIMITATION =
   "Reference queries cover only each matched start address, not interior bytes of strings and procedures. Empty references and truncated: false do not establish complete reference coverage.";
 
-/** Build the shared Evidence record for a successful composed binary workflow. */
 export interface WorkflowEvidenceInput {
   readonly target: BinaryTarget | undefined;
   readonly operation: AnalysisOperation;
@@ -271,7 +250,6 @@ const workflowLimitations = (operation: AnalysisOperation): readonly string[] =>
     ? [WORKFLOW_DERIVATION_LIMITATION, TRACE_FEATURE_REFERENCE_LIMITATION]
     : [WORKFLOW_DERIVATION_LIMITATION];
 
-/** A workflow without an open target derives only from the Evidence it links. */
 const workflowSubject = (target: BinaryTarget | undefined) =>
   target ?? unknownTarget("derived-from-linked-evidence");
 
@@ -313,7 +291,6 @@ type WorkflowEvidenceContext = Omit<
   "result" | "upstreamLimitations" | "upstreamEvidenceLinks"
 >;
 
-/** Build Evidence from a composed observation after its delivery or recovery checks. */
 export const createObservedWorkflowEvidence = (
   context: WorkflowEvidenceContext,
   observation: ComposedWorkflowObservation,
@@ -349,9 +326,6 @@ const admitWorkflowRecovery = (
     limitations: observation.limitations,
     links: observation.evidenceLinks ?? [],
   };
-  // The completed result can also generate a location per batch item and
-  // the workflow profile embeds the upstream profile. Admit these copies
-  // before constructing or hashing the recovery Evidence.
   const shell = evidenceEnvelopeForAdmission(
     workflowSubject(evidenceInput.target),
     REA_WORKFLOW_PROVIDER,
@@ -386,7 +360,6 @@ const admitWorkflowRecovery = (
   return admitRecovery(admissionInput, evidenceInput.operation, additional);
 };
 
-/** Experimental shared recovery of a workflow that completed before source admission. */
 export const retainComposedWorkflowSources = (
   recordEvidence: Parameters<typeof retainAnalysisResultSources>[1],
   result: Awaited<ReturnType<typeof executeComposedWorkflow>>,
@@ -432,7 +405,6 @@ export const retainComposedWorkflowSources = (
   return retained;
 };
 
-/** Retain a stopped workflow's admitted observation as partial workflow Evidence on its failure. */
 export const retainPartialWorkflowEvidence = (
   outcome: ComposedWorkflowResult,
   context: WorkflowEvidenceContext,
@@ -461,7 +433,6 @@ export const retainPartialWorkflowEvidence = (
     return;
   }
   const evidence = createObservedWorkflowEvidence(context, outcome.partial);
-  // A partial observation the failing read already reported stays its own.
   outcome.error.retainPartialObservation(evidence);
 };
 
@@ -481,7 +452,6 @@ const batchProcedureLocations = (result: JsonValue): EvidenceLocation[] => {
   return [...addresses].map((address) => ({ kind: "address", address }));
 };
 
-/** Convert workflow Evidence into its exact replay binding, when it has a profile. */
 export const workflowSnapshotRecord = (
   evidence: Evidence,
   operation: AnalysisOperation,
@@ -515,11 +485,9 @@ interface WorkflowUnknownInput {
   readonly result: JsonValue;
   readonly evidenceId: string;
   readonly recordUnknown: UnknownRegistryPort["recordUnknown"] | undefined;
-  /** The caller confirmed the completed Evidence is in its investigation. */
   readonly evidenceRetained?: boolean;
 }
 
-/** Retain residual workflow questions using the shared investigation policy. */
 export const recordWorkflowUnknowns = ({
   name,
   result,

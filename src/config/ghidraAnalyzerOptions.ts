@@ -5,8 +5,6 @@ export const MAX_GHIDRA_ANALYZER_OPTIONS = 32;
 export const MAX_GHIDRA_ANALYZER_OPTION_NAME_LENGTH = 120;
 export const MAX_GHIDRA_ANALYZER_OPTION_STRING_LENGTH = 1024;
 
-// Names are passed to Ghidra exactly, inside a JSON file, so only characters
-// that cannot appear in a registered Ghidra option name are refused.
 const ghidraOptionNameSchema = z
   .string()
   .min(1)
@@ -16,11 +14,6 @@ const ghidraOptionNameSchema = z
     "must be an exact Ghidra name without leading or trailing whitespace or control characters",
   );
 
-/**
- * A JSON value for one analyzer option. Ghidra checks it against the option's
- * registered type; a JSON integer beyond 2^53 - 1 would lose precision before
- * reaching Ghidra, so 64-bit integers that large are written as decimal strings.
- */
 export const ghidraAnalyzerOptionValueSchema = z.union([
   z.boolean(),
   z
@@ -38,7 +31,6 @@ export type GhidraAnalyzerOptionValue = z.infer<
   typeof ghidraAnalyzerOptionValueSchema
 >;
 
-/** One analyzer option override, in the order REA commits and applies them. */
 export interface GhidraAnalyzerOption {
   readonly analyzer: string;
   readonly option: string;

@@ -19,7 +19,6 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 
-/** Clip listed summary text and record when any field exceeds its limit. */
 export const createSummaryTextBound = (maximum: number) => {
   let truncated = false;
   function clip(value: string, limit?: number): string;
@@ -44,7 +43,6 @@ export const createSummaryTextBound = (maximum: number) => {
   };
 };
 
-/** Point to parent Evidence when a summary only includes part of a collection. */
 export const omissionNotice = (
   { items, omitted }: BoundedList<unknown>,
   subject: string,
@@ -58,7 +56,6 @@ export const omissionNotice = (
   ];
 };
 
-/** Exact text pages use UTF-16 code-unit offsets without splitting surrogate pairs. */
 export const analysisTextPageItemSchema = z.strictObject({
   text: z.string(),
   unit: z.literal("utf16-code-units"),
@@ -95,7 +92,6 @@ const projectAnalysisTextRange = (
   });
 };
 
-/** Slice text by UTF-16 code units without losing a partial Unicode character. */
 export const analysisTextPage = (
   body: string,
   offset: number,
@@ -106,11 +102,6 @@ export const analysisTextPage = (
     maxEnd > start && splitsSurrogatePair(body, maxEnd) ? maxEnd - 1 : maxEnd,
   );
 
-/**
- * Slice text up to both the code-unit limit and ANALYSIS_VIEW_PAGE_BYTES for
- * the caller's envelope, keeping complete characters and advancing at least
- * one complete character when the envelope itself leaves no budget.
- */
 export const byteBoundedAnalysisTextPage = (
   body: string,
   page: { readonly offset: number; readonly limit: number },
@@ -139,7 +130,6 @@ export const byteBoundedAnalysisTextPage = (
   });
 };
 
-/** Project a byte-bounded text view whose result matches `{ ...base, item, coverage }`. */
 export const byteBoundedTextItemView = <
   Base extends {
     readonly view: { readonly offset: number; readonly limit: number };
