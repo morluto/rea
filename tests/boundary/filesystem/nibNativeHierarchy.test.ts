@@ -226,7 +226,6 @@ describe.skipIf(!xcodeIbtoolAvailable)(
   },
 );
 
-// Selected by the existing native Apple CI job; no workflow change is needed.
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {

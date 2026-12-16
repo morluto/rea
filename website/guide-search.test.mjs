@@ -3,8 +3,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-// Run after website.py check with REA_BROWSER_EXECUTABLE set to Chromium.
-test("guide search retries, reuses its index and opens the matching heading", async (t) => {
+await test("guide search retries, reuses its index and opens the matching heading", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });

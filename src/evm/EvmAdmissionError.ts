@@ -17,7 +17,6 @@ const EVM_ADMISSION_CODES = [
 
 type EvmAdmissionCode = (typeof EVM_ADMISSION_CODES)[number];
 
-/** EVM limiter, worker, or metadata admission failure. `code` is the stable identity. */
 export class EvmAdmissionError extends AdmissionError<EvmAdmissionCode> {
   readonly _tag = "EvmAdmissionError";
   override name = this._tag;

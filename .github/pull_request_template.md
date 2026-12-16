@@ -131,7 +131,7 @@ authority questions before requesting integration. -->
 - [ ] User-visible CLI/MCP changes include representative output.
 - [ ] I checked the final diff for secrets, unrelated cleanup, and unsupported claims.
 - [ ] I ran every test, build, or measurement needed to validate this change, reported a browser, GPU, or environment gap only when that runtime or hardware is unavailable, and reported the checks I ran and their results without presenting inferred correctness or speedups as measured.
-- [ ] Comments explain constraints or non-obvious decisions; task history and conversations stay out of code and docs.
+- [ ] New code expresses constraints in behavior and tests. Required directives and notices are preserved. Task history stays in the PR.
 - [ ] Documentation is concise and factual, without punchy slogans or promotional language.
 - [ ] This change fixes the root cause and follows the engineering rules in [AGENTS.md](https://github.com/morluto/rea/blob/main/AGENTS.md#architecture-and-cleanup).
 - [ ] Formatted input is interpreted once at the owning boundary, and consumers use the owner's parsed facts. See [Interpret boundary facts once](https://github.com/morluto/rea/blob/main/docs/development/tool-design.md#interpret-boundary-facts-once).

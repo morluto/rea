@@ -13,16 +13,10 @@ export const OPUS_HEAD = Buffer.from("OpusHead", "latin1");
 export const RIFF_MAGIC = Buffer.from("RIFF", "latin1");
 export const WAVE_MAGIC = Buffer.from("WAVE", "latin1");
 export const BINK2_MAGIC = Buffer.from("KB2", "latin1");
-/** `WAVE_FORMAT_XMA2` in the public Windows SDK headers. */
 export const WAVE_FORMAT_XMA2 = 0x166;
-/** `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` and its 32-byte header. */
 export const VK_PIPELINE_CACHE_HEADER_VERSION_ONE = 1;
 export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
 
-/**
- * An Ogg capture pattern whose first page packet begins with OpusHead.
- * The segment table must fit the prefix so the packet start is visible.
- */
 export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
   if (!matchesMagic(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
   if (prefix[4] !== 0) return false;
@@ -43,13 +37,6 @@ export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
-/**
- * `RIFF` / `WAVE` whose first `fmt ` chunk declares tag 0x166. Only the
- * contiguous leading WAVE layout (fmt at offset 12) is claimed here. The
- * claim needs only the bytes through that tag (offset 22), so a file cut off
- * inside the fmt fields is still recognized and its reader reports it as
- * truncated.
- */
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
 export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
   if (!matchesMagic(prefix, RIFF_MAGIC)) return false;
@@ -66,11 +53,6 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
   return readUint16At(prefix, 20, true) === WAVE_FORMAT_XMA2;
 };
 
-/**
- * `KB2` plus a lowercase revision letter, the signature form Bink 2 files
- * use. A shorter-than-header file is still claimed so that inspection can
- * report it as truncated instead of unrecognized.
- */
 export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];
   return (
@@ -81,12 +63,6 @@ export const hasBink2Header = (prefix: Uint8Array): boolean => {
   );
 };
 
-/**
- * `VkPipelineCacheHeaderVersionOne`: header size 32 and version 1. There is
- * no magic; only this exact VersionOne size and version pair is claimed. The
- * pair is the signature, so a file cut off after it is still recognized and
- * its reader reports the header as truncated.
- */
 export const hasVulkanPipelineCacheHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= 8 &&
   readUint32At(prefix, 0, true) === VK_PIPELINE_CACHE_HEADER_SIZE &&

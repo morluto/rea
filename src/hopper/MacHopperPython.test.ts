@@ -37,7 +37,6 @@ const unset = commandFailure(
 
 type Image = Awaited<ReturnType<MacHopperPythonHost["image"]>>;
 
-/** A host whose commands and paths are fixed by the test. */
 const fakeHost = ({
   pythonPath = unset,
   images = {},
@@ -235,7 +234,6 @@ describe("macOS Hopper Python check", () => {
       LAUNCHER,
     );
 
-    // The trimmed path exists; the stored one does not.
     expect(check).toMatchObject({
       ok: false,
       classification: "config_drift",
@@ -359,7 +357,6 @@ describe("macOS Hopper bundle identity", () => {
   );
 });
 
-/** Headers of the images that Hopper 6.6.2 accepted or refused (#7954). */
 const thin = (cpuType: number, fileType: number): Buffer => {
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0);
@@ -367,7 +364,6 @@ const thin = (cpuType: number, fileType: number): Buffer => {
   header.writeUInt32LE(fileType, 12);
   return header;
 };
-/** A FAT table alone, whose declared slices lie past the end of the file. */
 const fatTable = (...cpuTypes: readonly number[]): Buffer => {
   const header = Buffer.alloc(8 + cpuTypes.length * 20);
   header.writeUInt32BE(0xcafebabe, 0);
@@ -381,7 +377,6 @@ const fatTable = (...cpuTypes: readonly number[]): Buffer => {
   });
   return header;
 };
-/** A complete universal image: the table and a thin image at each slice. */
 const fat = (...cpuTypes: readonly number[]): Buffer => {
   const image = Buffer.alloc(0x4000 * cpuTypes.length + 0x1000);
   fatTable(...cpuTypes).copy(image);
@@ -390,14 +385,12 @@ const fat = (...cpuTypes: readonly number[]): Buffer => {
   );
   return image;
 };
-/** A thin header that declares load commands the file does not contain. */
 const thinWithMissingCommands = (cpuType: number): Buffer => {
   const header = thin(cpuType, 6);
   header.writeUInt32LE(1, 16);
   header.writeUInt32LE(0x48, 20);
   return header;
 };
-/** `sysctl -n hw.optional.arm64` as Apple silicon, Intel or a failed read. */
 const hardware = (
   answer: "apple-silicon" | "intel" | "unreadable",
 ): typeof execFileOutput =>
@@ -435,7 +428,6 @@ const systemHost = (
     },
   });
 
-/** Classify `path` for the host a Hopper executable (if any) establishes. */
 const imageOn = async (
   host: MacHopperPythonHost,
   path: string,
@@ -447,12 +439,10 @@ describe("macOS Hopper Python host", () => {
     ["an arm64 library", "arm64", thin(ARM64, 6), "compatible"],
     ["a universal library", "arm64", fat(X86_64, ARM64), "compatible"],
     ["a Python executable", "arm64", thin(ARM64, 2), "compatible"],
-    // Without Hopper's executable, Rosetta cannot be ruled out.
     ["another architecture", "arm64", thin(X86_64, 6), "unknown"],
     ["a fat file without this host", "arm64", fat(X86_64), "unknown"],
     ["text", "arm64", Buffer.from("not a library\n"), "incompatible"],
     ["an empty file", "arm64", Buffer.alloc(0), "incompatible"],
-    // Complete structure, not a CPU type alone, establishes an image.
     [
       "a FAT table without its slices",
       "arm64",
@@ -479,11 +469,8 @@ describe("macOS Hopper Python host", () => {
   });
 
   it.each<readonly [Parameters<typeof hardware>[0], string, Buffer, string]>([
-    // x64 REA under Rosetta; Hopper's own executable is not given.
     ["apple-silicon", "an arm64 library", thin(ARM64, 6), "compatible"],
-    // Hopper's "Open using Rosetta" choice is not observed.
     ["apple-silicon", "an x86_64 library", thin(X86_64, 6), "unknown"],
-    // An Intel Hopper cannot load arm64 code.
     ["intel", "an arm64 library", thin(ARM64, 6), "incompatible"],
     ["intel", "an x86_64 library", thin(X86_64, 6), "compatible"],
     ["intel", "a universal library", fat(ARM64, X86_64), "compatible"],
@@ -505,7 +492,6 @@ describe("macOS Hopper Python host", () => {
   );
 
   it.each<readonly [string, Buffer, string, Buffer, string]>([
-    // LaunchServices runs an x86_64-only Hopper under Rosetta.
     [
       "an x86_64-only Hopper",
       thin(X86_64, 2),
@@ -520,7 +506,6 @@ describe("macOS Hopper Python host", () => {
       thin(ARM64, 6),
       "incompatible",
     ],
-    // A universal Hopper runs natively unless set to open using Rosetta.
     [
       "a universal Hopper",
       fat(X86_64, ARM64),
@@ -568,7 +553,6 @@ describe("macOS Hopper Python host", () => {
   it("keeps an image unknown when its command table exceeds the shared bound", async () => {
     const path = join(await createTestTempDirectory("rea-hopper-py-"), "image");
     const header = thin(ARM64, 6);
-    // 17 MiB of declared commands, inside the file but above the 16 MiB bound.
     header.writeUInt32LE(1, 16);
     header.writeUInt32LE(17 * 1024 * 1024, 20);
     await writeFile(path, header);
@@ -682,7 +666,6 @@ describe("macOS Hopper Python host", () => {
     const closed = scope.close().then(() => order.push("closed"));
     await Promise.all([read, closed]);
 
-    // Closing waits for the admitted read, so a close it fails is retried and reported.
     expect(order).toEqual(["read", "closed"]);
     expect((await read).state).toBe("compatible");
   });

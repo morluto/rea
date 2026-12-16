@@ -22,7 +22,6 @@ const field = (text: string | Buffer) => {
   return Buffer.concat([u64(bytes.length), bytes]);
 };
 
-/** The documented version 1 encoding, written out independently of the owner. */
 const specified = (...records: readonly Buffer[]) =>
   createHash("sha256")
     .update(
@@ -55,7 +54,6 @@ describe("directory tree digest", () => {
   it("hashes the empty directory as the header with no members", () => {
     expect(directoryTreeDigest([])).toBe(specified());
     expect(directoryTreeDigest([])).toBe(
-      // printf "rea-directory-tree\0\0\0\0\1" plus eight zero bytes, through shasum -a 256.
       "b28a57a57239d69019456fc9079821c5f31911fc656d15ff77703cb13991b3b6",
     );
   });
@@ -88,8 +86,6 @@ describe("directory tree digest", () => {
   });
 
   it("orders by UTF-8 bytes, which is code point order, not UTF-16 order", () => {
-    // U+FF61 sorts before U+1F600 by code point; UTF-16 code units would
-    // place the surrogate pair 0xD83D first.
     const records: DirectoryTreeRecord[] = [
       { kind: "directory", path: "\u{1F600}" },
       { kind: "directory", path: "｡" },
@@ -138,7 +134,6 @@ describe("directory tree digest", () => {
   });
 
   it("keeps file and symlink fields unambiguous", () => {
-    // A path whose bytes spell another record's fields cannot collide.
     expect(directoryTreeDigest([{ kind: "directory", path: "a" }])).not.toBe(
       directoryTreeDigest([{ kind: "directory", path: "a\u0002" }]),
     );
@@ -158,8 +153,6 @@ describe("directory tree digest", () => {
     expect(
       directoryTreeDigest([{ kind: "directory", path: composed }]),
     ).not.toBe(directoryTreeDigest([{ kind: "directory", path: decomposed }]));
-    // Two members that share a normalized spelling stay two members, so
-    // swapping their contents changes the identity.
     const tree = (left: string, right: string) =>
       directoryTreeDigest([
         { kind: "file", path: composed, sha256: fileSha(left) },

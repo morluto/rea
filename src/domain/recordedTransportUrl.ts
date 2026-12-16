@@ -1,8 +1,6 @@
-/** Raw coordinates are independent of WHATWG's normalized origin and pathname. */
 export interface RecordedTransportUrl {
   readonly origin: string | null;
   readonly path: string | null;
-  /** WHATWG query spelling, retaining an explicit empty delimiter; selected only on request. */
   readonly query?: string;
   readonly credentials:
     | { readonly start: number; readonly end: number }
@@ -19,7 +17,6 @@ export const parseRecordedTransportUrl = (
   value: string,
   options: {
     readonly includeQuery?: boolean;
-    /** Recorded request context for credential interpretation, never projected identity. */
     readonly credentialBaseUrl?: string;
   } = {},
 ): RecordedTransportUrl => {
@@ -29,12 +26,9 @@ export const parseRecordedTransportUrl = (
       ? null
       : URL.parse(options.credentialBaseUrl);
   if (credentialBase !== null) {
-    // Inherited request authentication is not part of a relative header's text.
     credentialBase.username = "";
     credentialBase.password = "";
   }
-  // Resolve references only to recognize credentials (including WHATWG's
-  // backslash/control-character spellings), never to supply a projected origin.
   const parsed =
     credentialBase === null
       ? (absolute ?? URL.parse(value, "https://rea.invalid"))
@@ -43,9 +37,6 @@ export const parseRecordedTransportUrl = (
     parsed !== null && (parsed.username !== "" || parsed.password !== "");
   const origin =
     absolute !== null && absolute.origin !== "null" ? absolute.origin : null;
-  // Special-scheme references can open the authority with slashes or
-  // backslashes. The base is used to recognize credentials, never to
-  // serialize the authority or discard an explicit port.
   const relativePrefix =
     absolute === null &&
     (credentialBase === null ||
@@ -86,8 +77,6 @@ export const parseRecordedTransportUrl = (
         : hasCredentials
           ? "ambiguous"
           : null;
-  // Only an explicit, unpadded scheme://authority has a recorded absolute path.
-  // Backslashes are authority/path separators for special schemes in WHATWG.
   if (
     origin === null ||
     !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(value) ||
@@ -115,7 +104,6 @@ export const parseRecordedTransportUrl = (
   };
 };
 
-/** WHATWG form decoding; native fallback preserves replacement behavior on malformed escapes/UTF-8. */
 const formComponent = (raw: string): string => {
   if (!/[%+\uD800-\uDFFF]/u.test(raw)) return raw;
   if (!/[\uD800-\uDFFF]/u.test(raw)) {
@@ -128,7 +116,6 @@ const formComponent = (raw: string): string => {
   return new URLSearchParams(`value=${raw}`).get("value") ?? "";
 };
 
-/** Separator coordinates shared by name projection and selected-value matching. */
 function* queryFields(
   query: string,
 ): IterableIterator<readonly [number, number, number]> {
@@ -144,7 +131,6 @@ function* queryFields(
   }
 }
 
-/** Scan one field at a time; selection avoids decoding unrelated values. */
 export function* iterateUrlQueryParameters(
   query: string,
   selected?: ReadonlyMap<string, unknown> | ReadonlySet<string>,
@@ -159,7 +145,6 @@ export function* iterateUrlQueryParameters(
   }
 }
 
-/** A single-valued form query: identical decoded repeats agree; conflicting values remain unknown. */
 export const singleQueryValues = (
   query: string | undefined,
 ): ReadonlyMap<string, string> | undefined => {
@@ -171,7 +156,6 @@ export const singleQueryValues = (
   return values;
 };
 
-/** WHATWG form-query names, preserving order, repeats and empty names without decoding values. */
 export function* parseUrlQueryParameterNames(
   query: string,
 ): IterableIterator<string> {
@@ -179,7 +163,6 @@ export function* parseUrlQueryParameterNames(
     yield formComponent(query.slice(start, nameEnd));
 }
 
-/** Scan a raw path once, retaining only caller-selected coordinates. */
 export const recordedPathSegments = (
   path: string,
   indexes: Iterable<number>,
@@ -204,7 +187,6 @@ export const recordedPathSegments = (
   return result;
 };
 
-/** Exclude only transport userinfo while retaining the remaining recorded URL spelling. */
 export const redactRecordedTransportUrl = (
   value: string | null,
 ): {
@@ -212,7 +194,6 @@ export const redactRecordedTransportUrl = (
   readonly url_credentials_redacted: boolean;
 } => {
   if (value === null) return { url: null, url_credentials_redacted: false };
-  // Interpret leading padding for credentials while keeping it in the observation.
   const candidate = value.trimStart();
   const { credentials } = parseRecordedTransportUrl(candidate);
   if (credentials === null)

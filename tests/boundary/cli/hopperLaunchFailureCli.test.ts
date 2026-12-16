@@ -12,7 +12,6 @@ printf 'Cannot launch Hopper!\\nDocument state is unknown.\\n' >&2
 exit 2
 `;
 
-/** The private runtime directory a failed launch reports as retained. */
 const RetainedRuntime = z.object({
   details: z.object({
     diagnostics: z.object({
@@ -26,7 +25,6 @@ const RetainedRuntime = z.object({
 });
 
 describe("Hopper launcher failure through the one-shot CLI", () => {
-  // Hopper target leases are acquired only for the macOS launcher route.
   workspaceCliTest.skipIf(process.platform !== "darwin")(
     "exits after a retained-cleanup failure and releases the target to a retry",
     async ({ cli, workspace }) => {
@@ -40,10 +38,6 @@ describe("Hopper launcher failure through the one-shot CLI", () => {
       const loaderArgs = ["--probe"];
       try {
         for (const attempt of ["first", "retry"]) {
-          // The one-shot CLI keeps the lease while cleanup is incomplete, and
-          // the operating system releases it when that process exits. The
-          // file's shared process does not exit between commands, so each
-          // attempt needs its own process.
           const result = await cli.run({
             freshProcess: true,
             arguments: [

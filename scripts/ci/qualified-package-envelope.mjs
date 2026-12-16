@@ -21,14 +21,12 @@ const MANIFEST_KEYS = [
   "sha256",
 ].sort();
 
-/** Construct the immutable envelope; semantic release intent belongs to qualification. */
 export function createVerifiedPackageEnvelope(metadata) {
   const manifest = { schemaVersion: 2, ...metadata };
   validateManifestShape(manifest);
   return manifest;
 }
 
-/** Validate a retained package against the current checkout and workflow attempt. */
 export async function validateVerifiedPackageEnvelope({
   directory,
   sourceSha,
@@ -56,8 +54,6 @@ export async function validateVerifiedPackageEnvelope({
   validateManifestShape(manifest, allowLegacyManifest);
   assertEqual(manifest.sourceSha, sourceSha, "source SHA");
   assertEqual(manifest.runId, runId, "workflow run ID");
-  // A successful producer may belong to an earlier attempt when only failed
-  // publisher jobs are rerun. The workflow still requires same-run qualification.
   if (manifest.runAttempt > runAttempt)
     throw new Error("Verified package workflow run attempt is from the future");
   assertEqual(manifest.platform, "linux", "verifier platform");
@@ -65,8 +61,6 @@ export async function validateVerifiedPackageEnvelope({
   assertEqual(manifest.packageVersion, packageVersion, "package version");
   assertEqual(manifest.nodeVersion, nodeVersion, "Node.js version");
 
-  // The artifact format deliberately fixes the name; no manifest value can
-  // redirect validation to another path.
   const tarball = resolve(directory, TARBALL_NAME);
   const digest = await sha256File(tarball);
   assertEqual(manifest.sha256, digest, "tarball SHA-256");
@@ -131,7 +125,6 @@ export async function sha256File(path) {
   return hash.digest("hex");
 }
 
-/** Require the registry to serve the exact archive selected for publication. */
 export async function verifyPublishedPackageIntegrity(tarball, integrity) {
   const hash = createHash("sha512");
   for await (const chunk of createReadStream(tarball)) hash.update(chunk);
@@ -141,7 +134,6 @@ export async function verifyPublishedPackageIntegrity(tarball, integrity) {
     );
 }
 
-/** Bind each consumer to the checked-out source and the same workflow run. */
 export async function workflowPackageIdentity() {
   const sourceSha = process.env.GITHUB_SHA;
   if (sourceSha === undefined || !/^[a-f0-9]{40}$/u.test(sourceSha))

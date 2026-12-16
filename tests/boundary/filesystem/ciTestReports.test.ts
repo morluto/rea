@@ -31,8 +31,6 @@ const expectNoTimingHistory = (root: string) =>
     code: "ENOENT",
   });
 
-// Each report invocation owns its CI state and summary destination. Inherited
-// workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},
@@ -148,8 +146,6 @@ const needsValue = (
     ? String(conditionValue(expression, { needs }))
     : expression;
 
-// The selected PR matrix runs source tests itself. Only a complete fast
-// suite needs a separate source result, on both PRs and scheduled runs.
 async function expectShardResults(
   command: string,
   gate: Record<string, string>,
@@ -380,7 +376,6 @@ it("publishes timing history only for complete runs on the default branch", asyn
     ["workflow_dispatch", "stable", "refs/heads/feature", false],
     ["push", "stable", "refs/heads/main", false],
     ["push", "stable", "refs/tags/stable", false],
-    // Isolate event restrictions even when the ref matches.
     ["pull_request", "main", "refs/heads/main", false],
     ["pull_request_target", "main", "refs/heads/main", false],
     ["workflow_call", "main", "refs/heads/main", false],
@@ -533,7 +528,6 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   await expectNoTimingHistory(root);
 });
 
-// Let the real reporter decide whether the workflow supplied enough coverage.
 async function inventoryReport(root: string) {
   const env = (await workflow()).test.steps.find(isTestReport)?.env;
   if (!env) throw new Error("Missing portable test report environment");
@@ -756,7 +750,6 @@ it("selects the Python producer job from the CI tier and scope outputs", async (
       ["full", "false", "false", null],
       ["warm", "true", "false", null],
       ["reused", "false", "false", null],
-      // Vary each scope separately to isolate the job guards from the planner.
       ["fast", "false", "true", "python"],
       ["full", "false", "true", null],
       ["full", "true", "false", "static-deep"],
@@ -1116,7 +1109,6 @@ it("recovers complete module costs from real blob reports without executing test
   expect(failedRun.summary).toContain('- "sample.test.js"');
   expect(failedRun.stdout).toContain("Failed test modules reported: 1.");
   expect(failedRun.stdout).toContain('- "sample.test.js"');
-  // A successful workflow status cannot override the failed blob merge report.
   await expect(executeTimingReport(root)).rejects.toMatchObject({ code: 1 });
   const rejectedSummary = await readFile(join(root, "summary.md"), "utf8");
   expect(rejectedSummary).toContain("## Merged test diagnostics");
@@ -1249,9 +1241,7 @@ it("verifies exactly the selected subset and never publishes it as timing histor
   expect(passed.summary).toContain("Portable tests: 2 selected files.");
   expect(passed.summary).toContain("is not a successful timing baseline");
   expect(passed.summary).not.toContain("Successful timing history");
-  // A subset is not a complete-suite timing baseline.
   await expectNoTimingHistory(root);
-  // Missing, unplanned (even if tracked) and duplicate files fail.
   for (const names of [
     ["src/a.test.ts"],
     ["src/a.test.ts", "tests/b.test.ts", "tests/unselected.test.ts"],
@@ -1260,7 +1250,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     await expect(run(names)).rejects.toMatchObject({
       stderr: expect.stringContaining("Incomplete selected test inventory"),
     });
-  // A full plan keeps the complete tracked inventory and its history.
   const full = { version: 3, mode: "full", reason: "Shared" };
   await expect(
     run(["src/a.test.ts", "tests/b.test.ts"], full),
@@ -1271,7 +1260,6 @@ it("verifies exactly the selected subset and never publishes it as timing histor
   await expect(readFile(timingHistoryPath(root), "utf8")).resolves.toContain(
     "tests/unselected.test.ts",
   );
-  // An unreadable plan fails closed.
   for (const plan of [
     { ...selection, version: 2 },
     { ...selection, files: [] },

@@ -135,7 +135,6 @@ const runCodecWithHeldStderr = async (
     controller.abort(cause);
     throw cause;
   } finally {
-    // Join even when an assertion or the test-owned pipe release fails.
     await operation;
   }
   const result = await operation;
@@ -279,8 +278,6 @@ it("stops a held drain after late output exceeds budget but keeps the exit prima
   });
   expect(error.diagnostics?.stderr).toContain("physical exit 7");
   expect(error.capturedOutput?.truncated).toBe(true);
-  // The descendant still holds stderr. Letting the deadline stop the drain
-  // would retain the same primary exit, so check that deadline never fired.
   expect(deadline?.aborted).toBe(false);
 });
 

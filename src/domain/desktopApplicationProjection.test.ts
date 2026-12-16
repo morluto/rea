@@ -19,7 +19,6 @@ const row = (path: string, facts: DesktopFact[]): DesktopFile => ({
   issues: [],
 });
 
-// Every fact kind, including the IL2CPP pair that offers a native probe.
 const facts: DesktopFact[] = [
   { kind: "pe-cli-directory", offset: 0, value: { rva: 1, bytes: 72 } },
   {

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,6 @@ const directDependencies = (rootPackage) => ({
 
 const installedPackageKey = (name) => `node_modules/${name}`;
 
-/** Check required direct packages against npm's lockfiles and the installed tree. */
 const dependencyInstallProblems = (root, rootLock, installedLock) => {
   const rootPackage = rootLock.packages?.[""];
   if (rootPackage === undefined)
@@ -43,12 +42,24 @@ const dependencyInstallProblems = (root, rootLock, installedLock) => {
         ];
       if (actual !== expected)
         return [`${name}: installed ${actual}, expected ${expected}`];
-      const manifest = statSync(resolve(root, key, "package.json"), {
-        throwIfNoEntry: false,
-      });
-      return manifest?.isFile()
+      const manifestPath = resolve(root, key, "package.json");
+      const manifest = statSync(manifestPath, { throwIfNoEntry: false });
+      if (!manifest?.isFile())
+        return [`${name}: installed package.json is missing`];
+      const contents = readFileSync(manifestPath, "utf8");
+      let installedVersion;
+      try {
+        installedVersion = JSON.parse(contents)?.version;
+      } catch {
+        return [`${name}: installed package.json is not valid JSON`];
+      }
+      if (typeof installedVersion !== "string" || installedVersion.length === 0)
+        return [`${name}: installed package.json has no version`];
+      return installedVersion === expected
         ? []
-        : [`${name}: installed package.json is missing`];
+        : [
+            `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
+          ];
     });
 };
 

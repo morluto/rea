@@ -1,9 +1,3 @@
-/**
- * Plain descriptions of the external tools REA can use but does not install.
- * Setting one up is the person's decision, so a repair for a missing tool
- * starts with what it is and what setting it up installs, for the agent to
- * explain before asking.
- */
 export const EXTERNAL_TOOL_ABOUT = {
   adb: "adb is Android's command-line tool for talking to phones and emulators; setting it up installs Google's Android SDK Platform-Tools.",
   agentenv:
@@ -51,11 +45,9 @@ export const EXTERNAL_TOOL_ABOUT = {
 
 export type ExternalToolName = keyof typeof EXTERNAL_TOOL_ABOUT;
 
-/** The sentence that keeps the install decision with the person. */
 export const ASK_BEFORE_INSTALLING =
   "Explain this to the person and ask before installing it.";
 
-/** Repair for a tool that is not set up: what it is, ask first, then the steps. */
 export const toolSetupRemediation = (
   tool: ExternalToolName,
   steps: string,

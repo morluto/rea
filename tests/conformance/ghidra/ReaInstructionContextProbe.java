@@ -14,7 +14,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
 
-/** Real ARM/Thumb decoding; only the unavailable context value is injected. */
 public class ReaInstructionContextProbe extends GhidraScript {
     @Override
     public void run() throws Exception {
@@ -47,8 +46,6 @@ public class ReaInstructionContextProbe extends GhidraScript {
         check(inspect, bridge, arm, "0", 4, "1eff2fe1", "TMode");
         check(inspect, bridge, thumb, "1", 2, "7047", "TMode");
 
-        // getValue includes language defaults. Inject only its unavailable result,
-        // preserving the real instruction, register, language and all other APIs.
         Program original = currentProgram;
         ProgramContext unavailable = (ProgramContext) Proxy.newProxyInstance(
             ProgramContext.class.getClassLoader(), new Class<?>[] { ProgramContext.class },
@@ -77,7 +74,6 @@ public class ReaInstructionContextProbe extends GhidraScript {
         var context = currentProgram.getProgramContext();
         context.setValue(mode, standard, standard.add(3), BigInteger.ZERO);
         require(disassemble(standard), "MIPS32 instruction decoded");
-        // MIPS32 flow may have decoded following bytes in the default mode.
         clearListing(compressed, compressed.add(3));
         context.setValue(mode, compressed, compressed.add(1), BigInteger.ONE);
         require(disassemble(compressed), "MIPS16 instruction decoded");

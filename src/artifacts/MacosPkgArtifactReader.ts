@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
@@ -676,9 +677,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip, unaccounted
-    // header, TOC or heap bytes, a non-file record's unexposed heap extent,
-    // or any refusal that left content unread keeps coverage unknown.
     const unexamined =
       extentLimitations.length > 0 ||
       unexposedExtents.length > 0 ||
@@ -1329,7 +1327,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       output.once("close", () => signal.removeEventListener("abort", onAbort));
-      if (signal.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
     }
     return output;
   }

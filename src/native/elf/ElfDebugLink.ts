@@ -87,7 +87,6 @@ const untrustedName = (
   trust: "observed-untrusted",
 });
 
-/** Continue a GNU debuglink CRC32 over the next streamed chunk. */
 export const continueGnuDebuglinkCrc32 = (
   value: number,
   chunk: Buffer,
@@ -98,7 +97,6 @@ const isRethrownBudget = (cause: unknown): boolean =>
   isParseLimit(cause, "elf-notes") ||
   cause instanceof BinaryResourceFailure;
 
-/** The caller's directory budgets: decoded section names count against max_file_bytes. */
 const directoryBudgets = (
   input: InspectElfDebugLinkInput,
 ): NativeDirectoryBudgets => ({
@@ -183,8 +181,6 @@ const readLinkName = async (
   const found = prefix.indexOf(0);
   if (found >= 0 || prefix.length < prefixLength) return { prefix, nul: found };
 
-  // An overlong name can still have a usable CRC or build ID. Find its
-  // actual terminator without retaining the unreportable name.
   for (let offset = prefix.length; offset < location.bytes;) {
     const length = Math.min(
       LINK_NAME_SCAN_CHUNK_BYTES,
@@ -241,7 +237,7 @@ const parseDebuglink = async (
   const { prefix, nul } = await readLinkName(
     source,
     location,
-    3 + DEBUGLINK_CRC_BYTES, // At most three bytes of alignment before the CRC.
+    3 + DEBUGLINK_CRC_BYTES,
   );
   if (nul < 0)
     return closedDebuglink(
@@ -419,7 +415,6 @@ const observeBuildId = (
   }
   const { sources, oversized, unreadableStorage } = notes;
   const ids = [...new Set(sources.map(({ hex }) => hex))];
-  // Retain readable ids and their note locations when identity is incomplete.
   if (unreadableStorage !== null || oversized)
     return {
       buildId: {
@@ -538,13 +533,10 @@ const candidateSections = (
     const named = sections.filter((section) =>
       names.some((name) => name === section.name),
     );
-    // A declaration whose range is not inside the file does not supply that
-    // content, so its presence stays unknown rather than present.
     if (named.some((section) => section.file_backed)) return "present";
     if (named.length > 0) return "unknown";
     return namesComplete ? "absent" : "unknown";
   };
-  // `.zdebug_info` is the zlib-gnu name for compressed `.debug_info`.
   return {
     debug_info: status([".debug_info", ".zdebug_info"]),
     symtab: status([".symtab"]),
@@ -571,7 +563,6 @@ const readCandidateIdentity = (
   const complete = content.length === totalBytes;
   const header = readElfFixedHeader(content, totalBytes);
   if (!header.ok && hasElfMagic(content))
-    // ELF magic with an unusable fixed header is a malformed ELF, not another format.
     return {
       format: null,
       byte_order: null,
@@ -598,7 +589,6 @@ const readCandidateIdentity = (
       budgetExceeded: false,
     };
   if (!complete)
-    // Only a bounded prefix was retained, so sections and notes stay unread.
     return {
       format: header.value.elfClass === 64 ? "elf64" : "elf32",
       byte_order: header.value.byteOrder,
@@ -629,9 +619,6 @@ const readCandidateIdentity = (
       else imageMalformed = true;
     }
   }
-  // The candidate may lose named evidence without losing its file identity
-  // or CRC. If its section names already exceeded the frame allowance, the
-  // note reader cannot decode that same table either.
   let observed: ObservedBuildId | null = null;
   if (frameAllowance === undefined) {
     try {
@@ -775,18 +762,14 @@ const verificationOf = (
   };
 };
 
-/** One streamed candidate: whole-file identity plus a bounded retained prefix. */
 export interface ElfDebugCandidateFile {
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
-  /** GNU debuglink CRC32 over all `bytes`, accumulated while streaming. */
   readonly crc32: number;
-  /** The whole file when it fit the parse budget, otherwise its ELF header. */
   readonly prefix: Buffer;
 }
 
-/** Compare one caller-selected file with an already decoded debug-link report. */
 export const verifyElfDebugCandidate = (
   report: Report,
   candidate: ElfDebugCandidateFile,
@@ -864,6 +847,7 @@ const prepareBuildIdNotes = async (
         input,
         MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
         decode,
+        debugLinkPause(signal),
       ),
     );
   } catch (cause) {
@@ -872,7 +856,6 @@ const prepareBuildIdNotes = async (
   }
 };
 
-/** Decode separate-debug linkage positionally over a bounded file handle. */
 export const parseElfDebugLinkFromHandle = async (
   source: PrefixedByteSource,
   artifact: Report["artifact"],
@@ -892,8 +875,6 @@ export const parseElfDebugLinkFromHandle = async (
       return decode(request);
     },
   );
-  // Both readers borrow the same stable file. Reuse only the exact extent
-  // admitted by the image reader so the decoder can share its result.
   const noteSource: PrefixedByteSource = {
     size: source.size,
     prefix: source.prefix,
@@ -944,7 +925,6 @@ export const parseElfDebugLinkFromHandle = async (
   );
 };
 
-/** Same comparison as {@link verifyElfDebugCandidate}. Section names yield for `signal`. */
 export const verifyElfDebugCandidateCooperative = async (
   report: Report,
   candidate: ElfDebugCandidateFile,
@@ -974,7 +954,6 @@ export const verifyElfDebugCandidateCooperative = async (
     assertArtifactReadActive(signal);
     preparedImage = err(cause);
   }
-  // A typed image error already determines the candidate outcome.
   if (
     !preparedImage.ok &&
     (preparedImage.error instanceof AnalysisError ||
@@ -997,7 +976,6 @@ export const verifyElfDebugCandidateCooperative = async (
   );
 };
 
-/** Keep the decoded image linkage when the selected candidate cannot be read. */
 export const unreadableElfDebugCandidate = (report: Report): Report => ({
   ...report,
   candidate: null,

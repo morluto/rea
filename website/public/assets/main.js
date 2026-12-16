@@ -1,5 +1,3 @@
-// The header shows the saved count before the first paint; label it, and
-// ask GitHub again at most once an hour.
 async function initializeGitHubStars(t) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");

@@ -1,12 +1,5 @@
 import type { CAPABILITY_DECLARATIONS } from "../../src/composition/capabilityDeclarations.js";
 
-/**
- * The public-workflow conformance case for each declared provider capability.
- * A case is a CLI, MCP or acceptance test that exercises one of the
- * capability's operations; an exemption must say why no such case exists.
- * `providerCapabilityConformance.test.ts` iterates the capability
- * declarations, so a newly declared capability fails until it is listed here.
- */
 export type ProviderCapabilityConformance =
   | { readonly cases: readonly [string, ...string[]] }
   | { readonly exempt: string };
