@@ -144,7 +144,6 @@ it("records module transitions before the next progress interval", async () => {
     { event: "queued", file: "value.test.ts", ms: expect.any(Number) },
     { event: "ended", file: "value.test.ts", ms: expect.any(Number) },
   ]);
-  // A diagnostic write failure must not change a passing verdict.
   expect((await run(root)).stderr).toContain("Progress journal disabled");
 });
 

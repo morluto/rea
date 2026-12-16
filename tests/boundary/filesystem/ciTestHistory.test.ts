@@ -378,7 +378,7 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
     {
       tier: "full",
       successfulRuns: [
-        run(999), // A successful run without this timing artifact.
+        run(999),
         run(102, { head_repository: { full_name: "fork/rea" } }),
         run(100),
         run(101),

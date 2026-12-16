@@ -764,7 +764,6 @@ it.skipIf(process.platform === "win32")(
     );
     await mkdir(join(environment.APPDATA, "Claude"), { recursive: true });
     await writeFile(appDataConfig, "{}");
-    // The trimmed alternate root contains a different package identity and must not be selected.
     await mkdir(
       join(home, "Local", "Packages", "AnthropicPBC.Claude_fnn82j28hfe8t"),
       { recursive: true },

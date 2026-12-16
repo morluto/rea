@@ -23,10 +23,6 @@ import {
   WPF_BAML_KNOWN_TYPES,
 } from "./wpfBamlKnownTypes.js";
 
-/** BamlRecordType order (dotnet/wpf BamlRecords.cs).
- * Fixed widths count bytes after the type byte.
- * Variable records start with a 7-bit size that includes its own bytes.
- */
 const RECORD_LAYOUTS = [
   ["Unknown", null],
   ["DocumentStart", 6],
@@ -91,19 +87,14 @@ const RECORD = Object.fromEntries(
   RECORD_LAYOUTS.map(([name], index) => [name, index]),
 ) as Record<RecordName, number>;
 
-/** BamlAttributeUsage.RuntimeName: the property that names an element. */
 const RUNTIME_NAME_USAGE = 3;
-/** PropertyWithExtension flags (BamlPropertyWithExtensionRecord). */
 const EXTENSION_ID_MASK = 0x0fff;
 const STATIC_EXTENSION_VALUE = 0x2000;
 const TYPE_EXTENSION_VALUE = 0x4000;
-/** OptimizedStaticResource flags. */
 const OPTIMIZED_TYPE_VALUE = 0x01;
 const OPTIMIZED_STATIC_VALUE = 0x02;
-/** PropertyCustom serializer IDs may carry this value-is-a-type flag. */
 const SERIALIZER_TYPE_VALUE = 0x4000;
 
-/** A known type's positive ID by full name; the generated table owns the order. */
 const knownTypeId = (fullName: string): number => {
   const index = WPF_BAML_KNOWN_TYPES.findIndex(([name]) => name === fullName);
   if (index < 0)
@@ -126,7 +117,6 @@ const KNOWN = {
   brushSerializer: knownTypeId("System.Windows.Markup.XamlBrushSerializer"),
 } as const;
 
-/** Binding containers whose child bindings share their target property. */
 const BINDING_CONTAINERS: ReadonlySet<string> = new Set(
   [
     "System.Windows.Data.MultiBinding",
@@ -137,7 +127,6 @@ const BINDING_CONTAINERS: ReadonlySet<string> = new Set(
 const shortName = (fullName: string): string =>
   fullName.slice(fullName.lastIndexOf(".") + 1);
 
-/** One record's data, read in order. */
 class RecordCursor {
   constructor(
     private readonly reader: BinaryReader,
@@ -180,7 +169,6 @@ class RecordCursor {
     return value;
   }
 
-  /** BinaryReader.ReadString: a 7-bit length and UTF-8 bytes. */
   string(): string {
     const length = readInt7(this.reader.bytes, this.offset);
     if (!length.ok)
@@ -212,7 +200,6 @@ type Frame =
   | {
       readonly kind: "element";
       readonly element: BamlElement;
-      /** The static resources a dictionary value's PropertyWithStaticResourceId indexes. */
       readonly statics: readonly string[] | null;
     }
   | { readonly kind: "property"; readonly name: string }
@@ -222,25 +209,16 @@ interface KeyEntry {
   key: string | null;
   readonly valuePosition: number;
   readonly statics: string[];
-  /** Whether a value element started at the key's position. */
   attached: boolean;
 }
 
-/** One DeferableContentStart's key section, then its values. */
 interface DeferredSection {
   readonly end: number;
   readonly keys: KeyEntry[];
-  /** Key and static resource elements still open in the key section. */
   keyDepth: number;
-  /** Absolute offset of each dictionary value, once the key section ends. */
   values: Map<number, KeyEntry> | null;
 }
 
-/**
- * Decode a BAML 0.96 record stream into its element tree, without loading
- * any type. WPF's own types, properties and strings are named from the
- * generated known-type table; others come from the document's own tables.
- */
 export const decodeBaml = (
   bytes: Buffer,
   artifact: BamlDocument["artifact"],
@@ -253,8 +231,6 @@ export const decodeBaml = (
       field: "header",
       extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
-  // FormatVersion: a byte length, UTF-16 feature name padded to 4 bytes,
-  // then the reader, updater and writer version pairs.
   const featureBytes = reader.u32(0);
   const featureEnd = 4 + featureBytes + ((4 - (featureBytes % 4)) % 4);
   if (featureBytes !== 12 || bytes.length < featureEnd + 12)
@@ -276,7 +252,6 @@ export const decodeBaml = (
     updater_version: version(featureEnd + 4),
     writer_version: version(featureEnd + 8),
   };
-  // WPF reads only reader version 0.96 and refuses others.
   if (format.reader_version !== "0.96")
     throw unsupportedInput(
       BAML_FORMAT,
@@ -301,8 +276,6 @@ export const decodeBaml = (
   let className: string | null = null;
   let undecodedCustomValues = 0;
   let unbalanced = 0;
-  // A declared name can be referenced by many records; every reported copy
-  // counts before it is kept.
   let textBytes = 0;
   const charge = (...values: readonly (string | null)[]): void => {
     for (const value of values)
@@ -351,19 +324,12 @@ export const decodeBaml = (
   };
   const assemblyName = (id: number): string | null =>
     assemblies.get(id) ?? null;
-  /** A static member: negative IDs are WPF system resource keys, not named here. */
   const staticMember = (id: number): string =>
     id < 0 ? `SystemResourceKey#${String(-id)}` : propertyName(id);
 
   type ElementFrame = Extract<Frame, { kind: "element" }>;
   const frames: Frame[] = [];
-  /** The open element frames, so the nearest one is found without a scan. */
   const elementFrames: ElementFrame[] = [];
-  /**
-   * Each element's binding target: its own containing property, or, inside
-   * MultiBinding or PriorityBinding, the target its container inherited, so a
-   * binding never walks its ancestors.
-   */
   const bindingTargets: (string | null)[] = [];
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
@@ -408,7 +374,6 @@ export const decodeBaml = (
     charge(property, key);
     references.push({ element: element.index, property, kind, key });
   };
-  /** The key section a key or static resource record belongs to, if any. */
   const keySection = (): DeferredSection | undefined => {
     const section = deferred.at(-1);
     return section !== undefined && section.values === null
@@ -460,7 +425,6 @@ export const decodeBaml = (
     frames.push(frame);
     elementFrames.push(frame);
   };
-  /** A key or static resource element as the text XAML would spell. */
   const extensionText = (element: BamlElement): string => {
     const args = [
       ...element.content,
@@ -475,7 +439,6 @@ export const decodeBaml = (
     const top = frames.at(-1);
     if (top?.kind !== "element") {
       unbalanced += 1;
-      // Drop property frames left open inside the element.
       while (frames.length > 0 && frames.at(-1)?.kind !== "element")
         frames.pop();
       if (frames.length === 0) return;
@@ -527,7 +490,6 @@ export const decodeBaml = (
     }
   };
 
-  /** A PropertyCustom value as text, by its known serializer. */
   const customValue = (
     cursor: RecordCursor,
     serializerId: number,
@@ -542,7 +504,6 @@ export const decodeBaml = (
       case KNOWN.booleanConverter:
         return length === 1 ? (cursor.u8() === 0 ? "False" : "True") : null;
       case KNOWN.enumConverter:
-        // The enum type is the property's, which BAML does not name.
         return length === 4 ? String(cursor.i32()) : null;
       case KNOWN.stringConverter:
         return cursor.string();
@@ -558,7 +519,6 @@ export const decodeBaml = (
     }
   };
 
-  /** Every key of a finished dictionary must have started a value element. */
   const closeSection = (section: DeferredSection): void => {
     const missing = section.keys.find(({ attached }) => !attached);
     if (missing !== undefined)
@@ -634,7 +594,6 @@ export const decodeBaml = (
 
     while (deferred.length > 0 && recordStart >= deferred.at(-1)!.end)
       closeSection(deferred.pop()!);
-    // A dictionary's key section ends at its first record that is not a key.
     const section = keySection();
     if (
       section !== undefined &&
@@ -649,7 +608,6 @@ export const decodeBaml = (
         RECORD.LinePosition,
       ].includes(type)
     ) {
-      // Each key's value position counts from the first record after the keys.
       const values = new Map<number, KeyEntry>();
       for (const entry of section.keys) {
         const at = recordStart + entry.valuePosition;
@@ -817,7 +775,6 @@ export const decodeBaml = (
       case RECORD.PropertyArrayStart:
       case RECORD.PropertyIListStart:
       case RECORD.PropertyIDictionaryStart:
-        // A property element opens directly inside its element.
         if (frames.at(-1)?.kind !== "element")
           throw malformedInput(
             BAML_FORMAT,
@@ -1005,11 +962,9 @@ export const decodeBaml = (
       },
     );
 
-  // Each declared type reports its assembly's name again.
   for (const name of assemblies.values()) charge(name);
   for (const { name, assemblyId } of types.values())
     charge(name, assemblyName(assemblyId));
-  // Undeclared IDs, unbalanced scopes, and unread trailing bytes leave parts of the file unattributed.
   const coverage = new CoverageAccumulator().recordComplete();
   if (offset < bytes.length)
     coverage.recordOmission("trailing bytes after DocumentEnd");
@@ -1058,7 +1013,6 @@ export const decodeBaml = (
     artifact,
     format,
     known_types_source: WPF_BAML_KNOWN_SOURCE,
-    // Compiled BAML spells x:Class as the root element's own type.
     class_name: className ?? rootClass,
     assemblies: [...assemblies].map(([assemblyId, name]) => ({
       id: assemblyId,
