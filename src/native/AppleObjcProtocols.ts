@@ -326,11 +326,6 @@ export const createObjcProtocolReader = (input: {
     }
   }
 
-  /**
-   * Resume each declaration after its adopted declarations finish.
-   * `membership` is the listing slot's for a protocol read from the protocol
-   * list; an adopted protocol carries none.
-   */
   const record = (address: bigint, membership?: ObjcListMembership): void => {
     if (membership !== undefined) memberships.listed(address, membership);
     const pending = [readProtocol(address)];

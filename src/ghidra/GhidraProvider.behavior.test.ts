@@ -2390,7 +2390,6 @@ const machoAddressLimitations = async (
   ...args: Parameters<typeof machoAddressExecution>
 ) => (await machoAddressExecution(...args)).limitations;
 
-/** A Ghidra session over the caller's selected project. */
 const selectedProject = async () => {
   const root = await createTestTempDirectory("rea-encrypted-project-");
   await mkdir(join(root, "selected.rep"));
@@ -2409,7 +2408,6 @@ const selectedProject = async () => {
   };
 };
 
-/** The arm64 slice of `encryptedUniversalMacho`, selected from the universal file. */
 const encryptedUniversalTarget: BinaryTarget = {
   path: "/tmp/fixture",
   sha256: "a".repeat(64),

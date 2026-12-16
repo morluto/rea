@@ -38,7 +38,6 @@ import type { EnhancedResult } from "../EnhancedToolTypes.js";
 
 const DISPATCH_METADATA = "inspect_native_dispatch_metadata";
 
-/** The image class list a workflow did not read, with why. */
 const unreadClassList = (
   coverage: ObjcClassListCoverage,
 ): ObjcImageClassList => ({
@@ -47,11 +46,6 @@ const unreadClassList = (
   addresses: "file_declared",
 });
 
-/**
- * A metadata read whose refusal still leaves the provider's class labels
- * meaningful: the reader is unavailable, or its input admission refused the
- * target. Cancellation, integrity, cleanup and runtime failures stay errors.
- */
 const classListRefusal = (
   error: AnalysisError,
 ): ObjcClassListCoverage | undefined => {
@@ -69,12 +63,6 @@ const classListRefusal = (
   return undefined;
 };
 
-/**
- * Find Objective-C classes from provider class labels and, for a Mach-O
- * target, from the selected image's own class list. Decoded classes join
- * labels at program addresses only when the names provider proves its
- * program uses the image's declared addresses.
- */
 export const discoverObjcClasses = async (
   analysis: AnalysisOperationPort,
   input: z.output<(typeof enhancedInputSchemas)["get_objc_classes"]>,
@@ -98,7 +86,6 @@ export const discoverObjcClasses = async (
     })),
     pattern,
   );
-  // Without class labels, import identity has nothing to join.
   const labelCoverage = (
     coverage: ObjcClassDiscoveryCoverage,
   ): ObjcClassDiscoveryCoverage =>
@@ -286,11 +273,6 @@ export const discoverObjcClasses = async (
   );
 };
 
-/**
- * A thin image names itself by digest; a universal slice also needs the
- * names provider's selection of that exact slice. Either way the provider
- * must prove its program was not rebased.
- */
 const programUsesDeclaredAddresses = (
   namesExecution: AnalysisExecution,
   format: "mach-o" | "mach-o-universal",
@@ -299,7 +281,6 @@ const programUsesDeclaredAddresses = (
   namesExecution.imageDeclaredAddresses === true &&
   (format === "mach-o" || namesSelectionProven);
 
-/** The class-list coverage the metadata reader reported; absence is unknown. */
 const classListCoverage = (
   facets: z.output<
     typeof nativeDispatchMetadataResultSchema

@@ -153,11 +153,6 @@ export const sameMachoTargetSelection = (
   left.cpu_subtype === right.cpu_subtype &&
   left.container_table_sha256 === right.container_table_sha256;
 
-/**
- * Whether a parser-observed universal slice is the admitted target's slice:
- * the same file range and the same declared raw CPU identity. An admitted
- * slice without a declared CPU identity proves nothing.
- */
 export const machoSelectionIsAdmittedSlice = (
   selection: MachoTargetSelection | undefined,
   admitted: FileTargetSelection | null | undefined,

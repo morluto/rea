@@ -49,23 +49,11 @@ export const selectObjcClassCandidates = (
   });
 };
 
-/**
- * Canonical coordinate of an observed address. Padding is spelling; the
- * address space is identity, so equal offsets in different spaces differ.
- */
 const addressCoordinate = (address: string): string | undefined => {
   const parsed = nativeAddressInputSchema.safeParse(address);
   return parsed.success ? parsed.data : undefined;
 };
 
-/**
- * Non-meta classes decoded from the selected image's own Objective-C class
- * list, including Swift `@objc` classes that carry no class label in a
- * stripped image. Their addresses are the virtual addresses the image file
- * declares. The literal filter applies to the runtime name. A class read
- * through a slot whose fixups are unknown is not an established member; the
- * list's partial coverage accounts for it.
- */
 export const selectObjcImageClasses = (
   classes: readonly ObjcClass[],
   pattern: string,
@@ -82,24 +70,12 @@ export const selectObjcImageClasses = (
       : [{ address, name: record.name }];
   });
 
-/**
- * The selected image's own class list. `program` addresses require the
- * names provider's proof that its program uses the image's declared
- * addresses; otherwise they stay `file_declared` and never join labels.
- */
 export interface ObjcImageClassList {
   readonly coverage: ObjcClassListCoverage;
   readonly classes: readonly AddressedName[];
   readonly addresses: "program" | "file_declared";
 }
 
-/**
- * Project selected class labels, coalescing only exact proven import
- * identities, with the image's own decoded classes. A decoded class at a
- * program address that a label already names is that label's class. A class
- * at a file-declared address has no proven program address, so it is listed
- * apart and may repeat a labelled class.
- */
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,

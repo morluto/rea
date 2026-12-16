@@ -56,7 +56,6 @@ export const pushDispatchCoverage = (input: {
     vtables,
     swift,
   } = input;
-  // Which classes the image lists, apart from how fully each one decoded.
   const classListReasons = [
     ...(classList.truncated ? ["max_records_reached"] : []),
     ...(classList.unread > 0
@@ -66,8 +65,6 @@ export const pushDispatchCoverage = (input: {
       ? [`class_list_slots_unresolved: ${String(classList.unresolved)}`]
       : []),
   ];
-  // Classes read only through unresolved slots are counted as unresolved,
-  // and a listed object whose role is unknown is not counted as a class.
   let listedClasses = 0;
   let listedRolesUnknown = 0;
   for (const { is_meta_class, list_membership } of result.objc_classes) {

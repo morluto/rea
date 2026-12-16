@@ -67,7 +67,6 @@ const createPort = (
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
     classes: Array<{ name: string; address: string; meta?: boolean }>;
-    /** The names provider proves its program keeps the image's addresses. */
     imageDeclaredAddresses: boolean;
     classListCoverage: {
       status: "complete" | "partial";
@@ -299,8 +298,6 @@ describe("Objective-C classes decoded from binary metadata", () => {
   });
 
   it("lists decoded classes when the names profile proves no slice selection", async () => {
-    // Ghidra's analysis profile carries no Mach-O target selection, so import
-    // identity stays unproven while the native image still names its classes.
     const tools = new EnhancedTools(
       createPort({
         names: [{ address: "0x3000", value: "_main" }],
@@ -408,9 +405,6 @@ describe("Objective-C classes decoded from binary metadata", () => {
 });
 
 describe("Objective-C class addresses without a proven program mapping", () => {
-  // A selected Ghidra project may be rebased from 0x100000000 to
-  // 0x200000000; its digest, architecture and format still match, and its
-  // profile commits no slice selection.
   const rebased = {
     names: [{ address: "0x100008000", value: "OBJC_CLASS_$_Other" }],
     imageDeclaredAddresses: false,
@@ -452,8 +446,6 @@ describe("Objective-C class addresses without a proven program mapping", () => {
     });
   });
 
-  // Two arm64 slices of one universal file share its digest and CPU family;
-  // only their file ranges and raw subtypes tell them apart.
   const fat = {
     ...selection,
     container: "fat" as const,

@@ -83,13 +83,6 @@ export const objcProtocolSchema = z.strictObject({
   properties: z.array(objcPropertySchema).default([]),
 });
 
-/**
- * Whether a record read from an image's own class or protocol list is an
- * established member: a slot resolves to it in this image. A record read
- * only from the stored words of slots whose fixups are unknown is
- * `unresolved`. Records reached otherwise, such as metaclasses and adopted
- * protocols, carry no membership.
- */
 export const objcListMembershipSchema = z.enum(["established", "unresolved"]);
 export type ObjcListMembership = z.infer<typeof objcListMembershipSchema>;
 
@@ -391,12 +384,6 @@ export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
 
-/**
- * How much of the selected image's own Objective-C class list its reader
- * examined, as that reader reported it. Counts are the producer's, present
- * only when it read the list; `failure` is the refusal that left the list
- * unread, with its recovery.
- */
 export const objcClassListCoverageSchema = objcClassDiscoveryCoverageSchema
   .extend({
     examined: z.int().nonnegative().exactOptional(),

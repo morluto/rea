@@ -50,7 +50,6 @@ const decoded = { status: "decoded" as const, reason: null };
  * stored size does not match the field's layout.
  */
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
-/** objc4 `RO_META`: this class_ro_t describes a metaclass. */
 const RO_META = 1;
 
 /** Admit the local class identity once for classes, superclasses and categories. */
@@ -93,18 +92,10 @@ const resolveSuperclass = (
   }
 };
 
-/** What the `__objc_classlist` scan examined, in class-list slots. */
 export interface ObjcClassListScan {
   readonly examined: number;
-  /** Examined slots whose class object could not be read. */
   readonly unread: number;
-  /** Examined slots whose pointer does not resolve to an object in this image. */
   readonly unresolved: number;
-  /**
-   * The scan stopped before the list's end, or the record budget refused a
-   * listed class object. A refused metaclass or nested record is not a
-   * skipped listed class; its own row and facet state that.
-   */
   readonly truncated: boolean;
 }
 
@@ -272,11 +263,6 @@ export const decodeObjcDispatchFacets = (input: {
   // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
-  // A list slot names an object in this image only through a raw or rebased
-  // pointer. A bind names another image's symbol, and a zero whose fixups are
-  // unknown may be either, so neither establishes an empty slot. A nonzero
-  // word whose fixups are unknown is still read, as structural metadata is,
-  // but does not establish the object it names.
   const createListSlotReader = (subject: string) => {
     let listSlotsExamined = 0;
     const diagnostics = createObjcListDiagnostics({
@@ -496,8 +482,6 @@ export const decodeObjcDispatchFacets = (input: {
     const row: ObjcSwiftMetadata["objc_classes"][number] = {
       name,
       super_class: superclass.name,
-      // An object reached as an isa whose class_ro_t says non-meta, or listed
-      // as a class with a metaclass class_ro_t, has no established role.
       is_meta_class: meta === ((roFlags & RO_META) !== 0) ? meta : null,
       is_root_class: root,
       methods: projectObjcClassMethods(classMethods),
@@ -583,8 +567,6 @@ export const decodeObjcDispatchFacets = (input: {
     }
   }
   classListSlotReader.report();
-  // Only listed class objects decide this coverage: a slot left unexamined
-  // or a listed class the budget refused may hide a class.
   const classList: ObjcClassListScan = {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,

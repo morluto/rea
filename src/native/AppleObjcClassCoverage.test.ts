@@ -16,7 +16,6 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   // Link the valid root class to a separate, equally valid metaclass object.
   pointer(0x200, 0xa00);
   pointer(0xa20, 0xa40);
-  // RO_ROOT | RO_META: the metaclass's own class_ro_t.
   bytes.writeUInt32LE(3, 0xa40);
   pointer(0xa58, 0xb00);
   bytes.write("FixtureClass\0", 0xb00);

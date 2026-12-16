@@ -4185,10 +4185,6 @@ describe("Objective-C class-list slots", () => {
     );
   });
 
-  /**
-   * One class at 0x2000 and one protocol at 0x5000, each listed by slots that
-   * resolve (`raw`) or whose fixups are unknown, in the given order.
-   */
   const listedTwice = (
     list: "__objc_classlist" | "__objc_protolist",
     slots: readonly ("raw" | "unknown")[],
@@ -4289,7 +4285,6 @@ describe("Objective-C class-list slots", () => {
     },
   );
 
-  /** Decode `list` whose raw slots name `targets`, over the given words. */
   const listedRaw = (
     list: "__objc_classlist" | "__objc_protolist",
     targets: readonly bigint[],
@@ -4361,7 +4356,6 @@ describe("Objective-C class-list slots", () => {
   };
 
   it("establishes a listed protocol first decoded as another listed protocol's adoption", () => {
-    // Adopting at 0x5000 adopts Adopted at 0x7000 through the list at 0x9000.
     const result = listedRaw(
       "__objc_protolist",
       [0x5000n, 0x7000n],
@@ -4395,8 +4389,6 @@ describe("Objective-C class-list slots", () => {
   });
 
   it("establishes a listed object first reached as an isa, and leaves its conflicting role unknown", () => {
-    // The class at 0x2000 has its isa at 0xa000, which the list also names;
-    // both share a non-meta class_ro_t, so 0xa000's role is not established.
     const result = listedRaw(
       "__objc_classlist",
       [0x2000n, 0xa000n],

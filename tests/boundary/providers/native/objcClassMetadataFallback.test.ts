@@ -71,7 +71,6 @@ const inspect = async (
               { subject: target },
             ),
           );
-        // A session binds each execution to its target, as it does here.
         const executed = await nativeClient.execute(
           operation,
           parameters,
