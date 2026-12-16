@@ -84,6 +84,8 @@
 
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
+- Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
+
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
 
 - Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.
@@ -340,6 +342,8 @@
 
 - Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
 
+- Run child cleanup only once when setup shutdown calls cleanup again before the first call returns. [#19839](https://github.com/morluto/rea/pull/19839). Thanks @ShuaixinHuang01.
+
 - Print the manual setup command after a successful installation when automatic setup cannot open a terminal. Thanks @Zarl-prog. [#19684](https://github.com/morluto/rea/pull/19684)
 
 - Classify Electron `protocol.handle` calls for `http` and `https` as interception of built-in schemes. [#19329](https://github.com/morluto/rea/pull/19329). Thanks @pedrocormann.
@@ -373,6 +377,8 @@
 - Stop reporting Node.js timer schedules when a regular expression is passed as the callback. [#19812](https://github.com/morluto/rea/pull/19812). Thanks @SwintexD.
 
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
+
+- Avoid queuing literal values while tracing references in wide JavaScript return arrays. [#19869](https://github.com/morluto/rea/pull/19869). Thanks @ShuaixinHuang.
 
 - Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
 
@@ -424,9 +430,11 @@
 
 - Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
 
-- Exclude shadowed browser network calls from web bundle endpoint candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.
+- Exclude shadowed browser network calls from web bundle endpoint candidates. Keep receiverless `navigator.sendBeacon` calls as unverified candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.
 
 - Cancel CDP discovery and its HTTP request when another listener stops the abort event. [#19656](https://github.com/morluto/rea/pull/19656). Thanks @ShuaixinHuang.
+
+- Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
 
 - Keep shared browser connections usable after screenshots and observations by skipping cleanup commands for domains the session never tried to enable. [#18956](https://github.com/morluto/rea/issues/18956).
 

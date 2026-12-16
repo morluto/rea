@@ -34,6 +34,7 @@ import {
   staticObjectProperty,
   staticObjectPropertyNames,
   unwrapJavaScriptExpression,
+  unwrapPureJavaScriptSequenceExpression,
 } from "./javascript/javascriptAstValues.js";
 import {
   STATIC_ROUTE_CALL_NAMES,
@@ -322,10 +323,21 @@ const inspectNode = (
   const mapLookup = isMapLookup(node);
   const xhrRequest = isXhrRequest(node);
   const knownRequest = isBrowserNetworkRequest(node, bindings) || xhrRequest;
+  // A pure comma expression drops Navigator's receiver. Preserve the ambient
+  // method as a candidate while excluding a source-local Navigator.
+  const receiverlessBeacon =
+    name === "navigator.sendBeacon" &&
+    !t.isNewExpression(node) &&
+    t.isSequenceExpression(unwrapJavaScriptExpression(node.callee).node) &&
+    isUnmodifiedGlobalReference(
+      unwrapPureJavaScriptSequenceExpression(node.callee),
+      bindings,
+      ["navigator", "sendBeacon"],
+    );
   const networkEndpoint =
     endpoint !== undefined &&
     !mapLookup &&
-    (knownRequest || !isNetworkRequestSpelling(name))
+    (knownRequest || !isNetworkRequestSpelling(name) || receiverlessBeacon)
       ? { ...endpoint, kind: knownRequest ? "endpoint" : endpoint.kind }
       : undefined;
   if (endpoint === undefined && knownRequest && !mapLookup)
