@@ -127,7 +127,11 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
         a.enumerable !== b.enumerable
       )
         return false;
-      pending.push(a.value as unknown, b.value as unknown);
+      const sourceMember: unknown = a.value;
+      const parsedMember: unknown = b.value;
+      if (typeof sourceMember === "object" && sourceMember !== null)
+        pending.push(sourceMember, parsedMember);
+      else if (!Object.is(sourceMember, parsedMember)) return false;
     }
   }
   return true;
