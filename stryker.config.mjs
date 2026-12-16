@@ -87,9 +87,11 @@ export default {
         method: "#observeProvider",
         callee: "this.#run",
       },
+    ]),
+    ...mutationRanges("src/providers/OwnedCommandOutput.ts", [
       {
         kind: "expression",
-        text: "snapshot.signal !== null && snapshot.signal !== undefined",
+        text: "output.signal !== null",
       },
     ]),
     ...mutationRanges("src/process/ExecFileOutput.ts", [
