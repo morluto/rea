@@ -88,7 +88,6 @@ describe("compiled reference-source import preflight failures", () => {
         const directory = await createTestTempDirectory(
           "rea-reference-cli-status-",
         );
-        // Exercise JSON escaping on POSIX too; Windows paths already need it.
         const root = join(
           directory,
           process.platform === "win32" ? "input" : "input\\escaped",

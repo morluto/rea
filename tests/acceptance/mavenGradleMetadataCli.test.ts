@@ -555,7 +555,6 @@ cliTest(
       ["natives", "natives-linux", "zip"],
     ]);
     expect(pom).toHaveLength(module.length);
-    // Gradle's POM omits the default jar type and groups rows by scope.
     expect(pom).toEqual(
       expect.arrayContaining(
         module.map(([artifact, classifier, type]) => [

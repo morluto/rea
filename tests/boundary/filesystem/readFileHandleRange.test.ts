@@ -31,7 +31,6 @@ it("fills positional windows across positive short reads and stops only at EOF",
   expect((await readFileHandleRange(handle, 3, 5)).toString()).toBe("34567");
   expect((await readFileHandleRange(handle, 8, 5)).toString()).toBe("89");
   expect(await readFileHandleRange(handle, 12, 2)).toHaveLength(0);
-  // The helper borrows the descriptor; it remains usable after EOF.
   expect((await handle.stat()).size).toBe(10);
 });
 

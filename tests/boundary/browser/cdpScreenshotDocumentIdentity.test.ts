@@ -22,7 +22,6 @@ const captureWithFake = async (options: FakeOptions) => {
   return { browser, result };
 };
 
-// These wire tests validate PNG headers; actual rendering has its own browser lane.
 const screenshotData = (width: number, height: number) => {
   const bytes = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
@@ -871,7 +870,6 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
         data: 5,
         detail: { command: "Page.captureScreenshot", pointer: "/data" },
       },
-      // Keep the length divisible by four so this reaches the canonical byte check.
       { label: "noncanonical base64", data: `    ${png}` },
       { label: "invalid PNG header", data: invalidHeader.toString("base64") },
     ];

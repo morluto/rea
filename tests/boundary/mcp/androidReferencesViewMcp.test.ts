@@ -19,7 +19,6 @@ const engine = {
   heap_limit_mib: null,
 };
 
-/** `count` using nodes spread over three packages, five per top class. */
 const trace = (count: number) => ({
   engine,
   target_definition: "defined",
@@ -70,7 +69,6 @@ const connect = async (count: number) => {
   };
   const { client } = await createApplicationMcpHarness({
     serverOptions: { androidAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call, reply } = await listedEvidenceCaller(client);

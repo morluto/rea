@@ -35,7 +35,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const effects = noProviderEffects();
 
-/** One-shot CLI analysis over a simulated value-trace provider; returns parsed stdout. */
 const serveTraceCli = async (
   port: AnalysisOperationPort,
   close: AnalysisClient["close"] = async () => ok(null),

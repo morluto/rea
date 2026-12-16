@@ -19,7 +19,6 @@ import type {
 } from "./fakeCdpBrowserTypes.js";
 
 export type { FakeCdpBrowser, FakeOptions } from "./fakeCdpBrowserTypes.js";
-/** Start a real HTTP/WebSocket fake at the same seams as a user-owned browser. */
 export const startFakeCdpBrowser = async (
   options: FakeOptions = {},
 ): Promise<FakeCdpBrowser> => {
@@ -31,7 +30,6 @@ export const startFakeCdpBrowser = async (
     referer: string | undefined;
   }[] = [];
   const sockets = new Set<WebSocket>();
-  // Upgrades a handshake gate holds; close() destroys them.
   const heldUpgrades = new Set<Duplex>();
   let openedConnections = 0;
   let frameTreeReads = 0;
@@ -57,7 +55,6 @@ export const startFakeCdpBrowser = async (
       );
     };
     if (options.handshakeGate !== undefined) {
-      // Flowing, so a client that abandons the handshake is observed.
       socket.resume();
       socket.once("end", () => socket.destroy());
       heldUpgrades.add(socket);
@@ -227,7 +224,6 @@ const boundPort = (
   return address.port;
 };
 
-/** Every ordinary reply uses the request's flattened target session. */
 const sendCommandReply = (
   socket: WebSocket,
   command: FakeCdpCommand,
@@ -308,7 +304,6 @@ const handleSimulatedWireFault = (
   return false;
 };
 
-/** Emit a configured producer reply and its associated events. */
 const replyToCommand = (
   socket: WebSocket,
   command: FakeCdpCommand,

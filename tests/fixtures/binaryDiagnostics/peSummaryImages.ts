@@ -1,7 +1,6 @@
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { peImportImage } from "./peImports.js";
 
-/** API-set names in the shape of a stock kernel32.dll import table. */
 export const KERNEL32_LIKE_DLLS = Array.from(
   { length: 200 },
   (_, index) =>
@@ -13,11 +12,6 @@ export const KERNEL32_LIKE_DELAY_DLLS = Array.from(
 );
 const FUNCTIONS_PER_DLL = 8;
 
-/**
- * A PE32+ image importing 220 DLLs of 8 named functions each. Its complete
- * Evidence is several hundred kilobytes, far over the default 32 KiB agent
- * result budget, as kernel32.dll's is.
- */
 export const kernel32LikeImportImage = (): Buffer => {
   const dll = (name: string) => ({
     name,
@@ -35,17 +29,12 @@ export const kernel32LikeImportImage = (): Buffer => {
 };
 export const KERNEL32_LIKE_FUNCTIONS_PER_DLL = FUNCTIONS_PER_DLL;
 
-/** Named resource types whose count rows exceed the summary's 8 KiB list. */
 export const NAMED_RESOURCE_TYPES = Array.from(
   { length: 40 },
   (_, index) =>
     `CUSTOM_TYPE_${String(index).padStart(2, "0")}_${"X".repeat(40)}`,
 );
 
-/**
- * A PE32 image whose 40 named types each hold one resource in language 1033
- * and one in the named language "NEUTRAL".
- */
 export const namedResourceImage = (): Buffer =>
   peResourceFixture(
     false,
@@ -60,11 +49,6 @@ export const namedResourceImage = (): Buffer =>
     256 * 1024,
   ).bytes;
 
-/**
- * A PE32 image with 40 icons, 80 string tables in two languages, a version
- * record and a manifest: 202 resources, in the shape of explorer.exe and over
- * the default agent result budget.
- */
 export const explorerLikeResourceImage = (): Buffer =>
   peResourceFixture(
     false,

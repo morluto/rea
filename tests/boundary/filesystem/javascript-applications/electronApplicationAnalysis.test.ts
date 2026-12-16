@@ -179,7 +179,6 @@ describe("view constructor surfaces", () => {
         .find(({ label }) => label?.startsWith(`${prefix}@`))?.properties ?? {};
     const browserWindow = byLabel("BrowserWindow");
     const baseWindow = byLabel("BaseWindow");
-    // A control: BrowserWindow keeps its construction label and surface.
     expect(browserWindow).toMatchObject({
       options_status: "object-literal",
       web_preferences_status: "object-literal",
@@ -502,7 +501,6 @@ const expectElectronSummary = (result: Reconstruction): void => {
     ipc: {
       literal_channels: 5,
       dynamic_channel_operations: 2,
-      // Retained module gaps leave preload/renderer application ownership unknown.
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 7,
       unpaired_literal_renderer_transmissions: 0,
@@ -762,7 +760,6 @@ const renamedBindingFixtureDirectory = async (): Promise<string> => {
       join(root, "package.json"),
       JSON.stringify({ name: "rea-electron-renamed", main: "main.mjs" }),
     ),
-    // Bundlers rename colliding imports, e.g. esbuild's ipcMain2.
     writeFile(
       join(root, "main.mjs"),
       String.raw`

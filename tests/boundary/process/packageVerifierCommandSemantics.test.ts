@@ -343,8 +343,6 @@ it("rejects a new cleanup owner once workspace release has started", async () =>
     await workspaceRelease.hold();
     events.push("workspace-close-unblocked");
   });
-  // This resource belongs to the caller until adoption succeeds. Keep it
-  // outside the verifier workspace so workspace removal cannot conceal a leak.
   const path = join(fixture.parent, "caller-owned-directory");
   await mkdir(path);
   const releases: object[] = [];

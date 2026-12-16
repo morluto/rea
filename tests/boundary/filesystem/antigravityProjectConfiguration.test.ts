@@ -66,8 +66,6 @@ it("treats workspace .agents/mcp_config.json rea over the global file without le
     launcherConfigPath: project,
     projectInspection: "evaluated",
   });
-  // A workspace server replaces the global entry whole rather than inheriting
-  // global env fields, while unrelated global servers remain visible.
   expect(readReaServer(result.value.document)).toEqual(server("/project/node"));
   expect(readReaServer(result.value.document, "peer")).toEqual(
     server("/user/peer"),
@@ -100,7 +98,6 @@ it("loads .agents/mcp_config.json from the working directory up to the repositor
   expect(rootOnly.value.configPath).toBe(rootConfig);
   expect(readReaServer(rootOnly.value.document)).toEqual(server("root"));
 
-  // The walk stops at the repository root: configs above it do not load.
   await unlink(rootConfig);
   const stopped = await read();
   if (!stopped.ok) throw Error(stopped.error.detail);
