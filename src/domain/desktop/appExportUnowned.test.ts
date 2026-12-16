@@ -24,7 +24,6 @@ const version = (index: number) => ({
   view_error: null,
 });
 
-/** A state file with its role, changed during the capture unless `unchanged`. */
 const file = (
   role: DesktopStatePath["role"],
   unchanged = false,
@@ -136,7 +135,6 @@ describe("unownedChangedFolders", () => {
       [".config/mimeapps.list", file("unrelated")],
       ["Music/Scores/sketch.mscz", file("unrelated")],
       ["notes.txt", file("unrelated")],
-      // The owned folder's parent holds it, so this file is named alone.
       ["Documents/MuseScore3/stray.txt", file("unrelated")],
       ["Documents/MuseScore3/Scores/song.mscz", file("document")],
       [".cache/fontconfig/cache-1", file("shared_desktop")],
@@ -157,7 +155,6 @@ describe("unownedChangedFolders", () => {
   });
 
   it("names eight files or folders in its limitation and counts the rest", () => {
-    // A file directly in a shared folder, such as ~/.config/QtProject.conf, is named as itself.
     const folders = Array.from({ length: 10 }, (_, n) => `.config/app${n}`);
 
     const limitation = unownedFoldersLimitation(folders) ?? "";
@@ -174,15 +171,10 @@ describe("unownedChangedFolders", () => {
     const files = new Map<string, DesktopStatePath>();
     for (let n = 0; n < count; n += 1)
       files.set(`Projects/p${String(n)}/notes.txt`, file("unrelated"));
-    // One folder nested in another collapses into it; one beside it whose name it starts does not.
     files.set("Projects/p1/sub/deep.txt", file("unrelated"));
     files.set("Projects/p1-old/notes.txt", file("unrelated"));
     files.set("Owned/a.txt", file("document"));
 
-    // A path is compared with the folders it lies in, by lookup or prefix:
-    // a few comparisons per path and folder level. Comparing each folder with
-    // every other makes count^2 of them; the spies stop such a walk at the
-    // bound instead of letting it run on.
     const allowed = 24 * files.size;
     let comparisons = 0;
     const counted = (original: (...args: never[]) => unknown) =>
@@ -227,7 +219,6 @@ describe("isLockFile", () => {
       ".mozilla/firefox/ab12.default/parent.lock",
       ".config/app/db.lock",
       ".local/share/app/prefs.lck",
-      // wxWidgets' single-instance lock in the home, and Lucene's index lock, as Poedit holds them.
       "poedit.lock",
       "app.LCK",
       ".local/share/poedit/TranslationMemory/write.lock",
@@ -235,7 +226,6 @@ describe("isLockFile", () => {
     const others = [
       "Projects/tool/Cargo.lock",
       "Projects/web/yarn.lock",
-      // A folder whose name starts with a dot does not make a project's lock file an app's.
       "Projects/.repo/Cargo.lock",
       ".dotfiles/web/yarn.lock",
       ".cargo/registry/Cargo.lock",
@@ -269,10 +259,8 @@ describe("isLockFile", () => {
       [
         "Documents/household.gnucash.LCK",
         "Documents/household.gnucash.lck",
-        // Grisbi's hidden lock beside its file.
         "Documents/.household.gsb.lock",
         "Documents/.household.gsb.lck",
-        // VYM's lock beside the map it has open.
         "Documents/plan.vym.lock",
         "Documents/household.gsb.lock",
       ].filter(isLock),
@@ -282,12 +270,10 @@ describe("isLockFile", () => {
         "Documents/notes.lck",
         "Documents/.notes.lock",
         "Documents/notes.txt.lock",
-        // A project's lock files pin dependencies, beside a file without an extension or of another name.
         "Projects/app/Gemfile.lock",
         "Projects/app/Cargo.lock",
       ].filter(isLock),
     ).toEqual([]);
-    // The file it locks lies in its own folder.
     expect(
       isLockFile(
         "Backups/household.gnucash.LCK",
@@ -325,7 +311,6 @@ describe("isLockFile", () => {
   });
 
   it("knows a *.lock file directly in a state directory nested in another", () => {
-    // A custom XDG_STATE_HOME can put one app's state folder inside another's.
     const stateDirectories = [".config/app", ".config/app/state/app"];
 
     expect(isLockFile(".config/app/state/app/db.lock", stateDirectories)).toBe(

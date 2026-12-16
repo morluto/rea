@@ -27,13 +27,11 @@ import { projectOfflineArtifactFailure } from "../../providers/classifyProviderF
 
 const OPERATION = "inspect_devicetree";
 
-/** The per-call budget a parser limit names, or undefined for a fixed allowance. */
 const devicetreeReadBudget = (name: string): DevicetreeReadBudget | undefined =>
   (Object.keys(DEVICETREE_READ_BUDGETS) as DevicetreeReadBudget[]).find(
     (budget) => budget === name,
   );
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class DevicetreeProvider implements DevicetreePort {
   readonly identity = DEVICETREE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

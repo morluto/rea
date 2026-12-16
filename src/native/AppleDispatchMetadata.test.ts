@@ -4,7 +4,8 @@ import {
   fatSliceRange,
 } from "../artifacts/apple/MachoImage.fixture.js";
 import { malformedInput } from "../domain/parseFailure.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as dispatchCoverage from "./AppleDispatchCoverage.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
@@ -1691,7 +1692,14 @@ describe("Metadata text that rows repeat", () => {
   });
 
   it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
-    const result = sharedStringFixture(100);
+    const coverage = vi.spyOn(dispatchCoverage, "pushDispatchCoverage");
+    let result;
+    try {
+      result = sharedStringFixture(100);
+      expect(coverage).toHaveBeenCalledTimes(1);
+    } finally {
+      coverage.mockRestore();
+    }
     expect(result.objc_classes).toEqual([]);
     expect(result.objc_ivars).toEqual([]);
     expect(
@@ -1779,6 +1787,58 @@ describe("Metadata text that rows repeat", () => {
       reason:
         "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
     });
+  });
+});
+
+const sharedClassNameFixture = (classes: number, name: Buffer) => {
+  const page = fixture();
+  const table = page.length;
+  const classData = table + classes * 8;
+  const readOnlyData = classData + classes * 0x28;
+  const nameData = readOnlyData + classes * 0x48;
+  const bytes = Buffer.alloc(nameData + name.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + BigInt(table), 136);
+  bytes.writeBigUInt64LE(BigInt(classes * 8), 144);
+  bytes.writeUInt32LE(table, 152);
+  for (let index = 0; index < classes; index++) {
+    const cls = classData + index * 0x28;
+    const readOnly = readOnlyData + index * 0x48;
+    bytes.writeBigUInt64LE(base + BigInt(cls), table + index * 8);
+    bytes.writeBigUInt64LE(base + 0x280n, cls);
+    bytes.writeBigUInt64LE(base + BigInt(readOnly), cls + 0x20);
+    bytes.writeUInt32LE(2, readOnly);
+    bytes.writeUInt32LE(16, readOnly + 8);
+    bytes.writeBigUInt64LE(base + BigInt(nameData), readOnly + 0x18);
+  }
+  name.copy(bytes, nameData);
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Shared metadata strings", () => {
+  it("decodes a name that classes share once when it is not UTF-8", () => {
+    const name = Buffer.concat([Buffer.alloc(5000, 0x41), Buffer.from([0xff])]);
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      const result = sharedClassNameFixture(3, name);
+      expect(result.objc_classes).toEqual([]);
+      expect(
+        result.coverage
+          .find(({ facet }) => facet === "objc_class_method_ivar_metadata")
+          ?.reason?.split("; ")
+          .map((reason) => reason.slice(0, 13)),
+      ).toEqual(["0x100001000: ", "0x100001008: ", "0x100001010: "]);
+      expect(
+        decode.mock.calls.filter(
+          ([bytes]) =>
+            ArrayBuffer.isView(bytes) && bytes.byteLength === name.length,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      decode.mockRestore();
+    }
   });
 });
 

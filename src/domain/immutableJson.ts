@@ -8,7 +8,6 @@ interface SnapshotEntry {
   readonly exiting: boolean;
 }
 
-/** Recognize an owned JSON snapshot sealed by this module, or an immutable scalar. */
 export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
   value === null ||
   typeof value === "string" ||
@@ -16,7 +15,6 @@ export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
   (typeof value === "number" && Number.isFinite(value)) ||
   (typeof value === "object" && immutableSnapshots.has(value));
 
-/** Cache a derived index by authenticated snapshot identity. */
 export const cachedImmutableJsonIndex = <Snapshot extends object, Index>(
   build: (snapshot: Snapshot) => Index,
 ): ((snapshot: Snapshot) => Index | undefined) => {
@@ -42,7 +40,6 @@ const isArrayIndex = (key: string, length: number): boolean => {
   );
 };
 
-/** Borrow one own member of a completed snapshot, carrying its sealing proof. */
 export const immutableJsonSnapshotMember = (
   snapshot: unknown,
   key: string,
@@ -56,24 +53,17 @@ export const immutableJsonSnapshotMember = (
   const descriptor = Object.getOwnPropertyDescriptor(snapshot, key);
   if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
     return undefined;
-  // Sealing visits only JSON members: enumerable object keys and array
-  // indices. Any other own property was never checked or frozen beneath it.
   if (
     !descriptor.enumerable ||
     (Array.isArray(snapshot) && !isArrayIndex(key, snapshot.length))
   )
     return undefined;
-  // Completed sealing checked and froze every reachable member. Register only
-  // the selected child; do not traverse it again or add per-node weak entries.
   const member = descriptor.value as JsonValue;
   if (typeof member === "object" && member !== null)
     immutableSnapshots.add(member);
   return member;
 };
 
-/** Match a completed snapshot to its parsed representation without recursion.
- * Parsed schemas may permit optional undefined members; only exact JSON matches borrow.
- */
 export const canBorrowParsedJsonSnapshot = <Parsed>(
   source: unknown,
   parsed: Parsed,
@@ -107,15 +97,11 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
       continue;
     }
     if (sources.has(right)) return false;
-    // Preserve sharing in both directions, including descendants of an
-    // identical subtree that may also appear in a separately parsed field.
     compared.set(left, right);
     sources.set(right, left);
     const keys = Reflect.ownKeys(left);
     if (keys.length !== Reflect.ownKeys(right).length) return false;
     for (const key of keys) {
-      // A parser may drop hidden fields or normalize enumerability. Generic
-      // deep equality omits these differences and can borrow unparsed data.
       if (typeof key !== "string") return false;
       const a = Object.getOwnPropertyDescriptor(left, key);
       const b = Object.getOwnPropertyDescriptor(right, key);
@@ -159,11 +145,8 @@ const visitSnapshotEntry = (
   return item;
 };
 
-/** Seal an already parsed, owned JSON snapshot for immutable zero-copy reuse. */
 export const freezeJsonSnapshot = <T extends JsonValue>(value: T): T => {
   const pending: SnapshotEntry[] = [{ value, exiting: false }];
-  // These sets exist only during traversal, while the owned root already
-  // retains every child. Strong sets avoid per-node ephemeron GC work.
   const visited = new Set<object>();
   const ancestors = new Set<object>();
   const objects: object[] = [];
@@ -173,11 +156,7 @@ export const freezeJsonSnapshot = <T extends JsonValue>(value: T): T => {
     const item = visitSnapshotEntry(entry, pending, ancestors, visited);
     if (item !== undefined && entry.exiting) objects.push(item);
   }
-  // Register only after every value is checked and every object is frozen.
-  // An arbitrary Object.freeze call cannot forge this snapshot identity.
   for (const item of objects) Object.freeze(item);
-  // Register the requested root, rather than retaining weak entries for every
-  // nested object. Sealing an Evidence or bundle skips previously sealed roots.
   if (typeof value === "object" && value !== null)
     immutableSnapshots.add(value);
   return value;
@@ -192,14 +171,6 @@ type OwnedTreeFrame =
       index: number;
     };
 
-/**
- * Seal a freshly parsed, exclusively owned JSON tree. Its parser has removed
- * aliases, accessors and hidden properties; existing sealed subtrees may be shared.
- * The only strong set is the active ancestry. Completed identities are
- * remembered weakly for this call, so a shared subtree is sealed once
- * without retaining every finished row.
- * Unlike general graph sealing, failure can leave this provisional tree frozen.
- */
 export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
   value: T,
 ): T => {
@@ -272,10 +243,6 @@ export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
   return value;
 };
 
-/**
- * Seal exclusively owned JSON in bounded steps, authenticating only completion.
- * Abandonment or failure can leave the provisional input partly frozen.
- */
 export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
   value: T,
 ): Generator<void, T> {
@@ -292,7 +259,6 @@ export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
       const entry = pending.pop();
       if (entry === undefined) break;
       const item = visitSnapshotEntry(entry, pending, ancestors, visited);
-      // Lock every inspected edge before the scheduler can release control.
       if (item !== undefined && !entry.exiting) Object.freeze(item);
     }
     if (typeof value === "object" && value !== null)

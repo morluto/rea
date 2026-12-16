@@ -892,3 +892,93 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
     await provider.close();
   }
 });
+
+it("describes refused documents without exposing out-of-scope URL values", async () => {
+  let frame: Record<string, unknown> = {
+    id: "frame-main",
+    loaderId: "loader-main",
+    url: "https://outside.example/page?token=frame-secret",
+  };
+  const browser = await startFakeCdpBrowser({
+    commandResult: ({ method }) =>
+      method === "Page.getFrameTree" ? { frameTree: { frame } } : undefined,
+  });
+  onTestFinished(() => browser.close());
+  const provider = new CdpBrowserProvider();
+  const input = captureWebScreenshotInputSchema.parse({
+    cdp_endpoint: browser.endpoint,
+    allowed_origins: [browser.allowedOrigin],
+    target_id: "allowed-page",
+  });
+  try {
+    const outOfScope = await provider.captureScreenshot(input);
+    expect(outOfScope).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (outOfScope.ok) throw new Error("Expected out-of-scope refusal");
+    const outOfScopeMsg = projectAnalysisError(outOfScope.error).message;
+    expect(outOfScopeMsg).toContain(
+      "Observed document: HTTP(S) origin outside allowed_origins.",
+    );
+    expect(outOfScopeMsg).not.toContain("outside.example");
+    expect(outOfScopeMsg).not.toContain("frame-secret");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "chrome-error://chromewebdata/",
+      unreachableUrl: `${browser.allowedOrigin}/private-path?secret=1`,
+    };
+    const errorPage = await provider.captureScreenshot(input);
+    expect(errorPage).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (errorPage.ok) throw new Error("Expected error-page refusal");
+    const errorPageMsg = projectAnalysisError(errorPage.error).message;
+    expect(errorPageMsg).toContain(
+      "Observed document: Chrome navigation error.",
+    );
+    expect(errorPageMsg).toContain(
+      `Failed navigation: ${browser.allowedOrigin}.`,
+    );
+    expect(errorPageMsg).not.toContain("private-path");
+    expect(errorPageMsg).not.toContain("secret=1");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "blob:https://outside.example/id",
+    };
+    const blobPage = await provider.captureScreenshot(input);
+    expect(blobPage).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (blobPage.ok) throw new Error("Expected blob refusal");
+    const blobMsg = projectAnalysisError(blobPage.error).message;
+    expect(blobMsg).toContain("Observed document: blob: document.");
+    expect(blobMsg).not.toContain("outside.example");
+
+    frame = {
+      id: "frame-main",
+      loaderId: "loader-main",
+      url: "data:text/plain,opaque-content",
+      unreachableUrl: "invalid-unreachable-value",
+    };
+    const opaque = await provider.captureScreenshot(input);
+    expect(opaque).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (opaque.ok) throw new Error("Expected opaque-document refusal");
+    const opaqueMsg = projectAnalysisError(opaque.error).message;
+    expect(opaqueMsg).toContain("Observed document: data: document.");
+    expect(opaqueMsg).toContain("Failed navigation: unrecognized URL.");
+    expect(opaqueMsg).not.toContain("opaque-content");
+    expect(opaqueMsg).not.toContain("invalid-unreachable-value");
+  } finally {
+    await provider.close();
+  }
+});

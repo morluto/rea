@@ -12,13 +12,11 @@ export interface BfltFixture {
   readonly entry?: number;
   readonly buildDate?: number;
   readonly stackSize?: number;
-  /** Replaces the declared reloc_count, for truncated tables. */
   readonly relocCount?: number;
 }
 
 const HEADER = 64;
 
-/** Build a synthetic bFLT: header, text, data, then the relocation table. */
 export const bfltFile = (fixture: BfltFixture = {}): Buffer => {
   const text = Buffer.from(fixture.text ?? Buffer.from("TEXTtext"));
   const data = Buffer.from(fixture.data ?? Buffer.from("DATA"));

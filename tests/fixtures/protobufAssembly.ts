@@ -32,6 +32,17 @@ export const descriptor = (dependencies: string[] = []) =>
     }),
   );
 
+export const namedDescriptor = (name: string, message: string) =>
+  toBinary(
+    FileDescriptorProtoSchema,
+    create(FileDescriptorProtoSchema, {
+      name,
+      package: "demo",
+      syntax: "proto3",
+      messageType: [{ name: message }],
+    }),
+  );
+
 const token = (opcode: number, value: number): Buffer => {
   const instruction = Buffer.alloc(5);
   instruction[0] = opcode;
@@ -97,6 +108,32 @@ export const assembly = (
     memberRefParentRaw: (2 << 3) | 1,
     memberRefNames: [options.decodeName ?? "FromBase64String", "Concat"],
     // static byte[] (string)
+    memberRefSignature: Buffer.of(0x00, 0x01, 0x1d, 0x05, 0x0e),
+  });
+};
+
+export const assemblyWithDescriptors = (descriptors: readonly Uint8Array[]) => {
+  const { heap, tokens } = fixtureUserStringHeap(
+    descriptors.map((bytes) => Buffer.from(bytes).toString("base64")),
+  );
+  return buildManagedPeFixture({
+    typeNamespace: "Demo",
+    typeName: "DescriptorReflection",
+    methodName: ".cctor",
+    ilBody: fatMethodBody(
+      Buffer.concat([
+        ...tokens.flatMap((value) => [
+          token(0x72, Number.parseInt(value, 16)),
+          token(0x28, FROM_BASE64),
+          Buffer.of(0x26),
+        ]),
+        Buffer.of(0x2a),
+      ]),
+    ),
+    userStringHeap: heap,
+    typeReferences: [{ namespace: "System", name: "Convert" }],
+    memberRefParentRaw: (2 << 3) | 1,
+    memberRefNames: ["FromBase64String"],
     memberRefSignature: Buffer.of(0x00, 0x01, 0x1d, 0x05, 0x0e),
   });
 };

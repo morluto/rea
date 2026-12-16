@@ -14,12 +14,6 @@ export interface AmdPalNotes {
   readonly limitations: readonly string[];
 }
 
-/**
- * Accumulates the PAL-ABI pipeline declarations of one code object's
- * `amdpal.pipelines` notes (LLVM AMDGPUUsage, AMDPAL code object metadata).
- * Container shapes the schema requires are malformed when violated; a scalar
- * of an unexpected type stays unknown with a limitation.
- */
 export class AmdPalMetadataReader {
   readonly #pipelines: Pipeline[] = [];
   readonly #limitations: string[] = [];
@@ -27,7 +21,6 @@ export class AmdPalMetadataReader {
   #version: GpuAmdPalMetadata["version"] = null;
   #notes = 0;
 
-  /** Read one note map; earlier notes and pipelines survive a later failure. */
   read(metadata: Record<string, unknown>, location: GpuLocation): void {
     this.#notes++;
     const note = `AMDGPU PAL note ${String(this.#notes - 1)}`;
@@ -68,7 +61,6 @@ export class AmdPalMetadataReader {
     }
   }
 
-  /** Declared facts, with limitations for values that remain unknown. */
   result(): AmdPalNotes | null {
     return this.#notes === 0
       ? null
@@ -87,8 +79,6 @@ export class AmdPalMetadataReader {
       Array.isArray(value) && value.length === 2 ? value.map(amdCount) : null;
     const declared = Object.hasOwn(metadata, "amdpal.version");
     const valid = parts !== null && !parts.includes(null);
-    // LLVM omits amdpal.version unless the module sets one, so absence
-    // leaves the version null without a limitation.
     if (declared && !valid)
       this.#limit(
         `${note} amdpal.version is not two unsigned integers; the version is unknown`,
@@ -126,7 +116,6 @@ export class AmdPalMetadataReader {
     return value;
   }
 
-  /** Stage maps are keyed by declared stage names, kept as written. */
   #entries(
     row: Record<string, unknown>,
     key: string,

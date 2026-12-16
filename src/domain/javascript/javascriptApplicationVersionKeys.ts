@@ -1,4 +1,3 @@
-/** A literal value such as `ipcMain.handle("")` keeps its exact empty text. */
 import { stringOrNull as exactString } from "../stringOrNull.js";
 import { sortByStringKey } from "../canonicalOrdering.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
@@ -14,7 +13,6 @@ import type { JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
-/** One deterministic one-to-one match between two graph versions. */
 type ApplicationVersionPairMatch<
   Match = Extract<
     ApplicationVersionComparisonItem["match"],
@@ -29,7 +27,6 @@ export type ApplicationVersionNodePair = {
   readonly right: ApplicationNode;
 } & ApplicationVersionPairMatch;
 
-/** Matched nodes plus ambiguity candidates that were never forced into pairs. */
 export interface ApplicationVersionMatchingProjection {
   readonly pairs: ApplicationVersionNodePair[];
   readonly unmatchedLeft: ApplicationNode[];
@@ -70,7 +67,6 @@ const matchTiers = (): readonly MatchTier[] => [
   },
 ];
 
-/** Apply ordered, unique-only matching tiers without fuzzy pairing. */
 export const matchJavaScriptApplicationVersions = (
   leftNodes: readonly ApplicationNode[],
   rightNodes: readonly ApplicationNode[],
@@ -85,8 +81,6 @@ export const matchJavaScriptApplicationVersions = (
   const remainingRight = sortedNodes(right.values());
   const leftCandidates = new Map<string, Set<string>>();
   const rightCandidates = new Map<string, Set<string>>();
-  // Later tiers can pair members of an ambiguous group. Expand only survivors,
-  // without pairing groups that became unique after those later matches.
   for (const group of ambiguousGroups) {
     const leftGroup = group.left.filter((node) => left.has(node.node_id));
     if (leftGroup.length === 0) continue;
@@ -186,9 +180,6 @@ const contentDigestKey = (node: ApplicationNode): string | null =>
 
 const moduleSourceDigestKey = (node: ApplicationNode): string | null => {
   if (node.kind !== "javascript-module") return null;
-  // An export binding is identified within its whole application root, so its
-  // id changes with any sibling file. Its own file's bytes and exported name
-  // identify it across versions, as `source_sha256` does a source module.
   if (
     node.identity.strategy === "artifact-local-key" &&
     node.identity.namespace === "module-export"
@@ -235,7 +226,6 @@ const semanticKey = (node: ApplicationNode): string | null => {
   return value === null ? null : `semantic\0${node.kind}\0${value}`;
 };
 
-/** Kinds keyed by one literal name, unless that name is a dynamic expression. */
 const LITERAL_NAME_PROPERTIES: Partial<
   Record<ApplicationNode["kind"], string>
 > = { "ipc-channel": "channel", "url-scheme": "scheme" };
@@ -279,17 +269,11 @@ const semanticValue = (
   return canonicalPath(node) ?? nonEmptyString(properties.path);
 };
 
-/**
- * A handler's id includes its file digest and source range, so any edit to the
- * file changes it. Its literal registration identifies it across versions.
- */
 const ipcHandlerKey = (node: ApplicationNode): string | null => {
-  // Sender validations add observations without a channel to the same node.
   const registrations = node.observations
     .map(({ properties }) => properties)
     .filter((properties) => "channel" in properties);
   const [registration] = registrations;
-  // A wrapper's dynamic and literal registrations can share one node.
   if (
     registration === undefined ||
     registrations.some(({ channel }) => typeof channel !== "string")
@@ -303,7 +287,6 @@ const ipcHandlerKey = (node: ApplicationNode): string | null => {
   ]);
 };
 
-/** The window-scoped receiver of an IPC observation; null for global IPC. */
 export const ipcReceiver = ({
   receiver,
 }: Readonly<Record<string, JsonValue>>) =>

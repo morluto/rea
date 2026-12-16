@@ -13,7 +13,6 @@ import type { JsonLineBridgeEnvelope } from "../process/JsonLineBridgeReader.js"
 
 const hopperAddressSchema = z.string().regex(/^0x[0-9a-f]+$/u);
 
-/** How the bridge resolved a selector that named no procedure. */
 const selectorResolutionSchema = z.discriminatedUnion("source", [
   z.object({ value: z.string(), source: z.literal("unresolved") }).strict(),
   z
@@ -99,7 +98,6 @@ export type HopperResponse = z.infer<typeof responseSchema>;
 export type HopperBridgeEvent = z.infer<typeof eventSchema>;
 export type HopperBridgeMessage = z.infer<typeof messageSchema>;
 
-/** Parse one complete Hopper NDJSON response or event line. */
 const parseBridgeMessageLine = (
   line: string,
 ): Result<HopperBridgeMessage, HopperProtocolError> => {
@@ -131,7 +129,6 @@ const hopperRemoteError = (
     ...(error.selector === undefined ? {} : { selector: error.selector }),
   });
 
-/** Project a parsed response into its result or expected remote failure. */
 export const responseResult = (
   response: HopperResponse,
 ): Result<JsonValue, HopperRemoteError> =>
@@ -139,7 +136,6 @@ export const responseResult = (
     ? err(hopperRemoteError(response.error))
     : ok(response.result);
 
-/** Hopper's `result | error` plus events envelope for the shared JSON-line reader. */
 export const hopperReplyEnvelope: JsonLineBridgeEnvelope<
   HopperBridgeMessage,
   HopperRemoteError

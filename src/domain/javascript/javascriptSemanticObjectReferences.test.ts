@@ -23,7 +23,6 @@ const classAndState = (source: string) => {
 };
 
 it.each([
-  // 170 branches plus their shared leaf consume exactly 512 scheduled states.
   { count: 170, limited: false },
   { count: 171, limited: true },
   { count: 510, limited: true },
@@ -155,7 +154,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
   const fixture = objectAndState(
     `const o = { a: 1, ...base, b: 2, a: 3, [dynamic]: 4, __proto__: proto, ...{ b: 5 }, get c() { return 6; }, c: 7 };`,
   );
-  // Later definite own fields exclude earlier computed-key alternatives.
   expect(spelled(fixture, "a")).toEqual([
     ["{ b: 5 }", '["a"]'],
     ["4", "[]"],
@@ -169,7 +167,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
     ["4", "[]"],
     ["base", '["missing"]'],
   ]);
-  // A wildcard keeps possible slots, excluding data replaced by a known spread.
   expect(spelled(fixture, null)).toEqual([
     ["7", "[]"],
     ["{ b: 5 }", '[{"excludedKeys":["c"]}]'],
@@ -178,7 +175,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
     ["3", "[]"],
     ["base", '[{"excludedKeys":["a","b","c"]}]'],
   ]);
-  // Numeric keys use the same exact spelling as string keys.
   expect(
     spelled(objectAndState(`const o = { 1: "one", 2: "two" };`), 1),
   ).toEqual([['"one"', "[]"]]);
