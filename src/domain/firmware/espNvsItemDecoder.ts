@@ -1,7 +1,7 @@
-import { floatingPointText } from "../floatingPointText.js";
 import { crc32 } from "node:zlib";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { floatingPointText } from "../floatingPointText.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 import {
   BinaryReader,

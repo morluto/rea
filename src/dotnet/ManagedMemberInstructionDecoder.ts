@@ -1,5 +1,5 @@
-import { floatingPointText as floatingPointOperand } from "../domain/floatingPointText.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { floatingPointText } from "../domain/floatingPointText.js";
 import {
   metadataTokenFact,
   type MetadataTokenFact,
@@ -327,14 +327,14 @@ const FIXED_OPERAND_READERS = new Map<string, FixedOperand>([
     "r4",
     fixed(4, (reader, offset) => ({
       anchorKind: "constant",
-      value: floatingPointOperand(reader.f32(offset)),
+      value: floatingPointText(reader.f32(offset)),
     })),
   ],
   [
     "r8",
     fixed(8, (reader, offset) => ({
       anchorKind: "constant",
-      value: floatingPointOperand(reader.f64(offset)),
+      value: floatingPointText(reader.f64(offset)),
     })),
   ],
   [
