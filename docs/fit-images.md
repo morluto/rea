@@ -121,16 +121,20 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
-| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
+| Bytes between or after the devicetree and its external images, other than mkimage zero fill    | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
 
 Bytes after the devicetree and the last external image leave coverage
-`unknown`. A limitation gives their size and starting offset, and the image
-entries remain available. A zero-filled tail counts as `mkimage -E` padding
-when its length matches the final external image's default alignment. Four
-bytes is the default for all image types in older versions. Newer versions
-use eight bytes for `flat_dt` images.
+`unknown`, and so do bytes between the devicetree and the first external image
+or between two external images. A limitation gives their size and starting
+offset, and the image entries remain available. Zero fill that `mkimage -E`
+writes is accounted for: the bytes up to the 4-byte-aligned devicetree end,
+the `-p` fill before the first positioned image, padding to the next image's
+default alignment, and a tail whose length matches the final external image's
+default alignment. Four bytes is the default for all image types in older
+versions. Newer versions use eight bytes for `flat_dt` images. `mkimage -B`
+fill longer than these paddings leaves coverage `unknown`.
 
 ## Limits
 
