@@ -9,9 +9,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
 import { targetIdentityKey } from "../domain/targetIdentity.js";
 
-/** Result fields listed per record; the bundle keeps every field. */
 export const REPORT_RESULT_FIELD_LIMIT = 12;
-/** Characters kept from one scalar result value. */
 export const REPORT_SCALAR_CHARACTER_LIMIT = 160;
 
 const CONFIDENCE_ORDER = ["observed", "derived", "inferred"] as const;
@@ -39,23 +37,12 @@ const SEVERITY_ORDER: Readonly<Record<ResidualUnknown["severity"], number>> = {
   low: 3,
 };
 
-/** Adapter-owned wording: the CLI names its own commands. */
 export interface EvidenceReportPresentation {
-  /** The validated bundle's absolute path. */
   readonly bundlePath: string;
-  /** The command that produced the report. */
   readonly generatedBy: string;
-  /** A command that reads one record in full, with an `<evidence ID>` placeholder. */
   readonly recordCommand: string;
 }
 
-/**
- * Render an authenticated Evidence bundle as a Markdown report for people.
- * The report summarizes; the bundle stays the complete record, so every
- * section names the Evidence IDs that hold the full facts. Every string read
- * from the bundle is escaped or fenced, so bundle content cannot add links,
- * HTML or headings to the report.
- */
 export const renderEvidenceReportMarkdown = (
   bundle: EvidenceBundle,
   source: EvidenceReportPresentation,
@@ -327,8 +314,6 @@ const subjectLabel = (
             ]
           : ["directory"];
       return {
-        // The committed identity names the target; the path is display only
-        // but distinguishes copies of one file in the list.
         key: `${targetIdentityKey(identity)}:${path}`,
         text: `${prose(name)} (${facts.join(", ")}, SHA-256 ${code(identity.sha256)}, path ${code(path)})`,
       };
@@ -385,7 +370,6 @@ const evidenceLinks = (
     )
     .join(", ");
 
-/** The latest revision of each question, most severe first. */
 export const latestUnknownRevisions = (
   unknowns: readonly ResidualUnknown[],
 ): ResidualUnknown[] =>
@@ -405,7 +389,6 @@ export const latestUnknownRevisions = (
             : 0),
     );
 
-/** Fence text as one inline code span; line breaks become spaces. */
 const code = (text: string): string => {
   const flat = text.replace(/[\r\n]+/gu, " ");
   let longestRun = 0;
@@ -417,33 +400,19 @@ const code = (text: string): string => {
   return `${fence}${padded === "" ? " " : padded}${fence}`;
 };
 
-/**
- * A code span drops one space from each end and shows line breaks as spaces,
- * so these strings would render like other strings. Quote them as JSON; a
- * leading quote is quoted too, so a quoted rendering is never ambiguous.
- */
 const LOSSY_IN_CODE_SPAN = /^$|^\s|\s$|[\r\n]|^"/u;
 
-/** Words that a non-string scalar renders as. */
 const NON_STRING_SCALAR =
   /^(?:null|true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/u;
 
-/** A bundle string, such as a result field name, that renders as itself. */
 const literal = (text: string): string =>
   code(LOSSY_IN_CODE_SPAN.test(text) ? JSON.stringify(text) : text);
 
-/** A string scalar, kept distinct from the number, boolean or null it spells. */
 const stringScalar = (text: string): string =>
   NON_STRING_SCALAR.test(text) ? code(JSON.stringify(text)) : literal(text);
 
-/**
- * Words a GFM viewer would turn into links: URLs, `www.` hosts and email
- * addresses. Escaping does not stop GitHub's email autolinks, so these words
- * are fenced as code spans, which no viewer links.
- */
 const AUTOLINK_WORD = /@|:\/\/|www\./iu;
 
-/** Escape untrusted prose so it renders as plain text on one line. */
 const prose = (text: string): string => {
   const escaped = text
     .replace(/[\r\n]+/gu, " ")
@@ -460,7 +429,6 @@ const prose = (text: string): string => {
   return /^(?:[-=]|\d+[.)])/u.test(escaped) ? `\\${escaped}` : escaped;
 };
 
-/** Append without spreading, so a large bundle cannot exceed argument limits. */
 const append = (lines: string[], items: readonly string[]): void => {
   for (const item of items) lines.push(item);
 };

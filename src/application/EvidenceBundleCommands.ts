@@ -245,12 +245,10 @@ export const compareEvidenceBundlesCommand = async (input: {
   );
 };
 
-/** Render a validated bundle as a Markdown report and publish it atomically. */
 export const writeEvidenceReportCommand = async (input: {
   readonly sourcePath: string;
   readonly outputPath: string;
   readonly overwrite: boolean;
-  /** Adapter wording for the validated bundle's absolute path. */
   readonly presentation: (
     bundlePath: string,
   ) => Omit<EvidenceReportPresentation, "bundlePath">;
@@ -281,7 +279,6 @@ export const writeEvidenceReportCommand = async (input: {
         writeTextParts(
           [report],
           outputPath,
-          // The report never replaces the bundle it summarizes.
           overwrite
             ? { except: [bundlePath], role: "the source Evidence bundle" }
             : false,
@@ -304,13 +301,11 @@ export const writeEvidenceReportCommand = async (input: {
         path: written.value.path,
         bytes: written.value.bytes,
         records: bundle.records.length,
-        // Questions in the report: the latest revision of each question.
         unknowns: latestUnknownRevisions(bundle.unknowns).length,
       })
     : written;
 };
 
-/** Standalone bundle discovery shares the same read owner as import and comparison. */
 export const inspectEvidenceBundleCommand = async (
   input: Parameters<typeof inspectEvidenceBundle>[1] & {
     readonly path: string;

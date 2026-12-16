@@ -60,7 +60,6 @@ test("groups records by confidence and links retained sources by Evidence ID", (
   expect(report).toContain("| Observed | 1 |");
   expect(report).toContain("| Derived | 0 |");
   expect(report).toContain("| Inferred | 1 |");
-  // Observed records come first regardless of bundle order.
   expect(report.indexOf("#### `list_strings`")).toBeLessThan(
     report.indexOf("#### `explain_feature`"),
   );
@@ -216,10 +215,8 @@ test("escapes bundle text so it cannot add headings, links or HTML", () => {
     presentation,
   );
 
-  // An escaped character is preceded by a backslash and renders as text.
   expect(report).not.toMatch(/(?<!\\)<(?:script|img)/u);
   expect(report).not.toMatch(/(?<!\\)\]\(javascript/u);
-  // A word holding a URL is fenced as code, which renders no link.
   expect(report).toContain(
     "  - \\<script\\>alert\\(1\\)\\</script\\> `[link](https://example.test)`",
   );
@@ -227,13 +224,11 @@ test("escapes bundle text so it cannot add headings, links or HTML", () => {
     "### \\# heading \\[x\\]\\(javascript:alert\\(1\\)\\) \\<img src=x\\>",
   );
   expect(report).toContain("#### ``op`with`ticks``");
-  // Outside the fenced placeholder, the only raw HTML is the Evidence anchors.
   const markup = report
     .replaceAll(presentation.recordCommand, "")
     .replaceAll("`<evidence ID>`", "");
   const anchors = markup.match(/<a id="ev_[a-f0-9]{64}"><\/a>/gu) ?? [];
   expect(anchors).toHaveLength(1);
-  // Each anchor opens and closes one element.
   expect(markup.match(/(?<!\\)</gu)).toHaveLength(anchors.length * 2);
 });
 
@@ -319,8 +314,6 @@ test("lists analyses of one file under different selections as separate targets"
 });
 
 test("renders bundles larger than the engine's argument limit", () => {
-  // 150,000 backtick runs in one fenced value and 150,000 report lines
-  // each exceed what spread arguments allow.
   const version = "`a".repeat(150_000);
   const limitations = Array.from(
     { length: 150_000 },
@@ -358,7 +351,6 @@ test("renders result names and values that a viewer would show alike as distinct
     createEvidenceBundle([record], []),
     presentation,
   );
-  // What a CommonMark viewer shows for each result field row.
   const shown = [
     ...new MarkdownIt()
       .render(report)
@@ -389,7 +381,6 @@ test("shows prose that spells a character reference as written", () => {
     presentation,
   );
 
-  // The viewer's HTML escapes each ampersand once, so it shows the text itself.
   expect(new MarkdownIt().render(report)).toContain(
     `<li>${limitation.replaceAll("&", "&amp;")}</li>`,
   );

@@ -194,7 +194,6 @@ cliTest(
       path: outputPath,
       bytes: Buffer.byteLength(report),
       records: 2,
-      // One question in the report; the bundle holds its two revisions.
       unknowns: 1,
     });
     expect(report).toMatch(/^# REA Evidence report\n/u);
