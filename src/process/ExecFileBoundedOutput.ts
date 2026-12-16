@@ -829,6 +829,18 @@ const openCallerTerminal = async (
   }
 };
 
+const closeCallerTerminal = async (
+  terminal: OwnedFileHandle<FileHandle> | undefined,
+): Promise<BoundedTerminalClose | undefined> => {
+  if (terminal === undefined) return undefined;
+  try {
+    await terminal.close();
+    return undefined;
+  } catch (cause) {
+    return { handle: terminal, cause };
+  }
+};
+
 export const execFileBoundedOutput = (
   executable: string,
   args: readonly string[],
@@ -873,13 +885,19 @@ export const execFileBoundedOutput = (
             ),
           });
         } catch (cause) {
+          const terminalClose = await closeCallerTerminal(terminal);
           const code = launcherFailureOf(cause)?.code;
-          if (code === undefined) throw cause;
+          if (code === undefined) {
+            if (terminalClose !== undefined && cause instanceof Error)
+              Reflect.set(cause, "terminalClose", terminalClose);
+            throw cause;
+          }
           resolve({
             exitCode: code,
             stdout: "",
             stderr: "",
             outputTruncated: false,
+            ...(terminalClose === undefined ? {} : { terminalClose }),
           });
           return;
         }
@@ -904,13 +922,7 @@ export const execFileBoundedOutput = (
         let spawnError: NodeJS.ErrnoException | undefined;
         const stop = armBoundedStop(child, timeoutMs, (settlement) => {
           void (async () => {
-            let terminalClose: BoundedTerminalClose | undefined;
-            if (terminal !== undefined)
-              try {
-                await terminal.close();
-              } catch (cause) {
-                terminalClose = { handle: terminal, cause };
-              }
+            const terminalClose = await closeCallerTerminal(terminal);
             resolve({
               exitCode: settlement.exitCode,
               stdout: stdout.text,

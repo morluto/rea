@@ -129,6 +129,16 @@ describe("execFileBoundedOutput", () => {
     ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });
 
+  it("closes the caller terminal when spawn throws", async () => {
+    await expect(
+      execFileBoundedOutput("bad\0path", [], {
+        env: {},
+        limit,
+        relayTerminal: true,
+      }),
+    ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+  });
+
   it.each([-1, 1.5])("rejects timeoutMs %s before spawn", (timeoutMs) => {
     expect(() =>
       execFileBoundedOutput(process.execPath, ["-e", "process.exit(0)"], {
