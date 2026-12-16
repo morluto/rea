@@ -167,6 +167,111 @@ describe("Info.plist interpretation output contract", () => {
     ).toContain("com.example.overlap");
   });
 
+  it("emits one bounded precedence note for repeated matching declarations", () => {
+    const repeated = Array.from({ length: 20 }, () => ({
+      UTTypeIdentifier: "com.example.repeated",
+    }));
+    const interpretation = applied({
+      UTExportedTypeDeclarations: repeated,
+      "UTExportedTypeDeclarations-macos~mac": repeated,
+      UTImportedTypeDeclarations: repeated,
+      "UTImportedTypeDeclarations-macos~mac": repeated,
+    });
+    const notes =
+      interpretation.entry_points.imported_type_declarations.precedence_notes;
+    expect(notes).toHaveLength(2);
+    expect(new Set(notes).size).toBe(notes.length);
+    for (const note of notes) {
+      expect(note.match(/com\.example\.repeated/gu)).toHaveLength(1);
+      expect(note.match(/UTExportedTypeDeclarations-macos~mac/gu)).toHaveLength(
+        1,
+      );
+    }
+  });
+
+  it("distinguishes malformed pin categories from absent identities", () => {
+    const interpretation = applied({
+      NSAppTransportSecurity: {
+        NSPinnedDomains: {
+          "malformed-ca.example.com": {
+            NSPinnedCAIdentities: "not-an-array",
+            NSPinnedLeafIdentities: [{ "SPKI-SHA256-BASE64": "LEAF" }],
+          },
+          "malformed-both.example.com": {
+            NSPinnedCAIdentities: "not-an-array",
+            NSPinnedLeafIdentities: 7,
+          },
+          "malformed-entry.example.com": {
+            NSPinnedCAIdentities: [{ "SPKI-SHA256-BASE64": 7 }],
+            NSPinnedLeafIdentities: [{ "SPKI-SHA256-BASE64": "LEAF" }],
+          },
+          "empty.example.com": {},
+        },
+      },
+    });
+    const variant = interpretation.app_transport_security.variants[0]!;
+    const declaration = variant.declarations[0]!;
+    const byDomain = new Map(
+      declaration.pinned_domains.map((domain) => [domain.domain, domain]),
+    );
+    const malformedCa = byDomain.get("malformed-ca.example.com");
+    expect(malformedCa).toMatchObject({
+      ca_identities_status: "malformed",
+      leaf_identities_status: "declared",
+      ca_identities: [],
+      leaf_identities: [
+        expect.objectContaining({
+          spki_sha256_base64: expect.objectContaining({ value: "LEAF" }),
+        }),
+      ],
+    });
+    expect(malformedCa).not.toHaveProperty("requires_match_in_each_category");
+    expect(malformedCa).not.toHaveProperty("rule");
+
+    const malformedBoth = byDomain.get("malformed-both.example.com");
+    expect(malformedBoth).toMatchObject({
+      ca_identities_status: "malformed",
+      leaf_identities_status: "malformed",
+      ca_identities: [],
+      leaf_identities: [],
+    });
+    expect(malformedBoth).not.toHaveProperty("requires_match_in_each_category");
+    expect(malformedBoth).not.toHaveProperty("rule");
+
+    const malformedEntry = byDomain.get("malformed-entry.example.com");
+    expect(malformedEntry).toMatchObject({
+      ca_identities_status: "malformed",
+      leaf_identities_status: "declared",
+      ca_identities: [],
+    });
+    expect(malformedEntry).not.toHaveProperty(
+      "requires_match_in_each_category",
+    );
+    expect(malformedEntry).not.toHaveProperty("rule");
+
+    expect(byDomain.get("empty.example.com")).toMatchObject({
+      ca_identities_status: "not_declared",
+      leaf_identities_status: "not_declared",
+      requires_match_in_each_category: false,
+    });
+    expect(variant.malformed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source_key: "NSPinnedCAIdentities",
+          raw_value: "not-an-array",
+        }),
+        expect.objectContaining({
+          source_key: "NSPinnedLeafIdentities",
+          raw_value: 7,
+        }),
+        expect.objectContaining({
+          source_key: "SPKI-SHA256-BASE64",
+          raw_value: 7,
+        }),
+      ]),
+    );
+  });
+
   it("reports unknown NSExtension keys while keeping documented ones out", () => {
     const interpretation = applied({
       NSExtension: {

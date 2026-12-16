@@ -852,7 +852,7 @@ visible; unrecognized qualifiers are reported rather than folded. For App
 Transport Security, the section reports global arbitrary-loads outcomes and
 the rule for each documented OS range, exception domains with their
 documented defaults and global-key exemption, and pinned domains with their
-CA and leaf `SPKI-SHA256-BASE64` values and match-each-category rule. The
+CA and leaf `SPKI-SHA256-BASE64` values, each category's declared or malformed state, and the match-each-category rule when both categories are well formed. The
 section's limitations state that these are declarations rather than observed
 handlers, permissions or network behavior, that ATS is disabled for apps
 linked against an SDK older than iOS 9.0 or macOS 10.11, and that localized
