@@ -160,5 +160,11 @@
     "name": "বাংলা",
     "readme": "docs/readme/README_bn.md",
     "dir": "ltr"
+  },
+  {
+    "code": "az",
+    "name": "Azərbaycanca",
+    "readme": "docs/readme/README_az.md",
+    "dir": "ltr"
   }
 ]
