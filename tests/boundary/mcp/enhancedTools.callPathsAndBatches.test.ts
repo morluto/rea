@@ -596,7 +596,7 @@ describe("enhanced MCP batches", () => {
     });
   });
 
-  it("returns ordered typed batch failures and zero counts for empty input", async () => {
+  it("returns ordered typed batch failures and rejects empty input", async () => {
     const client = await connect({
       execute: async (name, arguments_) =>
         name === "procedure_address"
@@ -651,12 +651,12 @@ describe("enhanced MCP batches", () => {
       succeeded: 1,
       failed: 1,
     });
-    expect(empty.isError).not.toBe(true);
-    expect(jsonResult(empty)).toEqual({
-      items: [],
-      total: 0,
-      succeeded: 0,
-      failed: 0,
+    expect(empty.isError).toBe(true);
+    expect(jsonResult(empty)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+      },
     });
   });
 });

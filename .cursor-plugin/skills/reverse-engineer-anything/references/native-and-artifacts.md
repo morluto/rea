@@ -125,6 +125,16 @@ See [IL2CPP metadata](https://github.com/morluto/rea/blob/main/docs/il2cpp-metad
 
 ## Rust dependency metadata
 
+Use `inspect_uniffi_library` for a PE or ELF library whose exports include
+`uniffi_<namespace>_fn_*`, `ffi_<namespace>_uniffi_contract_version` or
+`UNIFFI_META_*`: it groups them into objects (named by their free/clone
+functions), constructors, methods, functions and callback interfaces, and
+reads the contract version and checksums from constant-return bodies. It
+recovers names, not argument or return types. A method two object names
+could own is listed under the longer one and counted; do not treat that
+owner as confirmed. See
+[UniFFI libraries](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
+
 Use `inspect_rust_binary` for an explicit local ELF, PE, Mach-O (universal
 files need `architecture`), or WebAssembly core module when the question
 concerns the cargo-auditable crate list embedded in `.dep-v0` (Mach-O:
@@ -346,7 +356,8 @@ functions have an LSDA, or which ranges have no exact symbol. No
 `open_binary` or target execution is required. The CLI equivalent is
 `inspect-elf-unwind-ranges PATH`. Preserve artifact SHA-256, FDE start and
 end, containing section, exact symbol name, CIE index, LSDA, and personality.
-Page later ranges with `offset` and `limit`. A missing `.eh_frame` is
+The default page holds up to 64 ranges. Pass `page.next_offset` as `offset`
+when present, or set `limit` explicitly. A missing `.eh_frame` is
 observed absence of that declaration and of `PT_GNU_EH_FRAME`, not proof the
 image has no functions. Header disagreement is a limitation and does not drop
 decoded ranges. `.debug_frame` is reported present or absent and is not
@@ -373,14 +384,20 @@ does not resolve function names or dSYM symbols. See
 
 Use `inspect_kernel_module` for an explicit local ELF32/ELF64 relocatable
 object when the question concerns `.modinfo` license, vermagic, alias,
-depends, or parm strings, the `__versions` symbol CRCs, or an appended module
-signature trailer. No `open_binary`, Linux host, or `modinfo` program is
+depends, or parm strings, `__versions` or `CONFIG_EXTENDED_MODVERSIONS`
+(`__version_ext_names` and `__version_ext_crcs`) symbol CRCs,
+`__ksymtab_strings` and `__kcrctab` / `__kcrctab_gpl` exports, or an appended
+module signature trailer. No `open_binary`, Linux host, or `modinfo` program is
 required. The CLI equivalent is `inspect-kernel-module PATH`. Preserve
 artifact SHA-256, key order, duplicate keys, CRC hex, and section file ranges.
 A missing section is observed absence when section names are known, not proof
 the module never carried that metadata. `.gnu.linkonce.this_module` is reported
 as present or absent; `struct module` stays unknown because its layout changes
-with the kernel version. `__ksymtab` records are not decoded. The PKCS#7 range
+with the kernel version. `struct kernel_symbol` PREL32 and pointer relocations
+are not resolved. __ksymtab_strings are reported in section order without assigning
+symbol, namespace, or GPL-visibility roles. The unproven __kcrctab* layouts
+retain section ranges and digests without decoded CRC entries.
+The PKCS#7 range
 and its SHA-256 are observed; certificate, signer, and digest coverage remain
 unvalidated. An absent trailer is not proof the module is unsigned in another
 container. gzip, xz, and zstd whole-file containers are unsupported and name
@@ -447,6 +464,27 @@ exports retain every arity and original atom index. CLI summary delivery require
 `--evidence_output`. Null table counts remain distinct from decoded empty tables. See
 [Erlang BEAM files](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md).
 
+## Python wheels
+
+Use `inspect_python_wheel` for an explicit local `.whl` when the question
+concerns what a wheel declares (name, version, requirements, compatibility
+tags, entry points), which modules and native extensions it ships, or whether
+its members match its own `RECORD`. No `open_binary`, installation, import,
+index access, or target execution is required. The CLI equivalent is
+`inspect-python-wheel PATH`. Preserve the artifact SHA-256 and each member's
+`record` state: only `verified` means the bytes were hashed and matched;
+`hash-mismatch`, `size-mismatch` and `not-listed` are findings to report,
+`not-verified` means nothing was compared, and `record-signature` marks a
+`RECORD.jws` or `RECORD.p7s` file, which `RECORD` leaves out by design and REA
+does not verify. Entries in `rows_without_member`
+are files `RECORD` lists that the archive lacks. `verified` shows agreement
+with the wheel's own `RECORD`, not with a publisher or index; compare the
+artifact SHA-256 with the index's digest for that. Raise `max_verified_bytes`
+when coverage is `partial`. Continue into a shipped native extension with
+`extract_artifact` and the native tools, or into bytecode with
+`inspect_python_pyc`. See
+[Python wheel inspection](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/python-wheel.md).
+
 ## NuGet packages
 
 Use `inspect_nuget_nupkg` for an explicit local `.nupkg` when the question
@@ -493,17 +531,19 @@ are not inspected. See
 ## YARA rule matches
 
 Use `inspect_yara_matches` when the caller supplies YARA rule files and asks
-which rules match one explicit local file. It runs the installed `yara` command
-(`REA_YARA_COMMAND` or `yara` on `PATH`) with an argument list, never a shell,
+which rules match one explicit local file. It runs the installed YARA command
+(`REA_YARA_COMMAND`, else `yara`, else YARA-X `yr` on `PATH`; `implementation`
+says which) with an argument list, never a shell,
 and needs no `open_binary`. REA ships no rules and downloads nothing; do not
 write or fetch rules unless asked. The CLI equivalent is
-`inspect-yara-matches PATH --rule_paths RULE`. Cite the file SHA-256 and each
+`inspect-yara-matches PATH --rule-paths RULE`. Cite the file SHA-256 and each
 rule file SHA-256 with the matched rules, tags, meta, and string offsets.
-`data` is yara's display text; read `length` bytes at `file_offset` for exact
+`data` is the implementation's display text; read `length` bytes at `file_offset` for exact
 bytes. `coverage.status: "partial"` means string matches beyond `max_matches`
 are counted but unlisted; raise `max_matches` to list them. A compile error is
 `invalid_request` naming the rule file; fix the rule rather than retrying. A
-missing command is `capability_unavailable`. Absent rules did not match; that
+missing command is `capability_unavailable`; a yr scan error fails the call
+rather than returning partial matches. Absent rules did not match; that
 says nothing about why. See
 [YARA rule matches](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
 
@@ -594,6 +634,10 @@ It never claims authenticity: no signature or lineage is cryptographically
 verified.
 
 ## Native targets
+
+For a static Visual Basic 6 native-code OCX/DLL investigation, see the
+[VB6 workflow](vb6-native-ocx.md). Interface metadata, compiler patterns and
+reconstructed implementation remain separate evidence.
 
 After `open_binary`, use focused search, procedure, or function tools directly.
 Use `binary_overview` when target metadata or inventory context helps answer the
@@ -789,6 +833,13 @@ bytes. A mapping for the first address does not establish a contiguous mapping
 for an entire table, and loader fixups can make analysis bytes differ from source
 bytes. Keep source ranges and analysis-memory observations separate.
 
+To find code that uses a known constant or instruction idiom, call Ghidra
+`search_instructions` with `scalar`, `mnemonic` and/or `operand` instead of
+decompiling every function. It searches only disassembled instructions and does
+not combine constants split across instructions, so no match is not proof of
+absence. `truncated: true` means the instruction budget stopped the page;
+continue with `next_cursor`.
+
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
 does not establish the slot's later runtime value. Follow `xrefs` and the relevant
@@ -860,6 +911,49 @@ collections. For a compact method lookup, request `fields: ["name",
 "declaring_type", "signature"]`; omit `body` to avoid anchors. Identity tokens,
 original `source_index`, module/MVID and source coverage remain. Check
 `unresolved_filter_rows` before interpreting an empty match as absence.
+
+### .NET resource sets
+
+A `.resources` file (magic `0xBEEFCACE`), such as a WPF assembly's
+`<Assembly>.g.resources` holding BAML, is an artifact: `inspect_artifact`
+needs no provider. Each named resource is a member whose bytes are a stored
+range: strings as UTF-8, byte arrays and streams as their payload, primitives
+as stored bytes with a decoded `value` in `format_metadata`. Serialized
+objects keep `value_kind: "serialized"` and `user_type_name` and are never
+deserialized; do not claim their contents. `name_hash_matches` false or root
+`name_hashes_sorted` false means runtime lookups by name fail. Use
+`extract_artifact` with occurrence IDs to write selected members; names that
+collide as paths extract one at a time.
+
+A managed assembly whose CLI header declares a Resources directory
+inventories as `dotnet-assembly`: each embedded ManifestResource is a member
+holding its stored bytes, and linked resources are named in root metadata only.
+Extract `<Assembly>.g.resources` from it, then inspect that file as a resource
+set. `inspect_baml` decodes an extracted `.baml` view: element tree with
+types, `x:Name`, dictionary keys and code-behind connection IDs, property
+values with converters and markup extensions, `Binding` paths and
+`StaticResource`/`DynamicResource` keys. WPF's own type names come from a
+pinned table; geometry and system resource keys are named, not decoded. See
+[WPF BAML documents](https://github.com/morluto/rea/blob/main/docs/guides/managed/baml.md).
+`recover_protobuf_descriptors` reads the base64 literals that Google.Protobuf's
+generated `<File>Reflection` static constructors pass to
+`Convert.FromBase64String` and returns each `.proto` file's package, messages
+and services, plus a FileDescriptorSet (dependencies first, well-known imports
+added) to save and pass as a capture's `descriptor_set_path`. Encrypted or
+run-time strings are out of reach; an empty result is not proof that no
+protobuf is used. See
+[protobuf descriptors](https://github.com/morluto/rea/blob/main/docs/guides/managed/protobuf-descriptors.md) and
+[.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
+`inventory_managed_features` maps an application's feature surface: the enums
+it defines (names ending in Type, Kind, Mode or Category are marked), each
+constant pushed directly before a call for an enum parameter, with the member
+it names when the enum is defined in the same assembly, and GUID string
+literals, each with its method token and IL offset. Obfuscation renames types
+and methods but keeps enum values and literals, so these sites lead to the
+code behind a feature. Run it on a separate localization or contracts
+assembly to name the values of enums defined there. It identifies and lists
+only. See
+[feature inventory](https://github.com/morluto/rea/blob/main/docs/guides/managed/feature-inventory.md).
 
 ### .NET NativeAOT
 
@@ -948,17 +1042,41 @@ ComLoader rejects records `loader: "BinaryLoader"`, `load_address: "1000:0100"`
 analysis. PSP contents, stack, and device state remain unmodeled. See [DOS guide](https://github.com/morluto/rea/blob/main/docs/providers/ghidra-dos.md).
 
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction,
-and `inspect_firmware_vector_table` (`rea inspect-firmware-vector-table PATH --architecture ARCH --base-address HEX`)
+`inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
+and UTF-16 strings of any file with exact byte offsets,
+and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
+when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
+unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
+consensus (`mixed` without a strict majority), 128-byte aligned M-profile vector
+tables, and aligned prologue/return opcode margins without opening a session.
+It also finds an ELF dynamic table left by `objcopy -O binary` from a PIE and
+reports the load base, dynamic symbols and relocations it implies.
+See [firmware CPU candidates](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-architecture-candidates.md).
+Also use `inspect_firmware_vector_table` (`rea inspect-firmware-vector-table PATH --architecture ARCH --base-address HEX`)
 to decode ARM M-profile exception/IRQ tables for the raw-image variant names
 (`armv6-m` through `armv8.1-m.main`)
 or RISC-V `mtvec` jump slots, flag clear Thumb bit-0 anomalies and shared dummy
 handlers, and optionally bind CMSIS-SVD `<interrupt>` names via `svd_xml`.
 See [firmware vector tables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-vector-tables.md).
+For raw firmware at a known `base_address`, use `inspect_firmware_mmio`
+(`rea inspect-firmware-mmio PATH --architecture ARCH --base-address HEX [--svd-xml XML] [--detail summary]`)
+to find the peripheral addresses the code accesses: literal-pool loads for
+`arm-thumb`, `arm-a32` and `xtensa`, and split-immediate pairs for `riscv32`/`riscv64`,
+`mips32le`/`mips32be`, `ppc32be` and `arm64`, attributed to optional CMSIS-SVD
+peripherals and registers or architectural blocks. Page retained `accesses` and
+`peripheral_groups` with `inspect_analysis_view` kind `firmware-mmio`.
+See [firmware MMIO access disassembly](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-mmio.md).
 For ESP32/ESP8266 flash dumps or carved `partitions/nvs.bin` files (`esp-nvs`), use
 `inspect_esp_nvs` (`rea inspect-esp-nvs PATH [--partition-offset N] [--partition-bytes N]`)
 to decode ESP-IDF v1/v2 Non-Volatile Storage pages, CRC32 checksums, namespaces,
 strings, integers, floats, and multi-chunk v2 blobs, marking older copies of a
 key `superseded`; encrypted NVS entries are not decrypted. See [ESP-IDF NVS partitions](https://github.com/morluto/rea/blob/main/docs/guides/firmware/esp-nvs.md).
+When analyzing disassembled bootloaders, RTOS handlers, kernels, or BIOS/UEFI
+functions in an open target, use `inspect_procedure_hardware_instructions`
+(`rea inspect-procedure-hardware-instructions TARGET PROCEDURE --hardware-architecture ARCH`)
+to extract non-MMIO hardware channels (`MRS`/`MSR`, `CPSID`, `MCR`/`MRC`,
+RISC-V `csrr*`, Xtensa `rsr`/`wsr`, MIPS `mfc0`/`mtc0`, x86 `in`/`out` and
+`rdmsr`/`wrmsr`/`cr*`). See [hardware instruction channels](https://github.com/morluto/rea/blob/main/docs/guides/firmware/hardware-instruction-channels.md).
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,
@@ -977,8 +1095,10 @@ matters, save your request beside the Evidence, together with its
 `6502` selects NMOS 6502; the entry and complete file mapping must fit within
 `0x0000..0xffff`. 65C02, 65816, cartridge containers, bank switching, and mapper
 semantics are unsupported. `m68k` requires an even entry and decodes the 68040
-superset of the 68000 family; Amiga/Atari containers and vector-table entry
-discovery are unsupported. A Mega Drive or Genesis ROM is a container:
+superset of the 68000 family. Amiga Hunk load files are inventoried by
+`inspect_artifact` (`amiga-hunk`); open an extracted code hunk as raw `m68k`
+with an even `entry_point` at the chosen base. The raw lane does not read a
+Hunk header or a vector table. A Mega Drive or Genesis ROM is a container:
 `inspect_artifact` reads its header, and an `.smd` dump is de-interleaved to
 `program.bin`. Open that file as raw-binary `m68k` with `entry_point` set to
 `rom.bus_start`, the 24-bit ROM start, usually `0x0`. `8051` maps one image of at most 64 KiB into `CODE` (`8051:BE:16:default`);
@@ -1133,6 +1253,35 @@ under `artifact_limits.expanded_bytes`; revision 2 bodies are read as stored.
 Open `text.bin` as a raw binary with a chosen architecture. See
 [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md).
 
+AmigaOS Hunk load files (`HUNK_HEADER` `0x000003F3`) and object files
+(`HUNK_UNIT` `0x000003E7`) use the same inspection and extraction workflows.
+The container does not name a CPU. Load files list each hunk's type, memory
+flags, sizes, relocation counts, symbol names and debug presence. Code and
+data hunks extract as `hunk-<n>-code.bin` and `hunk-<n>-data.bin`. BSS hunks
+are metadata only. Relocations are counted and not applied. Object files list
+units and their hunks and extract nothing. Open an extracted code
+hunk as raw `m68k` with an even `entry_point` at the chosen base. File offset
+0 of that hunk maps at `entry_point`. See
+[Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md).
+
+Game Boy and Game Boy Color ROMs (`game-boy-rom`) are detected from the boot
+logo at `0x104` (at least its first 24 bytes), not the filename. Game Boy
+Advance ROMs (`gba-rom`) are detected from an ARM branch at `0x00`, the fixed
+value `0x96` at `0xB2`, and the boot logo or a matching complement check.
+Both use the same inspection and extraction workflows. `root_format_metadata`
+holds the header facts: for Game Boy the entry code, logo match, title, CGB
+and SGB flags, mapper and features, declared ROM and RAM sizes, licensee
+codes, version, and declared and computed header and global checksums; for
+GBA the entry branch target, logo match, title, game and maker codes, fixed
+value, unit and device type, version, complement check, and whether the
+multiboot fields could apply. Members are `header.bin` and `program.bin`,
+both stored ranges. A checksum, logo or size disagreement leaves coverage
+`unknown`; nothing is executed or patched. A header cut short is refused as
+truncated with the offset where the file ends. See
+[Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
+and
+[Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md).
+
 Nintendo DS ROMs (`nds`) are detected from the header (logo CRC `0xCF56`,
 unit code, ARM9 offset, and a matching logo or header CRC), not the filename,
 and use the same inspection and extraction workflows. `root_format_metadata`
@@ -1177,6 +1326,33 @@ offset 0. The MIPS lane admits ELF, and `raw-binary` does not admit
 big-endian MIPS, so REA does not open this image as MIPS. See
 [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md).
 
+Lua precompiled chunks (`lua-bytecode`, `luac` output for Lua 5.1 to 5.4) are
+detected from the `\x1bLua` signature and use the same inspection and
+extraction workflows. `root_format_metadata` holds the version, byte order,
+declared sizes, conversion checks and prototype count. Each function
+prototype is a member `prototypes/<index>/code.bin` holding its instruction
+array, with its line range, declared counts and nesting in the entry metadata.
+Constant values and debug names are not decoded, and nothing is disassembled
+or run; a Lua-aware disassembler for the reported version reads the extracted
+bytes. `raw-binary` does not admit them. A declared width REA does not decode,
+a truncated chunk or a tree past the prototype, nesting or path ceilings is
+refused with the field and offset. LuaJIT chunks (`\x1bLJ`) are not
+recognized. See
+[Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md).
+
+PlayStation executables (`psx-exe`) are detected from the `PS-X EXE` magic,
+not the filename (`SLUS_000.01`, `PSX.EXE`), and use the same inspection and
+extraction workflows. `root_format_metadata` holds the initial PC and GP,
+the text, data and BSS ranges, the stack base and offset with the initial SP,
+the region marker string and its region, and whether the file length agrees
+with `0x800` plus the declared text size. Members are `header.bin` and
+`text.bin`; `text.bin` carries `load_address`, the RAM address of its first
+byte, and holds only the bytes the file has. A size disagreement leaves
+coverage `unknown`; a file that ends inside the 2048-byte header is refused as
+truncated with the offset where it ends. Nothing is executed. `raw-binary`
+does not admit MIPS, so REA does not disassemble `text.bin`. See
+[PlayStation executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psx-exe.md).
+
 Legacy Qualcomm MBN boot images (`sbl1.mbn`, `aboot.mbn`, `tz.mbn`) use the
 same inspection and extraction workflows. The header has no magic; REA claims
 it only when version 3, 5 or 6 sizes and pointers are self-consistent.
@@ -1198,6 +1374,31 @@ payload is refused on open. Signatures and certificates are sized and not
 checked. LZFSE (`bvx2`, `bvx1`, `bvxn`, `bvx-`) and `complzss` payloads stay compressed. IM4R property names
 such as `BNCN` are listed and their values stay redacted. See
 [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md).
+
+MetaTrader compiled programs (`.ex4` magic `EX-`, `.ex5` magic `EX5`) use
+`inspect_artifact` and `extract_artifact` (`mql-program`). Root metadata
+reports `container`, `program_type`, `build`, the `copyright`, `link` and
+`version` property slots, the opaque `body` range and the resource section;
+unknown header values stay raw. `body.stored` and `resources/NNNN.stored` are
+stored bytes: nothing is decrypted, decompressed or decompiled, and
+`#property description` and other source facts are not readable. When asked to
+recover MQL source, report these header facts and say the body is not decoded.
+See
+[MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md).
+
+MCUboot firmware images (`0x96f3b83d` at offset 0; legacy `0x96f3b83c` v1 is
+refused) use `inspect_artifact` and `extract_artifact` (`mcuboot`). Root
+metadata records `load_address`, `header_size`, `protected_tlv_size`,
+`image_size`, decoded `flag_names` and `unknown_flags`, `version`,
+`security_counter`, `dependencies`, bounded `tlv_records`, `unverified`
+signature summaries, and plaintext SHA-256/384/512 digest verdicts over
+`header + payload + protected_tlv` (governed by `integrity_policy`). Entries
+are `payload.bin` and optional `protected-tlv.bin` / `tlv.bin`. Encrypted
+images (`encrypted-aes128`/`256` or `ENC_*` TLVs) mark `payload.bin` encrypted
+without exporting wrapped keys and refuse payload extraction; compressed flags
+leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
+`raw-binary` at the post-header slot address. See
+[MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
@@ -1232,6 +1433,18 @@ stays inventoried with unavailable content. UBIFS inside a volume is not
 decoded. See
 [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md).
 
+Linux romfs images (`-rom1fs-` at offset 0, any filename) use the same
+inspection and extraction workflows on every host, without mounting. Root
+metadata records the volume name (or raw hex when non-UTF-8), `full_size`,
+`trailing_bytes`, superblock checksum verification over `min(512, full_size)`
+bytes, and entry/checksum counts. Regular files are served as stored byte
+ranges with their executable bit; symlinks retain target bytes in `link_target`
+without following; hardlinks stay listed as metadata without dereferencing;
+block/character devices, sockets and FIFOs are reported as omissions. Checksum
+mismatches, unverified trailing bytes or truncation leave coverage `unknown`.
+Verified zero padding to the 1,024-byte alignment boundary is allowed. See
+[Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md).
+
 Nintendo Switch NSO modules (`NSO0`) and NRO executables (`NRO0` at `0x10`)
 use the same inspection and extraction workflows, without running or
 disassembling them. Root metadata holds the `module_id` build id and MOD0
@@ -1241,6 +1454,26 @@ LZ4-decoded within `artifact_limits.expanded_bytes` and their SHA-256 compared
 with the header (`hash_status`). Truncated or over-budget segments stay listed
 with unavailable content. See
 [Switch executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/switch-executables.md).
+
+## UEFI firmware and NVRAM
+
+Use `inspect_uefi_firmware` for a volume, file and section map and
+`inspect_uefi_nvram` for variable store headers, names and byte ranges.
+`extract_uefi_firmware` writes selected files to a new absolute
+`output_directory` whose parent already exists.
+
+MCP returns summaries for map inspection and extraction. To page either result,
+call `inspect_analysis_view` with `source.kind` set to `"retained-evidence"`,
+`source.evidence_id` set to the summary's `normalized_result.parent_evidence_id`,
+and one of these views.
+
+- For firmware volumes, use `{"kind":"uefi-firmware","collection":"volumes"}`.
+  Use `files` or `sections` to page those collections instead.
+- For published files, use `{"kind":"uefi-extraction","collection":"files"}`.
+  Use `derivations` or `gaps` to inspect coverage without repeating extraction.
+
+Request `detail: "complete"` for full inline Evidence over MCP. The one-shot
+CLI returns complete Evidence. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
 
 ## ESP images
 
@@ -1258,8 +1491,11 @@ matches eFuse key digests.
 Unknown `source_coverage` means truncation or undescribed trailing bytes, such
 as the flash segments of a `--ram-only-header` image; do not infer absence
 from it. Erased flash is described. Integrity mismatches are facts, not
-refusals. ESP8266 images are refused, and flash-encrypted images are not
-recognized. Segments are not disassembled, and RISC-V or Xtensa segments
+refusals. ESP8266 images are never detected: when the user says the file is
+one, pass `format: "esp8266-image"` to `open_binary`; root
+`format_metadata` (`esp8266-image`) holds the 8-byte `header`, `checksum` and
+`undescribed_trailing`, and its segments are always `unknown`. Flash-encrypted
+images are not recognized. Segments are not disassembled, and RISC-V or Xtensa segments
 cannot be opened as raw-binary. See
 [ESP images](https://github.com/morluto/rea/blob/main/docs/esp-image.md).
 

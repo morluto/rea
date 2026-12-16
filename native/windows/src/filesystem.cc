@@ -252,16 +252,14 @@ static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
   SECURITY_DESCRIPTOR_CONTROL control;
   DWORD revision;
   require(GetSecurityDescriptorControl(raw, &control, &revision), "Read DACL control flags failed", path);
-  require(acl != nullptr && (control & SE_DACL_PRESENT) != 0 && (!root || (control & SE_DACL_PROTECTED) != 0),
-          "Private object requires a present protected DACL", path, ERROR_ACCESS_DENIED);
   PrivateDaclTrusteeVerifier trustees({
-      acl != nullptr,
+      acl != nullptr && (control & SE_DACL_PRESENT) != 0,
       acl == nullptr ? 0u : static_cast<std::uint32_t>(acl->AceCount),
       (control & SE_DACL_PROTECTED) != 0,
       EqualSid(expected.userSid(), expected.system.data()) != FALSE,
   });
-  if (const auto countOutcome = trustees.verifyAceCount(); !countOutcome.ok)
-    throw Failure(countOutcome.constraint, path, countOutcome.win32Code);
+  if (const auto admission = trustees.verifyAdmission(root); !admission.ok)
+    throw Failure(admission.constraint, path, admission.win32Code);
   for (DWORD index = 0; index < acl->AceCount; ++index) {
     void* rawAce;
     require(GetAce(acl, index, &rawAce), "Read private DACL entry failed", path);
@@ -343,6 +341,34 @@ static napi_value verifyCutterBridgeDirectory(napi_env env, const std::vector<na
   auto result = object(env);
   set(env, result, "privateDacl", boolean(env, true));
   set(env, result, "identity", identity(env, directory->get(), path, directory->filesystem));
+  return result;
+}
+
+// Setup-specific ownership lookup (#19466): whether the object at path — the
+// link itself when opened with FILE_FLAG_OPEN_REPARSE_POINT, or its regular
+// destination — belongs to the current user. A foreign owner is a false
+// answer, not an exception; opens that fail still throw so callers that
+// cannot establish ownership can refuse.
+static napi_value configPathOwnerIsCurrentUser(napi_env env, const std::vector<napi_value>& args) {
+  require(args.size() == 1, "Config path ownership requires one path", L"",
+          ERROR_INVALID_PARAMETER);
+  const auto path = wide(env, args[0]);
+  Handle handle(CreateFileW((L"\\\\?\\" + localPath(path)).c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                            nullptr));
+  require(handle.valid(), "Open config path for ownership lookup failed", path);
+  Security expected;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR raw = nullptr;
+  const DWORD code = GetSecurityInfo(handle.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                                     &owner, nullptr, nullptr, nullptr, &raw);
+  if (code != ERROR_SUCCESS) throw Failure("Read config path owner by handle failed", path, code);
+  const auto descriptor = std::unique_ptr<void, decltype(&LocalFree)>(raw, LocalFree);
+  require(owner != nullptr, "Config path owner is unavailable", path, ERROR_INVALID_DATA);
+  const bool owned = EqualSid(owner, expected.userSid()) == TRUE;
+  auto result = object(env);
+  set(env, result, "owned", boolean(env, owned));
   return result;
 }
 
@@ -770,6 +796,7 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
                           const std::vector<napi_value>& args, RuntimeContext& context) {
   if (operation == L"cutter_bridge_verify_directory") return verifyCutterBridgeDirectory(env, args);
+  if (operation == L"config_path_owner_is_current_user") return configPathOwnerIsCurrentUser(env, args);
   if (operation == L"cutter_bridge_read_descriptor") return readCutterBridgeDescriptor(env, args);
   const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" ? 1
                       : operation == L"runtime_create" || operation == L"runtime_mkdir" || operation == L"runtime_open" ? 2 : 3;

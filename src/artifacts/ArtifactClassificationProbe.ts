@@ -28,7 +28,11 @@ import {
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
+import {
+  amigaHunkPrefixDecision,
+  amigaHunkPrefixGrowth,
+} from "../domain/amigaHunk.js";
 import {
   createAsarHeaderSignatureProbe,
   type FinalAsarHeaderProbeObservation,
@@ -166,6 +170,7 @@ export const createArtifactClassificationProbe = (
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
   let observedBytes = 0;
+  let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
   let fatTable: FatContainerTable | undefined;
   const fatSliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
   const partialFatHeaders = new Map<
@@ -301,11 +306,28 @@ export const createArtifactClassificationProbe = (
     }
     return prefix;
   };
-  const signaturePrefixLimit = (): number =>
-    Math.max(
-      ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-      retainedBytes < 12 ? 0 : gzipTarExtraFieldProbeBytes(blocks[0]!),
+  let signatureLimit: number | undefined;
+  const signaturePrefixLimit = (): number => {
+    if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
+      return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
+    // Recheck a pending header only after its requested prefix is retained.
+    // Zero ends probing after recognition or rejection.
+    if (amigaPrefixLimit !== 0 && retainedBytes >= amigaPrefixLimit) {
+      const fileSize = Number.MAX_SAFE_INTEGER; // The stream may still grow.
+      const decision = amigaHunkPrefixDecision(retainedPrefix(), fileSize);
+      amigaPrefixLimit =
+        decision?.state === "needs-prefix"
+          ? amigaHunkPrefixGrowth(retainedBytes, decision.bytes, fileSize)
+          : 0;
+    }
+    return Math.max(
+      (signatureLimit ??= Math.max(
+        ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+        gzipTarProbePrefixBytes(blocks[0]!),
+      )),
+      amigaPrefixLimit,
     );
+  };
 
   return {
     get length(): number {

@@ -7,6 +7,10 @@ import {
   type ProviderRequestFailure,
 } from "../domain/analysisErrorBase.js";
 import {
+  selectorRecoveryOperations,
+  type SelectorRecovery,
+} from "../domain/selectorRecovery.js";
+import {
   catalogueRow,
   type AnalysisErrorCatalogueEntry,
   type AnalysisErrorClassification,
@@ -98,11 +102,11 @@ export type HopperLauncherOutcome = {
 
 /** Startup-timeout recovery that holds after the calling invocation has ended. */
 export const HOPPER_STARTUP_TIMEOUT_REMEDIATION =
-  "Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. For a large target, set REA_HOPPER_STARTUP_TIMEOUT_MS higher in the environment of a new REA invocation, then rerun the command; that invocation starts Hopper again. Resolve retained cleanup before rerunning.";
+  'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, set REA_HOPPER_STARTUP_TIMEOUT_MS higher in the environment of a new REA invocation, then rerun the command; that invocation starts Hopper again. Resolve retained cleanup before rerunning.';
 
 /** Startup-timeout recovery for a caller whose REA runtime keeps running. */
 const HOPPER_STARTUP_TIMEOUT_CONTINUING_REMEDIATION =
-  "Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. For a large target, use update_analysis_settings with setting hopper.startup_timeout_ms and action set for the next startup attempt without restarting REA, or increase REA_HOPPER_STARTUP_TIMEOUT_MS for future REA processes. Allow at least that long in the MCP client. Resolve retained cleanup before reopening.";
+  'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, use update_analysis_settings with setting hopper.startup_timeout_ms and action set for the next startup attempt without restarting REA, or increase REA_HOPPER_STARTUP_TIMEOUT_MS for future REA processes. Allow at least that long in the MCP client. Resolve retained cleanup before reopening.';
 
 /** Hopper did not respond within the configured operation deadline. */
 const RESTART_OWNED_PROVIDER =
@@ -174,7 +178,7 @@ export class HopperTimeoutError extends HopperError {
       ...HOPPER_CLASSIFICATIONS.timeout,
       message:
         operation === undefined
-          ? "REA timed out waiting for Hopper bridge readiness, which includes initial analysis. Hopper may still be analyzing the target or waiting for a loader, demo, or license dialog. Review the captured launcher outcome and resolve retained cleanup before retrying."
+          ? 'REA timed out waiting for Hopper bridge readiness, which includes initial analysis. Hopper may still be analyzing the target or waiting for a loader, demo, or license dialog. On macOS, Hopper also cannot start the bridge without a usable Python framework ("Cannot execute Python script"); run rea doctor --provider hopper to check it. Review the captured launcher outcome and resolve retained cleanup before retrying.'
           : this.providerState === "busy"
             ? `Hopper timed out during ${operation} while the provider remained busy.`
             : `Hopper timed out during ${operation} before it started.`,
@@ -330,11 +334,6 @@ export type HopperSelectorResolution =
       readonly address: string;
     };
 
-interface HopperSelectorMissRecovery {
-  readonly remediation: string;
-  readonly operations: readonly string[];
-}
-
 /**
  * The recovery for a selector miss, naming operations by contract name; each
  * adapter renders its own spelling. A name Hopper resolves outside every
@@ -343,23 +342,66 @@ interface HopperSelectorMissRecovery {
  */
 const hopperSelectorMissRecovery = (
   selector: HopperSelectorResolution | undefined,
-): HopperSelectorMissRecovery => {
-  const inventory =
-    "Choose an observed procedure name or entry address from the current Hopper document; search_procedures or list_procedures reports them.";
+): SelectorRecovery => {
+  const inventory: SelectorRecovery = [
+    {
+      kind: "text",
+      text: "Choose an observed procedure name or entry address from the current Hopper document; ",
+    },
+    {
+      kind: "operations",
+      names: ["search_procedures", "list_procedures"],
+      prefix: "",
+      suffix: " reports them.",
+    },
+  ];
   if (selector === undefined || selector.source === "unresolved")
-    return {
-      remediation: `${inventory} An inventory miss leaves the function's presence in the artifact unknown.`,
-      operations: ["search_procedures", "list_procedures"],
-    };
+    return [
+      ...inventory,
+      {
+        kind: "text",
+        text: " An inventory miss leaves the function's presence in the artifact unknown.",
+      },
+    ];
   if (selector.source === "symbol")
-    return {
-      remediation: `Name ${selector.value} resolves to ${selector.address}, which is not inside a Hopper procedure, such as an import address-table slot or a data label. Only procedure_callers and incoming procedure_references answer such a symbol, with the procedures containing its references; xrefs with address ${selector.address} lists the referencing addresses.`,
-      operations: ["procedure_callers", "procedure_references", "xrefs"],
-    };
-  return {
-    remediation: `No Hopper procedure contains ${selector.address}. ${inventory} To list references to ${selector.address} itself, call xrefs with that address.`,
-    operations: ["search_procedures", "list_procedures", "xrefs"],
-  };
+    return [
+      {
+        kind: "text",
+        text: `Name ${selector.value} resolves to ${selector.address}, which is not inside a Hopper procedure, such as an import address-table slot or a data label. `,
+      },
+      {
+        kind: "operations",
+        names: ["procedure_callers"],
+        prefix: "Use ",
+        suffix: " to find referring procedures. ",
+      },
+      {
+        kind: "operations",
+        names: ["procedure_references"],
+        prefix: "Use incoming ",
+        suffix:
+          " to inspect the procedures containing this symbol's references. ",
+      },
+      {
+        kind: "operations",
+        names: ["xrefs"],
+        prefix: "Use ",
+        suffix: ` with address ${selector.address} lists the referencing addresses.`,
+      },
+    ];
+  return [
+    {
+      kind: "text",
+      text: `No Hopper procedure contains ${selector.address}. `,
+    },
+    ...inventory,
+    {
+      kind: "operations",
+      names: ["xrefs"],
+      prefix: ` To list references to ${selector.address} itself, call `,
+      suffix: " with that address.",
+    },
+  ];
 };
 
 export class HopperRemoteError extends HopperError {
@@ -377,12 +419,19 @@ export class HopperRemoteError extends HopperError {
     const diagnosticType = context.diagnosticType ?? "remote";
     super(`Hopper request failed (${String(code)}): ${safeMessage}`, {
       ...context,
+      selectorRecovery:
+        context.selectorRecovery ??
+        (diagnosticType === "selector_not_found"
+          ? hopperSelectorMissRecovery(context.selector)
+          : undefined),
       related:
         context.related ??
         (diagnosticType === "selector_not_found"
           ? {
-              operations: hopperSelectorMissRecovery(context.selector)
-                .operations,
+              operations: selectorRecoveryOperations(
+                context.selectorRecovery ??
+                  hopperSelectorMissRecovery(context.selector),
+              ),
             }
           : undefined),
     });
@@ -406,26 +455,63 @@ export class HopperRemoteError extends HopperError {
           requestId: this.requestId,
           diagnosticType: this.diagnosticType,
           selector: this.selector,
+          selectorRecovery: options.selectorRecovery ?? this.selectorRecovery,
         }),
     };
   }
 
+  override redactOwnPresentation(
+    text: (value: string) => string,
+    options: AnalysisErrorOptions,
+  ): HopperRemoteError | undefined {
+    if (this.diagnosticType !== "selector_not_found") return undefined;
+    let selector = this.selector;
+    if (selector?.source === "unresolved")
+      selector = { ...selector, value: text(selector.value) };
+    else if (selector?.source === "cursor")
+      selector = { ...selector, address: text(selector.address) };
+    else if (selector !== undefined)
+      selector = {
+        ...selector,
+        value: text(selector.value),
+        address: text(selector.address),
+      };
+    return new HopperRemoteError(this.code, text(this.safeMessage), {
+      ...options,
+      diagnosticType: this.diagnosticType,
+      operation: this.operation,
+      requestId: this.requestId,
+      selector,
+    });
+  }
+
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const lookupMiss = this.diagnosticType === "selector_not_found";
+    const documentRefusal =
+      this.diagnosticType === "invalid_request" &&
+      /\bunknown(?:\s+hopper)?\s+document\b/iu.test(this.safeMessage);
     return {
       ...hopperRemoteClassification(this.diagnosticType),
       message: `Hopper ${this.operation ?? "analysis"} failed (${String(this.code)}, ${this.diagnosticType}): ${this.safeMessage}`,
-      remediation: lookupMiss
-        ? hopperSelectorMissRecovery(this.selector).remediation
-        : this.diagnosticType === "invalid_request"
-          ? "Correct the reported address, document, or arguments and retry."
-          : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
+      ...(lookupMiss
+        ? {}
+        : {
+            remediation:
+              this.diagnosticType === "invalid_request"
+                ? documentRefusal
+                  ? "Call list_documents for an observed Hopper document name, set the document field to that name or omit document to use the current document, then retry."
+                  : "Correct the reported address or arguments and retry. For an unknown document field, call list_documents and set document to an observed name, or omit document to use the current Hopper document."
+                : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
+          }),
       details: {
         stage: "analysis",
         provider_code: this.code,
         diagnostic_type: this.diagnosticType,
         ...(lookupMiss && this.selector !== undefined
           ? { selector: { ...this.selector } }
+          : {}),
+        ...(documentRefusal
+          ? { related_operations: ["list_documents"], field: "document" }
           : {}),
         ...(this.operation === undefined ? {} : { operation: this.operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),

@@ -13,10 +13,7 @@ import {
 import { GPU_CODE_OBJECTS_PROVIDER_IDENTITY } from "./GpuCodeObjectsProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import type { GpuCodeObjectsPort } from "../ports/gpu/GpuCodeObjectsPort.js";
-import {
-  createGpuCodeObjectsEvidence,
-  createGpuCodeObjectsPartialEvidence,
-} from "../domain/gpu/gpuCodeObjectsEvidence.js";
+import { createGpuCodeObjectsEvidence } from "../domain/gpu/gpuCodeObjectsEvidence.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   GpuCodeObjects,
@@ -321,7 +318,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           ],
         });
         error.retainPartialObservation(
-          createGpuCodeObjectsPartialEvidence(partial, this.identity, input),
+          createGpuCodeObjectsEvidence(partial, this.identity, input),
         );
       }
       return err(error);

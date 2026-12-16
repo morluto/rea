@@ -8,6 +8,7 @@ import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseConfig } from "../dist/config/parseConfig.js";
 import { GhidraClient } from "../dist/ghidra/GhidraClient.js";
 import { parseGhidraFunctionResult } from "../dist/ghidra/GhidraFunctionValues.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraProvider } from "../dist/ghidra/GhidraProvider.js";
@@ -125,6 +126,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       join(fixtures, "ReaDecompilerFailureProbe.java"),
       bridge,
     ],
+    env: await ghidraFixtureHome(join(workspace, "ghidra-home")),
     runId: run.run_id,
     expectedCommand: null,
   });

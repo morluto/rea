@@ -1,8 +1,8 @@
-import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { packetFieldsSchema } from "../domain/captures/packetCapture.js";
 import { swiftStringLiteralSchema } from "../domain/native/swiftStringLiteral.js";
 import { applicationVersionComparisonResultSchema } from "../domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
@@ -170,10 +170,7 @@ describe.each(["draft-2020-12", "draft-07"] as const)(
     describe.each(["input", "output"] as const)("%s projection", (io) => {
       it.each(cases)("preserves $name", ({ schema, samples }) => {
         const projected = z.toJSONSchema(schema, { io, target });
-        const ajv =
-          target === "draft-2020-12"
-            ? new Ajv2020({ strict: false, validateFormats: false })
-            : new Ajv({ strict: false, validateFormats: false });
+        const ajv = validatorFor(target, { validateFormats: false });
         expect(ajv.validateSchema(projected)).toBe(true);
         const validate = ajv.compile(projected);
         for (const { value, valid } of samples) {
@@ -226,10 +223,7 @@ describe("fixed tuple element guidance in advertised projections", () => {
           .array(z.object({ const: z.string() }))
           .parse(tuple.prefixItems ?? tuple.items);
         const rest = tuple.prefixItems ? tuple.items : tuple.additionalItems;
-        const ajv =
-          target === "draft-2020-12"
-            ? new Ajv2020({ strict: false })
-            : new Ajv({ strict: false });
+        const ajv = validatorFor(target);
         const validateItem = ajv.compile(
           z.record(z.string(), z.unknown()).parse(rest),
         );

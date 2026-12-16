@@ -1,3 +1,5 @@
+import { integerWriter } from "../BinaryInteger.fixture.js";
+
 /** Inert RV32/RV64 ELF with RELA constructors and a RELR finalizer. */
 export const riscvInitializers = (
   bits: 32 | 64,
@@ -8,10 +10,7 @@ export const riscvInitializers = (
   const bytes = Buffer.alloc(0xc00);
   const word = bits / 8;
   const wide = bits === 64;
-  const put = (at: number, value: number): void => {
-    if (wide) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeUInt32LE(value, at);
-  };
+  const { ptr: put } = integerWriter(bytes, bits, true);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, 1, 1]);
   bytes.writeUInt16LE(3, 16);
   bytes.writeUInt16LE(243, 18);

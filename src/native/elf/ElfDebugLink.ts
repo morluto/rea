@@ -1,5 +1,7 @@
 import { crc32 } from "node:zlib";
 
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
+import { hex32Digits } from "../../domain/hex32Literal.js";
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -54,6 +56,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   bufferByteSource,
+  readByteSourceSlice,
   type ByteSource,
   type PrefixedByteSource,
 } from "../../domain/byteSource.js";
@@ -83,9 +86,6 @@ const untrustedName = (
   encoding: "latin1",
   trust: "observed-untrusted",
 });
-
-const crc32Hex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 /** Continue a GNU debuglink CRC32 over the next streamed chunk. */
 export const continueGnuDebuglinkCrc32 = (
@@ -166,17 +166,6 @@ const sectionRefusalReason = <
 ): `${Kind}_${NonNullable<LocatedSection["reason"]>}` | null =>
   reason === null ? null : `${kind}_${reason}`;
 
-const readSourceSlice = async (
-  source: ByteSource,
-  offset: number,
-  length: number,
-): Promise<Buffer> =>
-  length === 0
-    ? Buffer.alloc(0)
-    : source.prefix !== undefined && offset + length <= source.prefix.length
-      ? source.prefix.subarray(offset, offset + length)
-      : source.readRange(offset, length);
-
 const readLinkName = async (
   source: ByteSource,
   location: NonNullable<LocatedSection["location"]>,
@@ -186,7 +175,11 @@ const readLinkName = async (
     location.bytes,
     MAX_ELF_DEBUG_LINK_NAME_BYTES + 1 + tailBytes,
   );
-  const prefix = await readSourceSlice(source, location.offset, prefixLength);
+  const prefix = await readByteSourceSlice(
+    source,
+    location.offset,
+    prefixLength,
+  );
   const found = prefix.indexOf(0);
   if (found >= 0 || prefix.length < prefixLength) return { prefix, nul: found };
 
@@ -197,7 +190,7 @@ const readLinkName = async (
       LINK_NAME_SCAN_CHUNK_BYTES,
       location.bytes - offset,
     );
-    const chunk = await readSourceSlice(
+    const chunk = await readByteSourceSlice(
       source,
       location.offset + offset,
       length,
@@ -219,7 +212,7 @@ const readLinkTail = (
 ): Promise<Buffer> =>
   offset + length <= prefix.length
     ? Promise.resolve(prefix.subarray(offset, offset + length))
-    : readSourceSlice(source, sectionOffset + offset, length);
+    : readByteSourceSlice(source, sectionOffset + offset, length);
 
 const closedDebuglink = (
   status: SectionStatus,
@@ -278,7 +271,7 @@ const parseDebuglink = async (
     location,
     filename:
       reason === null ? untrustedName(prefix.toString("latin1", 0, nul)) : null,
-    crc32_hex: crc32Hex(crc),
+    crc32_hex: hex32Digits(crc),
     reason,
   };
 };
@@ -358,7 +351,7 @@ const parseDebugdata = async (
       xz_magic: null,
       reason: sectionRefusalReason("debugdata", located.reason),
     };
-  const magicBytes = await readSourceSlice(
+  const magicBytes = await readByteSourceSlice(
     source,
     location.offset,
     Math.min(location.bytes, XZ_MAGIC.length),
@@ -384,11 +377,16 @@ interface ObservedBuildId {
   readonly limitation: string | null;
 }
 
+const emptyBuildId = (
+  status: "unknown" | "absent",
+  reason: "note_tables_malformed" | "note_tables_unsupported" | null = null,
+): BuildId => ({ status, hex: null, ids: [], sources: [], reason });
+
 const unknownBuildId = (
   reason: "note_tables_malformed" | "note_tables_unsupported",
   limitation: string | null,
 ): ObservedBuildId => ({
-  buildId: { status: "unknown", hex: null, ids: [], sources: [], reason },
+  buildId: emptyBuildId("unknown", reason),
   limitation,
 });
 
@@ -440,13 +438,7 @@ const observeBuildId = (
     };
   if (ids.length === 0)
     return {
-      buildId: {
-        status: "absent",
-        hex: null,
-        ids: [],
-        sources: [],
-        reason: null,
-      },
+      buildId: emptyBuildId("absent"),
       limitation: null,
     };
   if (ids.length > 1)
@@ -467,16 +459,11 @@ const observeBuildId = (
   };
 };
 
-const sectionsNamed = (
-  sections: readonly ElfSection[],
-  name: string,
-): readonly ElfSection[] => sections.filter((section) => section.name === name);
-
 const ELF_DEBUG_LINK_OPERATION = "inspect_elf_debug_link";
 
 const finalizeElfDebugLinkReport = (
   image: ReturnType<typeof readElfImage>,
-  sections: readonly ElfSection[],
+  examinedSections: number,
   namesComplete: boolean,
   artifact: Report["artifact"],
   debuglink: Report["debuglink"],
@@ -503,11 +490,6 @@ const finalizeElfDebugLinkReport = (
       observed.buildId.status === "observed" ? observed.buildId.hex : null,
     altBuildIdHex: debugaltlink.build_id_hex,
   });
-  const examined_sections = sections.filter(
-    (section) =>
-      section.name !== null &&
-      DEBUG_SECTION_NAMES.some((name) => name === section.name),
-  ).length;
   const coverageIncomplete =
     !namesComplete || observed.buildId.status === "unknown";
   return {
@@ -526,7 +508,7 @@ const finalizeElfDebugLinkReport = (
     verification: null,
     coverage: {
       status: coverageIncomplete ? "partial" : "complete",
-      examined_sections,
+      examined_sections: examinedSections,
     },
     limitation_codes: limitationCodes,
     limitations,
@@ -597,13 +579,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: true,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -616,13 +592,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: true,
         elfMalformed: false,
-        buildId: {
-          status: "absent",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("absent"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -636,13 +606,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: false,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -677,13 +641,7 @@ const readCandidateIdentity = (
       if (frameAllowance === undefined && !isRethrownBudget(cause)) throw cause;
     }
   }
-  const buildId: BuildId = observed?.buildId ?? {
-    status: "unknown",
-    hex: null,
-    ids: [],
-    sources: [],
-    reason: null,
-  };
+  const buildId: BuildId = observed?.buildId ?? emptyBuildId("unknown");
   return {
     format: header.value.elfClass === 64 ? "elf64" : "elf32",
     byte_order: header.value.byteOrder,
@@ -706,7 +664,7 @@ const crcCheck = (
   expected: string | null,
   candidateCrc32: number,
 ): NonNullable<Report["verification"]>["crc32"] => {
-  const observed = crc32Hex(candidateCrc32);
+  const observed = hex32Digits(candidateCrc32);
   if (expected === null)
     return {
       status: "unavailable",
@@ -906,6 +864,7 @@ const prepareBuildIdNotes = async (
         input,
         MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
         decode,
+        debugLinkPause(signal),
       ),
     );
   } catch (cause) {
@@ -952,36 +911,31 @@ export const parseElfDebugLinkFromHandle = async (
   const namesComplete =
     image.section_names_limitation === undefined &&
     sections.every((section) => section.name !== null);
-  const little = image.byte_order === "little";
+  const debugSections = groupByNonNullKey(
+    sections,
+    ({ name }) =>
+      DEBUG_SECTION_NAMES.find((candidate) => candidate === name) ?? null,
+  );
+  const locate = (name: (typeof DEBUG_SECTION_NAMES)[number]): LocatedSection =>
+    locateSection(source.size, debugSections.get(name) ?? [], namesComplete);
   const debuglink = await parseDebuglink(
     source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debuglink"),
-      namesComplete,
-    ),
-    little,
+    locate(".gnu_debuglink"),
+    image.byte_order === "little",
   );
   const debugaltlink = await parseDebugaltlink(
     source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debugaltlink"),
-      namesComplete,
-    ),
+    locate(".gnu_debugaltlink"),
   );
-  const debugdata = await parseDebugdata(
-    source,
-    locateSection(
-      source.size,
-      sectionsNamed(sections, ".gnu_debugdata"),
-      namesComplete,
-    ),
+  const debugdata = await parseDebugdata(source, locate(".gnu_debugdata"));
+  const examinedSections = DEBUG_SECTION_NAMES.reduce(
+    (count, name) => count + (debugSections.get(name)?.length ?? 0),
+    0,
   );
   const observed = observeBuildId(Buffer.alloc(0), input, notes);
   return finalizeElfDebugLinkReport(
     image,
-    sections,
+    examinedSections,
     namesComplete,
     artifact,
     debuglink,

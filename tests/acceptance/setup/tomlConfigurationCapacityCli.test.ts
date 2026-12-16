@@ -5,6 +5,7 @@ import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { tomlSetupCli } from "./tomlSetupCli.js";
 
 for (const scenario of [
   { client: "codex", path: ".codex/config.toml", line: "\n" },
@@ -21,30 +22,13 @@ for (const scenario of [
         '[mcp_servers.other]\ncommand = "other-local-control"\n';
       await mkdir(dirname(config), { recursive: true });
       await writeFile(config, original);
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CODEX_HOME: join(home, ".codex"),
+      const setup = tomlSetupCli(cli, home, [scenario.client], {
         GROK_HOME: join(home, ".grok"),
-        XDG_CONFIG_HOME: join(home, ".config"),
-        TMPDIR: home,
-      };
-      const setupArguments = [
-        "setup",
-        "--client",
-        scenario.client,
-        "--skill=false",
-        "--json",
-      ];
-      const run = (arguments_: readonly string[]) =>
-        cli.run({ arguments: arguments_, cwd: home, environment });
-
-      const preview = await run([...setupArguments, "--dry-run"]);
-      expect(preview.exitCode, preview.stdout).toBe(0);
-      expect(preview.json).toMatchObject({ status: "planned" });
+      });
+      await setup.expectPreview();
       expect(await readFile(config, "utf8")).toBe(original);
 
-      const applied = await run([...setupArguments, "--yes"]);
+      const applied = await setup.apply();
       expect(applied.exitCode, applied.stdout).toBe(0);
       expect(applied.json).toMatchObject({
         status: "ready",
@@ -57,17 +41,10 @@ for (const scenario of [
         mcp_servers: { other: { command: "other-local-control" }, rea: {} },
       });
 
-      const repeated = await run([...setupArguments, "--yes"]);
-      expect(repeated.exitCode, repeated.stdout).toBe(0);
-      expect(repeated.json).toMatchObject({
-        status: "ready",
-        appliedActions: [],
-      });
+      await setup.expectNoNewActions();
       expect(await readFile(config, "utf8")).toBe(configured);
 
-      const removed = await run(["uninstall", "--json"]);
-      expect(removed.exitCode, removed.stdout).toBe(0);
-      expect(removed.json).toMatchObject({ status: "complete" });
+      await setup.expectUninstallComplete();
       const remaining = await readFile(config, "utf8");
       expect(remaining.startsWith(original.trimEnd())).toBe(true);
       expect(parseToml(remaining)).toEqual(parseToml(original));

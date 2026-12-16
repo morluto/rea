@@ -35,11 +35,11 @@ export const spawnProviderProcessFixture = (
     },
   );
 
-/** Wait until a long-lived fixture has installed its signal behavior. */
-export const waitForProviderProcessReady = (
+const waitForProviderFixtureOutput = <Value>(
   child: ProviderProcessHandle,
-  timeoutMs = testWaitDeadline(),
-): Promise<void> =>
+  timeoutMs: number,
+  read: (output: string) => { value: Value } | undefined,
+): Promise<Value> =>
   new Promise((resolve, reject) => {
     const stdout = child.stdout;
     if (stdout === null) {
@@ -54,10 +54,10 @@ export const waitForProviderProcessReady = (
     };
     const onData = (chunk: Buffer | string): void => {
       output += chunk.toString();
-      if (output.includes("ready\n")) {
-        detach();
-        resolve();
-      }
+      const observed = read(output);
+      if (observed === undefined) return;
+      detach();
+      resolve(observed.value);
     };
     const onExit = (): void => {
       detach();
@@ -71,40 +71,23 @@ export const waitForProviderProcessReady = (
     child.once("exit", onExit);
   });
 
+/** Wait until a long-lived fixture has installed its signal behavior. */
+export const waitForProviderProcessReady = (
+  child: ProviderProcessHandle,
+  timeoutMs = testWaitDeadline(),
+): Promise<void> =>
+  waitForProviderFixtureOutput(child, timeoutMs, (output) =>
+    output.includes("ready\n") ? { value: undefined } : undefined,
+  );
+
 /** Read the distinct process-group leader created by the detached-child mode. */
 export const waitForDetachedProviderChild = (
   child: ProviderProcessHandle,
   timeoutMs = testWaitDeadline(),
 ): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const stdout = child.stdout;
-    if (stdout === null) {
-      reject(new Error("Provider process fixture stdout is unavailable"));
-      return;
-    }
-    let output = "";
-    const detach = (): void => {
-      clearTimeout(timer);
-      stdout.off("data", onData);
-      child.off("exit", onExit);
-    };
-    const onData = (chunk: Buffer | string): void => {
-      output += chunk.toString();
-      const match = /(?:^|\n)ready:(\d+)\n/u.exec(output);
-      if (match?.[1] === undefined) return;
-      detach();
-      resolve(Number(match[1]));
-    };
-    const onExit = (): void => {
-      detach();
-      reject(new Error("Provider process fixture exited before readiness"));
-    };
-    const timer = setTimeout(() => {
-      detach();
-      reject(new Error("Provider process fixture readiness timed out"));
-    }, timeoutMs);
-    stdout.on("data", onData);
-    child.once("exit", onExit);
+  waitForProviderFixtureOutput(child, timeoutMs, (output) => {
+    const match = /(?:^|\n)ready:(\d+)\n/u.exec(output);
+    return match?.[1] === undefined ? undefined : { value: Number(match[1]) };
   });
 
 /** Kill a fixture if necessary and wait for its process handle to settle. */

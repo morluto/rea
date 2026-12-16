@@ -130,8 +130,8 @@ interface RunOwnedBaseOptions<Value> {
    * the operation and its work budget.
    */
   readonly timeoutRecovery?: AnalysisTimeoutRecovery | undefined;
-  /** Releases everything the work acquired before reporting completion. */
-  readonly close?: () => Promise<void>;
+  /** Release owned resources with the primary outcome available before cleanup. */
+  readonly close?: (primary: Result<Value, AnalysisError>) => Promise<void>;
   /** Existing contracts can keep a failed close primary over cancellation of completed work. */
   readonly cleanupFailureBeforeCancellation?: true;
   /** Preserve a provider's published cleanup envelope. The finalizer binds both owners. */
@@ -258,9 +258,9 @@ const boundWork = (
  * close keeps running and the returned failure stays incomplete until the
  * exact leases (or, without them, that close) confirm release.
  */
-const closeWithin = async (
+const closeWithin = async <Value>(
   options: Pick<
-    RunOwnedBaseOptions<unknown>,
+    RunOwnedBaseOptions<Value>,
     | "close"
     | "deadline"
     | "cleanupLeases"
@@ -268,9 +268,10 @@ const closeWithin = async (
     | "operation"
     | "fallbackResource"
   >,
+  primary: Result<Value, AnalysisError>,
 ): Promise<AnalysisError | undefined> => {
   if (options.close === undefined) return undefined;
-  const closing = options.close();
+  const closing = options.close(primary);
   const deadline = options.deadline;
   if (deadline === undefined) {
     await closing;
@@ -411,7 +412,9 @@ export const runOwned = async <Value>(
     // Owners may resolve the primary's retained cleanup during close; only
     // they can confirm it, so its status is read again afterwards.
     const unfinished =
-      options.close === undefined ? undefined : await closeWithin(options);
+      options.close === undefined
+        ? undefined
+        : await closeWithin(options, primary);
     if (unfinished !== undefined)
       cleanup = { kind: "retained", failure: unfinished };
   } catch (cause) {

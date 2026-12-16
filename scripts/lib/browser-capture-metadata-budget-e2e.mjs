@@ -1,10 +1,11 @@
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { artifactCliEvidence, artifactMcpResult } from "./artifact-e2e.mjs";
 import { webSourceMapsSchema } from "../../dist/domain/webBundleAnalysis.js";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 
 const ANNOTATION_BYTES = 2 * 1024 * 1024;
 const SCRIPT_COUNT = 5;
@@ -104,18 +105,11 @@ export async function verifyBrowserCaptureMetadataBudget(endpoint) {
       bundle.normalized_result,
       cliFacts.omittedMaps,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: {
-        PATH: process.env.PATH ?? "",
-        REA_LOG_LEVEL: "silent",
-      },
-      stderr: "pipe",
-    });
-    const client = completeEvidenceClient(
-      new Client({ name: "browser-metadata-e2e", version: "1" }),
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
     );
+    const client = browserVerifierMcpClient("browser-metadata-e2e");
     try {
       await client.connect(transport);
       assertMetadataBudget(

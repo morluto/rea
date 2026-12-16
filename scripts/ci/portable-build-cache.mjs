@@ -38,7 +38,9 @@ function readTasks(source) {
 
 async function copyEntry(hash) {
   const entries = [];
+  let missingRequired = false;
   for (const suffix of [".tar.zst", "-meta.json", "-manifest.json"]) {
+    const optional = suffix === "-manifest.json";
     const name = `${hash}${suffix}`;
     const source = join(".turbo/cache", name);
     const entry = await lstat(source).catch((error) => {
@@ -47,36 +49,29 @@ async function copyEntry(hash) {
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
-    if (!entry) continue;
+    if (!entry) {
+      missingRequired ||= !optional;
+      continue;
+    }
     if (!entry.isFile())
       throw new Error(
         `Portable build cache entry must be a regular file: ${source}`,
       );
-    entries.push({ suffix, name, source, size: entry.size });
+    entries.push({ optional, name, source, size: entry.size });
   }
   // Publish whole reusable entries only. Consumers rebuild missing tasks.
-  if (
-    ![".tar.zst", "-meta.json"].every((suffix) =>
-      entries.some((entry) => entry.suffix === suffix),
-    )
-  )
-    return undefined;
+  if (missingRequired) return undefined;
   const copied = [];
-  let missing = false;
   for (const entry of entries) {
     try {
       await copyFile(entry.source, join(output, entry.name));
       copied.push(entry);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      if (entry.suffix === "-manifest.json") continue;
-      missing = true;
-      break;
+      if (entry.optional) continue;
+      for (const file of copied) await rm(join(output, file.name));
+      return undefined;
     }
-  }
-  if (missing) {
-    for (const entry of copied) await rm(join(output, entry.name));
-    return undefined;
   }
   return {
     files: copied.length,

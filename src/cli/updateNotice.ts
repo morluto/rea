@@ -24,7 +24,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
 
@@ -37,7 +37,8 @@ import { invokingPackageRunner } from "../application/ClientRegistrationIdentity
  * `NO_UPDATE_NOTIFIER`, `npm_config_update_notifier=false` and `CI` turn the
  * notice and the refresh off. The cache lives at
  * `$XDG_CACHE_HOME/incur/updates/<package>.json`, where earlier releases kept
- * it.
+ * it. A relative cache root is ignored, so the notice never writes into the
+ * working directory.
  */
 
 /** The hidden flag of the detached refresh. */
@@ -194,7 +195,7 @@ const cacheFile = (
   packageName: string,
 ): string | undefined => {
   let root = variable(environment, "XDG_CACHE_HOME");
-  if (!root) {
+  if (root === undefined || !isAbsolute(root)) {
     let home = variable(
       environment,
       environment.platform === "win32" ? "USERPROFILE" : "HOME",
@@ -208,6 +209,7 @@ const cacheFile = (
         return undefined;
       }
     }
+    if (!isAbsolute(home)) return undefined;
     root = join(home, ".cache");
   }
   return join(
@@ -289,6 +291,7 @@ export const availableUpdate = (
   const checkedAt = Date.now();
   if (
     cached === undefined ||
+    checkedAt < cached.checkedAt ||
     checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
   )
     scheduleRefresh(file, checkedAt, cached?.latest, environment);

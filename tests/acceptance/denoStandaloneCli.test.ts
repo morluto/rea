@@ -11,14 +11,13 @@ import {
   denoPe,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const contents = "throw new Error('must not execute');\n";
@@ -53,16 +52,27 @@ cliTest.for(carriers)(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("deno-standalone");
-    // The carrier's own readers follow the package reader.
     expectCarrierProbes(inspection.next_probes, carrier, ["extract_artifact"]);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
+    const rootMetadata = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(rootMetadata).toMatchObject({
       kind: "deno-standalone",
-      carrier: carrier === "mach-o" ? "mach-o" : carrier,
+      carrier,
       entrypoint_key: "main.ts",
     });
+    if (carrier === "elf") {
+      expect(rootMetadata).toMatchObject({ embedding: "elf-note" });
+      const call = await cli.sharedMcpCall!();
+      const opened = await call("open_binary", { path: source });
+      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+      const reply = await call("inspect_artifact", { detail: "summary" });
+      expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+      const summary = artifactInventorySummaryViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(summary.summary.root_format_metadata).toEqual(rootMetadata);
+    }
     const module = graph.occurrences.find(
       (row) => row.logical_path === "main.ts",
     );
@@ -74,10 +84,7 @@ cliTest.for(carriers)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(await readFile(join(result.output_root, "main.ts"), "utf8")).toBe(
       contents,
@@ -115,11 +122,6 @@ cliTest(
       },
     });
 
-    // Resource trees are read at their RVA whatever the directory Size
-    // declares, so damage the framing itself: the type directory's entry
-    // names a language directory outside the file-backed resource bytes. Its
-    // header cannot be read, which the reader reports before it counts rows
-    // against the entry allowance.
     const [, typeDirectory] = fixture.directoryOffsets;
     if (typeDirectory === undefined)
       throw new Error("Missing resource fixture directories");

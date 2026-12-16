@@ -16,6 +16,7 @@ import {
 } from "yaml";
 import { isDeepStrictEqual } from "node:util";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 
@@ -41,8 +42,6 @@ const normalizeYamlInteger = (_key: unknown, value: unknown): unknown =>
     ? Number(value)
     : value;
 
-// A comment-only document has no root; a bare marker has an unwritten null
-// scalar. Explicit null values, tags and anchors remain actual values.
 const isEmptyYamlRoot = (root: Document["contents"]): boolean =>
   root === null ||
   (isScalar(root) &&
@@ -85,13 +84,11 @@ const containsRetainedSource = (
   return found;
 };
 
-/** What each alias inside `root` resolves to before an edit. */
 interface YamlAliasBinding {
   readonly target: Node;
   readonly value: unknown;
 }
 
-/** The node and value each alias inside `root` resolves to before an edit. */
 const yamlAliasValues = (
   root: unknown,
   document: Document,
@@ -108,11 +105,6 @@ const yamlAliasValues = (
   return bindings;
 };
 
-/**
- * Replace each alias that no longer resolves to its original node, whether
- * its anchor is gone or an earlier same-name anchor now captures it, with the
- * value it resolved to before the edit. Its comments and spacing are kept.
- */
 const materializeUnresolvedYamlAliases = (
   document: Document,
   bindings: ReadonlyMap<Alias, YamlAliasBinding>,
@@ -134,7 +126,6 @@ const materializeUnresolvedYamlAliases = (
   });
 };
 
-/** Edit the resolved member while preserving its source and surviving aliases. */
 export const editYamlConfigurationMember = (
   document: Document,
   sourcePath: readonly (string | Node)[],
@@ -152,7 +143,6 @@ export const editYamlConfigurationMember = (
   const retained = preserveYamlAliasValues(document, [previous, removedKey]);
   if (value === undefined) return document.deleteIn(sourcePath);
 
-  // Let YAML preserve scalar formatting. Containers retain unchanged child nodes.
   document.setIn(
     sourcePath,
     isMap(previous) || isSeq(previous)
@@ -168,7 +158,6 @@ export const editYamlConfigurationMember = (
   return true;
 };
 
-/** Keep source nodes and annotations when updating a value. */
 const retainYamlConfigurationSource = (
   previous: unknown,
   next: Node,
@@ -179,8 +168,6 @@ const retainYamlConfigurationSource = (
     (isMap(previous) || isSeq(previous)) &&
     ((isMap(previous) && isMap(next)) || (isSeq(previous) && isSeq(next)))
   ) {
-    // Object projection can collapse distinct YAML keys. Reuse an unchanged
-    // collection before reconstructing its children from that projection.
     if (
       !containsRetainedSource([previous], retainedSources) &&
       isDeepStrictEqual(
@@ -207,9 +194,6 @@ const retainYamlConfigurationSource = (
     delete copied.spaceBefore;
     return copied;
   }
-  // An anchor moved to a surviving consumer owns its original comments.
-  // Otherwise retain annotations on the replacement without retaining the
-  // old anchor, tag, or scalar spelling for the changed value.
   if (isNode(previous) && !retainedSources.has(previous)) {
     if (previous.comment !== undefined) next.comment = previous.comment;
     if (previous.commentBefore !== undefined)
@@ -231,6 +215,8 @@ const retainYamlSequenceSource = (
   retainedSources: ReadonlySet<Node>,
   document: Document,
 ): void => {
+  const retain = (source: unknown, target: Node) =>
+    retainYamlConfigurationSource(source, target, retainedSources, document);
   const stringItems = (items: readonly unknown[]) =>
     items.every((item) => isScalar(item) && typeof item.value === "string");
   if (stringItems(previous.items) && stringItems(next.items)) {
@@ -238,34 +224,16 @@ const retainYamlSequenceSource = (
       previous,
       next,
       (item) => (isScalar(item) ? item.value : undefined),
-      (source, target) =>
-        retainYamlConfigurationSource(
-          source,
-          target,
-          retainedSources,
-          document,
-        ),
+      retain,
       (source) => !retainedSources.has(source),
     );
     return;
   }
   next.items = next.items.map((item, index) =>
-    isNode(item)
-      ? retainYamlConfigurationSource(
-          previous.items[index],
-          item,
-          retainedSources,
-          document,
-        )
-      : item,
+    isNode(item) ? retain(previous.items[index], item) : item,
   );
 };
 
-/**
- * Each pair's key as the string YAML resolves it to. A key written as an alias
- * of a string scalar counts as that string only when no other pair in the map
- * resolves to the same string; an ambiguous one stays a source-only key.
- */
 const resolvedStringKeys = (
   map: YAMLMap,
   document: Document,
@@ -281,9 +249,7 @@ const resolvedStringKeys = (
         aliased.set(pair, target.value);
     }
   }
-  const counts = new Map<string, number>();
-  for (const key of [...resolved.values(), ...aliased.values()])
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+  const counts = countValues([...resolved.values(), ...aliased.values()]);
   for (const [pair, key] of aliased)
     if (counts.get(key) === 1) resolved.set(pair, key);
   return resolved;
@@ -296,29 +262,26 @@ const retainYamlMapSource = (
   document: Document,
 ): void => {
   const hasMerges = retainYamlMergeSources(previous, next, document);
-  const hasSourceOnlyKeys = retainProjectedYamlKeys(
+  const { hasSourceOnlyKeys, entries } = retainProjectedYamlKeys(
     previous,
     next,
     retainedSources,
     document,
   );
-  const previousKeys = resolvedStringKeys(previous, document);
-  // The source pair each rewritten pair replaces, including aliased keys.
+  const positions =
+    hasSourceOnlyKeys || hasMerges
+      ? new Map(previous.items.map((pair, index) => [pair, index] as const))
+      : undefined;
   const matched = new Map<
     (typeof next.items)[number],
     (typeof previous.items)[number]
   >();
-  const entries = new Map(
-    [...previousKeys].map(([pair, key]) => [key, pair] as const),
-  );
   for (const pair of next.items) {
-    if (previous.items.includes(pair)) continue;
+    if (positions?.has(pair)) continue;
     const key = isScalar(pair.key) ? pair.key.value : undefined;
     const prior = typeof key === "string" ? entries.get(key) : undefined;
     if (prior === undefined) continue;
     matched.set(pair, prior);
-    // An aliased key keeps its spelling; a later repair materializes it if
-    // the edit leaves it without an anchor.
     pair.key = isAlias(prior.key)
       ? prior.key
       : isNode(pair.key)
@@ -337,12 +300,7 @@ const retainYamlMapSource = (
         document,
       );
   }
-  if (hasSourceOnlyKeys || hasMerges) {
-    // Object property ordering moves integer-like keys ahead of their
-    // source neighbors. Restore source order so aliases stay after anchors.
-    const positions = new Map(
-      previous.items.map((pair, index) => [pair, index] as const),
-    );
+  if (positions !== undefined) {
     const position = (pair: (typeof next.items)[number]): number => {
       const key = isScalar(pair.key) ? pair.key.value : undefined;
       const original = positions.has(pair)
@@ -360,7 +318,6 @@ const retainYamlMapSource = (
 const isYamlMergeKey = (key: unknown): boolean =>
   isScalar(key) && typeof key.value === "symbol" && key.source === "<<";
 
-/** Retain inheritance while materializing only explicit changes to it. */
 const retainYamlMergeSources = (
   previous: YAMLMap,
   next: YAMLMap,
@@ -382,8 +339,6 @@ const retainYamlMergeSources = (
   const desired = project(next);
   const inheritedUnchanged = new Set<string>();
   for (const [key, value] of Object.entries(inheritedValues)) {
-    // Removing a key the merge supplies would resurrect it, even when the
-    // mapping also overrides it locally.
     if (!Object.hasOwn(desired, key))
       throw new ConfigurationError(
         `Cannot remove inherited YAML setting ${JSON.stringify(key)} while retaining its merge.`,
@@ -406,18 +361,19 @@ const retainProjectedYamlKeys = (
   next: YAMLMap,
   retainedSources: ReadonlySet<Node>,
   document: Document,
-): boolean => {
-  // A JS property can represent several distinct native YAML keys. Keep
-  // those source pairs together when the property was not edited.
+) => {
   const groups = new Map<string, typeof previous.items>();
-  const sourceOnlyKeys = new Set<string>();
+  const sourceOnlyGroups = new Map<string, typeof previous.items>();
+  const entries = new Map<string, (typeof previous.items)[number]>();
   const stringKeys = resolvedStringKeys(previous, document);
   for (const pair of previous.items) {
     if (isYamlMergeKey(pair.key)) continue;
     let key: string;
     const stringKey = stringKeys.get(pair);
-    if (stringKey !== undefined) key = stringKey;
-    else {
+    if (stringKey !== undefined) {
+      key = stringKey;
+      entries.set(key, pair);
+    } else {
       const singleton = new YAMLMap(document.schema);
       singleton.items.push(new Pair(pair.key, null));
       const projected: unknown = singleton.toJS(document);
@@ -431,13 +387,13 @@ const retainProjectedYamlKeys = (
           "YAML mapping key could not be resolved safely",
         );
       key = projectedKey;
-      sourceOnlyKeys.add(key);
     }
     const group = groups.get(key) ?? [];
     group.push(pair);
     groups.set(key, group);
+    if (stringKey === undefined) sourceOnlyGroups.set(key, group);
   }
-  if (sourceOnlyKeys.size > 0) {
+  if (sourceOnlyGroups.size > 0) {
     const oldValue: unknown = previous.toJS(document, {
       reviver: normalizeYamlInteger,
     });
@@ -453,10 +409,7 @@ const retainProjectedYamlKeys = (
       throw new ConfigurationError("YAML mapping could not be compared safely");
     const oldProperties = oldValue as Record<string, unknown>;
     const newProperties = newValue as Record<string, unknown>;
-    const replacements = new Map<string, typeof previous.items>();
-    for (const key of sourceOnlyKeys) {
-      const group = groups.get(key);
-      if (group === undefined) continue;
+    for (const [key, group] of sourceOnlyGroups) {
       if (
         !Object.hasOwn(newProperties, key) ||
         !isDeepStrictEqual(oldProperties[key], newProperties[key])
@@ -473,19 +426,17 @@ const retainProjectedYamlKeys = (
         throw new ConfigurationError(
           `Cannot safely preserve YAML mapping key ${JSON.stringify(key)} while its anchor is moved.`,
         );
-      replacements.set(key, group);
     }
     next.items = next.items.flatMap((pair) => {
       const key = isScalar(pair.key) ? pair.key.value : undefined;
       const replacement =
-        typeof key === "string" ? replacements.get(key) : undefined;
+        typeof key === "string" ? sourceOnlyGroups.get(key) : undefined;
       return replacement ?? [pair];
     });
   }
-  return sourceOnlyKeys.size > 0;
+  return { hasSourceOnlyKeys: sourceOnlyGroups.size > 0, entries };
 };
 
-/** Keep a source spelling only while the selected schema resolves its value unchanged. */
 const sameResolvedScalarValue = (left: unknown, right: unknown): boolean =>
   Object.is(left, right) ||
   (left instanceof Date &&

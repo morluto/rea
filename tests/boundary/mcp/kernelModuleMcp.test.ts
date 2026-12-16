@@ -6,9 +6,16 @@ import type { AnySchema } from "ajv";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { kernelModuleFixture } from "../../../src/native/elf/KernelModule.fixture.js";
+import {
+  crc32Array,
+  extendedVersionSections,
+  kernelModuleFixture,
+} from "../../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 fileInspectionTest(
   "keeps valid omitted modinfo fields distinct from malformed syntax and recovers on the same connection",
@@ -79,8 +86,6 @@ fileInspectionTest(
         expect.stringContaining("max_modinfo_value_bytes at least 4097"),
       ]),
     );
-    // The result records each control by contract field; MCP text names no
-    // CLI option.
     expect(initial.normalized_result.modinfo?.omission_limits).toEqual([
       {
         control_kind: "parameter",
@@ -124,13 +129,7 @@ fileInspectionTest(
 fileInspectionTest(
   "advertises inspect_kernel_module and reads an ELF32 big-endian module",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_kernel_module",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_kernel_module");
     const root = await createTestTempDirectory("rea-kernel-module-mcp-");
     const path = join(root, "demo.ko");
     await writeFile(path, kernelModuleFixture({ bits: 32, little: false }));
@@ -236,5 +235,59 @@ fileInspectionTest(
         recovered.structuredContent,
       ).normalized_result.applicability,
     ).toBe("applicable");
+  },
+);
+
+fileInspectionTest(
+  "advertises and validates ksymtab strings, kcrctab, and CONFIG_EXTENDED_MODVERSIONS through MCP",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-kernel-module-ext-mcp-");
+    const path = join(root, "ext.ko");
+    const ext = extendedVersionSections(
+      [{ crc: 0xabcdef12, name: `rust_${"x".repeat(70)}` }],
+      false,
+    );
+    await writeFile(
+      path,
+      kernelModuleFixture({
+        bits: 64,
+        little: false,
+        versions: null,
+        ksymtabStrings: Buffer.from("exported_sym\0", "latin1"),
+        kcrctab: crc32Array([0x01020304], false),
+        versionExtNames: ext.names,
+        versionExtCrcs: ext.crcs,
+      }),
+    );
+    const response = await client.callTool({
+      name: "inspect_kernel_module",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const outputSchema = canonicalOutputSchema("inspect_kernel_module");
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    expect(
+      ajv.compile(outputSchema as AnySchema)(response.structuredContent),
+    ).toBe(true);
+    const evidence = toolContract("inspect_kernel_module").outputSchema.parse(
+      response.structuredContent,
+    );
+    expect(
+      evidence.normalized_result.extended_versions?.entries[0],
+    ).toMatchObject({
+      crc_hex: "abcdef12",
+      status: "observed",
+    });
+    expect(evidence.normalized_result.ksymtab?.kcrctab).toMatchObject({
+      status: "unsupported",
+      entry_bytes: null,
+      entries: [],
+      reason: "kcrctab_layout_unsupported",
+      location: { bytes: 4 },
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
+    expect(evidence.normalized_result.ksymtab?.strings?.entries[0]?.value).toBe(
+      "exported_sym",
+    );
   },
 );

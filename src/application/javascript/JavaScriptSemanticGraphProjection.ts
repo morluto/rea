@@ -30,7 +30,6 @@ interface SourceIntervalTree<Interval extends SourceInterval> {
   readonly right: SourceIntervalTree<Interval> | null;
 }
 
-/** Index one immutable file IR; read retained callable membership at query time. */
 export const createSemanticCallableOwnerLookup = (
   ir: JavaScriptSemanticIr,
   nodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
@@ -99,7 +98,6 @@ const buildSourceIntervalTree = <Interval extends SourceInterval>(
   const middle = Math.floor((start + end) / 2);
   const entry = entries[middle];
   if (entry === undefined) return null;
-  // This recursion follows a balanced index, not the producer's nesting depth.
   const left = buildSourceIntervalTree(entries, start, middle);
   const right = buildSourceIntervalTree(entries, middle + 1, end);
   let minimumEnd = entry.range.end;
@@ -127,7 +125,6 @@ const buildSourceIntervalTree = <Interval extends SourceInterval>(
   };
 };
 
-/** Index an immutable node list; return contained ranges in producer order. */
 export const createSemanticNodeRangeLookup = (
   nodes: readonly JavaScriptSemanticGraphNode[],
 ): ((range: JavaScriptSourceRange) => JavaScriptSemanticGraphNode[]) => {
@@ -165,7 +162,6 @@ export const createSemanticNodeRangeLookup = (
   };
 };
 
-/** Index exact call ranges, preserving the first producer occurrence. */
 export const createSemanticCallSiteLookup = (
   ir: JavaScriptSemanticIr,
   nodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
@@ -183,7 +179,6 @@ export const createSemanticCallSiteLookup = (
   };
 };
 
-/** Report extractor support without treating missing families as absence. */
 export const semanticFamilyStatus = (
   family: (typeof JAVASCRIPT_SEMANTIC_RELATION_FAMILIES)[number],
 ): "partial" | "unsupported" => {

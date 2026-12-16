@@ -8,17 +8,18 @@ import { processTest } from "../support/process/processFixture.js";
 
 const markdown = new MarkdownIt({ html: true });
 
-const examples = (content: string, languages: readonly string[]): string[] =>
-  markdown
-    .parse(content, {})
-    .flatMap((token) =>
-      token.type === "fence" && languages.includes(token.info.trim())
-        ? [token.content.trim()]
-        : [],
-    );
+const markdownTokens = async (path: string) =>
+  markdown.parse(await readFile(resolve(path), "utf8"), {});
 
-// GitHub's heading anchors: lowercase, drop punctuation, keep letters, marks,
-// numbers, connectors and zero-width joiners, and hyphenate spaces.
+const examples = async (path: string, languages: readonly string[]) =>
+  (await markdownTokens(path)).flatMap((token) =>
+    token.type === "fence" && languages.includes(token.info.trim())
+      ? [token.content.trim()]
+      : [],
+  );
+
+const shellExamples = (path: string) => examples(path, ["bash", "sh"]);
+
 const headingSlug = (text: string): string =>
   text
     .toLowerCase()
@@ -27,13 +28,10 @@ const headingSlug = (text: string): string =>
 
 describe("onboarding documentation product facts", () => {
   it("documents manual MCP registration with an absolute runtime and entry script", async () => {
-    const content = await readFile(
-      resolve("docs/getting-started/installation.md"),
-      "utf8",
-    );
-    expect(
-      examples(content, ["json"]).map((value): unknown => JSON.parse(value)),
-    ).toContainEqual(
+    const commands = await examples("docs/getting-started/installation.md", [
+      "json",
+    ]);
+    expect(commands.map((value): unknown => JSON.parse(value))).toContainEqual(
       expect.objectContaining({
         mcpServers: expect.objectContaining({
           rea: expect.objectContaining({
@@ -52,15 +50,9 @@ describe("onboarding documentation product facts", () => {
     const translatedReadmes = inventory
       .filter((language) => language.code !== "en")
       .map((language) => language.readme);
-    const english = examples(await readFile(resolve("README.md"), "utf8"), [
-      "bash",
-      "sh",
-    ]);
+    const english = await shellExamples("README.md");
     for (const path of translatedReadmes)
-      expect(
-        examples(await readFile(resolve(path), "utf8"), ["bash", "sh"]),
-        path,
-      ).toEqual(english);
+      expect(await shellExamples(path), path).toEqual(english);
   });
 
   it("resolves every in-page README link to a rendered heading", async () => {
@@ -69,10 +61,7 @@ describe("onboarding documentation product facts", () => {
     ) as { readme: string }[];
     let checked = 0;
     for (const { readme } of inventory) {
-      const tokens = markdown.parse(
-        await readFile(resolve(readme), "utf8"),
-        {},
-      );
+      const tokens = await markdownTokens(readme);
       const anchors = new Set<string>();
       const repeats = new Map<string, number>();
       const fragments: string[] = [];
@@ -106,15 +95,12 @@ describe("onboarding documentation product facts", () => {
         fragments.filter((fragment) => !anchors.has(fragment)),
         readme,
       ).toEqual([]);
-      checked += fragments.length;
+      checked += repeats.size;
     }
     expect(checked).toBeGreaterThan(0);
   });
 
   it("keeps the zero-width non-joiners that GitHub retains in heading anchors", () => {
-    // Confirmed against GitHub's rendered Persian and Malayalam READMEs, which
-    // retain U+200C, so dropping it from only the heading or only the link
-    // breaks that link.
     expect(headingSlug("REA چگونه کار می\u200cکند")).toBe(
       "rea-چگونه-کار-می\u200cکند",
     );

@@ -29,7 +29,7 @@ import {
   locateDwarfSectionsFromHandle,
 } from "./DwarfSections.js";
 import {
-  abbrevTable,
+  compileUnitAbbrev,
   compileUnit,
   decompressionBombBody,
   elfCompressedBody,
@@ -140,6 +140,28 @@ it("reads a little-endian ELF unit and refuses architecture on a thin file", asy
       issues: [{ path: ["architecture"] }],
     });
   }
+});
+
+it("pages units through next_offset until the last page", async () => {
+  const units = ["a.c", "b.c", "c.c"].map((name) => namedUnit({ name }));
+  const image = elfDebugImage({
+    info: Buffer.concat(units.map(({ info }) => info)),
+    abbrev: units[0]!.abbrev,
+  });
+  const first = await inspect(image, { limit: 2 });
+  if (!first.ok) throw first.error;
+  expect(first.value.total_units).toBe(3);
+  expect(first.value.units.map((unit) => unit.name.value)).toEqual([
+    "a.c",
+    "b.c",
+  ]);
+  expect(first.value.page).toEqual({ offset: 0, limit: 2, next_offset: 2 });
+  const next = first.value.page.next_offset;
+  if (next === null) throw new Error("Expected a next page");
+  const last = await inspect(image, { offset: next, limit: 2 });
+  if (!last.ok) throw last.error;
+  expect(last.value.units.map((unit) => unit.name.value)).toEqual(["c.c"]);
+  expect(last.value.page).toEqual({ offset: 2, limit: 2, next_offset: null });
 });
 
 it("reads a big-endian ELF unit", async () => {
@@ -357,13 +379,10 @@ it("bounds individual PE long names with max_structure_bytes before decoding", a
     },
   ]);
 
-  // Admitted under the default 16 MiB max_structure_bytes (no 65,536-byte fixed cap).
   const admitted = await inspect(image);
   if (!admitted.ok) throw admitted.error;
   expect(admitted.value.debug_info).toBe("absent");
 
-  // Refused before decoding when max_structure_bytes (even above 2 * 65,536) is
-  // below the 200,000-byte UTF-16 reservation.
   const decode = vi.spyOn(Buffer.prototype, "toString");
   try {
     const refused = await inspect(image, { max_structure_bytes: 150_000 });
@@ -398,7 +417,6 @@ it("bounds individual PE long names with max_structure_bytes before decoding", a
     decode.mockRestore();
   }
 
-  // Raising max_structure_bytes admits the same image.
   const raised = await inspect(image, { max_structure_bytes: 200_000 });
   if (!raised.ok) throw raised.error;
   expect(raised.value.debug_info).toBe("absent");
@@ -477,8 +495,6 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
   zeroCount.writeUInt32LE(0, pe + 16);
   const readZeroCount = await inspect(zeroCount);
 
-  // With PointerToSymbolTable == 0 and NumberOfSymbols == 1, 0 + 18 lands in
-  // the DOS header at offset 18; it must still be rejected as unavailable.
   const nonZeroCount = Buffer.from(
     peImage([
       { name: "/4", body: named.info },
@@ -506,16 +522,12 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
     });
   }
 
-  // A normal PE with PointerToSymbolTable == 0 and only short section names
-  // remains valid and reports debug_info as absent.
   const shortOnly = await inspect(
     peImage([{ name: ".text", body: Buffer.alloc(4) }]),
   );
   if (!shortOnly.ok) throw shortOnly.error;
   expect(shortOnly.value.debug_info).toBe("absent");
 
-  // A valid PE with PointerToSymbolTable > 0 and NumberOfSymbols > 0 still
-  // resolves the COFF string table immediately after the symbol table.
   const withSymbol = peImage([
     { name: ".debug_info", body: named.info },
     { name: ".debug_abbrev", body: named.abbrev },
@@ -622,7 +634,6 @@ it("charges failed decompression attempts against the shared allowance", async (
   const bytes = Buffer.alloc(allowance);
   for (const gnu of [false, true]) {
     const body = gnu ? gnuZdebugBody(bytes) : elfCompressedBody(bytes, "zlib");
-    // Corrupt the checksum after the stream has produced its output.
     body[body.length - 1] = body[body.length - 1]! ^ 1;
     const image = elfImage({
       sections: Array.from({ length: 32 }, () => ({
@@ -662,7 +673,6 @@ it("charges valid empty streams against the shared allowance", async () => {
 
 it("charges zero-output streams with bad checksums against the shared allowance", async () => {
   const empty = elfCompressedBody(Buffer.alloc(0), "zlib");
-  // Insert non-final empty stored blocks after the ELF and zlib headers.
   const blocks = Buffer.alloc(5 * 2048);
   for (let at = 0; at < blocks.length; at += 5)
     blocks.set([0, 0, 0, 0xff, 0xff], at);
@@ -890,7 +900,6 @@ it("reads units from an unmapped Mach-O __DWARF segment", async () => {
       { name: "__debug_abbrev", body: named.abbrev },
     ],
   });
-  // LC_SEGMENT_64 retains its file range but has no VM mapping or protections.
   bytes.writeBigUInt64LE(0n, 32 + 32);
   bytes.writeUInt32LE(0, 32 + 56);
   bytes.writeUInt32LE(0, 32 + 60);
@@ -927,14 +936,7 @@ it("reports unread .debug_info copies as partial and groups repeated omissions",
 
 it("reads Mach-O compressed line strings under the 16-byte name and only from __DWARF", async () => {
   const lineStr = Buffer.from("line.c\0", "latin1");
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x1f }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x1f }]);
   const info = compileUnit({
     version: 5,
     unitType: 1,
@@ -1017,16 +1019,9 @@ it("treats .crel debug sections as unapplied relocations and lists each name onc
 it.each([4, 9, 20, 0x40000014])(
   "identifies renamed ELF relocation sections by type %i and target index",
   async (type) => {
-    const abbrev = abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x03, form: 0x0e },
-          { name: 0x1b, form: 0x0e },
-        ],
-      },
+    const abbrev = compileUnitAbbrev([
+      { name: 0x03, form: 0x0e },
+      { name: 0x1b, form: 0x0e },
     ]);
     const parts = {
       info: compileUnit({ attributes: [Buffer.alloc(4), Buffer.alloc(4)] }),
@@ -1073,14 +1068,7 @@ it.each([4, 9, 20, 0x40000014])(
 );
 
 it("reports unapplied ET_REL debug relocations instead of a string at offset zero", async () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x0e }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x0e }]);
   const info = compileUnit({ attributes: [Buffer.alloc(4)] });
   const str = Buffer.from("wrong\0right\0", "latin1");
   const relocatable = await inspect(

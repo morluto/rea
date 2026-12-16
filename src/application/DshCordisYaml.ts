@@ -15,16 +15,13 @@ import {
 } from "yaml";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 
-/** A native Cordis document cannot be admitted or edited. */
 export class CordisDocumentError extends ConfigurationError {}
 
-/** Expression source is never a literal value and is never evaluated by REA. */
 export class CordisExpression {
   readonly kind = "cordis-expression";
   constructor(readonly source: string) {}
 }
 
-/** Immutable source graph; all alias resolution happens against this document. */
 export class DshCordisYaml {
   readonly document: Document;
   readonly #values = new Map<Node, unknown>();
@@ -49,8 +46,6 @@ export class DshCordisYaml {
       );
     this.value(this.document.contents);
     try {
-      // Retain YAML's native alias-expansion admission before copying edits.
-      // This value is discarded; source nodes own every Cordis interpretation.
       this.document.toJS();
     } catch (cause) {
       throw new CordisDocumentError("Unsafe Cordis YAML alias expansion", {
@@ -102,11 +97,9 @@ export class DshCordisYaml {
       throw new CordisDocumentError(
         "Cordis YAML mapping keys must be literal scalars",
       );
-    // Match YAML's JS object projection while retaining the original key node.
     return key === null ? "" : String(key);
   }
 
-  /** A case-only rename retains source key/value comments on the chosen alias. */
   renameKey(map: YAMLMap, pair: Pair, key: string): void {
     const existing = map.items.find(
       (item) => item !== pair && this.key(item.key) === key,
@@ -136,7 +129,6 @@ export class DshCordisYaml {
     return map?.items.findLast((pair) => this.key(pair.key) === key)?.value;
   }
 
-  /** Preserve unchanged nodes and carry their comments when replacing values. */
   setValue(map: YAMLMap, key: string, value: unknown): void {
     const pair = map.items.findLast((item) => this.key(item.key) === key);
     const original = pair?.value;
@@ -168,7 +160,6 @@ export class DshCordisYaml {
     else pair.value = replacement;
   }
 
-  /** Copy from the source before edits; materialized nodes own no anchors. */
   copy(node: unknown, invalidated?: ReadonlySet<Node>): unknown {
     if (isAlias(node)) {
       const target = this.resolve(node);

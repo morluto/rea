@@ -66,7 +66,19 @@ export interface ReleaseExposureOwners {
 export class ReleaseExposureService {
   constructor(private readonly owners: ReleaseExposureOwners) {}
 
-  async close(): Promise<void> {
+  #closing: Promise<void> | undefined;
+
+  close(): Promise<void> {
+    // Publish the shared attempt before any owner can reenter close().
+    this.#closing ??= Promise.resolve()
+      .then(() => this.#closeOwners())
+      .finally(() => {
+        this.#closing = undefined;
+      });
+    return this.#closing;
+  }
+
+  async #closeOwners(): Promise<void> {
     const owners = [
       ["reader", () => this.owners.reader.close()],
       ["electron fuses", () => this.owners.electronFuses.close()],
@@ -244,21 +256,36 @@ export class ReleaseExposureService {
     const rustImages: MetadataImageFact[] = [];
     for (const image of prepared.scan.native_images) {
       const notRun = failedMetadata(OWNER_NOT_RUN, image.path);
-      goImages.push(
-        await settle(
-          () => this.#goImage(image, options),
+      const collect = (
+        read: () => Promise<Result<Evidence, AnalysisError>>,
+        project: (value: Evidence) => MetadataImageFact,
+      ) =>
+        settle<MetadataImageFact>(
+          async () =>
+            image.format === "mach-o-universal"
+              ? ok({
+                  kind: "failed",
+                  path: image.path,
+                  reason: "universal Mach-O needs an architecture",
+                })
+              : this.#metadata(image.path, options, read, project),
           notRun,
-          (value) => ({
-            ...goMetadata(image)(value),
-            path: image.path,
-          }),
+          (value) => ({ ...project(value), path: image.path }),
+        );
+      goImages.push(
+        await collect(
+          () =>
+            this.owners.goBinaries.inspect(
+              { path: image.path, detail: "complete" },
+              options,
+            ),
+          goMetadata(image),
         ),
       );
       rustImages.push(
-        await settle(
-          () => this.#rustImage(image, options),
-          notRun,
-          (value) => ({ ...rustMetadata(image)(value), path: image.path }),
+        await collect(
+          () => this.owners.rustBinaries.inspect({ path: image.path }, options),
+          rustMetadata(image),
         ),
       );
     }
@@ -370,46 +397,6 @@ export class ReleaseExposureService {
       });
     }
     return ok(fuseImageFact(candidate, digests, result.value));
-  }
-
-  async #goImage(
-    image: ReleaseExposureNativeImage,
-    options: ExecutionOptions | undefined,
-  ): Promise<Result<MetadataImageFact, AnalysisError>> {
-    if (image.format === "mach-o-universal")
-      return ok({
-        kind: "failed",
-        path: image.path,
-        reason: "universal Mach-O needs an architecture",
-      });
-    return this.#metadata(
-      image.path,
-      options,
-      () =>
-        this.owners.goBinaries.inspect(
-          { path: image.path, detail: "complete" },
-          options,
-        ),
-      goMetadata(image),
-    );
-  }
-
-  async #rustImage(
-    image: ReleaseExposureNativeImage,
-    options: ExecutionOptions | undefined,
-  ): Promise<Result<MetadataImageFact, AnalysisError>> {
-    if (image.format === "mach-o-universal")
-      return ok({
-        kind: "failed",
-        path: image.path,
-        reason: "universal Mach-O needs an architecture",
-      });
-    return this.#metadata(
-      image.path,
-      options,
-      () => this.owners.rustBinaries.inspect({ path: image.path }, options),
-      rustMetadata(image),
-    );
   }
 
   async #metadata(

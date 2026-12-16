@@ -1,12 +1,5 @@
 import { posix } from "node:path";
 
-/**
- * Set a file URL base far enough below "/" that the URL parser does not
- * discard parent segments. Project the result against two distinct roots:
- * "../source/a.js" can appear to stay below a root made of "source" segments
- * only because its descent spells that root's name. The longer parent prefix
- * from the two projections preserves the actual traversal.
- */
 export const createSyntheticUrlRoot = (reference: string) => {
   const depth = reference.split(/[\\/]/u).length + 1;
   const root = `/${"source/".repeat(depth)}`;

@@ -1,15 +1,50 @@
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
+import type { CallerSelectedRootFormat } from "../../domain/targetFormats.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
-import type { ArtifactResourceScope } from "../../resources/index.js";
+import type {
+  ArtifactCleanupAttempt,
+  ArtifactEntry,
+  ArtifactReader,
+  ArtifactResourceScope,
+} from "../../resources/index.js";
 import type {
   ArtifactReaderLimits,
   ArtifactReaderLimitsInput,
 } from "../../domain/artifactReaderLimits.js";
 
-/** Options shared by artifact inventory scans. */
+export interface ArtifactInventoryBoundEntry {
+  readonly reader: ArtifactReader;
+  readonly entry: ArtifactEntry;
+}
+
+export interface ArtifactInventoryRootNativeFacts {
+  readonly nativeFormat: "elf" | "mach-o" | "mach-o-universal" | "pe" | null;
+  readonly malformedPe: boolean;
+}
+
+export interface ArtifactInventoryMemberAccess {
+  readonly entryForOccurrence: (
+    occurrenceId: string,
+  ) => ArtifactInventoryBoundEntry | undefined;
+  readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
+  readonly rootSize?: number | undefined;
+  readonly readRootBytes?:
+    | ((maximumBytes: number, signal?: AbortSignal) => Promise<Buffer>)
+    | undefined;
+  readonly readRootRange?:
+    | ((
+        offset: number,
+        length: number,
+        signal?: AbortSignal,
+      ) => Promise<Buffer>)
+    | undefined;
+  readonly releaseResources: () => Promise<
+    Extract<ArtifactCleanupAttempt, { kind: "failed" }>[]
+  >;
+}
+
 export interface ArtifactInventoryOptions {
-  /** Optional acquisition bounds; exhaustion retains a partial inventory. */
   readonly acquisitionLimits?:
     | {
         readonly maximumEntries: number;
@@ -17,21 +52,17 @@ export interface ArtifactInventoryOptions {
       }
     | undefined;
   readonly readerLimits?: ArtifactReaderLimits | undefined;
-  /** Explicit caller settings to record separately from effective limits. */
   readonly requestedReaderLimits?: ArtifactReaderLimitsInput | undefined;
   readonly resourceScope: ArtifactResourceScope;
-  /** Identity of a previously admitted file root; directory roots have no file digest. */
   readonly expectedRootSha256?: string | undefined;
-  /** Independently selected root spelling used only for ASAR companion lookup. */
   readonly selectedPath?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
   readonly environment?: Readonly<NodeJS.ProcessEnv> | undefined;
-  /** ASAR header/index admission resolved from the owner's environment; default when absent. */
   readonly asarHeaderAdmission?: AsarHeaderAdmission | undefined;
-  /**
-   * Caller inputs when the target was explicitly selected as an ESP flash
-   * image; detection with defaults applies otherwise.
-   */
   readonly espFlashSelection?: EspFlashSelection | undefined;
+  readonly selectedRootFormat?: CallerSelectedRootFormat | undefined;
+  readonly maxRootFileBytes?: number | undefined;
+  readonly retainRootSource?: boolean | undefined;
+  readonly onRootAdmitted?: (() => void) | undefined;
 }

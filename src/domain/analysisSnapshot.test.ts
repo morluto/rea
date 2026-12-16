@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   analysisSnapshotSchema,
+  type AnalysisSnapshotEntry,
   analysisQueryId,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
@@ -34,6 +35,22 @@ import {
   vectorTableWords,
 } from "./rawBinary.fixture.js";
 
+type SnapshotExecution = AnalysisSnapshotEntry["execution"];
+
+const snapshotExecution = (
+  provider: SnapshotExecution["provider"],
+  subject: SnapshotExecution["subject"],
+  result: SnapshotExecution["result"] = null,
+) => ({
+  result,
+  raw_result: null,
+  provider,
+  limitations: [],
+  relationship_coverage: null,
+  locations: [],
+  subject,
+});
+
 const snapshotWithHistoricalEvidence = () => {
   const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
   const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
@@ -50,15 +67,9 @@ const snapshotWithHistoricalEvidence = () => {
     query_id: analysisQueryId(target, binding, "analyze_function", parameters),
     operation: "analyze_function",
     parameters,
-    execution: {
-      result: { summary: "cached" },
-      raw_result: null,
-      provider: binding.provider,
-      limitations: [],
-      relationship_coverage: null,
-      locations: [],
-      subject: current.subject,
-    },
+    execution: snapshotExecution(binding.provider, current.subject, {
+      summary: "cached",
+    }),
   };
   return {
     current,
@@ -167,8 +178,6 @@ describe("analysis snapshot target identity", () => {
     };
     const snapshot = snapshotTarget(target);
     const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
-    // A load based at its caller-selected entry selects its entry only, as
-    // before separate bases and variants existed.
     expect(snapshot).toStrictEqual({
       kind: "executable",
       identity: {
@@ -187,7 +196,6 @@ describe("analysis snapshot target identity", () => {
         entrySource: { kind: "caller" },
       },
     };
-    // Another spelling of the same entry is the same load.
     expect(
       snapshotMatchesTarget(snapshot, {
         ...target,
@@ -209,7 +217,6 @@ describe("analysis snapshot target identity", () => {
       kind: "entry-point",
       entry_point: target.rawLoad.entryPoint,
     });
-    // A raw target without its entry selection is not one REA can open.
     expect(
       analysisSnapshotSchema.safeParse({
         ...parsed,
@@ -310,8 +317,6 @@ it("refuses a snapshot target whose kind its format cannot have", () => {
     evidence_bundle: createEvidenceBundle([]),
   };
   expect(analysisSnapshotSchema.safeParse(snapshot).success).toBe(true);
-  // Query IDs commit to the kind: such a header would import entries that no
-  // lookup or export of the executable can reach.
   expect(
     analysisSnapshotSchema.safeParse({
       ...snapshot,
@@ -414,15 +419,7 @@ describe("analysis snapshot contract", () => {
             ),
             operation: "analyze_function",
             parameters: {},
-            execution: {
-              result: null,
-              raw_result: null,
-              provider: binding.provider,
-              limitations: [],
-              relationship_coverage: null,
-              locations: [],
-              subject: evidence.subject,
-            },
+            execution: snapshotExecution(binding.provider, evidence.subject),
           },
         ],
         workflow_entries: [],
@@ -447,25 +444,17 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: {
-          identity: {
-            kind: "file",
-            sha256: "a".repeat(64),
-            format: "elf",
-            architecture: null,
-            selection: null,
-          },
-          name: "b",
-          local_path: localPath,
+      execution: snapshotExecution(binding.provider, {
+        identity: {
+          kind: "file",
+          sha256: "a".repeat(64),
+          format: "elf",
+          architecture: null,
+          selection: null,
         },
-      },
+        name: "b",
+        local_path: localPath,
+      }),
     });
     const parsed = (localPath: string) =>
       analysisSnapshotSchema.safeParse({
@@ -485,15 +474,10 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: evidenceSubject(unknownTarget("not-observed")),
-      },
+      execution: snapshotExecution(
+        binding.provider,
+        evidenceSubject(unknownTarget("not-observed")),
+      ),
     };
 
     const parsed = analysisSnapshotSchema.parse({
@@ -719,15 +703,11 @@ it("binds raw Evidence only when its entry point matches the snapshot target", (
           ),
           operation: "analyze_function",
           parameters,
-          execution: {
-            result: { summary: "cached" },
-            raw_result: null,
-            provider: binding.provider,
-            limitations: [],
-            relationship_coverage: null,
-            locations: [],
-            subject: evidenceSubject(selected),
-          },
+          execution: snapshotExecution(
+            binding.provider,
+            evidenceSubject(selected),
+            { summary: "cached" },
+          ),
         },
       ],
       workflow_entries: [],

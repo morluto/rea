@@ -1,9 +1,14 @@
+import { appendAll } from "../domain/appendAll.js";
 import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
   parseClientToml,
   serializeCodexConfiguration,
   serializeGrokConfiguration,
 } from "./ClientConfigurationToml.js";
+import {
+  serializeVibeConfiguration,
+  VibeConfigurationEditError,
+} from "./VibeConfigurationToml.js";
 import {
   GooseConfigurationYamlError,
   parseGooseConfigurationYaml,
@@ -58,15 +63,13 @@ type ClientServersKey =
   | "context_servers"
   | "extensions";
 
-/**
- * Registration entry dialect. OpenCode V2 reads V1 `mcp.<name>` entries, but a
- * document already using the native `mcp.servers` table takes native entries.
- */
 export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
-/** The native server entry's environment member for this configuration dialect. */
+/** The supported Muse settings format, shared by its reader and writer. */
+export const MUSE_SETTINGS_SCHEMA_VERSION = 1;
+
 export const clientConfigurationEnvironmentKey = (
   dialect: ClientRegistrationDialect,
 ): ClientConfigurationDocument["environmentKey"] =>
@@ -79,56 +82,54 @@ export const clientConfigurationEnvironmentKey = (
       ? "envs"
       : "env";
 
-/** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
 ) => dialect === "opencode_v2" || dialect === "mastracode";
 
-/** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
   readonly document: Record<string, unknown>;
-  /** A repairable source syntax is admitted for preservation but must be rewritten
-   * before this client's strict reader can load the published registration. */
+  /** Source syntax or required document metadata needs repair before this
+   * client's strict reader can load the published registration. */
   readonly requiresRewrite?: true;
-  /** Server table that registrations are written to. */
   readonly servers: Record<string, unknown>;
-  /** Key path of `servers` in `document`. */
   readonly serversPath: readonly string[];
   readonly dialect: ClientRegistrationDialect;
-  /** Member holding explicit environment overrides in a server registration. */
   readonly environmentKey: "env" | "environment" | "envs";
   /**
-   * OpenCode V1 server members beside a native V2 `mcp.servers` table. OpenCode
-   * still loads them, and a native entry with the same name takes precedence.
+   * Rows in a separate legacy table. OpenCode can fall back to these rows;
+   * Muse retains them for ownership-only removal of ambiguous documents.
    */
   readonly legacyServers: Record<string, unknown>;
+  /** Root table holding physically distinct legacy rows, when present. */
+  readonly legacyServersKey?: string;
+  readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
-/**
- * A client's highest-precedence layer, which REA never writes: configuration
- * from an environment variable, or system files above the user's.
- */
+/** Required document version metadata is separate from registration ownership. */
+export const clientConfigurationHasRequiredVersion = ({
+  dialect,
+  document,
+}: ClientConfigurationDocument): boolean =>
+  dialect !== "muse" ||
+  document.schema_version === MUSE_SETTINGS_SCHEMA_VERSION;
+
 export interface ClientInlineConfiguration {
-  /** The environment variable or file that names this layer to the user. */
   readonly origin: string;
-  /** The file supplying the layer; absent for an environment variable. */
   readonly path?: string;
   /** Why messages must not present these files as administrator-owned. */
   readonly caution?: string;
-  /** In load order; several files stay separate until the whole merge. */
   readonly documents: readonly (ClientConfigurationDocument & {
-    /** The file a document came from, when REA may only read it. */
     readonly readOnlyPath?: string;
   })[];
 }
 
-/** Return the top-level object used for MCP server registrations by a client. */
 export const clientConfigurationServersKey = (
   format: ClientConfigurationFormat,
 ): ClientServersKey => {
   switch (format) {
     case "toml":
     case "grok":
+    case "vibe":
     case "hermes":
       return "mcp_servers";
     case "opencode":
@@ -148,12 +149,6 @@ export const clientConfigurationServersKey = (
   }
 };
 
-/**
- * How a client's own loader reads its configuration file: the syntax and the
- * strictness, byte-order-mark and empty-file rules REA must match so it never
- * accepts or writes a document the client rejects. This is the only owner of
- * those facts; the registration dialect (server table, entry shape) is separate.
- */
 type ClientConfigurationReader =
   | { readonly syntax: "toml" }
   | {
@@ -162,16 +157,9 @@ type ClientConfigurationReader =
     }
   | {
       readonly syntax: "json";
-      /** What the client's loader accepts: strict `JSON.parse` or JSONC. */
       readonly native: "json" | "jsonc";
-      /**
-       * REA admits JSONC for a strict client only when it rewrites the whole
-       * file as strict JSON before the client reads it again.
-       */
       readonly repairsJsonc?: true;
-      /** Whether a leading UTF-8 byte-order mark is accepted. */
       readonly bom: "accept" | "reject";
-      /** An empty (blank or BOM-only) file holds no settings, or is invalid. */
       readonly emptyFile: "no-settings" | "reject";
     };
 
@@ -188,7 +176,6 @@ const STRICT_JSON_REPAIRED_READER = {
   bom: "accept",
   emptyFile: "no-settings",
 } as const satisfies ClientConfigurationReader;
-/** Strict `JSON.parse` without BOM tolerance; an empty file holds no settings. */
 const STRICT_JSON_READER = {
   syntax: "json",
   native: "json",
@@ -205,42 +192,35 @@ const CLIENT_CONFIGURATION_READERS = {
   amp: JSONC_READER,
   zed: JSONC_READER,
   kilo: JSONC_READER,
-  // Copilot CLI and fx load strict JSON; admitted JSONC is rewritten.
   copilot_cli: STRICT_JSON_REPAIRED_READER,
   copilot_cli_project: STRICT_JSON_REPAIRED_READER,
   fx: STRICT_JSON_REPAIRED_READER,
   // Claude Code loads `.claude.json` with strict JSON.parse after a UTF-8 BOM,
   // so comments and trailing commas it rejects must not be admitted as JSONC.
   claude_code: { ...STRICT_JSON_READER, bom: "accept" },
-  // Kimi, LM Studio and ZCode read their files with JSON.parse; an empty
-  // file holds nothing to preserve.
+  // Muse Code reads `settings.json` with a required numeric `schema_version`.
+  muse: STRICT_JSON_READER,
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
   mastracode: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
-  // Pi loads `mcp.json` with a strict `JSON.parse` and no BOM tolerance, so
-  // comments, trailing commas, a BOM, or an empty existing file must be
-  // rejected instead of registering into a document the client cannot load.
   pi: { ...STRICT_JSON_READER, emptyFile: "reject" },
   zcode_fallback: { ...STRICT_JSON_READER, emptyFile: "reject" },
   toml: { syntax: "toml" },
   grok: { syntax: "toml" },
+  vibe: { syntax: "toml" },
   goose: { syntax: "yaml", parse: parseGooseConfigurationYaml },
-  // Hermes stores MCP servers in `mcp_servers` inside a YAML document.
   hermes: { syntax: "yaml", parse: parseHermesConfigurationYaml },
-  // DeepSeek Harness reads a Cordis patch list; its own parser owns the shape.
   dsh: { syntax: "yaml" },
 } as const satisfies Record<
   Exclude<ClientConfigurationFormat, "unsupported">,
   ClientConfigurationReader
 >;
 
-/** The client loader's reader for one configuration format. */
 const clientConfigurationReader = (
   format: Exclude<ClientConfigurationFormat, "unsupported">,
 ): ClientConfigurationReader => CLIENT_CONFIGURATION_READERS[format];
 
-/** The syntax name REA's reader admits for a format, for diagnostics. */
 export const clientConfigurationSyntaxName = (
   format: Exclude<ClientConfigurationFormat, "unsupported">,
 ): "JSON" | "JSONC" | "TOML" | "YAML" => {
@@ -252,7 +232,6 @@ export const clientConfigurationSyntaxName = (
     : "JSONC";
 };
 
-/** Read the document and identify a repairable syntax at the same boundary. */
 const parseDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
@@ -262,8 +241,6 @@ const parseDocument = (
   if (reader.syntax === "toml")
     return { document: requireObject(parseClientToml(text), root) };
   const repair = reader.syntax === "json" && reader.repairsJsonc === true;
-  // An empty file, which some clients create before any server is added,
-  // holds no settings to preserve.
   if (
     (reader.syntax === "yaml" || reader.emptyFile === "no-settings") &&
     isEmptyClientConfigurationText(text)
@@ -284,7 +261,6 @@ const parseDocument = (
     }
   }
   const errors: ParseError[] = [];
-  // Accept a UTF-8 BOM without shifting diagnostics or editing the original text.
   const jsonText = text.startsWith("\uFEFF") ? ` ${text.slice(1)}` : text;
   const tree = parseTree(jsonText, errors, { allowTrailingComma: true });
   const firstError = errors[0];
@@ -301,10 +277,8 @@ const parseDocument = (
   };
 };
 
-/** A parsed configuration whose structure, not its syntax, cannot hold MCP servers. */
 class ClientConfigurationShapeError extends TypeError {}
 
-/** Validate source mappings and copy their own properties without rewriting values. */
 const requireObject = (
   value: unknown,
   description: string,
@@ -316,7 +290,6 @@ const requireObject = (
   });
 };
 
-/** ZCode reads the same-scope fallback as strict JSON with a mcpServers table. */
 const parseZcodeFallbackConfiguration = (
   text: string,
 ): ClientConfigurationDocument => {
@@ -338,10 +311,8 @@ const parseZcodeFallbackConfiguration = (
   };
 };
 
-/** Members of OpenCode V2's `mcp` object that are not server names. */
 const OPENCODE_V2_MCP_SETTINGS = new Set(["servers", "timeout"]);
 
-/** Fx's native writer preserves a sole profile table and rejects hidden peers. */
 const fxConfigurationServersKey = (
   document: Record<string, unknown>,
 ): "mcp" | "mcpServers" => {
@@ -356,11 +327,12 @@ const fxConfigurationServersKey = (
 const readClientDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
+  ambiguity: "refuse" | "preserve" = "refuse",
 ): ClientConfigurationDocument => {
-  // DeepSeek Harness stores a Cordis patch list, not a server table.
   if (format === "zcode_fallback") return parseZcodeFallbackConfiguration(text);
   if (format === "dsh") return parseDshCordisDocument(text);
   const { document, requiresRewrite } = parseDocument(text, format);
+  if (format === "vibe") return parseVibeConfigurationDocument(document);
   if (
     format === "copilot_cli_project" &&
     !Object.hasOwn(document, "mcpServers")
@@ -399,12 +371,43 @@ const readClientDocument = (
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
-      : clientConfigurationServersKey(format);
+      : // A Muse document that already uses the legacy table keeps it: writing the
+        // canonical table beside it would leave both present, which is the state that
+        // disables MCP for the session.
+        format === "muse" &&
+          document.mcpServers === undefined &&
+          document.mcp_servers !== undefined
+        ? "mcp_servers"
+        : clientConfigurationServersKey(format);
+  // Muse Code disables MCP for the whole session when both the canonical
+  // `mcpServers` table and the legacy `mcp_servers` table are present, so a
+  // registration written into either one would be ignored without an error the
+  // user could see. Refuse instead of picking a table.
+  // A removal establishes ownership from either table, so it reads the
+  // ambiguous document instead of refusing it; only a write must choose one.
+  if (
+    format === "muse" &&
+    ambiguity === "refuse" &&
+    document.mcpServers !== undefined &&
+    document.mcp_servers !== undefined
+  )
+    throw new ClientConfigurationShapeError(
+      `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
+    );
+  // Only version 1 is supported. The writer supplies missing versions;
+  // ownership-only removal still reads unsupported settings without changing them.
+  if (
+    format === "muse" &&
+    ambiguity === "refuse" &&
+    Object.hasOwn(document, "schema_version") &&
+    document.schema_version !== MUSE_SETTINGS_SCHEMA_VERSION
+  )
+    throw new ClientConfigurationShapeError(
+      `Muse Code requires "schema_version": 1, and this settings file stores ${JSON.stringify(document.schema_version)}. Set it to 1 and run setup again.`,
+    );
   const value = document[serversKey];
   const servers =
     value === undefined ? {} : requireObject(value, `"${serversKey}"`);
-  // ZCode reads stdio servers from the nested `mcp.servers` table of
-  // `~/.zcode/cli/config.json`; entries carry `command`, `args`, and `env`.
   if (format === "zcode") {
     const nested = servers.servers;
     return {
@@ -420,8 +423,6 @@ const readClientDocument = (
     };
   }
   const native = servers.servers;
-  // A V1 server named `servers` has a string `type` discriminator; the V2
-  // table may instead hold a server object named `type`.
   if (
     format !== "opencode" ||
     native === undefined ||
@@ -429,7 +430,15 @@ const readClientDocument = (
       native !== null &&
       "type" in native &&
       typeof native.type === "string")
-  )
+  ) {
+    // A removal must see a row that lives only in the other table, so a preserved
+    // Muse document exposes the legacy rows too.
+    const legacyRows =
+      format === "muse" &&
+      ambiguity === "preserve" &&
+      serversKey !== "mcp_servers"
+        ? document.mcp_servers
+        : undefined;
     return {
       document,
       ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
@@ -437,14 +446,20 @@ const readClientDocument = (
       serversPath: [serversKey],
       dialect: format,
       environmentKey,
-      legacyServers: {},
+      legacyServers:
+        legacyRows === undefined
+          ? {}
+          : requireObject(legacyRows, '"mcp_servers"'),
+      ...(legacyRows === undefined ? {} : { legacyServersKey: "mcp_servers" }),
     };
+  }
   return {
     document,
     servers: requireObject(native, `"${serversKey}.servers"`),
     serversPath: [serversKey, "servers"],
     dialect: "opencode_v2",
     environmentKey,
+    legacyServersKey: serversKey,
     legacyServers: Object.fromEntries(
       Object.entries(servers).filter(
         ([name]) => !OPENCODE_V2_MCP_SETTINGS.has(name),
@@ -456,7 +471,8 @@ const readClientDocument = (
 type NativeDocumentError =
   | CordisDocumentError
   | GooseConfigurationYamlError
-  | HermesConfigurationEditError;
+  | HermesConfigurationEditError
+  | VibeConfigurationEditError;
 
 interface NativeDocumentFailure {
   readonly kind: "document";
@@ -467,7 +483,8 @@ interface NativeDocumentFailure {
 const isNativeDocumentError = (cause: unknown): cause is NativeDocumentError =>
   cause instanceof CordisDocumentError ||
   cause instanceof GooseConfigurationYamlError ||
-  cause instanceof HermesConfigurationEditError;
+  cause instanceof HermesConfigurationEditError ||
+  cause instanceof VibeConfigurationEditError;
 
 export type ClientConfigurationParseFailure =
   | NativeDocumentFailure
@@ -477,10 +494,11 @@ export type ClientConfigurationParseFailure =
       readonly cause?: unknown;
     };
 
-/** Parse one native client document and retain its failure at the format boundary. */
 export const parseClientConfiguration = (
   text: string,
   format: ClientConfigurationFormat | undefined,
+  /** Removal paths keep both tables so an owned row stays removable. */
+  ambiguity: "refuse" | "preserve" = "refuse",
 ): Result<ClientConfigurationDocument, ClientConfigurationParseFailure> => {
   if (format === undefined || format === "unsupported")
     return err({
@@ -488,7 +506,7 @@ export const parseClientConfiguration = (
       detail: "client does not have a supported MCP config format",
     });
   try {
-    return ok(readClientDocument(text, format));
+    return ok(readClientDocument(text, format, ambiguity));
   } catch (cause: unknown) {
     if (isNativeDocumentError(cause))
       return err({ kind: "document", detail: cause.message, cause });
@@ -500,7 +518,6 @@ export const parseClientConfiguration = (
   }
 };
 
-/** Interpret activation in the authored dialect and preserve malformed values. */
 export const openCodeDisabled = (
   { enabled, disabled }: Record<string, unknown>,
   dialect: "opencode" | "opencode_v2",
@@ -511,7 +528,6 @@ export const openCodeDisabled = (
       : enabled
     : disabled;
 
-/** Read a server row in the shared effective representation. */
 export const effectiveClientServer = (
   parsed: ClientConfigurationDocument,
   name: string,
@@ -538,8 +554,6 @@ export const effectiveClientServer = (
   return disabled === undefined ? registration : { ...registration, disabled };
 };
 
-/** Preserve source policy when editing its native table. A legacy OpenCode
- * entry moving to the V2 table first uses that owner's activation migration. */
 export const clientServerForEdit = (
   parsed: ClientConfigurationDocument,
   name: string,
@@ -550,9 +564,51 @@ export const clientServerForEdit = (
       ? effectiveClientServer(parsed, name)
       : undefined;
 
+const parseVibeConfigurationDocument = (
+  document: Record<string, unknown>,
+): ClientConfigurationDocument => {
+  if (
+    document.enable_mcp !== undefined &&
+    typeof document.enable_mcp !== "boolean"
+  )
+    throw new ClientConfigurationShapeError(
+      'Mistral Vibe CLI setting "enable_mcp" must be a boolean',
+    );
+  const raw = document.mcp_servers;
+  const servers: Record<string, unknown> = Object.create(null);
+  const duplicates: Record<string, unknown[]> = Object.create(null);
+  if (raw !== undefined) {
+    if (!Array.isArray(raw))
+      throw new ClientConfigurationShapeError(
+        '"mcp_servers" must be an array of tables',
+      );
+    for (const entry of raw) {
+      const table = requireObject(entry, 'Each "mcp_servers" entry');
+      if (typeof table.name !== "string" || table.name.trim().length === 0)
+        throw new ClientConfigurationShapeError(
+          'Each "mcp_servers" entry must define a non-empty string "name"',
+        );
+      if (Object.hasOwn(servers, table.name))
+        (duplicates[table.name] ??= []).push(servers[table.name]);
+      servers[table.name] = table;
+    }
+  }
+  return {
+    document,
+    servers,
+    serversPath: ["mcp_servers"],
+    dialect: "vibe",
+    environmentKey: "env",
+    legacyServers: {},
+    ...(Object.keys(duplicates).length === 0
+      ? {}
+      : { duplicateServers: duplicates }),
+  };
+};
+
 /**
- * Return `parsed.document` with `servers` at its server table. A legacy OpenCode
- * V1 member named in `removeLegacy` is removed beside a native V2 table. The
+ * Return `parsed.document` with `servers` at its server table. A separately parsed
+ * legacy member named in `removeLegacy` is removed from its own table. The
  * platform names the environment identity a Cordis entry is written with.
  */
 export const withClientServers = (
@@ -561,7 +617,6 @@ export const withClientServers = (
   platform: NodeJS.Platform,
   removeLegacy?: string,
 ): Record<string, unknown> => {
-  // The Harness patch list upserts or removes by entry id, not by table.
   if (parsed.dialect === "dsh")
     return Object.hasOwn(servers, PRODUCT_IDENTITY.mcpServerKey)
       ? editDshDocument(parsed, {
@@ -571,26 +626,63 @@ export const withClientServers = (
           platform,
         })
       : editDshDocument(parsed);
+  if (parsed.dialect === "vibe")
+    return withVibeServers(parsed.document, servers);
   if (parsed.serversPath.length === 0) return { ...servers };
   const [key = "", nested] = parsed.serversPath;
-  if (nested === undefined) return { ...parsed.document, [key]: servers };
-  // A fresh document may not hold the outer table yet (for example a new
-  // ZCode `config.json` without an `mcp` object), so treat absence as empty.
   const outerValue = parsed.document[key];
   const outer =
     outerValue === undefined
       ? {}
       : clientConfigurationRecordSchema.parse(outerValue);
+  const document = {
+    ...parsed.document,
+    [key]: nested === undefined ? servers : { ...outer, [nested]: servers },
+  };
+  const legacyKey = parsed.legacyServersKey;
   if (
-    parsed.dialect === "opencode_v2" &&
     removeLegacy !== undefined &&
-    !OPENCODE_V2_MCP_SETTINGS.has(removeLegacy)
-  )
-    delete outer[removeLegacy];
-  return { ...parsed.document, [key]: { ...outer, [nested]: servers } };
+    legacyKey !== undefined &&
+    Object.hasOwn(parsed.legacyServers, removeLegacy)
+  ) {
+    const legacy = clientConfigurationRecordSchema.parse(document[legacyKey]);
+    delete legacy[removeLegacy];
+    document[legacyKey] = legacy;
+  }
+  return document;
 };
 
-/** Read the value at a key path, or `undefined` when any member is absent. */
+const withVibeServers = (
+  document: Record<string, unknown>,
+  servers: Record<string, unknown>,
+): Record<string, unknown> => {
+  const key = PRODUCT_IDENTITY.mcpServerKey;
+  const existing = Array.isArray(document.mcp_servers)
+    ? document.mcp_servers
+    : [];
+  const next: unknown[] = [];
+  let inserted = false;
+  const desired = Object.hasOwn(servers, key) ? servers[key] : undefined;
+  for (const item of existing) {
+    const table = clientConfigurationRecordSchema.safeParse(item);
+    if (table.success && table.data.name === key) {
+      if (desired !== undefined && !inserted) {
+        next.push(desired);
+        inserted = true;
+      }
+      continue;
+    }
+    next.push(item);
+  }
+  if (desired !== undefined && !inserted) next.push(desired);
+  if (next.length === 0) {
+    const { mcp_servers: removed, ...rest } = document;
+    void removed;
+    return rest;
+  }
+  return { ...document, mcp_servers: next };
+};
+
 const valueAt = (
   document: Record<string, unknown>,
   path: readonly string[],
@@ -604,7 +696,6 @@ const valueAt = (
   return current;
 };
 
-/** Whether Grok Build's root disable list names `serverKey`. */
 const grokServerListedDisabled = (
   document: Record<string, unknown>,
   serverKey: string,
@@ -612,13 +703,8 @@ const grokServerListedDisabled = (
   Array.isArray(document.disabled_mcp_servers) &&
   document.disabled_mcp_servers.includes(serverKey);
 
-/**
- * OMP's user `disabledServers` denylist hides a server by name regardless of
- * its entry, so a listed REA registration is not loaded.
- */
 export const OMP_DISABLED_SERVERS_KEY = "disabledServers";
 
-/** Whether OMP's root `disabledServers` denylist names `serverKey`. */
 const ompServerListedDisabled = (
   document: Record<string, unknown>,
   serverKey: string,
@@ -627,13 +713,8 @@ const ompServerListedDisabled = (
   return Array.isArray(listed) && listed.includes(serverKey);
 };
 
-/** OMP's user `enabledServers` allowlist overrides an entry's `enabled: false`. */
 const OMP_ENABLED_SERVERS_KEY = "enabledServers";
 
-/**
- * Whether OMP's allowlist forces `serverKey` on despite its entry's
- * `enabled: false`. The `disabledServers` denylist still wins over it.
- */
 export const clientServerForcedEnabled = (
   parsed: ClientConfigurationDocument,
   serverKey: string,
@@ -643,7 +724,6 @@ export const clientServerForcedEnabled = (
   return Array.isArray(listed) && listed.includes(serverKey);
 };
 
-/** Whether a client's own disable list suppresses `serverKey`. */
 export const clientServerListedDisabled = (
   parsed: ClientConfigurationDocument,
   serverKey: string,
@@ -653,11 +733,8 @@ export const clientServerListedDisabled = (
   (parsed.dialect === "omp" &&
     ompServerListedDisabled(parsed.document, serverKey));
 
-// jsonc-parser declares SyntaxKind as an ambient const enum, so keep its token
-// code local and type-checked as in the JSON scanner used by IDA diagnostics.
 const JSON_COMMA = 5 satisfies SyntaxKind;
 
-/** Find the next non-trivia JSONC token at or after `offset`. */
 const nextJsoncToken = (
   text: string,
   offset: number,
@@ -671,15 +748,9 @@ const nextJsoncToken = (
 const isJsonMember = (property: Node, key: string): boolean =>
   property.children?.length === 2 && property.children[0]?.value === key;
 
-/**
- * The property a client reads for `key`. `JSON.parse` and JSONC `parse` keep
- * the last duplicate member, while jsonc-parser's `findNodeAtLocation` and
- * `modify` select the first, so JSON text edits locate members only here.
- */
 const effectiveJsonProperty = (object: Node, key: string): Node | undefined =>
   object.children?.findLast((property) => isJsonMember(property, key));
 
-/** The object a client reads at `path`, following the effective members. */
 const effectiveJsonObject = (
   root: Node | undefined,
   path: readonly string[],
@@ -692,13 +763,9 @@ const effectiveJsonObject = (
   return node?.type === "object" ? node : undefined;
 };
 
-/**
- * Earlier members of one server name repeated in the tables a client reads,
- * in document order. Parsing keeps only the last member, as clients do.
- */
 export interface ShadowedClientServers {
   readonly servers: readonly unknown[];
-  /** Repeats among OpenCode V1 members beside a native V2 table. */
+  /** Repeats in the separately parsed legacy table. */
   readonly legacyServers: readonly unknown[];
 }
 
@@ -707,11 +774,9 @@ const NO_SHADOWED_SERVERS: ShadowedClientServers = Object.freeze({
   legacyServers: [],
 });
 
-// Token codes follow the pinned jsonc-parser scanner, as JSON_COMMA does.
 const JSON_STRING = 10 satisfies SyntaxKind;
 const JSON_EOF = 17 satisfies SyntaxKind;
 
-/** A conservative duplicate check using the parser's own string decoder. */
 const hasRepeatedJsonString = (text: string, name: string): boolean => {
   const scanner = createScanner(text, true);
   let matches = 0;
@@ -724,7 +789,6 @@ const hasRepeatedJsonString = (text: string, name: string): boolean => {
   return false;
 };
 
-/** Values of the earlier members named `name` in `object`. */
 const shadowedJsonMembers = (
   object: Node | undefined,
   name: string,
@@ -737,19 +801,16 @@ const shadowedJsonMembers = (
       return value === undefined ? undefined : getNodeValue(value);
     });
 
-/**
- * Earlier members of `name` that removing its effective entry would make
- * effective, so a removal decision must cover them too. Locating them needs a
- * syntax tree of the whole document, which is built only when the name's
- * string token occurs more than once.
- */
 export const shadowedClientServers = (
   text: string,
   parsed: ClientConfigurationDocument,
   name: string,
 ): ShadowedClientServers => {
-  // TOML rejects repeated keys, Hermes parses YAML with unique keys, and the
-  // Harness owner edits REA's entry by id rather than through a server table.
+  if (parsed.dialect === "vibe")
+    return {
+      servers: parsed.duplicateServers?.[name] ?? [],
+      legacyServers: [],
+    };
   if (
     parsed.dialect === "toml" ||
     parsed.dialect === "grok" ||
@@ -765,16 +826,16 @@ export const shadowedClientServers = (
       name,
     ),
     legacyServers:
-      parsed.dialect === "opencode_v2" && !OPENCODE_V2_MCP_SETTINGS.has(name)
+      parsed.legacyServersKey !== undefined &&
+      Object.hasOwn(parsed.legacyServers, name)
         ? shadowedJsonMembers(
-            effectiveJsonObject(root, parsed.serversPath.slice(0, 1)),
+            effectiveJsonObject(root, [parsed.legacyServersKey]),
             name,
           )
         : [],
   };
 };
 
-/** Apply one edit and format the lines it touched, as `modify` does. */
 const applyFormattedJsonEdit = (text: string, edit: Edit): string => {
   const edited = applyEdits(text, [edit]);
   let begin = edit.offset;
@@ -794,7 +855,6 @@ const applyFormattedJsonEdit = (text: string, edit: Edit): string => {
   );
 };
 
-/** Remove selected member spans and only the separators needed by kept members. */
 const jsonChildRemovalEdits = (
   text: string,
   object: Node,
@@ -816,16 +876,12 @@ const jsonChildRemovalEdits = (
     if (separator.kind !== JSON_COMMA && next !== undefined)
       throw new TypeError("JSON property separator was not found");
     if (removed.has(member)) {
-      // Take the member's own line break and indentation with it, and an
-      // emptied object's closing indentation. A comment in either gap belongs
-      // to the surrounding text and keeps that gap intact.
       const gapStart =
         index === 0 ? object.offset + 1 : separators[index - 1]!.offset + 1;
       const memberEnd = member.offset + member.length;
       const start = whitespaceOnly(gapStart, member.offset)
         ? gapStart
         : member.offset;
-      // A trailing JSONC comma of an emptied object goes with that gap.
       const closing =
         separator.kind === JSON_COMMA && next === undefined
           ? nextJsoncToken(text, separator.offset + 1).offset
@@ -843,8 +899,6 @@ const jsonChildRemovalEdits = (
       edits.push({ offset: start, length: end - start, content: "" });
       if (end > separator.offset) continue;
     } else earlierKept = true;
-    // Keep the separator before the next retained member, matching the
-    // existing single-member deletion rule. JSONC may retain a trailing comma.
     const keepSeparator =
       next === undefined ? anyKept : earlierKept && !removed.has(next);
     if (separator.kind === JSON_COMMA && !keepSeparator)
@@ -859,33 +913,34 @@ const deleteJsonMembers = (
   properties: readonly Node[],
 ): string => applyEdits(text, jsonChildRemovalEdits(text, object, properties));
 
-/**
- * Edit values through their source nodes. Parsed numbers are useful for deciding
- * whether a field changed, but serializing unchanged values would discard their
- * original precision and spelling. Only effective object members are updated;
- * removing a nested field removes every repeat, as replacing its owning object
- * did, so an earlier field cannot become active.
- */
 const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
   if (node.type === "object") {
     const record = clientConfigurationRecordSchema.safeParse(value);
     if (record.success) {
       const members = node.children ?? [];
-      const removed = members.filter((member) => {
+      const effective = new Map<string, Node>();
+      const removed: Node[] = [];
+      for (const member of members) {
         const key: unknown = member.children?.[0]?.value;
-        return (
-          typeof key === "string" &&
-          (!Object.hasOwn(record.data, key) || record.data[key] === undefined)
-        );
-      });
+        if (typeof key !== "string") continue;
+        if (
+          !Object.hasOwn(record.data, key) ||
+          record.data[key] === undefined
+        ) {
+          removed.push(member);
+          continue;
+        }
+        const child = member.children?.[1];
+        if (child !== undefined) effective.set(key, child);
+      }
       const edits = jsonChildRemovalEdits(text, node, removed);
       const added: string[] = [];
       for (const [key, next] of Object.entries(record.data)) {
         if (next === undefined) continue;
-        const child = effectiveJsonProperty(node, key)?.children?.[1];
+        const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
-        else edits.push(...jsonValueEdits(text, child, next));
+        else appendAll(edits, jsonValueEdits(text, child, next));
       }
       if (added.length > 0)
         edits.push({
@@ -906,7 +961,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       children.slice(value.length),
     );
     for (const [index, child] of children.slice(0, value.length).entries())
-      edits.push(...jsonValueEdits(text, child, value[index] ?? null));
+      appendAll(edits, jsonValueEdits(text, child, value[index] ?? null));
     if (value.length > children.length) {
       const previous = children.at(-1);
       edits.push({
@@ -936,13 +991,28 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       ];
 };
 
-// Token codes are checked against jsonc-parser's ambient enum.
+// jsonc-parser applies edits backwards and rebuilds the string after each
+// replacement. Emit untouched spans once, retaining its stable insertion order.
+const applyJsonValueEdits = (text: string, edits: Edit[]): string => {
+  if (edits.length < 2) return applyEdits(text, edits);
+  edits.sort((a, b) => a.offset - b.offset || a.length - b.length);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { offset, length, content } of edits) {
+    if (offset < cursor || offset + length > text.length)
+      throw new Error("Overlapping edit");
+    parts.push(text.slice(cursor, offset), content);
+    cursor = offset + length;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join("");
+};
+
 const JSON_CLOSE_BRACE = 2 satisfies SyntaxKind;
 const JSON_CLOSE_BRACKET = 4 satisfies SyntaxKind;
 const JSON_LINE_COMMENT = 12 satisfies SyntaxKind;
 const JSON_BLOCK_COMMENT = 13 satisfies SyntaxKind;
 
-/** Remove JSONC syntax without decoding and re-encoding source value tokens. */
 const strictJsonSyntax = (source: string): string => {
   const text = source.startsWith("\uFEFF") ? source.slice(1) : source;
   const scanner = createScanner(text, false);
@@ -960,19 +1030,11 @@ const strictJsonSyntax = (source: string): string => {
   return applyEdits(text, edits);
 };
 
-/** A JSON edit refused because it would activate a shadowed duplicate member. */
 export interface ClientConfigurationShadowedMember {
   readonly kind: "shadowed_member";
-  /** Key path of the effective member whose removal was refused. */
   readonly path: readonly string[];
 }
 
-/**
- * Set or delete the member a client reads at `path`, keeping every byte
- * outside that member. Shadowed duplicates stay in place, and deleting a
- * member that shadows one is refused so the earlier member never becomes
- * active, unless the caller has established removal authority for that path.
- */
 const editJsonMember = (
   text: string,
   path: readonly string[],
@@ -1011,7 +1073,7 @@ const editJsonMember = (
       continue;
     }
     if (value !== undefined)
-      return ok(applyEdits(text, jsonValueEdits(text, member, value)));
+      return ok(applyJsonValueEdits(text, jsonValueEdits(text, member, value)));
     if (
       object.children?.some(
         (sibling) => sibling !== property && isJsonMember(sibling, key),
@@ -1033,20 +1095,10 @@ const editJsonMember = (
   throw new TypeError("JSON edit path is empty");
 };
 
-/** Edit authority beyond the members a client reads. */
 export interface ClientConfigurationEditOptions {
-  /**
-   * Exact deleted paths whose repeated members the caller may remove.
-   * Uninstall must establish ownership of every shadowed member; setup may
-   * grant replacement authority for an explicitly superseded registration.
-   */
   readonly removeShadowedMembersAt?: readonly (readonly string[])[];
 }
 
-/**
- * Serialize a validated client document, retaining JSONC and TOML comments.
- * JSON edits fail only when they would activate a shadowed duplicate member.
- */
 const editClientDocument = (
   document: Record<string, unknown>,
   format: ClientConfigurationFormat | undefined,
@@ -1060,6 +1112,8 @@ const editClientDocument = (
     return ok(serializeCodexConfiguration(document, originalText));
   if (format === "grok")
     return ok(serializeGrokConfiguration(document, originalText));
+  if (format === "vibe")
+    return ok(serializeVibeConfiguration(document, originalText));
   if (format === "hermes")
     return ok(serializeHermesConfiguration(document, originalText));
   if (format === "goose") {
@@ -1071,8 +1125,6 @@ const editClientDocument = (
     return ok(text);
   }
   if (format === "dsh") return ok(serializeDshDocument(document));
-  // An empty original holds no comments or settings to preserve. Writing a
-  // fresh document also keeps a lone BOM from shifting past the closing brace.
   if (
     originalText === undefined ||
     isEmptyClientConfigurationText(originalText)
@@ -1082,7 +1134,7 @@ const editClientDocument = (
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");
-    text = applyEdits(text, jsonValueEdits(text, root, document));
+    text = applyJsonValueEdits(text, jsonValueEdits(text, root, document));
   }
   for (const path of editedPaths ?? []) {
     const edited = editJsonMember(
@@ -1123,27 +1175,21 @@ export const serializeClientConfiguration = (
   }
 };
 
-/** Key path of a named registration in the server table. */
 export const clientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
-/** Key path of a present OpenCode V1 entry beside a native V2 table. */
+/** Key path of a present row in the separately parsed legacy table. */
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): string[] | undefined =>
+  parsed.legacyServersKey !== undefined &&
   Object.hasOwn(parsed.legacyServers, name)
-    ? [parsed.serversPath[0] ?? "mcp", name]
+    ? [parsed.legacyServersKey, name]
     : undefined;
 
-/**
- * Keep an existing Hermes `config.yaml` intact aside from the REA server entry.
- * Hermes config files carry user comments and unrelated settings, so the rea
- * entry is upserted into the parsed YAML document (which retains formatting and
- * comments) rather than re-serializing the whole object.
- */
 const serializeHermesConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,
@@ -1166,8 +1212,6 @@ const serializeHermesConfiguration = (
   );
 };
 
-/** Build the stdio entry shape expected by one client's configuration dialect. */
-/** Native launcher fields shared by setup and explicit MCP registration. */
 export const clientRegistrationLauncherEntry = (
   format: ClientRegistrationDialect,
   command: readonly string[],
@@ -1181,6 +1225,9 @@ export const clientRegistrationLauncherEntry = (
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
+    // Write the canonical selector even though Muse can infer it from command.
+    case "muse":
+      return { type: "stdio", command: executable, args };
     case "vscode":
     case "omp":
     case "pi":
@@ -1189,12 +1236,18 @@ export const clientRegistrationLauncherEntry = (
       return { type: "stdio", command: executable, args };
     case "commandcode":
       return { transport: "stdio", command: executable, args };
+    case "vibe":
+      return {
+        name: PRODUCT_IDENTITY.mcpServerKey,
+        transport: "stdio",
+        command: executable,
+        args,
+      };
     default:
       return { command: executable, args };
   }
 };
 
-/** Setup defaults and explicit environment extend the same native launcher facts. */
 export const clientRegistrationEntry = (
   format: ClientRegistrationDialect,
   command: readonly string[],
@@ -1226,7 +1279,6 @@ export const clientRegistrationEntry = (
   };
 };
 
-/** Parse one Gemini policy at its source boundary before consolidating scopes. */
 export const parseGeminiMcpPolicy = (parsed: ClientConfigurationDocument) =>
   z
     .object({
@@ -1236,19 +1288,13 @@ export const parseGeminiMcpPolicy = (parsed: ClientConfigurationDocument) =>
     .passthrough()
     .parse(parsed.document.mcp ?? {});
 
-/** One server-name comparison for the exclusion, intersection and membership rules below. */
 const normalizeGeminiServerName = (name: string): string =>
   name.toLowerCase().trim();
 
-/** Gemini consolidates excludes by union and allowlists by normalized intersection. */
 export const geminiServerPolicyBlock = (
   policies: readonly ReturnType<typeof parseGeminiMcpPolicy>[],
   serverKey: string,
 ): string | undefined => {
-  // Hand-authored settings cannot be assumed to spell the product key exactly,
-  // so every rule compares normalized names. Testing the consolidated list
-  // against the raw key instead would make the outcome depend on which policy
-  // supplied the spelling that survived the intersection.
   const key = normalizeGeminiServerName(serverKey);
   if (
     policies.some(({ excluded }) =>
@@ -1269,7 +1315,6 @@ export const geminiServerPolicyBlock = (
     },
     undefined,
   );
-  // Gemini's manager applies the consolidated allowlist only when nonempty.
   if (
     allowed !== undefined &&
     allowed.length > 0 &&

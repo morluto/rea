@@ -1,3 +1,4 @@
+import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -9,26 +10,12 @@ import {
   type WxapkgMember,
 } from "../../tests/fixtures/wxapkg.js";
 
-import {
-  ArtifactReaderFailure,
-  type ArtifactEntry,
-  type ArtifactTraversalOptions,
-} from "../resources/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
-
-const list = async (
-  reader: WxapkgArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
-};
 
 const withReader = async <T>(
   bytes: Buffer,
@@ -589,8 +576,7 @@ describe("WxapkgArtifactReader lifecycle", () => {
     const reader = new WxapkgArtifactReader(
       await writePackage(buildWxapkg(members)),
     );
-    const entries: ArtifactEntry[] = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await list(reader);
     const stream = await reader.open(entries[0]!);
     const consumed = text(stream).catch((error: unknown) => error);
     await reader.close();
@@ -599,4 +585,21 @@ describe("WxapkgArtifactReader lifecycle", () => {
       reason: "unavailable",
     });
   });
+});
+
+/**
+ * A file cut short is reported as truncated: a caller recovers from a short read
+ * differently from a malformed structure, so the message names the reason the
+ * reader established rather than the neighbouring format failure.
+ */
+it("names truncation when member data runs past the file", async () => {
+  const whole = buildWxapkg(members);
+  const cut = whole.subarray(0, whole.length - 8);
+  const failure = await withReader(cut, async (reader) => list(reader)).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect((failure as ArtifactReaderFailure).message).toContain(
+    "wxapkg is truncated:",
+  );
 });

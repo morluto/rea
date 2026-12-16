@@ -134,7 +134,6 @@ it("advertises only that operation's summary from analysis detail outputs", () =
   }
 });
 
-/** The `detail` alternatives an input JSON Schema declares, with their defaults. */
 const detailAlternatives = (
   schema: unknown,
 ): {
@@ -165,7 +164,7 @@ it("registers the agent result budget for every contract whose omitted detail is
   const [{ TOOL_CONTRACTS }, { AGENT_BUDGET_OPERATIONS }, { z }] =
     await Promise.all([
       import("./toolContracts.js"),
-      import("../domain/agentBudgetOperations.js"),
+      import("../domain/analysisView/retainedViewOperations.js"),
       import("zod"),
     ]);
   const budgeted = TOOL_CONTRACTS.flatMap((contract) => {

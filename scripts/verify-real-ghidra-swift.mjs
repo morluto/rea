@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { cleanupOwnedProcessGroup } from "../dist/process/ProcessOwnership.js";
 import {
@@ -21,6 +22,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -233,34 +235,13 @@ await withVerifierFixture(rootFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await rootFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification failed; retained diagnostic workspace: ${root}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Swift verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification interrupted; retained diagnostic workspace: ${root}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: rootFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Swift",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -417,7 +398,10 @@ async function runDecoderProbe(scripts, report) {
       ],
       runId: run.run_id,
       expectedCommand: null,
-      env: { JAVA_HOME: installation.javaHome },
+      env: {
+        JAVA_HOME: installation.javaHome,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
       signal: controller.signal,
     });
     decoderCleaned = false;

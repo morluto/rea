@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -257,8 +258,6 @@ const factorySource = (scenario: (typeof scenarios)[number]) => {
 const runtimeChannels = (source: string, flag: boolean) => {
   const channels: string[] = [];
   try {
-    // Only this authored fixture executes. REA reads the same bytes as inert
-    // source; the stub does not establish real Electron runtime behavior.
     runInNewContext(
       source,
       {
@@ -275,7 +274,6 @@ const runtimeChannels = (source: string, flag: boolean) => {
       { timeout: 1_000 },
     );
   } catch (error) {
-    // A skipped export makes the caller throw before it registers a handler.
     if (
       !isNativeError(error) ||
       channels.length !== 0 ||
@@ -402,13 +400,7 @@ cliTest(
       );
       if (["control", "false", "unknown"].includes(scenario.name)) {
         const analyzed = await cli.run({
-          arguments: [
-            "analyze-javascript-application",
-            directory,
-            "--artifact-format",
-            "directory",
-            "--json",
-          ],
+          arguments: javascriptDirectoryCliArguments(directory),
         });
         expect(analyzed.exitCode, analyzed.stderr).toBe(0);
         expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
@@ -486,13 +478,7 @@ cliTest(
         );
       expect(paths.length, name).toBe(advance ? 0 : expected);
       const analyzed = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          directory,
-          "--artifact-format",
-          "directory",
-          "--json",
-        ],
+        arguments: javascriptDirectoryCliArguments(directory),
       });
       expect(analyzed.exitCode, analyzed.stderr).toBe(0);
       expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(

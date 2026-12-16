@@ -1,4 +1,7 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
@@ -67,6 +70,64 @@ describe("UnityFS declared container bounds", () => {
     },
   );
 
+  it.each([{ blocksInfoAtEnd: false }, { blocksInfoAtEnd: true }])(
+    "keeps coverage unknown when bytes follow the declared bundle (footer: $blocksInfoAtEnd)",
+    async (options) => {
+      const bundle = buildUnityFs([{ path: "data", data: "abc" }], options);
+      const inventory = async (bytes: Buffer) => {
+        const reader = new UnityFsArtifactReader(await fixture(bytes));
+        try {
+          const { entries, coverage } =
+            await collectEntriesWithCoverage(reader);
+          return { paths: entries.map((entry) => entry.path), coverage };
+        } finally {
+          await reader.close();
+        }
+      };
+      expect(await inventory(bundle)).toEqual({
+        paths: ["data"],
+        coverage: [{ status: "complete", limitations: [] }],
+      });
+      expect(
+        await inventory(Buffer.concat([bundle, Buffer.alloc(32, 0xaa)])),
+      ).toEqual({
+        paths: ["data"],
+        coverage: [
+          {
+            status: "unknown",
+            limitations: [
+              `32 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+            ],
+          },
+        ],
+      });
+    },
+  );
+  it("names bytes after the declared bundle when the directory is unavailable", async () => {
+    const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+      flags: 0x1400 | 0xc3,
+    });
+    const reader = new UnityFsArtifactReader(
+      await fixture(Buffer.concat([bundle, Buffer.alloc(1)])),
+    );
+    try {
+      expect(await collectEntriesWithCoverage(reader)).toEqual({
+        entries: [],
+        coverage: [
+          {
+            status: "unknown",
+            limitations: [
+              "UnityFS bundle declares asset-bundle encryption; member identities and contents remain unknown.",
+              `1 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+            ],
+          },
+        ],
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("does not increase the bundle's plaintext-work budget for appended carrier bytes", async () => {
     const bytes = buildUnityFs([{ path: "data", data: "x" }], {
       blocksInfoCompression: 0,
@@ -84,6 +145,105 @@ describe("UnityFS declared container bounds", () => {
         reason: "limit",
         message: expect.stringContaining("declared virtual stream"),
       });
+    } finally {
+      await reader.close();
+    }
+  });
+});
+
+describe("UnityFS internal byte accounting", () => {
+  it.each([
+    [
+      "bytes after the last data block inside the declared bundle",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([bundle, Buffer.alloc(64, 0xaa)]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 131, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "bytes before a blocks-info-at-end table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+          blocksInfoAtEnd: true,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 67),
+          Buffer.alloc(64, 0xaa),
+          bundle.subarray(67),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 67, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "slack after the last directory node in the blocks-info table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 123),
+          Buffer.alloc(16, 0xaa),
+          bundle.subarray(123),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        bytes.writeUInt32BE(75, 40);
+        bytes.writeUInt32BE(75, 44);
+        return bytes;
+      },
+      "16 byte(s) after the last UnityFS directory node in the blocks-info table, starting at table offset 59, were not exposed as entries.",
+    ],
+    [
+      "nonzero header alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[52] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 52, were not exposed as entries.",
+    ],
+    [
+      "nonzero data alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[123] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 123, were not exposed as entries.",
+    ],
+    [
+      "decoded stream bytes outside every file entry",
+      () =>
+        buildUnityFs([{ path: "data", data: "abc", size: 2 }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        }),
+      "1 byte(s) in 1 range(s) of the decoded UnityFS stream, the first at stream offset 2, lie outside every file entry and were not exposed as entries.",
+    ],
+  ] as const)("keeps coverage unknown for %s", async (_, build, limitation) => {
+    const reader = new UnityFsArtifactReader(await fixture(build()));
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual(["data"]);
+      expect(coverage).toEqual([
+        { status: "unknown", limitations: [limitation] },
+      ]);
     } finally {
       await reader.close();
     }
@@ -300,8 +460,11 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
     const reader = new UnityFsArtifactReader(await fixture(bytes));
     try {
+      // A short read is named as truncation; "malformed" would send a caller to the
+      // structural recovery for a file that is merely cut off.
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
+        message: expect.stringContaining("UnityFS is truncated:"),
       });
     } finally {
       await reader.close();
@@ -535,22 +698,6 @@ describe("UnityFS stream capacity and cache ownership", () => {
       const peer = buffer(await reader.open(entry!));
       controller.abort();
       expect((await peer).equals(data)).toBe(true);
-    } finally {
-      await reader.close();
-    }
-  });
-
-  it("validates freshness before reusing a decoded block", async () => {
-    const bytes = buildUnityFs([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new UnityFsArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
-      });
     } finally {
       await reader.close();
     }

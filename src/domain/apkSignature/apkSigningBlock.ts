@@ -460,11 +460,7 @@ export const locateApkSigningBlockFromReader = async (
       offset: cdOffset - 24,
       detail: "bad trailing size",
     });
-  const footerReader = new BinaryReader(
-    Buffer.from(footer.buffer, footer.byteOffset, footer.byteLength),
-    true,
-    "zip",
-  );
+  const footerReader = BinaryReader.fromView(footer, true, "zip");
   const trailingSize = u64(footerReader, 0);
   if (trailingSize === null || trailingSize < 24)
     return err({

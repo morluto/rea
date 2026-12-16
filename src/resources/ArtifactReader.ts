@@ -264,14 +264,19 @@ export interface ArtifactReader {
     | ZipPackageFormat
     | "asar"
     | "ines"
+    | "game-boy-rom"
+    | "gba-rom"
     | "nds"
+    | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
+    | "psx-exe"
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
     | "tar"
     | "ar"
+    | "dotnet-resources"
     | "dds"
     | "glb"
     | "ktx"
@@ -290,10 +295,12 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "romfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "dotnet-assembly"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
@@ -302,12 +309,16 @@ export interface ArtifactReader {
     | "esp-image"
     | "uf2"
     | "dfuse"
+    | "amiga-hunk"
     | "bflt"
     | "esp-flash-image"
     | "fit"
     | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "mql-program"
+    | "esp8266-image"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"
@@ -646,6 +657,12 @@ export const malformedArtifact = (
     options,
   );
 
+/** Bind the diagnostic used when bytes break a named format's rules. */
+export const malformedArtifactFor =
+  (format: string, label: string) =>
+  (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
+    malformedArtifact(format, `${label} is malformed: ${detail}`, site);
+
 /**
  * The throwable for a failure a reader established. Bytes that came up short
  * after the file's size was measured mean the file changed during the read,
@@ -685,6 +702,22 @@ export const unsupportedArtifact = (
     },
     options,
   );
+
+/**
+ * Bind the diagnostic used when bytes end before a structure `format` declares.
+ * A reader whose only difference per call site is the format id and the label it
+ * names shares this instead of restating the sentence.
+ */
+export const truncatedArtifactFor =
+  (
+    format: string,
+    label: string,
+  ): ((
+    detail: string,
+    site?: ArtifactTruncationSite,
+  ) => ArtifactReaderFailure) =>
+  (detail, site) =>
+    truncatedArtifact(format, `${label} is truncated: ${detail}`, site);
 
 /** The bytes end before a structure `format` declares. */
 export const truncatedArtifact = (

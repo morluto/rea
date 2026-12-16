@@ -26,7 +26,6 @@ import { z } from "zod";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
-/** The manifests' format version, which callers may already check. */
 const MANIFEST_VERSION = "incur.v1";
 
 type JsonSchema = Record<string, unknown> & {
@@ -37,10 +36,6 @@ type JsonSchema = Record<string, unknown> & {
   readonly deprecated?: unknown;
 };
 
-/**
- * A command input as JSON Schema, without `$schema`. Bigints and dates are
- * strings, and unrepresentable types accept anything.
- */
 export const commandInputJsonSchema = (schema: z.ZodType): JsonSchema => {
   const result = z.toJSONSchema(schema, {
     unrepresentable: "any",
@@ -54,7 +49,6 @@ export const commandInputJsonSchema = (schema: z.ZodType): JsonSchema => {
   return result;
 };
 
-/** The JSON type a manifest table shows, with integers shown as numbers. */
 const tableType = (property: JsonSchema | undefined): string => {
   const type = property?.type;
   if (typeof type !== "string") return "unknown";
@@ -64,7 +58,6 @@ const tableType = (property: JsonSchema | undefined): string => {
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
 
-/** `rea <command> <required> [optional] <variadic...>`. */
 const signature = (cli: string, { name, definition }: CliCommandEntry) => {
   const base = `${cli} ${name}`;
   if (definition.args === undefined) return base;
@@ -77,7 +70,6 @@ const signature = (cli: string, { name, definition }: CliCommandEntry) => {
   return `${base} ${names.join(" ")}`;
 };
 
-/** The `--llms` Markdown index: one row per command. */
 export const formatLlmsIndex = (
   cli: string,
   commands: readonly CliCommandEntry[],
@@ -99,10 +91,9 @@ export const formatLlmsIndex = (
   ].join("\n");
 
 const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
-  const heading =
-    definition.description === undefined || definition.description === ""
-      ? `# ${cli} ${name}`
-      : `# ${cli} ${name}\n\n${definition.description}`;
+  let heading = `# ${cli} ${name}`;
+  if (definition.description !== undefined && definition.description !== "")
+    heading += `\n\n${definition.description}`;
   const sections = [heading];
   if (definition.args !== undefined) {
     const json = commandInputJsonSchema(definition.args);
@@ -135,60 +126,42 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
   return sections.join("\n\n");
 };
 
-/** The `--llms-full` Markdown manifest: each command's arguments and options. */
 export const formatLlmsFull = (
   cli: string,
   commands: readonly CliCommandEntry[],
 ): string => commands.map((command) => commandBody(cli, command)).join("\n\n");
 
-/** The `--llms` document for a structured format: names and descriptions. */
-export const llmsIndexManifest = (
+const commandInputSchemas = ({
+  args,
+  options,
+}: CliCommandEntry["definition"]) => ({
+  ...(args === undefined ? {} : { args: commandInputJsonSchema(args) }),
+  ...(options === undefined
+    ? {}
+    : { options: commandInputJsonSchema(options) }),
+});
+
+export const llmsManifest = (
   commands: readonly CliCommandEntry[],
   globals: z.ZodObject,
+  full: boolean,
 ) => ({
   version: MANIFEST_VERSION,
   commands: commands.map(({ name, definition }) => ({
     name,
     ...(definition.description ? { description: definition.description } : {}),
+    ...(full &&
+    (definition.args !== undefined || definition.options !== undefined)
+      ? { schema: commandInputSchemas(definition) }
+      : {}),
   })),
   globals: commandInputJsonSchema(globals),
 });
 
-/** The `--llms-full` document for a structured format: each command's input schemas. */
-export const llmsFullManifest = (
-  commands: readonly CliCommandEntry[],
-  globals: z.ZodObject,
-) => ({
-  version: MANIFEST_VERSION,
-  commands: commands.map(({ name, definition }) => ({
-    name,
-    ...(definition.description ? { description: definition.description } : {}),
-    ...(definition.args === undefined && definition.options === undefined
-      ? {}
-      : {
-          schema: {
-            ...(definition.args === undefined
-              ? {}
-              : { args: commandInputJsonSchema(definition.args) }),
-            ...(definition.options === undefined
-              ? {}
-              : { options: commandInputJsonSchema(definition.options) }),
-          },
-        }),
-  })),
-  globals: commandInputJsonSchema(globals),
-});
-
-/** The `--schema` document of one command. */
 export const commandSchemaDocument = (
   { definition }: CliCommandEntry,
   globals: z.ZodObject,
 ) => ({
-  ...(definition.args === undefined
-    ? {}
-    : { args: commandInputJsonSchema(definition.args) }),
-  ...(definition.options === undefined
-    ? {}
-    : { options: commandInputJsonSchema(definition.options) }),
+  ...commandInputSchemas(definition),
   globals: commandInputJsonSchema(globals),
 });

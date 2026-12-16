@@ -1,3 +1,4 @@
+import { compareWebCaptureEvidence } from "../../dist/application/BrowserObservationService.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -84,15 +85,21 @@ export async function verifyBrowserSocketTransport({
     }),
   );
   if (!throughHttpInspection.ok) throw throughHttpInspection.error;
-  const compared = await provider.compareCaptures(
+  const compared = await compareWebCaptureEvidence(
     compareWebCapturesInputSchema.parse({
       before: { inspection: throughHttpInspection.value },
       after: { inspection: evidence.normalized_result },
     }),
   );
   if (!compared.ok) throw compared.error;
-  assert.equal(compared.value.dimensions.dom_structure.status, "unchanged");
-  assert.equal(compared.value.dimensions.scripts.status, "unchanged");
+  assert.equal(
+    compared.value.normalized_result.dimensions.dom_structure.status,
+    "unchanged",
+  );
+  assert.equal(
+    compared.value.normalized_result.dimensions.scripts.status,
+    "unchanged",
+  );
   return {
     targets: throughSocket.targets.length,
     revision: throughSocket.browser.revision,

@@ -67,7 +67,6 @@ const hopperThinMachOImageSchema = z.strictObject({
   cpu_subtype: z.int().nonnegative(),
 });
 
-/** Stable source coordinates committed before preparing an owned thin image. */
 export const hopperMachOImageSchema = z.discriminatedUnion("method", [
   hopperFatMachOImageSchema,
   hopperThinMachOImageSchema,
@@ -78,7 +77,6 @@ type HopperMachOImageResolutionError =
   | BinaryTargetError
   | AnalysisCancelledError;
 
-/** Filesystem access used by the admitted Mach-O preflight. */
 export interface HopperMachOImageResolutionFileSystem {
   readonly open: typeof open;
 }
@@ -94,12 +92,8 @@ const defaultHopperMachOImageResolutionFileSystem: HopperMachOImageResolutionFil
     open,
   };
 
-/** Validate the selected Mach-O image without depending on Apple's lipo tool. */
-export const resolveHopperMachOImage = async (
-  target: BinaryTarget & { readonly kind: "executable" },
-  options: HopperMachOImageResolutionOptions,
-): Promise<Result<HopperMachOImage, AnalysisError>> => {
-  const invalid = (reason: string, cause?: unknown) =>
+const rejectHopperMachOImage =
+  (target: BinaryTarget) => (reason: string, cause?: unknown) =>
     err(
       new BinaryTargetError(
         target.path,
@@ -107,6 +101,12 @@ export const resolveHopperMachOImage = async (
         cause === undefined ? undefined : { cause },
       ),
     );
+
+export const resolveHopperMachOImage = async (
+  target: BinaryTarget & { readonly kind: "executable" },
+  options: HopperMachOImageResolutionOptions,
+): Promise<Result<HopperMachOImage, AnalysisError>> => {
+  const invalid = rejectHopperMachOImage(target);
   if (options.signal?.aborted)
     return err(cancelledBy("open_binary", options.signal));
   if (target.format !== "mach-o" && target.format !== "mach-o-universal")
@@ -122,7 +122,6 @@ export const resolveHopperMachOImage = async (
         (constants.O_NOCTTY ?? 0),
     );
   } catch (cause: unknown) {
-    // Keep the OS error so a read-permission denial reports access_denied.
     return invalid(
       `Cannot read Mach-O source for Hopper image preparation: ${errorMessage(cause)}`,
       cause,
@@ -203,15 +202,7 @@ const retainHopperPreflightCloseFailure = (options: {
 }): Result<HopperMachOImage, AnalysisError> => {
   const resource = `hopper-macho-preflight:${options.target.path}`;
   const lease = AnalysisCleanupLease.forCloseOwner(options.owner, resource);
-  options.resourceScope.retain(
-    {
-      close: () => lease.release(),
-      get cleanupResources() {
-        return lease.cleanupResources;
-      },
-    },
-    resource,
-  );
+  options.resourceScope.retain(lease.asCloseOwner(), resource);
   const cleanup = {
     reason: errorMessage(options.closeFailure),
     resources: [resource],
@@ -237,7 +228,6 @@ const retainHopperPreflightCloseFailure = (options: {
             cleanup,
           });
   } else if (options.cancellationBeforeClose) {
-    // cancellationBeforeClose records that the caller's signal had aborted.
     failure = cancelledBy(
       "open_binary",
       carriedReason(options.signal?.reason),
@@ -277,14 +267,7 @@ const inspectHopperMachOImage = async (
   file: FileHandle,
   signal: AbortSignal | undefined,
 ): Promise<Result<HopperMachOImage, HopperMachOImageResolutionError>> => {
-  const invalid = (reason: string, cause?: unknown) =>
-    err(
-      new BinaryTargetError(
-        target.path,
-        reason,
-        cause === undefined ? undefined : { cause },
-      ),
-    );
+  const invalid = rejectHopperMachOImage(target);
   const stats = await file.stat();
   if (!stats.isFile())
     return invalid(
@@ -369,10 +352,6 @@ const inspectHopperMachOImage = async (
   )
     return invalid("Hopper cannot select the admitted Mach-O architecture");
   const architecture = target.architecture;
-  // Target admission chose the slice; reading another one would analyze bytes
-  // the session's Evidence does not name. Check container-level bounds and
-  // overlaps across the table, then validate only the selected slice's
-  // alignment, reserved word, and thin Mach-O header identity.
   const admitted = target.universalSlice;
   const matches: FatSliceDeclaration[] = [];
   for (const slice of parsed.slices) {
@@ -427,7 +406,6 @@ const inspectHopperMachOImage = async (
   });
 };
 
-/** Copy a selected slice and verify the entire original source in the same pass. */
 export const prepareHopperMachOImage = async (
   sourcePath: string,
   sourceSha256: string,

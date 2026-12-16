@@ -48,7 +48,12 @@ Detection reads the bytes, so the file name does not matter:
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
   bytes after that level's `imageSize` field, which is six padded faces for
-  a non-array cube map.
+  a non-array cube map. The ten `GL_PALETTE*` formats from
+  `OES_compressed_paletted_texture` store their entire mip chain in one
+  `imageSize` block, as specified by [KTX 1.0](https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html).
+  For these formats, `mip_levels` preserves the declared count,
+  `levels_read` counts the single stored block, and `levels/0.bin` holds
+  the palette and every mip's indices together.
 - **KTX2**: `vkFormat`, type size, dimensions, layer, face and level counts,
   and the supercompression scheme (`none`, `BasisLZ`, `Zstandard`, `ZLIB`).
   The root also reports the DFD, KVD and SGD extents and the level index
@@ -66,6 +71,12 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX2 bytes inside the declared extent that belong to no declared region,
+  and declared regions that overlap the header, level index or each other,
+  are named in a limitation and make coverage `unknown`. The reader
+  accounts for zero-filled padding before the SGD and before uncompressed
+  levels with known format alignment. Declared regions that fit within the
+  file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 
@@ -80,7 +91,7 @@ only up to 16 MiB. A larger or invalid JSON chunk stays a region, and
 ## CLI
 
 ```sh
-rea inspect-artifact Duck.glb --detail summary --json
+rea inspect-artifact Duck.glb --detail summary --evidence_output duck-evidence.json --json
 rea extract-artifact texture.ktx2 --json
 ```
 

@@ -19,8 +19,6 @@ import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Fault only the installed x86 language definition; its real descriptor stays
-// open while close is refused, and closes for real once the fault clears.
 const fault = vi.hoisted(() => ({
   enabled: false,
   deny: false,
@@ -154,8 +152,6 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
       closes: 1,
     });
 
-    // While the exact owner still refuses close, admission retries it and stays
-    // fail-closed without reading the catalog again.
     const refused = parseMcpToolError(await call("open_binary"));
     expect(refused.error).toMatchObject({
       code: "cleanup_incomplete",
@@ -169,7 +165,6 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
 
     fault.deny = false;
     expect((await call("open_binary")).isError).not.toBe(true);
-    // The retained owner released once, then a fresh catalog read closed cleanly.
     expect({ opens: fault.opens, closes: fault.closes }).toEqual({
       opens: 2,
       closes: 4,
@@ -211,7 +206,6 @@ it.each(["released", "still failing"] as const)(
       await catalogCleanup.reached(admission, "catalog cleanup");
       controller.abort(reason);
       await Promise.resolve();
-      // Cancellation never abandons the in-flight close of the retained owner.
       expect(settled).toBe(false);
       if (outcome === "released") fault.deny = false;
       fault.onClose = undefined;

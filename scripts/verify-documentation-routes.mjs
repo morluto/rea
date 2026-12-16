@@ -31,6 +31,13 @@ const documentation = resolve(
   fileURLToPath(new URL("../docs/", import.meta.url)),
 );
 const output = resolve(documentation, ".vitepress/dist");
+await stat(output).catch((cause) => {
+  if (cause?.code !== "ENOENT") throw cause;
+  throw new Error(
+    `Rendered documentation is missing at ${output}. Run npm run docs:build first.`,
+    { cause },
+  );
+});
 const origin = "https://documentation.invalid";
 const checked = new Set();
 let internalTargets = 0;

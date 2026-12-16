@@ -1,4 +1,5 @@
 import { desktopPathConventions } from "../domain/nativeConvention.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { basename, isAbsolute } from "node:path";
 import {
   ArtifactReaderFailure,
@@ -37,6 +38,7 @@ import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
 import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type {
   AnalysisError,
@@ -152,7 +154,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
       report === undefined ||
       (closed.kind !== "failed" &&
         outcome.kind !== "failed" &&
-        signal?.aborted !== true)
+        !isAborted(signal))
         ? undefined
         : createDesktopApplicationEvidence(
             input,
@@ -181,7 +183,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
         cause.details,
       );
     }
-    if (signal?.aborted)
+    if (isAborted(signal))
       throw new ArtifactReaderFailure(
         "cancelled",
         "Directory inspection cancelled during final cleanup",
@@ -401,7 +403,7 @@ const scanDirectory = async (
       );
     }
   }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => compareUtf16Strings(a.path, b.path));
   omissions.sort((a, b) =>
     a.path < b.path
       ? -1
@@ -536,10 +538,11 @@ const pathConventions = (path: string, rootName: string) => {
 /**
  * Files whose headers are read. Besides host executable marking, which
  * Windows cannot apply to ELF or Mach-O files, a bundle's `Contents/MacOS/`
- * entries and extensionless files at the root name conventional Unix mains.
+ * entries, extensionless files at the root, and extensionless files in a
+ * root `bin/` or `usr/bin/` directory name conventional Unix mains.
  */
 const probeSelected = (entry: DirectoryArtifactEntry): boolean =>
   entry.executable ||
-  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^[^/.]+)$/iu.test(
+  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d|deps\.json)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^(?:usr\/)?bin\/[^/.]+|^[^/.]+)$/iu.test(
     entry.path,
   );

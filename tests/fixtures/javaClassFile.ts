@@ -1,4 +1,3 @@
-/** Build a valid minimal JVM class file, optionally with an unused UTF-8 constant. */
 export const javaClassFile = (
   extraUtf8Bytes = 0,
   fatCpuLookalike = false,

@@ -1,5 +1,6 @@
+import { completeSteps as finish } from "../../tests/support/completeSteps.js";
 import { unknownTarget } from "./targetIdentity.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAnalysisProfile } from "./analysisProfile.js";
 import {
   createEvidence,
@@ -8,6 +9,8 @@ import {
   parseEvidence,
 } from "./evidence.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
+import * as jsonStringBytes from "./jsonStringByteLength.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import {
   jsonValueValidationSteps,
   MAX_JSON_DEPTH,
@@ -24,13 +27,6 @@ const target = {
   sha256: "a".repeat(64),
   format: "file",
 } as const;
-
-const finish = <Value>(steps: Iterator<void, Value, void>): Value => {
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-};
 
 describe("cooperative immutable Evidence", () => {
   it.each([false, true])(
@@ -60,6 +56,18 @@ describe("cooperative immutable Evidence", () => {
       expect(parseEvidence(cooperative)).toBe(cooperative);
       expect(parseEvidence(JSON.parse(JSON.stringify(cooperative)))).toEqual(
         ordinary,
+      );
+      const walk = vi.spyOn(jsonStringBytes, "jsonStringByteLength");
+      try {
+        expect(jsonValueByteLength(cooperative)).toBe(
+          Buffer.byteLength(JSON.stringify(cooperative)),
+        );
+        expect(walk).not.toHaveBeenCalled();
+      } finally {
+        walk.mockRestore();
+      }
+      expect(jsonValueByteLength(ordinary)).toBe(
+        Buffer.byteLength(JSON.stringify(ordinary)),
       );
     },
   );
@@ -108,7 +116,6 @@ describe("cooperative immutable Evidence", () => {
     let nested: JsonValue = 1;
     for (let index = 0; index <= MAX_JSON_DEPTH; index += 1)
       nested = { nested };
-    // Enough members before the over-deep one that validation yields first.
     const result = freezeJsonSnapshot([
       ...Array<JsonValue>(5000).fill(null),
       nested,

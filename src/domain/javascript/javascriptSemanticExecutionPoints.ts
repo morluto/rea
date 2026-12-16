@@ -247,12 +247,12 @@ const classDecorators = (node: t.Class): readonly t.Decorator[] => [
 ];
 
 /** Members whose computed keys a definition evaluates and converts immediately. */
-const computedDefinitionMembers = (node: t.Function | t.Class): t.Node[] => {
+const computedDefinitionMembers = (node: t.Function | t.Class) => {
   if (t.isObjectMethod(node))
     return javaScriptComputedDefinitionKey(node, node.key) ? [node] : [];
   if (!t.isClass(node)) return [];
   return node.body.body.filter(
-    (member) =>
+    (member): member is Extract<typeof member, { key: t.Node }> =>
       "key" in member && javaScriptComputedDefinitionKey(member, member.key),
   );
 };
@@ -266,9 +266,7 @@ export const javaScriptDefinitionTimeExpressions = (
   node: t.Function | t.Class,
 ): t.Node[] => [
   ...(t.isClass(node) && node.superClass != null ? [node.superClass] : []),
-  ...computedDefinitionMembers(node).flatMap((member) =>
-    "key" in member ? [member.key] : [],
-  ),
+  ...computedDefinitionMembers(node).map(({ key }) => key),
   ...(t.isClass(node) ? classDecorators(node) : []),
   ...(t.isClass(node)
     ? node.body.body.flatMap((member): t.Node[] =>

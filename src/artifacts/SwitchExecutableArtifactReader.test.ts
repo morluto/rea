@@ -2,6 +2,7 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -75,6 +76,127 @@ it("inventories NSO segments with module id, offsets and hash status", async () 
   ]);
 });
 
+it.each([
+  [true, Buffer.alloc(0), "complete"],
+  [true, Buffer.from("tail"), "unknown"],
+  [true, Buffer.alloc(16), "unknown"],
+  [false, Buffer.alloc(0), "complete"],
+  [false, Buffer.from("tail"), "unknown"],
+  [false, Buffer.alloc(16), "unknown"],
+] as const)(
+  "reports NSO coverage with compression %s and tail %j",
+  async (compressed, tail, status) => {
+    const image = buildNso({ compress: [compressed, compressed, compressed] });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("extended.nso", Buffer.concat([image, tail])),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(snapshot.occurrences.map((row) => row.logical_path).sort()).toEqual([
+      ".",
+      "data.bin",
+      "rodata.bin",
+      "text.bin",
+    ]);
+    for (const row of snapshot.occurrences.slice(1))
+      expect(row.format_metadata).toMatchObject({ hash_status: "match" });
+    if (tail.length > 0)
+      expect(snapshot.limitations.join(" ")).toContain(
+        `${String(tail.length)} byte(s) starting at offset ${String(image.length)}`,
+      );
+  },
+);
+
+it.each([
+  ["name", false],
+  ["name", true],
+  ["order", false],
+  ["order", true],
+  ["empty", false],
+  ["empty", true],
+] as const)(
+  "accounts for a %s NSO layout with an unexplained tail: %s",
+  async (layout, extended) => {
+    let image =
+      layout === "empty"
+        ? buildNso({
+            segments: [defaultText(), Buffer.from("rodata"), Buffer.alloc(0)],
+            compress: [true, false, false],
+          })
+        : buildNso();
+    const header = Buffer.from(image.subarray(0, 0x100));
+    if (layout === "name") {
+      const name = Buffer.from("module\0");
+      header.writeUInt32LE(0x100, 0x1c);
+      header.writeUInt32LE(name.length, 0x2c);
+      for (const at of [0x10, 0x20, 0x30])
+        header.writeUInt32LE(image.readUInt32LE(at) + name.length, at);
+      image = Buffer.concat([header, name, image.subarray(0x100)]);
+    } else if (layout === "order") {
+      const parts: Buffer[] = [header];
+      let offset = 0x100;
+      for (const index of [2, 0, 1]) {
+        const at = 0x10 + index * 0x10;
+        const start = image.readUInt32LE(at);
+        const size = image.readUInt32LE(0x60 + index * 4);
+        header.writeUInt32LE(offset, at);
+        parts.push(image.subarray(start, start + size));
+        offset += size;
+      }
+      image = Buffer.concat(parts);
+    } else {
+      image.writeUInt32LE(image.length + Number(extended), 0x30);
+    }
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier(
+        "layout.nso",
+        Buffer.concat([image, extended ? Buffer.of(1) : Buffer.alloc(0)]),
+      ),
+    );
+    expect(snapshot.coverage.status).toBe(extended ? "unknown" : "complete");
+    if (extended)
+      expect(snapshot.limitations.join(" ")).toContain(
+        `1 byte(s) starting at offset ${String(image.length)}`,
+      );
+  },
+);
+
+it.each([false, true])(
+  "accounts for header-only NSO storage with a tail: %s",
+  async (extended) => {
+    const image = buildNso({
+      segments: [Buffer.alloc(0), Buffer.alloc(0), Buffer.alloc(0)],
+      compress: [false, false, false],
+    });
+    for (const at of [0x10, 0x20, 0x30]) image.writeUInt32LE(0, at);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier(
+        "empty.nso",
+        Buffer.concat([image, extended ? Buffer.of(1) : Buffer.alloc(0)]),
+      ),
+    );
+    expect(snapshot.coverage.status).toBe(extended ? "unknown" : "complete");
+    if (extended)
+      expect(snapshot.limitations.join(" ")).toContain(
+        "1 byte(s) starting at offset 256",
+      );
+  },
+);
+
+it("accounts for stored bytes of compressed empty NSO segments", async () => {
+  const image = buildNso({
+    segments: [defaultText(), Buffer.alloc(0), Buffer.alloc(0)],
+    compress: [true, true, true],
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("compressed-empty.nso", image),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "data.bin")
+      ?.format_metadata,
+  ).toMatchObject({ file_size: 1, hash_status: "match" });
+});
+
 it("serves compressed NSO segments as their decompressed bytes", async () => {
   const path = await writeCarrier("main.nso", buildNso());
   const reader = new SwitchExecutableArtifactReader(path, "nso");
@@ -96,12 +218,7 @@ it("reports a hash mismatch as a limitation without dropping the segment", async
   const path = await writeCarrier("bad-hash.nso", buildNso({ corruptHash: 1 }));
   const reader = new SwitchExecutableArtifactReader(path, "nso");
   try {
-    const entries = [];
-    let coverage;
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => (coverage = value),
-    }))
-      entries.push(entry);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(entries.map((entry) => entry.path)).toEqual([
       "text.bin",
       "rodata.bin",
@@ -111,7 +228,7 @@ it("reports a hash mismatch as a limitation without dropping the segment", async
       hash_status: "mismatch",
     });
     expect(entries[1]?.limitations.join(" ")).toContain("does not match");
-    expect(coverage).toMatchObject({ status: "unknown" });
+    expect(coverage.at(-1)).toMatchObject({ status: "unknown" });
   } finally {
     await reader.close();
   }

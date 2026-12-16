@@ -3,7 +3,6 @@ import {
   type ZipPackageFormat,
 } from "./zipPackageFormat.js";
 
-/** Canonical classification of resolved binary targets. */
 export const BINARY_TARGET_FORMAT_KINDS = {
   "analysis-database": "database",
   "mach-o": "executable",
@@ -19,14 +18,19 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   ) as Record<ZipPackageFormat, "archive">),
   asar: "archive",
   ines: "archive",
+  "game-boy-rom": "archive",
+  "gba-rom": "archive",
   nds: "archive",
+  "lua-bytecode": "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
+  "psx-exe": "archive",
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",
   tar: "archive",
   ar: "archive",
+  "dotnet-resources": "archive",
   dds: "archive",
   glb: "archive",
   ktx: "archive",
@@ -45,9 +49,11 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "android-sparse-image": "archive",
   "android-super-image": "archive",
   "ubi-image": "archive",
+  romfs: "archive",
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",
+  "mql-program": "archive",
   dmg: "archive",
   pkg: "archive",
   "intel-hex": "archive",
@@ -55,10 +61,13 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "esp-image": "archive",
   uf2: "archive",
   dfuse: "archive",
+  "amiga-hunk": "archive",
   bflt: "archive",
   "esp-flash-image": "archive",
   fit: "archive",
   swf: "archive",
+  mcuboot: "archive",
+  "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",
   "auditd-log": "archive",
@@ -70,10 +79,12 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   sqlite: "artifact",
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
+  baml: "artifact",
   devicetree: "artifact",
   "esp-nvs": "artifact",
   deb: "artifact",
   "labview-rsrc": "artifact",
+  "hermes-bytecode": "artifact",
   "source-map": "artifact",
 } as const;
 
@@ -97,12 +108,23 @@ export const targetFormatsOfKind = <Kind extends TargetKind>(
       BINARY_TARGET_FORMAT_KINDS[format] === kind,
   );
 
-/** Formats for which the caller may select the interpretation explicitly. */
 export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
   "esp-flash-image",
+  "esp8266-image",
 ] as const satisfies readonly TargetFormat[];
 
 export type TargetFormatHint = (typeof TARGET_FORMAT_HINTS)[number];
+
+export const CALLER_SELECTED_ROOT_FORMATS = [
+  "esp8266-image",
+] as const satisfies readonly TargetFormatHint[];
+export type CallerSelectedRootFormat =
+  (typeof CALLER_SELECTED_ROOT_FORMATS)[number];
+
+export const callerSelectedRootFormat = (
+  format: string,
+): CallerSelectedRootFormat | undefined =>
+  CALLER_SELECTED_ROOT_FORMATS.find((selected) => selected === format);

@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -21,20 +22,19 @@ import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { UnityFsMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import {
-  UNITYFS_COMPRESSION_LZMA,
-  UNITYFS_COMPRESSION_NONE,
-} from "../domain/unityfsFormat.js";
+import { UNITYFS_COMPRESSION_NONE } from "../domain/unityfsFormat.js";
 import {
   decodeUnityFsCompressedBlock,
   readUnityFsBlocksInfo,
   readUnityFsHeader,
   UNITYFS_BLOCK_DECODED_BUDGET_BYTES,
   UNITYFS_BLOCK_ENCODED_BUDGET_BYTES,
+  unityFsBlockCodec,
   unityFsFormatFailure,
   type UnityFsBlock,
   type UnityFsNode,
 } from "./UnityFsStructures.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -64,9 +64,13 @@ export class UnityFsArtifactReader implements ArtifactReader {
     CHUNK_BYTES,
   );
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #header: UnityFsMetadata | undefined;
   #blocks: readonly UnityFsBlock[] = [];
+  #coverageLimitations: readonly string[] = [];
   #dataStart = 0;
   #decodeBytes = new Budget(0);
   #remainingReadOperations = 0;
@@ -95,16 +99,22 @@ export class UnityFsArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
+    const { initial } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
-      await this.#source.read(signal);
+      await this.#preparation.run(signal);
+      return this.#source.read(signal);
     });
     this.#assertOpen(signal);
+    // Members come from the declared bundle extent, so bytes past it belong to none.
+    const bundleEnd = this.#header?.declared_size;
+    const trailingBytes =
+      bundleEnd === undefined ? 0 : initial.size - bundleEnd;
+    const trailing =
+      trailingBytes > 0
+        ? [
+            `${String(trailingBytes)} byte(s) after the declared UnityFS bundle, starting at offset ${String(bundleEnd)}, were not exposed as entries.`,
+          ]
+        : [];
     if (this.#header?.directory_status !== "available") {
       options?.onCoverage?.({
         status: "unknown",
@@ -114,6 +124,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
             : this.#header?.directory_status === "unsupported-layout"
               ? "UnityFS producer revision does not establish alignment or flag semantics; member identities remain unknown."
               : "UnityFS blocks-and-directory table uses an unsupported compression; member identities remain unknown.",
+          ...trailing,
         ],
       });
       this.#assertOpen(signal);
@@ -127,7 +138,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.({ status: "complete", limitations: [] });
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([
+        ...this.#coverageLimitations,
+        ...trailing,
+      ]),
+    );
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -162,6 +178,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#blocks = [];
+    this.#coverageLimitations = [];
     this.#cachedBlock = undefined;
   }
 
@@ -204,13 +221,11 @@ export class UnityFsArtifactReader implements ArtifactReader {
       await this.#source.read(signal);
       this.#assertOpen(signal);
       this.#header = metadata;
+      this.#coverageLimitations = [];
       return;
     }
-    const { dataHash, blocks, nodes, dataStart } = await readUnityFsBlocksInfo(
-      handle,
-      header,
-      signal,
-    );
+    const { dataHash, blocks, nodes, dataStart, limitations } =
+      await readUnityFsBlocksInfo(handle, header, signal);
     const budget = artifactExpansionBudgetBytes(header.declaredSize);
     let streamBytes = 0n;
     for (const block of blocks) {
@@ -236,6 +251,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = preparedMetadata;
+    this.#coverageLimitations = limitations;
     this.#dataStart = dataStart;
     this.#blocks = readableBlocks;
     this.#decodeBytes = new Budget(budget);
@@ -395,8 +411,9 @@ export class UnityFsArtifactReader implements ArtifactReader {
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
+    // Member admission excluded unsupported blocks, and plain blocks stream directly.
     const bytes = await decodeUnityFsCompressedBlock(
-      block.compression === UNITYFS_COMPRESSION_LZMA ? "LZMA" : "LZ4",
+      unityFsBlockCodec(block.compression)!,
       encoded,
       block.uncompressedSize,
       signal,
@@ -432,14 +449,10 @@ const blockEndingAfter = (
   blocks: readonly UnityFsBlock[],
   offset: number,
 ): number => {
-  let low = 0,
-    high = blocks.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2),
-      block = blocks[middle]!;
-    if (block.streamStart + block.uncompressedSize <= offset) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(blocks.length, (middle) => {
+    const block = blocks[middle]!;
+    return block.streamStart + block.uncompressedSize <= offset;
+  });
   return low < blocks.length ? low : -1;
 };
 
@@ -487,12 +500,11 @@ const firstUnavailableBlock = (
   if (first < 0) return undefined;
   const before = first === 0 ? 0 : blocks[first - 1]!.unavailableCount;
   if (blocks[last]!.unavailableCount === before) return undefined;
-  let low = first,
-    high = last;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (blocks[middle]!.unavailableCount > before) high = middle;
-    else low = middle + 1;
-  }
-  return blocks[low];
+  const index =
+    first +
+    partitionPoint(
+      last - first,
+      (offset) => !(blocks[first + offset]!.unavailableCount > before),
+    );
+  return blocks[index];
 };

@@ -42,26 +42,6 @@ const isTypeOnly = (node) => {
   }
 };
 
-/**
- * Static import and re-export specifiers in source order.
- * Comments and string literals are not imports. Non-string dynamic imports
- * are omitted. Callers decide which specifiers are in-repo edges.
- */
-export const readImportSpecifiers = (source) => {
-  const specifiers = [];
-  const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
-  traverseFast(tree, (node) => {
-    const specifier = importSpecifier(node);
-    if (specifier === undefined) return;
-    specifiers.push({
-      specifier,
-      line: node.loc?.start.line ?? 1,
-      typeOnly: isTypeOnly(node),
-    });
-  });
-  return specifiers;
-};
-
 const isImportMetaUrl = (node) =>
   node?.type === "MemberExpression" &&
   node.object.type === "MetaProperty" &&
@@ -85,26 +65,42 @@ const moduleUrlLiteral = (node) => {
   return literalValue(node.object.arguments[0]);
 };
 
-/**
- * Sources loaded through `importVerifierSource(specifier, import.meta.url)`,
- * where the specifier is a literal or `new URL(literal, import.meta.url).href`.
- * These module edges are resolved at runtime, outside static imports; other
- * argument shapes are omitted.
- */
-export const readVerifierSourceSpecifiers = (source) => {
-  const specifiers = [];
+const readModuleSpecifiers = (source, includeVerifierSources) => {
+  const imports = [];
+  const verifierSources = [];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
   traverseFast(tree, (node) => {
+    const specifier = importSpecifier(node);
+    if (specifier !== undefined) {
+      imports.push({
+        specifier,
+        line: node.loc?.start.line ?? 1,
+        typeOnly: isTypeOnly(node),
+      });
+      return;
+    }
     if (
+      !includeVerifierSources ||
       node.type !== "CallExpression" ||
       node.callee.type !== "Identifier" ||
       node.callee.name !== "importVerifierSource" ||
       !isImportMetaUrl(node.arguments[1])
     )
       return;
-    const specifier = moduleUrlLiteral(node.arguments[0]);
-    if (specifier !== undefined)
-      specifiers.push({ specifier, line: node.loc?.start.line ?? 1 });
+    const sourceSpecifier = moduleUrlLiteral(node.arguments[0]);
+    if (sourceSpecifier !== undefined)
+      verifierSources.push({
+        specifier: sourceSpecifier,
+        line: node.loc?.start.line ?? 1,
+      });
   });
-  return specifiers;
+  return { imports, verifierSources };
 };
+
+/** Static import and re-export specifiers in source order. */
+export const readImportSpecifiers = (source) =>
+  readModuleSpecifiers(source, false).imports;
+
+/** Static imports and literal verifier source loads in separate source-ordered lists. */
+export const readImportClosureSpecifiers = (source) =>
+  readModuleSpecifiers(source, true);

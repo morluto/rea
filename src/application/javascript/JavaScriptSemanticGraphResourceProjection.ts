@@ -1,6 +1,7 @@
 import type { JavaScriptSemanticGraphNode } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import type { JavaScriptSemanticResourceOperation } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -12,16 +13,13 @@ import {
 } from "./JavaScriptSemanticGraphEvidence.js";
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 
-/** Project built-in resource acquisition and exact local release handles. */
 export const projectSemanticResources = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const resourceNodes = new Map(
-    context.ir.resourceOperations.flatMap((operation) => {
-      if (operation.kind !== "acquire") return [];
-      const node = addResourceNode(context, operation);
-      return node === null ? [] : [[operation.resourceId, node] as const];
-    }),
+  const resourceNodes = indexRetainedSemanticNodes(
+    context.ir.resourceOperations,
+    (operation) =>
+      operation.kind === "acquire" ? addResourceNode(context, operation) : null,
   );
   for (const operation of context.ir.resourceOperations)
     if (operation.kind === "acquire") {
@@ -55,11 +53,7 @@ const addResourceNode = (
     roleKey: operation.resourceId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       method: operation.method,
     }),

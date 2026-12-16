@@ -23,7 +23,6 @@ cliTest.for([
       blockCompression: 0,
       blocksInfoCompression: 0,
     });
-    // The fixture's fixed tail starts at 32; its format-8 header is padded to 64.
     const declaredSize = {
       "fixed header": 16,
       "header padding": 63,
@@ -80,6 +79,10 @@ cliTest.for([false, true])(
     expect(inventory.occurrences[0]!.format_metadata).toMatchObject({
       declared_size: original.length,
     });
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(inventory.limitations).toContain(
+      `${String(directory.length)} byte(s) after the declared UnityFS bundle, starting at offset ${String(original.length)}, were not exposed as entries.`,
+    );
     const outputRoot = join(root, "extracted");
     const extracted = await cli.run({
       arguments: [

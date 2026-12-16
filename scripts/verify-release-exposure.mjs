@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { sourceMapFixture } from "./fixtures/releaseExposure.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
@@ -60,18 +61,6 @@ const frameworkBinary = (states) => {
   return Buffer.concat([header, wire, Buffer.alloc(TEXT_MEMBER_BYTES)]);
 };
 
-const sourceMap = () =>
-  Buffer.from(
-    JSON.stringify({
-      version: 3,
-      file: "app.js",
-      sources: ["app.js"],
-      names: [],
-      mappings: "",
-      sourcesContent: [`export const secret = "${PLANTED_SOURCE}";\n`],
-    }),
-  );
-
 const writeApp = async (root, { withMap, states }) => {
   const resources = join(root, "Contents", "Resources");
   const framework = join(
@@ -83,7 +72,8 @@ const writeApp = async (root, { withMap, states }) => {
   await mkdir(resources, { recursive: true });
   await mkdir(framework, { recursive: true });
   const files = [{ name: "app.js", bytes: Buffer.from("console.log(1)\n") }];
-  if (withMap) files.push({ name: "app.js.map", bytes: sourceMap() });
+  if (withMap)
+    files.push({ name: "app.js.map", bytes: sourceMapFixture(PLANTED_SOURCE) });
   await writeFile(join(resources, "app.asar"), asarArchive(files));
   await writeFile(
     join(framework, "Electron Framework"),

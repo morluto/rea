@@ -15,7 +15,6 @@ import { inesInventorySchema } from "./inesContainer.js";
 import { ZIP_APPLICATION_PACKAGE_FORMATS } from "./zipPackageFormat.js";
 import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
-/** Entry kinds or subtrees deliberately excluded by an artifact traversal. */
 export const artifactTraversalOmissionKindSchema = z.enum([
   "fifo",
   "socket",
@@ -45,7 +44,6 @@ const boundedRelativePathSchema = z
     "Expected a normalized relative POSIX path without traversal",
   );
 
-/** Closed artifact categories used to traverse application containers. */
 const artifactKindSchema = z.enum([
   "container",
   "executable",
@@ -62,9 +60,9 @@ const artifactKindSchema = z.enum([
   "unknown",
 ]);
 
-/** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -72,14 +70,19 @@ export const ARTIFACT_FORMAT_IDS = [
   "pkg",
   "asar",
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "godot-pck",
   "unityfs",
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -98,6 +101,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "android-sparse-image",
   "android-super-image",
   "ubi-image",
+  "romfs",
   "iso9660",
   "uefi",
   "javascript-bundle",
@@ -124,12 +128,16 @@ export const ARTIFACT_FORMAT_IDS = [
   "esp-image",
   "uf2",
   "dfuse",
+  "amiga-hunk",
   "bflt",
   "esp-flash-image",
   "fit",
   "swf",
+  "mcuboot",
   "qualcomm-mbn",
   "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
   "systemd-journal",
   "auditd-log",
@@ -138,10 +146,12 @@ export const ARTIFACT_FORMAT_IDS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "unknown",
 ] as const;
 
@@ -149,18 +159,22 @@ export type ArtifactFormatId = (typeof ARTIFACT_FORMAT_IDS)[number];
 
 const artifactFormatSchema = z.enum(ARTIFACT_FORMAT_IDS);
 
-/** Formats established from bytes or a virtual directory tree, independent of path roles. */
 const artifactContentFormatSchema = artifactFormatSchema.extract([
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "zip",
   "godot-pck",
   "unityfs",
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -179,6 +193,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "android-sparse-image",
   "android-super-image",
   "ubi-image",
+  "romfs",
   "iso9660",
   "uefi",
   "intel-hex",
@@ -186,11 +201,15 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "esp-image",
   "uf2",
   "dfuse",
+  "amiga-hunk",
   "bflt",
   "fit",
   "swf",
+  "mcuboot",
   "qualcomm-mbn",
   "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
   "systemd-journal",
   "auditd-log",
@@ -205,22 +224,22 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "directory",
   "file",
   "unknown",
 ]);
 
-/** File byte interval for an artifact derived without writing it to disk. */
 const artifactByteRangeSchema = z.object({
   offset: z.int().min(0),
   length: z.int().min(0),
 });
 
-/** External command provenance, including observable side effects. */
 const artifactCommandSchema = z.object({
   tool: z.string().min(1),
   arguments: z.array(z.string()),
@@ -230,10 +249,8 @@ const artifactCommandSchema = z.object({
   effects: z.array(z.enum(["read", "write", "mount"])),
 });
 
-/** Parsed artifact-producing command provenance. */
 export type ArtifactCommand = z.infer<typeof artifactCommandSchema>;
 
-/** One content-addressed application artifact in deterministic manifest order. */
 export const artifactNodeSchema = z.object({
   artifact_id: artifactIdSchema,
   format: artifactContentFormatSchema,
@@ -245,19 +262,16 @@ export const artifactNodeSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** A symlink's stored target bytes, with their UTF-8 text when they decode strictly. */
 export const artifactLinkTargetSchema = z.strictObject({
   text: z.string().nullable(),
   hex: z.string().regex(/^(?:[a-f0-9]{2})*$/u),
 });
 export type ArtifactLinkTarget = z.infer<typeof artifactLinkTargetSchema>;
 
-/** One path or virtual location where an artifact occurs in its parent. */
 export const artifactOccurrenceSchema = z.object({
   occurrence_id: occurrenceIdSchema,
   artifact_id: artifactIdSchema.nullable(),
   parent_occurrence_id: occurrenceIdSchema.nullable(),
-  /** Producer coverage of this occurrence's modeled relationships. Historical omission is unknown. */
   relationship_coverage: completeOrUnknownCoverageSchema.exactOptional(),
   logical_path: boundedRelativePathSchema,
   entry_kind: z.enum(["file", "directory", "symlink", "slice", "metadata"]),
@@ -267,20 +281,16 @@ export const artifactOccurrenceSchema = z.object({
   compressed_size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   executable: z.boolean().nullable(),
   encrypted: z.boolean(),
-  /** Reader-observed ASAR storage; omission leaves historical storage unknown. */
   unpacked: z.boolean().exactOptional(),
   hash_status: z.enum(["verified", "mismatched", "not-hashed", "unavailable"]),
   source_location: artifactByteRangeSchema.nullable(),
-  /** Exact reader-source path or opaque key, including an observed empty key. */
   source_path: z.string().exactOptional(),
   declared_integrity: artifactIntegrityClaimSchema.exactOptional(),
   format_metadata: artifactFormatMetadataSchema.exactOptional(),
-  /** A symlink's stored target, when the reader read it; never followed. */
   link_target: artifactLinkTargetSchema.exactOptional(),
   limitations: z.array(z.string()),
 });
 
-/** Observed bytes that contradict a container's declared integrity identity. */
 const integrityContradictionBaseSchema = z.object({
   contradiction_id: contradictionIdSchema,
   occurrence_id: occurrenceIdSchema,
@@ -297,7 +307,6 @@ const integrityContradictionBaseSchema = z.object({
 export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend({
     ...artifactSha256PairSchema.shape,
-    /** Present when PE Authenticode stripping restores the declared SHA-256. */
     signing_explanation: signedAfterPackingExplanationSchema.exactOptional(),
   }),
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
@@ -305,10 +314,6 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);
 
-/**
- * Parent-child derivation relation between two content-addressed artifacts.
- * The child artifact and its logical path are those of the edge's occurrence.
- */
 export const artifactEdgeSchema = z.object({
   edge_id: edgeIdSchema,
   ordinal: z.int().min(0),
@@ -326,7 +331,6 @@ export const artifactEdgeSchema = z.object({
   producer: artifactCommandSchema.nullable(),
 });
 
-/** Stable cryptographic commitment and counts for a complete artifact graph. */
 export const artifactGraphManifestSchema = z.object({
   manifest_id: manifestIdSchema,
   root_artifact_id: artifactIdSchema,
@@ -338,7 +342,6 @@ export const artifactGraphManifestSchema = z.object({
   edge_count: z.int().min(0),
 });
 
-/** Producer-owned traversal coverage; content certainty remains on each occurrence. */
 export const artifactInventoryCoverageSchema = z.strictObject({
   scope: z.enum(["root", "container-entries"]),
   status: completeOrUnknownCoverageSchema,
@@ -347,7 +350,6 @@ export type ArtifactInventoryCoverage = z.infer<
   typeof artifactInventoryCoverageSchema
 >;
 
-/** Current inventory observation containing the stable artifact graph. */
 export const artifactInventoryResultSchema = z.strictObject({
   effective_limits: artifactReaderLimitsSchema
     .exactOptional()
@@ -370,7 +372,6 @@ export const artifactInventoryResultSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** One safely materialized artifact beneath caller-approved output root. */
 const extractedArtifactSchema = z.object({
   artifact_id: artifactIdSchema,
   relative_path: boundedRelativePathSchema,
@@ -386,7 +387,6 @@ const extractedArtifactSchema = z.object({
     ),
 });
 
-/** Path-independent commitment to one selected extraction operation. */
 const artifactExtractionManifestSchema = z.object({
   extraction_id: extractionIdSchema,
   source_manifest_id: manifestIdSchema,
@@ -395,7 +395,6 @@ const artifactExtractionManifestSchema = z.object({
   output_root_alias: z.literal("$OUTPUT_ROOT"),
 });
 
-/** Safe extraction observation with containment and cleanup verification. */
 export const artifactExtractionResultSchema = z.object({
   effective_limits: artifactReaderLimitsSchema.exactOptional(),
   manifest: artifactGraphManifestSchema,
@@ -414,16 +413,17 @@ export const artifactExtractionResultSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** Parsed artifact graph node. */
 export type ArtifactNode = z.infer<typeof artifactNodeSchema>;
 
-/** Parsed artifact derivation edge. */
 export type ArtifactEdge = z.infer<typeof artifactEdgeSchema>;
 
-/** Parsed artifact occurrence. */
 export type ArtifactOccurrence = z.infer<typeof artifactOccurrenceSchema>;
 
-/** Read relationship coverage without changing authenticated historical rows. */
+export const artifactRootOccurrence = (inventory: {
+  readonly occurrences: readonly ArtifactOccurrence[];
+}): ArtifactOccurrence | undefined =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".");
+
 export const artifactOccurrenceRelationshipCoverage = (
   occurrence: ArtifactOccurrence,
 ) => occurrence.relationship_coverage ?? "unknown";
@@ -432,15 +432,12 @@ export type IntegrityContradiction = z.infer<
   typeof integrityContradictionSchema
 >;
 
-/** Parsed deterministic artifact graph manifest. */
 export type ArtifactGraphManifest = z.infer<typeof artifactGraphManifestSchema>;
 
-/** Parsed paginated inventory result. */
 export type ArtifactInventoryResult = z.infer<
   typeof artifactInventoryResultSchema
 >;
 
-/** Parsed paginated extraction result. */
 export type ArtifactExtractionResult = z.infer<
   typeof artifactExtractionResultSchema
 >;

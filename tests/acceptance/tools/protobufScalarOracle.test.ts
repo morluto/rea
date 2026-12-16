@@ -73,7 +73,6 @@ cliTest(
         "base64",
       );
       await writeFile(descriptorPath, descriptorBytes);
-      // One CLI and one SDK MCP request cover all four schema/wire combinations.
       let output: unknown;
       if (descriptor.encoding === "packed") {
         const result = await cli.run({

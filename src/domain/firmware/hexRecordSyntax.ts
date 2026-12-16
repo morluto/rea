@@ -1,13 +1,10 @@
 import { err, ok, type Result } from "../result.js";
 
-/** ":" + count + address + type + 255 data bytes + checksum, excluding EOL. */
 const INTEL_HEX_MAX_LINE_CHARS = 521;
-/** "S" + type + count + 255 counted bytes, excluding EOL. */
 const SREC_MAX_LINE_CHARS = 514;
 
 export type HexRecordEncoding = "intel-hex" | "srec";
 
-/** One checksum-valid record; `type` is "00".."05" or "S0".."S9". */
 export interface HexRecord {
   readonly type: string;
   readonly address: number;
@@ -18,14 +15,6 @@ export const LF = 0x0a;
 export const CR = 0x0d;
 export const COLON = 0x3a;
 export const LETTER_S = 0x53;
-const INTEL_FIXED_DATA_BYTES: readonly (number | undefined)[] = [
-  undefined,
-  0,
-  2,
-  4,
-  2,
-  4,
-];
 const SREC_ADDRESS_BYTES: readonly (number | undefined)[] = [
   2,
   2,
@@ -38,14 +27,12 @@ const SREC_ADDRESS_BYTES: readonly (number | undefined)[] = [
   3,
   2,
 ];
-/** Highest address each S-record data type can reach. */
 export const SREC_DATA_LIMITS: Readonly<Record<string, number>> = {
   S1: 0xffff,
   S2: 0xff_ffff,
   S3: 0xffff_ffff,
 };
-/** File variant implied by each data and termination record type. */
-export const SREC_WIDTH_OF: Readonly<Record<string, string>> = {
+export const SREC_WIDTH_OF: Readonly<Record<string, "S19" | "S28" | "S37">> = {
   S1: "S19",
   S2: "S28",
   S3: "S37",
@@ -61,15 +48,6 @@ const HEX_VALUES = ((): Int8Array => {
   }
   return table;
 })();
-
-const INTEL_HEX_TYPE_NAMES: readonly string[] = [
-  "00",
-  "01",
-  "02",
-  "03",
-  "04",
-  "05",
-];
 
 export const hex = (value: number, digits: number): string =>
   value.toString(16).padStart(digits, "0");
@@ -127,6 +105,11 @@ const byteSum = (bytes: Uint8Array, end = bytes.length): number => {
 const startCharacterFailure = (line: Uint8Array, expected: string): string =>
   `invalid character 0x${hex(line[0] ?? 0, 2)} at column 1; a record starts with '${expected}'`;
 
+const INTEL_RECORD_TYPES = [undefined, 0, 2, 4, 2, 4].map((fixed, code) => ({
+  name: hex(code, 2),
+  fixed,
+}));
+
 const parseIntelRecord = (
   line: Uint8Array,
   scratch?: Uint8Array,
@@ -141,7 +124,8 @@ const parseIntelRecord = (
     );
   const count = bytes[0] ?? 0;
   const typeCode = bytes[3] ?? 0;
-  const type = INTEL_HEX_TYPE_NAMES[typeCode] ?? hex(typeCode, 2);
+  const recordType = INTEL_RECORD_TYPES[typeCode];
+  const type = recordType?.name ?? hex(typeCode, 2);
   if (bytes.length !== count + 5)
     return err(
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} data bytes, but the line holds ${String(bytes.length - 5)}`,
@@ -152,14 +136,13 @@ const parseIntelRecord = (
     return err(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,
     );
-  if (typeCode > 5) return err(`unknown record type ${type}`);
-  const fixed = INTEL_FIXED_DATA_BYTES[typeCode];
+  if (recordType === undefined) return err(`unknown record type ${type}`);
+  const fixed = recordType.fixed;
   if (fixed !== undefined && count !== fixed)
     return err(
       `record type ${type} requires ${String(fixed)} data bytes, found ${String(count)}`,
     );
   const address = readBigEndian(bytes.subarray(1, 3));
-  // Extended/start address records reserve this field; their values are in data.
   if (typeCode >= 2 && address !== 0)
     return err(
       `record type ${type} requires address 0x0000, found 0x${hex(address, 4)}`,

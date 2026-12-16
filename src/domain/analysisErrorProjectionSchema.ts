@@ -26,7 +26,6 @@ const common = {
   category: categorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
-  // Always produced; optional when reading errors retained by earlier releases.
   retry_class: z
     .enum(["same_call", "change_first", "never", "unknown_outcome"])
     .optional(),
@@ -39,19 +38,15 @@ const generic = <Code extends string>(code: Code) =>
     .object({ code: z.literal(code), ...common, details: genericDetails })
     .strict();
 
-/** The canonical invalid-input projection, also used for facet-local refusals. */
 export const analysisInputErrorProjectionSchema = generic("invalid_request");
-/** The canonical resource refusal, including its reported limits and recovery. */
 export const analysisResourceErrorProjectionSchema = generic(
   "resource_constraint",
 );
-/** Authentication or integrity refusal for a supplied Evidence record. */
 export const evidenceIntegrityErrorProjectionSchema = generic(
   "evidence_integrity_mismatch",
 );
 
-/** Stable discriminated schema shared by every CLI and MCP error surface. */
-export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
+const projectedErrors = z.discriminatedUnion("code", [
   analysisInputErrorProjectionSchema,
   generic("access_denied"),
   generic("artifact_changed"),
@@ -116,4 +111,12 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
   generic("configuration_invalid"),
   generic("target_unavailable"),
   generic("execution_failure"),
-]) as unknown as z.ZodType<AnalysisErrorProjection>;
+]);
+
+export type AnalysisErrorProjectionTags = Pick<
+  z.output<typeof projectedErrors>,
+  "code" | "category"
+>;
+
+export const analysisErrorProjectionSchema =
+  projectedErrors as unknown as z.ZodType<AnalysisErrorProjection>;

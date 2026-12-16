@@ -14,6 +14,27 @@ import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 import { openBundleResourcesTarget } from "../../support/mcp/artifactSession.js";
 
 type Objects = Parameters<typeof encodeNibArchiveFixture>[0]["objects"];
+const registeredObjects = (
+  registryValue: Objects[number],
+  registryKey: Objects[number],
+  ...otherObjects: Objects
+): Objects => [
+  {
+    classIndex: 0,
+    values: {
+      NSRoot: { ref: 1 },
+      NSObjectsKeys: { ref: 4 },
+      NSObjectsValues: { ref: 5 },
+    },
+  },
+  { classIndex: 3, values: {} },
+  registryValue,
+  registryKey,
+  { classIndex: 2, values: { "NS.objects": { ref: 3 } } },
+  { classIndex: 2, values: { "NS.objects": { ref: 2 } } },
+  ...otherObjects,
+];
+
 const cases: readonly {
   name: string;
   objects: Objects;
@@ -108,21 +129,10 @@ const cases: readonly {
     name: "registry ownership without an encoded view parent",
     registryDiagnostic:
       "NSObjectsKeys/NSObjectsValues pair child 3 with registry value 2",
-    objects: [
-      {
-        classIndex: 0,
-        values: {
-          NSRoot: { ref: 1 },
-          NSObjectsKeys: { ref: 4 },
-          NSObjectsValues: { ref: 5 },
-        },
-      },
-      { classIndex: 3, values: {} },
+    objects: registeredObjects(
       { classIndex: 3, values: {} },
       { classIndex: 1, values: {} },
-      { classIndex: 2, values: { "NS.objects": { ref: 3 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 2 } } },
-    ],
+    ),
     links: [],
     complete: false,
   },
@@ -157,63 +167,30 @@ const cases: readonly {
   },
   {
     name: "known non-view cells retain control backreferences without hierarchy claims",
-    objects: [
-      {
-        classIndex: 0,
-        values: {
-          NSRoot: { ref: 1 },
-          NSObjectsKeys: { ref: 4 },
-          NSObjectsValues: { ref: 5 },
-        },
-      },
-      { classIndex: 3, values: {} },
+    objects: registeredObjects(
       { classIndex: 1, values: {} },
       { classIndex: 4, values: { NSControlView: { ref: 2 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 3 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 2 } } },
       { classIndex: 1, values: { NSSuperview: { ref: 2 } } },
-    ],
+    ),
     links: [["2", "6"]],
     complete: true,
   },
   {
     name: "text field cells retain ownership without visual hierarchy claims",
-    objects: [
-      {
-        classIndex: 0,
-        values: {
-          NSRoot: { ref: 1 },
-          NSObjectsKeys: { ref: 4 },
-          NSObjectsValues: { ref: 5 },
-        },
-      },
-      { classIndex: 3, values: {} },
+    objects: registeredObjects(
       { classIndex: 1, values: { NSCell: { ref: 3 } } },
       { classIndex: 6, values: { NSControlView: { ref: 2 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 3 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 2 } } },
       { classIndex: 1, values: { NSSuperview: { ref: 2 } } },
-    ],
+    ),
     links: [["2", "6"]],
     complete: true,
   },
   {
     name: "unknown cell classes retain unknown registry parentage",
-    objects: [
-      {
-        classIndex: 0,
-        values: {
-          NSRoot: { ref: 1 },
-          NSObjectsKeys: { ref: 4 },
-          NSObjectsValues: { ref: 5 },
-        },
-      },
-      { classIndex: 3, values: {} },
+    objects: registeredObjects(
       { classIndex: 1, values: {} },
       { classIndex: 5, values: { NSControlView: { ref: 2 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 3 } } },
-      { classIndex: 2, values: { "NS.objects": { ref: 2 } } },
-    ],
+    ),
     links: [],
     complete: false,
     registryDiagnostic:

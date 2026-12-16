@@ -1,9 +1,11 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { requireMcpEvidenceBundle } from "./mcp-verifier-results.mjs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { artifactCliEvidence, artifactMcpCall } from "./artifact-e2e.mjs";
@@ -12,10 +14,7 @@ import {
   scenarioProfiles,
 } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
-import {
-  completeEvidenceClient,
-  completeEvidenceToolArguments,
-} from "./complete-evidence.mjs";
+import { completeEvidenceToolArguments } from "./complete-evidence.mjs";
 
 const secretVariable = "REA_BROWSER_FINGERPRINT_VERIFIER_SECRET";
 const secret = "rea-storage-fingerprint-private";
@@ -141,18 +140,11 @@ export async function verifyScenarioStorageFingerprints(executable, origin) {
   const previousSecret = process.env[secretVariable];
   const profilesBefore = await scenarioProfiles();
   process.env[secretVariable] = secret;
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-    env: process.env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "browser-storage-fingerprints-e2e",
-      version: "1",
-    }),
+  const transport = browserVerifierMcpTransport(
+    fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+    process.env,
   );
+  const client = browserVerifierMcpClient("browser-storage-fingerprints-e2e");
   return withVerifierCleanup(async () => {
     const cli = await verifyValues(
       (value) => runScenarioCli(scenarioFor(executable, origin, value)),

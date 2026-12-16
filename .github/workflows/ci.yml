@@ -76,9 +76,11 @@ jobs:
       test_shadow_id: ${{ steps.shadow-upload.outputs.artifact-id }}
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
+      comment_merge: ${{ steps.comments.outputs.merge }}
       # The build decides whether the Apple consumer needs the cache after npm ci.
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
+           steps.plan.outputs.package == 'true' ||
            steps.plan.outputs.browser == 'true' ||
            steps.plan.outputs.binary_layout == 'true' ||
            steps.plan.outputs.evm == 'true' ||
@@ -92,6 +94,7 @@ jobs:
            steps.plan.outputs.packet_capture == 'true' ||
            steps.plan.outputs.signal_recording == 'true' ||
            steps.plan.outputs.go_binary == 'true' ||
+           steps.plan.outputs.rizin_provider == 'true' ||
            steps.plan.outputs.ghidra_bridge == 'true' }}
       reverse_tools: ${{ steps.plan.outputs.reverse_tools }}
       python: ${{ steps.plan.outputs.python }}
@@ -119,6 +122,7 @@ jobs:
       nativeaot: ${{ steps.plan.outputs.nativeaot }}
       ghidra_bridge: ${{ steps.plan.outputs.ghidra_bridge }}
       go_binary: ${{ steps.plan.outputs.go_binary }}
+      rizin_provider: ${{ steps.plan.outputs.rizin_provider }}
       android_metadata: ${{ steps.plan.outputs.android_metadata }}
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -128,7 +132,7 @@ jobs:
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           # Only fast PRs trace test sources. Fast main sweeps and opt-in push
@@ -142,7 +146,7 @@ jobs:
             /scripts/ci/
             /scripts/lib/
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -182,11 +186,29 @@ jobs:
           # REA_CI_FULL_ON_PUSH.
           CI_BASELINE_EVENT: schedule
         run: node scripts/ci/baseline.mjs
+      - name: Prepare parser for TypeScript line deletions
+        id: comments
+        if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if git diff --no-renames --raw --numstat "${BASE_SHA:?}" "${GITHUB_SHA:?}" -- |
+            awk -F '\t' '
+              /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/ { next }
+              $1 == "0" && $2 ~ /^[1-9][0-9]*$/ && $3 ~ /^(src|tests)\/.+\.ts$/ { files++; next }
+              { invalid = 1 }
+              END { exit (invalid || !files) }
+            '; then
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+            echo "merge=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       - name: Select verification lanes
         id: plan
         env:
           BASE_SHA: ${{ steps.baseline.outputs.base || github.event.pull_request.base.sha }}
           CI_RECORD_TEST_SHADOW: "true"
+          CI_COMMENT_MERGE: ${{ steps.comments.outputs.merge }}
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
           CI_SKIP_FULL: ${{ steps.qualification.outputs.run_full == 'false' }}
@@ -217,13 +239,13 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
         run: test "${CHANGES_RESULT}" = "success"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
       - name: Validate source architecture before dependency installation
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
         run: node scripts/verify/architecture-guards.mjs
       - name: Cache npm package downloads
         id: npm-cache
@@ -303,8 +325,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -352,8 +374,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -373,10 +395,10 @@ jobs:
     # A selected PR subset runs its source tests in the selected test jobs.
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -385,6 +407,8 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Run source tests without waiting for build
+        # Reserve job time for setup and the report upload.
+        timeout-minutes: 13
         run: npm run test:fast -- --reporter=default --reporter=blob
         env:
           VITEST_BLOB_LABEL: source
@@ -414,8 +438,14 @@ jobs:
         # job per group of a selected PR subset.
         shard: ${{ fromJSON(needs.changes.outputs.test_shards) }}
     steps: &portable-shard-steps
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # Include setup in the budget. Leave roughly two minutes of the 30-minute
+      # job for process cleanup and diagnostic upload.
+      - name: Set fast built shard deadline
+        if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
+        id: budget
+        run: echo "deadline=$(( $(date +%s) + 28 * 60 ))" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -434,11 +464,25 @@ jobs:
         env:
           REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
       - name: Run built-dependent tests for fast feedback
+        id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
-        run: npm run test:built -- --reporter=default --reporter=blob --shard=${{ matrix.shard }}
+        run: >-
+          npm run test:built -- --reporter=default --reporter=blob
+          --reporter=./scripts/ci/test-progress-reporter.mjs --shard=${{ matrix.shard }}
         env:
           VITEST_BLOB_LABEL: built
+          REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
+          REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
           REA_CI_TEST_HISTORY: .cache/ci-test-history/test-results.json
+      - name: Upload shard progress artifact
+        if: failure() && steps.built.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-progress-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/shard.jsonl
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
       - name: Run the tests this pull request affects
         if: needs.changes.outputs.test_mode == 'selected'
         run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=blob
@@ -472,8 +516,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -490,6 +534,9 @@ jobs:
       - name: Preflight both reverse tools mutation configurations
         # Run named hooks without adding their own pre/post lifecycle.
         shell: bash
+        env:
+          # Keep the checker and test runner below the hosted runner's RAM.
+          NODE_OPTIONS: "--max-old-space-size=5120"
         run: |
           npm run --ignore-scripts --if-present pretest:mutation:reverse-tools
           node scripts/prepare-reverse-tools-mutation.mjs
@@ -521,8 +568,8 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -677,6 +724,8 @@ jobs:
   test:
     name: Portable tests
     needs: [changes, build, test-source, test-shard, test-shard-broad]
+    outputs:
+      windows_test_files: ${{ steps.test-report.outputs.windows_test_files }}
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -698,9 +747,9 @@ jobs:
             echo "::error::No portable test group ran to produce a report."
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true' && success()
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.changes.outputs.code == 'true' && success()
         with:
           package-manager-cache: false
@@ -767,8 +816,13 @@ jobs:
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
+          CI_WINDOWS_SELECTED: ${{ needs.changes.outputs.package == 'true' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/ci/test-report.mjs
+        run: |
+          node scripts/ci/test-report.mjs
+          if [ -s .cache/ci-windows-test-files.json ]; then
+            printf 'windows_test_files=%s\n' "$(cat .cache/ci-windows-test-files.json)" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.changes.outputs.code == 'true' && !cancelled() && hashFiles('test-results.json') != ''
         with:
@@ -823,7 +877,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        uses: ./.github/actions/npm-cache
+      - run: npm ci
       - name: Verify fixtures from a clean checkout
         run: npm run verify:fixtures
 
@@ -834,7 +895,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .github/actions
@@ -843,7 +904,7 @@ jobs:
             src/domain
             src/kernel
             tests/fixtures/windows
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -905,12 +966,14 @@ jobs:
             .cache/windows-process-boundary/
           key: ${{ steps.windows-native-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: &windows-curated-selected needs.changes.outputs.package == 'true'
         with:
           name: windows-native-inspection-fixture
           path: .cache/windows-native-inspection-fixture/
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *windows-curated-selected
         with:
           name: windows-process-boundary-fixture
           path: .cache/windows-process-boundary/
@@ -940,8 +1003,8 @@ jobs:
       NODE_OPTIONS: "--max-old-space-size=1024"
       UV_THREADPOOL_SIZE: "2"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -962,17 +1025,9 @@ jobs:
           console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: matrix.os != 'windows-latest'
         with:
           name: rea-build-cache
           path: .turbo/cache/
-      - name: Restore Windows Turbo build cache
-        if: matrix.os == 'windows-latest'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-native-controls
@@ -986,7 +1041,7 @@ jobs:
           REA_VERIFIED_PACKAGE_DIRECTORY: ${{ needs.changes.outputs.tier == 'full' && matrix.platform == 'linux' && matrix.architecture == 'x64' && '.cache/verified-package' || '' }}
       - name: Verify real Node Inspector discovery and observation
         timeout-minutes: 10
-        run: npm run verify:inspector
+        run: node scripts/verify/inspector/runtime-observation.mjs
       - name: Retain the exact qualified release package
         if: needs.changes.outputs.tier == 'full' && matrix.platform == 'linux' && matrix.architecture == 'x64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1008,8 +1063,8 @@ jobs:
     # budget cancelled about a third of runs. Keep a hang bounded.
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -1062,8 +1117,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -1092,16 +1147,18 @@ jobs:
   windows-curated:
     name: Windows capability and package lane (${{ matrix.suite }})
     needs: [changes, static, build, windows-native-build]
-    if: needs.changes.outputs.package == 'true'
+    if: *windows-curated-selected
     strategy:
       fail-fast: false
       matrix:
         suite: [capabilities, package]
     runs-on: windows-latest
-    timeout-minutes: 25
+    # Portable preparation and shell/path checks have 35 minutes of bounded
+    # step budgets, in addition to install, native/package and Inspector checks.
+    timeout-minutes: 50
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -1111,11 +1168,12 @@ jobs:
         with:
           save: ${{ matrix.suite == 'capabilities' }}
       - run: npm ci
-      - name: Restore Windows Turbo build cache
+      - name: Restore Windows typecheck cache
+        if: matrix.suite == 'capabilities'
         id: windows-build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache/
+          path: .turbo/windows-typecheck/
           key: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: rea-windows-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - name: Typecheck with the official Windows compiler
@@ -1123,21 +1181,25 @@ jobs:
         env:
           GOMAXPROCS: "2"
           GOMEMLIMIT: "3GiB"
-        run: node scripts/run-turbo.mjs run typecheck
+        run: node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck
+      - name: Save Windows typecheck cache
+        if: >-
+          success() && matrix.suite == 'capabilities' && steps.npm-cache.outputs.can-save == 'true' &&
+          steps.windows-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/windows-typecheck/
+          key: ${{ steps.windows-build-cache.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rea-build-cache
+          path: .turbo/cache/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-native-controls
           path: native/windows/build/
       - run: npm run verify:windows-native:artifact
       - run: npm run build:cached
-      - name: Save validated Windows Turbo build cache
-        if: >-
-          success() && matrix.suite == 'capabilities' && steps.npm-cache.outputs.can-save == 'true' &&
-          steps.windows-build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: ${{ steps.windows-build-cache.outputs.cache-primary-key }}
       - name: Record named Windows host capabilities
         if: matrix.suite == 'capabilities'
         run: node scripts/windows-capabilities.mjs | Out-File -Encoding utf8NoBOM windows-capabilities.json
@@ -1181,11 +1243,13 @@ jobs:
         if: matrix.suite == 'capabilities'
         run: >-
           npx vitest run --coverage.enabled=false
+          --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
           src/process/capture/FilesystemSnapshot.test.ts
           tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
           tests/boundary/filesystem/typescriptCompiler.test.ts
           tests/boundary/filesystem/releaseProposal.test.ts
           tests/acceptance/byteEntropyWindowsIdentity.test.ts
+          tests/acceptance/windowsProcessModulePathsCli.test.ts
           tests/boundary/filesystem/binaryTarget.test.ts
           src/contracts/sessionPathInputs.test.ts
           tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts
@@ -1219,6 +1283,7 @@ jobs:
           tests/acceptance/webModuleCli.test.ts
           tests/acceptance/webSourceLocationCli.test.ts
           tests/boundary/cli/referenceSourceImportStatus.test.ts
+          tests/boundary/cli/portableLauncherTrace.test.ts
           tests/boundary/filesystem/asarInventoryFreshness.test.ts
           tests/boundary/filesystem/javascript-applications/javascriptArtifactReconstruction.test.ts
           tests/conformance/providers/ghidra/windowsCapabilities.test.ts
@@ -1229,6 +1294,7 @@ jobs:
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
+          tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
           tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts
           src/windows/WindowsNativeLoader.test.ts
           src/windows/WindowsOwnedProcess.test.ts
@@ -1242,12 +1308,28 @@ jobs:
           tests/process-global/updateMaintenance.test.ts
           tests/process-global/runnerCancellation.test.ts
           tests/process-global/windowsOwnedCommand.test.ts
+          tests/process-global/portableCommand.test.ts
+          tests/process-global/portableInventory.test.ts
           tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.suite == 'capabilities' && needs.changes.outputs.test_mode == 'selected'
+        with:
+          name: windows-curated-test-report
+          path: test-timings.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Verify portable MCP full-duplex stdio
+        if: matrix.suite == 'package'
+        run: >-
+          node scripts/run-exact-tests.mjs run --project process-global
+          tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
       # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
+        if: matrix.suite == 'capabilities'
         timeout-minutes: 10
         env:
           NODE_OPTIONS: "--max-old-space-size=1024"
@@ -1256,7 +1338,59 @@ jobs:
       - name: Verify installed Windows package
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Prepare portable runtime
+        if: matrix.suite == 'package'
+        timeout-minutes: 5
+        run: |
+          $runtime = Split-Path -Parent (Get-Command node).Source
+          $prepared = Join-Path $env:RUNNER_TEMP 'rea-portable-prepared'
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          npm run package:portable:windows -- --node-directory "$runtime" --output-directory "$prepared"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $prepared -Destination $portable
+          if (Test-Path -LiteralPath $prepared) { throw 'Prepared bundle still exists at its old path' }
+      - name: Verify portable runtime with Windows PowerShell 5.1
+        # Hosted 5.1 verification reached MCP after almost five minutes; leave
+        # room for handshake, parity and uninstall while child calls stay bounded.
+        if: matrix.suite == 'package'
+        timeout-minutes: 10
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          node scripts/verify-portable-windows.mjs --directory "$portable"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify portable runtime with PowerShell 7
+        if: matrix.suite == 'package'
+        timeout-minutes: 10
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
+      - name: Verify portable runtime from a UNC share
+        if: matrix.suite == 'package'
+        # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
+        # Individual verifier command deadlines still bound each child operation.
+        timeout-minutes: 15
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          $shareName = 'Rea-' + [Guid]::NewGuid().ToString('N')
+          $uncHost = $env:COMPUTERNAME.ToUpperInvariant()
+          $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          New-SmbShare -Name $shareName -Path $portable -FullAccess $identity -ErrorAction Stop | Out-Null
+          $verificationError = $null
+          try {
+            node scripts/verify-portable-windows.mjs --directory "\\$uncHost\$shareName" --localhost-directory "\\localhost\$shareName"
+            if ($LASTEXITCODE -ne 0) { throw "UNC portable verification failed with exit code $LASTEXITCODE" }
+          } catch {
+            $verificationError = $_
+          }
+          try {
+            Remove-SmbShare -Name $shareName -Force -Confirm:$false -ErrorAction Stop
+          } catch {
+            if ($null -ne $verificationError) { Write-Error $verificationError -ErrorAction Continue }
+            Write-Error "Test SMB share remains: $shareName" -ErrorAction Continue
+            throw
+          }
+          if ($null -ne $verificationError) { throw $verificationError }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.suite == 'package'
         with:
           package-manager-cache: false
@@ -1283,8 +1417,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -1443,6 +1577,16 @@ jobs:
       build_cache_artifact: rea-build-cache
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
+  rizin_provider:
+    needs: [changes, static, build]
+    if: needs.changes.outputs.rizin_provider == 'true'
+    secrets:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+    uses: ./.github/workflows/real-rizin.yml
+    with:
+      build_cache_artifact: rea-build-cache
+      remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
+
   nativeaot:
     needs: [changes, static]
     if: needs.changes.outputs.nativeaot == 'true'
@@ -1505,6 +1649,7 @@ jobs:
         web_source_map,
         agentenv,
         go_binary,
+        rizin_provider,
         nativeaot,
         ghidra_bridge,
         android_metadata,
@@ -1513,17 +1658,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           sparse-checkout: |
             .nvmrc
             scripts/ci
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.test.outputs.windows_test_files != '' && needs.windows-curated.result == 'success'
+        with:
+          name: windows-curated-test-report
+          path: .cache/ci-windows-test-report
       - name: Require every selected lane to pass
         id: gate
         env:

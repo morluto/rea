@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./binaryDiagnostics/artifactRange.js";
 import {
   createEvidence,
   type Evidence,
@@ -6,13 +7,11 @@ import {
   type EvidenceSubjectTarget,
 } from "../domain/evidence.js";
 
-/** Report fields shared by file inspection Evidence producers. */
 export interface FileInspectionReport {
   readonly artifact: { readonly path: string; readonly sha256: string };
   readonly limitations: readonly string[];
 }
 
-/** Bind a file inspection to its reported bytes and ordered source locations. */
 export const observedFileEvidence = (
   report: FileInspectionReport,
   provider: EvidenceProvider,
@@ -42,3 +41,21 @@ export const observedFileEvidence = (
       ],
     },
   );
+
+export const observedFileEvidenceFor =
+  (operation: string, selectParameters = (input: object) => input) =>
+  (report: FileInspectionReport, provider: EvidenceProvider, input: object) =>
+    observedFileEvidence(report, provider, operation, selectParameters(input));
+
+export const observedWholeFileEvidenceFor =
+  (operation: string, selectParameters: (input: object) => object) =>
+  (
+    report: FileInspectionReport & {
+      readonly artifact: { readonly bytes: number };
+    },
+    provider: EvidenceProvider,
+    input: object,
+  ): Evidence =>
+    observedFileEvidence(report, provider, operation, selectParameters(input), [
+      fileOffsetRangeLocation(0, report.artifact.bytes),
+    ]);

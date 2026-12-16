@@ -1,4 +1,5 @@
 import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
@@ -28,11 +29,8 @@ import {
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Omitted registration `timeoutMs` for each upstream IDA MCP request. */
 export const DEFAULT_IDA_REQUEST_TIMEOUT_MS = 300_000;
-/** Shortest valid registration request timeout. */
 const MIN_IDA_REQUEST_TIMEOUT_MS = 1;
-/** Loopback names plus the Docker and Podman gateway names for the container's host. */
 const LOCAL_IDA_HTTP_HOSTS: ReadonlySet<string> = new Set([
   "localhost",
   "127.0.0.1",
@@ -49,14 +47,6 @@ const common = {
     })
     .optional(),
   mode: z.enum(["attached", "headless"]).default("attached"),
-  /**
-   * An attached registration names its upstream protocol. `"legacy"` (the
-   * removed ida-pro-mcp 1.4 GUI proxy) is still recognized so that a stored
-   * registration is refused with migration guidance rather than reported as an
-   * unknown value or read as another protocol. Headless mode uses the database
-   * supervisor when `protocol` is omitted, or `"hexrays"` for the official
-   * Hex-Rays IDA MCP.
-   */
   protocol: z.enum(["legacy", "native", "hexrays"]).optional(),
   timeoutMs: z
     .int()
@@ -68,7 +58,6 @@ const common = {
     .refine(isAbsolute, "workspaceRoot must be absolute on the REA host")
     .optional(),
 };
-/** Refusal for a stored registration that still selects the removed 1.4 proxy. */
 export const LEGACY_PROTOCOL_REMOVED =
   'the legacy ida-pro-mcp 1.4 attached protocol was removed. Replace this registration with the native ida-free-mcp plugin ("protocol": "native") for an open GUI database, or an ida-pro-mcp 2.x database supervisor in headless mode, as described in "Migrate a legacy attached registration"';
 const registrationSchema = z
@@ -110,8 +99,6 @@ const registrationSchema = z
     (config) => config.protocol !== undefined || config.mode !== "attached",
     'attached IDA registrations must set protocol to "native" (ida-free-mcp plugin)',
   )
-  // Hex-Rays database leases belong to the MCP server process. Only a stdio
-  // registration gives REA a server, and therefore leases, of its own.
   .refine(
     (config) =>
       config.protocol !== "hexrays" ||
@@ -131,10 +118,8 @@ const registrationSchema = z
     return { ...config, protocol: config.protocol ?? ("modern" as const) };
   });
 
-/** An upstream MCP registration plus REA's database lifecycle selection. */
 export type IdaConfiguration = z.infer<typeof registrationSchema>;
 
-/** Render only schema-owned constraints, never rejected registration values. */
 const registrationConstraint = (
   issue: AnalysisInputIssue,
 ): string | undefined => {
@@ -145,7 +130,6 @@ const registrationConstraint = (
     : `${issue.path.join(".") || "registration"}: ${issue.message}`;
 };
 
-/** Resolved compatibility facts; persisted identities and diagnostics intentionally differ. */
 export const IDA_COMPATIBILITY_PROFILES = {
   modern: {
     protocol: "modern",
@@ -172,12 +156,10 @@ export const IDA_COMPATIBILITY_PROFILES = {
 export type IdaCompatibilityProfile =
   (typeof IDA_COMPATIBILITY_PROFILES)[keyof typeof IDA_COMPATIBILITY_PROFILES];
 
-/** The compatibility facts of the registration's resolved protocol. */
 export const idaCompatibilityProfile = (
   config: IdaConfiguration,
 ): IdaCompatibilityProfile => IDA_COMPATIBILITY_PROFILES[config.protocol];
 
-/** Read one explicit registration without starting or installing a provider. */
 export const readIdaConfiguration = (
   path: string,
   options: {
@@ -196,15 +178,7 @@ export const readIdaConfiguration = (
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           retainFailedClose: (owner) => {
             closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-            options.resourceScope.retain(
-              {
-                close: () => closeLease!.release(),
-                get cleanupResources() {
-                  return closeLease!.cleanupResources;
-                },
-              },
-              path,
-            );
+            options.resourceScope.retain(closeLease.asCloseOwner(), path);
           },
         },
         async ({ handle, initial: metadata }) => {
@@ -234,8 +208,6 @@ export const readIdaConfiguration = (
         : input;
       const parsed = registrationSchema.safeParse(registration);
       if (parsed.success) return ok(parsed.data);
-      // Only schema-authored correction text is admitted; Zod's aggregate
-      // message can contain registration values, including credentials.
       const constraints = projectInputIssues(
         parsed.error.issues,
         registration,
@@ -306,8 +278,6 @@ export const readIdaConfiguration = (
         );
       }
       if (cause instanceof RegularFileCleanupFailure) {
-        // A size rejection is a completed outcome holding a rejected Result,
-        // so the close failure must keep that primary reason, not replace it.
         const primary =
           cause.outcome.kind === "failed"
             ? cause.outcome.cause
@@ -351,17 +321,11 @@ export const readIdaConfiguration = (
 
 const MAXIMUM_REGISTRATION_BYTES = 65_536;
 
-/**
- * Read at most the registration limit from one regular file. Opening without
- * blocking and checking the descriptor's type keeps a FIFO, socket or device
- * from stalling diagnostics while it waits for a producer.
- */
 const registrationTooLarge = (): ConfigurationError =>
   idaConfigurationError(
     "REA_IDA_MCP_CONFIG exceeds the 64 KiB registration size.",
   );
 
-/** Recognize the size rejection carried by a completed read whose close failed. */
 const completedRegistrationRejection = (
   outcome: RegularFileOperationOutcome<unknown>,
 ): ConfigurationError | undefined => {
@@ -377,11 +341,6 @@ const completedRegistrationRejection = (
     : undefined;
 };
 
-/**
- * Name the registration key that sets an IDA request or readiness deadline.
- * `ceilingMs` is the parsed `timeoutMs`; a shorter effective value is the time
- * remaining inside that ceiling.
- */
 export const idaRegistrationTimeoutGuidance = (
   timeoutMs: number,
   phase: "request" | "readiness",
@@ -396,10 +355,6 @@ export const idaRegistrationTimeoutGuidance = (
   remediationAction: `Set timeoutMs in the JSON file named by REA_IDA_MCP_CONFIG to an integer from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)} (omitted means ${String(DEFAULT_IDA_REQUEST_TIMEOUT_MS)}). REA applies the edited file on the next IDA connection after it re-reads the registration; an already open session keeps the timeout it connected with. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
 });
 
-/**
- * Name the upstream supervisor setting that ended an open. It belongs to the
- * process that runs ida-pro-mcp, not to REA's registration timeoutMs.
- */
 export const idaSupervisorOpenTimeoutGuidance = (
   seconds: number,
 ): { readonly userMessage: string; readonly remediationAction: string } => ({
@@ -408,7 +363,6 @@ export const idaSupervisorOpenTimeoutGuidance = (
     "Raise IDA_MCP_OPEN_TIMEOUT (0 waits indefinitely) in the environment that starts the ida-pro-mcp supervisor, then restart it. Keep the registration timeoutMs in the JSON file named by REA_IDA_MCP_CONFIG above the expected analysis time as well. Confirm retained cleanup before retrying.",
 });
 
-/** A REA_IDA_MCP_CONFIG rejection that names the setting it concerns. */
 export const idaConfigurationError = (
   constraint: string,
   cause?: unknown,
@@ -417,3 +371,8 @@ export const idaConfigurationError = (
     ...(cause === undefined ? {} : { cause }),
     settings: [{ setting: "REA_IDA_MCP_CONFIG", constraint }],
   });
+
+export const IDA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "ida",
+  "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+);

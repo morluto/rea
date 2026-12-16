@@ -1,22 +1,11 @@
 import { deflateSync } from "node:zlib";
+import { uint32BE } from "../../../src/native/BinaryInteger.fixture.js";
 
 export interface BlockFixture {
   readonly ident: string;
   readonly sections: readonly Buffer[];
 }
 
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return bytes;
-};
-
-/**
- * Build one synthetic RSRC container with the header, block-info list, and
- * section data this reader parses. The word at info+48 is counted from the
- * info header and ends where section names begin; those names then run to
- * the end of the info section.
- */
 export const buildLabviewRsrc = (
   blocks: readonly BlockFixture[],
   names: readonly string[] = [],
@@ -28,7 +17,7 @@ export const buildLabviewRsrc = (
     const starts: Buffer[] = [];
     for (const section of block.sections) {
       const at = dataLength;
-      dataParts.push(u32(section.length), section);
+      dataParts.push(uint32BE(section.length), section);
       dataLength += 4 + section.length;
       const pad = (4 - (dataLength % 4)) % 4;
       if (pad > 0) {
@@ -37,8 +26,6 @@ export const buildLabviewRsrc = (
       }
       const start = Buffer.alloc(20);
       start.writeInt32BE(0, 0);
-      // A shared name list gives every section name offset 0; no list leaves
-      // the sections unnamed.
       start.writeUInt32BE(names.length > 0 ? 0 : 0xffffffff, 4);
       start.writeUInt32BE(0, 8);
       start.writeUInt32BE(at, 12);
@@ -68,7 +55,7 @@ export const buildLabviewRsrc = (
     }),
   );
   const blockInfo = Buffer.concat([
-    u32(blocks.length - 1),
+    uint32BE(blocks.length - 1),
     ...blockHeaders,
     ...sectionArrays,
     nameBytes,
@@ -77,8 +64,6 @@ export const buildLabviewRsrc = (
   listHeader.writeUInt32BE(0, 0);
   listHeader.writeUInt32BE(0, 4);
   listHeader.writeUInt32BE(32, 8);
-  // Both words are offsets from the info header. The extent ends at the
-  // name list, which follows the block headers and section-start tables.
   const blockInfoFromInfo = 32 + listHeader.length;
   listHeader.writeUInt32BE(blockInfoFromInfo, 12);
   listHeader.writeUInt32BE(
@@ -105,14 +90,9 @@ export const labviewZlibSection = (content: string | Buffer): Buffer => {
   const bytes =
     typeof content === "string" ? Buffer.from(content, "latin1") : content;
   const encoded = deflateSync(bytes);
-  return Buffer.concat([u32(bytes.length), encoded]);
+  return Buffer.concat([uint32BE(bytes.length), encoded]);
 };
 
-/**
- * The packed LabVIEW `vers` record: a four-byte version word (two decimal
- * major digits, then minor, bugfix, stage and a four-digit build), a
- * two-byte language, and two empty Pascal strings.
- */
 export const labviewVersionSection = (version = "11.0"): Buffer => {
   const [majorText = "0", minorText = "0"] = version.split(".");
   const major = Number(majorText);
@@ -123,9 +103,6 @@ export const labviewVersionSection = (version = "11.0"): Buffer => {
     ((minor & 0x0f) << 20);
   const bytes = Buffer.alloc(8);
   bytes.writeUInt32BE(word >>> 0, 0);
-  bytes.writeUInt16BE(0, 4);
-  bytes.writeUInt8(0, 6);
-  bytes.writeUInt8(0, 7);
   return bytes;
 };
 

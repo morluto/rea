@@ -10,7 +10,10 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import {
+  analyzeJavaScriptApplication,
+  analyzeJavaScriptFixture,
+} from "../../support/javascriptApplicationScope.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -482,9 +485,7 @@ ${returnSites}
 const analyzeSourceEvidence = async (source: string) => {
   const root = await createTestTempDirectory("rea-export-shape-inventory-");
   await writeFile(join(root, "parser.mjs"), source);
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  return analyzed.value;
+  return analyzeJavaScriptFixture(root);
 };
 
 const compareEvidence = (

@@ -1,5 +1,4 @@
-/** Synthetic little-endian Mach-O images for function-start tests. No vendor bytes. */
-
+import { name16 } from "./MachoName.fixture.js";
 import { encodeUleb } from "../BinaryInteger.fixture.js";
 
 export const MACHO_TEXT_BASE = 0x100000000n;
@@ -23,16 +22,11 @@ export interface MachoLinkeditDuplicateCommand {
 export interface MachoFunctionStartBlob {
   readonly deltas?: readonly bigint[];
   readonly blob?: Buffer;
-  /** Include the zero terminator. Default true. Ignored when `blob` is set. */
   readonly terminator?: boolean;
   readonly padding?: number;
-  /** One nonzero byte after the terminator and padding. */
   readonly trailingByte?: number;
-  /** Slice file offset of the payload. Default: start of __LINKEDIT. */
   readonly offset?: number;
-  /** Declared datasize. Default: the payload length. */
   readonly declaredSize?: number;
-  /** linkedit_data_command cmdsize. Default 16. */
   readonly commandSize?: number;
   readonly duplicate?: boolean | MachoLinkeditDuplicateCommand;
 }
@@ -57,15 +51,10 @@ export interface MachoFunctionStartsImageOptions {
   readonly data?: MachoDataInCodeBlob;
   readonly omitText?: boolean;
   readonly omitLinkedit?: boolean;
-  /** __TEXT filesize. Default equals its vmsize, so the segment covers its file bytes. */
   readonly textFileSize?: number;
-  /** __TEXT segment `flags`, such as SG_HIGHVM (0x1). Default 0. */
   readonly textFlags?: number;
-  /** `mach_header.filetype`. Default MH_EXECUTE (2). */
   readonly fileType?: number;
-  /** `sectname` of the code section. Default `__text`; "" writes all zeros. */
   readonly textSectionName?: string;
-  /** Segments appended after __LINKEDIT, such as one aliasing __TEXT file bytes. */
   readonly extraSegments?: readonly {
     readonly name: string;
     readonly address: bigint;
@@ -74,11 +63,9 @@ export interface MachoFunctionStartsImageOptions {
     readonly fileSize: number;
     readonly protection: number;
   }[];
-  /** Total file bytes. Default `MACHO_FUNCTION_STARTS_FILE_BYTES`. */
   readonly fileBytes?: number;
 }
 
-/** Absolute VM addresses of `deltas` added to the __TEXT vmaddr. */
 export const functionStartAddresses = (
   deltas: readonly bigint[],
   base = MACHO_TEXT_BASE,
@@ -113,12 +100,6 @@ const encodeData = (data: MachoDataInCodeBlob): Buffer => {
     bytes.writeUInt16LE(entry.length, at + 4);
     bytes.writeUInt16LE(entry.kind, at + 6);
   }
-  return bytes;
-};
-
-const name16 = (text: string): Buffer => {
-  const bytes = Buffer.alloc(16);
-  bytes.write(text, 0, "utf8");
   return bytes;
 };
 
@@ -213,13 +194,6 @@ const appendDuplicateCommand = (
   );
 };
 
-/**
- * One thin arm64 or x86_64 MH_EXECUTE image.
- *
- * __TEXT covers file 0..textFileSize at `MACHO_TEXT_BASE` and holds `__text`
- * then `__literal`. __LINKEDIT covers file 0x4000..0x5000. Payloads default
- * into __LINKEDIT.
- */
 export const machoFunctionStartsImage = (
   options: MachoFunctionStartsImageOptions = {},
 ): Buffer => {
@@ -336,7 +310,6 @@ export const machoFunctionStartsImage = (
   return file;
 };
 
-/** FAT32 file whose arm64 and x86_64 slices are the two thin images. */
 export const machoFunctionStartsUniversal = (
   arm64: Buffer,
   x86_64: Buffer,
@@ -369,7 +342,6 @@ export const machoFunctionStartsUniversal = (
   return file;
 };
 
-/** Three arm64 starts inside `__text`, and three in-section data entries. */
 export const ARM64_DELTAS = [0x1000n, 0x100n, 0x100n] as const;
 export const X64_DELTAS = [0x1000n, 0x200n] as const;
 
@@ -398,7 +370,6 @@ export const x64FunctionStartsImage = (): Buffer =>
     },
   });
 
-/** __TEXT vmaddr of the 32-bit ARM image. */
 export const MACHO_ARM32_TEXT_BASE = 0x1000;
 
 const segment32 = (
@@ -422,11 +393,6 @@ const segment32 = (
   return bytes;
 };
 
-/**
- * Thin armv7 executable whose LC_FUNCTION_STARTS holds `deltas`. ld64 sets
- * bit 0 of a Thumb start before taking the next delta, so callers pass the
- * deltas between those tagged values.
- */
 export const machoArm32FunctionStartsImage = (
   deltas: readonly bigint[],
 ): Buffer => {

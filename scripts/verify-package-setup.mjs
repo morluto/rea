@@ -232,7 +232,6 @@ const verifySetupApply = async ({
   supportedSetupHost,
   hopperSetupSupported,
 }) => {
-  const status = "ready";
   const hopperStatus =
     hopperSetupSupported === true ? "needs_confirmation" : "needs_human";
   const firstExecution = await commands.runWithStatus(
@@ -265,12 +264,12 @@ const verifySetupApply = async ({
   const second = JSON.parse(secondExecution.stdout);
   if (supportedSetupHost) {
     if (
-      first.status !== status ||
+      first.status !== "ready" ||
       second.status !== hopperStatus ||
-      firstExecution.status !== (status === "ready" ? 0 : 1) ||
+      firstExecution.status !== 0 ||
       secondExecution.status !== 1 ||
-      aligned.status !== status ||
-      alignedExecution.status !== (status === "ready" ? 0 : 1) ||
+      aligned.status !== "ready" ||
+      alignedExecution.status !== 0 ||
       aligned.plannedActions.length !== 0 ||
       aligned.appliedActions.length !== 0 ||
       // A host setup cannot install Hopper on refuses before planning, so
@@ -282,16 +281,13 @@ const verifySetupApply = async ({
       throw new Error(
         `packaged setup did not preserve idempotent agent configuration and explicit Hopper reinstall behavior: ${JSON.stringify({ first, aligned, second })}`,
       );
+  } else if (
+    first.status !== "needs_human" ||
+    aligned.status !== "needs_human" ||
+    second.status !== "needs_human"
+  ) {
+    throw new Error("packaged setup did not reject an unsupported host");
   }
-  return {
-    first,
-    aligned,
-    second,
-    firstExecution,
-    alignedExecution,
-    secondExecution,
-    status,
-  };
 };
 
 /** Verify the live registration and exact pre-setup backup bytes. */
@@ -453,7 +449,6 @@ const verifySetupFailureRecovery = async ({
   environment,
   claudeConfig,
   cursorConfig,
-  status,
 }) => {
   await writeFile(claudeConfig, "malformed");
   await writeFile(cursorConfig, '{"existing":true}\n');
@@ -487,8 +482,8 @@ const verifySetupFailureRecovery = async ({
   const registration = JSON.parse(await readFile(cursorConfig, "utf8"))
     .mcpServers?.rea;
   if (
-    recovered.status !== status ||
-    recoveredExecution.status !== (status === "ready" ? 0 : 1) ||
+    recovered.status !== "ready" ||
+    recoveredExecution.status !== 0 ||
     !(await isDirectRegistration(
       [registration?.command, ...(registration?.args ?? [])],
       cli,
@@ -599,7 +594,8 @@ export async function verifyPackageSetup({
   hopperSetupSupported,
   root,
 }) {
-  await verifyMcpAdd({ commands, cli, environment, npxLog, home });
+  const cliOptions = { commands, cli, environment };
+  await verifyMcpAdd({ ...cliOptions, npxLog, home });
   const skillPath = join(
     home,
     ".agents/skills/reverse-engineer-anything/SKILL.md",
@@ -629,24 +625,17 @@ export async function verifyPackageSetup({
   const [claudeOriginal, cursorOriginal] = supportedSetupHost
     ? await Promise.all([readFile(claudeConfig), readFile(cursorConfig)])
     : [];
-  await verifyInteractiveSetup({
+  const terminalOptions = {
     commands,
     command: packageRunnerCli,
     environment,
     root,
     unchangedPaths,
-  });
-  await verifyRedirectedStdoutSetup({
-    commands,
-    command: packageRunnerCli,
-    environment,
-    root,
-    unchangedPaths,
-  });
+  };
+  await verifyInteractiveSetup(terminalOptions);
+  await verifyRedirectedStdoutSetup(terminalOptions);
   await verifySetupPlan({
-    commands,
-    cli,
-    environment,
+    ...cliOptions,
     claudeConfig,
     cursorConfig,
     codexTarget,
@@ -654,20 +643,16 @@ export async function verifyPackageSetup({
     opencodeOriginal: OPENCODE_ORIGINAL,
     supportedSetupHost,
   });
-  const apply = await verifySetupApply({
-    commands,
-    cli,
-    environment,
+  await verifySetupApply({
+    ...cliOptions,
     supportedSetupHost,
     hopperSetupSupported,
   });
   if (supportedSetupHost) {
-    await verifyAbsentOpenCodeSetup({ commands, cli, environment, home });
-    await verifyAbsentClaudeCodeSetup({ commands, cli, environment, home });
+    await verifyAbsentOpenCodeSetup({ ...cliOptions, home });
+    await verifyAbsentClaudeCodeSetup({ ...cliOptions, home });
     await verifyConfigReadback({
-      commands,
-      cli,
-      environment,
+      ...cliOptions,
       claudeConfig,
       cursorConfig,
       codexConfig,
@@ -681,29 +666,18 @@ export async function verifyPackageSetup({
       cursorOriginal,
     });
     await verifySetupFailureRecovery({
-      commands,
-      cli,
-      environment,
+      ...cliOptions,
       claudeConfig,
       cursorConfig,
-      status: apply.status,
     });
-    await verifyDanglingSymlink({ commands, cli, environment, home });
+    await verifyDanglingSymlink({ ...cliOptions, home });
     await verifyUninstall({
-      commands,
-      cli,
-      environment,
+      ...cliOptions,
       cursorConfig,
       codexConfig,
       cursorTarget,
       codexTarget,
       opencodeConfig,
     });
-  } else if (
-    apply.first.status !== "needs_human" ||
-    apply.aligned.status !== "needs_human" ||
-    apply.second.status !== "needs_human"
-  ) {
-    throw new Error("packaged setup did not reject an unsupported host");
   }
 }

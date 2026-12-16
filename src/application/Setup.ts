@@ -1,3 +1,4 @@
+import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -56,6 +57,7 @@ interface SetupProgress {
   appliedActions: string[];
   clients: Record<string, ClientConfigurationResult>;
   clientStates: readonly SetupClientState[];
+  analysisTools?: SetupAnalysisTools;
   desktopFailure?: string | undefined;
   hopperOutcome?: SetupHopperInstallResult | undefined;
   skill?: SkillInstallResult | undefined;
@@ -169,7 +171,19 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  if (cleanup === undefined) return result;
+  // The next step follows the final status, after skill settlement and
+  // cleanup can still turn a ready setup into one that needs attention.
+  if (cleanup === undefined)
+    return result.status === "ready"
+      ? {
+          ...result,
+          nextStep: setupNextStep(
+            result.clients,
+            result.doctor,
+            progress.analysisTools,
+          ),
+        }
+      : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {
     reason: cleanupReason,
@@ -293,7 +307,7 @@ const runSetupWorkflow = async (
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
       clientStates,
-      selectedClientIds: discovery.defaultClientIds,
+      selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
     });
     assertSetupActive(options.signal);
@@ -528,7 +542,25 @@ const runSetupWorkflow = async (
       return withHopperFailure(await failSkill(skill.error));
     }
   }
-  const doctor = summarizeDoctor(await host.doctor(readinessScope));
+  const report = await host.doctor(readinessScope);
+  const doctor = summarizeDoctor(report);
+  // A client-only scope can be ready with unknown settings or an unsupported host.
+  const missingGhidra = report.providerInspections?.some(
+    ({ id, configured, checks }) =>
+      id === "ghidra" &&
+      configured === false &&
+      checks.some(
+        ({ classification }) => classification === "missing_analysis_engine",
+      ),
+  );
+  if (
+    missingGhidra &&
+    report.checks.some(({ name, ok }) => name === "host" && ok)
+  )
+    progress.analysisTools = {
+      platform: host.platform,
+      offerHopper: planDiscovery.hopperInstall.supported !== false,
+    };
   const remediation = combineRemediation(
     desktopFailure,
     hopperFailure?.remediation ??

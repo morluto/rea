@@ -24,7 +24,10 @@ The complete Evidence includes the artifact SHA-256, validated header fields,
 64-bit memory reservations as exact hexadecimal strings, and a flat node tree
 with explicit parent paths. Each property retains its file offset, byte length,
 and up to 256 raw bytes as hex. `truncated` qualifies the preview only; parsing
-coverage includes the entire declared tree. Version 16 has no declared structure
+coverage includes the entire declared tree. Bytes beyond the declared
+`totalsize` are never examined; a parse over a longer artifact reports
+`coverage.status: "partial"` with their count as `coverage.trailing_bytes` and a
+limitation naming the declared extent. Version 16 has no declared structure
 size, so `header.size_dt_struct` is null.
 
 Derived fields carry `confidence: derived`: standard ASCII string lists, scalar
@@ -87,7 +90,10 @@ field in `parameter`, its effective value, range and default, and
 effective value 1 if the blob contains more than one node.
 
 The reservation count also uses `max_properties`. CLI flags use kebab case,
-for example `--max-nodes 16384`. View pages contain at most 256 rows.
+for example `--max-nodes 16384`. View pages contain at most 256 rows and may
+return fewer to fit the analysis-view byte budget. Follow `coverage.next_offset`
+to continue with the same limit. A row that exceeds the view budget by itself is
+returned alone if it fits the adapter's response limit.
 
 ## Verification
 
