@@ -352,11 +352,12 @@ const checkpointProvesAbsence = (
 const hasKnownFilesystemDifference = (
   left: ProcessCapture,
   right: ProcessCapture,
-): boolean =>
-  left.filesystem_checkpoints.some((checkpoint) => {
-    const peer = right.filesystem_checkpoints.find(
-      ({ name }) => name === checkpoint.name,
-    );
+): boolean => {
+  const byName = new Map<string, ProcessCapture["filesystem_checkpoints"][number]>();
+  for (const entry of right.filesystem_checkpoints)
+    if (!byName.has(entry.name)) byName.set(entry.name, entry);
+  return left.filesystem_checkpoints.some((checkpoint) => {
+    const peer = byName.get(checkpoint.name);
     if (peer === undefined) return false;
     const files = indexCheckpointFiles(checkpoint.files);
     const peers = indexCheckpointFiles(peer.files);
@@ -398,6 +399,7 @@ const hasKnownFilesystemDifference = (
         return true;
     return false;
   });
+};
 
 type FoundDivergence = Extract<
   ProcessCaptureComparison["first_divergence"],
