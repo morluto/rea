@@ -1402,11 +1402,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/dwarfUnitsCli.test.ts",
-        "reports a compile unit through the public CLI",
-      ),
-      test(
-        "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-        "advertises inspect_dwarf_units and reads a compile unit",
+        "preserves explicit DWARF defaults in Evidence across CLI and MCP",
       ),
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),

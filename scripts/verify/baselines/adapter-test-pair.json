@@ -11,7 +11,6 @@
   "tests/acceptance/debPackageCli.test.ts + tests/boundary/mcp/debPackageMcp.test.ts": 1,
   "tests/acceptance/denoStandaloneCli.test.ts + tests/boundary/mcp/denoStandaloneMcp.test.ts": 1,
   "tests/acceptance/devicetreeCli.test.ts + tests/boundary/mcp/devicetreeMcp.test.ts": 1,
-  "tests/acceptance/dwarfUnitsCli.test.ts + tests/boundary/mcp/dwarfUnitsMcp.test.ts": 1,
   "tests/acceptance/electronFusesCli.test.ts + tests/boundary/mcp/electronFusesMcp.test.ts": 1,
   "tests/acceptance/elfDebugLinkCli.test.ts + tests/boundary/mcp/elfDebugLinkMcp.test.ts": 1,
   "tests/acceptance/elfDependenciesCli.test.ts + tests/boundary/mcp/elfDependenciesMcp.test.ts": 1,
