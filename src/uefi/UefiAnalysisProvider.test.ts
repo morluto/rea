@@ -926,9 +926,6 @@ it("keeps worker stdin errors owned across cancellation of an in-flight frame wr
   process.on("uncaughtException", onUncaught);
 
   const controller = new AbortController();
-  controller.signal.addEventListener("abort", (event) => {
-    event.stopImmediatePropagation();
-  });
   let capturedStdin: NodeJS.WritableStream | undefined;
   const stop = ProviderProcessSupervisor.prototype.stop;
   const stopping = vi
@@ -1120,9 +1117,6 @@ it("waits for committed output finalization during late cancellation and retries
       });
     await committed.promise;
     const queued = new AbortController();
-    queued.signal.addEventListener("abort", (event) => {
-      event.stopImmediatePropagation();
-    });
     const queuedWork = provider.execute(inspectRequest(imagePath), {
       signal: queued.signal,
     });
