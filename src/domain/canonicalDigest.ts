@@ -2,9 +2,13 @@ import { createHash } from "node:crypto";
 import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
+export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
+  new JsonKeyEncoder();
+
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
+  keys?: JsonKeyEncoder,
 ): string => {
   if (typeof value === "number" && !Number.isFinite(value))
     throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
@@ -30,7 +34,7 @@ export const digestCanonicalValue = (
     buffered += part;
     if (buffered.length >= 8192) flush();
   };
-  const encoded = emitCanonical(value, emit, new Set());
+  const encoded = emitCanonical(value, emit, new Set(), keys);
   if (!encoded) throw new TypeError(`${context} could not canonicalize data`);
   flush();
   return hash.digest("hex");
@@ -111,7 +115,7 @@ const emitCanonical = (
           item !== null &&
           typeof item === "object"
         )
-          keys = new JsonKeyEncoder();
+          keys = createCanonicalKeyEncoder();
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
