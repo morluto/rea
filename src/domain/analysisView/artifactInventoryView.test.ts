@@ -182,6 +182,26 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  const smaller = members[4]!;
+  const larger = members[9]!;
+  const selected = {
+    ...request,
+    logical_paths: [larger.logical_path, smaller.logical_path],
+    fields: ["logical_path"],
+    limit: 1,
+  };
+  for (const [order_by, expected] of [
+    [request.order_by, larger],
+    [{ field: "compressed_size", direction: "descending" }, smaller],
+    [request.order_by, larger],
+    [{ field: "declared_size", direction: "ascending" }, smaller],
+  ] as const) {
+    expect(page(source, { ...selected, order_by })).toMatchObject({
+      items: [{ logical_path: expected.logical_path }],
+      coverage: { total: 2, next_offset: 1 },
+    });
+  }
 });
 
 it.each(["node_count", "occurrence_count", "edge_count"] as const)(

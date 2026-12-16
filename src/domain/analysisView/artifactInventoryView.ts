@@ -1,4 +1,5 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -257,6 +258,10 @@ interface InventorySource {
   byId?: ReadonlyMap<string, number>;
   byPath?: ReadonlyMap<string, readonly number[]>;
   byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
+  lastOrderedOccurrences?: {
+    readonly key: string;
+    readonly indices: readonly number[];
+  };
   counts?: InventoryCounts;
 }
 
@@ -526,16 +531,11 @@ export const projectArtifactInventoryView = (
   };
   if (view.collection === "occurrences") {
     const rows = inventory.occurrences;
-    const selected = occurrenceIndices(source, view);
-    const indices =
-      view.order_by === undefined
-        ? selected
-        : sizeOrder(rows, selected, view.order_by);
     const { fields } = view;
     return deliverRows(
       rows,
       (row) => selectOccurrenceFields(row, fields),
-      indices,
+      occurrenceIndices(source, view),
     );
   }
   if (view.collection === "nodes") {
@@ -599,7 +599,7 @@ type OccurrenceView = Extract<
 const occurrenceIndices = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] | undefined => {
+): readonly number[] | undefined => {
   const selectors = [
     view.occurrence_ids,
     view.logical_paths,
@@ -607,6 +607,25 @@ const occurrenceIndices = (
     view.artifact_kinds,
     view.path_globs,
   ];
+  const order = view.order_by;
+  if (order === undefined)
+    return matchingOccurrenceIndices(source, view, selectors);
+  const key = sha256Hex(
+    JSON.stringify([selectors, order.field, order.direction]),
+  );
+  if (source.lastOrderedOccurrences?.key === key)
+    return source.lastOrderedOccurrences.indices;
+  const matched = matchingOccurrenceIndices(source, view, selectors);
+  const indices = sizeOrder(source.inventory.occurrences, matched, order);
+  source.lastOrderedOccurrences = { key, indices };
+  return indices;
+};
+
+const matchingOccurrenceIndices = (
+  source: InventorySource,
+  view: OccurrenceView,
+  selectors: readonly (readonly string[] | undefined)[],
+): number[] | undefined => {
   if (selectors.every((selector) => selector === undefined)) return undefined;
   if (selectors.some((selector) => selector?.length === 0)) return [];
   const rows = source.inventory.occurrences;
