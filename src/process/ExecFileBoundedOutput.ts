@@ -78,6 +78,17 @@ export interface BoundedCommandOutput {
    * that might still be in the transaction.
    */
   readonly censusIncomplete?: true;
+  /**
+   * The caller terminal stayed open because its close failed. The handle
+   * remains owned until a later close succeeds.
+   */
+  readonly terminalClose?: BoundedTerminalClose;
+}
+
+/** A caller-terminal close that did not finish. */
+export interface BoundedTerminalClose {
+  readonly handle: OwnedFileHandle<FileHandle>;
+  readonly cause: unknown;
 }
 
 /** Identity of a package transaction whose exit could not yet be confirmed. */
@@ -843,6 +854,9 @@ export const execFileBoundedOutput = (
   return new Promise((resolve, reject) => {
     void (async () => {
       try {
+        const terminal = await openCallerTerminal(
+          options.relayTerminal === true,
+        );
         let child;
         try {
           child = spawn(executable, [...args], {
@@ -871,9 +885,6 @@ export const execFileBoundedOutput = (
         }
         const stdout = new BoundedOutputExcerpt(options.limit);
         const stderr = new BoundedOutputExcerpt(options.limit);
-        const terminal = await openCallerTerminal(
-          options.relayTerminal === true,
-        );
         const showOnTerminal = (chunk: Buffer): void => {
           if (terminal === undefined) return;
           try {
@@ -892,35 +903,40 @@ export const execFileBoundedOutput = (
         });
         let spawnError: NodeJS.ErrnoException | undefined;
         const stop = armBoundedStop(child, timeoutMs, (settlement) => {
-          const closed = terminal?.close() ?? Promise.resolve();
-          void closed.then(
-            () => undefined,
-            () => undefined,
-          );
-          resolve({
-            exitCode: settlement.exitCode,
-            stdout: stdout.text,
-            stderr: stderr.text,
-            outputTruncated:
-              stdout.truncated ||
-              stderr.truncated ||
-              settlement.outputAbandoned,
-            ...(settlement.stopped === undefined
-              ? {}
-              : {
-                  stopped: settlement.stopped,
-                  signalDelivered: settlement.signalDelivered,
-                }),
-            ...(settlement.unfinishedTransaction === undefined
-              ? {}
-              : { unfinishedTransaction: settlement.unfinishedTransaction }),
-            ...(settlement.unfinishedDescendants === undefined
-              ? {}
-              : { unfinishedDescendants: settlement.unfinishedDescendants }),
-            ...(settlement.censusIncomplete === undefined
-              ? {}
-              : { censusIncomplete: settlement.censusIncomplete }),
-          });
+          void (async () => {
+            let terminalClose: BoundedTerminalClose | undefined;
+            if (terminal !== undefined)
+              try {
+                await terminal.close();
+              } catch (cause) {
+                terminalClose = { handle: terminal, cause };
+              }
+            resolve({
+              exitCode: settlement.exitCode,
+              stdout: stdout.text,
+              stderr: stderr.text,
+              outputTruncated:
+                stdout.truncated ||
+                stderr.truncated ||
+                settlement.outputAbandoned,
+              ...(settlement.stopped === undefined
+                ? {}
+                : {
+                    stopped: settlement.stopped,
+                    signalDelivered: settlement.signalDelivered,
+                  }),
+              ...(settlement.unfinishedTransaction === undefined
+                ? {}
+                : { unfinishedTransaction: settlement.unfinishedTransaction }),
+              ...(settlement.unfinishedDescendants === undefined
+                ? {}
+                : { unfinishedDescendants: settlement.unfinishedDescendants }),
+              ...(settlement.censusIncomplete === undefined
+                ? {}
+                : { censusIncomplete: settlement.censusIncomplete }),
+              ...(terminalClose === undefined ? {} : { terminalClose }),
+            });
+          })();
         });
         // child.kill() emits EPERM. That is a refused stop, not a launch failure.
         child.on("error", (error: NodeJS.ErrnoException) => {

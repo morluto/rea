@@ -364,7 +364,7 @@ describe("Linux Hopper installation", () => {
             command.includes("pkexec") &&
             command.includes(`${executable}`) &&
             command.includes(`verified-hopper.${family}`) &&
-            !command.includes("--foreground"),
+            command.includes("--foreground"),
         ),
       ).toBe(true);
     },
@@ -391,7 +391,7 @@ describe("Linux Hopper installation", () => {
           expect(command).toContain("script -q -e -c");
           expect(command).toContain("pkexec");
           expect(command).toContain("apt-get");
-          expect(command).not.toContain("--foreground");
+          expect(command).toContain("--foreground");
         }
     },
   );

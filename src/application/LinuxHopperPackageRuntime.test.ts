@@ -58,6 +58,7 @@ const packageInvocation = (
   if (isRoot) return ["/usr/bin/timeout", timeoutArgs];
   const inner = [
     "/usr/bin/timeout",
+    "--foreground",
     "--signal=TERM",
     "--kill-after=5s",
     "900s",
@@ -226,10 +227,14 @@ describe("Linux Hopper package runtime", () => {
     try {
       const result = await host.installPackage("rpm", archive);
       const args = command.mock.calls[0]?.[1] ?? [];
-      expect(args).not.toContain(archive);
-      expect(args.join("\n")).toContain(
-        "'/tmp/rea test/hopper'\\''s package.rpm'",
-      );
+      const isRoot = process.getuid?.() === 0;
+      if (isRoot) expect(args).toContain(archive);
+      else {
+        expect(args).not.toContain(archive);
+        expect(args.join("\n")).toContain(
+          "'/tmp/rea test/hopper'\\''s package.rpm'",
+        );
+      }
       expect(result).toMatchObject({ status: "failed" });
       if (result.status !== "failed") return;
       expect(result.failure.command).toContain("/tmp/rea test/hopper");
@@ -534,7 +539,7 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     expect(disclosure.commands[debCommands]).toContain(
       "<libpython matching /usr/bin/python3, if not loadable>",
     );
-    expect(disclosure.commands[debCommands]).not.toContain("--foreground");
+    expect(disclosure.commands[debCommands]).toContain("--foreground");
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
 
@@ -555,7 +560,7 @@ import os, signal, sys, time, fcntl, termios
 marker, pid_file = sys.argv[1], sys.argv[2]
 def quote(value):
     return "'" + value.replace("'", "'\\''") + "'"
-inner = "tty > " + quote(marker) + "; echo $$ > " + quote(pid_file) + "; sleep 30"
+inner = "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 30s /bin/sh -c " + quote("tty > " + quote(marker) + "; echo $$ > " + quote(pid_file) + "; sleep 30")
 leader, follower = os.openpty()
 child = os.fork()
 if child == 0:
@@ -700,10 +705,15 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining({
-          timeoutMs: 15 * 60_000,
-          session: "inherit",
-        }),
+        expect.objectContaining(
+          process.getuid?.() === 0
+            ? { timeoutMs: 15 * 60_000 }
+            : {
+                timeoutMs: 15 * 60_000,
+                session: "inherit",
+                relayTerminal: true,
+              },
+        ),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {
@@ -744,10 +754,15 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining({
-          timeoutMs: 15 * 60_000,
-          session: "inherit",
-        }),
+        expect.objectContaining(
+          process.getuid?.() === 0
+            ? { timeoutMs: 15 * 60_000 }
+            : {
+                timeoutMs: 15 * 60_000,
+                session: "inherit",
+                relayTerminal: true,
+              },
+        ),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {

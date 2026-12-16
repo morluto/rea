@@ -12,6 +12,7 @@ import {
   boundedStopLiveness,
   execFileBoundedOutput,
   type BoundedStopTransaction,
+  type BoundedTerminalClose,
 } from "../process/ExecFileBoundedOutput.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
@@ -261,6 +262,7 @@ interface PackageArchiveHold {
   readonly unfinishedTransaction?: BoundedStopTransaction;
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
   readonly censusIncomplete?: true;
+  readonly terminalClose?: BoundedTerminalClose;
 }
 
 /** Whether the package-manager step installed the verified package. */
@@ -351,6 +353,7 @@ const operationFailure = (
 export type LinuxHopperInstallResult =
   | ({ readonly status: "installed"; readonly launcherPath: string } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
+      readonly terminalClose?: BoundedTerminalClose;
     })
   | ({
       readonly status: "failed";
@@ -391,7 +394,10 @@ export type LinuxHopperInstallResult =
        * os-release could not be read.
        */
       readonly distribution?: LinuxDistribution;
-    } & { readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure });
+    } & {
+      readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
+      readonly terminalClose?: BoundedTerminalClose;
+    });
 
 /** Failed removal of an owned temporary install directory. */
 export interface LinuxHopperTemporaryCleanupFailure {
@@ -579,6 +585,9 @@ const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
   ...(hold.censusIncomplete === true
     ? { censusIncomplete: true as const }
     : {}),
+  ...(hold.terminalClose === undefined
+    ? {}
+    : { terminalClose: hold.terminalClose }),
 });
 
 /**
@@ -692,19 +701,28 @@ export const installLinuxHopper = async (
         options,
       );
       installedHold = holdSpread(install);
+      const terminalClose =
+        install.terminalClose === undefined
+          ? {}
+          : { terminalClose: install.terminalClose };
       if (install.status === "cancelled")
-        return cancelledInstall(install.cause, install.failure);
+        return {
+          ...cancelledInstall(install.cause, install.failure),
+          ...terminalClose,
+        };
       if (install.status === "failed")
         return {
           status: "failed",
           reason: "authorization_or_package_manager",
           packageFailure: install.failure,
+          ...terminalClose,
         };
       if (install.status === "runtime_unavailable")
         return {
           status: "failed",
           reason: "runtime_dependencies",
           pythonRuntimeFailure: install.failure,
+          ...terminalClose,
         };
       stage = "launcher_inspection";
       const launcherPath = "/opt/hopper/bin/Hopper";
@@ -725,7 +743,13 @@ export const installLinuxHopper = async (
           reason:
             launcherStatus === "missing" ? "launcher_missing" : launcherStatus,
         };
-      return { status: "installed", launcherPath };
+      return {
+        status: "installed",
+        launcherPath,
+        ...(installedHold.terminalClose === undefined
+          ? {}
+          : { terminalClose: installedHold.terminalClose }),
+      };
     })();
   } catch (cause: unknown) {
     const cancelled = isAbortOf(cause, options.signal);
@@ -1062,9 +1086,11 @@ interface PackageCommand {
 const timeoutCommand = (
   executable: string,
   args: readonly string[],
+  foreground = false,
 ): PackageCommand => ({
   executable: "/usr/bin/timeout",
   args: [
+    ...(foreground ? ["--foreground"] : []),
     "--signal=TERM",
     `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
     `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
@@ -1088,7 +1114,10 @@ const terminalAuthorizedCommand = (
   executable: string,
   args: readonly string[],
 ): PackageCommand => {
-  const bounded = timeoutCommand("pkexec", [executable, ...args]);
+  // --foreground keeps pkexec in the pseudo-terminal's foreground group so
+  // the password prompt can read that terminal. The user's Ctrl+C stays in
+  // the caller's group, which this helper ignores.
+  const bounded = timeoutCommand("pkexec", [executable, ...args], true);
   const inner = [bounded.executable, ...bounded.args]
     .map(posixShellQuote)
     .join(" ");
