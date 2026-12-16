@@ -1,43 +1,79 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { expect } from "vitest";
+import type { Client } from "@modelcontextprotocol/client";
+import { dirname } from "node:path";
+import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { ELF_UNWIND_LIMITATIONS } from "../../src/domain/native/elfUnwindRanges.js";
 import {
   UNWIND_FN_A,
   UNWIND_FN_B,
   UNWIND_LSDA,
   elfUnwindFixture,
 } from "../../src/native/elf/ElfUnwindTables.fixture.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
+import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
+import { createCliCommandSession } from "../support/cli/cliCommandSession.js";
+import {
+  cliProcessEnvironment,
+  definedCliEnvironment,
+} from "../support/cli/cliFixture.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../support/mcp/fileInspection.js";
+import { callStructured } from "../support/mcp/mcpFixture.js";
 
+const operation = "inspect_elf_unwind_ranges";
+const command = "inspect-elf-unwind-ranges";
+const cli = createCliCommandSession();
+afterAll(() => cli.close());
+const environment = definedCliEnvironment(cliProcessEnvironment(undefined));
+const runCli = (path: string, page: string[] = [], cwd = process.cwd()) =>
+  cli.run({
+    arguments: [command, path, "--json", ...page],
+    cwd,
+    environment,
+  });
 const address = (value: number): string => `0x${value.toString(16)}`;
 
-cliTest(
-  "reports two unwind ranges, a symbol, an LSDA, and a header mismatch",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-unwind-cli-");
-    const path = join(root, "program");
-    await writeFile(path, elfUnwindFixture());
-    const result = await cli.run({
-      arguments: ["inspect-elf-unwind-ranges", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract(
-      "inspect_elf_unwind_ranges",
-    ).outputSchema.parse(result.json);
-    const report = evidence.normalized_result;
-    expect(report.ranges).toHaveLength(2);
-    expect(report.ranges[0]).toMatchObject({
-      start: address(UNWIND_FN_A),
-      symbol: { text: "alpha", trust: "untrusted" },
-      lsda: null,
-    });
-    expect(report.ranges[1]).toMatchObject({
-      start: address(UNWIND_FN_B),
-      symbol: null,
-      lsda: { address: address(UNWIND_LSDA), indirect: false },
-    });
+const inspect = async (client: Client, path: string, offset?: number) => {
+  const page =
+    offset === undefined ? [] : ["--offset", String(offset), "--limit", "1"];
+  const result = await runCli(path, page);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const reply = await callStructured(
+    client,
+    operation,
+    offset === undefined ? { path } : { path, offset, limit: 1 },
+  );
+  expectCliMcpEvidenceParity(result.json, reply, path);
+  return toolContract(operation).outputSchema.parse(reply).normalized_result;
+};
+
+fileInspectionTest(
+  "reports the same ELF64 unwind ranges in full and across two pages through CLI and MCP",
+  async ({ client }) => {
+    await expectInspectionHints(client, operation);
+    const path = await createTestTempFile(
+      "rea-elf-unwind-",
+      "program",
+      elfUnwindFixture(),
+    );
+    const report = await inspect(client, path);
+    expect(report.format).toBe("elf64");
+    expect(report.ranges).toMatchObject([
+      {
+        index: 0,
+        start: address(UNWIND_FN_A),
+        symbol: { text: "alpha", trust: "untrusted" },
+        lsda: null,
+      },
+      {
+        index: 1,
+        start: address(UNWIND_FN_B),
+        symbol: null,
+        lsda: { address: address(UNWIND_LSDA), indirect: false },
+      },
+    ]);
     expect(report.coverage).toMatchObject({
       status: "complete",
       total_ranges: 2,
@@ -45,86 +81,75 @@ cliTest(
       ranges_without_symbols: 1,
       eh_frame_hdr_agreement: "disagree",
     });
-    expect(report.limitations).toContain(
-      "The .eh_frame_hdr binary search table does not match the decoded FDEs.",
+    expect(report.limitation_codes).toEqual(
+      expect.arrayContaining(["eh_frame_hdr_mismatch", "cfa_not_evaluated"]),
     );
-  },
-);
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        ELF_UNWIND_LIMITATIONS.headerMismatch,
+        ELF_UNWIND_LIMITATIONS.cfa,
+      ]),
+    );
 
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-unwind-cli-rel-");
-    await writeFile(join(root, "program"), elfUnwindFixture());
-    const result = await cli.run({
-      arguments: ["inspect-elf-unwind-ranges", "program", "--json"],
-      cwd: root,
+    const first = await inspect(client, path, 0);
+    expect(first.page).toEqual({
+      offset: 0,
+      limit: 1,
+      returned: 1,
+      total: 2,
+      next_offset: 1,
     });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract(
-      "inspect_elf_unwind_ranges",
-    ).outputSchema.parse(result.json);
-    expect(evidence.subject?.local_path).toBe(join(root, "program"));
-    expect(evidence.normalized_result.coverage.total_ranges).toBe(2);
+    const last = await inspect(client, path, 1);
+    expect(last.page).toEqual({
+      offset: 1,
+      limit: 1,
+      returned: 1,
+      total: 2,
+      next_offset: null,
+    });
+    expect([...first.ranges, ...last.ranges]).toEqual(report.ranges);
+    expect(first.coverage).toEqual(report.coverage);
+    expect(last.coverage).toEqual(report.coverage);
   },
 );
 
-cliTest("pages unwind ranges with --offset and --limit", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-elf-unwind-cli-page-");
-  const path = join(root, "program");
-  await writeFile(path, elfUnwindFixture());
-  const result = await cli.run({
-    arguments: [
-      "inspect-elf-unwind-ranges",
-      path,
-      "--json",
-      "--offset",
-      "1",
-      "--limit",
-      "1",
-    ],
-  });
+it("resolves a relative ELF path against the working directory", async () => {
+  const path = await createTestTempFile(
+    "rea-elf-unwind-cli-rel-",
+    "program",
+    elfUnwindFixture(),
+  );
+  const result = await runCli("program", [], dirname(path));
   expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = toolContract("inspect_elf_unwind_ranges").outputSchema.parse(
-    result.json,
-  );
-  expect(evidence.normalized_result.ranges.map((range) => range.index)).toEqual(
-    [1],
-  );
-  expect(evidence.normalized_result.ranges[0]?.start).toBe(
-    address(UNWIND_FN_B),
-  );
-  expect(evidence.normalized_result.page).toEqual({
-    offset: 1,
-    limit: 1,
-    returned: 1,
-    total: 2,
-    next_offset: null,
-  });
+  const evidence = toolContract(operation).outputSchema.parse(result.json);
+  expect(evidence.subject?.local_path).toBe(path);
+  expect(evidence.caller_input_path).toBe("program");
   expect(evidence.normalized_result.coverage.total_ranges).toBe(2);
 });
 
-cliTest("decodes an ELF32 big-endian unwind table", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-elf-unwind-cli-be-");
-  const path = join(root, "program");
-  await writeFile(
-    path,
-    elfUnwindFixture({ bits: 32, little: false, machine: 20, header: "match" }),
-  );
-  const result = await cli.run({
-    arguments: ["inspect-elf-unwind-ranges", path, "--json"],
-  });
-  expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = toolContract("inspect_elf_unwind_ranges").outputSchema.parse(
-    result.json,
-  );
-  expect(evidence.normalized_result.format).toBe("elf32");
-  expect(evidence.normalized_result.byte_order).toBe("big");
-  expect(evidence.normalized_result.machine).toBe(20);
-  expect(evidence.normalized_result.ranges.map((range) => range.start)).toEqual(
-    [address(UNWIND_FN_A), address(UNWIND_FN_B)],
-  );
-  expect(evidence.normalized_result.coverage.eh_frame_hdr_agreement).toBe(
-    "agree",
-  );
-});
+fileInspectionTest(
+  "decodes an ELF32 big-endian unwind table through CLI and MCP",
+  async ({ client }) => {
+    const path = await createTestTempFile(
+      "rea-elf-unwind-be-",
+      "program",
+      elfUnwindFixture({
+        bits: 32,
+        little: false,
+        machine: 20,
+        header: "match",
+      }),
+    );
+    const report = await inspect(client, path);
+    expect(report).toMatchObject({
+      format: "elf32",
+      byte_order: "big",
+      machine: 20,
+    });
+    expect(report.ranges.map((range) => range.start)).toEqual([
+      address(UNWIND_FN_A),
+      address(UNWIND_FN_B),
+    ]);
+    expect(report.coverage.eh_frame_hdr_agreement).toBe("agree");
+  },
+);

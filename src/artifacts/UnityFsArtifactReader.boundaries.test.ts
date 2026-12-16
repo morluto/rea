@@ -21,8 +21,6 @@ import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-unity-boundary-", "bundle", bytes);
 
-// A valid two-sequence LZ4 block: one literal, a distance-one match, five final
-// literals. The decoder yields after the large match, before the last sequence.
 const repeatedBlock = (data: Buffer): Buffer => {
   const extra = data.length - 6 - 19;
   const extension = [
@@ -103,7 +101,6 @@ describe("UnityFS declared container bounds", () => {
       });
     },
   );
-
   it("names bytes after the declared bundle when the directory is unavailable", async () => {
     const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
       flags: 0x1400 | 0xc3,
@@ -134,8 +131,6 @@ describe("UnityFS declared container bounds", () => {
       blocksInfoCompression: 0,
       blockCompression: 0,
     });
-    // A one-byte unsupported block declares more than the 256 MiB work floor.
-    // Its bytes need not be decoded to reject the declared virtual extent.
     bytes.writeUInt32BE(256 * 1024 * 1024 + 1, 64 + 20);
     bytes.writeUInt16BE(4, 64 + 28);
     const reader = new UnityFsArtifactReader(
@@ -146,6 +141,105 @@ describe("UnityFS declared container bounds", () => {
         reason: "limit",
         message: expect.stringContaining("declared virtual stream"),
       });
+    } finally {
+      await reader.close();
+    }
+  });
+});
+
+describe("UnityFS internal byte accounting", () => {
+  it.each([
+    [
+      "bytes after the last data block inside the declared bundle",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([bundle, Buffer.alloc(64, 0xaa)]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 131, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "bytes before a blocks-info-at-end table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+          blocksInfoAtEnd: true,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 67),
+          Buffer.alloc(64, 0xaa),
+          bundle.subarray(67),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        return bytes;
+      },
+      "64 byte(s) in 1 range(s), the first at offset 67, lie inside the declared UnityFS bundle outside the blocks-info table, alignment padding and every data block and were not exposed as entries.",
+    ],
+    [
+      "slack after the last directory node in the blocks-info table",
+      () => {
+        const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        const bytes = Buffer.concat([
+          bundle.subarray(0, 123),
+          Buffer.alloc(16, 0xaa),
+          bundle.subarray(123),
+        ]);
+        bytes.writeBigUInt64BE(BigInt(bytes.length), 32);
+        bytes.writeUInt32BE(75, 40);
+        bytes.writeUInt32BE(75, 44);
+        return bytes;
+      },
+      "16 byte(s) after the last UnityFS directory node in the blocks-info table, starting at table offset 59, were not exposed as entries.",
+    ],
+    [
+      "nonzero header alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[52] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 52, were not exposed as entries.",
+    ],
+    [
+      "nonzero data alignment padding",
+      () => {
+        const bytes = buildUnityFs([{ path: "data", data: "abc" }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        });
+        bytes[123] = 0xaa;
+        return bytes;
+      },
+      "1 nonzero byte(s) in UnityFS alignment padding, the first at offset 123, were not exposed as entries.",
+    ],
+    [
+      "decoded stream bytes outside every file entry",
+      () =>
+        buildUnityFs([{ path: "data", data: "abc", size: 2 }], {
+          blocksInfoCompression: 0,
+          blockCompression: 0,
+        }),
+      "1 byte(s) in 1 range(s) of the decoded UnityFS stream, the first at stream offset 2, lie outside every file entry and were not exposed as entries.",
+    ],
+  ] as const)("keeps coverage unknown for %s", async (_, build, limitation) => {
+    const reader = new UnityFsArtifactReader(await fixture(build()));
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual(["data"]);
+      expect(coverage).toEqual([
+        { status: "unknown", limitations: [limitation] },
+      ]);
     } finally {
       await reader.close();
     }
@@ -169,9 +263,6 @@ describe("UnityFS per-block decode budget", () => {
       const tableOffset = blocksInfoAtEnd
         ? bytes.length - bytes.readUInt32BE(40)
         : 64;
-      // Keep the produced encoded bytes, then declare a decoded size that
-      // exceeds the decoder allowance. Writers emit one LZMA block for a whole
-      // bundle, so this budget must not erase the directory.
       bytes.writeUInt32BE(64 * 1024 * 1024 + 1, tableOffset + 20);
       const control = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -189,8 +280,6 @@ describe("UnityFS per-block decode budget", () => {
         await control.close();
       }
 
-      // The encoded declaration now exceeds the whole carrier, so it cannot
-      // describe a block even though the same decoded limit still applies.
       bytes.writeUInt32BE(bytes.length, tableOffset + 24);
       const invalid = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -213,8 +302,6 @@ describe("UnityFS per-block encoded budget", () => {
       blocksInfoCompression: 0,
       blockCompression: 2,
     });
-    // One byte above the encoded allowance (64 MiB + 64 MiB / 255 + 16),
-    // with the decoded size untouched; a sparse carrier keeps it in range.
     const encoded =
       64 * 1024 * 1024 + Math.floor((64 * 1024 * 1024) / 255) + 17;
     bytes.writeUInt32BE(encoded, 64 + 24);
@@ -271,7 +358,7 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
           reason: "limit",
           boundary: "memory",
         });
-        expect(reads).toHaveBeenCalledTimes(1); // bounded header only
+        expect(reads).toHaveBeenCalledTimes(1);
       } finally {
         try {
           await reader.close();
@@ -291,8 +378,6 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     const tableSize = 20 + 300_000 * 10 + 4;
     bytes.writeUInt32BE(tableSize, 40);
     bytes.writeUInt32BE(tableSize, 44);
-    // Keep the padded data area start inside the carrier so only the row
-    // representation budget can reject this table.
     const file = Buffer.alloc(64 + Math.ceil(tableSize / 16) * 16);
     bytes.subarray(0, 64).copy(file);
     file.writeBigUInt64BE(BigInt(file.length), 32);
@@ -357,13 +442,12 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
         blockCompression: 0,
       },
     );
-    // First path consumes most of the second row. The minimum total table-size
-    // check alone cannot establish each subsequent fixed row's bounds.
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
     const reader = new UnityFsArtifactReader(await fixture(bytes));
     try {
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
+        message: expect.stringContaining("UnityFS is truncated:"),
       });
     } finally {
       await reader.close();
@@ -413,8 +497,6 @@ it.each([1, 2])(
       flags: 0x40,
     });
     const tableSize = original.readUInt32BE(40);
-    // Insert an empty block between two one-byte plain blocks, preserving
-    // the member's two-byte virtual extent and the directory's exact bounds.
     const emptyBlock = Buffer.alloc(10);
     emptyBlock.writeUInt32BE(1, 4);
     emptyBlock.writeUInt16BE(codec, 8);

@@ -8,13 +8,11 @@ import type {
 import { pageScripts } from "./pageScriptCapture.js";
 import { scenarioScripts } from "./scenarioScriptCapture.js";
 
-/** Capture-specific parsing and source selection, independent of publication. */
 export interface ScriptCaptureAdapter {
   readonly operation: string;
   readonly parse: (input: unknown) => SelectedScriptCapture | undefined;
 }
 
-/** Verified source records with the original capture coverage and limitations. */
 export interface SelectedScriptCapture {
   readonly kind: WebScriptExportResult["capture_kind"];
   readonly completeness: WebScriptExportResult["capture_completeness"];
@@ -22,7 +20,6 @@ export interface SelectedScriptCapture {
   readonly limitations: readonly string[];
 }
 
-/** Built-in adapters; add capture formats here without changing the publisher. */
 export const SCRIPT_CAPTURE_ADAPTERS: readonly ScriptCaptureAdapter[] = [
   {
     operation: "inspect_web_page",
@@ -54,7 +51,6 @@ export const SCRIPT_CAPTURE_ADAPTERS: readonly ScriptCaptureAdapter[] = [
   },
 ];
 
-/** The capture an authenticated producer record retains, if it has script sources. */
 export const selectEvidenceScriptCapture = (
   evidence: Evidence,
   adapters: readonly ScriptCaptureAdapter[] = SCRIPT_CAPTURE_ADAPTERS,
@@ -69,11 +65,9 @@ export const selectEvidenceScriptCapture = (
     : { ...selected, sourceEvidenceId: evidence.evidence_id };
 };
 
-/** The refusal for a record or file without exportable script sources. */
 export const UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE =
   "Expected a valid inspect_web_page or capture_browser_scenario capture, with retained script sources or response bytes. Evidence envelopes must have a matching operation and semantic identifier.";
 
-/** Reject unsupported/malformed captures and tampered Evidence before writing. */
 export const selectScriptCapture = (
   raw: unknown,
   adapters: readonly ScriptCaptureAdapter[] = SCRIPT_CAPTURE_ADAPTERS,

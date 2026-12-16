@@ -18,6 +18,11 @@ on:
         description: Remote cache token. Only trusted callers pass it.
         required: false
   workflow_dispatch:
+    inputs:
+      arm64_host:
+        description: Run the bridge and real ARM CLI/MCP checks on a native Linux arm64 host.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +40,7 @@ env:
 jobs:
   ghidra-bridge-sources:
     name: Compile packaged Ghidra bridge sources
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arm64_host && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       GHIDRA_RELEASE_URL: https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
@@ -65,14 +70,28 @@ jobs:
           properties="$(find "${ghidra_root}" -path '*/Ghidra/application.properties' -print -quit)"
           test -n "${properties}"
           echo "GHIDRA_INSTALL_DIR=$(dirname "$(dirname "${properties}")")" >> "${GITHUB_ENV}"
-      # JAVA_HOME_<major>_X64 comes from the runner image, not the env context.
-      - name: Compile bridge sources with the verified runner JDK
+      # Both Ubuntu images expose the JDK as JAVA_HOME_<major>_X64.
+      # Check the binaries themselves before counting an arm64 host run.
+      - name: Select the verified runner JDK and check host architecture
         shell: bash
+        env:
+          EXPECTED_NODE_ARCH: ${{ inputs.arm64_host && 'arm64' || 'x64' }}
         run: |
           java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          test -n "${!java_home_variable}"
-          JAVA_HOME="${!java_home_variable}" npm run verify:ghidra:bridge-sources -- --verified-sdk
-      - name: Install locked dependencies for loader relocation regression
+          java_home="${!java_home_variable}"
+          test -n "${java_home}"
+          test "$(node -p process.arch)" = "${EXPECTED_NODE_ARCH}"
+          if [[ "${EXPECTED_NODE_ARCH}" == arm64 ]]; then
+            test "$(uname -m)" = aarch64
+            java_arch=aarch64
+          else
+            java_arch=amd64
+          fi
+          "${java_home}/bin/java" -XshowSettings:properties -version 2>&1 | grep -F "    os.arch = ${java_arch}"
+          echo "JAVA_HOME=${java_home}" >> "${GITHUB_ENV}"
+      - name: Compile bridge sources with the verified runner JDK
+        run: npm run verify:ghidra:bridge-sources -- --verified-sdk
+      - name: Install locked dependencies for provider checks
         run: npm ci
       - uses: ./.github/actions/portable-build-cache
         with:
@@ -82,40 +101,33 @@ jobs:
         uses: ./.github/actions/host-apt-packages
         with:
           packages: clang lld llvm binutils
+      - name: Build the missing Linux arm64 decompiler from the verified release
+        if: inputs.arm64_host
+        shell: bash
+        run: |
+          decompiler="${GHIDRA_INSTALL_DIR}/Ghidra/Features/Decompiler"
+          cd "${decompiler}/src/decompile/cpp"
+          # The release Makefile selects -m32 on non-x86_64 Linux by default.
+          make -j2 ghidra_opt ARCH_TYPE= OSDIR=linux_arm_64
+          readelf -h ghidra_opt | grep -E 'Machine:[[:space:]]+AArch64$'
+          install -D -m 755 ghidra_opt "${decompiler}/os/linux_arm_64/decompile"
       - name: Verify ARM ELF admission, Thumb decoding and CLI/MCP parity
-        shell: bash
-        run: |
-          export JAVA_HOME="$(printenv "JAVA_HOME_$GHIDRA_JAVA_MAJOR"_X64)"
-          npm run verify:ghidra:arm
+        run: npm run verify:ghidra:arm
+      # The loader regression requires the x86-64 copy relocation.
       - name: Verify loader relocation handling with the native decompiler
-        shell: bash
-        run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
-          npm run verify:ghidra:loader-relocation
+        if: runner.arch == 'X64'
+        run: npm run verify:ghidra:loader-relocation
       - name: Verify selected-project Evidence provenance through real Ghidra
-        shell: bash
-        run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
-          npm run verify:ghidra:project-coverage
+        run: npm run verify:ghidra:project-coverage
       - name: Verify Xtensa callback conventions and checkpoint preservation
         shell: bash
         run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
           npm run verify:ghidra:xtensa
       - name: Check native prototype conflict decoding and frame paths
-        shell: bash
-        run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
-          node scripts/verify-ghidra-prototype-conflicts.mjs
+        run: node scripts/verify-ghidra-prototype-conflicts.mjs
       - name: Inspect real ARM, Thumb and MIPS instruction context through the bridge
         shell: bash
         run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
           probe_root="${RUNNER_TEMP}/rea-arm-context"
           mkdir -p "${probe_root}/project"
           printf '\036\377\057\341\160\107\000\000' > "${probe_root}/arm-thumb.bin"
@@ -145,8 +157,6 @@ jobs:
       - name: Decode M-profile ARM and Xtensa bytes in their default context
         shell: bash
         run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
           probe_root="${RUNNER_TEMP}/rea-decode"
           mkdir -p "${probe_root}"
           # mrs r0, msp; bx lr
@@ -177,8 +187,6 @@ jobs:
       - name: Keep computed-call targets non-exhaustive in callee coverage
         shell: bash
         run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
           probe_root="${RUNNER_TEMP}/rea-computed-call"
           mkdir -p "${probe_root}/project"
           {
@@ -206,8 +214,6 @@ jobs:
       - name: Distinguish fixed from recovered HighFunction parameter lists
         shell: bash
         run: |
-          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
-          export JAVA_HOME="${!java_home_variable}"
           probe_root="${RUNNER_TEMP}/rea-parameter-list"
           mkdir -p "${probe_root}/project"
           {

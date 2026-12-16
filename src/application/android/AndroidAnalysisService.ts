@@ -16,14 +16,12 @@ import { createAnalysisExecutionEvidence } from "../../domain/analysisObservatio
 import { err, type Result } from "../../domain/result.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
-/** Shared CLI/MCP admission, execution and Evidence composition for Android. */
 export class AndroidAnalysisService {
   constructor(
     readonly provider: AndroidAnalysisPort,
     readonly recordEvidence?: EvidenceWriter["recordEvidence"],
   ) {}
 
-  /** Inspect a caller-selected APK and retain producing-provider provenance inline. */
   async execute(
     operation: AndroidOperation,
     input: unknown,
@@ -56,8 +54,6 @@ export class AndroidAnalysisService {
     const completed = completeProviderEvidence(
       createAnalysisExecutionEvidence(
         operation,
-        // Evidence records the caller's selections, not defaults such as
-        // the class-search page size.
         callerAnalysisParameters(input)(request.data.input),
         {
           ...execution,

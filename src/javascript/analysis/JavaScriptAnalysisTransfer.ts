@@ -31,7 +31,6 @@ import {
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { withOwnedFileHandle } from "../../filesystem/OwnedRegularFile.js";
 
-// Budgets bound transfer representation, independently of source length.
 const FRAME_BYTES = JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES;
 const TRANSFER_BYTES = 512 * 1024 * 1024;
 const MAX_TRANSFER_BYTES = 2 * 1024 * 1024 * 1024;
@@ -49,7 +48,6 @@ const recordSchema = z.discriminatedUnion("kind", [
   ...javaScriptWorkerModuleRecordSchema.options,
 ]);
 
-/** Complete-file coordinates authenticated before adopting any worker facts. */
 export const javaScriptAnalysisTransferDescriptorSchema = z.strictObject({
   bytes: z.int().nonnegative().max(MAX_TRANSFER_BYTES),
   sha256: digestSchema,
@@ -61,13 +59,11 @@ export const javaScriptAnalysisTransferDescriptorSchema = z.strictObject({
 });
 type Descriptor = z.output<typeof javaScriptAnalysisTransferDescriptorSchema>;
 
-/** Conservative retained-object and sealing expansion for validated transfer rows. */
 export const javaScriptTransferRetentionBytes = (
   bytes: number,
   records: number,
 ): number => bytes * 8 + records * 64;
 
-/** Larger streamed files require corresponding parent admission capacity. */
 export const javaScriptTransferByteBudget = (
   resultBudgetBytes: number,
 ): number =>
@@ -76,7 +72,6 @@ export const javaScriptTransferByteBudget = (
     Math.max(TRANSFER_BYTES, Math.floor(resultBudgetBytes / 8)),
   );
 
-/** Recovery for an effective file ceiling below the fixed maximum. */
 const effectiveTransferCeilingRemediation = (
   transferFileBytes: number | undefined,
 ): string => {
@@ -91,12 +86,6 @@ const effectiveTransferCeilingRemediation = (
   return `${fixed} ${effective} ${adjustable}`;
 };
 
-/**
- * Recovery for the ceiling that refused a transfer. The record ceiling and the
- * 2 GiB file maximum are fixed. Below that maximum the file ceiling follows the
- * parent's offered result budget, which retained results and the parent heap
- * determine, so it is measured exhaustion.
- */
 const javaScriptTransferRecovery = (
   recordBytes: number | undefined,
   transferFileBytes: number | undefined,
@@ -132,7 +121,6 @@ const javaScriptTransferRecovery = (
   };
 };
 
-/** Reattach transfer recovery after a worker protocol frame drops it. */
 export const javaScriptForwardedTransferRecovery = (
   limits: Readonly<Record<string, JsonValue>> | null,
 ): ResourceConstraintRecovery | undefined => {
@@ -207,7 +195,86 @@ function* moduleTransferRecords(
   for (const value of module.moduleLinks) yield { kind: "module-link", value };
 }
 
-/** Measure actual validated module rows before allocating an unadmittable graph. */
+function* projectionTransferRecords(
+  projection: JavaScriptSemanticFileProjection,
+): Generator<unknown> {
+  yield {
+    kind: "projection-header",
+    value: {
+      roots: projection.roots,
+      nodesTruncated: projection.nodesTruncated,
+      ...(projection.omittedUnknownOccurrences === undefined
+        ? {}
+        : {
+            omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
+          }),
+    },
+  };
+  for (const value of projection.evidenceContexts)
+    yield { kind: "evidence-context", value };
+  for (const value of projection.nodes) yield { kind: "node", value };
+  for (const value of projection.relations) yield { kind: "relation", value };
+  for (const value of projection.unknowns) {
+    const occurrences = projection.unknownEmissionCounts?.[value.unknown_id];
+    yield {
+      kind: "unknown",
+      value,
+      ...(occurrences === undefined ? {} : { occurrences }),
+    };
+  }
+  for (const value of projection.fingerprints)
+    yield { kind: "fingerprint", value };
+}
+
+const isModuleTransferKind = (kind: string): boolean =>
+  kind === "module-header" ||
+  kind === "scope" ||
+  kind === "binding" ||
+  kind === "callable" ||
+  kind === "module-link";
+
+export const measureJavaScriptAnalysisTransfer = (
+  module: JavaScriptModuleSemanticIr | null,
+  projection: JavaScriptSemanticFileProjection | null,
+  transferBytes = MAX_TRANSFER_BYTES,
+): {
+  readonly moduleBytes: number;
+  readonly moduleRecords: number;
+  readonly graphBytes: number;
+  readonly graphRecords: number;
+} => {
+  assertTransferByteBudget(transferBytes);
+  let bytes = 0;
+  let moduleBytes = 0;
+  let moduleRecords = 0;
+  let graphBytes = 0;
+  let graphRecords = 0;
+  const countRecord = (input: unknown): void => {
+    const { size, kind } = encodeTransferRecord(input, bytes, transferBytes);
+    bytes += size;
+    if (isModuleTransferKind(kind)) {
+      moduleBytes += size;
+      moduleRecords += 1;
+    } else {
+      graphBytes += size;
+      graphRecords += 1;
+    }
+  };
+  const projectionRecords =
+    projection === null ? undefined : projectionTransferRecords(projection);
+  if (projectionRecords !== undefined) {
+    const first = projectionRecords.next();
+    if (!first.done) countRecord(first.value);
+  }
+  if (module !== null) {
+    for (const record of moduleTransferRecords(module)) countRecord(record);
+  }
+  if (projectionRecords !== undefined) {
+    for (const record of projectionRecords) countRecord(record);
+  }
+  return { moduleBytes, moduleRecords, graphBytes, graphRecords };
+};
+
 export const measureJavaScriptModuleTransfer = (
   module: JavaScriptModuleSemanticIr,
   transferBytes = TRANSFER_BYTES,
@@ -226,7 +293,6 @@ export const measureJavaScriptModuleTransfer = (
   };
 };
 
-/** Encode validated facts in bounded records, without serializing a whole graph or IR. */
 export const writeJavaScriptAnalysisTransfer = async (
   path: string,
   module: JavaScriptModuleSemanticIr,
@@ -248,7 +314,6 @@ export const writeJavaScriptAnalysisTransfer = async (
   const flush = async (): Promise<void> => {
     if (batch.length === 0) return;
     const buffer = Buffer.from(batch.join(""));
-    // FileHandle.write can be short; writeFile completes the buffer.
     await output.writeFile(buffer);
     digest.update(buffer);
     batch = [];
@@ -262,11 +327,7 @@ export const writeJavaScriptAnalysisTransfer = async (
     );
     bytes += size;
     records += 1;
-    if (
-      ["module-header", "scope", "binding", "callable", "module-link"].includes(
-        kind,
-      )
-    ) {
+    if (isModuleTransferKind(kind)) {
       moduleBytes += size;
       moduleRecords += 1;
     } else {
@@ -278,28 +339,11 @@ export const writeJavaScriptAnalysisTransfer = async (
     if (batchBytes >= BATCH_BYTES) await flush();
   };
   return withOwnedFileHandle(path, owner, {}, async () => {
-    await append({
-      kind: "projection-header",
-      value: {
-        roots: projection.roots,
-        nodesTruncated: projection.nodesTruncated,
-        ...(projection.omittedUnknownOccurrences === undefined
-          ? {}
-          : {
-              omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
-            }),
-      },
-    });
+    const projectionRecords = projectionTransferRecords(projection);
+    const first = projectionRecords.next();
+    if (!first.done) await append(first.value);
     for (const record of moduleTransferRecords(module)) await append(record);
-    for (const value of projection.evidenceContexts)
-      await append({ kind: "evidence-context", value });
-    for (const value of projection.nodes) await append({ kind: "node", value });
-    for (const value of projection.relations)
-      await append({ kind: "relation", value });
-    for (const value of projection.unknowns)
-      await append({ kind: "unknown", value });
-    for (const value of projection.fingerprints)
-      await append({ kind: "fingerprint", value });
+    for (const record of projectionRecords) await append(record);
     await flush();
     return {
       bytes,
@@ -318,14 +362,12 @@ type TransferRead<Projection> = {
   readonly projection: Projection;
 };
 
-/** Decode producer records into realm-local, source-bound facts; sealing follows in the consumer. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
   source: Pick<JavaScriptArtifactFile, "path" | "sha256">,
   signal?: AbortSignal,
 ): Promise<TransferRead<JavaScriptSemanticFileProjection>>;
-/** Validate the transfer while retaining only module facts when graph admission fails. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
@@ -369,6 +411,7 @@ export async function readJavaScriptAnalysisTransfer(
   const nodes: JavaScriptSemanticFileProjection["nodes"][number][] = [];
   const relations: JavaScriptSemanticFileProjection["relations"][number][] = [];
   const unknowns: JavaScriptSemanticFileProjection["unknowns"][number][] = [];
+  const unknownEmissionCounts = new Map<string, number>();
   const fingerprints: JavaScriptSemanticFileProjection["fingerprints"][number][] =
     [];
   let projectionHeader:
@@ -389,6 +432,19 @@ export async function readJavaScriptAnalysisTransfer(
         `Duplicate JavaScript transfer ${kind} identity: ${identifier}`,
       );
     seen.add(identifier);
+  };
+  const retainUnknown = (
+    unknown: JavaScriptSemanticFileProjection["unknowns"][number],
+    occurrences: number | undefined,
+  ): void => {
+    retainIdentity("unknown", unknown.unknown_id);
+    if (capacity !== null && unknowns.length >= capacity.unknowns)
+      throw new TypeError(
+        "JavaScript transfer unknowns exceed the offered capacity",
+      );
+    unknowns.push(unknown);
+    if (occurrences !== undefined)
+      unknownEmissionCounts.set(unknown.unknown_id, occurrences);
   };
   let records = 0;
   let moduleBytes = 0;
@@ -421,8 +477,6 @@ export async function readJavaScriptAnalysisTransfer(
           throw new RangeError(
             "JavaScript transfer record exceeds its byte budget",
           );
-        // Authenticate physical bytes and frame before decoding. Borrow read
-        // windows until one bounded record is complete, then copy it once.
         const line =
           pending.length === 0
             ? fragment
@@ -525,12 +579,7 @@ export async function readJavaScriptAnalysisTransfer(
               relations.push(record.value);
               break;
             case "unknown":
-              retainIdentity(record.kind, record.value.unknown_id);
-              if (capacity !== null && unknowns.length >= capacity.unknowns)
-                throw new TypeError(
-                  "JavaScript transfer unknowns exceed the offered capacity",
-                );
-              unknowns.push(record.value);
+              retainUnknown(record.value, record.occurrences);
               break;
             case "fingerprint":
               retainIdentity(record.kind, record.value.fingerprint_id);
@@ -576,6 +625,13 @@ export async function readJavaScriptAnalysisTransfer(
             nodes,
             relations,
             unknowns,
+            ...(unknownEmissionCounts.size > 0
+              ? {
+                  unknownEmissionCounts: Object.fromEntries(
+                    unknownEmissionCounts,
+                  ),
+                }
+              : {}),
             fingerprints,
           }
         : null,

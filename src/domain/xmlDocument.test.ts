@@ -345,7 +345,6 @@ it("gives the source range of each picked element, the outermost, through line b
 });
 
 it("selects sibling outermost matches after a deeply nested nonmatching branch", () => {
-  // The nonmatching branch sits on the syntax ceiling. A deeper document is the depth limit.
   const nested = XML_ELEMENT_DEPTH_LIMIT - 1;
   const source = `<root>${"<n>".repeat(nested)}${"</n>".repeat(nested)}<x><x/></x><x/></root>`;
   const ranges = xmlElementRanges(source, ({ local }) => local === "x", {

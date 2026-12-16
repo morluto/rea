@@ -112,7 +112,6 @@ const inflateLimitError = (
     "gzip",
   );
 
-/** Inflate a zlib/gzip-encoded XAR heap member, capped at the named allowance. */
 export const inflateXarMemberBytes = (
   archived: Buffer,
   encoding: string,
@@ -167,12 +166,6 @@ export const mapXarInflateStreamError = (
   });
 };
 
-/**
- * Stream-decode a zlib-encoded XAR member, capped at the resource policy
- * allowance rather than the attacker-controlled TOC extracted size.
- * `maxOutputLength` does not bound a streaming inflater, so emitted bytes are
- * counted here and the stream fails before any excess chunk is forwarded.
- */
 export const createBoundedXarInflate = (
   maxOutputBytes: number,
   path: string,

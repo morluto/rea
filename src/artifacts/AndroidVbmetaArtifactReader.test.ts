@@ -16,6 +16,7 @@ import {
   androidVbmetaDescriptorCountOverflow,
   androidVbmetaMalformedLaterDescriptor,
   androidVbmetaRefusals,
+  buildAndroidVbmeta,
   sampleAndroidVbmeta,
 } from "../domain/firmware/androidVbmeta.fixture.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
@@ -61,7 +62,7 @@ it("classifies AVB0 by content and leaves an AVBf footer alone", () => {
 });
 
 it("reports unknown coverage and retains tentative facts for an unsupported major version", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   bytes.writeUInt32BE(2, 4);
   const path = await writeCarrier("vbmeta.img", bytes);
   const snapshot = await scanCanonicalArtifactInventory(path);
@@ -80,7 +81,7 @@ it("reports unknown coverage and retains tentative facts for an unsupported majo
 });
 
 it("reports unknown coverage for a chain partition with rollback index location 0", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   const chainLocation = bytes.indexOf(
     Buffer.from([0, 0, 0, 2, 0, 0, 0, SAMPLE_CHAIN_PARTITION.length]),
   );
@@ -111,7 +112,10 @@ it("inventories stored ranges and matches the chain key digest", async () => {
   const path = await writeCarrier("vbmeta.img", bytes);
   const snapshot = await scanCanonicalArtifactInventory(path);
   expect(snapshot.manifest.root_format).toBe("android-vbmeta");
-  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    `4 byte(s) starting at offset ${String(bytes.length - 4)}`,
+  );
   expect(snapshot.limitations).toContain(ANDROID_VBMETA_LIMITATIONS.unverified);
   expect(
     snapshot.occurrences.find((row) => row.logical_path === ".")
@@ -189,6 +193,105 @@ it("inventories stored ranges and matches the chain key digest", async () => {
   const carrier = await readFile(path);
   expect(carrier.equals(bytes)).toBe(true);
 });
+
+it.each([
+  { name: "no tail", trailing: Buffer.alloc(0), status: "complete" },
+  { name: "NUL padding", trailing: Buffer.alloc(3840), status: "complete" },
+  {
+    name: "nonzero data after a full padding chunk",
+    trailing: Buffer.concat([Buffer.alloc(64 * 1024), Buffer.from([1])]),
+    status: "unknown",
+  },
+])(
+  "accounts for $name without losing stored facts",
+  async ({ trailing, status }) => {
+    const bytes = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      trailing,
+    });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("padding.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    const metadata = snapshot.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(metadata).toMatchObject({
+      kind: "android-vbmeta",
+      image_size: bytes.length - trailing.length,
+      trailing_bytes: trailing.length,
+      descriptor_failure: null,
+      public_key_sha256: sha256Hex(SAMPLE_PUBLIC_KEY),
+    });
+    const key = snapshot.occurrences.find(
+      (row) => row.logical_path === "public_key",
+    );
+    expect(key).toMatchObject({
+      source_location: { length: SAMPLE_PUBLIC_KEY.length },
+    });
+    expect(
+      snapshot.nodes.find((node) => node.artifact_id === key?.artifact_id)
+        ?.sha256,
+    ).toBe(sha256Hex(SAMPLE_PUBLIC_KEY));
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        `1 byte(s) starting at offset ${String(bytes.length - 1)}`,
+      );
+  },
+);
+
+it.each([0, 1])(
+  "bounds optional padding reads at the selected allowance plus %i",
+  async (extra) => {
+    const allowance = 64 * 1024 + 1;
+    const trailing = Buffer.alloc(allowance + extra);
+    const bytes = buildAndroidVbmeta({ trailing });
+    const imageSize = bytes.length - trailing.length;
+    const path = await writeCarrier("bounded-padding.img", bytes);
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = new AndroidVbmetaArtifactReader(path, admitted, {
+      ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+      auxiliary_block_bytes: allowance,
+    });
+    const nativeRead = admitted.handle.read.bind(admitted.handle);
+    const tailReads: { offset: number; length: number }[] = [];
+    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      if (typeof args[3] === "number" && args[3] >= imageSize)
+        tailReads.push({ offset: args[3], length: Number(args[2]) });
+      return Reflect.apply(nativeRead, admitted.handle, args);
+    }) as typeof admitted.handle.read);
+    let coverage:
+      | { status: string; limitations: readonly string[] }
+      | undefined;
+    try {
+      for await (const _entry of reader.entries(undefined, {
+        onCoverage: (value) => {
+          coverage = value;
+        },
+      }))
+        throw new Error("Empty vbmeta must not publish entries");
+      expect(coverage?.status).toBe(extra === 0 ? "complete" : "unknown");
+      expect(tailReads.reduce((sum, read) => sum + read.length, 0)).toBe(
+        allowance,
+      );
+      expect(tailReads.every((read) => read.length <= 64 * 1024)).toBe(true);
+      if (extra === 0)
+        expect(coverage?.limitations).toEqual(
+          Object.values(ANDROID_VBMETA_LIMITATIONS),
+        );
+      if (extra > 0)
+        expect(coverage?.limitations.join(" ")).toContain(
+          `1 byte(s) starting at offset ${String(imageSize + allowance)}`,
+        );
+    } finally {
+      reads.mockRestore();
+      await reader.close();
+      await admitted.handle.close();
+    }
+  },
+);
 
 it("refuses descriptors past the selected count and admits them once raised", async () => {
   const path = await writeCarrier(
@@ -360,7 +463,7 @@ artifactReaderLifecycleCases({
 });
 
 it("keeps the header and stored ranges when the first descriptor stops the walk", async () => {
-  const bytes = sampleAndroidVbmeta();
+  const bytes = sampleAndroidVbmeta().subarray(0, -4);
   const first =
     256 + Number(bytes.readBigUInt64BE(12)) + Number(bytes.readBigUInt64BE(96));
   bytes.writeBigUInt64BE(1n << 63n, first + 16);

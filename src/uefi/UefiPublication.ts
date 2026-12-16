@@ -22,7 +22,6 @@ import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
 type UefiPublishedFile = UefiExtractResult["files"][number];
 
-/** One staged payload with provenance from the scanner that supplied it. */
 export interface UefiPublicationEntry {
   readonly relativePath: string;
   readonly bytes: Buffer;
@@ -37,11 +36,6 @@ interface UefiPublicationOutcome {
   readonly failure?: AnalysisError;
 }
 
-/**
- * Publish extraction payloads through the SafeOutputTree contract: absent
- * output directory, exclusive creation, digest-verified writes, commit or
- * rollback. No executable bits are ever set by the tree.
- */
 export const publishUefiFiles = async (context: {
   readonly outputDirectory: string;
   readonly operation: UefiOperation;
@@ -49,7 +43,6 @@ export const publishUefiFiles = async (context: {
   readonly signal: AbortSignal;
   readonly checkpoint: () => void;
   readonly resources: ArtifactResourceScope;
-  /** Validate the result with actual write receipts before committing the tree. */
   readonly buildResult: (
     outputRoot: string,
     files: UefiPublishedFile[],
@@ -107,7 +100,6 @@ export const publishUefiFiles = async (context: {
     return { result };
   } catch (cause: unknown) {
     if (cause instanceof SafeOutputTreeCreationFailure) tree = cause.tree;
-    // A refused destination is the caller's output_directory, not the image path.
     const primary = classifyProviderFailure(
       outputDirectoryAdmissionRefusal(
         context.operation,

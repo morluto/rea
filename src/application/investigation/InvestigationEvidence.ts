@@ -12,7 +12,6 @@ interface ClosureFrame {
   next: number;
 }
 
-/** Keep one cursor per active record, preserving reverse link traversal order. */
 const visitClosure = (
   lookup: Lookup,
   seedIds: readonly string[],
@@ -54,7 +53,6 @@ const visitClosure = (
   return failure === undefined ? ok(visited) : err(failure);
 };
 
-/** Gather every reachable authenticated record while retaining the first failure. */
 export const collectInvestigationEvidenceClosure = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
   seedIds: readonly string[],
@@ -72,14 +70,11 @@ export const collectInvestigationEvidenceClosure = (
   return { records, result: visited.ok ? ok(null) : visited };
 };
 
-/** Follow exact session references without exporting unrelated records or Unknowns. */
 export const resolveInvestigationEvidenceClosure = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
   seedIds: readonly string[],
   sources: readonly Evidence[] = [],
 ): Result<string[], EvidenceIntegrityError> => {
-  // Supplied authenticated records are part of this investigation too. A
-  // portable inline source need not already have been inserted in the ledger.
   const supplied = indexEvidenceById(sources);
   const visited = visitClosure(
     (id) => supplied.get(id) ?? reader.evidenceForAnalysis(id),
@@ -88,7 +83,6 @@ export const resolveInvestigationEvidenceClosure = (
   return visited.ok ? ok(uniqueSorted([...visited.value])) : visited;
 };
 
-/** Reuse closure decisions while the caller's lookup remains immutable. */
 export const createInvestigationEvidenceClosureChecker = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
 ): ((seedIds: readonly string[]) => boolean) => {

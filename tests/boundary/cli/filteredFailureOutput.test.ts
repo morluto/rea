@@ -8,7 +8,7 @@ import { parse as parseYaml } from "yaml";
 import { expect, it } from "vitest";
 
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { CliOutcome, logProjected } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
@@ -18,7 +18,7 @@ const runCli = async (arguments_: readonly string[]) => {
   registerCliCommand(cli, "trace-application-feature", {
     args: z.object({ path: z.string() }),
     run: ({ args }) =>
-      logCliCommand(silentLogger, "trace-application-feature", async () => {
+      logProjected(silentLogger, "trace-application-feature", async () => {
         const input = await parseCliJsonInput(
           args.path,
           "trace-application-feature",
@@ -161,7 +161,9 @@ it("keeps successful scalar filtering available", async () => {
   const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "open-control", { run: () => ({ open: false }) });
+  registerCliCommand(cli, "open-control", {
+    run: () => new CliOutcome({ open: false }),
+  });
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {

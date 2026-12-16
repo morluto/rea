@@ -25,8 +25,6 @@ it.each([256, 4096, 65536])(
     const bytes = Buffer.alloc(3 * 65536 + 256);
     const selectedOffset = 3;
     const fullBlockBytes = 2 * 65536;
-    // The selected blocks are uniform over all 256 values. The zero-filled
-    // prefix and suffix make file-wide entropy distinct from window entropy.
     const values = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
     bytes.fill(values, selectedOffset, selectedOffset + fullBlockBytes);
     await writeFile(path, bytes);
@@ -97,8 +95,6 @@ it.each([256, 4096, 65536])(
       expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
       expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
       expect(result.value.confidence).toBe("observed");
-      // Even with 3,571-byte short reads, finer report resolution does not
-      // require hundreds of asynchronous reads of this 193 KiB file.
       expect(shortReads).toBeGreaterThan(0);
       expect(reads).toBeLessThan(100);
     } finally {
@@ -165,7 +161,6 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           ],
         });
         const projected = projectAnalysisError(result.error);
-        // The path is well formed, so the schema cannot correct it.
         expect(projected.recovery).toBeUndefined();
         expect(projected).toMatchObject({
           code: "invalid_request",
@@ -460,7 +455,6 @@ it("names length when no block_size admits the window", () => {
     default_value: 32_768 * 65536 + 1,
     applies_at: "next_call",
   });
-  // The reported maximum is the window this call's block_size admits.
   expect(
     byteEntropyWindowLimit(4096, 3 * 1024 ** 3, 3 * 1024 ** 3).maximum,
   ).toBe(32_768 * 4096);
@@ -626,8 +620,6 @@ it("reads an admitted file even when Windows casing lookup is unavailable", asyn
   const root = await createTestTempDirectory("rea-entropy-casing-unavailable-");
   const path = join(root, "readable.bin");
   await writeFile(path, Buffer.from([1, 2, 3, 4]));
-  // The injected descriptor represents a readable share while the optional
-  // host spelling lookup has no path on this filesystem.
   const selected = join(root, "share-selection.bin");
   const service = new ByteEntropyService(
     {

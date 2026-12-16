@@ -3,8 +3,6 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Public route baseline before categorization, including upstream signal recordings.
-// This fixture is independent of the navigation/rewrite implementation.
 const routes = `
 adb-device-analysis android-analysis apktool-resource-analysis apple-application-analysis
 binary-diagnostics browser-observation browser-scenario-contract cli client-configuration
@@ -31,12 +29,17 @@ const documentation = resolve(
   fileURLToPath(new URL("../docs/", import.meta.url)),
 );
 const output = resolve(documentation, ".vitepress/dist");
+await stat(output).catch((cause) => {
+  if (cause?.code !== "ENOENT") throw cause;
+  throw new Error(
+    `Rendered documentation is missing at ${output}. Run npm run docs:build first.`,
+    { cause },
+  );
+});
 const origin = "https://documentation.invalid";
 const checked = new Set();
 let internalTargets = 0;
 let sourceLinks = 0;
-// Legacy public routes remain an independent baseline; all generated pages also
-// participate so newly authored guides cannot escape checks.
 for (const route of routes) {
   const html = await readFile(resolve(output, route + ".html"), "utf8");
   const edit = physicalEditSource(html, route);
@@ -76,8 +79,6 @@ for (const page of htmlPages) {
     .join("/");
   const html = htmlByPath.get(page);
   assert.ok(html !== undefined, route + ": missing cached HTML page");
-  // The configured home layout and generated 404 render no edit action.
-  // Their outgoing links still participate in the same all-page scan.
   if (route !== "404.html" && route !== "index.html") {
     const source = physicalEditSource(html, route);
     assert.ok(

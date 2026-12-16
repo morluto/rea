@@ -267,7 +267,6 @@ it("returns Evidence when a completed capture reports incomplete cleanup", async
   expect(result.value.normalized_result).toMatchObject({
     browser: { cleanup: "incomplete" },
   });
-  // The Evidence carries the cleanup limitation, not only the status.
   expect(result.value.limitations).toContainEqual(
     expect.stringContaining("browser_transport"),
   );

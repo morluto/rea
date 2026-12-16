@@ -2,6 +2,7 @@ import type { JavaScriptMemberMutationAllowance } from "./javascript/javascriptS
 import type { JavaScriptSemanticPrecisionInput } from "./javascript/javascriptSemanticPrecision.js";
 import {
   isBrowserNetworkRequest,
+  isNetworkRequestSpelling,
   createXhrOpenRequestQuery,
   literalFetchRequestConstructorUrl,
 } from "./javascript/javascriptNetworkRequests.js";
@@ -24,7 +25,7 @@ import {
 } from "./javascript/javascriptSemanticTraversal.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascript/javascriptSemanticAnalysis.js";
 import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticReceiverFacts.js";
-import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
 import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
   stringValue,
@@ -33,6 +34,7 @@ import {
   staticObjectProperty,
   staticObjectPropertyNames,
   unwrapJavaScriptExpression,
+  unwrapPureJavaScriptSequenceExpression,
 } from "./javascript/javascriptAstValues.js";
 import {
   STATIC_ROUTE_CALL_NAMES,
@@ -46,7 +48,7 @@ import {
   resolveSpecifier,
   isUrlLikeModuleSpecifier,
 } from "./webBundleAnalyzerAst.js";
-import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkEndpoints.js";
+import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
 import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
@@ -103,13 +105,15 @@ export const analyzeScript = (
   const isMapLookup = (
     node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   ): boolean => {
-    const proof = isIntrinsicMapLookup(node, index.bindings);
+    const proof = isIntrinsicKeyedCollectionLookup(node, index.bindings);
     if (proof !== undefined) return proof;
     if (!mutationFactsIndexed) {
       completeSemanticSteps(index.indexMemberMutationFactsSteps());
       mutationFactsIndexed = true;
     }
-    return isIntrinsicMapLookup(node, index.bindings, index) === true;
+    return (
+      isIntrinsicKeyedCollectionLookup(node, index.bindings, index) === true
+    );
   };
   const isXhrRequest = createXhrOpenRequestQuery(index);
   const rpc = createJavaScriptRpcScan(
@@ -149,6 +153,15 @@ export const analyzeScript = (
       endpoint.resolution === "partial"
         ? endpoint.value
         : sanitizeEndpointCandidate(endpoint.value);
+    if (value === null) {
+      addUnresolvedEndpoint(
+        script,
+        accumulator,
+        endpoint.mechanism,
+        endpoint.node,
+      );
+      continue;
+    }
     const key = compositeKey([
       "sdk-finding",
       script.script_key,
@@ -207,8 +220,6 @@ export const analyzeScript = (
     });
   if (index.bindings.observations.returnedReferenceWidenings.size > 0)
     accumulator.widenedScripts.push(script.script_key);
-  // Finishing route recovery can itself exhaust a getter or alias budget.
-  // Snapshot the evaluator's facts only after every consumer has finished.
   const routeFacts = completeSemanticSteps(routeScan.finishSteps());
   const { bindings } = index;
   const reached = new Set([
@@ -310,8 +321,21 @@ const inspectNode = (
   const mapLookup = isMapLookup(node);
   const xhrRequest = isXhrRequest(node);
   const knownRequest = isBrowserNetworkRequest(node, bindings) || xhrRequest;
+  // A pure comma expression drops Navigator's receiver. Preserve the ambient
+  // method as a candidate while excluding a source-local Navigator.
+  const receiverlessBeacon =
+    name === "navigator.sendBeacon" &&
+    !t.isNewExpression(node) &&
+    t.isSequenceExpression(unwrapJavaScriptExpression(node.callee).node) &&
+    isUnmodifiedGlobalReference(
+      unwrapPureJavaScriptSequenceExpression(node.callee),
+      bindings,
+      ["navigator", "sendBeacon"],
+    );
   const networkEndpoint =
-    endpoint !== undefined && !mapLookup
+    endpoint !== undefined &&
+    !mapLookup &&
+    (knownRequest || !isNetworkRequestSpelling(name) || receiverlessBeacon)
       ? { ...endpoint, kind: knownRequest ? "endpoint" : endpoint.kind }
       : undefined;
   if (endpoint === undefined && knownRequest && !mapLookup)
@@ -341,7 +365,6 @@ const inspectNode = (
     addWebMcpDeclaration(script, node, accumulator);
 };
 
-/** Match exact WebMCP receiver and method properties without flattening keys. */
 const isWebMcpRegistrationCallee = (callee: t.Node): boolean => {
   const method = unwrapJavaScriptExpression(callee).node;
   if (!t.isMemberExpression(method) && !t.isOptionalMemberExpression(method))
@@ -395,6 +418,7 @@ const addEndpointCandidate = (
   accumulator: AnalysisAccumulator,
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) return;
   const detector = `call:${name}:unverified-network-receiver`;
   const key = compositeKey([
     "endpoint-candidate",
@@ -402,8 +426,6 @@ const addEndpointCandidate = (
     value,
     detector,
   ]);
-  // This is a per-script candidate inventory, not a callsite list. Keep the
-  // first representative source position without multiplying inline records.
   addFindingOnce(accumulator, key, () =>
     accumulator.inferences.push({
       kind: "endpoint_candidate",
@@ -414,12 +436,6 @@ const addEndpointCandidate = (
   );
 };
 
-/**
- * A proven browser request whose URL the callee spelling did not classify:
- * the URL is XMLHttpRequest `open`'s second argument, otherwise the first.
- * A recoverable URL literal is an endpoint. Other present arguments retain
- * an unknown endpoint at their call site.
- */
 const addProvenRequestEndpoint = (
   script: IncludedScript,
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
@@ -441,6 +457,15 @@ const addProvenRequestEndpoint = (
     });
     return;
   }
+  addUnresolvedEndpoint(script, accumulator, mechanism, node);
+};
+
+const addUnresolvedEndpoint = (
+  script: IncludedScript,
+  accumulator: AnalysisAccumulator,
+  mechanism: string,
+  node: t.Node,
+): void => {
   const site = location(script.script_key, node);
   addFindingOnce(
     accumulator,
@@ -470,6 +495,11 @@ const addFinding = (
   },
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) {
+    if (collection === "endpoints")
+      addUnresolvedEndpoint(script, accumulator, mechanism, node);
+    return;
+  }
   const key = `finding\0${mechanism}\0${script.script_key}\0${value}`;
   addFindingOnce(accumulator, key, () =>
     accumulator[collection].push({
@@ -544,9 +574,6 @@ const addWebMcpDeclaration = (
     schema_property_names: [...new Set(schemaPropertyNames)].sort(),
     schema_property_names_coverage: schemaPropertyNamesCoverage,
   };
-  // Deduplicate the metadata we return, preserving omission and descriptions.
-  // Property names are a variable-length source-derived list: NUL-joins
-  // would collapse ["a\0b"] with ["a", "b"] and drop a declaration.
   const key = compositeKey(["webmcp", script.script_key, metadata]);
   addFindingOnce(accumulator, key, () =>
     accumulator.webMcp.push({
@@ -557,7 +584,6 @@ const addWebMcpDeclaration = (
   );
 };
 
-/** Inferences read from script text alone, without syntax or semantic facts. */
 export const scriptTextInferences = (
   script: IncludedScript,
 ): AnalysisAccumulator["inferences"] => {

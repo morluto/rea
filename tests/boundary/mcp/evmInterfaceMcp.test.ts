@@ -409,7 +409,6 @@ it("returns the exact inferred interface summary while preserving complete defau
   );
   expect(derived.evidence_id).not.toBe(original.evidence_id);
   expect(derived.evidence_links).toEqual([original.evidence_id]);
-  // Retention and paging do not make inferred candidates more certain.
   expect(original.confidence).toBe("inferred");
   expect(derived.confidence).toBe("inferred");
   const { hex: _hex, ...bytecode } = value.bytecode;

@@ -178,8 +178,6 @@ export const startStorageSite = async () => {
     origin: `http://127.0.0.1:${port}`,
     close: async () => {
       server.close();
-      // Chrome can leave speculative TCP connections without an HTTP request;
-      // server.close() alone waits indefinitely for those owned sockets.
       server.closeAllConnections();
       await once(server, "close");
     },
@@ -197,7 +195,6 @@ const assertContainsState = (text, id, expected) => {
   assert.deepEqual(JSON.parse(match[1]), expected);
 };
 
-/** Verify one-time local/session storage initialization on a real Chromium. */
 export async function verifyScenarioStorage({
   executable,
   endpoint,
@@ -438,8 +435,6 @@ const verifyCallerDebuggerPause = async (caller, origin, scenario) => {
       resolve(callFrameId);
     };
   });
-  // CdpConnection refuses an unregistered event name at subscription and
-  // hands each listener only the registered parse of its event.
   const unsubscribeParsed = caller.onRegisteredEvent(
     "Debugger.scriptParsed",
     (registered) => {
@@ -681,8 +676,6 @@ const restoreTarget = async (connection, url) => {
     assert.equal(navigation.errorText, undefined);
     assert.equal(typeof navigation.loaderId, "string");
     loaderId = navigation.loaderId;
-    // A URL changes at commit, before old child frames have been retired.
-    // Do not hand the shared page to the next verifier until this load ends.
     if (!loaded.has(loaderId))
       await raceWithTimeout(load, 10_000, () => {
         throw new Error(
