@@ -1,10 +1,10 @@
+import { zipLogicalPath as pythonWheelLogicalPath } from "../zipLogicalPath.js";
 import { expect, it } from "vitest";
 
 import {
   expandPythonWheelFilenameTags,
   parsePythonWheelFilename,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
 } from "./wheel.js";
 
 it("reads the components of a wheel file name on either path separator", () => {

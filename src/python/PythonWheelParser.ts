@@ -1,3 +1,4 @@
+import { zipLogicalPath as pythonWheelLogicalPath } from "../domain/zipLogicalPath.js";
 import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 
@@ -17,7 +18,6 @@ import {
   PYTHON_WHEEL_FORMAT,
   PYTHON_WHEEL_RECORD_ALGORITHMS,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
   type InspectPythonWheelInput,
   type PythonWheel,
   type PythonWheelRecordAlgorithm,

@@ -1,3 +1,4 @@
+import { zipLogicalPath as vsixPackageLogicalPath } from "../domain/zipLogicalPath.js";
 import { nonBlankString as commandTitleText } from "../domain/nonBlankString.js";
 import { posix } from "node:path";
 import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
@@ -59,7 +60,6 @@ import {
   isVsixInterestingMemberKind,
   vsixActivationIsEager,
   vsixMemberMagicKind,
-  vsixPackageLogicalPath,
   vsixPackagePathKind,
   vsixPackagePathTraverses,
   type InspectVsixPackageInput,
@@ -1197,11 +1197,13 @@ export const parseVsixPackage = async (
           "max_manifest_bytes",
         );
       } catch (cause: unknown) {
-        if (!(
-          cause instanceof ParseFailureError &&
-          cause.failure.kind === "limit" &&
-          cause.failure.limit?.name === "max_manifest_bytes"
-        ))
+        if (
+          !(
+            cause instanceof ParseFailureError &&
+            cause.failure.kind === "limit" &&
+            cause.failure.limit?.name === "max_manifest_bytes"
+          )
+        )
           throw cause;
         mainDirectoryMain = { kind: "unread" };
         limitations.push(
