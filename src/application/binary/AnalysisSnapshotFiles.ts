@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
 import {
-  prepareSnapshotEntry,
+  prepareOwnedSnapshotEntry,
   parsePreparedAnalysisSnapshot,
   type PreparedSnapshotEntry,
   serializeAnalysisSnapshot,
@@ -123,7 +123,7 @@ const snapshotEntryReader = (kind: "provider" | "workflow") => {
     accept: (value) => {
       if (failure !== undefined) return;
       try {
-        entries.push(prepareSnapshotEntry(value, kind));
+        entries.push(prepareOwnedSnapshotEntry(value, kind));
       } catch (cause: unknown) {
         throw locateEntryFailure(cause, collection, entries.length);
       }
