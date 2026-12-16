@@ -1,3 +1,4 @@
+import { compareUtf16Strings as compare } from "../canonicalOrdering.js";
 import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 import type { MachoReadFailure } from "./machoContainer.js";
@@ -280,7 +281,7 @@ interface ProcessContext {
   readonly root: string;
   readonly processIdentity: Pick<
     MachoSlice,
-    "architecture" | "cpu_type" | "cpu_subtype"
+    "architecture" | "cpu_type" | "cpu_subtype" | "platforms"
   >;
   readonly searchOverrides: readonly DyldSearchOverride[];
   readonly environmentRoots: Set<string>;
@@ -848,6 +849,7 @@ export const traceDylibLoading = async (
               architecture: slice.architecture,
               cpu_type: slice.cpu_type,
               cpu_subtype: slice.cpu_subtype,
+              platforms: slice.platforms,
             },
             searchOverrides,
             environmentRoots,
@@ -903,6 +905,3 @@ const withoutDependencies = (
   dyld_environment: slice.dyld_environment,
   code_signature_present: slice.code_signature_present,
 });
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

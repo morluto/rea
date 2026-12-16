@@ -4,6 +4,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { expect, it, vi } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 
 import {
   freezeJsonSnapshot,
@@ -27,6 +28,7 @@ import {
   analysisViewLayoutFixture,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
   createImmutableJavaScriptApplicationGraphSteps,
@@ -43,6 +45,12 @@ import {
 } from "./analysisViewRequest.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  NATIVE_INVENTORY_OPERATIONS,
+  NATIVE_OBSERVATION_OPERATIONS,
+} from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
 
@@ -330,6 +338,43 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
   expect(silent.value).toMatchObject({
     summary: { facet_availability: null, counts: { comments: 0 } },
   });
+});
+
+it("requires each retained view operation's declared parent Evidence predicate", () => {
+  const analysisParents = new Set<string>([
+    ...NATIVE_OBSERVATION_OPERATIONS,
+    ...NATIVE_INVENTORY_OPERATIONS,
+    "analyze_function",
+    "procedure_references",
+    "procedure_pseudo_code",
+    "inspect_native_instruction",
+    "trace_feature",
+    "batch_decompile",
+    "read_bytes",
+  ]);
+  const requiredPredicate = (operation: string) => {
+    const result = projectAnalysisView(
+      { ...nativeParent(), operation, predicateType: "rea.unrelated" },
+      { kind: "summary" },
+    );
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      return undefined;
+    const [issue] = result.error.issues;
+    return issue?.path.join(".") === "source.predicate_type"
+      ? issue.expected
+      : undefined;
+  };
+  for (const operation of Object.keys(RETAINED_VIEW_OPERATIONS))
+    expect({ operation, predicate: requiredPredicate(operation) }).toEqual({
+      operation,
+      predicate:
+        operation === "match_native_functions"
+          ? "rea.native-function-matching"
+          : analysisParents.has(operation)
+            ? "rea.analysis"
+            : undefined,
+    });
+  expect(requiredPredicate("unregistered_operation")).toBeUndefined();
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
@@ -1329,20 +1374,14 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
   ).toBe(false);
 });
 
-const complete = <Value>(steps: Generator<void, Value>): Value => {
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 it("reuses authenticated graphs while rejecting malformed metadata and imported companions", () => {
   const analysis = analysisViewJavaScriptAnalysis();
   const { graph_id: _applicationId, ...application } = analysis.graph;
-  const graph = complete(
+  const graph = completeSteps(
     createImmutableJavaScriptApplicationGraphSteps(application),
   );
   const { graph_id: _semanticId, ...semantic } = analysis.semantic_graph;
-  const semanticGraph = complete(
+  const semanticGraph = completeSteps(
     sealTransferredJavaScriptSemanticGraphSteps({
       ...semantic,
       application_graph_id: graph.graph_id,
@@ -2249,6 +2288,113 @@ const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
   return { analysis, unsealed, sealedResult, sealed, sealedNodes };
 };
+
+it("pages retained direct importers in module order for mutable and sealed Evidence", () => {
+  const base = interleavedFactsJavaScriptAnalysis();
+  const nodeForTag = (tag: string) =>
+    base.graph.nodes.find((node) =>
+      node.observations.some(({ properties }) => properties.tag === tag),
+    );
+  const asset = nodeForTag("asset-a-1");
+  const firstModule = nodeForTag("mod-b-1");
+  const secondModule = nodeForTag("mod-d-1");
+  const nonImporter = nodeForTag("asset-b-2");
+  if (!asset || !firstModule || !secondModule || !nonImporter)
+    throw new Error("missing expected module fixtures");
+  const importEdge = (
+    source: typeof firstModule,
+    target: typeof firstModule,
+    label: string,
+    relation: "imports" | "calls" = "imports",
+  ) =>
+    createJavaScriptApplicationEdge({
+      relation,
+      source_node_id: source.node_id,
+      target_node_id: target.node_id,
+      properties: { label },
+      evidence: source.observations[0]!.evidence,
+    });
+  const { graph_id: _id, ...graphFields } = base.graph;
+  const analysis = analysisViewBindJavaScriptGraphs(
+    base,
+    createJavaScriptApplicationGraph({
+      ...graphFields,
+      edges: [
+        importEdge(secondModule, asset, "first edge"),
+        importEdge(firstModule, asset, "one binding"),
+        importEdge(firstModule, asset, "another binding"),
+        importEdge(asset, firstModule, "other target"),
+        importEdge(nonImporter, asset, "another relation", "calls"),
+      ],
+    }),
+  );
+  const { sealed, unsealed } = factViewParents(analysis);
+  const matching = { imports_node_id: asset.node_id };
+  const orderedImporters = [firstModule.node_id, secondModule.node_id].sort();
+  const cases = [
+    {
+      where: matching,
+      offset: 0,
+      total: 2,
+      next: 1,
+      nodeIds: orderedImporters.slice(0, 1),
+    },
+    {
+      where: matching,
+      offset: 1,
+      total: 2,
+      next: null,
+      nodeIds: orderedImporters.slice(1),
+    },
+    {
+      where: { ...matching, path: "a.js" },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [firstModule.node_id],
+    },
+    {
+      where: { ...matching, kind: "javascript-asset" as const },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+    {
+      where: { imports_node_id: firstModule.node_id },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [asset.node_id],
+    },
+    {
+      where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+  ];
+  for (const { where, offset, total, next, nodeIds } of cases) {
+    const view = moduleReferencesPage(where, offset, 1);
+    const cold = projectAnalysisView(unsealed, view);
+    const cached = projectAnalysisView(sealed, view);
+    expect(cached).toEqual(cold);
+    if (!cached.ok) throw cached.error;
+    if (cached.value.kind !== "javascript")
+      throw new Error("expected a JavaScript module reference page");
+    expect(cached.value.rows.map((row) => row.node_id)).toEqual(nodeIds);
+    if ("path" in where)
+      expect(cached.value.rows.map((row) => row.path)).toEqual([where.path]);
+    expect(cached.value.coverage).toMatchObject({ total, next_offset: next });
+  }
+  expect(
+    inspectAnalysisViewInputSchema.safeParse({
+      source: { kind: "retained-evidence", evidence_id: sealed.evidenceId },
+      view: moduleReferencesPage({ imports_node_id: "filename.js" }, 0, 1),
+    }).success,
+  ).toBe(false);
+});
 
 it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =

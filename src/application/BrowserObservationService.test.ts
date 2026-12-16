@@ -35,6 +35,7 @@ const input = {
   },
   allowed_origins: [],
 };
+const listInput = { ...input, allowed_file_paths: [] };
 
 const report: BrowserTargetList = {
   browser: {
@@ -60,7 +61,7 @@ const provider = (
 it("keeps live browser inventory Evidence observed with external-service authority", async () => {
   const result = await listBrowserTargets(
     provider(async () => ok(report)),
-    input,
+    listInput,
   );
   expect(result).toMatchObject({
     ok: true,
@@ -79,7 +80,7 @@ it("retains completed browser inventory Evidence when the provider completes aft
       controller.abort();
       return ok(report);
     }),
-    input,
+    listInput,
     { signal: controller.signal },
   );
   expect(result.ok).toBe(false);
@@ -99,7 +100,7 @@ it("does not let late cancellation hide invalid completed browser output", async
   } as unknown as BrowserTargetList;
   const output = await listBrowserTargets(
     provider(async () => ok(malformed)),
-    input,
+    listInput,
   );
   expectOutputError(output);
 
@@ -109,7 +110,7 @@ it("does not let late cancellation hide invalid completed browser output", async
       controller.abort();
       return ok(malformed);
     }),
-    input,
+    listInput,
     { signal: controller.signal },
   );
   expectOutputError(late);
@@ -310,7 +311,7 @@ it("preserves a prior caller reason without admitting browser work", async () =>
     provider(async () => {
       throw new Error("Cancelled inventory must not start");
     }),
-    input,
+    listInput,
     { signal: AbortSignal.abort(reason) },
   );
   if (result.ok) throw new Error("Expected cancelled inventory");

@@ -61,6 +61,70 @@ const COMPONENT_MARKERS = [
     name: "Microsoft Visual C++ runtime",
     category: "runtime-library" as const,
   },
+  // Third-party service SDKs, by the libraries and frameworks they ship as.
+  // Crashpad and Squirrel.Mac are left out: Chromium and Electron ship them
+  // whether or not the application reports crashes or updates itself.
+  {
+    expression:
+      /(?:^|\/)(?:(?:lib)?sentry\.(?:dll|so|dylib)|sentry\.framework)$/iu,
+    name: "Sentry",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:bugsplat(?:rc)?(?:64)?\.dll|bssndrpt(?:64)?\.exe)$/iu,
+    name: "BugSplat",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression: /(?:^|\/)(?:firebase)?crashlytics\.framework$/iu,
+    name: "Firebase Crashlytics",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression: /(?:^|\/)bugsnag\.(?:dll|framework)$/iu,
+    name: "Bugsnag",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:microsoft\.appcenter\.crashes\.dll|appcentercrashes\.framework)$/iu,
+    name: "App Center Crashes",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:microsoft\.appcenter\.analytics\.dll|appcenteranalytics\.framework)$/iu,
+    name: "App Center Analytics",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)firebaseanalytics\.framework$/iu,
+    name: "Firebase Analytics",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)mixpanel\.framework$/iu,
+    name: "Mixpanel",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)sparkle\.framework$/iu,
+    name: "Sparkle",
+    category: "auto-update" as const,
+  },
+  {
+    expression: /(?:^|\/)winsparkle\.dll$/iu,
+    name: "WinSparkle",
+    category: "auto-update" as const,
+  },
+  {
+    // Electron-builder puts the packaged update feed configuration in resources.
+    expression: /(?:^|\/)resources\/app-update\.yml$/iu,
+    name: "electron-updater configuration",
+    fileKind: "file" as const,
+    category: "auto-update" as const,
+  },
 ] as const;
 
 /** Runtime facades a self-contained .NET or Mono release ships beside its own code. */
@@ -88,7 +152,9 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
     }),
   );
   const depth = (file: DesktopFile): number => file.path.split("/").length;
-  const shallowest = Math.min(...executables.map(depth));
+  let shallowest = Infinity;
+  for (const file of executables)
+    shallowest = Math.min(shallowest, depth(file));
   return executables.filter((file) => depth(file) === shallowest);
 };
 
@@ -150,6 +216,8 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
         case "unity-assembly-reference":
           hasUnityRef = true;
           break;
+        case "dotnet-deps-manifest":
+          break;
         case "unity-il2cpp-backup-convention":
           hasIl2cppBackup = true;
           break;
@@ -207,9 +275,14 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       for (const group of matchedGroups) group.push(file);
       matchedGroups.clear();
     }
-    for (let i = 0; i < COMPONENT_MARKERS.length; i++)
-      if (COMPONENT_MARKERS[i]!.expression.test(file.path))
+    for (let i = 0; i < COMPONENT_MARKERS.length; i++) {
+      const marker = COMPONENT_MARKERS[i]!;
+      if (
+        (!("fileKind" in marker) || marker.fileKind === file.kind) &&
+        marker.expression.test(file.path)
+      )
         classified.markerBasis[i]!.push(file);
+    }
   }
 
   return classified;
@@ -341,18 +414,15 @@ export const projectDesktopApplication = (
   ) => {
     const key = `${operation}:${reason}`;
     const group = deferred.get(key);
-    deferred.set(
-      key,
-      group === undefined
-        ? {
-            operation,
-            reason,
-            count: 1,
-            example_file_id: file.file_id,
-            rationale,
-          }
-        : { ...group, count: group.count + 1 },
-    );
+    if (group !== undefined) group.count++;
+    else
+      deferred.set(key, {
+        operation,
+        reason,
+        count: 1,
+        example_file_id: file.file_id,
+        rationale,
+      });
   };
   const protobufRuntime = files.some(
     (file) => baseName(file.path).toLowerCase() === "google.protobuf.dll",

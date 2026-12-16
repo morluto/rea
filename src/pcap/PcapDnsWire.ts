@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { isIPv4, isIPv6 } from "node:net";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -59,7 +60,7 @@ const fields = (source: unknown): Map<string, unknown[]> => {
           result.set(key, values);
         }
         if (key === "dns.id_raw") values.push(field);
-        else if (Array.isArray(field)) values.push(...field);
+        else if (Array.isArray(field)) appendAll(values, field);
         else values.push(field);
       }
       for (let index = keys.length - 1; index >= 0; index -= 1) {

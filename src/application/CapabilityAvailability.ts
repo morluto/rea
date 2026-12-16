@@ -37,8 +37,17 @@ export interface CapabilityAvailabilityFacts {
   readonly optionalFeatures?: OptionalAvailabilityFeatures;
 }
 
+export type ProcessPrerequisites = Pick<
+  AvailabilityPolicy,
+  "ownedProcessAvailability"
+>;
+
 /** Provider-owned live probes used by session discovery. */
 export interface CapabilityAvailabilityProbes {
+  readonly processPrerequisites?: (
+    signal: AbortSignal,
+    tools: { readonly javascript: boolean; readonly capture: boolean },
+  ) => Promise<ProcessPrerequisites>;
   readonly androidAnalysisAvailability: (
     signal: AbortSignal,
   ) => Promise<ProviderAvailability>;

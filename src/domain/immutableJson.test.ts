@@ -346,3 +346,15 @@ describe("borrowing a parsed JSON snapshot", () => {
     ).toBe(false);
   });
 });
+
+it("keeps a parsed object even if it inherits the array prototype and copies all descriptors", () => {
+  const source = freezeJsonSnapshot({ rows: [1, 2] });
+  const rows: unknown = Object.create(Array.prototype, {
+    0: { value: 1, enumerable: true },
+    1: { value: 2, enumerable: true },
+    length: { value: 2 },
+  });
+  expect(JSON.stringify(rows)).toBe('{"0":1,"1":2}');
+  expect(canBorrowParsedJsonSnapshot(source, { rows })).toBe(false);
+  expect(canBorrowParsedJsonSnapshot(source, { rows: [1, 2] })).toBe(true);
+});

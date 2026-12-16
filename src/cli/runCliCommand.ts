@@ -32,7 +32,6 @@ import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
 } from "./cliEvidencePublication.js";
-import { rebindLoggedCliFailure } from "../cliLogging.js";
 import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "../recordedCliCommandRegistrations.js";
 import {
   cliRefusalSpelling,
@@ -135,9 +134,12 @@ export const runCliCommand = async (
   const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
-  const update = human
-    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-    : undefined;
+  // Terminal notices may accompany an implicit full envelope.
+  const update =
+    stdoutIsTerminal &&
+    !structuredOutputRequested({ ...controls, fullOutput: false })
+      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+      : undefined;
   const cta =
     update === undefined
       ? undefined
@@ -176,7 +178,7 @@ export const runCliCommand = async (
           };
           // Refusal recovery is rendered in this command's spelling.
           const rawValue = await runWithAnalysisRefusalSpelling(
-            cliRefusalSpelling(projection),
+            cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
@@ -184,10 +186,12 @@ export const runCliCommand = async (
                 stdoutIsTerminal,
               }),
           );
-          const value = projectCliCommandOutput(rawValue, projection);
-          rebindLoggedCliFailure(rawValue, value);
+          if (rawValue.failure !== undefined) process.exitCode ||= 1;
+          const delivered = rawValue.projectFailure((value) =>
+            projectCliCommandOutput(value, projection),
+          );
           if (!output.handled)
-            await output.write(value, {
+            await output.write(delivered, {
               command: entry.name,
               duration: `${Math.round(performance.now() - started)}ms`,
               renderOutput:

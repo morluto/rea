@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { CanonicalDigestError } from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonStringChunkEnd } from "./jsonSerialization.js";
+import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
@@ -33,20 +33,19 @@ export function* canonicalJsonDigestSteps(
   const hash = createHash("sha256");
   const ancestors = new Set<object>();
   const stack: DigestFrame[] = [{ kind: "value", value }];
-  const encodedKeys = new Map<string, string>();
-  // Keep reusable key encodings within one existing digest-buffer quantum.
-  let remainingKeyCodeUnits = 8192;
+  const encodedKeys = new JsonKeyEncoder();
   let buffered = "";
   let flushed = false;
+  const flush = (): void => {
+    if (counted !== undefined)
+      counted.bytes += Buffer.byteLength(buffered, "utf8");
+    hash.update(buffered);
+    buffered = "";
+    flushed = true;
+  };
   const emit = (part: string): void => {
     buffered += part;
-    if (buffered.length >= 8192) {
-      if (counted !== undefined)
-        counted.bytes += Buffer.byteLength(buffered, "utf8");
-      hash.update(buffered);
-      buffered = "";
-      flushed = true;
-    }
+    if (buffered.length >= 8192) flush();
   };
   try {
     while (stack.length > 0) {
@@ -101,7 +100,8 @@ export function* canonicalJsonDigestSteps(
           continue;
         }
         if (frame.written++ > 0) emit(",");
-        if (key.length > 8192) {
+        const encodedKey = encodedKeys.encode(key);
+        if (encodedKey === undefined) {
           emit('"');
           stack.push(
             frame,
@@ -110,14 +110,6 @@ export function* canonicalJsonDigestSteps(
             { kind: "string", value: key, index: 0 },
           );
           continue;
-        }
-        let encodedKey = encodedKeys.get(key);
-        if (encodedKey === undefined) {
-          encodedKey = JSON.stringify(key);
-          if (encodedKey.length <= remainingKeyCodeUnits) {
-            encodedKeys.set(key, encodedKey);
-            remainingKeyCodeUnits -= encodedKey.length;
-          }
         }
         emit(encodedKey);
         emit(":");
@@ -163,11 +155,7 @@ export function* canonicalJsonDigestSteps(
         }
       }
     }
-    if (buffered !== "") {
-      if (counted !== undefined)
-        counted.bytes += Buffer.byteLength(buffered, "utf8");
-      hash.update(buffered);
-    }
+    if (buffered !== "") flush();
     return hash.digest("hex");
   } finally {
     stack.length = 0;

@@ -357,11 +357,18 @@ const frameworkRootOf = (path: string): string | null => {
 };
 
 const relativeInside = (root: string, path: string): string | null => {
+  // Windows accepts either separator in a caller-selected path; compare both
+  // sides in the platform form so a forward-slash spelling of the same file
+  // stays inside instead of reading as a symlink escape.
+  const platformRoot = root.split("/").join(sep);
+  const platformPath = path.split("/").join(sep);
   // Keep dot segments until resolveInside has followed preceding symlinks.
   // Lexical normalization would select a different file for link/../ paths.
-  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  if (!path.startsWith(prefix)) return null;
-  const value = path.slice(prefix.length);
+  const prefix = platformRoot.endsWith(sep)
+    ? platformRoot
+    : `${platformRoot}${sep}`;
+  if (!platformPath.startsWith(prefix)) return null;
+  const value = platformPath.slice(prefix.length);
   return value === "" ? null : value.split(sep).join("/");
 };
 

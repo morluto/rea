@@ -4,7 +4,7 @@ import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
 import { identifierCharacterClasses } from "../../domain/analysisView/environmentManifestSpelling.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
-import { matchesClockFormat } from "../../domain/analysisView/environmentStateWriteClockFormats.js";
+import { matchesClockFormat } from "../../domain/environment/environmentStateWriteClockFormats.js";
 import {
   composedPartText,
   composedValue,
@@ -15,7 +15,7 @@ import {
   readClock,
   type ClockFormat,
   type ClockReading,
-} from "../../domain/analysisView/environmentStateWriteValues.js";
+} from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayedBody } from "./environmentSource.js";
 import {

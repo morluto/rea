@@ -59,6 +59,12 @@ const ARM_CPU_ARCH_NAMES: Readonly<Record<number, string>> = {
 const armCpuArchName = (value: number): string =>
   ARM_CPU_ARCH_NAMES[value] ?? `an unknown architecture (${value})`;
 
+/** Keep family recognition separate from the deliberately bounded Ghidra lane. */
+const isArmElf = (target: BinaryTarget) =>
+  target.kind === "executable" &&
+  target.format === "elf" &&
+  target.architecture === "arm";
+
 /**
  * Verified 32-bit ARM admission: little-endian ELF32 ET_EXEC with EABI5 whose
  * .ARM.attributes declare Tag_CPU_arch v7 with the Application profile, and
@@ -70,17 +76,10 @@ const armCpuArchName = (value: number): string =>
  * answers for ARM/Thumb-2 interworked images, and neither the EABI version
  * nor the arch enum alone identifies the CPU variant.
  */
-
-/** Keep family recognition separate from the deliberately bounded Ghidra lane. */
 export const ghidraArmUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
-  if (
-    target.kind !== "executable" ||
-    target.format !== "elf" ||
-    target.architecture !== "arm"
-  )
-    return null;
+  if (!isArmElf(target)) return null;
   const metadata = target.arm;
   if (metadata === undefined)
     return "ARM analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
@@ -121,10 +120,7 @@ export const ghidraArmUnsupportedReason = (
 export const ghidraArmLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  target.kind === "executable" &&
-  target.format === "elf" &&
-  target.architecture === "arm" &&
-  ghidraArmUnsupportedReason(target) === null
+  isArmElf(target) && ghidraArmUnsupportedReason(target) === null
     ? { languageId: "ARM:LE:32:v7", compilerSpecId: "default" }
     : undefined;
 
@@ -132,13 +128,7 @@ export const ghidraArmLanguageOverride = (
 export const ghidraArmProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => {
-  if (
-    target.kind !== "executable" ||
-    target.format !== "elf" ||
-    target.architecture !== "arm" ||
-    target.arm === undefined
-  )
-    return {};
+  if (!isArmElf(target) || target.arm === undefined) return {};
   return {
     arm_elf: {
       elf_class: target.arm.elfClass,

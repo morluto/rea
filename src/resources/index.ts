@@ -57,6 +57,7 @@ export {
   artifactFormatFailure,
   malformedArtifact,
   malformedArtifactFor,
+  truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
   readFailureError,
@@ -100,7 +101,7 @@ export type {
 } from "./ArtifactResourceScope.js";
 export {
   selectedFileRequirement,
-  closeArtifactResources,
+  closeArtifactScope,
   artifactFileCleanupError,
   withArtifactCleanupFailure,
   artifactFileCancellationError,
@@ -113,7 +114,10 @@ export {
   stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
+export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
 export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
   fileAccessFailureReason,
@@ -152,6 +156,12 @@ export {
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
 } from "./ArtifactPaths.js";
+export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
+export {
+  MachoTargetSourceVerificationFailure,
+  withMachoTargetSource,
+} from "./MachoTargetSource.js";
+export type { MachoTargetSource } from "./MachoTargetSource.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -177,6 +187,8 @@ export {
   readBoundedZipMember,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,

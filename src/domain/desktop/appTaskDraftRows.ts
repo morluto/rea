@@ -49,6 +49,14 @@ const rowWhere = (
     }),
   );
 
+/** Preserve the first position of each column, including repeated names. */
+const columnPositions = (columns: readonly string[]) => {
+  const positions = new Map<string, number>();
+  for (const [index, column] of columns.entries())
+    if (!positions.has(column)) positions.set(column, index);
+  return positions;
+};
+
 /** Index keyed rows and expressible predicates for the remaining rows. */
 const indexRows = (table: TableView) => {
   const keyed = new Map<string, readonly JsonValue[]>();
@@ -84,6 +92,7 @@ export const rowSuggestions = (
     )
       continue;
     const old = previousTable ?? { ...table, rows: [] };
+    const tableLocation = { file, table: name };
     // Judge the predicate after volatile values are omitted, using the same
     // matching semantics as the evaluator rather than raw row positions.
     const push = (
@@ -104,52 +113,49 @@ export const rowSuggestions = (
           ? countTaskRows(old.columns, previousRows, where) === 0
           : countTaskRows(table.columns, table.rows, where) === 0
       )
-        suggestions.push({ kind, file, table: name, where });
+        suggestions.push({ kind, ...tableLocation, where });
     };
     const oldRows = indexRows(old);
     const newRows = indexRows(table);
+    const currentPositions = columnPositions(table.columns);
+    const priorPositions = columnPositions(old.columns);
+    const currentKeys = new Set(table.key);
+    const priorKeys = new Set(old.key);
     for (const [id, row] of newRows.keyed) {
       const previous = oldRows.keyed.get(id);
       const includeColumn =
         previous === undefined
-          ? (column: string) => !table.key.includes(column)
+          ? (column: string) => !currentKeys.has(column)
           : (column: string) =>
-              table.key.includes(column) ||
-              JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]);
+              currentKeys.has(column) ||
+              JSON.stringify(row[currentPositions.get(column)!]) !==
+                JSON.stringify(previous[priorPositions.get(column) ?? -1]);
       push("row_present", rowWhere(table, row, includeColumn), previous);
     }
     for (const [id, row] of oldRows.keyed)
       if (!newRows.keyed.has(id))
         push(
           "row_absent",
-          rowWhere(old, row, (column) => old.key.includes(column)),
+          rowWhere(old, row, (column) => priorKeys.has(column)),
         );
     const conditions = new Map([...newRows.conditions, ...oldRows.conditions]);
     for (const where of conditions.values()) {
       const previous = countTaskRows(old.columns, old.rows, where);
       const count = countTaskRows(table.columns, table.rows, where);
       if (previous === count) continue;
-      if (count === 0)
-        suggestions.push({ kind: "row_absent", file, table: name, where });
-      else if (previous === 0)
-        suggestions.push({ kind: "row_present", file, table: name, where });
-      else
-        suggestions.push({
-          kind: "row_count",
-          file,
-          table: name,
-          where,
-          equals: count,
-        });
+      const kind =
+        count === 0
+          ? "row_absent"
+          : previous === 0
+            ? "row_present"
+            : "row_count";
+      if (kind === "row_count")
+        suggestions.push({ kind, ...tableLocation, where, equals: count });
+      else suggestions.push({ kind, ...tableLocation, where });
     }
-    if (old.rows.length !== table.rows.length)
-      suggestions.push({
-        kind: "row_count",
-        file,
-        table: name,
-        equals: table.rows.length,
-      });
+    const equals = table.rows.length;
+    if (old.rows.length !== equals)
+      suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;
 };

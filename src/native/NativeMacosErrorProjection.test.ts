@@ -167,6 +167,12 @@ describe("parseEntitlements", () => {
   it("returns null value with no limitations when no XML plist envelope exists", () => {
     expect(parseEntitlements("Executable=/app/bin\n")).toEqual({
       value: null,
+      carplay: {
+        status: "unknown",
+        entitlements: [],
+        categories: [],
+        video_supported: null,
+      },
       limitations: [],
     });
   });
@@ -201,6 +207,42 @@ describe("parseEntitlements", () => {
       expect.stringContaining("1 negative-zero real value"),
       expect.stringContaining("1 XML scalar value"),
     ]);
+  });
+
+  it("projects CarPlay video support from codesign entitlement XML", () => {
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<plist version="1.0"><dict>',
+      "<key>com.apple.developer.carplay-video</key><true/>",
+      "<key>com.apple.developer.carplay-audio</key><true/>",
+      "<key>com.apple.security.app-sandbox</key><true/>",
+      "</dict></plist>",
+    ].join("\n");
+    expect(parseEntitlements(xml).carplay).toEqual({
+      status: "observed",
+      entitlements: [
+        {
+          entitlement: "com.apple.developer.carplay-audio",
+          category: "audio",
+          deprecated: false,
+          enabled: true,
+        },
+        {
+          entitlement: "com.apple.developer.carplay-video",
+          category: "video",
+          deprecated: false,
+          enabled: true,
+        },
+      ],
+      categories: ["audio", "video"],
+      video_supported: true,
+    });
+    expect(parseEntitlements("Executable=/app/bin\n").carplay).toEqual({
+      status: "unknown",
+      entitlements: [],
+      categories: [],
+      video_supported: null,
+    });
   });
 });
 

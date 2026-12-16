@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import * as t from "@babel/types";
 import { createHash } from "node:crypto";
@@ -31,6 +32,7 @@ import type {
   AnalyzeWebBundleInput,
   WebSourceMapItem,
   WebSourceMaps,
+  WebSourceMapFetchPartialObservation,
 } from "../domain/webBundleAnalysis.js";
 import {
   webSourceMapsSchema,
@@ -155,7 +157,7 @@ export const fetchWebSourceMaps = async (
     callerAbort.reason = signal?.reason;
     operationController.abort(callerAbort);
   };
-  signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const subscription = signal && addAbortListener(signal, abortFromCaller);
   const operationSignal = operationController.signal;
   const deadlineAt = performance.now() + fetchTimeoutMs;
   const budget = {
@@ -196,7 +198,7 @@ export const fetchWebSourceMaps = async (
     error.retainPartialObservation({
       kind: "web-source-map-fetch",
       source_maps: completedMaps(),
-    });
+    } satisfies WebSourceMapFetchPartialObservation);
   // Responses are fetched with bounded lookahead, but every budget is still
   // consumed in request order, so inclusion and limitations stay deterministic.
   // One response ahead, started when the current body is read: the next
@@ -319,7 +321,7 @@ export const fetchWebSourceMaps = async (
         new Error("Source-map operation finished before admission."),
       );
     clearTimeout(timeout);
-    signal?.removeEventListener("abort", abortFromCaller);
+    subscription?.[Symbol.dispose]();
   }
   if (outcome === undefined)
     outcome =

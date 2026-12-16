@@ -1,6 +1,6 @@
 import { NativeFixtureRunner } from "../../tests/fixtures/nativeCommands.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { truncate, writeFile } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { CPU, fatImage, machoImage } from "./apple/MachoImage.fixture.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
 import { err, ok } from "../domain/result.js";
@@ -355,6 +356,11 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
   const controller = new AbortController();
   const truncated = await reader.open(verified, controller.signal);
   const bufferedCaller = new AbortController();
+  bufferedCaller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
   const buffered = await reader.open(verified, bufferedCaller.signal);
   await truncate(path, 4097);
   const incomplete = { reason: "integrity", integrityCheck: "declared-size" };
@@ -394,6 +400,9 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
     bufferedCaller.abort(null);
     expect(buffered.destroyed).toBe(true);
     await expect(failure).resolves.toMatchObject([incomplete]);
+    await waitFor(() =>
+      expect(getEventListeners(bufferedCaller.signal, "abort")).toEqual([]),
+    );
   } finally {
     eof.release();
     try {

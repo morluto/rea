@@ -83,6 +83,13 @@ export class DrainingStdioTransport implements Transport {
     void this.close().catch(() => undefined);
   }
 
+  private readonly onStdoutClose = (): void => {
+    if (this.pendingWrites.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before write acknowledgement"),
+      );
+  };
+
   private readonly onStdoutError = (error: Error): void => {
     this.failDelivery(error);
   };
@@ -184,6 +191,7 @@ export class DrainingStdioTransport implements Transport {
   }
 
   async start(): Promise<void> {
+    if (this.closed) throw new Error("MCP stdio transport closed");
     if (this.started) throw new Error("DrainingStdioTransport already started");
     this.started = true;
     this.inner.onmessage = (message: JSONRPCMessage) => {
@@ -203,26 +211,19 @@ export class DrainingStdioTransport implements Transport {
       this.onerror?.(error);
     };
     this.inner.onclose = () => {
-      this.closed = true;
-      this.abortWrites(new Error("MCP stdio transport closed"));
-      this.stdout.off("error", this.onStdoutError);
-      if (this.drainTimer !== undefined) {
-        clearTimeout(this.drainTimer);
-        this.drainTimer = undefined;
-      }
-      this.detachStdin();
-      this.pendingCounts.clear();
-      this.sendingCounts.clear();
-      this.activeSends = 0;
+      this.clearClosedState();
       this.onclose?.();
     };
     this.stdout.on("error", this.onStdoutError);
+    this.stdout.on("close", this.onStdoutClose);
     try {
       await this.inner.start();
     } catch (cause: unknown) {
       this.stdout.off("error", this.onStdoutError);
+      this.stdout.off("close", this.onStdoutClose);
       throw cause;
     }
+    if (this.closed) return;
     this.stdin.pipe(this.proxyInput, { end: false });
     this.stdin.on("error", this.onStdinError);
     this.stdin.on("end", this.onStdinEnd);
@@ -268,12 +269,12 @@ export class DrainingStdioTransport implements Transport {
     }
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
+  private clearClosedState(): void {
     this.closed = true;
     this.abortWrites(new Error("MCP stdio transport closed"));
     // The SDK retains its own guard for errors from already queued writes.
     this.stdout.off("error", this.onStdoutError);
+    this.stdout.off("close", this.onStdoutClose);
     if (this.drainTimer !== undefined) {
       clearTimeout(this.drainTimer);
       this.drainTimer = undefined;
@@ -282,6 +283,11 @@ export class DrainingStdioTransport implements Transport {
     this.pendingCounts.clear();
     this.sendingCounts.clear();
     this.activeSends = 0;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.clearClosedState();
     this.proxyInput.destroy();
     await this.inner.close();
   }

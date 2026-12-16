@@ -13,7 +13,7 @@ import {
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpConnection } from "./CdpConnection.js";
-import type { CdpDomainWith } from "./protocol/CdpCommands.js";
+import type { CdpDomainDisableCommand } from "./protocol/CdpCommands.js";
 import {
   observedFrameUrl,
   type CdpFrameTree,
@@ -35,7 +35,17 @@ import {
 export interface CdpTargetSession {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;
+  readonly domainCleanup: ReadonlySet<CdpDomainDisableCommand>;
 }
+
+const createCdpTargetSession = (
+  connection: CdpConnection,
+  sessionId: string | undefined,
+): CdpTargetSession => ({
+  connection,
+  sessionId,
+  domainCleanup: connection.trackTargetDomains(sessionId),
+});
 
 /** The committed document a target session selected: root frame, loader and URL. */
 export interface CdpDocumentIdentity {
@@ -152,6 +162,14 @@ export interface CdpOpenedEndpoint {
   readonly reusableBrowserSocket?: boolean;
 }
 
+interface CdpEndpointOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly discoveryTimeoutMs?: number;
+  readonly commandTimeoutMs?: number;
+  readonly owner?: CdpTargetSessionOwner;
+  readonly reuseBrowserSocket?: boolean;
+}
+
 /**
  * Discover one passive browser endpoint through its selected transport. A
  * browser socket's handshake and discovery share one discovery deadline.
@@ -159,13 +177,14 @@ export interface CdpOpenedEndpoint {
 export const openCdpEndpoint = async (
   endpoint: BrowserObservationEndpoint,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  owner?: CdpTargetSessionOwner,
-  commandTimeoutMs?: number,
-  options?: { readonly reuseBrowserSocket?: boolean },
+  {
+    signal,
+    discoveryTimeoutMs = CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
+    commandTimeoutMs,
+    owner,
+    reuseBrowserSocket: requestReuse,
+  }: CdpEndpointOptions = {},
 ): Promise<CdpOpenedEndpoint> => {
-  const discoveryTimeoutMs = timeoutMs ?? CDP_DISCOVERY_RESPONSE_TIMEOUT_MS;
   if (endpoint.transport === "http_discovery")
     return {
       discovery: await discoverCdpEndpoint(
@@ -176,8 +195,7 @@ export const openCdpEndpoint = async (
       ),
       connection: undefined,
     };
-  const reuseBrowserSocket =
-    owner !== undefined && options?.reuseBrowserSocket === true;
+  const reuseBrowserSocket = owner !== undefined && requestReuse === true;
   // The browser-socket handshake and discovery commands stay on the discovery
   // deadline. The selected command deadline starts only after discovery returns.
   const discoveryGuardTimeoutMs = Math.min(
@@ -291,7 +309,8 @@ export const openCdpTargetSession = async (
           target.id,
           limits,
         );
-  if (webSocket.scope === "page") return { connection, sessionId: undefined };
+  if (webSocket.scope === "page")
+    return createCdpTargetSession(connection, undefined);
   try {
     return await attachCdpTargetSession(
       connection,
@@ -321,7 +340,7 @@ export const attachCdpTargetSession = async (
       undefined,
       signal,
     );
-    return { connection, sessionId };
+    return createCdpTargetSession(connection, sessionId);
   } catch (cause: unknown) {
     if (owner === undefined)
       return await failCdpOpenAfterCleanup(connection, cause, operation);
@@ -369,7 +388,6 @@ const combineOpenFailure = (
 /** Disable enabled domains, detach browser sessions, and release or close REA's socket. */
 export const closeCdpTargetSession = async (
   targetSession: CdpTargetSession,
-  enabledDomains: readonly CdpDomainWith<"disable">[],
   signal?: AbortSignal,
   owner?: CdpTargetSessionOwner,
   reuseBrowserSocket = false,
@@ -377,22 +395,21 @@ export const closeCdpTargetSession = async (
   if (owner !== undefined) {
     if (reuseBrowserSocket) {
       await owner.releaseBrowserSocket(targetSession.connection, () =>
-        cleanupCdpTargetCommands(targetSession, enabledDomains, signal),
+        cleanupCdpTargetCommands(targetSession, signal),
       );
       return;
     }
     await owner.finish(targetSession.connection, async () => {
-      await cleanupCdpTargetCommands(targetSession, enabledDomains, signal);
+      await cleanupCdpTargetCommands(targetSession, signal);
     });
     return;
   }
-  await cleanupCdpTargetCommands(targetSession, enabledDomains, signal);
+  await cleanupCdpTargetCommands(targetSession, signal);
   await targetSession.connection.close();
 };
 
 const cleanupCdpTargetCommands = async (
   targetSession: CdpTargetSession,
-  enabledDomains: readonly CdpDomainWith<"disable">[],
   signal?: AbortSignal,
 ): Promise<boolean> => {
   const { connection, sessionId } = targetSession;
@@ -408,15 +425,10 @@ const cleanupCdpTargetCommands = async (
   timeout.unref();
   try {
     if (signal?.aborted !== true) {
-      for (const domain of enabledDomains) {
+      for (const command of [...targetSession.domainCleanup].reverse()) {
         if (domainSignal.aborted) break;
         try {
-          await connection.send(
-            `${domain}.disable` as const,
-            {},
-            sessionId,
-            domainSignal,
-          );
+          await connection.send(command, {}, sessionId, domainSignal);
         } catch {
           // Best-effort domain cleanup; session detachment or transport close follows.
         }

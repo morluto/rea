@@ -14,7 +14,7 @@ import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
 import { nameFilter } from "./namePrefixFilter.js";
@@ -129,7 +129,6 @@ const stringsPage = <Shared extends object>(
       "This decode did not read strings (include_strings false); decode again with include_strings true to page them.",
       "facet",
     );
-  const rows = cachedStringRows(report) ?? buildStringRows(report);
   const locales = filterSet(view.locales);
   if (locales !== undefined) {
     const decoded = new Set(decodedTables(report).map((table) => table.locale));
@@ -159,14 +158,13 @@ const stringsPage = <Shared extends object>(
     ),
     decode_coverage: report.coverage,
   };
-  const page = selectByteBoundedViewRows(
-    rows,
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+    cachedStringRows(report) ?? buildStringRows(report),
     view,
     { matches, project: (row) => row },
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
-  if (!page.ok) return page;
-  return ok(byteBoundedItemsPage(context, page.value));
+  return ok(byteBoundedItemsPage(context, selected));
 };
 
 /** Project a retained decode's summary, one strings page or one manifest page. */

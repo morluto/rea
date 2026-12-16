@@ -377,10 +377,11 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
 
 type TarParse = {
   readonly entries: DebTarEntry[];
-  readonly files: ReadonlyMap<string, Uint8Array>;
   readonly error?: DebPackageReadFailure;
   /** Entry names or link targets that are not UTF-8. */
   readonly undecodableNames: number;
+  /** Non-zero bytes after the end-of-archive marker, never inventoried. */
+  readonly trailingNonZeroBytes: number;
 };
 
 type PaxKey = (typeof PAX_KEYS)[number];
@@ -403,10 +404,14 @@ const parseTar = (
     readonly resource: "max_control_bytes" | "max_data_bytes";
     readonly maximum: number;
   },
+  fileBodies?: Map<string, Uint8Array>,
 ): TarParse => {
   const entries: DebTarEntry[] = [];
-  const files = new Map<string, Uint8Array>();
-  const result = { entries, files, undecodableNames: 0 };
+  const result = {
+    entries,
+    undecodableNames: 0,
+    trailingNonZeroBytes: 0,
+  };
   let offset = 0;
   let longname: ReturnType<typeof tarText> | undefined;
   let longlink: ReturnType<typeof tarText> | undefined;
@@ -414,6 +419,17 @@ const parseTar = (
   // fresh keys cannot grow or repeatedly copy an object.
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
+  let pendingMemberHeader: number | undefined;
+  const finish = (): TarParse =>
+    pendingMemberHeader === undefined
+      ? result
+      : {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `Tar per-file extension at offset ${String(pendingMemberHeader)} in ${memberName} has no following member.`,
+          ),
+        };
   const paxUndecodable = new Set<string>();
   // Global (g) records apply to every later entry; per-file (x) records only
   // to the next one, and override global values for it.
@@ -434,7 +450,11 @@ const parseTar = (
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
-    if (isZeroBlock(header)) return result;
+    if (isZeroBlock(header)) {
+      for (const byte of bytes.subarray(offset + TAR_BLOCK_BYTES))
+        if (byte !== 0) result.trailingNonZeroBytes += 1;
+      return finish();
+    }
     if (!tarHeaderChecksumMatches(header))
       return {
         ...result,
@@ -458,10 +478,12 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
     // A PAX size record (local `x` overriding inherited global `g`) overrides
     // the following entry's header size field; reading or skipping by the
-    // header field would desynchronize the stream.
+    // header field would desynchronize the stream. An empty local record
+    // masks the global size for this member and restores the header field.
+    const localSize = pax.size;
     let size: number | null;
-    if (!extension && pax.size !== undefined) {
-      const parsedSize = paxId(pax.size);
+    if (!extension && localSize !== undefined && localSize !== "") {
+      const parsedSize = paxId(localSize);
       if (parsedSize === undefined)
         return {
           ...result,
@@ -471,7 +493,11 @@ const parseTar = (
           ),
         };
       size = parsedSize;
-    } else if (!extension && globalSize !== undefined) {
+    } else if (
+      !extension &&
+      localSize === undefined &&
+      globalSize !== undefined
+    ) {
       if (globalSize === "invalid")
         return {
           ...result,
@@ -517,6 +543,7 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -674,11 +701,13 @@ const parseTar = (
       group,
       link_target: type === "symlink" || type === "hardlink" ? link : null,
     });
-    if (type === "file") files.set(path.length === 0 ? "." : path, payload);
+    if (type === "file")
+      fileBodies?.set(path.length === 0 ? "." : path, payload);
     longname = undefined;
     longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
+    pendingMemberHeader = undefined;
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
@@ -692,7 +721,7 @@ const parseTar = (
         `${memberName} ends inside a tar block at offset ${String(Math.min(offset, bytes.length))}.`,
       ),
     };
-  return result;
+  return finish();
 };
 
 const detectCompression = (
@@ -863,13 +892,13 @@ interface ParsedControl {
 }
 
 const parseControl = (
-  tar: TarParse,
+  files: ReadonlyMap<string, Uint8Array>,
   issues: DebPackageIssue[],
   limitations: string[],
 ): ParsedControl => {
   // Only the first paragraph describes the package; stop there so a control
   // file of many small paragraphs never builds one map for each of them.
-  const bytes = tar.files.get("control");
+  const bytes = files.get("control");
   const text =
     bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
   const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
@@ -888,12 +917,8 @@ const parseControl = (
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
-    if (parsed.upstream.length === 0 || parsed.revision === "")
-      addControlIssue(
-        "Version",
-        "Version has an empty upstream version or Debian revision.",
-      );
-    else version = parsed;
+    version = parsed.version;
+    if (parsed.issue !== null) addControlIssue("Version", parsed.issue);
   }
   const installedText = textField("installed-size");
   let installed_size: number | null = null;
@@ -962,10 +987,10 @@ const parseControl = (
       return [field, parsed.groups];
     }),
   ) as DebControl["relationships"];
-  const conffiles = listedFile(tar.files, "conffiles");
-  const md5sums = listedFile(tar.files, "md5sums");
+  const conffiles = listedFile(files, "conffiles");
+  const md5sums = listedFile(files, "md5sums");
   const scripts = DEB_MAINTAINER_SCRIPTS.flatMap((name) => {
-    const bytes = tar.files.get(name);
+    const bytes = files.get(name);
     return bytes === undefined
       ? []
       : [{ name, interpreter: interpreterLine(bytes), bytes: bytes.length }];
@@ -1176,6 +1201,13 @@ export const parseDebPackage = async (
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
+  // Recorded per member so a later member's failure keeps it in the partial.
+  const noteTrailingBytes = (tar: TarParse, memberName: string): void => {
+    if (tar.trailingNonZeroBytes > 0)
+      limitations.push(
+        `${String(tar.trailingNonZeroBytes)} non-zero byte(s) follow the tar end-of-archive marker in ${memberName}; they were not inventoried.`,
+      );
+  };
   try {
     if (controlMember !== undefined) {
       const expanded = await expandArchive(
@@ -1184,14 +1216,17 @@ export const parseDebPackage = async (
         signal,
       );
       examined_control_bytes = expanded.length;
+      const controlFiles = new Map<string, Uint8Array>();
       controlTar = parseTar(
         expanded,
         input.max_control_entries,
         controlMember.name,
         { resource: "max_control_bytes", maximum: input.max_control_bytes },
+        controlFiles,
       );
-      if (controlTar.entries.length > 0 || controlTar.files.size > 0) {
-        const parsedControl = parseControl(controlTar, issues, limitations);
+      noteTrailingBytes(controlTar, controlMember.name);
+      if (controlTar.entries.length > 0) {
+        const parsedControl = parseControl(controlFiles, issues, limitations);
         control = parsedControl.control;
         controlFilePresent = parsedControl.controlFilePresent;
         md5sumsText = parsedControl.md5sumsText;
@@ -1210,6 +1245,7 @@ export const parseDebPackage = async (
         resource: "max_data_bytes",
         maximum: input.max_data_bytes,
       });
+      noteTrailingBytes(dataTar, dataMember.name);
       if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
   } catch (cause: unknown) {
@@ -1286,7 +1322,9 @@ export const parseDebPackage = async (
     extra_member_names.length === 0 &&
     format_version !== null &&
     controlFilePresent &&
-    dataMember !== undefined
+    dataMember !== undefined &&
+    (controlTar?.trailingNonZeroBytes ?? 0) === 0 &&
+    (dataTar?.trailingNonZeroBytes ?? 0) === 0
       ? "complete"
       : "partial";
   return report(status, md5sums_cross_check);

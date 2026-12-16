@@ -12,6 +12,7 @@ import {
   producerLimitControl,
   resolveProducerLimits,
 } from "../domain/producerResourceLimits.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { TSHARK_PROVIDER_IDENTITY } from "./TsharkProviderIdentity.js";
 import {
   producerOutputBytesLimit,
@@ -24,10 +25,20 @@ import {
 } from "../domain/captures/packetFields.js";
 import {
   parseFieldDiscovery,
+  parseFieldGlossary,
+  selectFieldRecords,
   FIELD_RECORD_BUDGET,
+  type FieldGlossaryParseLimits,
 } from "./parseFieldDiscovery.js";
 import {
-  prlimitArgumentVector,
+  createFieldGlossaryCache,
+  pluginListDigest,
+  FIELD_GLOSSARY_CACHE_BUDGET,
+  FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+  type FieldGlossaryCache,
+  type FieldGlossaryIdentity,
+} from "./fieldGlossaryCache.js";
+import {
   readLinuxResourceLimits,
   type LinuxResourceLimits,
 } from "../process/LinuxResourceLimits.js";
@@ -39,7 +50,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
@@ -75,7 +86,10 @@ import {
   packetCaptureSchema,
 } from "../domain/captures/packetCapture.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
+import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
+import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
   TSHARK_COMMAND_ENV,
@@ -85,8 +99,17 @@ import {
   parseWiresharkVersion,
   selectWiresharkTool,
 } from "../pcap/PcapConfiguration.js";
+import {
+  prepareLinuxLimiter,
+  PRLIMIT_COMMAND_ENV,
+} from "../process/LinuxLimiterAdmission.js";
 
 const OPERATION = "inspect_packet_capture";
+/** Fixed budgets for each limiter probe (`--version`, `--help`). */
+const LIMITER_PROBE_LIMITS = {
+  command_timeout_ms: 20_000,
+  output_bytes: 64 * 1024,
+} as const;
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
@@ -97,6 +120,7 @@ export const tsharkHostSupported = (platform: NodeJS.Platform): boolean =>
 /** Inspect selected capture files only, retaining cleanup ownership across failures. */
 export class TsharkCaptureProvider implements PacketCapturePort {
   readonly #resources: ArtifactAnalysisResources;
+  readonly #fieldGlossaryCache: FieldGlossaryCache;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
     readonly launcher?: Launcher,
@@ -105,7 +129,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
     readonly readArtifact: typeof readStableArtifact = readStableArtifact,
     readonly readLimits: typeof readLinuxResourceLimits = readLinuxResourceLimits,
+    readonly fieldGlossaryCache: FieldGlossaryCache = createFieldGlossaryCache(),
+    readonly fieldGlossaryLimits: FieldGlossaryParseLimits = {
+      maxSourceBytes: FIELD_GLOSSARY_CACHE_BUDGET,
+      maxRecords: FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+    },
   ) {
+    this.#fieldGlossaryCache = fieldGlossaryCache;
     this.#resources = createArtifactAnalysisResources(
       TSHARK_PROVIDER_IDENTITY.id,
       OPERATION,
@@ -137,8 +167,16 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       "inspect_packet_fields",
     );
   }
-  close(): Promise<void> {
-    return this.#resources.close();
+  async close(): Promise<void> {
+    this.#fieldGlossaryCache.clear();
+    try {
+      await this.#resources.close();
+    } finally {
+      // A dump in flight when close began can store after the first clear;
+      // the drain guarantees every store has landed before this runs, so the
+      // second clear leaves no retained glossary on a closed provider.
+      this.#fieldGlossaryCache.clear();
+    }
   }
   async #executeRequest(
     input: InspectPacketCaptureInput | InspectPacketFieldsInput,
@@ -182,13 +220,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (output?.ok === false) throw output.error;
       if (!tsharkHostSupported(this.platform))
         throw new Error(
-          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
+          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x or 5.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
         );
       const selection = selectWiresharkTool(this.environment, "tshark");
       const configured = locateWiresharkTool(selection, this.environment);
       if (configured === undefined)
         throw new Error(
-          `TShark 4.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
+          `TShark 4.x or 5.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
         );
       const selectedCommand = await selectArtifactCommandPath(
         configured,
@@ -202,32 +240,95 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         options?.signal,
       );
       const tool = wiresharkExecutableIdentity(toolSnapshot);
-      const configuredLimiter =
-        this.environment.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-      if (!isAbsolute(configuredLimiter))
-        throw new Error("REA_TSHARK_PRLIMIT_COMMAND must be absolute.");
-      const selectedLimiter = await selectArtifactCommandPath(
-        configuredLimiter,
-        options?.signal,
-      );
-      const limiter = selectedLimiter.resolvedPath;
-      await access(limiter, constants.X_OK);
+      phase = "workspace";
+      const runtime = await this.createRuntime();
+      root = runtime;
+      this.#resources.retain(runtime, undefined);
+      const snapshotPath = join(runtime.path, "capture");
+      const configurationPath = join(runtime.path, "configuration");
+      await mkdir(configurationPath, { mode: 0o700 });
+      phase = "configuration";
+      // Probe inside the runtime so a probe whose cleanup failed stays owned.
+      const limiter = await prepareLinuxLimiter({
+        environment: this.environment,
+        resources: this.#resources,
+        probe: async (selected, arguments_) => {
+          await assertArtifactCommandPath(selected, operation, {
+            signal: options?.signal,
+          });
+          const output = await runOwnedCommand(
+            {
+              command: selected.invocationPath,
+              arguments: arguments_,
+              cwd: runtime.path,
+              expectedCommand: null,
+              runId: `rea-tshark-${randomUUID()}`,
+              hostEnvironment: {
+                ...this.environment,
+                LC_ALL: "C",
+                LANG: "C",
+              },
+            },
+            {
+              timeoutMs: LIMITER_PROBE_LIMITS.command_timeout_ms,
+              diagnosticBytes: LIMITER_PROBE_LIMITS.output_bytes,
+            },
+            {
+              ...(options?.signal === undefined
+                ? {}
+                : { signal: options.signal }),
+              ...(this.launcher === undefined
+                ? {}
+                : { launcher: this.launcher }),
+            },
+          ).catch((cause: unknown) => {
+            this.#resources.retainCommandCleanup(runtime, cause);
+            throw this.#limiterProbeFailure(cause, operation);
+          });
+          const probeOutput = capturedProviderOutput(output);
+          await assertArtifactCommandPath(selected, operation, {
+            capturedOutput: probeOutput,
+          });
+          const invalidUtf8Streams = [
+            ...(output.stdout.invalidUtf8 ? ["stdout"] : []),
+            ...(output.stderr.invalidUtf8 ? ["stderr"] : []),
+          ];
+          if (invalidUtf8Streams.length > 0)
+            throw new AnalysisOutputError(
+              operation,
+              "Limiter output is not valid UTF-8; retained text contains replacement characters.",
+              {
+                capturedOutput: probeOutput,
+                diagnostics: {
+                  stage: "limiter",
+                  invalid_utf8_streams: invalidUtf8Streams,
+                },
+              },
+            );
+          const { text: stdout } = output.stdout;
+          return { stdout, capturedOutput: probeOutput };
+        },
+        signal: options?.signal,
+        operation,
+        ceilings: {
+          address_space_bytes: limits.address_space_bytes,
+          file_bytes: limits.file_bytes,
+          cpu_seconds: limits.cpu_seconds,
+        },
+        provider: TSHARK_PROVIDER_IDENTITY.id,
+      });
+      const selectedLimiter = limiter.command;
+      const limiterPath = selectedLimiter.resolvedPath;
       const limiterIdentity = await this.#resources.hash(
-        limiter,
+        limiterPath,
         64 * 1024 * 1024,
         options?.signal,
       );
-      effectiveLimits = await this.#resources.readLimits(limits);
-      const limitArguments = prlimitArgumentVector(
-        effectiveLimits,
+      effectiveLimits = limiter.limits;
+      const limitArguments = [
+        ...limiter.arguments,
         selectedCommand.invocationPath,
-      );
-      phase = "workspace";
-      root = await this.createRuntime();
-      this.#resources.retain(root, undefined);
-      const snapshotPath = join(root.path, "capture");
-      const configurationPath = join(root.path, "configuration");
-      await mkdir(configurationPath, { mode: 0o700 });
+      ];
       const execute = async (args: readonly string[]) => {
         capturedOutput = undefined;
         await assertArtifactCommandPath(selectedCommand, operation, {
@@ -240,7 +341,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           {
             command: selectedLimiter.invocationPath,
             arguments: [...limitArguments, ...args],
-            ...(root === undefined ? {} : { cwd: root.path }),
+            cwd: runtime.path,
             expectedCommand: null,
             runId: `rea-tshark-${randomUUID()}`,
             hostEnvironment: {
@@ -269,7 +370,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         });
         const current = await this.#resources.readCommandAfterRun(
           command,
-          { path: limiter, sha256: limiterIdentity.sha256 },
+          { path: limiterPath, sha256: limiterIdentity.sha256 },
           capturedOutput,
           operation,
         );
@@ -311,13 +412,16 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           );
         return output;
       };
-      phase = "configuration";
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
-          "Expected TShark 4.x; inspect the selected installation.",
+          "Expected TShark 4.x or 5.x; inspect the selected installation.",
         );
-      const metadata = (args: readonly string[], diagnostics: string) => ({
+      const metadata = (
+        args: readonly string[],
+        diagnostics: string,
+        pluginsDiagnostics?: string,
+      ) => ({
         diagnostics,
         tool: {
           configured_path: configured,
@@ -326,11 +430,16 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           sha256: tool.sha256,
           version_banner: version.stdout.text,
           version_diagnostics: version.stderr.text,
+          // The plugin probe runs on every field-discovery request, cache
+          // hit or not; its warnings are retained like the version probe's.
+          ...(pluginsDiagnostics === undefined
+            ? {}
+            : { plugins_diagnostics: pluginsDiagnostics }),
           arguments: [...args],
         },
         resource_limiter: {
-          configured_path: configuredLimiter,
-          path: limiter,
+          configured_path: limiter.configured,
+          path: limiterPath,
           sha256: limiterIdentity.sha256,
           arguments: limitArguments,
         },
@@ -340,11 +449,55 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (!("path" in input)) {
         phase = "producer";
         const args = ["-G", "fields"];
-        const output = await execute(args);
+        // The glossary depends only on the selected installation, never on
+        // capture traffic, so a parsed glossary is reused across pages until
+        // the tool identity changes. The version probe still runs every
+        // request: it validates the 4.x requirement and keys the cache. The
+        // installed plugin list is probed the same way — plugins can add,
+        // remove, or rename registrations without changing the executable or
+        // its version banner — and its digest joins the cache identity, so a
+        // plugin change mid-session re-dumps instead of serving stale fields.
+        const plugins = await execute(["-G", "plugins"]);
+        const glossaryIdentity: FieldGlossaryIdentity = {
+          path: command,
+          sha256: tool.sha256,
+          versionBanner: version.stdout.text,
+          pluginsDigest: pluginListDigest(plugins.stdout.text),
+        };
+        const cachedGlossary =
+          this.#fieldGlossaryCache.lookup(glossaryIdentity);
+        let selection: ReturnType<typeof selectFieldRecords>;
+        let fieldsDiagnostics: string;
+        if (cachedGlossary !== undefined) {
+          selection = selectFieldRecords(cachedGlossary, input);
+          fieldsDiagnostics = "";
+        } else {
+          const output = await execute(args);
+          try {
+            const records = parseFieldGlossary(
+              output.stdout.text,
+              this.fieldGlossaryLimits,
+            );
+            // Cache only dumps whose diagnostics an equivalent request can omit.
+            if (output.stderr.text === "")
+              this.#fieldGlossaryCache.store(glossaryIdentity, records);
+            selection = selectFieldRecords(records, input);
+          } catch (cause) {
+            // The only limit failure this parse can raise is the retention
+            // cap; malformed and empty glossaries are plain errors and
+            // propagate as producer failures.
+            if (!(cause instanceof ParseFailureError) || cause.kind !== "limit")
+              throw cause;
+            // Oversized glossary: answer this page from a single-pass
+            // selection that allocates only the page, and retain nothing.
+            selection = parseFieldDiscovery(output.stdout.text, input);
+          }
+          fieldsDiagnostics = output.stderr.text;
+        }
         const report = packetFieldsCatalogSchema.parse({
           selection: input,
-          ...parseFieldDiscovery(output.stdout.text, input),
-          ...metadata(args, output.stderr.text),
+          ...selection,
+          ...metadata(args, fieldsDiagnostics, plugins.stderr.text),
           limits: {
             ...limits,
             ...effectiveLimits,
@@ -357,7 +510,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             subject: { path: command, sha256: tool.sha256, format: "file" },
             limitations: [
               "Protocol and field registrations describe the selected installation, not traffic observed in a capture. Duplicate abbreviations remain distinct producer records with source line numbers.",
-              "Each request probes again without caching. The private empty personal profile does not fingerprint or isolate installed libraries, global configuration or plugins; they remain trusted.",
+              "Glossary dumps with empty stderr can be cached in memory for the selected TShark identity (path, digest, version banner, installed plugin list) and reused across pages until the tool or its plugins change; closing the provider drops the snapshot. The private empty personal profile does not isolate installed libraries, global configuration or plugins; their contents remain trusted and are not fully fingerprinted.",
               "No capture file, interface or device is opened. Resource ceilings do not constitute an OS sandbox. Selected producer output budget is reported in limits.output_bytes and can be changed with producer_limits.output_bytes. Selected record representation remains independently capped at 8 MiB before expansion.",
             ],
           }),
@@ -495,7 +648,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         observedOutput: capturedOutput,
         configurationHelp: toolSetupRemediation(
           "tshark",
-          "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+          "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
         ),
       });
       result = err(classifyProviderFailure(cause, dialect));
@@ -507,5 +660,40 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       operation,
       options?.signal,
     );
+  }
+
+  /** Keep a failed probe's own output and reason; its budgets are fixed. */
+  #limiterProbeFailure(cause: unknown, operation: string): unknown {
+    const outcome = providerOutcomeOf(cause);
+    if (outcome === undefined) return cause;
+    const context = this.#resources.commandContext(
+      {
+        selected: LIMITER_PROBE_LIMITS,
+        defaults: LIMITER_PROBE_LIMITS,
+        output: producerLimitControl(
+          "output_bytes",
+          LIMITER_PROBE_LIMITS.output_bytes,
+          LIMITER_PROBE_LIMITS.output_bytes,
+        ),
+      },
+      undefined,
+      operation,
+    );
+    return classifyProviderOutcome(outcome, {
+      ...context,
+      timeout: { ms: LIMITER_PROBE_LIMITS.command_timeout_ms },
+      outputLimit: {
+        limits: { output_bytes: LIMITER_PROBE_LIMITS.output_bytes },
+        recovery: fixedAllowanceOptions(
+          "The Linux resource-limiter probe output allowance",
+          "capture",
+          {
+            limit: LIMITER_PROBE_LIMITS.output_bytes,
+            unit: "bytes",
+            narrowing: `Set ${PRLIMIT_COMMAND_ENV} to a util-linux prlimit whose version and help output fit the allowance.`,
+          },
+        ),
+      },
+    });
   }
 }

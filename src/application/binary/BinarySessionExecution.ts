@@ -35,6 +35,13 @@ interface ActiveExecutionBinding {
   readonly route: SessionProviderRoute;
 }
 
+/** Return the selected profile only for a capability of its provider. */
+export const profileForCapability = (
+  profile: AnalysisProfileCommitment | null,
+  capability: CapabilityDescriptor,
+): AnalysisProfileCommitment | undefined =>
+  profile?.provider.id === capability.provider.id ? profile : undefined;
+
 export interface PreparedSessionExecution {
   readonly active: ActiveExecutionBinding;
   readonly capability: CapabilityDescriptor;
@@ -47,6 +54,8 @@ interface PrepareSessionExecutionInput {
   /** Session admission has already refused a call with no target open. */
   readonly active: ActiveExecutionBinding;
   readonly operation: AnalysisOperation;
+  /** The admitted public call, when this operation is a workflow prerequisite. */
+  readonly callerOperation: string | undefined;
   readonly parameters: Readonly<Record<string, JsonValue>>;
   readonly snapshotContext?: ExecutionOptions["snapshotContext"];
   readonly nativeSourceAdmitted: boolean;
@@ -133,12 +142,22 @@ const capabilityRefusal = (
       active.route.binding !== null &&
       annotate?.available === true &&
       annotate.provider.id === active.route.binding.identity.id;
-    const offered = offeredOperationAlternatives(
-      operation,
-      (alternative) =>
-        isOperationAvailable(alternative) &&
-        (isOperationAdvertised?.(alternative) ?? true),
-    );
+    const isOffered = (alternative: AnalysisOperation) =>
+      isOperationAvailable(alternative) &&
+      (isOperationAdvertised?.(alternative) ?? true);
+    const offered = offeredOperationAlternatives(operation, isOffered);
+    const metadataReader = "inspect_native_dispatch_metadata";
+    // Keep this hint on the class-label call. The metadata workflow may
+    // itself reach list_names after its byte reader declines a request.
+    const offerMetadata =
+      input.callerOperation === "get_objc_classes" &&
+      operation === "list_names" &&
+      isOffered(metadataReader);
+    const recovery = providerRecovery ?? offered?.remediation;
+    const remediationAction = offerMetadata
+      ? `Call ${metadataReader} on the open target for decoded dispatch metadata. The class-label inventory requires list_names.${recovery === undefined ? "" : ` ${recovery}`}`
+      : recovery;
+    const alternatives = offerMetadata ? [metadataReader] : offered?.operations;
     return new AnalysisCapabilityUnavailableError(
       providerId,
       operation,
@@ -149,12 +168,8 @@ const capabilityRefusal = (
           operation,
           entryCommentAvailable,
         ),
-        ...(offered === undefined ? {} : { alternatives: offered.operations }),
-        ...(providerRecovery !== undefined
-          ? { remediationAction: providerRecovery }
-          : offered === undefined
-            ? {}
-            : { remediationAction: offered.remediation }),
+        ...(alternatives === undefined ? {} : { alternatives }),
+        ...(remediationAction === undefined ? {} : { remediationAction }),
       },
     );
   }
@@ -200,11 +215,7 @@ export const prepareSessionExecution = (
         ),
       );
   }
-  const profile =
-    active.profile !== null &&
-    capability.provider.id === active.profile.provider.id
-      ? active.profile
-      : undefined;
+  const profile = profileForCapability(active.profile, capability);
   const cacheable =
     profile !== undefined &&
     isSnapshotCacheable(
@@ -265,7 +276,8 @@ export const bindExecutionTarget = (
     result.value.subject !== undefined &&
     result.value.subject !== null &&
     result.value.subject.sha256 !== target.sha256 &&
-    !isArtifactBundleSubject(operation, result.value.subject, target)
+    !isArtifactBundleSubject(operation, result.value.subject, target) &&
+    !isInspectedPlistSubject(operation, result.value.subject)
   )
     return err(
       new ProviderAdapterError(
@@ -286,6 +298,12 @@ export const bindExecutionTarget = (
     ? ok({ ...result.value, subject: { ...provided, selection } })
     : result;
 };
+
+/** inspect_plist observes the plist it read, not the session target. */
+const isInspectedPlistSubject = (
+  operation: AnalysisOperation,
+  subject: EvidenceSubjectTarget,
+): boolean => operation === "inspect_plist" && subject.format === "plist";
 
 const isArtifactBundleSubject = (
   operation: AnalysisOperation,

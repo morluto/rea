@@ -1,3 +1,4 @@
+import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -70,10 +71,6 @@ const BASE_LIMITATIONS = [
   OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
   OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
 ] as const;
-
-/** Present string as written; blank or whitespace-only values count as absent. */
-const nonempty = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const isStringArray = (value: unknown): value is readonly string[] => {
   if (!Array.isArray(value)) return false;

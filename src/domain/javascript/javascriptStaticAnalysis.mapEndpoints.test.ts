@@ -123,6 +123,36 @@ it.each([
 });
 
 it.each([
+  'const headers = new Headers(init); headers.get("content-type"); headers.delete("/accounts")',
+  'const params = new URLSearchParams(location.search); params.get("code"); params.get("state")',
+  'const form = new FormData(element); const alias = form; alias.get("file"); form.delete("token")',
+  'function read() { const params = new globalThis.URLSearchParams(query); return params?.["get"]("redirect_uri"); }',
+  'const seen = new Set(["token"]); seen.delete("token"); const cache = new WeakMap(); cache.get("key")',
+])("omits a proven keyed-collection lookup: %s", (source) => {
+  expect(
+    analyzeJavaScriptStaticSource(`${source}; fetch("/network");`).endpoints,
+  ).toMatchObject([{ value: "/network", mechanism: "call:fetch" }]);
+});
+
+it.each([
+  'Headers.prototype.get = fetch; const headers = new Headers(); headers.get("/accounts")',
+  'const params = new URLSearchParams(); params.get = fetch; params.get("/accounts")',
+  'let form = new FormData(); form = client; form.delete("/accounts")',
+  'function read(URLSearchParams) { const params = new URLSearchParams(); params.get("/accounts"); }',
+  'const headers = new Headers(); patch(headers); headers.get("/accounts")',
+  'const headers = new Headers(); Object.defineProperty(headers, "get", { value: fetch }); headers.get("/accounts")',
+  'Reflect.set(URLSearchParams.prototype, "delete", fetch); new URLSearchParams().delete("/accounts")',
+  'Set.prototype.add = function () { this.delete = fetch; return this; }; new Set(["x"]).delete("/accounts")',
+])(
+  "keeps a changed or shadowed keyed collection as a candidate: %s",
+  (source) => {
+    expect(analyzeJavaScriptStaticSource(source).endpoints).toMatchObject([
+      { kind: "network", value: "/accounts", interpretation: "candidate" },
+    ]);
+  },
+);
+
+it.each([
   "records.delete = fetch;",
   "patch(records);",
   "Map.prototype.delete = fetch;",

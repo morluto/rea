@@ -28,6 +28,7 @@ import {
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { sqliteDatabaseSchema } from "../../src/domain/sqlite/sqliteDatabase.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { budgetedSummaryOf } from "../fixtures/mcpClientProjection.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -901,14 +902,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
 );
 
 /** Assert the refusal's facts, not the sentence that joins them. */
-const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
+const expectNotADatabaseRefusal = (
+  error: unknown,
+  selected: string,
+  kind: "malformed" | "unrecognized" = "malformed",
+): void => {
   // The selected file's bytes are at fault, not the request.
   expect(error).toMatchObject({
     code: "unsupported_target",
     retry_class: "never",
     details: {
       path: selected,
-      failure_kind: "malformed",
+      failure_kind: kind,
       format: "sqlite",
       reason: expect.stringContaining("file is not a database"),
     },
@@ -917,17 +922,31 @@ const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
 };
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
-  "refuses a one-byte file instead of reporting a complete empty schema",
+  "distinguishes short foreign files from truncated SQLite headers in both adapters",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sqlite-one-byte-");
-    const selected = join(root, "truncated.db");
-    await writeFile(selected, "S");
-    const refused = await cli.run(sqliteCliInput(selected, "--json"));
-    expect(refused.exitCode).toBe(1);
-    expectNotADatabaseRefusal(refused.json, selected);
+    const root = await createTestTempDirectory("rea-sqlite-short-headers-");
     const call = await parityMcp.session.call();
-    const response = await call("inspect_sqlite_database", { path: selected });
-    expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
+    const cases = [
+      { name: "truncated-byte", bytes: "S", kind: "malformed" },
+      { name: "truncated-prefix", bytes: "SQLi", kind: "malformed" },
+      { name: "foreign-byte", bytes: "M", kind: "unrecognized" },
+      { name: "foreign-prefix", bytes: "MZ\x90\x00\xff", kind: "unrecognized" },
+    ] as const;
+    for (const { name, bytes, kind } of cases) {
+      const selected = join(root, name + ".db");
+      await writeFile(selected, bytes, "latin1");
+      const refused = await cli.run(sqliteCliInput(selected, "--json"));
+      expect(refused.exitCode).toBe(1);
+      expectNotADatabaseRefusal(refused.json, selected, kind);
+      const response = await call("inspect_sqlite_database", {
+        path: selected,
+      });
+      expectNotADatabaseRefusal(
+        parseMcpToolError(response).error,
+        selected,
+        kind,
+      );
+    }
   },
 );
 
@@ -936,10 +955,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-errors-public-");
     const path = join(root, "invalid.db");
+    const valid = join(root, "valid.db");
+    writeDatabaseFixture(
+      valid,
+      "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
+    );
+    const bytes = await readFile(valid);
+    const damaged = Buffer.from(bytes);
+    damaged.writeUInt16BE(3, 16); // The SQLite signature remains intact.
     const call = await parityMcp.session.call();
     // Distinct malformed selections each name their own selected path.
     for (const selected of [path, join(root, "other-invalid.db")]) {
-      await writeFile(selected, "not a SQLite database");
+      await writeFile(selected, damaged);
       const corrupt = await cli.run(sqliteCliInput(selected, "--json"));
       expect(corrupt.exitCode).toBe(1);
       expectNotADatabaseRefusal(corrupt.json, selected);
@@ -948,12 +975,6 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       });
       expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
     }
-    const valid = join(root, "valid.db");
-    writeDatabaseFixture(
-      valid,
-      "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
-    );
-    const bytes = await readFile(valid);
     const declaration = bytes.indexOf(Buffer.from("USING fts5"));
     if (declaration < 0) throw new Error("Virtual declaration missing");
     bytes.write("zzzz", declaration + Buffer.byteLength("USING "), "utf8");
@@ -1103,6 +1124,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       table: "records",
       columns,
       row_limit: 1,
+      detail: "complete",
     };
     // Admit this fixture's array elements and root members so the test still
     // reaches SQLite's own capacity boundary rather than transport admission.
@@ -1523,5 +1545,86 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       expectCliMcpEvidenceParity(result.json, response.structuredContent, path);
       expect(Buffer.compare(await readFile(path), original)).toBe(0);
     }
+  },
+);
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "summarizes rows over the agent result budget and keeps the complete cells retained",
+  async () => {
+    const { call } = await connectLocalToolsMcp(
+      {},
+      onTestFinished,
+      {},
+      undefined,
+      "budgeted",
+    );
+    const root = await createTestTempDirectory("rea-sqlite-budget-");
+    const path = join(root, "notes.db");
+    writeDatabaseFixture(
+      path,
+      `CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);
+        INSERT INTO notes(body) VALUES ('short');
+        ${"INSERT INTO notes(body) VALUES ('bulk-' || hex(randomblob(40000)));".repeat(4)}`,
+    );
+    const inventory = await call("inspect_sqlite_database", { path });
+    expect(inventory.isError, JSON.stringify(inventory.content)).not.toBe(true);
+    expect(
+      sqliteDatabaseSchema.parse(
+        parseEvidence(inventory.structuredContent).normalized_result,
+      ).schema.tables,
+    ).toMatchObject([{ name: "notes" }]);
+
+    const summarized = await call("inspect_sqlite_database", {
+      path,
+      table: "notes",
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const summary = parseEvidence(budgetedSummaryOf(summarized));
+    expect(summary).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_sqlite_database",
+        summary: {
+          schema_scope: "selected_table",
+          table_count: 1,
+          rows: {
+            table: "notes",
+            column_count: 2,
+            returned_rows: 5,
+            truncated: false,
+            order: "rowid",
+            next_row_offset: null,
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(summary)).not.toContain("bulk-");
+    const { parent_evidence_id: parentId } = summary.normalized_result as {
+      readonly parent_evidence_id: string;
+    };
+    // The retained parent is read without reopening the database.
+    const moved = `${path}.moved`;
+    await rename(path, moved);
+    const retained = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parentId },
+      view: { kind: "evidence-json", offset: 0 },
+    });
+    expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
+    expect(JSON.stringify(retained.structuredContent)).toContain("short");
+    await rename(moved, path);
+
+    const complete = await call("inspect_sqlite_database", {
+      path,
+      table: "notes",
+      detail: "complete",
+    });
+    const evidence = parseEvidence(complete.structuredContent);
+    expect(evidence.evidence_id).toBe(parentId);
+    expect(
+      sqliteDatabaseSchema.parse(evidence.normalized_result).rows?.values,
+    ).toHaveLength(5);
   },
 );
