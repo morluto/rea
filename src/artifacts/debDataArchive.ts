@@ -135,29 +135,26 @@ interface ExpandedDebDataArchive {
   readonly gzipBytesConsumed?: number;
 }
 
+export const debDataCompression = (name: string, bytes: Uint8Array) => {
+  const fromName = debArchiveCompressionFromName(name);
+  return fromName !== "unknown" && fromName !== "none"
+    ? fromName
+    : isGzip(bytes)
+      ? "gzip"
+      : looksLike(bytes, ZSTD_MAGIC)
+        ? "zstd"
+        : looksLike(bytes, XZ_MAGIC)
+          ? "xz"
+          : fromName;
+};
+
 export const expandDebDataArchive = async (
   name: string,
+  compression: Exclude<ReturnType<typeof debDataCompression>, "none">,
   bytes: Uint8Array,
   maxBytes: number,
   signal: AbortSignal | undefined,
 ): Promise<ExpandedDebDataArchive> => {
-  const fromName = debArchiveCompressionFromName(name);
-  const compression =
-    fromName !== "unknown" && fromName !== "none"
-      ? fromName
-      : isGzip(bytes)
-        ? "gzip"
-        : looksLike(bytes, ZSTD_MAGIC)
-          ? "zstd"
-          : looksLike(bytes, XZ_MAGIC)
-            ? "xz"
-            : fromName;
-
-  if (compression === "none") {
-    if (bytes.length > maxBytes)
-      throw debExpandedBytesLimitFailure(maxBytes, bytes.length);
-    return { bytes };
-  }
   if (compression === "gzip") {
     const out = gunzipWithConsumedBytes(bytes, maxBytes);
     if (!out.ok) {

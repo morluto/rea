@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
@@ -259,6 +259,46 @@ it.each([
       ).toBe(true);
   },
 );
+
+it("lists a large stored tar and reads only the selected member", async () => {
+  const archiveBytes = 80 * 1024 * 1024;
+  const sample = Buffer.from("sample");
+  const block = Buffer.alloc(512);
+  sample.copy(block);
+  const archiveHeader = arMember("data.tar", Buffer.alloc(0));
+  archiveHeader.write(String(archiveBytes).padEnd(10), 48, "ascii");
+  const ar = Buffer.concat([
+    Buffer.from("!<arch>\n", "ascii"),
+    arMember("debian-binary", "2.0\n"),
+    archiveHeader,
+  ]);
+  const path = await createTestTempFile(
+    "rea-deb-large-stored-",
+    "example.deb",
+    Buffer.concat([
+      ar,
+      tarHeader("sample.txt", sample.length),
+      block,
+      tarHeader("unused.bin", archiveBytes - 2560),
+    ]),
+  );
+  await truncate(path, ar.length + archiveBytes);
+  const reader = new DebArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "sample.txt",
+      "unused.bin",
+    ]);
+    const stream = await reader.open(entries[0]!);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks)).toEqual(sample);
+  } finally {
+    await reader.close();
+  }
+});
 
 it("extracts zstd-compressed data.tar.zst archives", async () => {
   const payload = Buffer.from("zstd payload", "utf8");

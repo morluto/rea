@@ -52,6 +52,7 @@ export class PlainTarStream implements TarByteStream {
   constructor(
     private readonly handle: Pick<FileHandle, "read">,
     private readonly size: number,
+    private readonly start = 0,
   ) {}
 
   get position(): number {
@@ -80,7 +81,7 @@ export class PlainTarStream implements TarByteStream {
     const bytes = await readArtifactFileBytes(
       "tar",
       this.handle,
-      this.#position,
+      this.start + this.#position,
       adjacent
         ? Math.min(
             (this.#headers?.length ?? TAR_BLOCK_BYTES) * 2,
@@ -88,7 +89,7 @@ export class PlainTarStream implements TarByteStream {
             this.size - this.#position,
           )
         : available,
-      this.size,
+      this.start + this.size,
       signal,
     );
     this.#readEnd = this.#position + bytes.length;

@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { setImmediate } from "node:timers/promises";
 
 import {
@@ -38,16 +39,19 @@ import {
 import {
   createBoundedArtifactRead,
   createExactArtifactRead,
+  readArtifactFileBytes,
 } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import {
+  debDataCompression,
   debExpandedBytesLimitFailure,
   expandDebDataArchive,
 } from "./debDataArchive.js";
 import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
-import type {
-  TarByteStream,
-  TrailingCarrierBytes,
+import {
+  PlainTarStream,
+  type TarByteStream,
+  type TrailingCarrierBytes,
 } from "./tar/TarByteStream.js";
 import { walkTar, type TarMember } from "./tar/TarWalk.js";
 
@@ -139,6 +143,12 @@ interface DebArMemberLocation {
   readonly size: number;
 }
 
+type TarEntryRead = (
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+) => Promise<Buffer>;
+
 interface DebEntryRecord {
   readonly entry: ArtifactEntry;
   readonly member: TarMember;
@@ -157,10 +167,10 @@ export class DebArtifactReader implements ArtifactReader {
     (signal) => this.#prepare(signal),
     (signal) => this.#assertOpen(signal),
   );
-  readonly #expandedBytesLimit: number;
+  readonly #expandedBytesLimit: number | undefined;
   readonly #arLimits: ArReaderLimits;
   readonly #tarLimits: TarReaderLimits;
-  #tarBytes: Uint8Array = new Uint8Array(0);
+  #readTar: TarEntryRead | undefined;
   #entries = new Map<string, DebEntryRecord>();
   #omissions: ArtifactTraversalOmission[] = [];
   #coverage: ArtifactReaderTraversal = { status: "complete", limitations: [] };
@@ -169,7 +179,7 @@ export class DebArtifactReader implements ArtifactReader {
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
-    expandedBytesLimit = DEFAULT_EXPANDED_BYTES,
+    expandedBytesLimit?: number,
     limits?: { readonly ar?: ArReaderLimits; readonly tar?: TarReaderLimits },
   ) {
     this.#source = new ArtifactFileSource(path, LABEL, admitted);
@@ -231,31 +241,33 @@ export class DebArtifactReader implements ArtifactReader {
         stored?.entry,
         `${LABEL} entry does not match its owning inventory`,
       );
-      if (stored?.member.kind !== "file")
+      const read = this.#readTar;
+      if (stored?.member.kind !== "file" || read === undefined)
         throw new ArtifactReaderFailure(
           "path",
           `Selected artifact entry cannot be read: ${entry.path}`,
         );
       await this.#source.read(signal);
       this.#assertOpen(signal);
-      const payload = this.#tarBytes.subarray(
-        stored.member.dataOffset,
-        stored.member.dataOffset + stored.member.size,
-      );
       return this.#streams.open(signal, (active) =>
-        this.#entryChunks(payload, active),
+        this.#entryChunks(read, stored.member, active),
       );
     });
   }
 
   async *#entryChunks(
-    bytes: Uint8Array,
+    read: TarEntryRead,
+    member: TarMember,
     signal?: AbortSignal,
   ): AsyncIterable<Buffer> {
-    for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+    for (let offset = 0; offset < member.size; offset += CHUNK_BYTES) {
       await setImmediate();
       this.#assertOpen(signal);
-      yield Buffer.from(bytes.subarray(offset, offset + CHUNK_BYTES));
+      yield await read(
+        member.dataOffset + offset,
+        Math.min(CHUNK_BYTES, member.size - offset),
+        signal,
+      );
     }
     await this.#source.read(signal);
     this.#assertOpen(signal);
@@ -266,7 +278,7 @@ export class DebArtifactReader implements ArtifactReader {
     this.#streams.close();
     await this.#scope.close();
     await this.#source.close();
-    this.#tarBytes = new Uint8Array(0);
+    this.#readTar = undefined;
     this.#entries.clear();
     this.#preparation.clear();
   }
@@ -285,12 +297,12 @@ export class DebArtifactReader implements ArtifactReader {
   }
 
   async #findDataMember(signal?: AbortSignal): Promise<{
-    readonly name: string;
-    readonly start: number;
-    readonly bytes: Uint8Array;
+    readonly member: DebArMemberLocation;
+    readonly source: StableRegularFileDescriptor;
     readonly limitations: readonly string[];
   }> {
-    const { handle, initial } = await this.#source.read(signal);
+    const source = await this.#source.read(signal);
+    const { handle, initial } = source;
     const fileSize = initial.size;
     const readPrefix = createBoundedArtifactRead(
       this.format,
@@ -399,17 +411,7 @@ export class DebArtifactReader implements ArtifactReader {
       limitations.push(
         `${String(additionalDataMembers)} additional data archive member(s) were not inventoried.`,
       );
-    if (selected.size > this.#expandedBytesLimit)
-      throw debExpandedBytesLimitFailure(
-        this.#expandedBytesLimit,
-        selected.size,
-      );
-    return {
-      name: selected.name,
-      start: selected.start,
-      bytes: await readExact(selected.start, selected.size),
-      limitations,
-    };
+    return { member: selected, source, limitations };
   }
 
   async #resolveMemberLocation(
@@ -478,22 +480,60 @@ export class DebArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const dataMember = await this.#findDataMember(signal);
-    const expanded = await expandDebDataArchive(
-      dataMember.name,
-      dataMember.bytes,
-      this.#expandedBytesLimit,
-      signal,
+    const {
+      member,
+      source: { handle, initial },
+    } = dataMember;
+    const end = member.start + member.size;
+    const read = createExactArtifactRead(this.format, handle, end, signal);
+    const compression = debDataCompression(
+      member.name,
+      await read(member.start, Math.min(6, member.size)),
     );
-    const consumed = expanded.gzipBytesConsumed;
-    const stream = new BufferTarStream(
-      expanded.bytes,
-      consumed === undefined
-        ? undefined
-        : {
-            offset: dataMember.start + consumed,
-            bytes: dataMember.bytes.subarray(consumed),
-          },
-    );
+    let stream: TarByteStream;
+    let readTar: TarEntryRead;
+    if (compression === "none") {
+      const budget =
+        this.#expandedBytesLimit ?? artifactExpansionBudgetBytes(initial.size);
+      if (member.size > budget)
+        throw debExpandedBytesLimitFailure(budget, member.size);
+      stream = new PlainTarStream(handle, member.size, member.start);
+      readTar = (offset, length, active) =>
+        readArtifactFileBytes(
+          this.format,
+          handle,
+          member.start + offset,
+          length,
+          end,
+          active,
+        );
+    } else {
+      const budget = this.#expandedBytesLimit ?? DEFAULT_EXPANDED_BYTES;
+      if (member.size > budget)
+        throw debExpandedBytesLimitFailure(budget, member.size);
+      const input = await read(member.start, member.size);
+      const expanded = await expandDebDataArchive(
+        member.name,
+        compression,
+        input,
+        budget,
+        signal,
+      );
+      const consumed = expanded.gzipBytesConsumed;
+      stream = new BufferTarStream(
+        expanded.bytes,
+        consumed === undefined
+          ? undefined
+          : {
+              offset: member.start + consumed,
+              bytes: input.subarray(consumed),
+            },
+      );
+      readTar = (offset, length) =>
+        Promise.resolve(
+          Buffer.from(expanded.bytes.subarray(offset, offset + length)),
+        );
+    }
     let walk;
     try {
       walk = await walkTar(stream, signal, this.#tarLimits);
@@ -515,7 +555,7 @@ export class DebArtifactReader implements ArtifactReader {
       walk.endState === "end-marker" &&
       walk.trailingNonZeroBytes === 0 &&
       walk.omissions.length === 0;
-    this.#tarBytes = expanded.bytes;
+    this.#readTar = readTar;
     this.#entries = entries;
     this.#omissions = [...walk.omissions];
     this.#coverage = {
