@@ -3226,3 +3226,70 @@ it("keeps interleaved evidence order before inserting into a seeded collection",
   expect(state.ofType("books")).toEqual([first, second, inserted, third]);
   expect(state.knownCollections("books")).toEqual(["a", "b"]);
 });
+
+it.each([false, true])(
+  "borrows an item read only when it covers all four clocks (complete: %s)",
+  (complete) => {
+    const clocks = (at: JsonValue) => ({
+      updated_at: at,
+      edited_at: at,
+      touched_at: at,
+      revised_at: at,
+    });
+    const first = {
+      ...FIRST_BOOK,
+      ...clocks(FIRST_BOOK.updated_at!),
+      synopsis: "Original synopsis",
+    };
+    const second = {
+      ...SECOND_BOOK,
+      ...clocks(SECOND_BOOK.updated_at!),
+      synopsis: "Second synopsis",
+    };
+    const renamed = { ...first, name: "First update", ...clocks(bookClock(3)) };
+    const latest = {
+      ...renamed,
+      name: "Second update",
+      ...clocks(bookClock(5)),
+      synopsis: "New synopsis",
+    };
+    const item = (book: Book): Book => {
+      if (complete) return book;
+      const { revised_at: _clock, synopsis: _synopsis, ...summary } = book;
+      return summary;
+    };
+    const plan = gated(
+      [
+        ["GET", "/api/books", [first, second]],
+        ["GET", "/api/books/1", item(first)],
+        ["GET", "/api/books/2", item(second)],
+        ["PATCH", "/api/books/1", renamed, 200, { name: renamed.name }],
+        ["GET", "/api/books", [renamed, second]],
+        [
+          "PATCH",
+          "/api/books/1",
+          "",
+          204,
+          { name: latest.name, synopsis: latest.synopsis },
+        ],
+        ["GET", "/api/books/1", item(latest)],
+        ["GET", "/api/books", [latest, second]],
+        ["GET", "/api/books", [latest, second]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(plan).toMatchObject({
+      served: true,
+      contradicted_by: null,
+      checked_record_ordinals: complete ? [4, 7] : [4],
+    });
+    expect(
+      plan.rules
+        .filter(({ rule }) => rule === "clock")
+        .map(({ field }) => field),
+    ).toEqual(["updated_at", "edited_at", "touched_at", "revised_at"]);
+    expect(plan.rules.find(({ field }) => field === "synopsis")?.rule).toBe(
+      complete ? "echo" : undefined,
+    );
+  },
+);

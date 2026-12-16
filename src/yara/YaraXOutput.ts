@@ -1,6 +1,7 @@
 import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 
+import { appendAll } from "../domain/appendAll.js";
 import { Budget } from "../domain/budget.js";
 import { isTokenizerDepth } from "../domain/linux/kubernetesAuditRecord.js";
 import { isHostLimitFailure } from "../domain/parseFailure.js";
@@ -540,7 +541,7 @@ export const parseYaraXDiagnostics = (
       });
       continue;
     }
-    unrecognized.push(...block);
+    appendAll(unrecognized, block);
   }
   return { warnings, compileErrors, scanErrors, unrecognized, reportedErrors };
 };
