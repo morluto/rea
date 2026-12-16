@@ -91,18 +91,6 @@ const BASE_LIMITATIONS = [
 
 const OPERATION = "inspect_deb_package";
 
-const ascii = (bytes: Uint8Array): string =>
-  Buffer.from(bytes).toString("ascii");
-
-/**
- * A fixed-width ar or tar header field: text up to the first NUL, trimmed.
- * A single `indexOf` keeps this linear for any input.
- */
-const trimField = (value: string): string => {
-  const nul = value.indexOf("\0");
-  return (nul === -1 ? value : value.slice(0, nul)).trim();
-};
-
 const nonempty = (value: string | undefined): string | null => {
   if (value === undefined) return null;
   const trimmed = value.trim();
@@ -625,10 +613,10 @@ const parseTar = (
       (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
       nonNegativeTarNumber(header.subarray(116, 124));
     const user = nonempty(
-      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
+      paxText("uname") ?? tarText(header.subarray(265, 297)).text,
     );
     const group = nonempty(
-      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
+      paxText("gname") ?? tarText(header.subarray(297, 329)).text,
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"

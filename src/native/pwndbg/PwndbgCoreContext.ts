@@ -25,6 +25,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
@@ -128,7 +129,7 @@ export const inspectPwndbgCore = async ({
       capturedOutput: diagnostics,
     });
   const checkCancelled = () => {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       throw cancelledBy(OPERATION, options.signal, {
         capturedOutput: diagnostics,
       });

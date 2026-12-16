@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger } from "../../domain/safeNonNegativeInteger.js";
 import { join } from "node:path";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorkerMemoryLimit.js";
@@ -115,9 +116,7 @@ export interface RecordedDecoderCpuCeiling {
 }
 
 const recordedCpuSeconds = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : undefined;
+  isSafeNonNegativeInteger(value) ? value : undefined;
 
 const parseRecordedCpuCeiling = (
   bytes: Buffer,

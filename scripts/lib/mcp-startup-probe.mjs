@@ -116,8 +116,10 @@ export async function profileMcpModuleLoading({
 }
 
 export const parseLinuxVmRssBytes = (status) => {
-  const match = /^VmRSS:\s+(\d+)\s+kB$/mu.exec(status);
-  return match === null ? null : Number(match[1]) * 1_024;
+  const match = /^VmRSS:[ \t]+(\d+)[ \t]+kB[ \t]*$/mu.exec(status);
+  if (match === null) return null;
+  const bytes = Number(match[1]) * 1_024;
+  return Number.isSafeInteger(bytes) ? bytes : null;
 };
 
 export const createEsmModuleProfileCollector = (packageName = "rea-agents") => {
