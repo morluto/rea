@@ -56,6 +56,8 @@
 
 - Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers or a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
 
+- Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
+
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
@@ -69,6 +71,8 @@
 - Point Objective-C class-label refusals to dispatch metadata when the current session has an available reader. [#8185](https://github.com/morluto/rea/issues/8185).
 
 - Evaluate large OpenCode policy files during setup and doctor, and show which file denies access to REA. [#19788](https://github.com/morluto/rea/pull/19788). Thanks @ShuaixinHuang01.
+
+- Refresh REA in large JSON launcher configurations faster while preserving unrelated settings and their original formatting. [#19823](https://github.com/morluto/rea/pull/19823). Thanks @ShuaixinHuang.
 
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
 
@@ -204,6 +208,8 @@
 
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
 
+- Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
+
 - Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
 
 - Preserve replacement requests registered during a failed provider batch, so immediate retries are not failed with the original requests. [#19421](https://github.com/morluto/rea/pull/19421). Thanks @ShuaixinHuang.
@@ -250,6 +256,8 @@
 
 - Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
 
+- Share one shutdown attempt during release audits so overlapping cleanup calls see the same outcome and a later call can retry after failure. [#19828](https://github.com/morluto/rea/pull/19828). Thanks @ShuaixinHuang01.
+
 - Preserve build paths from large Go linker argument lists in release-exposure audits. [#19805](https://github.com/morluto/rea/pull/19805). Thanks @ShuaixinHuang01.
 
 - Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
@@ -292,6 +300,8 @@
 
 - Trace arm64 dylib loads using the process platform. When platform metadata is missing and the supported slice rankings disagree, report the load as undetermined. [#11839](https://github.com/morluto/rea/pull/11839). Thanks @djrk935.
 
+- Resolve Apple dylib dependencies through symlink targets with many path segments. [#19827](https://github.com/morluto/rea/pull/19827). Thanks @ShuaixinHuang01.
+
 - Reject invalid file ranges before slicing a cached prefix, using the same validation as direct reads. [#19431](https://github.com/morluto/rea/pull/19431). Thanks @ShuaixinHuang.
 
 - Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
@@ -305,6 +315,8 @@
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
 - Report the last observed analysis phase when a JavaScript source reaches its timeout. [#7510](https://github.com/morluto/rea/issues/7510).
+
+- Stop reporting Node.js timer schedules when a regular expression is passed as the callback. [#19812](https://github.com/morluto/rea/pull/19812). Thanks @SwintexD.
 
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
 
@@ -341,6 +353,8 @@
 - Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
 
 - Preserve the artifact type and classifier selected by Gradle dependencies, including multiple classifiers of the same module. [#19054](https://github.com/morluto/rea/pull/19054). Thanks @Lew1sWong and @rekcilyssup.
+
+- Deduplicate overlapping writes within one desktop capture so identical bytes share one file and one budget charge. [#19825](https://github.com/morluto/rea/pull/19825). Thanks @ShuaixinHuang.
 
 - Use the Microsoft Store Claude Desktop configuration after the app moves its data to Claude-Data. [#19237](https://github.com/morluto/rea/pull/19237). Thanks @hwangsihu.
 
@@ -450,6 +464,8 @@
 
 - Verify that desktop seed archive entries can be scanned before exporting a bundle with declared secrets. [#15242](https://github.com/morluto/rea/pull/15242). Thanks @Adolanium.
 
+- Count overlapping desktop checkpoint paths once and honor cancellation during file-only checkpoints. [#19814](https://github.com/morluto/rea/pull/19814). Thanks @ShuaixinHuang.
+
 - Keep oversized decoded Android strings available through retained pages, including the final selected string, with accurate byte-limit and continuation facts. [#18609](https://github.com/morluto/rea/pull/18609). Thanks @ShuaixinHuang01.
 
 - Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
@@ -519,6 +535,8 @@
 - Update the optional Frida binding to 17.31.1 with a newer Go runtime. [#19002](https://github.com/morluto/rea/pull/19002). Thanks @Zhong-fan.
 
 - Cancel desktop build checks promptly while the agentenv helper is still starting. [#19782](https://github.com/morluto/rea/pull/19782). Thanks @ShuaixinHuang01.
+
+- Wait for active desktop build work before shutdown and finish cleaning up other helpers when one stop fails. [#19819](https://github.com/morluto/rea/pull/19819). Thanks @ShuaixinHuang01.
 
 - Report the build computer’s Linux command argument limits as typed fixed allowances with recovery guidance. [#15258](https://github.com/morluto/rea/pull/15258). Thanks @Shelden-Hao.
 

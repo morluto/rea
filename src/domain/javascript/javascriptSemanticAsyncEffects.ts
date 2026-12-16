@@ -9,7 +9,6 @@ import type {
 } from "./javascriptSemanticIr.js";
 import { createSemanticThisReceiverKey } from "./javascriptSemanticThisReceivers.js";
 import {
-  readExactJavaScriptLiteral,
   semanticStaticPropertyName,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
@@ -165,38 +164,29 @@ export const collectJavaScriptSemanticAsyncEffects = (
   };
 };
 
+/** Syntax that cannot supply a function to a Node callback argument. */
+const isNonCallableExpression = (value: t.Node): boolean =>
+  t.isUnaryExpression(value) ||
+  t.isStringLiteral(value) ||
+  t.isNumericLiteral(value) ||
+  t.isBigIntLiteral(value) ||
+  t.isBooleanLiteral(value) ||
+  t.isNullLiteral(value) ||
+  t.isTemplateLiteral(value) ||
+  t.isRegExpLiteral(value) ||
+  t.isArrayExpression(value) ||
+  t.isObjectExpression(value);
+
 /**
- * A listener must be a function, and Node throws `ERR_INVALID_ARG_TYPE` before
- * anything is registered or removed when it is not. An exactly readable literal
- * that cannot be a function is therefore not an event operation, while an
- * identifier, a call result or a spread may still supply one and keeps its
- * operation.
- *
- * A class expression passes Node's own `typeof` check, so it is kept.
+ * A listener must be a function. A spread, identifier or call result may still
+ * supply one. A class expression passes Node's typeof check, so it is kept.
  */
 export const rejectsSemanticEventListener = (
   listener: t.Node | undefined,
-): boolean => {
-  if (listener === undefined) return true;
-  if (t.isSpreadElement(listener)) return false;
-  const value = unwrapJavaScriptExpression(listener).node;
-  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
-    return false;
-  if (t.isClassExpression(value)) return false;
-  // A numeric literal is always a number, including the non-finite value Babel
-  // stores for `1e999`, which the exact-value reader refuses to price.
-  if (t.isNumericLiteral(value)) return true;
-  // Every unary operator yields a primitive, and a primitive is never callable.
-  return (
-    t.isUnaryExpression(value) ||
-    readExactJavaScriptLiteral(value).found ||
-    t.isTemplateLiteral(value) ||
-    t.isBigIntLiteral(value) ||
-    t.isRegExpLiteral(value) ||
-    t.isArrayExpression(value) ||
-    t.isObjectExpression(value)
-  );
-};
+): boolean =>
+  listener === undefined ||
+  (!t.isSpreadElement(listener) &&
+    isNonCallableExpression(unwrapJavaScriptExpression(listener).node));
 
 /** Node builtin calls whose result is an `EventEmitter`. */
 const NODE_EMITTER_FACTORIES = ["spawn", "exec", "execFile", "fork"] as const;
@@ -492,32 +482,14 @@ const schedulesWithNonFunctionCallback = (
   if (argument === undefined) return true;
   if (t.isSpreadElement(argument)) return false;
   const value = unwrapJavaScriptExpression(argument).node;
-  if (t.isFunctionExpression(value) || t.isArrowFunctionExpression(value))
-    return false;
-  if (
-    t.isStringLiteral(value) ||
-    t.isNumericLiteral(value) ||
-    t.isBigIntLiteral(value) ||
-    t.isBooleanLiteral(value) ||
-    t.isNullLiteral(value) ||
-    t.isTemplateLiteral(value) ||
-    t.isArrayExpression(value) ||
-    t.isObjectExpression(value)
-  )
-    return true;
-  // `undefined`, `NaN` and `Infinity` are unmodified globals, and none is a
-  // function. A shadowed binding may still hold one, so only the global counts.
-  if (
+  if (isNonCallableExpression(value)) return true;
+  // These unmodified globals are non-functions, while a shadowed binding may
+  // hold a callable. A class passes the type check before scheduling.
+  return (
     t.isIdentifier(value) &&
     ["undefined", "NaN", "Infinity"].includes(value.name) &&
     isIntrinsicGlobalReference(value, state, value.name)
-  )
-    return true;
-  // A class passes Node's own typeof check; invoking it is a separate failure,
-  // so the schedule itself still happens. Every other unary operator (including
-  // `void`, `!`, `~`, `typeof` and `delete`) yields a primitive, never a
-  // function.
-  return t.isUnaryExpression(value);
+  );
 };
 
 // Node converts timeout and interval delays to numbers before creating a handle.

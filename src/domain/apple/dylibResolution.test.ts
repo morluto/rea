@@ -1912,3 +1912,18 @@ describe("caller-selected dylib roots", () => {
     "a\u0000b",
   ])("refuses the root %j", (root) => expect(admits(root)).toBe(false));
 });
+
+it("preserves the remaining dependency path after a long directory link", async () => {
+  const name = "@loader_path/alias/lib.dylib";
+  const trace = await traceDylibLoading(
+    memoryView(
+      {
+        [MAIN]: executable({ dependencies: [dependency(name)] }),
+        "Contents/Frameworks/lib.dylib": parsed(slice()),
+      },
+      { "Contents/MacOS/alias": "./".repeat(150_000) + "../Frameworks" },
+    ),
+    { roots: [MAIN] },
+  );
+  expect(edgeFor(trace, MAIN, name).candidates[0]?.outcome).toBe("resolved");
+});

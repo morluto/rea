@@ -48,6 +48,7 @@ import {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   jsonOutputParts,
+  jsonTextForTokenCount,
   isTerminalOutput,
   writeJsonOutput,
   writeOutputParts,
@@ -706,24 +707,14 @@ export const createCliResultOutput = (
         ? {}
         : filtered;
     if (options.tokenCount) {
-      // Token counting materializes JSON. Measure its UTF-16 expansion before
-      // allowing that allocation, independently of UTF-8 bytes. Other formats
-      // require a complete formatted string.
-      const tokenParts = () =>
-        jsonOutputParts(document, "json", isTerminalOutput(destination));
-      let characters = 0;
-      if (format === "json") {
-        for (const part of tokenParts()) characters += part.length;
-      }
-      if (characters <= constants.MAX_STRING_LENGTH) {
-        let formatted: string;
-        if (format === "json") {
-          // Reuse the writer's exact representation after its capacity admission.
-          // tokenx requires one string; retain only this bounded formatted value.
-          formatted = "";
-          for (const part of tokenParts()) formatted += part;
-        } else formatted = `${formatCliOutput(document, format)}\n`;
-        const count = estimateTokenCount(formatted);
+      const formatted =
+        format === "json"
+          ? jsonTextForTokenCount(() =>
+              jsonOutputParts(document, "json", isTerminalOutput(destination)),
+            )
+          : ok(`${formatCliOutput(document, format)}\n`);
+      if (formatted.ok) {
+        const count = estimateTokenCount(formatted.value);
         return writeOwnedOutput(() =>
           writeOutputText(destination, `${count}\n`),
         );
@@ -735,7 +726,7 @@ export const createCliResultOutput = (
             "memory",
             "Token counting requires a formatted string larger than the runtime permits.",
             {
-              formatted_characters: characters,
+              formatted_characters: formatted.error,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
             fixedAllowanceOptions(
@@ -1062,6 +1053,9 @@ const projectArraySlices = (
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
   const selected = new Map<number, OutputFilterPath[]>();
+  let slice:
+    | { start: number; end: number; siblings: readonly OutputFilterPath[] }
+    | undefined;
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
@@ -1091,14 +1085,20 @@ const projectArraySlices = (
     }
     const start = normalizeSliceIndex(segment.start, source.length);
     const end = normalizeSliceIndex(segment.end, source.length);
+    // A single slice is already in source order with one shared projection.
+    if (paths.length === 1) {
+      slice = { start, end, siblings: [tail] };
+      break;
+    }
     for (let index = start; index < end; index += 1)
       appendToMapList(selected, index, tail);
   }
   const result: unknown[] = [];
-  for (const index of [...selected.keys()].sort(
-    (left, right) => left - right,
-  )) {
-    const siblings = selected.get(index)!;
+  const indices = [...selected.keys()].sort((left, right) => left - right);
+  const end = slice?.end ?? indices.length;
+  for (let at = slice?.start ?? 0; at < end; at += 1) {
+    const index = slice === undefined ? indices[at]! : at;
+    const siblings = slice?.siblings ?? selected.get(index)!;
     const item = source[index];
     if (siblings.some((path) => path.length === 0)) {
       result.push(item === undefined ? null : item);

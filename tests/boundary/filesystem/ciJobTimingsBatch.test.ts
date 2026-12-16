@@ -376,3 +376,51 @@ function fixtureEnvironment(
     GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"),
   };
 }
+
+it.each(["CI", "Release"] as const)(
+  "preserves the first observation when %s repeats an attempt",
+  async (repeatsIn) => {
+    const recent = new Date().toISOString();
+    const run = {
+      id: 42,
+      run_attempt: 2,
+      status: "completed",
+      created_at: recent,
+      conclusion: "failure",
+    };
+    const duplicate = { ...run, conclusion: "success" };
+    const anotherAttempt = { ...run, run_attempt: 1, conclusion: "cancelled" };
+    const fixture = await createFixture([
+      { workflow_runs: repeatsIn === "CI" ? [run, duplicate] : [run] },
+      {
+        workflow_runs:
+          repeatsIn === "Release"
+            ? [duplicate, anotherAttempt]
+            : [anotherAttempt],
+      },
+      completedJobs(42, 2, "First observation", "failure", recent, 5),
+      completedJobs(42, 1, "Other attempt", "cancelled", recent, 3),
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage).toMatchObject({
+      runsListed: 3,
+      selectedRuns: 2,
+      collectedRuns: 2,
+    });
+    expect(manifest.runs).toMatchObject([
+      { id: 42, runAttempt: 2, workflow: "CI", conclusion: "failure" },
+      { id: 42, runAttempt: 1, workflow: "Release", conclusion: "cancelled" },
+    ]);
+    expect(manifest.errors).toMatchObject([
+      { scope: `workflow:${repeatsIn}`, runId: 42, runAttempt: 2 },
+    ]);
+    const first = JSON.parse(
+      await readFile(
+        join(fixture.outputDirectory, "runs/42-2/report.json"),
+        "utf8",
+      ),
+    );
+    expect(first.jobs).toMatchObject([{ name: "First observation" }]);
+  },
+);

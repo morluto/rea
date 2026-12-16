@@ -699,6 +699,35 @@ it("queries workflow runs with full ISO timestamp precision across the configure
   );
 });
 
+it.each(["2026-09-31T00:00:00Z", "2026-10-13"])(
+  "keeps observed pull requests when one creation time is invalid (%s)",
+  async (created_at) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+      if (endpoint.endsWith("&page=2"))
+        return [rawPull(64, { mergeable: true })];
+      return [
+        rawPull(62, { mergeable: true }),
+        rawPull(63, { created_at, mergeable: true }),
+        ...Array.from({ length: 98 }, (_, index) =>
+          rawPull(1000 + index, { draft: true }),
+        ),
+      ];
+    });
+    expect(report.scan).toMatchObject({
+      status: "partial",
+      pullRequestInventoryComplete: false,
+      pullRequestPages: 2,
+      errors: ["pull_request_page_malformed"],
+    });
+    expect(report.pullRequests.map((pull) => pull.number)).toEqual([62, 64]);
+    expect(report.pullRequests.map((pull) => pull.ci.category)).toEqual([
+      "deferred",
+      "deferred",
+    ]);
+  },
+);
+
 function run(overrides: Partial<PrCiWorkflowRun> = {}): PrCiWorkflowRun {
   return {
     id: 77,

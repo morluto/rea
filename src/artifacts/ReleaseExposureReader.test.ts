@@ -4837,6 +4837,11 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env node"],
     ["#!/usr/bin/env node\r"],
     ["#!/usr/bin/env -S node --no-warnings"],
+    ["#!/usr/bin/env -S -S 'node --no-warnings'"],
+    ["#!/usr/bin/env -S --split-string 'node --no-warnings'"],
+    ["#!/usr/bin/env -S -S '-u NODE_OPTIONS' node"],
+    ["#!/usr/bin/env -S -S 'MODE=production' node"],
+    ["#!/usr/bin/env -S -S 'LABEL=${REA_AUDIT_LABEL} node --version'"],
     ["#!/usr/bin/env -S -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -C /srv/app node"],
@@ -4969,6 +4974,8 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env nodemon"],
     ["#!/opt/node/bin/python3 node"],
     ["#!/usr/bin/env -S LABEL='a node b' deno"],
+    ["#!/usr/bin/env -S -S 'deno run' node"],
+    ["#!/usr/bin/env -S --split-string= 'node --version'"],
     ["#!/usr/bin/env -S MODE=a\\_deno node"],
     ["#!/usr/bin/env -S MODE='unterminated node"],
   ])("does not read %j as JavaScript", async (shebang) => {
@@ -5012,7 +5019,7 @@ it.each([
   },
 );
 
-describe("ReleaseExposureReader env -S programs named by a variable", () => {
+describe("ReleaseExposureReader env -S interpreter expansion", () => {
   const script = (shebang: string): string =>
     `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${embeddedSourceMap().toString("base64")}\n`;
 
@@ -5022,6 +5029,11 @@ describe("ReleaseExposureReader env -S programs named by a variable", () => {
   it.each([
     ["#!/usr/bin/env -S ${NODE_BIN}"],
     ['#!/usr/bin/env -S "${NODE_BIN}" --no-warnings'],
+    ['#!/usr/bin/env -S -S "LABEL=${REA_AUDIT_LABEL} node --version"'],
+    [
+      '#!/usr/bin/env -S --split-string="LABEL=${REA_AUDIT_LABEL} node --version"',
+    ],
+    ["#!/usr/bin/env -S -S \"'${NODE_BIN}'\""],
     ["#!/usr/bin/env -S MODE=production /opt/${RUNTIME}"],
   ])("leaves the maps of %j unassessed", async (shebang) => {
     const root = await shebangRoot();

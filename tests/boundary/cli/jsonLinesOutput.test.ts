@@ -408,9 +408,9 @@ describe("JSON Lines counting and transport", () => {
     },
   );
 
-  it("counts exactly the emitted representation, including escaped multiline text and final context", async () => {
+  it("counts single and multi-buffer records, including escaped multiline text and final context", async () => {
     const value = {
-      rows: [{ text: "雪𝟠\nline".repeat(4096) }, { text: 'escaped"\\\t' }],
+      rows: [{ text: "雪𝟠\nline".repeat(16384) }, { text: 'escaped"\\\t' }],
       coverage: { complete: false, reasons: ["unknown remainder"] },
     };
     const args = ["--format", "jsonl", "--full-output"];
