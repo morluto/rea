@@ -3,7 +3,6 @@
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
   "tests/acceptance/appleIpsCli.test.ts + tests/boundary/mcp/appleIpsMcp.test.ts": 1,
   "tests/acceptance/binaryHardeningCli.test.ts + tests/boundary/mcp/binaryHardeningMcp.test.ts": 1,
-  "tests/acceptance/bunStandaloneCli.test.ts + tests/boundary/mcp/bunStandaloneMcp.test.ts": 1,
   "tests/acceptance/debPackageCli.test.ts + tests/boundary/mcp/debPackageMcp.test.ts": 1,
   "tests/acceptance/devicetreeCli.test.ts + tests/boundary/mcp/devicetreeMcp.test.ts": 1,
   "tests/acceptance/electronFusesCli.test.ts + tests/boundary/mcp/electronFusesMcp.test.ts": 1,
@@ -51,7 +50,6 @@
   "tests/boundary/cli/rawBinaryCli.test.ts + tests/boundary/mcp/rawBinaryMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionCoverageCli.test.ts + tests/boundary/mcp/reconstructionCoverageMcp.test.ts": 1,
   "tests/boundary/cli/reconstructionObligationLedgerCli.test.ts + tests/boundary/mcp/reconstructionObligationLedgerMcp.test.ts": 1,
-  "tests/boundary/cli/unityFsCli.test.ts + tests/boundary/mcp/unityFsMcp.test.ts": 1,
   "tests/boundary/cli/webScriptSelectionCli.test.ts + tests/boundary/mcp/webScriptSelectionMcp.test.ts": 1,
   "tests/boundary/process/processSnapshotCleanupCli.test.ts + tests/process-global/processSnapshotCleanupMcp.test.ts": 1,
   "tests/process-global/javascriptRuntimeObservationCli.test.ts + tests/boundary/mcp/javascriptRuntimeObservationMcp.test.ts": 1
