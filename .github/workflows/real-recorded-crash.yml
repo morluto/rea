@@ -50,7 +50,6 @@ jobs:
         shell: bash
         run: |
           packages=(--yes --no-install-recommends ca-certificates git python3-venv gcc libc6-dev strace gdb)
-          # The container clears the default archive when APT refreshes its indexes.
           apt_archives=$(mktemp -d "${TMPDIR:-/tmp}/rea-crash-apt.XXXXXXXXXX")
           trap 'rm -rf -- "$apt_archives"' EXIT
           chmod 0755 "$apt_archives"
