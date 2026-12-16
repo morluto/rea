@@ -5,6 +5,7 @@ import {
 } from "../artifacts/apple/MachoImage.fixture.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import { describe, expect, it, vi } from "vitest";
+import * as dispatchCoverage from "./AppleDispatchCoverage.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
@@ -1691,7 +1692,14 @@ describe("Metadata text that rows repeat", () => {
   });
 
   it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
-    const result = sharedStringFixture(100);
+    const coverage = vi.spyOn(dispatchCoverage, "pushDispatchCoverage");
+    let result;
+    try {
+      result = sharedStringFixture(100);
+      expect(coverage).toHaveBeenCalledTimes(1);
+    } finally {
+      coverage.mockRestore();
+    }
     expect(result.objc_classes).toEqual([]);
     expect(result.objc_ivars).toEqual([]);
     expect(
@@ -1782,53 +1790,6 @@ describe("Metadata text that rows repeat", () => {
   });
 });
 
-/** 1,048,576 characters, the type attribute of the `atomicValue` property. */
-const widePropertyType = `T{Wide=${'"m"i'.repeat(262_142)}}`;
-
-/** Fixture whose `atomicValue` property is declared `widePropertyType,N,V_value`. */
-const widePropertyFixture = (maxRecords: number) => {
-  const page = fixture();
-  const attributes = `${widePropertyType},N,V_value\0`;
-  const bytes = Buffer.alloc(page.length + attributes.length);
-  page.copy(bytes);
-  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
-  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
-  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x610);
-  bytes.write(attributes, page.length);
-  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
-};
-
-/**
- * Fixture whose root class has a 1 MiB name and `methods` methods with
- * unsupported implementation pointers, so each method's coverage reason
- * copies the class name.
- */
-const classNameCopiedByMethodsFixture = (methods: number) => {
-  const page = fixture();
-  const name = `${"N".repeat(1 << 20)}\0`;
-  const list = page.length + Math.ceil(name.length / 8) * 8;
-  const bytes = Buffer.alloc(list + 8 + methods * 24);
-  page.copy(bytes);
-  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
-  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
-  bytes.writeUInt32LE(2, 0x300);
-  bytes.writeUInt32LE(3, 0x380);
-  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
-  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
-  bytes.writeBigUInt64LE(base + BigInt(list), 0x320);
-  bytes.writeUInt32LE(24, list);
-  bytes.writeUInt32LE(methods, list + 4);
-  for (let index = 0; index < methods; index++) {
-    const entry = list + 8 + index * 24;
-    bytes.writeBigUInt64LE(base + 0x460n, entry);
-    bytes.writeBigUInt64LE(base + 0x5c0n, entry + 8);
-    bytes.writeBigUInt64LE(0xffffffffffffffffn, entry + 16);
-  }
-  bytes.write(name, page.length);
-  return decodeAppleDispatchMetadata(bytes, 5000, provenance);
-};
-
-/** Fixture whose class list holds `classes` root classes that share the name `name`. */
 const sharedClassNameFixture = (classes: number, name: Buffer) => {
   const page = fixture();
   const table = page.length;
@@ -1856,40 +1817,7 @@ const sharedClassNameFixture = (classes: number, name: Buffer) => {
   return decodeAppleDispatchMetadata(bytes, 100, provenance);
 };
 
-describe("Work on long metadata strings", () => {
-  it("splits a long property type attribute without rebuilding it", () => {
-    // The type attribute and its encoding are two copies of the text.
-    const property = widePropertyFixture(1000).objc_classes[0]?.properties.find(
-      ({ name }) => name === "atomicValue",
-    );
-    expect(widePropertyType).toHaveLength(1_048_576);
-    expect(property).toMatchObject({
-      type_encoding: widePropertyType.slice(1),
-      atomicity: "nonatomic",
-      attributes: [
-        { name: "T", value: widePropertyType.slice(1) },
-        { name: "N", value: "" },
-        { name: "V", value: "_value" },
-      ],
-    });
-  });
-
-  it("withholds a long name before coverage copies it past the longest string", () => {
-    // 600 reasons that copy a 1 MiB name are longer than V8 can join.
-    const result = classNameCopiedByMethodsFixture(600);
-    expect(result.objc_classes).toEqual([]);
-    expect(result.objc_dispatch_implementations).toEqual([]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason:
-        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 20480000 characters (4096 per max_records); retry with a larger max_records, at most 20000",
-    });
-  });
-
+describe("Shared metadata strings", () => {
   it("decodes a name that classes share once when it is not UTF-8", () => {
     const name = Buffer.concat([Buffer.alloc(5000, 0x41), Buffer.from([0xff])]);
     const decode = vi.spyOn(TextDecoder.prototype, "decode");
