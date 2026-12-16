@@ -1394,6 +1394,14 @@ it("cancels a stalled source-map request when the fetch host stops abort propaga
   const controller = new AbortController();
   const fetching = phaseGate<void, Response>();
   const reason = new Error("stop before headers");
+  let cancellationReason: unknown;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(cause) {
+        cancellationReason = cause;
+      },
+    }),
+  );
   const pending = fetchWebSourceMaps(
     [request],
     approvedInput,
@@ -1416,10 +1424,11 @@ it("cancels a stalled source-map request when the fetch host stops abort propaga
     if (result.ok) throw new Error("Expected cancellation before headers");
     expect(result.error.cause).toBe(reason);
     expect(result.error.cleanupIncomplete).toBe(true);
-    fetching.release(new Response("{}"));
+    fetching.release(response);
+    await expect.poll(() => cancellationReason).toBe(reason);
     await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
   } finally {
-    fetching.release(new Response("{}"));
+    fetching.release(response);
     await pending;
   }
 });
