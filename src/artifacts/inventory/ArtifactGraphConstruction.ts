@@ -310,19 +310,27 @@ export const rekeyOccurrences = (
   }
 };
 
-export const indexArtifactOccurrencesById = (
+export const indexNonRootParentArtifacts = (
   occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence> => {
-  const byId = new Map<string, ArtifactOccurrence>();
-  for (const occurrence of occurrences)
-    byId.set(occurrence.occurrence_id, occurrence);
-  return byId;
+  rootOccurrenceId?: string,
+): ReadonlyMap<string, string | null> => {
+  const artifacts = new Map<string, string | null>();
+  for (const { parent_occurrence_id } of occurrences)
+    if (
+      parent_occurrence_id !== null &&
+      parent_occurrence_id !== rootOccurrenceId
+    )
+      artifacts.set(parent_occurrence_id, null);
+  if (artifacts.size === 0) return artifacts;
+  for (const { occurrence_id, artifact_id } of occurrences)
+    if (artifacts.has(occurrence_id)) artifacts.set(occurrence_id, artifact_id);
+  return artifacts;
 };
 
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
-  byId: ReadonlyMap<string, ArtifactOccurrence>,
+  parentArtifacts: ReadonlyMap<string, string | null>,
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
@@ -383,7 +391,7 @@ export const createArtifactEdges = (
       continue;
     const parentArtifactId =
       mappedSource?.artifact_id ??
-      byId.get(occurrence.parent_occurrence_id)?.artifact_id ??
+      parentArtifacts.get(occurrence.parent_occurrence_id) ??
       rootArtifactId;
     const semantic = {
       parent_artifact_id: parentArtifactId,
