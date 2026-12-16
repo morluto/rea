@@ -889,17 +889,53 @@ describe("tar header edge cases", () => {
     expect(positions).toEqual([0]);
   });
 
-  it("raises cancellation from a gzip read that is waiting for output", async () => {
-    // A descriptor whose reads never complete keeps the inflater waiting.
-    const handle = { read: () => new Promise<never>(() => undefined) };
-    const stream = new GzipTarStream(handle, 1024, () => undefined);
+  it.each([
+    { label: "ordinary abort", suppress: false },
+    { label: "suppressed abort propagation", suppress: true },
+  ])("cancels a gzip output wait with $label", async ({ suppress }) => {
+    const contents = Buffer.from("tar bytes");
+    const carrier = gzipSync(contents);
+    const carrierRead = phaseGate();
+    const handle = {
+      read: (async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        at: number,
+      ) => {
+        await carrierRead.hold();
+        const bytesRead = carrier.copy(buffer, offset, at, at + length);
+        return { bytesRead, buffer };
+      }) as FileHandle["read"],
+    };
+    const stream = new GzipTarStream(handle, carrier.length, () => undefined);
     const controller = new AbortController();
+    if (suppress)
+      controller.signal.addEventListener(
+        "abort",
+        (event) => event.stopImmediatePropagation(),
+        { once: true },
+      );
+    const reason = new Error("caller cancelled");
+    const pending = stream.read(1, controller.signal);
     try {
-      const pending = stream.read(1, controller.signal);
-      controller.abort(new Error("caller cancelled"));
-      await expect(pending).rejects.toMatchObject({ reason: "cancelled" });
+      await carrierRead.reached(pending, "gzip carrier read");
+      controller.abort(reason);
+      await expect(
+        Promise.race([pending, setImmediate("still waiting")]),
+      ).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: reason,
+      });
+      expect(stream.position).toBe(0);
+
+      const resumed = stream.read(contents.length);
+      carrierRead.release();
+      expect((await resumed).equals(contents)).toBe(true);
     } finally {
       stream.close();
+      carrierRead.release();
+      await pending.catch(() => undefined);
     }
   });
 
