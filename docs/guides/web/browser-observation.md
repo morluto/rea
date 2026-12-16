@@ -237,11 +237,14 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.

@@ -6,7 +6,7 @@ import { constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { isOwnershipPsExecution } from "./lib/ownership-ps-trace.mjs";
 import {
@@ -71,17 +71,20 @@ const root = await VerifierFixture.open({ prefix: "rea-evm-verifier-" });
 const client = completeEvidenceClient(
   new Client({ name: "evm-interface-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+let transport;
 const failures = [];
 /** @type {Awaited<ReturnType<typeof completeVerifierRun>> | undefined} */
 let verifier;
 let cases = 0;
 try {
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   const tools = await client.listTools();
   assert.ok(tools.tools.some(({ name }) => name === "inspect_evm_interface"));
@@ -544,7 +547,7 @@ try {
 } finally {
   root.releaseAfter(() => commands.close());
   root.releaseAfter(() => client.close());
-  root.releaseAfter(() => transport.close());
+  root.releaseAfter(() => transport?.close());
   root.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);
     assertVerifierCleanupComplete(verifier.process_lineage);

@@ -121,10 +121,11 @@ export class PlaywrightScenarioServiceWorkers {
         openCdpEndpoint(
           browserObservationEndpointSchema.parse(this.endpoint),
           OPERATION,
-          signal,
-          undefined,
-          this.#transportOwner,
-          this.commandTimeoutMs,
+          {
+            signal,
+            owner: this.#transportOwner,
+            commandTimeoutMs: this.commandTimeoutMs,
+          },
         ),
     );
     let target: CdpEndpointTarget;

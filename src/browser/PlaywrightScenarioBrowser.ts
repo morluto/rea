@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import {
@@ -219,7 +220,7 @@ interface AttachedScenarioWaiter {
   readonly signal: AbortSignal | undefined;
   readonly resolve: (release: () => void) => void;
   readonly reject: (error: BrowserObservationError) => void;
-  onAbort: (() => void) | undefined;
+  subscription: Disposable | undefined;
 }
 
 interface AttachedScenarioAdmission {
@@ -250,8 +251,7 @@ const releaseAttachedScenario = (
     return;
   }
 
-  if (waiter.onAbort !== undefined)
-    waiter.signal?.removeEventListener("abort", waiter.onAbort);
+  waiter.subscription?.[Symbol.dispose]();
   if (waiter.signal?.aborted === true) {
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
@@ -326,7 +326,7 @@ const acquireAttachedScenario = (
       signal,
       resolve: (release) => grant(release),
       reject,
-      onAbort: undefined,
+      subscription: undefined,
     };
     admission.waiters.push(waiter);
     if (signal !== undefined) {
@@ -334,7 +334,7 @@ const acquireAttachedScenario = (
         const index = admission.waiters.indexOf(waiter);
         if (index < 0) return;
         admission.waiters.splice(index, 1);
-        signal.removeEventListener("abort", onAbort);
+        waiter.subscription?.[Symbol.dispose]();
         reject(
           new BrowserObservationError(OPERATION, "cancelled", {
             cause: signal?.reason,
@@ -343,8 +343,7 @@ const acquireAttachedScenario = (
         if (!admission.active && admission.waiters.length === 0)
           releaseAttachedScenario(key, admission);
       };
-      waiter.onAbort = onAbort;
-      signal.addEventListener("abort", onAbort, { once: true });
+      waiter.subscription = addAbortListener(signal, onAbort);
       if (signal.aborted) {
         onAbort();
         return;

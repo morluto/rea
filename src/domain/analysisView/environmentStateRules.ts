@@ -20,7 +20,7 @@ import type { StateWritePlan } from "./environmentStateWriteRules.js";
 import {
   respellClock,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { counterAt, withCounter } from "./environmentStateCounters.js";
 

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Deadline } from "../domain/deadline.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
@@ -602,9 +603,10 @@ const beforeStepEnds = <T>(
 ): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscription: Disposable | undefined;
     const settle = (): void => {
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", end);
+      subscription?.[Symbol.dispose]();
     };
     const end = (): void => {
       settle();
@@ -624,7 +626,7 @@ const beforeStepEnds = <T>(
       return;
     }
     if (remaining !== undefined) timer = setTimeout(end, remaining);
-    signal?.addEventListener("abort", end, { once: true });
+    if (signal) subscription = addAbortListener(signal, end);
     work.then(
       (value) => {
         settle();

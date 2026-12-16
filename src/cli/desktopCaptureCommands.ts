@@ -25,7 +25,7 @@ import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { cliDecimalField } from "./options.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import {
   DESKTOP_CAPTURE_DEFAULTS,
   type DesktopCaptureProgress,
@@ -359,7 +359,7 @@ const registerDesktopExportCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.exportDesktopApplication,
           async () => {
@@ -418,7 +418,7 @@ const registerDesktopTaskCommand = (
     options: z.object({ ...checkpointOptions, viewPolicy: viewPolicyOption }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.describeDesktopApplicationTask,
           async () => {
@@ -468,7 +468,7 @@ const registerDesktopStateCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.inspectDesktopApplicationState,
           async () => {
@@ -507,7 +507,7 @@ export const registerDesktopCaptureCommands = (
     options: captureOptions,
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.captureDesktopApplication,
           async () => {

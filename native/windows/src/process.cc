@@ -535,6 +535,7 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   set(env, result, "jobMemoryLimit", boolean(env, true));
   set(env, result, "runtimeWriteTransient", boolean(env, true));
   set(env, result, "processSample", boolean(env, true));
+  set(env, result, "configPathOwnership", boolean(env, true));
   if (probeNativeUi()) set(env, result, "nativeUi", boolean(env, true));
   return result;
 }

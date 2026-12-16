@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import WebSocket, { type RawData } from "ws";
 import { isUtf8 } from "node:buffer";
@@ -241,7 +242,8 @@ class CdpTransportCore {
         );
       };
       let timer = setTimeout(failTimeout, context.commandTimeoutMs());
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        signal === undefined ? undefined : addAbortListener(signal, onAbort);
       context.scopedIds.add(id);
       this.#pending.set(id, {
         method,
@@ -256,7 +258,7 @@ class CdpTransportCore {
         dispose: () => {
           context.scopedIds.delete(id);
           clearTimeout(timer);
-          signal?.removeEventListener("abort", onAbort);
+          listener?.[Symbol.dispose]();
         },
       });
       this.socket.send(message, (error) => {
@@ -756,7 +758,7 @@ const waitForOpen = async (
       socket.off("open", onOpen);
       socket.off("error", onFailure);
       socket.off("close", onClose);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const boundedTimeoutMs = Math.min(
       MAX_NODE_TIMER_DELAY_MS,
@@ -786,7 +788,8 @@ const waitForOpen = async (
     socket.once("open", onOpen);
     socket.once("error", onFailure);
     socket.once("close", onClose);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
   });
 

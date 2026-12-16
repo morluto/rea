@@ -1,34 +1,58 @@
-import { splitCliErrorEnvelope } from "./contracts/errorSchemas.js";
+import { readCliErrorDocument } from "./contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
 import { AnalysisError } from "./domain/analysisErrorBase.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
 } from "./domain/analysisErrorProjection.js";
+import type { Result } from "./domain/result.js";
 import type { Logger } from "pino";
 import { isRecord } from "./kernel/isRecord.js";
 
-type CliFailureIdentity = Pick<
+export type CliFailureIdentity = Pick<
   AnalysisErrorProjection,
   "code" | "category" | "retryable"
 >;
-interface CliOperationFailure {
-  readonly payload: unknown;
-  readonly identity?: CliFailureIdentity;
-  /**
-   * The command completed and returned its whole report, whose verdict is a
-   * failure (an unhealthy doctor report). Output controls select from it as
-   * from any result; only the exit status and full-output envelope record the
-   * failure.
-   */
-  readonly completedReport?: true;
-}
-const loggedFailures = new WeakMap<object, CliOperationFailure | undefined>();
 
-const canonicalFailure = (
-  projection: AnalysisErrorProjection,
-): CliOperationFailure => ({
-  payload: projection,
+type CliFailure =
+  | {
+      readonly kind: "analysis";
+      readonly projection: AnalysisErrorProjection;
+      readonly identity: CliFailureIdentity;
+    }
+  | { readonly kind: "completedReport" | "command" };
+
+/** One invocation owns its verdict, even when two commands return the same object. */
+export class CliOutcome {
+  constructor(
+    readonly value: unknown,
+    readonly failure?: CliFailure,
+  ) {}
+
+  get failurePayload(): unknown {
+    return this.failure?.kind === "analysis"
+      ? this.failure.projection
+      : this.failure === undefined
+        ? undefined
+        : this.value;
+  }
+
+  /** CLI spelling changes the error document, never the command's verdict. */
+  projectFailure(project: <T>(value: T) => T): CliOutcome {
+    if (this.failure?.kind !== "analysis") return this;
+    const value = project(this.value);
+    if (value === this.value) return this;
+    const projection =
+      this.failure.projection === this.value
+        ? (value as AnalysisErrorProjection)
+        : project(this.failure.projection);
+    return new CliOutcome(value, { ...this.failure, projection });
+  }
+}
+
+const canonicalFailure = (projection: AnalysisErrorProjection): CliFailure => ({
+  kind: "analysis",
+  projection,
   identity: {
     code: projection.code,
     category: projection.category,
@@ -37,15 +61,14 @@ const canonicalFailure = (
 });
 
 /** Return the canonical failure projection owned by the CLI result boundary. */
-const projectCliOperationFailure = (
+export const cliOperationFailurePayload = (
   value: unknown,
 ): AnalysisErrorProjection | undefined => {
   if (!isRecord(value)) return undefined;
-  const direct = analysisErrorProjectionSchema.safeParse(value);
-  if (direct.success) return value as AnalysisErrorProjection;
-  const split = splitCliErrorEnvelope(value);
+  const split = readCliErrorDocument(value);
   if (split !== undefined) {
     const { envelope, projection: parsed } = split;
+    if (envelope === undefined) return parsed;
     const { input_path: inputPath, input_reason: inputReason } = envelope;
     if (inputPath === undefined && inputReason === undefined) return parsed;
     return {
@@ -64,75 +87,79 @@ const projectCliOperationFailure = (
   return undefined;
 };
 
-/** Keep the classified payload and its canonical identity under one owner. */
-const inferCliOperationFailure = (
-  value: unknown,
-): CliOperationFailure | undefined => {
-  const projection = projectCliOperationFailure(value);
-  if (projection !== undefined) return canonicalFailure(projection);
-  if (isRecord(value) && value.healthy === false)
-    return { payload: value, completedReport: true };
-  return undefined;
-};
-
-export const cliOperationFailurePayload = (
-  value: unknown,
-): unknown | undefined => {
-  if (isRecord(value) && loggedFailures.has(value))
-    return loggedFailures.get(value)?.payload;
-  const failure = inferCliOperationFailure(value);
-  if (failure !== undefined && isRecord(value))
-    loggedFailures.set(value, failure);
-  return failure?.payload;
-};
-
-/** Whether a failed outcome is a completed report rather than an error payload. */
-export const isCliCompletedFailureReport = (value: unknown): boolean => {
-  if (cliOperationFailurePayload(value) === undefined || !isRecord(value))
-    return false;
-  return loggedFailures.get(value)?.completedReport === true;
-};
-
-/** Identify caller-visible CLI outcomes that mean the requested operation failed. */
-export const isCliOperationFailure = (value: unknown): boolean =>
-  cliOperationFailurePayload(value) !== undefined;
-
-/** Already classified identity, without traversing payloads during recovery. */
-export const cliOperationFailureIdentity = (
-  value: unknown,
-): CliFailureIdentity | undefined =>
-  isRecord(value) ? loggedFailures.get(value)?.identity : undefined;
-
-/** Keep failure classification and recovery identity when a CLI wrapper projects an error record. */
-export const rebindLoggedCliFailure = (
-  previous: unknown,
-  next: unknown,
-): void => {
-  if (previous === next || !isRecord(previous) || !isRecord(next)) return;
-  if (!loggedFailures.has(previous)) return;
-  loggedFailures.set(
-    next,
-    inferCliOperationFailure(next) ?? loggedFailures.get(previous),
+/** Compatibility boundary for handlers still returning pre-projected CLI JSON. */
+export const projectedCliOutcome = (value: unknown): CliOutcome => {
+  if (value instanceof CliOutcome) return value;
+  const projection = cliOperationFailurePayload(value);
+  return new CliOutcome(
+    value,
+    projection === undefined ? undefined : canonicalFailure(projection),
   );
 };
 
-/** Log one CLI command with duration and a stable success or failure status. */
-export const logCliCommand = async <Value>(
+/** Keep the producer's verdict even when a successful document looks like an error. */
+export const cliOutcomeFromResult = (
+  result: Result<unknown, unknown>,
+): CliOutcome => {
+  if (result.ok) return new CliOutcome(result.value);
+  if (result.error instanceof AnalysisError) {
+    const projection = projectAnalysisError(result.error);
+    return new CliOutcome(projection, canonicalFailure(projection));
+  }
+  const projection = cliOperationFailurePayload(result.error);
+  return new CliOutcome(
+    result.error,
+    projection === undefined
+      ? { kind: "command" }
+      : canonicalFailure(projection),
+  );
+};
+
+export const isCliOperationFailure = (value: unknown): boolean =>
+  cliOperationFailurePayload(value) !== undefined;
+
+/** A returned value is data unless its owner supplies a different verdict. */
+export const logCliCommand = <Value>(
   logger: Logger,
   command: string,
   execute: () => Promise<Value>,
-  isCommandFailure?: (value: Value) => boolean,
-): Promise<Value | AnalysisErrorProjection> => {
-  const startedAt = performance.now();
-  try {
+  verdict?: (value: Value) => boolean | "completedReport",
+): Promise<CliOutcome> =>
+  logOutcome(logger, command, async () => {
     const value = await execute();
-    const inferredFailure = inferCliOperationFailure(value);
-    const failed = isCommandFailure?.(value) ?? inferredFailure !== undefined;
-    if (isRecord(value))
-      loggedFailures.set(
-        value,
-        failed ? (inferredFailure ?? { payload: value }) : undefined,
-      );
+    const failed = verdict?.(value);
+    return new CliOutcome(
+      value,
+      failed
+        ? { kind: failed === "completedReport" ? "completedReport" : "command" }
+        : undefined,
+    );
+  });
+
+/** Adapt mixed success and projected error documents before logging. */
+export const logProjected = (
+  logger: Logger,
+  command: string,
+  execute: () => Promise<unknown>,
+): Promise<CliOutcome> =>
+  logOutcome(logger, command, async () => projectedCliOutcome(await execute()));
+
+const logOutcome = async (
+  logger: Logger,
+  command: string,
+  execute: () => Promise<CliOutcome>,
+): Promise<CliOutcome> => {
+  const startedAt = performance.now();
+  let outcome: CliOutcome | undefined;
+  try {
+    outcome = await execute();
+    return outcome;
+  } catch (cause: unknown) {
+    if (!(cause instanceof AnalysisError)) throw cause;
+    return cliOutcomeFromResult({ ok: false, error: cause });
+  } finally {
+    const failed = outcome === undefined || outcome.failure !== undefined;
+    if (failed) process.exitCode ||= 1;
     logger[failed ? "error" : "info"](
       {
         command,
@@ -141,23 +168,5 @@ export const logCliCommand = async <Value>(
       },
       failed ? "CLI command failed" : "CLI command completed",
     );
-    if (failed) process.exitCode ||= 1;
-    return value;
-  } catch (cause: unknown) {
-    process.exitCode ||= 1;
-    logger.error(
-      {
-        command,
-        durationMs: Math.round((performance.now() - startedAt) * 100) / 100,
-        status: "error",
-      },
-      "CLI command failed",
-    );
-    if (cause instanceof AnalysisError) {
-      const projection = projectAnalysisError(cause);
-      loggedFailures.set(projection, canonicalFailure(projection));
-      return projection;
-    }
-    throw cause;
   }
 };

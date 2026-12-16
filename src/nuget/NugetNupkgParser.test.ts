@@ -389,6 +389,9 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
 it("reports cancellation during a member read with the caller's reason", async () => {
   const bytes = await nugetNupkgFixture();
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { source: "caller-request", operation: "cancel" };
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi

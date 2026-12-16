@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -136,6 +136,13 @@ const makeProvider = (
     spawn: OwnedProviderProcessSpawnOptions,
   ): Promise<SpawnedOwnedProviderProcess> => {
     const args = spawn.arguments ?? [];
+    // Limiter admission probes run without the prlimit `--` terminator.
+    if (!args.includes("--"))
+      return spawnFake(
+        args.includes("--help")
+          ? " --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]\n"
+          : `${basename(spawn.command)} from util-linux 2.39.3\n`,
+      );
     if (args.includes("--version")) {
       localCalls.version++;
       return spawnFake(VERSION_BANNER);

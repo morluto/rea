@@ -45,7 +45,7 @@ import {
   replaceDelimited,
   slugOf,
   spelledLike,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
 /** The value with each UUID at the pointers (`*` for any array index) replaced by `fresh(uuid)`, others kept. */
 export const renewUuids = (
