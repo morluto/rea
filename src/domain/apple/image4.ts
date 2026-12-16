@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Image4Metadata } from "../formatMetadata/firmwareMetadata.js";
 import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
@@ -1578,6 +1580,80 @@ const isContextWrapper = (value: DerValue): boolean =>
   tagClassOf(value) === "context" &&
   isConstructed(value);
 
+const PAYLOAD_DIGEST_CHUNK_BYTES = 64 * 1024;
+
+const dgstAlgorithm = (
+  hexLength: number,
+): { readonly name: "sha1" | "sha384"; readonly label: string } | undefined =>
+  hexLength === 40
+    ? { name: "sha1", label: "SHA-1" }
+    : hexLength === 96
+      ? { name: "sha384", label: "SHA-384" }
+      : undefined;
+
+const payloadDigestHex = async (
+  source: Image4ByteSource,
+  payload: Image4PayloadFacts,
+  algorithm: "sha1" | "sha384",
+): Promise<string> => {
+  const hash = createHash(algorithm);
+  for (
+    let offset = payload.offset;
+    offset < payload.offset + payload.length;
+    offset += PAYLOAD_DIGEST_CHUNK_BYTES
+  )
+    hash.update(
+      await readExact(
+        source,
+        offset,
+        Math.min(
+          PAYLOAD_DIGEST_CHUNK_BYTES,
+          payload.offset + payload.length - offset,
+        ),
+      ),
+    );
+  return hash.digest("hex");
+};
+
+const checkManifestDigest = async (
+  source: Image4ByteSource,
+  payload: Image4PayloadFacts | null,
+  manifest: Image4ManifestFacts | null,
+  notes: Notes,
+): Promise<void> => {
+  if (payload === null || manifest === null) return;
+  const computed = new Map<string, string>();
+  for (const object of manifest.objects) {
+    if (object.name !== payload.type) continue;
+    for (const property of object.properties) {
+      if (property.name !== "DGST" || property.value.type === "omitted")
+        continue;
+      if (property.value.type !== "octet") {
+        notes.add(
+          "Image4 manifest DGST is not an octet string; it was not compared to the payload.",
+        );
+        continue;
+      }
+      const algorithm = dgstAlgorithm(property.value.hex.length);
+      if (algorithm === undefined) {
+        notes.add(
+          `Image4 manifest DGST is ${property.value.hex.length / 2} bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.`,
+        );
+        continue;
+      }
+      let digest = computed.get(algorithm.name);
+      if (digest === undefined) {
+        digest = await payloadDigestHex(source, payload, algorithm.name);
+        computed.set(algorithm.name, digest);
+      }
+      if (digest !== property.value.hex)
+        notes.add(
+          `Image4 manifest DGST does not match the ${algorithm.label} digest of the stored payload bytes.`,
+        );
+    }
+  }
+};
+
 export const inspectImage4 = async (
   source: Image4ByteSource,
 ): Promise<Image4Inspection> => {
@@ -1660,6 +1736,7 @@ export const inspectImage4 = async (
       payload = built.payload;
       if (built.entry !== null) entries.unshift(built.entry);
     }
+    await checkManifestDigest(source, payload, manifest, notes);
   }
   return {
     kind: "image4",
