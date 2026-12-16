@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { foreignHeaderPrefix, SQLITE_HEADER } from "./sqliteFormat.js";
+import {
+  foreignHeaderPrefix,
+  hasSqliteHeader,
+  SQLITE_HEADER,
+} from "./sqliteFormat.js";
 
 describe("foreignHeaderPrefix", () => {
   it("keeps a short file foreign only when its bytes diverge from the header", () => {
@@ -8,6 +12,14 @@ describe("foreignHeaderPrefix", () => {
     expect(foreignHeaderPrefix(divergent)).toBe(true);
     expect(foreignHeaderPrefix(Buffer.from("SQLi", "latin1"))).toBe(false);
     expect(foreignHeaderPrefix(new Uint8Array(0))).toBe(false);
+  });
+
+  it("recognizes a complete header in a byte view with trailing data", () => {
+    const bytes = Buffer.from("!" + SQLITE_HEADER + "data", "latin1");
+    const view = bytes.subarray(1);
+    expect(foreignHeaderPrefix(view)).toBe(false);
+    expect(hasSqliteHeader(view)).toBe(true);
+    expect(hasSqliteHeader(view.subarray(0, 4))).toBe(false);
   });
 
   it("reads a full foreign header as foreign and a full header as local", () => {

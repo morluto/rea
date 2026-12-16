@@ -902,14 +902,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
 );
 
 /** Assert the refusal's facts, not the sentence that joins them. */
-const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
+const expectNotADatabaseRefusal = (
+  error: unknown,
+  selected: string,
+  kind: "malformed" | "unrecognized" = "malformed",
+): void => {
   // The selected file's bytes are at fault, not the request.
   expect(error).toMatchObject({
     code: "unsupported_target",
     retry_class: "never",
     details: {
       path: selected,
-      failure_kind: "malformed",
+      failure_kind: kind,
       format: "sqlite",
       reason: expect.stringContaining("file is not a database"),
     },
@@ -918,17 +922,31 @@ const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
 };
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
-  "refuses a one-byte file instead of reporting a complete empty schema",
+  "distinguishes short foreign files from truncated SQLite headers in both adapters",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sqlite-one-byte-");
-    const selected = join(root, "truncated.db");
-    await writeFile(selected, "S");
-    const refused = await cli.run(sqliteCliInput(selected, "--json"));
-    expect(refused.exitCode).toBe(1);
-    expectNotADatabaseRefusal(refused.json, selected);
+    const root = await createTestTempDirectory("rea-sqlite-short-headers-");
     const call = await parityMcp.session.call();
-    const response = await call("inspect_sqlite_database", { path: selected });
-    expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
+    const cases = [
+      { name: "truncated-byte", bytes: "S", kind: "malformed" },
+      { name: "truncated-prefix", bytes: "SQLi", kind: "malformed" },
+      { name: "foreign-byte", bytes: "M", kind: "unrecognized" },
+      { name: "foreign-prefix", bytes: "MZ\x90\x00\xff", kind: "unrecognized" },
+    ] as const;
+    for (const { name, bytes, kind } of cases) {
+      const selected = join(root, name + ".db");
+      await writeFile(selected, bytes, "latin1");
+      const refused = await cli.run(sqliteCliInput(selected, "--json"));
+      expect(refused.exitCode).toBe(1);
+      expectNotADatabaseRefusal(refused.json, selected, kind);
+      const response = await call("inspect_sqlite_database", {
+        path: selected,
+      });
+      expectNotADatabaseRefusal(
+        parseMcpToolError(response).error,
+        selected,
+        kind,
+      );
+    }
   },
 );
 
