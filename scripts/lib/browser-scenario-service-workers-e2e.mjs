@@ -8,6 +8,7 @@ import { newPlaywrightCdpSession } from "../../dist/browser/PlaywrightCdpSession
 import { PlaywrightScenarioSession } from "../../dist/browser/PlaywrightScenarioSession.js";
 import { PlaywrightScenarioServiceWorkers } from "../../dist/browser/PlaywrightScenarioServiceWorkers.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
+import { browserObservationEndpointSchema } from "../../dist/domain/browserObservation.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { verifyScenarioPolicySetup } from "./browser-scenario-service-worker-setup-e2e.mjs";
@@ -94,6 +95,7 @@ export const startSite = async () => {
 
 /** Real attached-page policy checks, with caller-owned workers on a second origin. */
 export async function verifyScenarioServiceWorkers(endpoint, targetId) {
+  const policyEndpoint = browserObservationEndpointSchema.parse(endpoint);
   const first = await startSite();
   const second = await startSite();
   first.setOtherOrigin(second.origin);
@@ -377,7 +379,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       assert.ok(policyPage);
       const policy = new PlaywrightScenarioServiceWorkers(
         policyPage,
-        endpoint,
+        policyEndpoint,
         targetId,
       );
       await policy.initialize();
@@ -396,6 +398,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     const policyCleanup = await verifyPolicyCleanup({
       page,
       endpoint,
+      policyEndpoint,
       targetId,
       provider,
       scenarioFor,
@@ -439,6 +442,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
 const verifyPolicyCleanup = async ({
   page,
   endpoint,
+  policyEndpoint,
   targetId,
   provider,
   scenarioFor,
@@ -484,7 +488,11 @@ const verifyPolicyCleanup = async ({
   }
 
   await page.addInitScript("globalThis.reaCallerInitScript = 'preserved'");
-  const policy = new PlaywrightScenarioServiceWorkers(page, endpoint, targetId);
+  const policy = new PlaywrightScenarioServiceWorkers(
+    page,
+    policyEndpoint,
+    targetId,
+  );
   await policy.initialize();
   const exposure = await page.evaluate(async () => {
     const register = navigator.serviceWorker.register;
@@ -577,7 +585,11 @@ const verifyPolicyCleanup = async ({
     ),
     false,
   );
-  await verifyRejectedPolicyInstallation(page.context(), endpoint, origin);
+  await verifyRejectedPolicyInstallation(
+    page.context(),
+    policyEndpoint,
+    origin,
+  );
   const setup = await verifyScenarioPolicySetup(
     endpoint,
     targetId,
@@ -601,7 +613,11 @@ const verifyPolicyCleanup = async ({
   };
 };
 
-const verifyRejectedPolicyInstallation = async (context, endpoint, origin) => {
+const verifyRejectedPolicyInstallation = async (
+  context,
+  policyEndpoint,
+  origin,
+) => {
   for (const realm of ["main", "accessor", "existing-iframe", "new-iframe"]) {
     const page = await context.newPage();
     let policy;
@@ -616,7 +632,7 @@ const verifyRejectedPolicyInstallation = async (context, endpoint, origin) => {
       await cdp.detach();
       policy = new PlaywrightScenarioServiceWorkers(
         page,
-        endpoint,
+        policyEndpoint,
         targetInfo.targetId,
       );
       if (realm === "new-iframe") await policy.initialize();
