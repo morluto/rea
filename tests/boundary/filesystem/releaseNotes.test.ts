@@ -672,11 +672,21 @@ it("checks the live merged PR and exact Git snapshot before either publication r
     });
   }
   const branchArgs = ["--pr", "1399", "--target-branch", "main"];
-  for (const invalid of [{ number: 1400 }, { merged_at: "" }]) {
-    await writeFile(prFile, JSON.stringify({ ...pr, ...invalid }));
-    await expect(publication(source, ...branchArgs)).rejects.toMatchObject({
+  await writeFile(prFile, JSON.stringify({ ...pr, number: 1400 }));
+  await expect(publication(source, ...branchArgs)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Release PR number mismatch: requested #1399, received #1400",
+    ),
+  });
+  for (const selector of [[], branchArgs]) {
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: "" }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining("merged_at"),
+    });
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: null }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
       stderr: expect.stringContaining(
-        "number" in invalid ? "Release PR number mismatch" : "merged_at",
+        "Expected exactly one merged Release Please PR",
       ),
     });
   }

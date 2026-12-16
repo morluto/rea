@@ -22,13 +22,14 @@ export async function readMergedReleasePullRequest(run, options) {
   let candidates;
   if (options.pr !== undefined) {
     const number = z.coerce.number().int().positive().parse(options.pr);
-    candidates = [
-      pullRequest.parse(
-        JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
-      ),
-    ];
-    if (candidates[0].number !== number)
-      throw new Error("Release PR number mismatch");
+    const candidate = pullRequest.parse(
+      JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
+    );
+    if (candidate.number !== number)
+      throw new Error(
+        `Release PR number mismatch: requested #${number}, received #${candidate.number}`,
+      );
+    candidates = [candidate];
   } else {
     candidates = z
       .array(z.array(pullRequest))
