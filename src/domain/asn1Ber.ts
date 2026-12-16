@@ -2,12 +2,9 @@ import { ParseFailureError } from "./parseFailure.js";
 
 export type Asn1TagClass = "universal" | "application" | "context" | "private";
 
-/** A bounded BER value tree shared by binary format owners. */
 export interface Asn1BerNode {
-  /** First identifier octet: class, constructed bit and low tag number. */
   readonly tag: number;
   readonly tagClass: Asn1TagClass;
-  /** Tag number, decoded from the high-tag-number form when it is used. */
   readonly tagNumber: number;
   readonly constructed: boolean;
   readonly lengthForm: "definite" | "indefinite";
@@ -19,25 +16,16 @@ export interface Asn1BerNode {
   readonly children: readonly Asn1BerNode[];
 }
 
-/** One decoded identifier and length. Content bounds are not checked. */
 export interface Asn1BerHeader {
   readonly tag: number;
   readonly tagClass: Asn1TagClass;
   readonly tagNumber: number;
   readonly constructed: boolean;
-  /** Identifier octets, including high-tag-number continuation octets. */
   readonly identifierLength: number;
-  /** Identifier and length octets; content starts this far past the value. */
   readonly headerLength: number;
-  /** Content length, or null for an indefinite length. */
   readonly length: number | null;
 }
 
-/**
- * Subsequent identifier octets accepted in one high-tag-number form. Five
- * octets carry 35 bits, enough for a 32-bit four-character code such as the
- * private tags Apple Image4 manifests use.
- */
 export const ASN1_MAX_TAG_NUMBER_OCTETS = 5;
 
 const TAG_CLASSES: readonly Asn1TagClass[] = [
@@ -47,7 +35,6 @@ const TAG_CLASSES: readonly Asn1TagClass[] = [
   "private",
 ];
 
-/** The fixed parser allowance that prevented examining more BER structure. */
 export interface Asn1BerConstraint {
   readonly resource: "nodes" | "depth";
   readonly limit: number;
@@ -127,10 +114,6 @@ const readTagNumber = (
   return { tagNumber, next: cursor };
 };
 
-/**
- * Decodes the identifier and length octets at `offset` without reading past
- * `end`. The caller checks the declared content against its own bounds.
- */
 export const readAsn1BerHeader = (
   bytes: Uint8Array,
   offset = 0,
@@ -169,7 +152,6 @@ export const readAsn1BerHeader = (
     for (let index = 0; index < width; index += 1) {
       const byte = bytes[cursor];
       if (byte === undefined) return truncated("Truncated ASN.1 length.");
-      // Bitwise shifts sign-extend a four-octet length with bit 31 set.
       length = length * 256 + byte;
       cursor += 1;
     }
@@ -177,10 +159,6 @@ export const readAsn1BerHeader = (
   return { ...base, headerLength: cursor - offset, length };
 };
 
-/**
- * Reads one BER TLV and its constructed children. A reader shares its node
- * budget across separately encoded nested values, such as X.509 extnValue.
- */
 export class Asn1BerReader {
   readonly #budget: Budget;
 

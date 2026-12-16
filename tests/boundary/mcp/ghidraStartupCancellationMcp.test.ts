@@ -49,7 +49,6 @@ it.each([0, 1])(
         },
       });
       return {
-        // Every query waits here for the checked handshake before it can run.
         start: (signal, progress) => {
           const index = startCount++;
           const pending = raw.start(signal, progress);

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   artifactOperationCause,
@@ -299,8 +300,7 @@ export class InesArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     interruption?: () => ArtifactReaderFailure,
   ): void {
-    if (signal?.aborted === true && interruption !== undefined)
-      throw interruption();
+    if (isAborted(signal) && interruption !== undefined) throw interruption();
     abortIfNeeded(signal);
     if (this.#closed) throw this.#closedFailure;
   }

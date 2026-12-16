@@ -7,7 +7,6 @@ import {
   toolchainScanRetry,
 } from "./NativeToolchainScan.js";
 
-/** ELF sections at `[offset, offset + size)`; flags 6 marks instructions. */
 const container = (
   sections: readonly { offset: number; size: number; code?: boolean }[],
 ): BinaryContainer =>
@@ -42,7 +41,6 @@ it("orders data sections, then unsectioned bytes, then instruction sections", ()
   const order = toolchainScanOrder(
     container([
       { offset: 100, size: 100, code: true },
-      // Data overlapping code wins the overlap.
       { offset: 150, size: 100 },
       { offset: 400, size: 50 },
     ]),

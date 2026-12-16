@@ -26,10 +26,6 @@ import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment
 
 import { jsonClientRegistrationContract } from "../../support/jsonClientRegistrationContract.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
 const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
@@ -65,7 +61,6 @@ describe("FreeBuff configuration paths", () => {
 
   it("stays undetected when only the shared agents skill directory exists", async () => {
     const home = await createTestTempDirectory("rea-freebuff-shared-");
-    // REA's own skill installs create this directory for every client.
     await mkdir(join(home, ".agents", "skills"), { recursive: true });
     await writeFile(
       join(home, ".agents", "mcp.json"),
@@ -275,8 +270,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
   });
 
   it("fails closed when a denied product profile leaves a client config unreadable", async () => {
-    // ZCode reads product-local storage, so an unreadable profile directory
-    // leaves an unknown registration state rather than an absent one.
     const home = await createTestTempDirectory("rea-zcode-denied-");
     const zcode = supportedClients(home, process.platform, {}).find(
       ({ name }) => name === "zcode",
@@ -300,9 +293,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     expect(result.status).toBe("failed");
     const zcodeItem = result.items.find(({ name }) => name === "zcode");
     expect(zcodeItem).toMatchObject({ status: "failed" });
-    // The denied product-local read stays blocking, and the shared fallback
-    // is now inspected fail-closed too, so its malformed data is reported
-    // beside the denied read in the same collapsed item.
     expect(zcodeItem?.detail).toContain(
       "Configuration could not be read. Check file permissions, then rerun uninstall.",
     );
@@ -334,10 +324,6 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
   });
 
   it("keeps an unresolved profile probe from softening shared failures", async () => {
-    // A denied profile probe is not absence: when the shared file also
-    // cannot be read, uninstall must block instead of treating applicability
-    // as unproven and purging data while an installed FreeBuff may still hold
-    // an active REA registration.
     const home = await createTestTempDirectory("rea-freebuff-denied-probe-");
     const client = freebuffPath(home, process.platform)!;
     const profile = client.discoveryPaths?.[0];

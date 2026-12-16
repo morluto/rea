@@ -5,7 +5,6 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 
 import { readAuditableSectionFromReader } from "./RustAuditableReader.js";
 
-// Explicit 1 MiB input boundary, independent of the reader implementation.
 const RUST_SECTION_BYTES = 1024 * 1024;
 
 const sectionOffset = 19;
@@ -123,7 +122,6 @@ it("preserves historical cargo-auditable feature lists and rejects bad values", 
 });
 
 it("reports only cyclic packages and preserves omitted root and version", async () => {
-  // A multi-package component, a self-cycle, and a leaf reachable from a cycle.
   const parsed = await section({
     packages: [[1, 2, 4], [0], [1], [3], []].map((dependencies, index) => ({
       name: `package-${String(index)}`,
@@ -316,8 +314,6 @@ it("admits an inflate ratio above 64 after the default ratio refuses it", async 
 });
 
 it("names the padded-storage basis when a padded section overflows inflate allocation", async () => {
-  // A short stream padded to FileAlignment: the stream-based limit is unknown
-  // when inflate stops, so the enforced bound comes from the storage size.
   const document = Buffer.concat([
     Buffer.from(JSON.stringify({ packages: [] })),
     Buffer.alloc(40_000, 0x20),
@@ -357,8 +353,6 @@ it("names the padded-storage basis when a padded section overflows inflate alloc
 });
 
 it("names the fixed cap when it bounds a large padded section's inflate allocation", async () => {
-  // Storage above 128 KiB derives more than the fixed 8 MiB cap, so the cap,
-  // not the padded storage size, is the enforced bound.
   const compressed = deflateSync(Buffer.alloc(9 * 1024 * 1024, 0x20), {
     level: 1,
   });
@@ -484,8 +478,6 @@ it("admits dependency expansion before allocating normalized or reverse edges", 
       },
     ],
   };
-  // An uncompressed zlib stream clears the ratio guard while remaining below
-  // the one-MiB section limit, isolating the graph representation admission.
   const payload = deflateSync(Buffer.from(JSON.stringify(document)), {
     level: 0,
   });

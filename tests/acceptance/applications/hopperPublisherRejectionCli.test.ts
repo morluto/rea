@@ -44,7 +44,6 @@ cliTest
         ...(pythonHome === "missing-python-home"
           ? { PYTHONHOME: join(home, "missing-python-home") }
           : {}),
-        // Reject deterministically without pretending to authenticate a build.
         NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
       },
     });

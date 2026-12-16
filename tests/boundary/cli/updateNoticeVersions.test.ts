@@ -2,15 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { isNewerVersion } from "../../../src/cli/updateNotice.js";
 
-/**
- * The terminal update notice appears only when the cached npm `latest` has
- * higher Semantic Versioning 2.0.0 precedence than the running version. The
- * notice tests elsewhere cache an obviously newer `999.x` release; these cases
- * pin the precedence rules that decide every ordinary release, prerelease and
- * malformed registry answer.
- */
 describe("update notice version precedence", () => {
-  // Semantic Versioning 2.0.0, item 11: each entry precedes the next.
   const SPECIFICATION_ORDER = [
     "1.0.0-alpha",
     "1.0.0-alpha.1",
@@ -45,7 +37,6 @@ describe("update notice version precedence", () => {
   });
 
   it("keeps core fields exact beyond the largest safe JavaScript integer", () => {
-    // Both round to 9007199254740992 as a JavaScript number.
     const above = "9007199254740993";
     const limit = "9007199254740992";
     expect(isNewerVersion(`${above}.0.0`, `${limit}.0.0`)).toBe(true);
@@ -62,7 +53,6 @@ describe("update notice version precedence", () => {
   });
 
   it("compares alphanumeric prerelease identifiers in ASCII order", () => {
-    // Lexical, so rc10 sorts before rc9 and uppercase before lowercase.
     expect(isNewerVersion("1.0.0-rc9", "1.0.0-rc10")).toBe(true);
     expect(isNewerVersion("1.0.0-rc10", "1.0.0-rc9")).toBe(false);
     expect(isNewerVersion("1.0.0-beta", "1.0.0-Beta")).toBe(true);

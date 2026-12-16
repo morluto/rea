@@ -3,8 +3,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-// Run after website.py check with REA_BROWSER_EXECUTABLE set to Chromium.
-test("copy one guide section and recover from a denied clipboard write", async (t) => {
+await test("copy one guide section and recover from a denied clipboard write", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });

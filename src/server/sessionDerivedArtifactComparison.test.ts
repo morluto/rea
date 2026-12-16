@@ -40,7 +40,6 @@ it.each([false, true])(
       { sessionDerived: { session, resources } },
       { logger: silentLogger },
     );
-    // This named registration always has its contract's input schema.
     const callback = registration.mock.calls.find(
       ([name]) => name === "compare_artifacts",
     )?.[2] as ToolCallback<StandardSchemaWithJSON> | undefined;

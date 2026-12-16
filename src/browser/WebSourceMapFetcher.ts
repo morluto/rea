@@ -105,7 +105,6 @@ type ResponseIdentity = {
   readonly bytes: number;
   readonly representation: "fetch-response-body-bytes";
 };
-type FailedSourceMapStatus = "fetch_failed" | "invalid" | "policy_filtered";
 interface SourceMapCollectionBudget {
   records: number;
   expandedBytes: number;
@@ -921,12 +920,7 @@ const fetchOne = async (
       );
     }
     try {
-      checkOperation(
-        undefined,
-        signal,
-        budget.deadlineAt,
-        budget.deadlineLimitation,
-      );
+      checkOperation(signal, budget.deadlineAt, budget.deadlineLimitation);
     } catch (cause: unknown) {
       // The response is already admitted even if the timer callback has not
       // run yet; keep its unread body owned through the interrupted boundary.
@@ -1331,7 +1325,6 @@ const normalizeSourceMap = (
   try {
     const check = (): void =>
       checkOperation(
-        undefined,
         context.signal,
         context.deadlineAt,
         context.deadlineLimitation,
@@ -1599,12 +1592,10 @@ const originalSourcePath = (source: string): string => {
 };
 
 const checkOperation = (
-  callerSignal: AbortSignal | undefined,
   operationSignal: AbortSignal | undefined,
   deadlineAt: number,
   deadlineLimitation: string,
 ): void => {
-  if (callerSignal?.aborted === true) throw callerSignal.reason;
   if (operationSignal?.aborted === true) throw operationSignal.reason;
   if (performance.now() >= deadlineAt)
     throw new SourceMapDeadlineError(deadlineLimitation);
@@ -1658,7 +1649,7 @@ const failedSourceMapBase = (
 /** A map that was filtered or whose complete body may not have been read. */
 const emptySourceMapItem = (
   request: WebSourceMapRequest,
-  status: Exclude<FailedSourceMapStatus, "invalid">,
+  status: "fetch_failed" | "policy_filtered",
   limitation: string,
   effectiveUrl: string | null = null,
   responseIdentity?: ResponseIdentity,
@@ -1815,24 +1806,10 @@ const SOURCE_MAP_SUCCESS_ENVELOPE_BYTES =
     }),
   ) - 4;
 
-const sourceMapFailureReservation = (
-  request: WebSourceMapRequest,
-  effectiveUrl: string | null = null,
-  limitation?: string,
-  status: FailedSourceMapStatus = "fetch_failed",
-): number =>
+const sourceMapFailureReservation = (request: WebSourceMapRequest): number =>
   SOURCE_MAP_FAILURE_ENVELOPE_BYTES +
   jsonByteLength(request.declaredUrl) +
-  jsonByteLength(request.scriptKey) +
-  (effectiveUrl === null ? 0 : jsonByteLength(effectiveUrl) - 4) +
-  Math.max(
-    0,
-    (limitation === undefined ? 0 : jsonByteLength(limitation)) -
-      SOURCE_MAP_FAILURE_LIMITATION_RESERVE -
-      2,
-  ) +
-  jsonByteLength(status) -
-  jsonByteLength("fetch_failed");
+  jsonByteLength(request.scriptKey);
 
 const sourceEntryOverheadBytes = (
   sourceIndex: number,

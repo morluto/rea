@@ -72,8 +72,6 @@ function invalidComparisonInputs(
     { before: passive.before, after: { ...passive.after, webmcp: {} } },
     { before_scenario: {}, after_scenario: {} },
     { ...scenario, before_scenario: { ...scenarioCapture, steps: [{}] } },
-    // Incomplete input groups: the served root cannot hold combinators, so
-    // its description names the groups and runtime enforces them.
     {},
     { before: passive.before },
     { before_scenario: scenario.before_scenario },
@@ -127,18 +125,14 @@ describe("browser comparison input boundary", () => {
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
-      // The bare server runs the handler; the advertisement is what a
-      // session server serves.
       const advertised = (await servedToolCatalog()).find(
         ({ name }) => name === contract.name,
       );
       if (advertised === undefined) throw new Error("Missing comparison tool");
-      // Claude Desktop rejects tools above its 64 KiB per-input-schema limit.
       expect(
         Buffer.byteLength(JSON.stringify(advertised.inputSchema)),
       ).toBeLessThanOrEqual(65_536);
       expect(advertised.inputSchema.type).toBe("object");
-      // Anthropic tool input schemas reject root combinators.
       expect(advertised.inputSchema).not.toHaveProperty("anyOf");
       const ajv = new Ajv2020({ strict: false, validateFormats: false });
       expect(ajv.validateSchema(advertised.inputSchema)).toBe(true);
@@ -158,15 +152,10 @@ describe("browser comparison input boundary", () => {
         Object.entries(scenario).filter(([key]) => key !== "normalization"),
       );
       const invalid = invalidComparisonInputs(passive, scenario);
-      // Strict clients reject combinators and dependentRequired, so the
-      // projection states the groups in its description and leaves group
-      // completeness and exclusion to the canonical runtime parser.
       expect(advertised.description).toContain(
         "before + after; before_scenario + after_scenario + [normalization]",
       );
       const runtimeOnlyInvalid = [
-        // Complete observations are copied from producer results, not authored
-        // from their declaration. Malformed payloads still fail before effects.
         ...invalid.runtimeOnlyInvalid,
         { ...passive, ...scenario },
         { ...passive, normalization: { rules: [] } },
@@ -237,8 +226,6 @@ describe("browser comparison input boundary", () => {
       const parsedScenario =
         browserCaptureComparisonInputSchema.parse(withoutNormalization);
       expect(parsedScenario).toHaveProperty("normalization", { rules: [] });
-      // The public example explicitly marks events missing and equality
-      // ineligible; normalization defaults cannot restore uncaptured evidence.
       expect(compareBrowserCaptures(parsedScenario)).toMatchObject({
         comparison_kind: "browser_scenario",
         overall_status: "unknown",
@@ -296,7 +283,6 @@ it("asks for one comparison pair when both are supplied", async () => {
         "Provide only one of these argument sets: before and after, or before_scenario and after_scenario.",
     },
   ];
-  // Either argument order names both pairs rather than refusing one of them.
   for (const input of [
     { ...passive, ...scenario },
     { ...scenario, ...passive },

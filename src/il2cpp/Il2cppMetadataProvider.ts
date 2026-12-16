@@ -78,17 +78,10 @@ import {
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_il2cpp_metadata";
-/** Instruction form the module-array fallback matched, per architecture. */
 const inferredReferenceForm = (architecture: string) =>
   architecture === "arm64"
     ? "an adjacent ADRP+ADD pair"
     : "RIP-relative LEA/MOV";
-/**
- * Both files parsed, but the binary does not link to the metadata. They are
- * two well-formed records that disagree, and nothing establishes which one
- * is wrong, so neither is called malformed: the refusal lists both selecting
- * fields, and the caller's partial observation keeps both files' identities.
- */
 const linkConflict = (
   binaryPath: string,
   metadataPath: string,
@@ -125,7 +118,6 @@ const failureForPrimary = (
     cause.failure.limit.name === ELF_VIRTUAL_POINTER_INDEX_LIMIT
   ) {
     const { maximum: selected, required } = cause.failure.limit;
-    // The typed limit lets the shared refusal owner state the recovery.
     return parseLimitConstraint(OPERATION, "memory", cause, {
       retryable: false,
       limit: {
@@ -175,9 +167,6 @@ const failureForPrimary = (
     isIl2cppLinkConflict(cause.reason)
   )
     return linkConflict(path, metadataPath, cause);
-  // Each file's own format failure names that file. Metadata names are read
-  // on demand while linking, so a metadata failure can surface while `path`
-  // here still names the binary.
   const ownFormatFailure =
     cause instanceof Il2cppBinaryFormatFailure
       ? parseFailureAnalysisError(OPERATION, path, cause)
@@ -269,7 +258,6 @@ const failureFor = (
   );
 };
 
-/** Report fields for a linked binary, with addresses as exact hexadecimal strings. */
 const binaryReport = (
   link: Il2cppBinaryLink,
   artifact: { path: string; sha256: string; bytes: number },
@@ -338,7 +326,6 @@ const sourceArtifact = (path: string, snapshot: StableArtifactSnapshot) => ({
   bytes: snapshot.bytes.length,
 });
 
-/** Source identity survives a failed inventory without claiming decoded coverage. */
 const metadataSourceEvidence = (
   artifact: Il2cppMetadata["artifact"],
   counts: Il2cppMetadataRowCounts | undefined,
@@ -426,15 +413,12 @@ const metadataSourceEvidence = (
     },
   );
 
-/** Stable in-process decoding without subprocesses, temporary files, native binaries or decryption. */
 export class Il2cppMetadataProvider implements Il2cppMetadataPort {
   readonly identity = IL2CPP_METADATA_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
   #inspecting = false;
-  /** `close()` stops admission permanently, including while an inspection is active. */
   #admissionStopped = false;
 
-  /** `outputBytes` exists so tests can reach the guard with small files. */
   constructor(
     private readonly outputBytes: number = DEFAULT_IL2CPP_OUTPUT_BYTES,
     private readonly yieldControl: () => Promise<void> = setImmediate,
@@ -449,7 +433,6 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
     );
   }
 
-  /** Read every image, type and method name from one stable file snapshot. */
   async inspect(
     input: Il2cppMetadataProviderInput,
     options?: ExecutionOptions,

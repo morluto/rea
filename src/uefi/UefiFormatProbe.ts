@@ -7,21 +7,9 @@ import { imageRegion, type ScanRegion } from "./UefiBytes.js";
 import { scanFirmwareVolumes } from "./FirmwareVolume.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 
-/** Signature hits evaluate a bounded candidate set so one bogus `_FVH` cannot
- * deny a real volume that follows it in the same window. */
 const PROBE_CANDIDATE_BUDGET = 64;
-/** PI volume placement; unaligned signature hits stay format-inconclusive. */
 const VOLUME_ALIGNMENT_BYTES = 16;
 
-/**
- * Admit one aligned volume whose header passes the structural framing checks
- * (header length, block-map terminator, mapped extent). Checksum mismatches
- * are preserved as downstream `fv-checksum-mismatch` findings rather than
- * rejecting the image pre-lane. A volume with an unsupported file-system GUID,
- * such as an NVRAM variable store, is still a firmware volume: inventory
- * retains it without FFS entries. Rejected signature hits stay inconclusive so
- * plain bytes containing `_FVH` cannot claim the format.
- */
 export function admitUefiFlashImage(
   buffer: Buffer,
   signatureEnd = buffer.length,
@@ -35,13 +23,11 @@ export function admitUefiFlashImage(
   );
 }
 
-/** Known file facts a caller already read before probing for a PI flash image. */
 export interface UefiFlashProbeKnownInput {
   readonly fileSize?: number;
   readonly prefix?: Buffer;
 }
 
-/** Extend previously observed bytes without allocating a second tail buffer. */
 const extendPrefix = async (
   handle: FileHandle,
   prefix: Buffer,
