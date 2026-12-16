@@ -439,6 +439,18 @@ describe("update failures and version boundaries", () => {
         "If you set up REA with npx, run npx rea-agents@latest setup",
       ),
     );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update.',
+      ),
+    );
+    expect(result).toHaveProperty(
+      "remediation",
+      expect.stringContaining(
+        "Use the prefix you installed REA into if it differs from $HOME/.local.",
+      ),
+    );
     expect(host.installedVersions).toEqual([]);
   });
 
