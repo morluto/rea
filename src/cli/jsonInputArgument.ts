@@ -20,7 +20,6 @@ const innerSchema = (schema: z.ZodType): z.ZodType | undefined => {
   return inner instanceof z.ZodType ? inner : undefined;
 };
 
-/** Skip wrappers so `unknown` and `any` are recognized as the whole document. */
 const documentType = (schema: z.ZodType): string => {
   let current = schema;
   for (;;) {
@@ -59,7 +58,6 @@ export const jsonInputContentSchema = (
   return type === "unknown" || type === "any" ? {} : undefined;
 };
 
-/** Keep the positional string and attach the document contract the CLI advertises. */
 export const jsonInputArgument = (
   description: string,
   schema: z.ZodType,

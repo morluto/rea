@@ -272,12 +272,13 @@ Use Node.js and npm for source builds and verifier scripts; the installed
 package's Bun runtime support does not extend to those development scripts.
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run check:fast
 ```
 
-`npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Git hooks use the Node.js first on `PATH` where Git
+`npm ci --include=dev` installs the exact dependencies, including development
+dependencies even when npm would omit them, and prepares the Husky hooks
+without building the project. Git hooks use the Node.js first on `PATH` where Git
 runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
 agents. If your default Node.js is outside `package.json#engines`, Husky reads
 `~/.config/husky/init.sh` before every hook in every repository that uses it,
@@ -372,7 +373,7 @@ scripts exit with an error unless `TURBO_BINARY_PATH` points to a local binary.
 Build from source without Turborepo using:
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run build:direct
 node scripts/rea.mjs --help
 ```

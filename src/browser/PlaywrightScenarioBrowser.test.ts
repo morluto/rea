@@ -449,7 +449,6 @@ it.each([
     });
     expect(failure).toMatchObject({
       diagnostics: { startup_error: "launch boundary reached" },
-      // Chromium's startup log, not REA, says whether the sandbox caused it.
       remediationAction: sandbox
         ? expect.stringContaining("REA_BROWSER_NO_SANDBOX=true")
         : "Review the selected executable and startup diagnostics, then correct the launch configuration before retrying.",
@@ -624,7 +623,6 @@ const attachedBrowserFixture = (
     detach: vi.fn(async () => undefined),
   } as unknown as CDPSession;
   const environmentSession = {
-    // Chromium acknowledges an Emulation command with an empty result object.
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
@@ -1045,6 +1043,9 @@ it("cancels same-target queued connection before acquiring a browser", async () 
     expect(connectOverCDP).toHaveBeenCalledTimes(1);
 
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const removeAbort = vi.spyOn(controller.signal, "removeEventListener");
     const queued = openPlaywrightScenarioBrowser(
       makeScenario("page-1"),
@@ -1841,8 +1842,6 @@ it("normalizes a genuine Playwright launch timeout and releases its profile", as
 
 it("keeps discovered transport credentials out of projected handshake timeouts", async () => {
   const { errors } = await import("playwright-core");
-  // A credential-free HTTP endpoint may discover an authenticated WebSocket.
-  // Native Playwright timeout logs include the discovered transport spelling.
   const native = new errors.TimeoutError(
     "WebSocket timeout: ws://fixture-user:fixture-password@127.0.0.1:9222/devtools/browser/discovered",
   );

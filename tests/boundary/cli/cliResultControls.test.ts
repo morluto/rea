@@ -1,6 +1,9 @@
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -205,9 +208,7 @@ const runFixtureCommand = async (produce: () => unknown) => {
   const parse = (key: "args" | "options", value: unknown) =>
     command[key]!.parse(value);
   return withCliResultControls(async () => {
-    const value: unknown = await (
-      Reflect.get(command, "run") as (value: unknown) => Promise<unknown>
-    )({
+    const value: unknown = await commandPayload(command)({
       args: parse("args", { path: "fixture.bin" }),
       options: parse("options", {}),
     });

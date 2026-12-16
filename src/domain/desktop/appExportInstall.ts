@@ -235,18 +235,20 @@ const suppliedLibraries = (
   const supplied = new Set(
     kept.flatMap((repository) => repository.supplies ?? []),
   );
+  const retained = new Set(kept);
   const stranded = [
     ...new Set(
       repositories
-        .filter((repository) => !kept.includes(repository))
+        .filter((repository) => !retained.has(repository))
         .flatMap((repository) => repository.supplies ?? []),
     ),
   ]
     .filter((name) => !supplied.has(name))
     .sort();
+  const unavailable = new Set(stranded);
   return {
     libraryPackages: (installed.library_packages ?? []).filter(
-      (name) => !stranded.includes(name),
+      (name) => !unavailable.has(name),
     ),
     ...(stranded.length === 0 ? {} : { strandedPackages: stranded }),
   };

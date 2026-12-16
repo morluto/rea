@@ -269,6 +269,13 @@ The tests check raw and displayed class selectors, raw member names, field
 DEX types used by mapping lookups and metadata before code generation.
 Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
 
+For a native arm64 check, manually run **Real Android metadata bridge** with
+`verify_arm` selected. On Linux and macOS this builds REA and runs
+`npm run verify:android` with the same JDK and verified fixtures. Windows 11
+arm64 runs the built-in APK signature inspection tests through the CLI and
+MCP. Those tests exercise a portable reader without starting a JADX process.
+The optional checks install locked npm dependencies on the arm64 runners.
+
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
 already open, and exercises shared application/provider client inspection, unit listing coverage,

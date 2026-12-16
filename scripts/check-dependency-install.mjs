@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REMEDIATION = "Run `npm ci`, then retry.";
+const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
 
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
 

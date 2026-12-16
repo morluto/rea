@@ -146,3 +146,26 @@ describe("SQLite draft row boundaries", () => {
       ).toEqual([passed]);
   });
 });
+
+it("compares wide reordered rows with a newly added field", () => {
+  const names = Array.from({ length: 512 }, (_, i) => "field" + String(i));
+  const values = names.map((_, i) => i);
+  const before = database({
+    notes: { ...table(""), columns: ["id", ...names], rows: [[1, ...values]] },
+  });
+  const after = database({
+    notes: {
+      ...table(""),
+      columns: [...names.toReversed(), "id", "extra"],
+      rows: [[...values.toReversed(), 1, "new"]],
+    },
+  });
+  expect(draft(before, after)?.suggested).toEqual([
+    {
+      kind: "row_present",
+      file: FILE,
+      table: "notes",
+      where: { id: 1, extra: "new" },
+    },
+  ]);
+});

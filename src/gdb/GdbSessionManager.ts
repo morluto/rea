@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   unknownTarget,
   type SessionTargetIdentity,
@@ -737,17 +738,16 @@ export class GdbSessionManager {
       void this.#settleExitedCommands(session, code, signalCode);
     });
     let startupTimer!: ReturnType<typeof setTimeout>;
-    let startupAbortListener!: () => void;
+    let startupSubscription: Disposable | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         session.startupResolve = resolve;
         session.startupReject = reject;
-        startupAbortListener = () =>
+        const startupAbortListener = () =>
           reject(cancelledBy("start_gdb_session", signal));
-        signal?.addEventListener("abort", startupAbortListener, {
-          once: true,
-        });
-        if (signal?.aborted) startupAbortListener();
+        if (signal.aborted) startupAbortListener();
+        else
+          startupSubscription = addAbortListener(signal, startupAbortListener);
         startupTimer = setTimeout(
           () =>
             reject(
@@ -1058,7 +1058,7 @@ export class GdbSessionManager {
       return failed(error);
     } finally {
       clearTimeout(startupTimer);
-      signal?.removeEventListener("abort", startupAbortListener);
+      startupSubscription?.[Symbol.dispose]();
     }
   }
 
@@ -2006,9 +2006,9 @@ export class GdbSessionManager {
       ? (accepted?.output ?? this.#commandOutput)
       : debuggerControlReplyOutput;
     return new Promise<GdbCommandResult>((resolve, reject) => {
-      let abortListener!: () => void;
+      let subscription: Disposable | undefined;
       const cleanup = (): void => {
-        signal?.removeEventListener("abort", abortListener);
+        subscription?.[Symbol.dispose]();
       };
       let pending!: PendingCommand;
       const timer = setTimeout(() => {
@@ -2111,7 +2111,7 @@ export class GdbSessionManager {
         completionToken: undefined,
       };
       session.pending.set(token, pending);
-      abortListener = (): void => {
+      const abortListener = (): void => {
         clearTimeout(pending.timer);
         const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const evidence = createGdbSessionEvidence(session, {
@@ -2171,11 +2171,11 @@ export class GdbSessionManager {
           );
         });
       };
-      signal?.addEventListener("abort", abortListener, { once: true });
       if (signal?.aborted) {
         abortListener();
         return;
       }
+      subscription = signal && addAbortListener(signal, abortListener);
       this.#writeMiRequest(session, token, command);
     }).then((result) => ({ ...result, command }));
   }

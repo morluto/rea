@@ -9,11 +9,38 @@ import { join } from "node:path";
 import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvider.js";
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
 import { packetCaptureSchema } from "../../../src/domain/captures/packetCapture.js";
+import type { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { registerCaptureCommands } from "../../../src/cli/captureCommands.js";
 import { silentLogger } from "../../../src/logger.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+
+/** The configured limiter for refusal modes; otherwise the fixture script itself. */
+const limiterSetting = (mode: string, directory: string, script: string) =>
+  mode === "relative-limiter"
+    ? "relative/prlimit"
+    : mode === "directory-limiter"
+      ? directory
+      : script;
+
+/** Fails a limiter probe's cleanup until the test allows it. */
+const withProbeCleanupGate = (
+  spawned: Awaited<ReturnType<typeof spawnOwnedProviderProcess>>,
+  mayClean: () => boolean,
+) => {
+  const cleanupOwned =
+    spawned.cleanup ?? (() => cleanupOwnedProcessGroup(spawned.ownership));
+  return {
+    ...spawned,
+    cleanup: async () => {
+      const cleaned = await cleanupOwned();
+      if (!mayClean()) throw new Error("injected probe cleanup failure");
+      return cleaned;
+    },
+  };
+};
 
 // A command-boundary simulator: real process ownership/filesystem, not real TShark coverage.
 const fixture = async (
@@ -28,7 +55,8 @@ const fixture = async (
   await writeFile(
     script,
     `import {readFileSync, writeFileSync, chmodSync, truncateSync} from 'node:fs';
-if (process.argv.includes('--version')) { console.log(${JSON.stringify(mode)} === 'bad-version' ? 'TShark (Wireshark) 3.0.0' : ${JSON.stringify(mode)} === 'foreign-version' ? 'tcpdump version 4.99.4' : 'TShark (Wireshark) 4.6.9 (fixture)'); console.error('version warning'); }
+if (!process.argv.includes('--')) { if (process.argv.includes('--help')) process.stdout.write(${JSON.stringify(mode)} === 'probe-help-overflow' ? 'h'.repeat(65 * 1024) : Buffer.from([...Buffer.from(' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]'), ...(${JSON.stringify(mode)} === 'probe-invalid-utf8' ? [0xff] : []), 10])); else { console.log(${JSON.stringify(mode)} === 'foreign-limiter' ? 'prlimit (fixture) 1.0' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3'); if (${JSON.stringify(mode)} === 'probe-wait') setInterval(() => {}, 1000); } }
+else if (process.argv.includes('--version')) { console.log(${JSON.stringify(mode)} === 'bad-version' ? 'TShark (Wireshark) 3.0.0' : ${JSON.stringify(mode)} === 'foreign-version' ? 'tcpdump version 4.99.4' : 'TShark (Wireshark) 4.6.9 (fixture)'); console.error('version warning'); }
 else if (['invalid-stdout', 'invalid-stderr', 'replacement', 'invalid-nonzero'].includes(${JSON.stringify(mode)})) {
   const marker = ${JSON.stringify(mode)}.startsWith('invalid-') && ${JSON.stringify(mode)} !== 'invalid-stderr' ? Buffer.from([0xff]) : Buffer.from('�');
   if (${JSON.stringify(mode)} === 'invalid-stderr') process.stderr.write(Buffer.from([0xff]));
@@ -64,17 +92,39 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     snapshot: { name: "capture", contents: "existing" },
     diskFullMessage: "No space left on device",
     probeArguments: ["plugins"],
+    limiterProbes: true,
+    oversizedAtCall: 4,
   });
+  const probeEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
+  let probeMayClean = !failCleanup;
+  // Layer the limiter-probe cases over the shared producer faults.
+  const launcher: typeof spawnOwnedProviderProcess = async (input) => {
+    // Limiter probes run without the prlimit `--` terminator.
+    const probe = !input.arguments.includes("--");
+    if (probe) probeEnvironments.push(input.hostEnvironment);
+    const spawned = await faults.launcher(input);
+    if (mode === "probe-wait" && probe)
+      spawned.process.stdout?.once("data", () =>
+        faults.controls.controller.abort(),
+      );
+    return mode === "probe-cleanup" && probe
+      ? withProbeCleanupGate(spawned, () => probeMayClean)
+      : spawned;
+  };
   const provider = new TsharkCaptureProvider(
     {
       ...process.env,
       ...(mode === "path"
         ? { PATH: directory, REA_TSHARK_COMMAND: undefined }
         : { REA_TSHARK_COMMAND: configuredCommand }),
-      REA_TSHARK_PRLIMIT_COMMAND: configuredCommand,
+      REA_TSHARK_PRLIMIT_COMMAND: limiterSetting(
+        mode,
+        directory,
+        configuredCommand,
+      ),
       ...settings,
     },
-    faults.launcher,
+    launcher,
     faults.createRuntime,
     "linux",
     faults.readArtifact,
@@ -90,7 +140,12 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     service,
     directory,
     path,
+    probeEnvironments,
     ...faults.controls,
+    allowCleanup: () => {
+      probeMayClean = true;
+      faults.controls.allowCleanup();
+    },
   };
 };
 
@@ -311,7 +366,7 @@ it("bounds admission without queuing additional snapshots or delaying cancellati
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   expect(await f.service.inspect(input)).toMatchObject({ ok: true });
 });
 
@@ -465,7 +520,7 @@ it.each(["capture", "fields"] as const)(
         ? await f.service.inspect({ path: f.path, fields: ["ip.addr"] })
         : await f.service.inspectFields({ kind: "fields" });
     if (result.ok) throw new Error("Expected launch failure");
-    expect(f.calls()).toBe(2);
+    expect(f.calls()).toBe(4);
     // A launch failure is not tool output: the shared owner reports the
     // oversized argument list as a resource constraint.
     expect(result.error).toMatchObject({
@@ -487,7 +542,7 @@ it("retains a completed observation and cleanup ownership for retry", async () =
   });
   const retry = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
   expect(retry.ok).toBe(false);
-  expect(f.calls()).toBe(2);
+  expect(f.calls()).toBe(4);
   f.allowCleanup();
   await f.service.close();
   expect(
@@ -598,7 +653,7 @@ it.each([
           system_code: "ENOSPC",
         },
       });
-    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 1);
+    expect(f.calls()).toBe(mode === "workspace-full" ? 0 : 3);
     expect(
       (await readdir(f.directory)).filter((name) =>
         name.startsWith("decoder-"),
@@ -664,7 +719,7 @@ it.each([
       _tag: "AnalysisCapabilityUnavailableError",
       reason: expect.stringContaining(reason),
     });
-    expect(f.calls()).toBe(1);
+    expect(f.calls()).toBe(3);
   },
 );
 
@@ -688,6 +743,143 @@ it("refuses a relative REA_TSHARK_COMMAND instead of searching PATH", async () =
     _tag: "AnalysisCapabilityUnavailableError",
     reason: "REA_TSHARK_COMMAND must be an absolute path to the tshark binary",
   });
+});
+
+it.each([
+  ["foreign-limiter", 1],
+  ["directory-limiter", 0],
+  ["relative-limiter", 0],
+] as const)(
+  "refuses a limiter that is not an absolute util-linux prlimit: %s",
+  async (mode, launches) => {
+    const f = await fixture(mode);
+    const result = await f.service.inspect({
+      path: f.path,
+      fields: ["ip.addr"],
+    });
+    if (result.ok) throw new Error("Expected limiter refusal");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      providerId: "tshark-capture",
+      operation: "inspect_packet_capture",
+      diagnostics: { configuration_key: "REA_TSHARK_PRLIMIT_COMMAND" },
+    });
+    expect(result.error.capturedOutput?.stdout).toBe(
+      mode === "foreign-limiter" ? "prlimit (fixture) 1.0\n" : undefined,
+    );
+    expect(analysisErrorRemediationAction(result.error)).toContain(
+      "util-linux prlimit",
+    );
+    expect(f.calls()).toBe(launches);
+    expect(
+      (await readdir(f.directory)).filter((name) =>
+        name.startsWith("decoder-"),
+      ),
+    ).toEqual([]);
+  },
+);
+
+it("refuses limiter help output that is not valid UTF-8", async () => {
+  const f = await fixture("probe-invalid-utf8");
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  if (result.ok) throw new Error("Expected limiter refusal");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    diagnostics: {
+      configuration_key: "REA_TSHARK_PRLIMIT_COMMAND",
+      stage: "limiter",
+      invalid_utf8_streams: ["stdout"],
+    },
+  });
+  expect(result.error.capturedOutput?.stdout).toContain("--core");
+});
+
+it("preserves host capacity failures while starting a limiter probe", async () => {
+  const f = await fixture("probe-launch-capacity");
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  if (result.ok) throw new Error("Expected launcher capacity failure");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "capacity",
+    diagnostics: { boundary: "host-capacity" },
+    retryable: true,
+  });
+  expect(f.calls()).toBe(1);
+});
+
+it("reports the failed help probe's own output", async () => {
+  const f = await fixture("probe-help-overflow");
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  if (result.ok) throw new Error("Expected limiter probe failure");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    fixedAllowance: { limit: 64 * 1024, unit: "bytes" },
+    retryable: false,
+  });
+  expect(analysisErrorRemediationAction(result.error)).toContain(
+    "REA_TSHARK_PRLIMIT_COMMAND",
+  );
+  expect(result.error.capturedOutput?.stdout).toMatch(/^h+$/u);
+  expect(result.error.capturedOutput?.stdout).not.toContain("util-linux");
+});
+
+it("retains a limiter probe whose cleanup failed and retries it on close", async () => {
+  const f = await fixture("probe-cleanup", true);
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  if (result.ok) throw new Error("Expected probe cleanup failure");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupPrimary).toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    diagnostics: { configuration_key: "REA_TSHARK_PRLIMIT_COMMAND" },
+  });
+  expect(
+    result.error.cleanupResources.some((resource) =>
+      resource.startsWith("process-group:"),
+    ),
+  ).toBe(true);
+  expect(
+    await f.service.inspect({ path: f.path, fields: ["ip.addr"] }),
+  ).toMatchObject({ ok: false, error: { cleanupIncomplete: true } });
+  expect(f.calls()).toBe(1);
+  expect(
+    (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),
+  ).toHaveLength(1);
+  f.allowCleanup();
+  await f.service.close();
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(
+    (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),
+  ).toEqual([]);
+});
+
+it("pins the C locale for limiter probes whatever locale the host selects", async () => {
+  const f = await fixture("ok", false, {
+    LC_ALL: "de_DE.ISO-8859-1",
+    LANG: "de_DE.ISO-8859-1",
+  });
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  expect(result.ok).toBe(true);
+  expect(f.probeEnvironments.length).toBeGreaterThan(0);
+  for (const environment of f.probeEnvironments)
+    expect(environment).toMatchObject({ LC_ALL: "C", LANG: "C" });
+});
+
+it("cancels during the limiter probe and releases the workspace", async () => {
+  const f = await fixture("probe-wait");
+  const result = await f.service.inspect(
+    { path: f.path, fields: ["ip.addr"] },
+    { signal: f.controller.signal },
+  );
+  if (result.ok) throw new Error("Expected probe cancellation");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cleanupIncomplete: false,
+  });
+  expect(result.error.cause).toBe(f.controller.signal.reason);
+  expect(f.calls()).toBe(1);
+  expect(
+    (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),
+  ).toEqual([]);
 });
 
 it("preserves complete Evidence when aborted during post-run integrity checks", async () => {
@@ -962,9 +1154,9 @@ it("retains completed discovery on late cancellation and cleanup failure", async
     if (mode === "cleanup") {
       await f.service.inspectFields({});
       await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
-      // Version probe, plugin probe and the fields dump launched; the
-      // retained cleanup ownership refuses later requests without launching.
-      expect(f.calls()).toBe(3);
+      // Two limiter probes, version probe, plugin probe and the fields dump
+      // launched; the retained cleanup ownership refuses later requests.
+      expect(f.calls()).toBe(5);
       for (let attempt = 0; attempt < 2; attempt++)
         await expect(f.service.close()).rejects.toMatchObject({
           operation: "inspect_packet_fields",

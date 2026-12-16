@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 
 import { groupByNonNullKey } from "../../domain/appendToMapList.js";
+import { hex32Digits } from "../../domain/hex32Literal.js";
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -85,9 +86,6 @@ const untrustedName = (
   encoding: "latin1",
   trust: "observed-untrusted",
 });
-
-const crc32Hex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 /** Continue a GNU debuglink CRC32 over the next streamed chunk. */
 export const continueGnuDebuglinkCrc32 = (
@@ -273,7 +271,7 @@ const parseDebuglink = async (
     location,
     filename:
       reason === null ? untrustedName(prefix.toString("latin1", 0, nul)) : null,
-    crc32_hex: crc32Hex(crc),
+    crc32_hex: hex32Digits(crc),
     reason,
   };
 };
@@ -666,7 +664,7 @@ const crcCheck = (
   expected: string | null,
   candidateCrc32: number,
 ): NonNullable<Report["verification"]>["crc32"] => {
-  const observed = crc32Hex(candidateCrc32);
+  const observed = hex32Digits(candidateCrc32);
   if (expected === null)
     return {
       status: "unavailable",

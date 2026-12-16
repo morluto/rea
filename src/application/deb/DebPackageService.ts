@@ -14,7 +14,6 @@ import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_deb_package";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class DebPackageService extends ArtifactProviderService<DebPackagePort> {
   inspect(
     rawInput: unknown,

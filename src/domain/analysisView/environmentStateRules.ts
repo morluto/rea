@@ -20,7 +20,7 @@ import type { StateWritePlan } from "./environmentStateWriteRules.js";
 import {
   respellClock,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { counterAt, withCounter } from "./environmentStateCounters.js";
 
@@ -31,7 +31,6 @@ type DocumentView = Readonly<z.output<typeof reportRows.documentViewSchema>>;
 export const requestLine = (record: StateRecordFacts): string =>
   record.path + (record.query ?? "");
 
-/** The manifest tool facts extraction uses. */
 export interface StateToolFacts {
   readonly name: string;
   readonly method: string;
@@ -39,41 +38,29 @@ export interface StateToolFacts {
   readonly record_ordinals: readonly number[];
 }
 
-/** A record's response body as JSON, or unusable when absent, cut, not JSON, not exactly representable. */
 export type ParsedBody =
   | { readonly kind: "json"; readonly value: JsonValue }
   | { readonly kind: "unusable" };
 
-/** A request distinguishes confirmed absence from content the state cannot interpret. */
 export type ParsedRequestBody = ParsedBody | { readonly kind: "absent" };
 
 export const requestJson = (body: ParsedRequestBody): JsonValue | undefined =>
   body.kind === "json" ? body.value : undefined;
 
-/** Budgeted access the accumulator lends extraction; null and false mean the budget is exhausted. */
 export interface StateBudget {
   readonly body: (ordinal: number) => ParsedBody | null;
-  /** Keep the request's parsing reservation until its consumer finishes. */
   readonly withRequestBody: <T>(
     ordinal: number,
     use: (body: ParsedRequestBody) => T,
   ) => T | null;
-  /** Whether a record's response had no body. */
   readonly emptyResponse: (ordinal: number) => boolean;
   readonly retain: (bytes: number) => boolean;
-  /** Mark the retained bytes; the returned call releases what was retained since, once none of it is held. */
   readonly checkpoint: () => () => void;
-  /** Drop the temporary work of the body just read. */
   readonly release: () => void;
 }
 
 export type RecordedViewReason = RecordedView["reason"];
 
-/**
- * Recorded response text, and a document value rendered back to JSON, stay within this many UTF-8
- * bytes. A larger recorded body is not parsed; a parsed value whose JSON rendering exceeds it stays
- * a recorded replay (`rendered-oversize`) rather than a document the server would have to refuse.
- */
 export const STATE_BODY_LIMIT_BYTES = 256 * 1024;
 
 export type StateType = Readonly<z.output<StateFields["types"]>[number]>;
@@ -103,28 +90,20 @@ interface EntityViewPlan {
   readonly fields: string[];
   readonly required_fields: string[];
   readonly checked_record_ordinals: number[];
-  /** How the view spells the clock fields it always spells otherwise than the entities' stored values. */
   readonly clock_formats?: Readonly<Record<string, ClockFormat>> | undefined;
-  /** Fields whose string arrays the view lists in code-point order, whatever order they were written in. */
   readonly sorted_arrays?: string[] | undefined;
-  /** The keys the view shows of object fields it shows with fewer keys than stored. */
   readonly nested_fields?: Readonly<Record<string, string[]>> | undefined;
-  /** Envelope members each response there mints, which checks leave out and serving keeps as recorded. */
   readonly per_response_members?: string[] | undefined;
 }
 
-/** A query key that picks out replayed reads: a parameter, a parameter with one value, or a parameter left out. */
 export interface ReplayKey {
   readonly name: string;
   readonly value?: string | undefined;
   readonly absent?: true | undefined;
 }
 
-/** Recorded reads a view leaves to replay, and the query keys that pick calls of them out. */
 interface ReplayedReads {
-  /** Reads that asked for some fields only, or show entities in another representation than the checked lines. */
   readonly projected_record_ordinals?: number[] | undefined;
-  /** A call whose query matches one of these replays, a field selection by its values; absent on views that only left out projections. */
   readonly projected_query_keys?: ReplayKey[] | undefined;
 }
 
@@ -132,11 +111,9 @@ export type StateItemView = EntityViewPlan &
   ReplayedReads & {
     readonly shape: "item";
     readonly envelope_ordinal: number;
-    /** The member its reads set `true` on an entity the application soft-deleted and still answers by id. */
     readonly deleted_flag?: (typeof DELETED_FLAGS)[number] | undefined;
   };
 
-/** A query parameter that asks for some fields only (`fields`, `fields[...]`, `select`, `$select`). */
 export const isProjectionParameter = (name: string): boolean => {
   const lower = name.toLowerCase();
   return (
@@ -147,14 +124,12 @@ export const isProjectionParameter = (name: string): boolean => {
   );
 };
 
-/** Whether a recorded query string names a projection parameter. */
 export const projectsFields = (query: string | undefined): boolean => {
   for (const name of parseUrlQueryParameterNames(query ?? ""))
     if (isProjectionParameter(name)) return true;
   return false;
 };
 
-/** Whether a recorded query asks for some fields only: a projection parameter with a value other than `*`, which asks for all. */
 export const selectsSomeFields = (query: string | undefined): boolean => {
   for (const [name, value] of iterateUrlQueryParameters(query ?? ""))
     if (isProjectionParameter(name) && value !== "*") return true;
@@ -165,19 +140,14 @@ export type StateListView = EntityViewPlan &
   ReplayedReads & {
     readonly shape: "list";
     readonly membership: "all" | "recorded";
-    /** With recorded membership, the checked lines that each list their whole collection. */
     readonly all_record_ordinals?: number[] | undefined;
     readonly counters: string[];
-    /** Top-level envelope members that hold the listed entities' values of an identity field, in list order. */
     readonly listed_ids?: ListedIds[] | undefined;
-    /** The query the view's other lines follow, when one explains any of them. */
     readonly query?: ListQuery | undefined;
   };
 
-/** Members an application sets `true` on an entity it has soft-deleted but still answers for by id. */
 export const DELETED_FLAGS = ["deleted", "isDeleted", "is_deleted"] as const;
 
-/** The member an item read's object sets `true` to mark the entity soft-deleted, if it does. */
 export const deletedFlag = (
   object: JsonValue | undefined,
 ): (typeof DELETED_FLAGS)[number] | undefined =>
@@ -185,17 +155,14 @@ export const deletedFlag = (
     ? DELETED_FLAGS.find((name) => ownMember(object, name) === true)
     : undefined;
 
-/** Whether an item read's object is one the application has soft-deleted, which says the entity is gone. */
 export const markedDeleted = (object: JsonValue | undefined): boolean =>
   deletedFlag(object) !== undefined;
 
-/** An envelope member listing an identity field of each listed entity, as Paperless's `all` lists ids. */
 export interface ListedIds {
   readonly member: string;
   readonly field: string;
 }
 
-/** Whether a value lists the items' values of a field, in their order. */
 export const listsIds = (
   value: JsonValue | undefined,
   items: readonly JsonObject[],
@@ -208,12 +175,10 @@ export const listsIds = (
     return id !== undefined && same(value[index], id);
   });
 
-/** Whether a list view answers on a checked line with every entity of the collection. */
 export const listsAll = (view: StateListView, ordinal: number): boolean =>
   view.membership === "all" ||
   (view.all_record_ordinals?.includes(ordinal) ?? false);
 
-/** The checked lines a list view answers with every entity of the collection. */
 export const allLines = (view: StateListView): readonly number[] =>
   view.membership === "all"
     ? view.checked_record_ordinals
@@ -231,19 +196,16 @@ export interface ExtractedState {
   readonly documents: StateDocument[];
   readonly views: StateView[];
   readonly writes: StateWritePlan[];
-  /** The instant a served clock starts from: the end of the capture's last timed record, or null without times. */
   readonly write_clock: string | null;
 }
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/** HTTP safe methods share read-only classification across state and MCP views. */
 export const isSafeHttpMethod = (method: string): boolean =>
   method === "GET" ||
   method === "HEAD" ||
   method === "OPTIONS" ||
   method === "TRACE";
-/** A POST whose path names one of these segments queries state rather than changing it. */
 export const QUERY_SEGMENTS = new Set([
   "search",
   "query",
@@ -258,7 +220,6 @@ export const QUERY_SEGMENTS = new Set([
   "_count",
   "_msearch",
 ]);
-/** Identity field names tried, in order, when no path parameter proves one. */
 export const IDENTITY_NAMES = [
   "id",
   "uid",
@@ -290,7 +251,6 @@ export const scalarText = (value: JsonValue | undefined): string | undefined =>
     : typeof value === "number"
       ? String(value)
       : undefined;
-/** A JSON dictionary lookup observes only its own members, preserving absent fields. */
 export const ownMember = <Value>(
   object: Readonly<Record<string, Value>> | undefined,
   member: string,
@@ -299,7 +259,6 @@ export const ownMember = <Value>(
     ? object[member]
     : undefined;
 
-/** Write one JSON member without interpreting its name as an inherited setter. */
 export const setOwnMember = (
   object: JsonObject,
   member: string,
@@ -315,7 +274,6 @@ export const setOwnMember = (
 
 export { same };
 
-/** A path segment percent-decoded, or as written when it does not decode. */
 export const decodedSegment = (segment: string): string => {
   try {
     return decodeURIComponent(segment);
@@ -324,22 +282,16 @@ export const decodedSegment = (segment: string): string => {
   }
 };
 
-/**
- * Whether two path spellings name one segment: they are equal, or either decodes once to the other.
- * Decoding both would make `book%2531` match `book1`.
- */
 export const pathSegmentMatches = (segment: string, value: string): boolean =>
   segment === value ||
   decodedSegment(segment) === value ||
   decodedSegment(value) === segment;
 
-/** One segment of a call: a template literal, or a supplied path value. */
 export interface SuppliedSegment {
   readonly text: string;
   readonly supplied: boolean;
 }
 
-/** How many supplied segments a held collection matches verbatim, when it matches the call under the path rule. */
 export const collectionMatch = (
   collection: string,
   segments: readonly SuppliedSegment[],
@@ -356,7 +308,6 @@ export const collectionMatch = (
   return verbatim;
 };
 
-/** The collection a create writes: the candidate with the most verbatim supplied segments, the earliest on a tie, else the call with each supplied segment encoded. */
 export const selectedCollection = (
   segments: readonly SuppliedSegment[],
   candidates: readonly string[],
@@ -378,15 +329,12 @@ export const selectedCollection = (
   );
 };
 
-/** The decoded final path segment, which an item request names its entity by. */
 export const lastSegmentValue = (path: string): string =>
   decodedSegment(segmentsOf(path).at(-1) ?? "");
 
-/** A path's segments, preserving repeated separators; one trailing slash names the same collection. */
 export const normalizedPath = (path: string): string =>
   `/${segmentsOf(path).join("/")}`;
 
-/** An item record's collection is its path without the identity segment; a list record's is its path. */
 export const collectionPathOf = (
   record: Pick<StateRecordFacts, "path">,
   item: boolean,
@@ -395,27 +343,22 @@ export const collectionPathOf = (
     ? `/${segmentsOf(record.path).slice(0, -1).join("/")}`
     : normalizedPath(record.path);
 
-/** A POST whose path names a query segment observes state rather than changing it. */
 export const isQueryPost = (method: string, path: string): boolean =>
   method === "POST" &&
   segmentsOf(path).some((segment) => QUERY_SEGMENTS.has(segment.toLowerCase()));
 
-/** Whether a request with this method and path may change state: a write method that is not a query POST. */
 export const changesState = (method: string, path: string): boolean =>
   WRITE_METHODS.has(method) && !isQueryPost(method, path);
 
-/** A 2xx record: the only status whose response shows what a request did. */
 export const succeeded = (record: Pick<StateRecordFacts, "status">): boolean =>
   isSuccessfulHttpStatus(record.status);
 
-/** Whether a record may change state: a successful or unanswered request that `changesState` names. */
 export const isStateWrite = (
   record: Pick<StateRecordFacts, "method" | "path" | "status">,
 ): boolean =>
   changesState(record.method, record.path) &&
   (record.status === null || (record.status >= 200 && record.status < 400));
 
-/** Index possible write interference without inventing completion for unknown intervals. */
 export const writeSpanIndex = (
   writes: readonly StateRecordFacts[],
   chronology: StateRecordChronology,
@@ -454,7 +397,6 @@ export const writeSpanIndex = (
   };
 };
 
-/** Whether a write may overlap the span; unknown completion cannot prove absence. */
 export const writeSpanCheck = (
   writes: readonly StateRecordFacts[],
   chronology: StateRecordChronology,
@@ -463,7 +405,6 @@ export const writeSpanCheck = (
   return (earlier, later) => index(earlier, later) !== undefined;
 };
 
-/** Literal leading segments shared by every template with the same first segment: each path's API base. */
 export const apiBaseLengths = (
   templates: readonly string[],
 ): ReadonlyMap<string, number> => {
@@ -488,7 +429,6 @@ export const apiBaseLengths = (
   );
 };
 
-/** The path's API base, then any version segments, then one segment: the scope a write may affect. */
 export const rootOf = (
   path: string,
   bases: ReadonlyMap<string, number>,
@@ -500,7 +440,6 @@ export const rootOf = (
   return segments.slice(0, end + 1);
 };
 
-/** Value bytes as retained state, charged before a value is kept. */
 export const stateValueRetentionBytes = (value: JsonValue): number => {
   if (typeof value === "string") return textBytes(value.length);
   if (Array.isArray(value))
@@ -526,11 +465,9 @@ const memberOf = (
 ): JsonValue | undefined =>
   isObject(body) ? ownMember(body, name) : undefined;
 
-/** The element of a one-element array. */
 const soleElement = (value: JsonValue | undefined): JsonValue | undefined =>
   Array.isArray(value) && value.length === 1 ? value[0] : undefined;
 
-/** The value at a pointer: the root, one member, or element 0 of a one-element array at the root or in one member. */
 export const at = (body: JsonValue, pointer: string): JsonValue | undefined => {
   const [first, second, ...rest] = jsonPointerTokens(pointer);
   if (first === undefined) return body;
@@ -545,7 +482,6 @@ export const at = (body: JsonValue, pointer: string): JsonValue | undefined => {
     : memberOf(body, first);
 };
 
-/** A copy of `body` with the value `at` reads at the pointer replaced; unchanged when it reads none. */
 export const replaceAt = (
   body: JsonValue,
   pointer: string,
@@ -567,7 +503,6 @@ export const replaceAt = (
 const matchingKeys = (object: JsonObject, value: string): string[] =>
   Object.keys(object).filter((key) => scalarText(object[key]) === value);
 
-/** Candidate entity objects at the first matching envelope tier. A known identity field constrains admission before choosing a tier; multiple candidates remain ambiguous. */
 export const locateItems = (
   body: JsonValue,
   value: string,
@@ -588,8 +523,6 @@ export const locateItems = (
     return keys.length > 0 ? [{ pointer, keys }] : [];
   };
   const members = isObject(body) ? Object.entries(body) : [];
-  // Objects take precedence; an array element needs an identity name, since a filtered list may
-  // answer with one element that repeats its parent's value.
   const tiers = [
     located(body, ""),
     members.flatMap(([name, item]) => located(item, pointerTo(name))),
@@ -601,7 +534,6 @@ export const locateItems = (
   return tiers.find((tier) => tier.length > 0) ?? [];
 };
 
-/** The unique entity object at the first matching envelope tier; absent or ambiguous otherwise. */
 export const locateItem = (
   body: JsonValue,
   value: string,
@@ -611,12 +543,10 @@ export const locateItem = (
   return candidates.length === 1 ? candidates[0] : undefined;
 };
 
-/** Whether every item carries `name` as a distinct string or number. */
 export const identifies = (
   items: readonly JsonObject[],
   name: string,
 ): boolean => {
-  // Stop at the first missing or repeated value, so a sparse list costs one read per field.
   const seen = new Set<string>();
   for (const item of items) {
     const value = scalarText(ownMember(item, name));
@@ -626,10 +556,8 @@ export const identifies = (
   return true;
 };
 
-/** Fields ending in one of these may identify listed items that no identity name identifies. */
 const IDENTITY_SUFFIX = /(?:Id|_id)$/u;
 
-/** Keys of the first item, in its order, that end like an identity field and identify every item. */
 const suffixIdentities = (items: readonly JsonObject[]): string[] =>
   Object.keys(items[0] ?? {}).filter(
     (name) =>
@@ -638,13 +566,11 @@ const suffixIdentities = (items: readonly JsonObject[]): string[] =>
       identifies(items, name),
   );
 
-/** Fields that identify every listed item, in precedence order: identity names, then suffix-named fields. */
 export const identityCandidates = (items: readonly JsonObject[]): string[] => [
   ...IDENTITY_NAMES.filter((name) => identifies(items, name)),
   ...suffixIdentities(items),
 ];
 
-/** The array of entity objects a list response carries, at the root or in one property of an envelope that is not itself an entity. */
 export const locateList = (
   body: JsonValue,
   idField: string | undefined,
@@ -663,8 +589,6 @@ export const locateList = (
   );
   const carrying = (test: (items: JsonObject[]) => boolean) =>
     arrays.filter(([, items]) => items.length > 0 && test(items));
-  // Identity names take precedence over suffix-named fields, which need two items to show
-  // distinct values; with neither, the one array of objects.
   const tiers =
     idField === undefined
       ? [
@@ -689,7 +613,6 @@ export const listItems = (
   return Array.isArray(items) && items.every(isObject) ? items : undefined;
 };
 
-/** An observed item count, retaining the original value separately for rendering. */
 export const recordedItemCount = (
   value: JsonValue | undefined,
 ): number | undefined => {
@@ -702,7 +625,6 @@ export const recordedItemCount = (
   return undefined;
 };
 
-/** Spell a changed count with the recorded numeric/string type and digit width. */
 export const formatItemCount = (
   count: number,
   observed: JsonValue,
@@ -711,7 +633,6 @@ export const formatItemCount = (
     ? String(count).padStart(observed.length, "0")
     : count;
 
-/** One entity as a view shows it: the view's fields it has, view-specific values first; volatile fields take `observed` values when given. */
 export const renderStateEntity = (
   entity: StateEntity,
   view: Pick<
@@ -736,7 +657,6 @@ export const renderStateEntity = (
             ? own
             : entity.fields;
       if (!Object.hasOwn(source, name)) return [];
-      // A stored value the view never recorded, such as a written one, takes the view's spelling and keys.
       const value =
         source !== entity.fields
           ? source[name]!
@@ -750,7 +670,6 @@ export const renderStateEntity = (
   );
 };
 
-/** An object with only the keys a view shows of it, in the view's order; any other value as it is. */
 const shownKeys = (value: JsonValue, keys: readonly string[]): JsonValue =>
   isObject(value)
     ? Object.fromEntries(
@@ -760,15 +679,12 @@ const shownKeys = (value: JsonValue, keys: readonly string[]): JsonValue =>
       )
     : value;
 
-/** Whether a value is an array of strings. */
 export const isStringArray = (value: JsonValue): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
-/** A string array in code-point order, as a view that keeps the field as a set lists it; any other value as it is. */
 const inSetOrder = (value: JsonValue): JsonValue =>
   isStringArray(value) ? value.toSorted(compareUnicodeCodePoints) : value;
 
-/** The fields every recording of a view carried that the entity, as serving renders it, lacks; serving refuses to answer with such an entity. */
 export const missingRequiredFields = (
   entity: StateEntity,
   view: Pick<EntityViewPlan, "tool" | "fields" | "required_fields">,
@@ -778,11 +694,6 @@ export const missingRequiredFields = (
   return view.required_fields.filter((name) => !Object.hasOwn(shown, name));
 };
 
-/**
- * A list response rendered from `base`: its array replaced by `items`, and set to their number each counter that
- * counted the items `base` listed; one that did not, such as a partial page's total, keeps its recorded value. Each
- * member that listed the ids of the items `base` listed lists theirs, unless `items` are a page of more matches.
- */
 export const renderStateList = (
   view: Pick<StateListView, "pointer" | "counters" | "listed_ids">,
   base: JsonValue,

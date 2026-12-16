@@ -138,7 +138,7 @@ describe("bounded Ghidra MIPS admission", () => {
     [{ flags: 0x50001107 }, "only the NOREORDER, PIC and CPIC"],
     [{ flags: 0x50001047 }, "only the NOREORDER, PIC and CPIC"],
     [{ flags: 0x50001027 }, "requires an explicit o32 ABI"],
-    [{ type: 1 }, "Explicit o32 requires EF_MIPS_ARCH_32R2"],
+    [{ type: 1 }, "requires a GNU soft-float attribute"],
     [{ type: 3 }, "Explicit o32 requires EF_MIPS_ARCH_32R2"],
     [abi({ isaRevision: 1 }), "record-bearing images"],
     [abi({ isaRevision: 1, cpr1Size: 0, fpAbi: 3 }), "record-bearing images"],
@@ -1160,6 +1160,8 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     [2, 0x70001001, 5, "big", "elf32-exec-o32-arch32r2-standard"],
     [3, 0x70001007, 3, "little", "elf32-dyn-o32-arch32r2-standard"],
     [1, 0x70001001, 1, "big", "elf32-rel-o32-arch32r2-standard"],
+    [1, 0x50001001, 3, "little", "elf32-rel-o32-arch32-standard"],
+    [1, 0x50001007, 3, "big", "elf32-rel-o32-arch32-standard"],
   ] as const)(
     "commits metadata and storage for ELF type %i, flags %i, FP ABI %i, %s endian",
     async (type, flags, fpAbi, byteOrder, lane) => {
@@ -1196,7 +1198,11 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
         ),
       );
       expect(health.value.limitations).toContainEqual(
-        expect.stringContaining("the exact ISA revision is unknown"),
+        expect.stringContaining(
+          lane === "elf32-rel-o32-arch32-standard"
+            ? "The ELF header declares the MIPS32 Release 1 encoding"
+            : "the exact ISA revision is unknown",
+        ),
       );
       expect(
         health.value.limitations.some((line) =>
@@ -1304,10 +1310,6 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
   });
 
   it.each([
-    [
-      { type: 1, flags: 0x50001001, gnuAttributes: { fpAbi: 5, msa: null } },
-      "EF_MIPS_ARCH_32R2",
-    ],
     [{ gnuAttributes: null }, "explicit, supported GNU"],
     [{ gnuAttributes: { fpAbi: 0, msa: null } }, "explicit, supported GNU"],
     [
@@ -1323,7 +1325,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     ],
     [
       { flags: 0x50001005, gnuAttributes: { fpAbi: 3, msa: null } },
-      "standard o32 MIPS32r2 profile",
+      "MIPS32r2 profile",
     ],
     [{ flags: 0x70001205 }, "EF_MIPS_FP64"],
     [{ flags: 0x70001405 }, "EF_MIPS_NAN2008"],
@@ -1355,6 +1357,71 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       });
     },
   );
+
+  it.each([
+    [{ gnuAttributes: null }, "requires a GNU soft-float attribute"],
+    [
+      { gnuAttributes: { fpAbi: 1, msa: null } },
+      "requires a GNU soft-float attribute",
+    ],
+    [
+      { gnuAttributes: { fpAbi: 5, msa: null } },
+      "requires a GNU soft-float attribute",
+    ],
+    [{ gnuAttributes: { fpAbi: 3, msa: 1 } }, "GNU MIPS MSA"],
+    [abi({ isaRevision: 1, cpr1Size: 0, fpAbi: 3 }), "record-bearing objects"],
+    [{ type: 3 }, "GNU soft-float declaration"],
+    [{ flags: 0x50000001 }, "GNU soft-float declaration"],
+    [{ flags: 0x50001801 }, "option bits 0x800"],
+    [
+      {
+        limitations: [
+          { kind: "unexamined_declarations", message: "unread declarations" },
+        ],
+      },
+      "unread declarations",
+    ],
+  ] satisfies [Partial<MipsElfMetadata>, string][])(
+    "refuses unverified MIPS32 Release 1 relocatable declarations %j",
+    (change, reason) => {
+      const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+      expect(
+        ghidra.inspectTargetSupport(
+          target({
+            type: 1,
+            flags: 0x50001001,
+            abiFlags: null,
+            gnuAttributes: { fpAbi: 3, msa: null },
+            ...change,
+          }),
+        ),
+      ).toMatchObject({
+        status: "unsupported",
+        reason: expect.stringContaining(reason),
+      });
+    },
+  );
+
+  it("refuses a Release 1 relocatable when ABI-record presence is unknown", () => {
+    const binary = target({
+      type: 1,
+      flags: 0x50001001,
+      gnuAttributes: { fpAbi: 3, msa: null },
+    });
+    if (binary.kind !== "executable" || binary.architecture !== "mips")
+      throw new Error("expected MIPS target");
+    const metadata = { ...binary.mips };
+    delete metadata.abiFlags;
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    expect(
+      ghidra.inspectTargetSupport({ ...binary, mips: metadata }),
+    ).toMatchObject({
+      status: "unsupported",
+      reason: expect.stringContaining(
+        "ABI flags record has not been inspected",
+      ),
+    });
+  });
 });
 
 describe("soft-float MIPS storage", () => {

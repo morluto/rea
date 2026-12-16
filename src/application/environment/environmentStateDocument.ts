@@ -33,21 +33,17 @@ import type { EnvironmentState } from "./environmentState.js";
 import { ENVIRONMENT_SERVE_OPERATION } from "./environmentSource.js";
 import { REA_STATE_FORMAT } from "./environmentTools.js";
 
-/** A loaded state document is at most this large, whether it arrives as bytes, a file or a download. */
 export const STATE_INTAKE_LIMIT_BYTES = 32 * 1024 * 1024;
 
-/** A document as the state holds it; only a value equal to the Evidence's cites the record it came from. */
 export type HeldDocument = Omit<StateDocument, "record_ordinal"> & {
   readonly record_ordinal?: number;
 };
 
-/** A validated whole state, ready to replace the current one. */
 export interface StateContent {
   readonly entities: readonly StateEntity[];
   readonly documents: readonly HeldDocument[];
 }
 
-/** Check source-owned structural keys before Zod projects the declared fields. */
 const strictStateObject = <Shape extends z.ZodRawShape>(shape: Shape) => {
   const schema = z.strictObject(shape);
   return z
@@ -80,7 +76,6 @@ const stateDocumentSchemaFor = (
   return strictStateObject({
     rea_state: strictStateObject({
       version: z.literal(1),
-      // `data/get` reports these; accepting them back lets its output be loaded unchanged.
       state_evidence_id: z.string().optional(),
       types: z.array(jsonValue).optional(),
       entities: z.array(
@@ -128,7 +123,6 @@ const problem = (path: Path, message: string): AnalysisInputIssue => ({
   message,
 });
 
-/** Members whose values are the caller's data; a problem inside one is reported at the member, never deeper. */
 const CONTENT_MEMBERS: ReadonlySet<string | number> = new Set([
   "fields",
   "value",
@@ -138,7 +132,6 @@ const CONTENT_MEMBERS: ReadonlySet<string | number> = new Set([
 const contentIndex = (path: Path): number =>
   path.findIndex((segment) => CONTENT_MEMBERS.has(segment));
 
-/** A problem inside the caller's data is reported at the content member holding it; one in a structural object, at that object. */
 const memberProblem = (path: Path): AnalysisInputIssue => {
   const content = contentIndex(path);
   return content >= 0 && content < path.length - 1
@@ -152,16 +145,13 @@ const memberProblem = (path: Path): AnalysisInputIssue => {
       );
 };
 
-/** Whether `data/add` accepts a value as a `fields` member or a document's `value`: bounded nesting and numbers exact as `data/get` writes them. */
 export const isLoadableValue = (value: JsonValue): boolean =>
   jsonValueValidationIssue(value) === undefined &&
   parseExactJson(JSON.stringify(value)) !== undefined;
 
-/** The first member of an object `data/add` would refuse as `fields`, if any: one whose value does not load. */
 export const unloadableMember = (object: JsonObject): string | undefined =>
   Object.keys(object).find((member) => !isLoadableValue(object[member]!));
 
-/** The first schema problem, located without naming the caller's data. */
 const schemaProblem = (
   issues: readonly z.core.$ZodIssue[],
   value: unknown,
@@ -195,7 +185,6 @@ const schemaProblem = (
   };
 };
 
-/** Whether a concrete collection path instantiates a template; parameters match any one segment. */
 const instantiates = (collection: string, template: string): boolean => {
   const concrete = segmentsOf(collection);
   const pattern = segmentsOf(template);
@@ -208,7 +197,6 @@ const instantiates = (collection: string, template: string): boolean => {
   );
 };
 
-/** What validating one entity reads: the served state, its Evidence entities by key and the keys already seen. */
 interface EntityCheck {
   readonly state: EnvironmentState;
   readonly initial: ReadonlyMap<string, StateEntity>;
@@ -219,7 +207,6 @@ export const entityKey = (
   entity: Pick<StateEntity, "type" | "collection" | "id">,
 ) => environmentEntityKey(entity.type, entity.collection, entity.id);
 
-/** The first problem with an entity's view values: each names an item or list view of its type once and keeps its identity. */
 const viewFieldsProblem = (
   state: EnvironmentState,
   type: StateType,
@@ -239,7 +226,6 @@ const viewFieldsProblem = (
         "is not an item or list view of the entity's type, or repeats one",
       );
     tools.add(view.tool);
-    // Views render these values over the entity's fields, so one carrying another id would answer under this entity's key with another entity's identity.
     if (
       Object.hasOwn(view.fields, type.id_field) &&
       scalarText(view.fields[type.id_field]) !== entity.id
@@ -252,7 +238,6 @@ const viewFieldsProblem = (
   return undefined;
 };
 
-/** The first problem with one entity, given the keys already seen. */
 const entityProblem = (
   { state, initial, seen }: EntityCheck,
   entity: ParsedEntity,
@@ -286,7 +271,6 @@ const entityProblem = (
   return viewFieldsProblem(state, type, entity, path);
 };
 
-/** The first problem with the documents: each names a document view once, at the initial document's path. */
 const documentsProblem = (
   state: EnvironmentState,
   documents: ParsedDocument["documents"],
@@ -331,7 +315,6 @@ const sameTypes = (
   canonicalJson(supplied, "State types") ===
   canonicalJson(types, "State types");
 
-/** The first problem in document order with a structurally valid document. */
 const contentProblem = (
   state: EnvironmentState,
   document: ParsedDocument,
@@ -359,7 +342,6 @@ const contentProblem = (
   return documentsProblem(state, document.documents);
 };
 
-/** Loaded content citing the Evidence's records only where its values are the Evidence's; edited values cite none. */
 const heldContent = (
   state: EnvironmentState,
   document: ParsedDocument,
@@ -399,10 +381,6 @@ const heldContent = (
   })(),
 });
 
-/**
- * Validate a `rea-state/v1` document against the served state's types and
- * views; a refusal carries one issue naming the first problem by path.
- */
 export const parseStateDocument = (
   state: EnvironmentState,
   value: unknown,

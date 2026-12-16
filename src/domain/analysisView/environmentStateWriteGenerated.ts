@@ -8,23 +8,22 @@ import {
 } from "./environmentStateRules.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import type { ChangeEvidence } from "./environmentStateWriteStamps.js";
-import { isUuid, seededUuid } from "./environmentStateWriteValues.js";
+import {
+  isUuid,
+  seededUuid,
+} from "../environment/environmentStateWriteValues.js";
 
-/** The rules whose values the application generates. */
 export const GENERATED: ReadonlySet<FieldRule["rule"]> = new Set([
   "identity",
   "sequence",
   "unique",
 ]);
 
-/** An independently generated UUID: not sent, held by another entity, or linked to another output field. */
 export const freshUuid = (evidence: ChangeEvidence, field: string): boolean => {
   const before = ownMember(evidence.before, field);
   const after = ownMember(evidence.after, field);
   if (!isUuid(before) || !isUuid(after)) return false;
   const fresh = after.toLowerCase();
-  // Scalar generation and nested renewal have separate owners. A shared output UUID
-  // is a relation they cannot reproduce, not evidence for independent generation.
   for (const [name, value] of Object.entries(evidence.after))
     if (name !== field && uuidsIn(value).has(fresh)) return false;
   return (
@@ -34,14 +33,11 @@ export const freshUuid = (evidence: ChangeEvidence, field: string): boolean => {
   );
 };
 
-/** What an update renewed in a value: each old UUID's new one, and the pointers (`*` for any array index) it renewed at. */
 export interface Renewal {
-  /** Canonical identities, independent of each occurrence's source spelling. */
   readonly uuids: ReadonlyMap<string, string>;
   readonly pointers: string[];
 }
 
-/** The UUIDs two values hold at each pointer: those that changed, and those kept in place. */
 interface Paired {
   readonly renewed: Map<string, string>;
   readonly changedAt: Set<string>;
@@ -49,11 +45,9 @@ interface Paired {
   readonly kept: Set<string>;
 }
 
-/** The pointer of a value's child, with `*` for an array index. */
 const childPointer = (pointer: string, key: string | number): string =>
   `${pointer}${typeof key === "number" ? "/*" : pointerTo(key)}`;
 
-/** Walk two values in step, undefined when they differ in anything but UUIDs or one UUID changes two ways. */
 const pairUuids = (before: JsonValue, after: JsonValue): Paired | undefined => {
   const paired: Paired = {
     renewed: new Map(),
@@ -100,10 +94,6 @@ const pairUuids = (before: JsonValue, after: JsonValue): Paired | undefined => {
   return paired;
 };
 
-/**
- * The UUIDs `after` holds where `before` held others, when the two differ in nothing else: every
- * UUID at a pointer it renewed is new, each old one has one new one, and none was held before.
- */
 export const renewedUuids = (
   before: JsonValue,
   after: JsonValue,
@@ -114,7 +104,6 @@ export const renewedUuids = (
   const old = [...renewed.keys()];
   const fresh = [...renewed.values()];
   const held = new Set([...kept, ...old]);
-  // A UUID kept where another was renewed, renewed twice into one, or already held is a reference that moved, not a fresh one.
   return [...changedAt].every((at) => !keptAt.has(at)) &&
     old.every((uuid) => !kept.has(uuid)) &&
     new Set(fresh).size === fresh.length &&
@@ -123,7 +112,6 @@ export const renewedUuids = (
     : undefined;
 };
 
-/** Every UUID a value holds, in lower case. */
 export const uuidsIn = (value: JsonValue | undefined): Set<string> => {
   const found = new Set<string>();
   const pending: JsonValue[] = value === undefined ? [] : [value];
@@ -135,7 +123,6 @@ export const uuidsIn = (value: JsonValue | undefined): Set<string> => {
   return found;
 };
 
-/** The `renewed` rule of a field whose child rows an update renewed with UUIDs no other entity holds, if it did. */
 export const renewedRule = (
   field: string,
   change: { readonly before: JsonValue; readonly after: JsonValue },
@@ -149,7 +136,6 @@ export const renewedRule = (
     : undefined;
 };
 
-/** Renewals whose identities are not fresh or whose links the shared nested generator cannot reproduce. */
 export const unexplainedRenewals = (
   rules: readonly FieldRule[],
   evidence: ChangeEvidence,
@@ -159,8 +145,6 @@ export const unexplainedRenewals = (
     rules.filter((rule) => rule.rule === "renewed").map((rule) => rule.field),
   );
   if (generated.size === 0) return [];
-  // Requests, previous identities and non-renewed output locations have different
-  // ownership from generated rows. Their UUIDs cannot be replaced independently.
   const held = uuidsIn([
     before,
     call.body,
@@ -192,7 +176,6 @@ export const unexplainedRenewals = (
   return [...fields];
 };
 
-/** The UUID replacements of one served call: each UUID once in any letter case, seeded by the call and the order it was first renewed in, and spelled in the case of each place it fills. */
 export const callRenewal = (seed: string): ((uuid: string) => string) => {
   const order = new Map<string, number>();
   return (uuid) => {
@@ -202,7 +185,6 @@ export const callRenewal = (seed: string): ((uuid: string) => string) => {
   };
 };
 
-/** The fields of every entity but the one named. */
 export const otherFields = (
   entities: readonly StateEntity[],
   named: { readonly collection: string; readonly id: string },

@@ -410,7 +410,7 @@ linuxIt("completes the one-shot CLI on a target that reads stdin", async () => {
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
-    const result = await rizinCommand(current.launcher).run({
+    const { value: result } = await rizinCommand(current.launcher).run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       args: { path: "/usr/bin/cat", command: "dr" },
@@ -490,7 +490,7 @@ linuxIt(
     const previousExitCode = process.exitCode;
     process.exitCode = 0;
     try {
-      const result = await rizinCommand(current.launcher).run({
+      const { value: result } = await rizinCommand(current.launcher).run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         args: { path: "/usr/bin/cat", command: "dr" },

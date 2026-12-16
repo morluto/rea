@@ -21,8 +21,24 @@ export interface ProviderCommandIdentity {
   readonly setting: string;
   /** The command used when the setting is absent; it also names the command in messages. */
   readonly defaultCommand: string;
+  /**
+   * Bare names searched on PATH, in order, when the setting is absent. The
+   * first one found is used; defaults to `defaultCommand` alone.
+   */
+  readonly defaultCommands?: readonly string[];
+  /** Why no default command could be used, when several are searched. */
+  readonly defaultCommandsMissing?: string;
   readonly remediation: string;
 }
+
+/** Why a command could not be resolved: absent from PATH, or refused outright. */
+type CommandResolution = Result<
+  string,
+  {
+    readonly kind: "not_found" | "refused";
+    readonly error: AnalysisCapabilityUnavailableError;
+  }
+>;
 
 /** The configured command cannot be launched; every cause has the same recovery. */
 const commandUnavailable = (
@@ -50,19 +66,20 @@ const resolvePosixProviderCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): Result<string, AnalysisCapabilityUnavailableError> => {
+): CommandResolution => {
   if (command.includes("/")) {
     const path = posix.isAbsolute(command)
       ? command
       : absoluteCallerPath(command, { platform });
     return isExecutableFileSync(path)
       ? ok(path)
-      : err(
-          commandUnavailable(
+      : err({
+          kind: "refused",
+          error: commandUnavailable(
             identity,
             `The ${identity.defaultCommand} command ${path} was not found or is not an executable file.`,
           ),
-        );
+        });
   }
   // Match Node's Unix default search path when PATH is absent; an empty
   // PATH stays empty and names only the working directory.
@@ -72,12 +89,13 @@ const resolvePosixProviderCommand = (
     { relativeEntries: "resolve", workingDirectory: posix.sep },
   ))
     if (isExecutableFileSync(path)) return ok(path);
-  return err(
-    commandUnavailable(
+  return err({
+    kind: "not_found",
+    error: commandUnavailable(
       identity,
       `The ${identity.defaultCommand} command ${command} was not found on PATH.`,
     ),
-  );
+  });
 };
 
 /**
@@ -90,12 +108,68 @@ const windowsLaunchableFile = (
   isFile: (path: string) => boolean,
 ): boolean => [path, `${path}.com`, `${path}.exe`].some(isFile);
 
+/** Resolve one command for the host, as the launch would find it. */
+const resolveProviderCommand = (
+  identity: ProviderCommandIdentity,
+  command: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+  windowsLookup: WindowsExecutableLookup,
+): CommandResolution => {
+  if (platform !== "win32")
+    return resolvePosixProviderCommand(
+      identity,
+      command,
+      environment,
+      platform,
+    );
+  const resolved = resolveWindowsProviderExecutable(
+    command,
+    environment,
+    windowsLookup,
+  );
+  if (resolved.ok) {
+    // A path-qualified command is resolved without a search; check it here,
+    // as the POSIX path does, so a stale path never costs staged copies.
+    if (
+      windowsLaunchableFile(
+        resolved.value,
+        windowsLookup.isFile ?? isRegularFileSync,
+      )
+    )
+      return resolved;
+    return err({
+      kind: "refused",
+      error: commandUnavailable(
+        identity,
+        `The ${identity.defaultCommand} command ${resolved.value} was not found or is not a file.`,
+      ),
+    });
+  }
+  return resolved.error.kind === "not_found"
+    ? err({
+        kind: "not_found",
+        error: commandUnavailable(
+          identity,
+          `The ${identity.defaultCommand} command ${command} was not found on PATH.`,
+        ),
+      })
+    : err({
+        kind: "refused",
+        error: commandUnavailable(
+          identity,
+          `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
+        ),
+      });
+};
+
 /**
  * Bind a provider's configured executable before any selected file is read,
  * so a missing command never costs a private copy of the target. Relative
  * paths are resolved against the caller's working directory before the
  * provider switches the child to the filesystem root; bare names are resolved
- * on PATH.
+ * on PATH. Without the setting, each default command is searched in order and
+ * the first one found is used; a refused command stops the search.
  */
 export const selectProviderCommand =
   (
@@ -105,46 +179,37 @@ export const selectProviderCommand =
     windowsLookup: WindowsExecutableLookup = {},
   ) =>
   (): Result<string, AnalysisCapabilityUnavailableError> => {
-    const command = environment[identity.setting] ?? identity.defaultCommand;
-    if (command.trim() === "")
+    const configured = environment[identity.setting];
+    if (configured?.trim() === "")
       return err(
         commandUnavailable(identity, `${identity.setting} is set but empty.`),
       );
-    if (platform !== "win32")
-      return resolvePosixProviderCommand(
+    const candidates =
+      configured === undefined
+        ? (identity.defaultCommands ?? [identity.defaultCommand])
+        : [configured];
+    let missing: AnalysisCapabilityUnavailableError | undefined;
+    for (const command of candidates) {
+      const resolved = resolveProviderCommand(
         identity,
         command,
         environment,
         platform,
+        windowsLookup,
       );
-    const resolved = resolveWindowsProviderExecutable(
-      command,
-      environment,
-      windowsLookup,
-    );
-    if (resolved.ok) {
-      // A path-qualified command is resolved without a search; check it here,
-      // as the POSIX path does, so a stale path never costs staged copies.
-      if (
-        windowsLaunchableFile(
-          resolved.value,
-          windowsLookup.isFile ?? isRegularFileSync,
-        )
-      )
-        return resolved;
-      return err(
-        commandUnavailable(
-          identity,
-          `The ${identity.defaultCommand} command ${resolved.value} was not found or is not a file.`,
-        ),
-      );
+      if (resolved.ok) return resolved;
+      if (resolved.error.kind === "refused") return err(resolved.error.error);
+      missing ??= resolved.error.error;
     }
     return err(
-      commandUnavailable(
-        identity,
-        resolved.error.kind === "not_found"
-          ? `The ${identity.defaultCommand} command ${command} was not found on PATH.`
-          : `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
-      ),
+      configured === undefined &&
+        candidates.length > 1 &&
+        identity.defaultCommandsMissing !== undefined
+        ? commandUnavailable(identity, identity.defaultCommandsMissing)
+        : (missing ??
+            commandUnavailable(
+              identity,
+              `The ${identity.defaultCommand} command was not found on PATH.`,
+            )),
     );
   };

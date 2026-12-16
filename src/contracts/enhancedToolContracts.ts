@@ -18,7 +18,6 @@ import {
 } from "./toolEffects.js";
 import { FUNCTION_WORKFLOW_TOOL_CONTRACTS } from "./functionWorkflowToolContracts.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const ENHANCED_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_dispatch_metadata",
   "decompile_all",
@@ -47,12 +46,11 @@ const enhanced = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Workflow tools composed from one or more provider operations. */
 export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "inspect_native_dispatch_metadata",
     evidenceEffects,
-    "Inspect analyzed Objective-C class/method and Swift mangled symbols, with optional exact Objective-C import-pointer binding facts from the selected Mach-O slice. Returns decoded names up to max_records, provider/profile identity, target digest when available, facet coverage and per-record Evidence. Symbol observations do not establish runtime layouts, conformances or witness/class tables. The selected provider owns name discovery. max_input_bytes bounds the whole-file Mach-O read; unresolved bindings remain partial or unsupported.",
+    "Read Objective-C and Swift dispatch metadata from the selected Mach-O slice when the native reader is available, including optional exact Objective-C import-pointer binding facts. When the native reader is unavailable, inspect Objective-C and Swift symbols from the selected provider's name inventory. Returns decoded names up to max_records, provider/profile identity, target digest when available, facet coverage and per-record Evidence. Symbol observations do not establish runtime layouts, conformances or witness/class tables. max_input_bytes bounds the whole-file Mach-O read; unresolved bindings remain partial or unsupported.",
     enhancedInputSchemas.inspect_native_dispatch_metadata,
   ),
   enhanced(
@@ -99,7 +97,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "analyze_swift_types",
     providerEffects(evidenceEffects, providerRemoteEffects),
-    'Classify analyzed Swift procedure names into classes, structs, enums, protocols and extensions using manglings or same-address symbol aliases. Returns deduplicated procedure-name counts, not unique source types; provider names, mangled_names and unresolved classifications remain available. Category and case-sensitive literal pattern filters do not suppress unclassified rows. Example: {category: "structs", pattern: "Pair"}.',
+    'Classify analyzed Swift procedure names into classes, structs, enums, protocols and extensions using manglings or same-address symbol aliases. Counts deduplicate procedure names. Results retain provider names, mangled_names and unresolved classifications. The pattern matches a case-sensitive literal in the observed names or aliases. The category filter preserves matching unclassified rows. Where the session has a Mach-O byte reader, inspect_native_dispatch_metadata can report decoded Swift type declarations with separate coverage. Example: {category: "structs", pattern: "Pair"}.',
     enhancedInputSchemas.analyze_swift_types,
   ),
   enhanced(

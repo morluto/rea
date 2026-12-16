@@ -48,6 +48,8 @@ const inspectionSchema = z.strictObject({
   runtimeWriteTransient: z.literal(true).optional(),
   /** Absent from artifacts built before Windows read-only process sampling. */
   processSample: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows config-path ownership lookup. */
+  configPathOwnership: z.literal(true).optional(),
   /** Absent from artifacts built before Windows native UI observation, or hosts where UIA/WIC could not initialize. */
   nativeUi: z.literal(true).optional(),
 });

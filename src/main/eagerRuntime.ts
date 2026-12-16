@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -104,8 +105,10 @@ export const runEager = async (
   const cancelStartup = (): void => {
     startup.abort(outerStartup?.reason ?? OwnerCancellation.ownerClosed);
   };
+  let subscription: Disposable | undefined;
   if (outerStartup?.aborted === true) cancelStartup();
-  else outerStartup?.addEventListener("abort", cancelStartup, { once: true });
+  else if (outerStartup)
+    subscription = addAbortListener(outerStartup, cancelStartup);
   dependencies.captureShutdown?.(async () => {
     startup.abort(OwnerCancellation.ownerClosed);
     await shutdown.shutdown();
@@ -173,7 +176,7 @@ export const runEager = async (
     startupRejected = true;
     startupCause = cause;
   } finally {
-    outerStartup?.removeEventListener("abort", cancelStartup);
+    subscription?.[Symbol.dispose]();
     settleStartup();
     startupInput?.close();
   }

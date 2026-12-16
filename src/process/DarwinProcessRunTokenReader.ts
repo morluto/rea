@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -453,7 +454,7 @@ const waitForCompilation = async (
     const finish = (outcome: CompilationWaitOutcome) => {
       if (completed) return;
       completed = true;
-      signal.removeEventListener("abort", onAbort);
+      subscription[Symbol.dispose]();
       resolve(outcome);
     };
     const onAbort = () => {
@@ -461,7 +462,7 @@ const waitForCompilation = async (
       if (operation.primaryFailure !== undefined) return;
       finish({ kind: "cancelled", reason: signal.reason });
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    const subscription = addAbortListener(signal, onAbort);
     void operation.promise.then((result) =>
       finish({ kind: "completed", result }),
     );

@@ -42,7 +42,6 @@ const CONSENT = {
   ],
 };
 
-/** Export the notes capture, or `recorded` with its extra content, with `options`, into a fresh folder beside a folder for the withheld copies. */
 const exportWithheld = async (
   options: Record<string, unknown>,
   tasks: readonly unknown[] = [],
@@ -87,7 +86,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The notes capture with its settings file at the baseline replaced by `text`. */
 const withSettings = (text: string): DesktopApplicationCapture => {
   const base = capture();
   const [first, ...rest] = base.state.checkpoints;
@@ -111,7 +109,6 @@ const withSettings = (text: string): DesktopApplicationCapture => {
   };
 };
 
-/** The notes capture with Documents owned and, at the baseline, a made-up database and a backup of it holding `backup`. */
 const withBackup = (
   database: string,
   backup: string,
@@ -644,7 +641,6 @@ describe("exportDesktopApplication of withheld sign-in state", () => {
 describe("exportDesktopApplication of dconf keys a sign-in changed", () => {
   it("refuses dconf keys the sign-in window changed and the seed holds, unless seeded with consent", async () => {
     const database = `${HOME}/.config/dconf/user`;
-    // Made-up dconf databases by their bytes, and the keys each dumps.
     const dumps: Readonly<Record<string, string>> = {
       "GVariant signed out": "[org/notes]\nwrap=true\n",
       "GVariant signed in": "[org/notes]\nwrap=true\nsession='e-made-up'\n",
@@ -657,7 +653,6 @@ describe("exportDesktopApplication of dconf keys a sign-in changed", () => {
         text: dumps[await readFile(path, "utf8")] ?? "",
       }),
     };
-    /** The notes capture signing in between its window's checkpoints, with the database at `seeded` by the seed. */
     const signedIn = (seeded: string) => {
       const base = capture();
       const [first, edited] = base.state.checkpoints;
@@ -716,7 +711,6 @@ describe("exportDesktopApplication of dconf keys a sign-in changed", () => {
     expect(message).not.toContain("e-made-up");
     expect(await exists(refused.directory)).toBe(false);
 
-    // Signed out again before the seed, the keys ship as they were before the sign-in.
     const reset = await exportWithheld(
       options,
       [],
@@ -775,7 +769,6 @@ describe("exportDesktopApplication of withheld paths and copies", () => {
   });
 
   it("refuses a withheld file too large for its setting, with no copy asked for", async () => {
-    // A made-up settings file past the 48 KiB a setting takes back.
     const large = `[ui]\nnote=${"x".repeat(50 * 1024)}\n`;
     const { result, directory } = await exportWithheld(
       { withhold: { paths: [SETTINGS] }, withheldCopy: undefined },
@@ -871,7 +864,6 @@ describe("exportDesktopApplication withheld copy destinations", () => {
   });
 
   it("refuses a seed file holding a withheld file's bytes under another name, naming both, and seeds a backup that differs", async () => {
-    // Made-up database bytes, never a real vault.
     const database = "e-made-up-kdbx-bytes-0001";
     const copied = await exportWithheld(
       { withhold: { paths: ["Documents/e-test.kdbx"] } },

@@ -28,7 +28,8 @@ it.runIf(process.platform === "linux").each(DESCRIPTOR_CLEANUP_MEMBERS)(
       tempPrefix: "rea-capture-descriptor-",
       recordingFileName: "recording.pcap",
       commandFileName: "tshark.mjs",
-      commandSource: `if(process.argv.includes('--version'))console.log('TShark (Wireshark) 4.0.17');else console.log('[{"_source":{"layers":{"frame.number":["1"]}}}]');`,
+      // Limiter probes run without the prlimit `--` terminator.
+      commandSource: `if(!process.argv.includes('--'))console.log(process.argv.includes('--help')?' --as --fsize --cpu --core':'limiter from util-linux 2.39.3');else if(process.argv.includes('--version'))console.log('TShark (Wireshark) 4.0.17');else console.log('[{"_source":{"layers":{"frame.number":["1"]}}}]');`,
       commandEnvKey: "REA_TSHARK_COMMAND",
       limiterEnvKey: "REA_TSHARK_PRLIMIT_COMMAND",
       primaryOperation: "inspect_packet_capture",
