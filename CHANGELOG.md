@@ -94,7 +94,7 @@
 
 - Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
 
-- Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. Thanks @Plastic-time.
+- Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
 
 - Refresh REA in large JSON launcher configurations faster while preserving unrelated settings and their original formatting. [#19823](https://github.com/morluto/rea/pull/19823). Thanks @ShuaixinHuang.
 
