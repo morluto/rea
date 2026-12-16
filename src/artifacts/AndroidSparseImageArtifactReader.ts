@@ -45,20 +45,11 @@ import {
 } from "../domain/firmware/androidSparseImage.js";
 
 const LABEL = "Android sparse image";
-/** The expanded partition's one child path. */
 export const ANDROID_SPARSE_IMAGE_CHILD_PATH = "image.raw";
-/** Chunk headers and small RAW payloads are read through one bounded window. */
 const READ_WINDOW_BYTES = 64 * 1024;
-/**
- * RAW payloads up to this size go through the window. Larger ones are skipped
- * by the chunk walk and streamed directly during expansion.
- */
 const SMALL_PAYLOAD_BYTES = 16 * 1024;
-/** Expanded output is coalesced into buffers of this size. */
 const OUTPUT_BATCH_BYTES = 64 * 1024;
-/** Batched output yields to the event loop at least this often. */
 const OUTPUT_YIELD_BYTES = 1024 * 1024;
-/** One descriptor read of a large RAW run. */
 const RAW_READ_BYTES = 64 * 1024;
 
 interface PreparedSparseImage {
@@ -67,17 +58,15 @@ interface PreparedSparseImage {
   readonly coverage: ArtifactReaderTraversal;
 }
 
-/**
- * Inventory an Android sparse image and expand it into one raw partition
- * image. RAW chunks copy stored bytes, FILL repeats its 4-byte pattern and
- * DONT_CARE produces zeros. Checksums are recorded, not verified.
- */
 export class AndroidSparseImageArtifactReader implements ArtifactReader {
   readonly format = "android-sparse-image" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #limits: AndroidSparseImageReaderLimits;
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedSparseImage | undefined;
@@ -115,11 +104,7 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
       if (this.#prepared !== undefined) await this.#source.read(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.#assertOpen(signal);
     const prepared = this.#prepared;
@@ -157,7 +142,6 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       const { handle, initial } = await this.#source.read(signal);
       this.#assertOpen(signal);
       const lifecycle = this.#lifecycle.member(signal);
-      // The expansion retires itself on cancellation even while backpressured.
       const source = cancellableArtifactChunks(
         expandRuns(
           handle,
@@ -212,7 +196,6 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
     const fileSize = initial.size;
-    // Read the fixed header, then only the extension it declares.
     const fixed = await readArtifactFileBytes(
       "android-sparse-image",
       handle,
@@ -245,7 +228,6 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       );
     const declared = androidSparseDeclaredExpandedBytes(header);
     if (!declared.ok) throw parseFailure(declared.error);
-    // Admit the expansion the header declares before walking any chunk.
     const budget =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     if (declared.value > budget)
@@ -256,7 +238,6 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
         declared.value,
         "capacity",
       );
-    // The window starts after the header, so no header byte is read twice.
     const window = new FileWindow(
       handle,
       fileSize,
@@ -294,11 +275,6 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
   }
 }
 
-/**
- * Serve small positional reads from one bounded window. A miss refills a whole
- * window unless the caller skipped a large payload since its last read; the
- * bytes after such a skip are usually more payload, so only the request is read.
- */
 class FileWindow {
   #start = 0;
   #bytes: Buffer = Buffer.alloc(0);
@@ -308,13 +284,11 @@ class FileWindow {
     private readonly handle: Pick<FileHandle, "read">,
     private readonly fileSize: number,
     private readonly signal: AbortSignal | undefined,
-    /** Bytes before this offset were already consumed by the caller. */
     consumed = 0,
   ) {
     this.#requestEnd = consumed;
   }
 
-  /** Up to `length` bytes at `offset`, fewer at the end of the file. */
   async read(offset: number, length: number): Promise<Buffer> {
     const end = Math.min(this.fileSize, offset + length);
     if (offset >= end) return Buffer.alloc(0);
@@ -338,29 +312,22 @@ class FileWindow {
   }
 }
 
-/** Coalesce small expanded pieces into bounded output buffers. */
 class OutputBatch {
   #bytes = Buffer.allocUnsafe(OUTPUT_BATCH_BYTES);
   #length = 0;
 
-  /** Copy `bytes` in, yielding each batch it fills. */
   *copy(bytes: Uint8Array): Generator<Buffer> {
     yield* this.#write(bytes.length, (target, start, consumed, length) => {
       target.set(bytes.subarray(consumed, consumed + length), start);
     });
   }
 
-  /**
-   * Repeat `value` for `length` bytes, yielding each batch it fills. Batch and
-   * run lengths are multiples of 4, so a pattern never splits out of phase.
-   */
   *fill(value: Uint8Array | number, length: number): Generator<Buffer> {
     yield* this.#write(length, (target, start, _consumed, part) => {
       target.fill(value, start, start + part);
     });
   }
 
-  /** The pending partial batch, if any. */
   take(): Buffer | undefined {
     if (this.#length === 0) return undefined;
     const pending = this.#bytes.subarray(0, this.#length);
@@ -406,7 +373,6 @@ async function* expandRuns(
   const assertActive = (): void => {
     if (signal.aborted) throw cancellationFailure(signal.reason);
   };
-  // Cancellation is reported here with the lifecycle's failure, not the window's.
   const window = new FileWindow(handle, fileSize, undefined);
   const batch = new OutputBatch();
   let bytesSinceYield = 0;
@@ -415,8 +381,6 @@ async function* expandRuns(
     if (run.kind === "raw" && run.length > SMALL_PAYLOAD_BYTES) {
       const pending = batch.take();
       if (pending !== undefined) yield pending;
-      // Read in this iterator, not a nested prefetching stream, so each
-      // descriptor read stays pending in the owner that cancellation waits on.
       const end = run.offset + run.length;
       for (let position = run.offset; position < end;) {
         assertActive();

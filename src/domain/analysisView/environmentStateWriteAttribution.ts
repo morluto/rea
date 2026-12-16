@@ -1,3 +1,4 @@
+import type { EffectResult } from "./environmentStateWriteEffects.js";
 import {
   ownMember,
   renderStateEntity,
@@ -12,7 +13,6 @@ import {
   entityTarget,
 } from "./environmentStateWriteChecks.js";
 
-/** The fields a read of a view shows of its entities, less volatile ones it does not compare; all of a document's. */
 export const shownFields = (
   view: StateView,
   volatileOf: (type: string) => ReadonlySet<string>,
@@ -22,22 +22,18 @@ export const shownFields = (
   return new Set(view.fields.filter((field) => !volatile.has(field)));
 };
 
-/** Modelled writes per target since its last check, with the fields each wrote (null: all). */
 export type TouchedTargets = Map<string, Map<string, readonly string[] | null>>;
 
-/** Per target, when the latest modelled write since its last check ended, and each tool's latest call there. */
 export type PendingTargets = Map<
   string,
   { until: number | undefined; readonly at: Map<string, number> }
 >;
 
-/** Whether a write that ended at `until` was still running when a read began at `start`, so the read may show either state. */
 export const overlapsWrite = (
   until: number | undefined,
   start: number | undefined,
 ): boolean => until === undefined || start === undefined || until > start;
 
-/** The writes since each target's last check and the last unmodelled write seen in timeline order. */
 export interface WriteHistory {
   readonly touched: TouchedTargets;
   readonly pending: PendingTargets;
@@ -45,7 +41,6 @@ export interface WriteHistory {
   readonly lastUnmodelledAt: number;
 }
 
-/** The tools a failed read's difference an unmodelled write may explain: it came after the tool's call on a target where its effect survives, and after every differing target's last check and pending writes. */
 export const interference = (
   history: WriteHistory,
   read: {
@@ -73,7 +68,6 @@ export const interference = (
     });
 };
 
-/** Whether a modelled write to the target was still running when a read began at `start`, so the read may show either state. */
 export const runningAt = (
   pending: PendingTargets,
   key: string,
@@ -83,7 +77,6 @@ export const runningAt = (
   return held !== undefined && overlapsWrite(held.until, start);
 };
 
-/** The tools whose writes a read exercises: those that changed its targets since they were last checked, less those that borrowed the read to learn their effect. */
 export const exercisedBy = (
   touched: TouchedTargets,
   keys: readonly string[],
@@ -96,7 +89,6 @@ export const exercisedBy = (
   return exercised;
 };
 
-/** Record a modelled write on a target: the fields it wrote (undefined: all), when it was made and when it ended. */
 export const touchTarget = (
   touched: TouchedTargets,
   pending: PendingTargets,
@@ -110,7 +102,6 @@ export const touchTarget = (
 ): void => {
   const held = pending.get(target);
   pending.set(target, {
-    // One unknown completion keeps this target pending until a real check clears it.
     until:
       write.end === undefined ||
       (held !== undefined && held.until === undefined)
@@ -129,17 +120,14 @@ export const touchTarget = (
   touched.set(target, tools);
 };
 
-/** The fields of a write's effect on an entity no later write has overwritten: all of them for a create or delete (null). */
 type ChangedFields = readonly string[] | null;
 
-/** What a later write overwrites: the whole entity, the fields it sets, or every field (a recorded outcome). A document's fields are pointers, each covering the members under it. */
 interface Overwrite {
   readonly whole: boolean;
   readonly fields: ReadonlySet<string> | "all";
   readonly pointers: boolean;
 }
 
-/** Whether a write's fields cover a field: the same one, or, for a document's pointers, one above it. */
 const covers = (write: Overwrite, field: string): boolean => {
   const { fields } = write;
   if (fields === "all" || fields.has(field)) return true;
@@ -148,7 +136,6 @@ const covers = (write: Overwrite, field: string): boolean => {
   );
 };
 
-/** What an earlier effect keeps after a write: nothing once every field it holds is overwritten; an update leaves a create's or delete's whole effect. */
 const remaining = (
   claim: ChangedFields,
   write: Overwrite,
@@ -160,7 +147,6 @@ const remaining = (
   return left.length > 0 ? left : undefined;
 };
 
-/** Add a write's changed fields under a key: all of them once any write there changed the whole entity. */
 const record = (
   map: Map<string, ChangedFields>,
   key: string,
@@ -176,21 +162,13 @@ const record = (
   );
 };
 
-/**
- * What each write changed since the targets it touched were last checked, less what later writes overwrote, so a
- * write whose effect is gone drops out: from the entity's target, and from its collection's once no entity it changed
- * there keeps any of it.
- */
 export class WriteEffects {
-  /** Per entity target, the fields each tool changed there. */
   readonly #changed = new Map<string, Map<string, ChangedFields>>();
-  /** Per collection target, the entities each tool's claim there rests on, with the fields it changed on each. */
   readonly #members = new Map<
     string,
     Map<string, Map<string, ChangedFields>>
   >();
 
-  /** Forget a checked target's writes, as the touched targets do: all, or all but those a read showed nothing of. */
   checked(key: string, unseen?: ReadonlySet<string>): void {
     for (const byTool of [this.#changed, this.#members])
       if (unseen === undefined) byTool.delete(key);
@@ -199,7 +177,6 @@ export class WriteEffects {
           if (!unseen.has(tool)) byTool.get(key)!.delete(tool);
   }
 
-  /** A read showed the entity absent: no write's effect on it remains, so a write left with no entity drops from the collection. */
   removed(
     touched: TouchedTargets,
     gone: {
@@ -220,12 +197,10 @@ export class WriteEffects {
     }
   }
 
-  /** The fields a tool's effect on an entity still holds: null for a create's or delete's whole effect, undefined when none remains. */
   changedOn(key: string, tool: string): readonly string[] | null | undefined {
     return this.#changed.get(key)?.get(tool);
   }
 
-  /** Whether a read showing `fields` of a target shows anything of a tool's effect there: a create's or delete's always, an update's through a field it changed; unknown claims count as shown. */
   shows(
     tool: string,
     key: string,
@@ -242,25 +217,17 @@ export class WriteEffects {
     return members === undefined || [...members.values()].some(visible);
   }
 
-  /** A write's effect replaces what earlier writes left of theirs, then joins them. */
   supersede(
     touched: TouchedTargets,
     writer: string,
-    effect: {
-      readonly targets: readonly string[];
-      readonly fields?: readonly string[];
-      readonly changed?: {
-        readonly fields: readonly string[];
-        readonly accumulated: readonly string[];
-      };
-      /** Set when the fields are a document's pointers. */
-      readonly pointers?: boolean;
-      /** What the write overwrites of earlier effects, when more than the fields it claims. */
-      readonly overwrites?: readonly string[];
-    },
+    effect: Pick<
+      Extract<EffectResult, { kind: "applied" }>,
+      "targets" | "fields" | "changed" | "pointers" | "overwrites"
+    >,
   ): void {
     const [entity, collection] = effect.targets as [string, string?];
     const changed = effect.changed?.fields ?? effect.fields ?? [];
+    const accumulated = new Set(effect.changed?.accumulated);
     const whole = effect.fields === undefined;
     this.#overwrite(
       touched,
@@ -269,7 +236,7 @@ export class WriteEffects {
         whole,
         fields: new Set(
           (effect.overwrites ?? changed).filter(
-            (field) => !effect.changed?.accumulated.includes(field),
+            (field) => !accumulated.has(field),
           ),
         ),
         pointers: effect.pointers === true,
@@ -288,7 +255,6 @@ export class WriteEffects {
     this.#members.set(collection, byTool);
   }
 
-  /** A recorded outcome is the entity's new baseline: what earlier writes changed on it is gone, its membership is not. */
   observed(touched: TouchedTargets, targets: readonly string[]): void {
     const [entity, collection] = targets as [string, string?];
     this.#overwrite(
@@ -315,14 +281,16 @@ export class WriteEffects {
         if (tool !== at.writer) {
           const tools = touched.get(at.entity);
           const sent = tools?.get(tool);
-          // touched keeps sent members. A members check compares those; a surviving derived field stays on the effect.
-          if (tools !== undefined && sent !== undefined)
-            tools.set(
-              tool,
-              sent !== null && left !== null
-                ? sent.filter((field) => left.includes(field))
-                : left,
-            );
+          if (tools !== undefined && sent !== undefined) {
+            if (sent === null || left === null) tools.set(tool, left);
+            else {
+              const surviving = new Set(left);
+              tools.set(
+                tool,
+                sent.filter((field) => surviving.has(field)),
+              );
+            }
+          }
         }
       } else {
         own!.delete(tool);
@@ -344,7 +312,6 @@ export class WriteEffects {
   }
 }
 
-/** Of the tools a read exercised, those it shows something of on some target, and per target those it shows nothing of. */
 export const shownWrites = (
   touched: TouchedTargets,
   effects: WriteEffects,
@@ -379,7 +346,6 @@ export const shownWrites = (
   return { confirmed, unseen };
 };
 
-/** A checked target forgets its writes, but for those a passing read showed nothing of, which a later check still takes. */
 export const forgetChecked = (
   pending: {
     readonly touched: TouchedTargets;
@@ -405,12 +371,6 @@ export const forgetChecked = (
   pending.effects.checked(key, unseen);
 };
 
-/**
- * Check, field by field, the writes that changed an entity an unmodelled write also changed:
- * each write's own fields must show as the state holds them, but for volatile ones, which take
- * the read's value and so show nothing of a write. A create wrote every field, so it cannot be
- * told apart from the unmodelled change and is not checked.
- */
 export const writtenFieldChecks = (
   entity: StateEntity,
   view: StateItemView,

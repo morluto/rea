@@ -1,21 +1,3 @@
-/**
- * Detect v1 (JAR) signing from the ZIP central directory as apksig's
- * V1SchemeVerifier selects it: among entries whose name starts with
- * `META-INF/` (at any depth), `META-INF/MANIFEST.MF` is the manifest, names
- * ending in `.SF` are signature files and names ending in `.RSA`/`.DSA`/`.EC`
- * are signature blocks (all case-sensitive). A signer exists only where a
- * block's `.SF` partner (`name.substring(0, lastIndexOf('.')) + ".SF"`) is
- * present. The PKCS#7 blocks are not parsed, so no v1 signature is verified.
- *
- * Dependency-free and bounded: central-directory records are walked within the
- * declared directory extent and entry count; a record running past it is a
- * tagged error rather than a silently shorter list. Only the signing-relevant
- * `META-INF/` names are decoded (as Java decodes them) and retained, capped at
- * a format-justified count. Duplicate names are found among all records, as
- * apksig rejects a v1 signature for any of them, with 15 bytes of typed-array
- * state per record (up to ~11M records in a 512 MiB Zip64 file) and only a few
- * names decoded.
- */
 import { boundedList } from "../boundedList.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
@@ -54,29 +36,16 @@ export type ApkCentralDirectoryError =
     }
   | ParseFailureError<"limit">;
 
-/**
- * Signing-relevant `META-INF/` entries retained. A signed APK holds a manifest
- * plus one `.SF` and one block per v1 signer; thousands is already pathological.
- */
 const MAX_V1_SIGNATURE_ENTRIES = 4096;
 
-/**
- * v1 signers (signature block + `.SF` pairs) decoded. apksig accepts at most
- * 10; more only multiplies work and output, so the report is refused.
- */
 export const MAX_V1_SIGNERS = 32;
 
-/** Duplicated central-directory names decoded for the report; the rest are counted. */
 const MAX_DUPLICATE_NAME_SAMPLE = 5;
 
-/** A signing-relevant central-directory entry and where its data is stored. */
 export interface ApkV1Entry {
   readonly name: string;
-  /** The name exactly as the central directory stores it (a view, not a copy). */
   readonly rawName: Uint8Array;
-  /** General-purpose bit flags (bit 0 encrypted, bit 3 data descriptor). */
   readonly flags: number;
-  /** ZIP compression method (0 stored, 8 deflate). */
   readonly method: number;
   readonly crc32: number;
   readonly compressedSize: number;
@@ -84,66 +53,41 @@ export interface ApkV1Entry {
   readonly localHeaderOffset: number;
 }
 
-/** A v1 signer as apksig pairs it: one signature block and its `.SF` partner. */
 export interface ApkV1SignerEntry {
   readonly signatureFile: string;
-  /** The first central-directory entry with the block's name. */
   readonly block: ApkV1Entry;
-  /**
-   * The block, `.SF` or `META-INF/MANIFEST.MF` name the central directory
-   * holds more than once, which apksig rejects ("Duplicate entry"); null when
-   * all three are unique.
-   */
   readonly duplicate: string | null;
 }
 
 export interface ApkV1Signature {
-  /** At least one signature block has its matching `.SF` signature file. */
   readonly present: boolean;
   readonly hasManifest: boolean;
-  /** `META-INF/**.SF` signature files. */
   readonly signatureFiles: readonly string[];
-  /** `META-INF/**.(RSA|DSA|EC)` PKCS#7 signature blocks. */
   readonly blockFiles: readonly string[];
-  /** Blocks paired with their `.SF` file, one per block name, in central-directory order. */
   readonly signers: readonly ApkV1SignerEntry[];
 }
 
-/** A duplicated name as apksig decodes it, with its stored length. */
 export interface ApkDuplicateName {
   readonly name: string;
-  /** The name's length as the central directory stores it. */
   readonly storedBytes: number;
 }
 
-/** Distinct duplicated names: how many, and the first few. */
 export interface ApkDuplicateNameSample {
   readonly count: number;
-  /** The first few, in central-directory order of their first occurrence. */
   readonly sample: readonly ApkDuplicateName[];
 }
 
-/**
- * Names the central directory holds more than once, as apksig sees them:
- * `count`/`sample` cover the records apksig reads; `unread` names those
- * whose second copy lies only past them (a Zip64 count above the classic
- * end-of-central-directory record's 16-bit count, which apksig never sees).
- */
 export interface ApkDuplicateNames extends ApkDuplicateNameSample {
-  /** Records walked: every record the end-of-central-directory declares. */
   readonly records: number;
-  /** Records apksig reads (the classic 16-bit count, at most `records`). */
   readonly apksigRecords: number;
   readonly unread: ApkDuplicateNameSample;
 }
 
-/** The signing-relevant entries plus the duplicate names of the whole directory. */
 export interface ApkCentralDirectoryScan {
   readonly entries: readonly ApkV1Entry[];
   readonly duplicates: ApkDuplicateNames;
 }
 
-/** Byte order of two stored well-formed names, compared in place. */
 const compareStoredNames = (
   bytes: Uint8Array,
   starts: Uint32Array,
@@ -162,18 +106,8 @@ const compareStoredNames = (
   return al - bl;
 };
 
-/** 2^24 records exceed any central directory in a 512 MiB archive (46 bytes each). */
 const INDEX_BITS = 2 ** 24;
 
-/**
- * Names stored more than once, compared as apksig compares the decoded
- * names: by their canonical bytes (see zipEntryName.ts), which are the stored
- * bytes of every well-formed name. Each record's name is hashed into the high
- * bits of one sortable number with its index in the low bits; only records
- * whose hashes collide are compared, so the work is O(n log n) even for
- * crafted collisions. A name counts for apksig when its second copy lies
- * within the records apksig reads.
- */
 const duplicateNames = (
   bytes: Uint8Array,
   starts: Uint32Array,
@@ -189,7 +123,6 @@ const duplicateNames = (
     const canonical = isCanonicalZipName(bytes, start, stop);
     wellFormed[i] = canonical ? 1 : 0;
     const hash = canonicalNameHash(bytes, start, stop, canonical);
-    // 29 hash bits and 24 index bits stay within a double's exact integers.
     keys[i] = (hash >>> 3) * INDEX_BITS + i;
   }
   keys.sort();
@@ -197,7 +130,6 @@ const duplicateNames = (
     const start = starts[i] ?? 0;
     return { bytes, start, stop: start + (lengths[i] ?? 0) };
   };
-  // Well-formed names are their own canonical bytes: compared in place.
   const compare = (a: number, b: number): number =>
     wellFormed[a] === 1 && wellFormed[b] === 1
       ? compareStoredNames(bytes, starts, lengths, a, b)
@@ -214,8 +146,6 @@ const duplicateNames = (
         keys.subarray(run, stop),
         (key) => key % INDEX_BITS,
       ).sort((a, b) => compare(a, b) || a - b);
-      // Sorted by name, then record order: the first two of each run of equal
-      // names are that name's first and second occurrences.
       let previousSame = false;
       for (let k = 1; k < group.length; k += 1) {
         const first = group[k - 1] ?? 0;
@@ -251,14 +181,6 @@ const duplicateNames = (
   };
 };
 
-/**
- * Walk every central-directory record within the declared extent and count,
- * returning the `META-INF/` names that take part in v1 signing and the names
- * held more than once. A record that runs past the declared extent is an
- * error, not a silently shorter list: a partial walk would turn "unknown"
- * into "absent". `apksigRecords` is how many leading records apksig reads
- * (the classic end-of-central-directory count); it defaults to all of them.
- */
 export const centralDirectoryV1SignatureEntries = (
   bytes: Uint8Array,
   centralDirectoryOffset: number,
@@ -279,13 +201,7 @@ export const centralDirectoryV1SignatureEntries = (
       offset: baseOffset + centralDirectoryOffset,
       detail: "declared central-directory extent is outside the file",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
-  // A record takes at least its fixed bytes, so the walk fails before a
-  // declared count past this capacity is reached.
+  const reader = BinaryReader.fromView(bytes, true, "zip");
   const capacity = Math.min(
     totalEntries,
     Math.max(
@@ -350,8 +266,6 @@ export const centralDirectoryV1SignatureEntries = (
     }
     at = next;
   }
-  // An under-declared record count would silently hide entries (and so v1
-  // signing): the walk must consume exactly the declared directory.
   if (at !== end)
     return err({
       kind: "malformed-central-directory",
@@ -364,14 +278,12 @@ export const centralDirectoryV1SignatureEntries = (
   });
 };
 
-/** Classify central-directory entries into the v1 (JAR) signing facts. */
 export const detectV1Signature = (
   entries: readonly ApkV1Entry[],
 ): ApkV1Signature => {
   const selected = entries.filter((entry) =>
     entry.name.startsWith(APK_V1_META_INF_PREFIX),
   );
-  // Case-sensitive throughout, as apksig matches JAR signature entries.
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const { name } of selected)
@@ -387,7 +299,6 @@ export const detectV1Signature = (
     const signatureFile = v1SignatureFileNameForBlock(block.name);
     if (!sfNames.has(signatureFile) || paired.has(block.name)) return [];
     paired.add(block.name);
-    // apksig reads every signer's manifest, so a duplicate one affects them all.
     const duplicate =
       [block.name, signatureFile, APK_V1_MANIFEST_PATH].find((name) =>
         duplicates.has(name),
@@ -407,27 +318,17 @@ const ZIP64_SENTINEL = 0xffffffff;
 const FLAG_ENCRYPTED = 0x1;
 const FLAG_DATA_DESCRIPTOR = 0x8;
 
-/** The central directory sets the entry's encryption flag (bit 0). */
 export const centralDeclaresEncryption = (entry: ApkV1Entry): boolean =>
   (entry.flags & FLAG_ENCRYPTED) !== 0;
 
-/** Why an entry's stored bytes could not be located. */
 export type ApkLocalEntryError = { readonly detail: string };
 
-/** Validated local header extent for one v1 signature entry. */
 export interface ApkLocalEntryHeader {
   readonly dataStart: number;
   readonly dataEnd: number;
   readonly declaresEncryption: boolean;
 }
 
-/**
- * Validate a local file header (starting at byte 0 of `localHeaderAndName`)
- * against the central-directory entry and return the file-relative byte span
- * of its stored data. As in apksig's LocalFileRecord, names and descriptor
- * flags must agree. Without a data descriptor the CRC and sizes must also
- * agree. Either header can declare encryption.
- */
 export const parseLocalEntryHeader = (
   localHeaderAndName: Uint8Array,
   entry: ApkV1Entry,
@@ -482,7 +383,6 @@ export const parseLocalEntryHeader = (
   const nameStart = at + ZIP_LOCAL_HEADER_BYTES;
   if (
     nameStart + nameLength > limit ||
-    // apksig refuses a local name longer in bytes before decoding either.
     nameLength > entry.rawName.length ||
     !sameZipName(
       localHeaderAndName.subarray(

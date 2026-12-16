@@ -14,7 +14,9 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  exactBinaryNumber as exact,
   BinaryResourceFailure,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
@@ -46,7 +48,6 @@ const SELECTED_TAGS = new Set([
   DT_VERSYM,
 ]);
 
-/** One admitted symbol inventory, independent of section or dynamic declarations. */
 export interface ElfExportTables {
   readonly table: number;
   readonly tableBytes: Buffer;
@@ -57,7 +58,6 @@ export interface ElfExportTables {
   readonly issues: NativeExportIssue[];
 }
 
-/** Table admission reports unavailable facts before the shared export projection. */
 export type ElfExportTableSelection =
   | { readonly state: "tables"; readonly tables: ElfExportTables }
   | {
@@ -66,25 +66,11 @@ export type ElfExportTableSelection =
       readonly issues: NativeExportIssue[];
     };
 
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
-
-/** The caller's export inventory and structural table budgets. */
 export interface ElfExportTableLimits {
-  /** `max_entries`: rows and declared symbol counts. */
   readonly rows: number;
-  /** `max_structure_bytes`: one dynamic or symbol table read. */
   readonly structureBytes: number;
 }
 
-/** The budgets an export reader uses when its caller selected none. */
 export const DEFAULT_ELF_EXPORT_TABLE_LIMITS: ElfExportTableLimits = {
   rows: DEFAULT_NATIVE_EXPORT_ROWS,
   structureBytes: DEFAULT_NATIVE_STRUCTURE_BYTES,
@@ -163,7 +149,6 @@ const dynamicProgramRange = (
   };
 };
 
-/** Admit singular declarations through DT_NULL without interpreting unknown tags. */
 function* readDynamicEntries(
   bytes: Buffer,
   { bits, little }: ElfExportDirectory,
@@ -193,7 +178,6 @@ function* readDynamicEntries(
   return entries;
 }
 
-/** Both hash formats use the same complete-range mapping and count allowance. */
 function* readDynamicSymbolCount(
   reader: BinaryReader,
   mapping: FileMappingIndex,
@@ -205,8 +189,6 @@ function* readDynamicSymbolCount(
     (address: bigint): ElfHashWordReader =>
     (relative) => {
       try {
-        // Hash walkers jump over bloom filters and buckets. Admit that entire
-        // prefix, so a readable last word cannot hide a gap or conflicting load.
         const at = mapping.offset(address, relative + 4);
         return ok(reader.u32(at + relative));
       } catch (cause) {
@@ -360,7 +342,6 @@ function* readAdmittedDynamicTables(
   };
 }
 
-/** Locate sectionless symbols through bounded, unambiguous PT_LOAD mappings. */
 export function* readElfDynamicExportTables(
   bytes: Buffer,
   directory: ElfExportDirectory,
@@ -399,16 +380,12 @@ export function* readElfDynamicExportTables(
   return step.value;
 }
 
-const requireRangeWithin = (
+export const requireElfExportFileRange = (
   fileSize: number,
   offset: bigint,
-  count: number,
-  width: number,
+  size: bigint,
   label: string,
-  /** `max_structure_bytes` for a table read; `null` for a string table. */
-  structureBytes: number | null,
-): number => {
-  const bytes = BigInt(count) * BigInt(width);
+): { readonly offset: number; readonly size: number } => {
   if (offset < 0n || offset > BigInt(fileSize))
     throw new BinaryFormatFailure(
       "malformed",
@@ -418,7 +395,7 @@ const requireRangeWithin = (
         field: label,
       },
     );
-  if (bytes > BigInt(fileSize) - offset)
+  if (size < 0n || size > BigInt(fileSize) - offset)
     throw new BinaryFormatFailure(
       "truncated",
       `${label} range is outside the file`,
@@ -428,12 +405,24 @@ const requireRangeWithin = (
         offset: Number(offset),
       },
     );
-  if (structureBytes !== null)
-    requireBinaryTableBudget(bytes, label, structureBytes);
-  return Number(offset);
+  return { offset: Number(offset), size: Number(size) };
 };
 
-/** Locate sectionless symbols over a random-access range reader without buffering the full image. */
+const requireRangeWithin = (
+  fileSize: number,
+  offset: bigint,
+  count: number,
+  width: number,
+  label: string,
+  structureBytes: number | null,
+): number => {
+  const bytes = BigInt(count) * BigInt(width);
+  const range = requireElfExportFileRange(fileSize, offset, bytes, label);
+  if (structureBytes !== null)
+    requireBinaryTableBudget(bytes, label, structureBytes);
+  return range.offset;
+};
+
 export const readElfDynamicExportTablesFromReader = async (
   readRange: (offset: number, length: number) => Promise<Buffer>,
   fileSize: number,
@@ -514,7 +503,6 @@ export const readElfDynamicExportTablesFromReader = async (
       ) {
         tailStart = 16 + bloomWords * wordBytes;
         const maxTail = (buckets + limits.rows) * 4;
-        // Probe how much of the tail is contiguously mapped without reading the bloom filter.
         const available = Math.min(
           maxTail,
           Math.max(0, fileSize - (headerAt + tailStart)),

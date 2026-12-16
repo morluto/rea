@@ -859,11 +859,8 @@ it("settles every lookup started ahead of its turn before a cancelled read retur
   );
 });
 
-// Descent buries older siblings whose admissions are still running.
 it("bounds running directory admissions while slow siblings are buried by deeper levels", async () => {
   const root = await createTestTempDirectory("rea-reference-bounded-");
-  // Every top-level child can be listed first. Give each enough descendants to
-  // bury the held siblings without choosing or mocking native listing order.
   const names = ["a", "b", "c", "d"];
   await Promise.all(
     names.flatMap((parent) =>
@@ -903,8 +900,6 @@ it("bounds running directory admissions while slow siblings are buried by deeper
   });
   try {
     await descended.reached(read, "third level admitted with siblings held");
-    // All counted admissions remain held, so started is also their peak.
-    // Each held path is a pending sibling, outside the active descent.
     expect(started).toBeGreaterThan(1);
     expect(started).toBeLessThanOrEqual(4);
   } finally {

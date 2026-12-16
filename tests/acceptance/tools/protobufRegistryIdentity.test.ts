@@ -16,6 +16,7 @@ import {
   protobufHar,
   protobufHarRecordCliArguments,
   protobufHarRecordMcpArguments,
+  expectedProtobufDescriptorRefusal,
 } from "../../fixtures/protobufCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -107,21 +108,9 @@ cliTest(
         const { bytes, messageType } = collidingDescriptor(scope, reverse);
         const descriptor = join(root, `${scope}-${reverse}.pb`);
         await writeFile(descriptor, bytes);
-        const expected = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["protobuf", "schema", "descriptor_set_path"],
-                reason: "invalid_format",
-                message: expect.stringContaining(
-                  "Duplicate fully qualified type name",
-                ),
-              },
-            ],
-          },
-        };
-        // Keep CLI refusal parity on one collision and both orders in MCP.
+        const expected = expectedProtobufDescriptorRefusal(
+          "Duplicate fully qualified type name",
+        );
         if (scope === "same-file" && !reverse) {
           const output = await cli.run({
             arguments: protobufHarRecordCliArguments(

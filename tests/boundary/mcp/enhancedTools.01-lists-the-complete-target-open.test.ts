@@ -259,7 +259,6 @@ describe("enhanced MCP tools", () => {
       ["analyze_swift_types", { category: "classes", pattern: "Fixture" }],
       ["find_xrefs_to_name", { name: "entry" }],
       ["binary_overview", {}],
-      // This server retains no Evidence, so the complete dossier is the deliverable shape.
       ["analyze_function", { procedure: "0x1", detail: "complete" }],
       ["inspect_native_api", { procedure: "0x1" }],
       ["trace_feature", { query: "hello" }],
@@ -327,6 +326,11 @@ describe("enhanced MCP tools", () => {
       succeeded: 2,
       failed: 0,
     });
+    const expectedUnreportedCalleeCoverage = () => ({
+      status: "unknown",
+      reason: "Provider did not report relationship coverage.",
+      limited_directions: ["callees"],
+    });
     expect(results[3]).toEqual({
       graph: {
         "0": [
@@ -334,11 +338,7 @@ describe("enhanced MCP tools", () => {
             address: "0x1",
             status: "ok",
             calls: ["0x2", "0x3"],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-              limited_directions: ["callees"],
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
         ],
         "1": [
@@ -346,21 +346,13 @@ describe("enhanced MCP tools", () => {
             address: "0x2",
             status: "ok",
             calls: ["0x1"],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-              limited_directions: ["callees"],
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
           {
             address: "0x3",
             status: "ok",
             calls: [],
-            relationship_coverage: {
-              status: "unknown",
-              reason: "Provider did not report relationship coverage.",
-              limited_directions: ["callees"],
-            },
+            relationship_coverage: expectedUnreportedCalleeCoverage(),
           },
         ],
       },
@@ -445,7 +437,6 @@ describe("enhanced MCP tools", () => {
         ]),
       },
     });
-    // A fixed adapter has no session to retain source Evidence for the trace.
     expect(results[13]).toMatchObject({
       error: {
         code: "capability_unavailable",

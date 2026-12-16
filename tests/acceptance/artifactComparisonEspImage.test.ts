@@ -10,24 +10,16 @@ import {
   historicalInventoryEvidence,
   occurrenceAt,
 } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it("reports an ESP segment whose load address alone changed", async () => {
-  const root = await createTestTempDirectory("rea-esp-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    segments: typeof ESP32C3_APP_SEGMENTS,
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(path, espImage({ segments }));
-    return inspectFile(path);
-  };
+  const { inspect, compare } = await connectArtifactFixtureComparison(
+    "rea-esp-comparison-",
+    (segments: typeof ESP32C3_APP_SEGMENTS) => espImage({ segments }),
+  );
 
-  // The same bytes, with the DRAM segment loading 8 KiB higher.
   const moved = ESP32C3_APP_SEGMENTS.map((item, index) =>
     index === 1 ? { ...item, address: 0x3fc8_a000 } : item,
   );
@@ -57,7 +49,6 @@ it("reports an ESP segment whose load address alone changed", async () => {
     },
   ]);
 
-  // Equal declarations leave every segment unchanged.
   const same = await compare(
     left,
     await inspect("copy.bin", ESP32C3_APP_SEGMENTS),
@@ -65,14 +56,12 @@ it("reports an ESP segment whose load address alone changed", async () => {
   expect(same.changes).toEqual([]);
 });
 
-/** An ESP image inventory without `flash_dump`, as releases before 6.9 wrote it. */
 const withoutFlashDump = (source: Evidence): Evidence => {
   return historicalInventoryEvidence(
     source,
     (occurrence) => {
       if (occurrence.format_metadata?.kind !== "esp-image") return occurrence;
       const { flash_dump: _dump, ...historical } = occurrence.format_metadata;
-      // The current type requires the field this record omits.
       return {
         ...occurrence,
         format_metadata: historical as typeof occurrence.format_metadata,
@@ -82,9 +71,6 @@ const withoutFlashDump = (source: Evidence): Evidence => {
   );
 };
 
-// Every ESP image root records `flash_dump` (null when the file is not a
-// flash dump read from a later address), so an inventory without it is
-// refused rather than read as one with unknown origin.
 it("refuses ESP image inventory Evidence without flash_dump", async () => {
   const root = await createTestTempDirectory("rea-esp-historical-");
   const path = join(root, "app.bin");

@@ -5,13 +5,6 @@ import type {
 } from "./AnalysisProviderRegistry.js";
 import type { SessionProviderRoute } from "./SessionProviderRouter.js";
 
-/**
- * Project the canonical selection model onto Evidence provenance. Only facts
- * already exposed through `binary_session` are retained: the source of the
- * choice, every evaluated candidate, its selection state and the stable codes
- * that excluded it. Diagnostics, remediation prose and target content stay in
- * the session status projection and are not copied into every record.
- */
 export const providerSelectionProvenance = (
   selectionSource: AnalysisProviderSelectionSource,
   candidates: readonly AnalysisProviderCandidateStatus[],
@@ -30,7 +23,6 @@ export const providerSelectionProvenance = (
   })),
 });
 
-/** Selection provenance observable from one parsed session route, if it bound a provider. */
 export const selectionProvenanceForRoute = (
   route: SessionProviderRoute,
 ): ProviderSelectionProvenance | undefined => {

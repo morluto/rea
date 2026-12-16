@@ -3,24 +3,6 @@ import type {
   JavaScriptSemanticObservations,
 } from "./javascriptSemanticState.js";
 
-/**
- * One lexical index, several consumers.
- *
- * A {@link JavaScriptSemanticAnalysisState} holds three kinds of data with
- * different owners:
- *
- * - Index facts (scopes, bindings, retained effects) are derived from the
- *   program by the index steps and are shared by every consumer.
- * - Query memos are results a consumer derived from those facts. A memo may
- *   have recorded an observation only when it was computed, so one consumer
- *   reading another's memo would miss that observation.
- * - Observations (bounds reached, projections widened) describe what one
- *   derivation encountered and qualify only that derivation's results.
- *
- * Index steps record into the index's own observations. Each consumer starts
- * from those and from no memos, so its results equal the ones a private index
- * would have produced.
- */
 const consumerMemos: WeakMap<JavaScriptSemanticAnalysisState, unknown>[] = [];
 
 /**
@@ -43,7 +25,6 @@ const resetSemanticConsumerMemos = (
   for (const memo of consumerMemos) memo.delete(state);
 };
 
-/** An empty observation log, or a copy that continues from `seed`. */
 export const createSemanticObservations = (
   seed?: JavaScriptSemanticObservations,
 ): JavaScriptSemanticObservations => ({
@@ -55,13 +36,6 @@ export const createSemanticObservations = (
 const isIndexStepActive = (state: JavaScriptSemanticAnalysisState): boolean =>
   state.observations === state.indexObservations;
 
-/**
- * Run one index step. The step reads no consumer memo and records into the
- * index's observations, so the facts and observations it produces do not
- * depend on which consumer requested it or on what that consumer queried
- * first. The requesting consumer then also holds the step's observations. A
- * step requested by another step joins it.
- */
 export function* semanticIndexStep<Value>(
   state: JavaScriptSemanticAnalysisState,
   steps: Generator<void, Value>,
@@ -84,11 +58,6 @@ export function* semanticIndexStep<Value>(
   }
 }
 
-/**
- * Start a new consumer of an index another consumer has read. It holds the
- * index's observations and none of the earlier consumer's memos or
- * observations.
- */
 export const beginSemanticConsumer = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {

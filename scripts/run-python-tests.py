@@ -37,7 +37,6 @@ class ExecutedResult(unittest.TextTestResult):
         self.active_test = None
 
     def addSuccess(self, test):
-        # A parent with only skipped subtests also receives addSuccess.
         if not self.has_subtests:
             self.record(test)
         super().addSuccess(test)
@@ -59,7 +58,6 @@ class ExecutedResult(unittest.TextTestResult):
 
 
 def run_bridge(modules):
-    # The script directory is sys.path[0]; imports must resolve from the checkout.
     sys.path.insert(0, str(root))
     suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
     result = unittest.TextTestRunner(verbosity=2, resultclass=ExecutedResult).run(suite)
@@ -80,7 +78,6 @@ def run_bridge(modules):
 
 
 def run_analysis_efficiency():
-    # Match the checkout-root import path of `python -m unittest discover`.
     sys.path.insert(0, str(root))
     suite = unittest.defaultTestLoader.discover(
         str(root / "tests/support/analysis-efficiency"), pattern="test_*.py"
@@ -107,23 +104,17 @@ if not list(root.joinpath("tests/support/analysis-efficiency").glob("test_*.py")
 modules = [
     ".".join(path.relative_to(root).with_suffix("").parts) for path in bridge_tests
 ]
-if sys.argv[1:] == ["--bridge"]:
-    run_bridge(modules)
+phases = {
+    "--bridge": lambda: run_bridge(modules),
+    "--analysis-efficiency": run_analysis_efficiency,
+}
+args = sys.argv[1:]
+if len(args) == 1 and args[0] in phases:
+    phases[args[0]]()
     raise SystemExit(0)
-if sys.argv[1:] == ["--analysis-efficiency"]:
-    run_analysis_efficiency()
-    raise SystemExit(0)
-if sys.argv[1:]:
+if args:
     fail("invalid_python_test_arguments")
-bridge_result = subprocess.run(
-    [sys.executable, __file__, "--bridge"], cwd=root, check=False
-)
-if bridge_result.returncode:
-    sys.exit(bridge_result.returncode)
-result = subprocess.run(
-    [sys.executable, __file__, "--analysis-efficiency"],
-    cwd=root,
-    check=False,
-)
-if result.returncode:
-    sys.exit(result.returncode)
+for phase in phases:
+    result = subprocess.run([sys.executable, __file__, phase], cwd=root, check=False)
+    if result.returncode:
+        sys.exit(result.returncode)

@@ -49,6 +49,8 @@ describe("enhanced MCP input validation", () => {
       ["find_xrefs_to_name", { name: "" }],
       ["trace_call_path", { start: "" }],
       ["trace_call_path", { start: "0x1", goal: "" }],
+      ["batch_decompile", {}],
+      ["batch_decompile", { addresses: [] }],
       ["batch_decompile", { addresses: [""] }],
     ] as const) {
       const result = await client.callTool({ name, arguments: selector });

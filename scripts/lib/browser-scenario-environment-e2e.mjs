@@ -1,8 +1,10 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CdpCommandRejection } from "../../dist/browser/CdpCommandRejection.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
@@ -12,7 +14,6 @@ import { AnalysisCancelledError } from "../../dist/domain/analysisErrorCore.js";
 import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { requireMcpEvidenceResult } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
 
 const expected = {
   timezone: "Pacific/Honolulu",
@@ -116,7 +117,6 @@ const assertCallerLanguage = (capture, baseline) => {
   }
 };
 
-/** Verify actual attached-page emulation and restoration across scenario outcomes. */
 export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
   const languageExpression = `(async () => JSON.stringify({
     language: navigator.language, languages: [...navigator.languages],
@@ -176,8 +176,6 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       );
     };
     await assertUnselectedState();
-    // Settle the selected tab's actual layout before taking the restoration
-    // baseline, then leave it in the background for the scenario's actions.
     await connection.send("Target.activateTarget", { targetId });
     await connection.send("Runtime.evaluate", {
       expression:
@@ -216,18 +214,11 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
     assertCapture(cliCapture);
     assertCallerLanguage(cliCapture, callerLanguage);
     await assertRestored();
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: process.env,
-      stderr: "pipe",
-    });
-    const client = completeEvidenceClient(
-      new Client({
-        name: "browser-environment-e2e",
-        version: "1",
-      }),
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      process.env,
     );
+    const client = browserVerifierMcpClient("browser-environment-e2e");
     await withVerifierCleanup(async () => {
       await client.connect(transport);
       const definition = (await client.listTools()).tools.find(

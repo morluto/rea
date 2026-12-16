@@ -3,7 +3,6 @@ import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import type { JavaScriptSemanticGraphUnknown } from "./javascriptSemanticGraphSchemas.js";
 import type { JavaScriptSemanticQueryResult } from "./javascriptSemanticQuerySchemas.js";
 
-/** Inputs needed to classify one completed semantic traversal. */
 export interface JavaScriptSemanticQueryAssessmentInput {
   readonly graph: JavaScriptSemanticGraph;
   readonly totalSeeds: number;
@@ -13,14 +12,12 @@ export interface JavaScriptSemanticQueryAssessmentInput {
   readonly candidateRelations: number;
 }
 
-/** Status, coverage, and limitations derived from one traversal. */
 export interface JavaScriptSemanticQueryAssessment {
   readonly status: JavaScriptSemanticQueryResult["status"];
   readonly coverage: JavaScriptSemanticQueryResult["coverage"];
   readonly limitations: string[];
 }
 
-/** Classify a complete semantic traversal without promoting unknowns to absence. */
 export const assessJavaScriptSemanticQuery = (
   input: JavaScriptSemanticQueryAssessmentInput,
 ): JavaScriptSemanticQueryAssessment => ({
@@ -54,11 +51,7 @@ const queryStatus = (
     input.totalSeeds === 0 ||
     (input.hasExpectation && input.expectedMatches === 0)
   )
-    return input.unknowns.length > 0 ||
-      input.graph.coverage.status !== "complete" ||
-      input.graph.coverage.truncated
-      ? "partial"
-      : "no-match";
+    return input.graph.coverage.status !== "complete" ? "partial" : "no-match";
   return input.totalSeeds > 1 ? "ambiguous" : "found";
 };
 

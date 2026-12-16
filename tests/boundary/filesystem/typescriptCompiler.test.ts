@@ -46,6 +46,8 @@ it.each([
   ["win32", "x64", "typescript"],
   ["win32", "arm64", "typescript"],
   ["android", "arm64", "typescript"],
+  ["freebsd", "x64", "typescript"],
+  ["freebsd", "arm64", "typescript"],
   ["linux", "riscv64", "typescript"],
 ])(
   "selects %s/%s compiler %s from the pinned inventory",
@@ -169,7 +171,6 @@ it.skipIf(process.platform === "win32")(
     expect(result.status, result.stdout + result.stderr).toBe(42);
     expect(result.stderr).toContain("supported compiler failed");
     expect(result.stdout).not.toContain("unexpected fallback");
-    // The same selection must expose a missing installed launcher as a failure.
     await writeFile(
       join(root, "node_modules/tsrs/package.json"),
       JSON.stringify({

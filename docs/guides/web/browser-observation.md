@@ -130,7 +130,7 @@ prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
 - `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
-- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services.
+- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
 - By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
@@ -140,7 +140,93 @@ Browser pages must have a supported HTTP(S) URL, match any requested exact-origi
 filter, and have a validated CDP transport. Otherwise allowed pages without a
 validated transport are excluded and reported in the result limitations.
 
+## Changed regions
+
+A `different` screenshot comparison includes `changed_regions`. The image is
+split into square cells of `region_cell_pixels` (default 16). Cells holding a
+changed pixel that touch, including diagonally, form one region. Each region
+reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
+`height`, from the top left) and its `changed_pixels`. Glyphs of one changed
+line of text usually form one region; smaller cells split nearby changes
+apart, larger cells join them.
+
+Regions are sorted by box area, largest first. At most `max_regions` (default 32) are returned; `total` and `omitted` count the rest, and a limitation says
+the list was cut.
+
+`include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
+same size with changed pixels in red and unchanged pixels as light grey from
+the later frame's luminance. Reconstruction verification replays the metrics
+and regions but not the diff image bytes, which can differ between zlib
+versions.
+
+```json
+{
+  "status": "different",
+  "changed_pixels": 15,
+  "changed_regions": {
+    "cell_pixels": 16,
+    "total": 1,
+    "omitted": 0,
+    "items": [
+      { "x": 20, "y": 10, "width": 5, "height": 3, "changed_pixels": 15 }
+    ]
+  }
+}
+```
+
 ## Screenshot comparison memory budget
+
+### Locating changes and comparing selected regions
+
+`compare_web_screenshots` returns `changed_bounds`, the smallest rectangle
+containing pixels whose RGBA channel delta exceeds `channel_threshold`.
+Coordinates are integer PNG pixels from the top-left, not CSS pixels; rectangles
+use `{x, y, width, height}` with exclusive right/bottom edges.
+
+```bash
+rea compare-web-screenshots before-artifact.json after-artifact.json \
+  --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
+  --channel-threshold 2 --json
+```
+
+Artifact files contain the capture's `artifact` object. `--regions` accepts an
+inline JSON array or file path; MCP accepts the same array as `regions`.
+
+- Whole-image metrics remain available. When requested, `region_diffs` echoes
+  each region in order with its status, pixel counts, ratio, channel deltas and
+  bounds. Ratios use the region's area; bounds use whole-image coordinates.
+  Overlaps and duplicates are independent, so their counts must not be summed.
+- Omitted regions produce no `region_diffs`; an empty selection produces `[]`.
+  Historical Evidence without either spatial field remains readable, preserving
+  missing fields. Requests and artifact digests remain in Evidence parameters.
+- `identical` has null bounds, though raw channel deltas can be nonzero below
+  the threshold. Mean deltas include all RGBA channels of all compared pixels.
+- Regions must have nonnegative integer origins and positive integer sizes and
+  fit entirely within both PNGs. Invalid requests fail before inflation; there
+  is no implicit clipping or resizing. Dimension mismatch returns null bounds
+  and, when regions were requested, null `region_diffs`: comparison is unknown.
+
+Bounds may enclose unchanged pixels between separate changes. They locate pixel
+changes, not DOM elements or CSS causes. Use matching viewport, device scale,
+fonts and page state; verify interactions separately from screenshot equality.
+
+Both images are decoded once; comparisons cover the full image and each
+selected region without cropped buffers. Region input and result records use
+a conservative representation estimate within the same 256 MiB working-memory
+allowance as the PNG buffers. For equal-sized images, `max_region_pixel_visits`
+(default 67,108,864) limits additional selected-region comparisons; overlapping
+regions count independently. Set `--max-region-pixel-visits` on the CLI or
+`max_region_pixel_visits` in MCP to raise or lower this per-call work budget.
+The full-image comparison and memory admission remain independent. Selections
+are never silently truncated; a work refusal reports the effective budget,
+required visits and the option to change on the next call.
+
+Run `npm run verify:browser:screenshot-regions` with an absolute
+`REA_BROWSER_EXECUTABLE`. The owned Chromium fixture checks layout, text, color,
+missing elements, local repair, unchanged regions and click/keyboard transitions
+through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
+
+### Decoder admission
 
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
@@ -151,18 +237,59 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
+When both images have the same size, the estimate also reserves 25 bytes per
+grid cell, including traversal buffers, and 256 bytes per allowed output
+region (`max_regions`). Requesting a diff image adds eight times its raw RGB
+scanline bytes plus 65,536 bytes for rows, encoding copies, base64 text and
+scratch space.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
 estimate; the budget does not promise a bound on total process memory.
+
+## Local file pages
+
+`list_browser_targets` and `capture_web_screenshot` exclude `file:` pages
+(`excluded.unsupported_url`) unless the caller names each file in
+`allowed_file_paths` (`--allowed-file-paths`). A path must be absolute and
+normalized, and it matches a page only when the page URL names that exact file;
+the URL's query and fragment do not matter, and a URL with a host, such as
+`file://server/share/page.html`, never matches. Allowed file pages report the
+origin `file://`. HTTP(S) pages keep their own `allowed_origins` scope beside
+them.
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html --json
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --allowed-file-paths /Users/me/site/index.html --json
+```
+
+A capture of a file page records `document_file` with the path, SHA-256 and
+size of the companion file in REA's local filesystem, read after the capture.
+The browser may use a different filesystem, even through a loopback CDP
+endpoint. This digest does not prove which bytes the browser loaded.
+A change to the file between page load and hashing is not detected. A file REA cannot read, or a path that is
+not a regular file such as a named pipe, leaves the digest `null` with a
+limitation; REA does not wait on a pipe. A file that grows, shrinks or is
+replaced while it is hashed also leaves the digest `null`. If closing the file
+fails after hashing, the digest is kept, a limitation says so, and the browser
+provider closes the file again when it shuts down. Cancelling while the file is hashed
+returns the cancellation with the finished screenshot as its
+`partial_observation`. Navigating to a file that was not allowed during
+capture is refused like leaving the origin scope. Other browser operations
+still exclude `file:` pages.
 
 Electron `file://` pages use a separate provider and target boundary; see [electron-observation.md](../javascript/electron-observation.md).
 
@@ -252,10 +379,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, and `inspect_electron_page` accept a browser socket.
+  Scenario attach mode still requires HTTP discovery.
+- Website runtime attribution and Electron tools open their own browser socket
+  for each call and close it when the call ends, so Chrome may ask you to
+  approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on
@@ -378,6 +509,18 @@ already exists when discovery attaches, `webmcp_tools` remains attach-limited:
 Chromium replay may omit its older registrations. Later live registrations
 retain their frame ownership but do not establish recovery of those missing
 descriptors. REA does not reload, evaluate, or invoke tools to fill that gap.
+
+Passive page inspection observes one CDP page session. Chromium can put child
+iframes in separate processes and omit their documents from that session's frame
+tree, DOM, accessibility tree, scripts and resources. REA checks the browser target
+inventory and marks those sections and their derived metadata/source maps
+attach-limited when it finds an unobserved child-frame target. Missing target
+inventory or unattributed iframe targets also leave that coverage unknown. The
+capture retains its observed facts and explains the gap; capture comparison
+cannot report those incomplete dimensions as unchanged. REA does not attach to
+the child targets to fill the gap. Electron page inspection applies the same
+rule to its frame, DOM, script and resource sections. WebMCP discovery also
+leaves tool-registration coverage attach-limited for these omitted child targets.
 
 Accessibility names/descriptions, console primitive text, JSON body shapes, WebSocket shapes, script content, and storage key names are selected independently:
 

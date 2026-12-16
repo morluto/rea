@@ -4,7 +4,7 @@ import { digestCanonicalValue } from "../../src/domain/canonicalDigest.js";
 import { IDENTIFIER_PATTERN } from "../../src/domain/stringPatterns.js";
 import { utcDateTimeSchema } from "../../src/domain/offsetDateTime.js";
 import {
-  compareAsciiStrings,
+  compareUtf16Strings,
   isSortedUniqueAscii,
 } from "../../src/domain/canonicalOrdering.js";
 
@@ -97,7 +97,6 @@ const completionVerifierReportObjectSchema = z.strictObject({
   claims: z.array(reportClaimSchema).min(1),
 });
 
-/** Strict output contract implemented by completion-aware verifiers. */
 export const completionVerifierReportSchema =
   completionVerifierReportObjectSchema.superRefine((report, context) => {
     for (const [index, claim] of report.claims.entries())
@@ -164,13 +163,11 @@ const manifestIssues = (
     });
 };
 
-/** Canonical immutable commitments for one verifier run. */
 export const completionManifestSchema =
   completionManifestObjectSchema.superRefine(manifestIssues);
 
 export type CompletionManifest = z.infer<typeof completionManifestSchema>;
 
-/** Generated completion metadata derived from a verifier report. */
 export interface CompletionLedgerArtifacts {
   readonly manifest: CompletionManifest;
   readonly ledger: EvidenceCompletionLedger;
@@ -182,12 +179,11 @@ const canonicalClaims = (
   claims
     .map((claim) => ({
       ...claim,
-      artifact_sha256s: [...claim.artifact_sha256s].sort(compareAsciiStrings),
-      evidence_ids: [...claim.evidence_ids].sort(compareAsciiStrings),
+      artifact_sha256s: [...claim.artifact_sha256s].sort(compareUtf16Strings),
+      evidence_ids: [...claim.evidence_ids].sort(compareUtf16Strings),
     }))
-    .sort((left, right) => compareAsciiStrings(left.claim_id, right.claim_id));
+    .sort((left, right) => compareUtf16Strings(left.claim_id, right.claim_id));
 
-/** Generate canonical manifest and ledger artifacts from live verifier output. */
 export const createCompletionLedgerArtifacts = (
   input: unknown,
   skillDigests: readonly z.input<typeof skillDigestSchema>[],
@@ -204,7 +200,7 @@ export const createCompletionLedgerArtifacts = (
   }
   const skills = skillDigests
     .map((skill) => skillDigestSchema.parse(skill))
-    .sort((left, right) => compareAsciiStrings(left.skill_id, right.skill_id));
+    .sort((left, right) => compareUtf16Strings(left.skill_id, right.skill_id));
   if (!isSortedUniqueAscii(skills.map(({ skill_id }) => skill_id)))
     throw new TypeError("Completion skill IDs must be unique");
   const projection = {

@@ -25,3 +25,8 @@ export const analyzeJavaScriptStaticSource = (
     ? failedJavaScriptStaticAnalysis()
     : analyzeParsedJavaScriptStaticSource(source, file, precision);
 };
+
+export const endpoints = (source: string) =>
+  analyzeJavaScriptStaticSource(source).endpoints.map(
+    ({ kind, value, mechanism }) => ({ kind, value, mechanism }),
+  );

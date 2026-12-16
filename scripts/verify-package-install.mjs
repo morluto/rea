@@ -2,7 +2,6 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** Install the packed CLI globally with and without optional dependencies and verify PTY degradation. */
 export async function verifyPackageInstall({
   tarball,
   prefix,
@@ -10,6 +9,25 @@ export async function verifyPackageInstall({
   environment,
   commands,
 }) {
+  const readInstalledCapability = async (installedPrefix) => {
+    const capabilityUrl = pathToFileURL(
+      join(
+        installedPrefix,
+        "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
+      ),
+    ).href;
+    const { stdout } = await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `const { probeProcessCaptureCapability } = await import(${JSON.stringify(capabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
+      ],
+      { env: environment },
+    );
+    return JSON.parse(stdout);
+  };
+
   await commands.execNpm(
     [
       "install",
@@ -33,35 +51,19 @@ export async function verifyPackageInstall({
     )
   )
     throw new Error("packaged rea-agents alias did not expose setup");
-  const processCaptureCapabilityUrl = pathToFileURL(
-    join(
-      prefix,
-      "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
-    ),
-  ).href;
-  const processCaptureCapability = JSON.parse(
-    (
-      await commands.exec(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          `const { probeProcessCaptureCapability } = await import(${JSON.stringify(processCaptureCapabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
-        ],
-        { env: environment },
-      )
-    ).stdout,
-  );
+  const processCaptureCapability = await readInstalledCapability(prefix);
   if (processCaptureCapability.available !== true)
     throw new Error(
       `packaged PTY backend failed without lifecycle scripts: ${JSON.stringify(processCaptureCapability)}`,
     );
+  // The omitted-optional check can reuse cached registry metadata.
   const noOptionalPrefix = join(workspace, "prefix-no-optional");
   await commands.execNpm(
     [
       "install",
       "--global",
       "--ignore-scripts",
+      "--prefer-offline",
       "--omit=optional",
       "--no-audit",
       "--no-fund",
@@ -80,25 +82,7 @@ export async function verifyPackageInstall({
     ),
     { recursive: true, force: true },
   );
-  const noOptionalCapabilityUrl = pathToFileURL(
-    join(
-      noOptionalPrefix,
-      "lib/node_modules/rea-agents/dist/process/capture/ProcessCaptureCapability.js",
-    ),
-  ).href;
-  const noOptionalCapability = JSON.parse(
-    (
-      await commands.exec(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          `const { probeProcessCaptureCapability } = await import(${JSON.stringify(noOptionalCapabilityUrl)}); process.stdout.write(JSON.stringify(await probeProcessCaptureCapability()));`,
-        ],
-        { env: environment },
-      )
-    ).stdout,
-  );
+  const noOptionalCapability = await readInstalledCapability(noOptionalPrefix);
   if (
     !(await commands.run(noOptionalCli, ["--help"], environment)).includes(
       "setup",

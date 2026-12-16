@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -13,7 +14,7 @@ it("uses the same canonical option flags as command help", () => {
         blockSize: z.number().optional().describe("Bytes per block"),
         dryRun: z.boolean().default(false).describe("Dry run"),
       }),
-      run: () => undefined,
+      run: () => new CliOutcome(undefined),
     },
     operations: [],
     source: { kind: "host" },

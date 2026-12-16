@@ -38,7 +38,6 @@ import {
 
 const execute = promisify(execFile);
 
-/** Run a rendered download install as the computer would, with its absolute folders moved under `root`. */
 const runDownloadInstall = async (
   bundle: ReturnType<typeof renderBuildBundle>,
   root: string,
@@ -66,7 +65,6 @@ printf '%s\\n' '[Desktop Entry]' 'Name=draw.io' 'Exec=drawio %U' 'TryExec=drawio
 printf '<svg/>\\n' > squashfs-root/drawio.svg
 `;
 
-/** A tarball holding the program and a link out of the folder: a hardlink to `<outside>/passwd` then a file written through it, or a symlink to `<outside>`. */
 const CRAFTED_TARBALL = `
 import io, sys, tarfile
 path, outside, link = sys.argv[1:4]
@@ -93,7 +91,6 @@ const exists = (path: string) =>
     () => false,
   );
 
-/** A temporary root with the environment folder's `vendor` folder, where agentenv puts a download. */
 const stage = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   await mkdir(join(root, "env/vendor"), { recursive: true });
@@ -124,7 +121,6 @@ describe("download install scripts", () => {
         join(root, "local-share/icons/hicolor/scalable/apps/drawio.svg"),
       ),
     ).toBe(true);
-    // The session user runs what root extracted.
     expect((await stat(appRun)).mode & 0o055).toBe(0o055);
     expect(await exists(image)).toBe(false);
   });

@@ -18,11 +18,9 @@ import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import { err, ok, type Result } from "./result.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 
-/** Evidence-scoped identifier schemas shared by application graph projections. */
 export const projectionEvidenceIdSchema = prefixedDigestSchema("ev");
 export const projectionPathSchema = z.string().min(1);
 
-/** Inventory pages accepted by every application graph projection. */
 export const applicationInventoryProjectionInputSchema = z.strictObject({
   inventory_evidence: z.array(evidenceInputSchema).min(1),
 });
@@ -31,7 +29,6 @@ const applicationInventoryRequestSchema = getEvidenceInputContract(
   applicationInventoryProjectionInputSchema,
 ).frameSchema;
 
-/** Resolve the request and authenticate inventory pages once for all projections. */
 export const readApplicationInventoryProjection = (
   input: unknown,
   operation: string,
@@ -83,7 +80,6 @@ export const invalidInventoryRootFormat = (
     ]),
   );
 
-/** One authenticated inventory entry retained by application graph projections. */
 export const projectedComponentSchema = z.strictObject({
   path: projectionPathSchema,
   artifact_id: prefixedDigestSchema("art"),
@@ -91,7 +87,6 @@ export const projectedComponentSchema = z.strictObject({
   format: z.string().min(1),
 });
 
-/** Inventoried paths whose content identity is unavailable, retained as unknown. */
 export const unavailableComponentSchema = z.strictObject({
   path: projectionPathSchema,
   artifact_id: z.null(),
@@ -103,7 +98,6 @@ export const unavailableComponentSchema = z.strictObject({
 
 export type ProjectedComponent = z.infer<typeof projectedComponentSchema>;
 
-/** Path-pair hypotheses connecting managed content to a native library. */
 export const projectedBridgeCandidateSchema = <
   Basis extends readonly [string, ...string[]],
 >(
@@ -115,7 +109,6 @@ export const projectedBridgeCandidateSchema = <
     basis: z.enum(basis),
   });
 
-/** Pair managed components with native libraries in inventory order. */
 export const projectManagedNativeCandidates = <Basis extends string>(
   managed: readonly ProjectedComponent[],
   native: readonly ProjectedComponent[],
@@ -132,11 +125,9 @@ export const projectManagedNativeCandidates = <Basis extends string>(
 
 export const projectionCoverageSchema = z.strictObject({
   status: z.enum(["complete-within-inventory", "partial"]),
-  // Count completeness is separate from the declared coverage status.
   inventory_complete: z.boolean(),
 });
 
-/** Derive coverage and its limitations from the same inventory and bridge facts. */
 export const projectionCoverage = (
   inventory: ParsedInventorySet["inventory"],
   bridges: z.infer<typeof bridgeCandidateCoverageSchema>,
@@ -167,7 +158,6 @@ export const projectionCoverage = (
   };
 };
 
-/** One occurrence with resolved content, unavailable identity, or an unresolved node reference. */
 export type ProjectedInventoryEntry = {
   readonly path: string;
   readonly sourcePath?: string;
@@ -181,17 +171,17 @@ export type ProjectedInventoryEntry = {
   | { readonly component: undefined; readonly unavailable: undefined }
 );
 
-/** Resolve available identities and report references outside the supplied pages. */
 export const projectedInventoryEntries = (
   inventory: ParsedInventorySet["inventory"],
 ): {
   readonly entries: ProjectedInventoryEntry[];
-  readonly limitations: string[];
+  readonly fileComponents: ProjectedComponent[];
+  readonly unresolved: string[];
 } => {
   const nodes = new Map(
     inventory.nodes.map((node) => [node.artifact_id, node]),
   );
-  const limitations: string[] = [];
+  const unresolved: string[] = [];
   const entries = inventory.occurrences
     .filter(({ logical_path }) => logical_path !== ".")
     .map((occurrence): ProjectedInventoryEntry => {
@@ -218,7 +208,7 @@ export const projectedInventoryEntries = (
         };
       const node = nodes.get(occurrence.artifact_id);
       if (node === undefined) {
-        limitations.push(
+        unresolved.push(
           `Inventory occurrence ${JSON.stringify(path)} references ${occurrence.artifact_id} (${occurrence.artifact_format}), whose node is outside the supplied pages. Its content SHA-256 and component classification remain unknown; the source Evidence retains the occurrence.`,
         );
         return { ...identity, component: undefined, unavailable: undefined };
@@ -234,10 +224,10 @@ export const projectedInventoryEntries = (
         unavailable: undefined,
       };
     });
-  return { entries, limitations };
+  const fileComponents = projectedFileComponents(entries);
+  return { entries, fileComponents, unresolved };
 };
 
-/** Directory trees and links retain inventory identity but are not file components. */
 export const projectedFileComponents = (
   entries: readonly ProjectedInventoryEntry[],
 ): ProjectedComponent[] =>

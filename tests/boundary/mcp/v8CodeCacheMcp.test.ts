@@ -7,7 +7,10 @@ import { v8CodeCacheSchema } from "../../../src/domain/v8/v8CodeCache.js";
 import { v8CodeCacheFixture } from "../../../src/v8/V8CodeCache.fixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const completeEvidenceSchema = toolContract(
   "inspect_v8_code_cache",
@@ -16,13 +19,7 @@ const completeEvidenceSchema = toolContract(
 fileInspectionTest(
   "advertises inspect_v8_code_cache and reports a real container header",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_v8_code_cache",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_v8_code_cache");
     const root = await createTestTempDirectory("rea-v8-mcp-");
     const path = join(root, "module.jsc");
     await writeFile(path, v8CodeCacheFixture("function m(){ return 1; } m();"));

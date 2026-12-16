@@ -126,7 +126,7 @@ it("continues byte-limited complete capture pages in retained record order", () 
   expect([...first.items, ...second.items]).toEqual(records);
 });
 
-it("names the retained parent when a complete capture record cannot fit alone", () => {
+it("returns a complete oversized capture record alone and continues in retained order", () => {
   const { parent, report } = capture();
   const record = {
     ...report.records[0]!,
@@ -136,34 +136,34 @@ it("names the retained parent when a complete capture record cannot fit alone", 
     binary_fields: [],
     numeric_literals: [],
   };
+  const later = { ...report.records[0]!, ordinal: record.ordinal + 1 };
   const source = {
     ...parent,
-    normalizedResult: { ...report, records: [record] },
+    normalizedResult: { ...report, records: [record, later] },
   };
-  expect(
-    projectAnalysisView(source, {
-      kind: "capture",
-      detail: "complete",
-      offset: 0,
-      limit: 1,
-    }),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "AnalysisResourceConstraintError",
-      reportedLimits: {
-        parent_evidence_id: parent.evidenceId,
-        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
-      },
-    },
+  const selection = {
+    kind: "capture",
+    detail: "complete",
+    offset: 0,
+    limit: 2,
+  } as const;
+  const first = projectAnalysisView(source, selection);
+  if (!first.ok) throw first.error;
+  if (first.value.kind !== "capture") throw new Error("Expected capture view");
+  expect(first.value.items).toEqual([record]);
+  expect(first.value.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const next = first.value.coverage.next_offset;
+  if (next === null) throw new Error("Expected capture continuation");
+  const second = projectAnalysisView(source, {
+    ...selection,
+    offset: next,
   });
+  if (!second.ok) throw second.error;
+  if (second.value.kind !== "capture") throw new Error("Expected capture view");
+  expect(second.value.items).toEqual([later]);
+  expect(second.value.coverage.next_offset).toBeNull();
   expect(
-    projectAnalysisView(source, {
-      kind: "capture",
-      detail: "preview",
-      offset: 0,
-      limit: 1,
-    }),
+    projectAnalysisView(source, { ...selection, detail: "preview", limit: 1 }),
   ).toMatchObject({
     ok: true,
     value: { items: [{ ordinal: record.ordinal }] },
@@ -395,7 +395,6 @@ const nativePreview = (
     }[];
   } = {},
 ) => {
-  // The bridge records a numeric sidecar for every native number.
   const literals =
     sidecars ??
     Object.entries({ request, response }).flatMap(([side, fields]) =>
@@ -947,9 +946,6 @@ it.each([
 ])(
   "indexes %s million-character facet pointer by its headline prefix only",
   (_label, pointer, request) => {
-    // Count set additions, not elapsed time or heap, so every Node version
-    // catches a regression. Only the pointer and strings cut from it are this
-    // long here; indexing every ancestor added one per "/" it held.
     let longAdditions = 0;
     const add = Set.prototype.add;
     const addSpy = vi.spyOn(Set.prototype, "add").mockImplementation(function (
@@ -981,8 +977,6 @@ it.each([
   },
 );
 
-// Indexing only headline coordinates must not change what the preview
-// withholds or keeps beside many facets the headline checks never consult.
 it("keeps headline omissions and controls beside many unrelated facets", () => {
   const unrelated = Array.from({ length: 20_000 }, (_, index) => ({
     pointer: `/extension/values/${index}`,
@@ -1008,7 +1002,6 @@ it("keeps headline omissions and controls beside many unrelated facets", () => {
           producer_type: "integer",
           literal: "200",
         },
-        // A facet beneath the path says the producer held a container there.
         { pointer: "/request/path/0", producer_type: "integer", literal: "1" },
       ],
       redactions: [

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   RISCV_ABIS,
+  RISCV_FAR_CALLERS,
   assertRiscvAbiTableConsistent,
   assertRiscvCallSites,
   assertRiscvCaller,
+  assertRiscvFarCall,
   assertRiscvStorage,
   parseRiscvCallSites,
+  parseRiscvFarCalls,
   riscvStorageLocations,
 } from "./riscv-checks.mjs";
 
-// `llvm-objdump -d --no-show-raw-insn` of rea_riscv_abi_caller in the soft-float
-// fixture, built by LLVM 19 at -O0 (tabs and runs of spaces collapsed). The real
-// lane disassembles its own build; this tests the oracle, not Ghidra.
 const LISTING = `
 00011408 <rea_riscv_abi_caller>:
 11408: addi sp, sp, -0xe0
@@ -166,10 +166,6 @@ const LISTING = `
 11606: ret
 `;
 
-// Ghidra 12.1.4 HighFunction prototypes of the same build, printed as
-// `name return | parameter:type@storage`. DERIVED uses __rea_ilp32. The two
-// stock lines are Ghidra's ilp32d prototype, and the ilp32 prototype before it
-// passed values over 8 bytes by reference.
 const DERIVED = `
 rea_riscv_abi_pick float@a0:4 | a:float@a0:4 | b:float@a1:4 | sel:int@a2:4
 rea_riscv_abi_wide double@a1:4,a0:4 | a:double@a1:4,a0:4 | sel:int@a2:4
@@ -197,7 +193,6 @@ rea_riscv_abi_quad void@<VOID> | param_1:undefined4 *@a0:4 | param_2:undefined4 
 rea_riscv_abi_variadic uint@a0:4 | param_1:int@a0:4
 `;
 
-/** Rebuild inspect_native_api boundaries from the recorded prototype lines. */
 const boundaries = (text: string, calling_convention = "__rea_ilp32") =>
   Object.fromEntries(
     text
@@ -227,7 +222,6 @@ const boundaries = (text: string, calling_convention = "__rea_ilp32") =>
       }),
   );
 
-// Call lines of rea_riscv_abi_caller's pseudocode from the same Ghidra runs.
 const TYPED_CALLER = `
   local_10 = rea_riscv_abi_pick(1.5,2.5,sel);
   local_18 = rea_riscv_abi_wide(3.25,local_c);
@@ -270,8 +264,6 @@ const ADDRESSES = {
   rea_riscv_abi_variadic: "0x1136a",
 };
 
-// The single-float fixture's callers, built by LLVM 19 at -O0 with ESP32-H4's
-// -march=rv32imafc_zicsr_zifencei -mabi=ilp32f.
 const SINGLE_LISTING = `
 00011408 <rea_riscv_abi_caller>:
 11408: addi sp, sp, -0xe0
@@ -493,8 +485,6 @@ const SINGLE_LISTING = `
 11796: ret
 `;
 
-// Ghidra 12.1.4 HighFunction prototypes of the same build with __rea_ilp32f,
-// typed and stripped.
 const SINGLE_DERIVED = `
 rea_riscv_abi_pick float@fa0:4 | a:float@fa0:4 | b:float@fa1:4 | sel:int@a0:4
 rea_riscv_abi_wide double@a1:4,a0:4 | a:double@a1:4,a0:4 | sel:int@a2:4
@@ -541,8 +531,6 @@ const SINGLE_TYPED_CALLERS = {
   rVar2 = (*rea_riscv_abi_tagged_callback)((rea_riscv_abi_tagged)0x2041fc0000,sel);
 `,
 };
-// The stripped caller reads tagged's float half as extraout_fa0: without types
-// Ghidra cannot recover a return split between fa0 and a0.
 const SINGLE_STRIPPED_CALLERS = {
   rea_riscv_abi_caller: `
   undefined4 extraout_fa0;
@@ -573,6 +561,236 @@ const SINGLE_ADDRESSES = {
   rea_riscv_abi_fill: "0x11666",
 };
 
+const FAR_LISTING = `
+11660: addi sp, sp, -0x10
+11662: sw ra, 0xc(sp)
+11664: sw s0, 0x8(sp)
+11666: addi s0, sp, 0x10
+11668: sw a0, -0xc(s0)
+1166c: lw a0, -0xc(s0)
+11670: bnez a0, 0x11680 <rea_riscv_stop_caller+0x20>
+11672: j 0x11674 <rea_riscv_stop_caller+0x14>
+11674: lw a0, -0xc(s0)
+11678: auipc ra, 0x0
+1167c: jalr -0x34(ra) <rea_riscv_stop>
+11680: lw a0, -0xc(s0)
+11684: addi a0, a0, 0x1
+11686: lw ra, 0xc(sp)
+11688: lw s0, 0x8(sp)
+1168a: addi sp, sp, 0x10
+1168c: ret
+`;
+const FAR_PAIR = "11678: auipc ra, 0x0\n1167c: jalr -0x34(ra) <rea_riscv_stop>";
+const FAR_CALL = {
+  caller: undefined,
+  auipc: "0x11678",
+  jalr: "0x1167c",
+  target: "0x11644",
+  window: 2,
+  entered: false,
+  fallthrough: "0x11680",
+};
+const PROOF_LISTING = `
+0001168e <rea_riscv_window4_caller>:
+1168e: auipc t1, 0x0
+11692: addi a1, a1, 0x1
+11694: addi a2, a2, 0x1
+11696: jalr -0x4a(t1) <rea_riscv_stop>
+1169a: ret
+0001169c <rea_riscv_window5_caller>:
+1169c: auipc t1, 0x0
+116a0: addi a1, a1, 0x1
+116a2: addi a2, a2, 0x1
+116a4: addi a3, a3, 0x1
+116a6: jalr -0x58(t1) <rea_riscv_stop>
+116aa: ret
+000116ac <rea_riscv_join_caller>:
+116ac: beqz a0, 0x116ba <rea_riscv_join_caller+0xe>
+116ae: auipc t1, 0x0
+116b2: addi t1, t1, -0x6a
+116b6: jalr t1
+116b8: ret
+116ba: auipc t1, 0x0
+116be: addi t1, t1, -0x76
+116c2: j 0x116b6 <rea_riscv_join_caller+0xa>
+000116c4 <rea_riscv_reuse_caller>:
+116c4: auipc t1, 0x0
+116c8: and t1, t1, t1
+116cc: and t1, t1, t1
+116d0: jalr -0x80(t1)
+116d4: ret
+`;
+const STOP = { name: "rea_riscv_stop", address: "0x11644" };
+const TERMINAL_LIMITATION =
+  "Ghidra Listing reports a terminal call at 0x1167c to 0x11644 rea_riscv_stop (external=false, thunk=false, hasNoReturn=true); fallthrough is excluded by Ghidra's flow model. This records Ghidra's FunctionManager flag, not an independent verification that the callee cannot return.";
+
+const reading = (
+  flow: string,
+  successors: readonly string[],
+  limitations: readonly string[],
+) => ({
+  call: FAR_CALL,
+  callee: STOP,
+  instruction: {
+    address: "0x1167c",
+    status: "decoded",
+    flow: {
+      kind: "call",
+      conditional: false,
+      computed: true,
+      classification_evidence: [
+        { source: "ghidra-listing-flow-type", value: flow },
+      ],
+    },
+    references: [{ target_address: "0x11644", call: true }],
+  },
+  dossier: {
+    pseudocode:
+      "\nuint __rea_ilp32 rea_riscv_stop_caller(uint code)\n\n{\n  if (code == 0) {\n                    /* WARNING: Subroutine does not return */\n    rea_riscv_stop(0);\n  }\n  return code + 1;\n}\n\n",
+    callees: [{ address: "0x11644" }],
+    basic_blocks: [
+      { start: "0x11660", end: "0x11672", successors: ["0x11672", "0x11680"] },
+      { start: "0x11672", end: "0x11674", successors: ["0x11674"] },
+      { start: "0x11674", end: "0x11680", successors },
+      { start: "0x11680", end: "0x1168e", successors: [] },
+    ],
+    limitations,
+  },
+});
+const REPAIRED = reading("COMPUTED_CALL_TERMINATOR", [], [TERMINAL_LIMITATION]);
+// Recorded without the computed-call pass: the Listing kept the fallthrough.
+const RETURNING = reading("COMPUTED_CALL", ["0x11680"], []);
+
+describe("RISC-V unrelaxed call to a no-return function", () => {
+  it("computes each auipc+jalr target from the pair's immediates", () => {
+    expect(parseRiscvFarCalls(FAR_LISTING)).toEqual([FAR_CALL]);
+    expect(
+      parseRiscvFarCalls(
+        FAR_LISTING.replace("jalr -0x34(ra)", "jalr ra, -0x34(ra)"),
+      ),
+    ).toEqual([FAR_CALL]);
+    expect(
+      parseRiscvFarCalls(
+        FAR_LISTING.replace(
+          FAR_PAIR,
+          "11678: auipc ra, 0xfffff\n1167c: jalr 0x10(ra)",
+        ),
+      ),
+    ).toEqual([{ ...FAR_CALL, target: "0x10688" }]);
+  });
+
+  it("ignores relaxed, indirect and unlinked calls", () => {
+    expect(
+      parseRiscvFarCalls(
+        FAR_LISTING.replace(FAR_PAIR, "11678: jal 0x11644 <rea_riscv_stop>"),
+      ),
+    ).toEqual([]);
+    expect(
+      parseRiscvFarCalls(
+        FAR_LISTING.replace(
+          FAR_PAIR,
+          "11678: auipc t1, 0x0\n1167c: jalr zero, -0x34(t1)",
+        ),
+      ),
+    ).toEqual([]);
+    expect(parseRiscvFarCalls(LISTING)).toEqual([]);
+  });
+
+  it("measures each proof caller's window and the jumps into it", () => {
+    const calls = parseRiscvFarCalls(PROOF_LISTING);
+    expect(calls.map(({ target }) => target)).toEqual([
+      "0x11644",
+      "0x11644",
+      "0x11644",
+      "0x11644",
+    ]);
+    expect(
+      Object.fromEntries(
+        calls.map(({ caller, window, entered }) => [
+          caller,
+          { window, entered },
+        ]),
+      ),
+    ).toEqual(
+      Object.fromEntries(
+        Object.entries(RISCV_FAR_CALLERS)
+          .filter(([caller]) => caller !== "rea_riscv_stop_caller")
+          .map(([caller, { window, entered }]) => [
+            caller,
+            { window, entered },
+          ]),
+      ),
+    );
+    expect(calls[2]).toMatchObject({ jalr: "0x116b6", fallthrough: "0x116b8" });
+    expect(
+      parseRiscvFarCalls(
+        PROOF_LISTING.replace("addi a2, a2, 0x1", "lw t1, 0x0(sp)"),
+      ).map(({ caller }) => caller),
+    ).toEqual([
+      "rea_riscv_window5_caller",
+      "rea_riscv_join_caller",
+      "rea_riscv_reuse_caller",
+    ]);
+    expect(
+      parseRiscvFarCalls(
+        PROOF_LISTING.replace("116cc: and t1, t1, t1", "116cc: and t1, t1, a0"),
+      ).map(({ caller }) => caller),
+    ).not.toContain("rea_riscv_reuse_caller");
+  });
+
+  it("accepts the repaired terminal call and refuses the returning one", () => {
+    const terminal = { terminal: true };
+    expect(() =>
+      assertRiscvFarCall({ ...REPAIRED, ...terminal }),
+    ).not.toThrow();
+    expect(() => assertRiscvFarCall({ ...RETURNING, ...terminal })).toThrow(
+      /Listing flow/u,
+    );
+    expect(() =>
+      assertRiscvFarCall({
+        ...reading(
+          "COMPUTED_CALL_TERMINATOR",
+          ["0x11680"],
+          [TERMINAL_LIMITATION],
+        ),
+        ...terminal,
+      }),
+    ).toThrow(/successors/u);
+    expect(() =>
+      assertRiscvFarCall({
+        ...reading("COMPUTED_CALL_TERMINATOR", [], []),
+        ...terminal,
+      }),
+    ).toThrow(/No limitation/u);
+    expect(() =>
+      assertRiscvFarCall({
+        ...REPAIRED,
+        ...terminal,
+        callee: { ...STOP, address: "0x11660" },
+      }),
+    ).toThrow(/target/u);
+  });
+
+  it("accepts a call the proof refuses only while it falls through", () => {
+    const returning = { terminal: false };
+    expect(() =>
+      assertRiscvFarCall({ ...RETURNING, ...returning }),
+    ).not.toThrow();
+    expect(() => assertRiscvFarCall({ ...REPAIRED, ...returning })).toThrow(
+      /Listing flow/u,
+    );
+    expect(() =>
+      assertRiscvFarCall({ ...reading("COMPUTED_CALL", [], []), ...returning }),
+    ).toThrow(/successors/u);
+    expect(() =>
+      assertRiscvFarCall({
+        ...reading("COMPUTED_CALL", ["0x11680"], [TERMINAL_LIMITATION]),
+        ...returning,
+      }),
+    ).toThrow(/A limitation/u);
+  });
+});
+
 describe("RISC-V ilp32 conformance checks", () => {
   it("keeps every call-site word at its storage location", () => {
     expect(() => assertRiscvAbiTableConsistent("ilp32")).not.toThrow();
@@ -601,7 +819,6 @@ describe("RISC-V ilp32 conformance checks", () => {
       new Set(["rea_riscv_abi_caller"]),
     );
     expect(() => assertRiscvCallSites("ilp32", calls)).not.toThrow();
-    // The variadic pairs skip a1, which still holds the stack argument.
     expect(calls[8]?.words).toMatchObject({
       a1: { word: 19 },
       a3: { word: 0x40318000 },
@@ -615,7 +832,6 @@ describe("RISC-V ilp32 conformance checks", () => {
     expect(() =>
       assertRiscvCallSites("ilp32", parseRiscvCallSites(moved)),
     ).toThrow(/rea_riscv_abi_pick: a1/u);
-    // The long double copy that a1 points at must hold 22.5L's words.
     const copied = LISTING.replace("lui a1, 0x40037", "lui a1, 0x40038");
     expect(() =>
       assertRiscvCallSites("ilp32", parseRiscvCallSites(copied)),
@@ -655,7 +871,6 @@ describe("RISC-V ilp32 conformance checks", () => {
     expect(() =>
       stripped(STRIPPED.replaceAll("undefined8@", "ulonglong@")),
     ).not.toThrow();
-    // A register-pair return that loses its high word is refused.
     expect(() =>
       stripped(
         STRIPPED.replace(
@@ -727,7 +942,6 @@ describe("RISC-V ilp32f conformance checks", () => {
       ),
     ]);
     expect(() => assertRiscvCallSites("ilp32f", calls)).not.toThrow();
-    // A byte store read back by lbu, and float registers set by fmv.w.x.
     expect(calls[10]?.words).toMatchObject({
       a0: { word: 42 },
       fa0: { word: 0x41b40000 },
@@ -775,7 +989,6 @@ describe("RISC-V ilp32f conformance checks", () => {
       });
     expect(() => assertRiscvStorage("ilp32f", derived)).not.toThrow();
     expect(() => stripped(SINGLE_STRIPPED)).not.toThrow();
-    // A stripped float-pair return that loses its high word is refused.
     expect(() =>
       stripped(
         SINGLE_STRIPPED.replace(
@@ -788,17 +1001,14 @@ describe("RISC-V ilp32f conformance checks", () => {
       Object.keys(RISCV_ABIS.ilp32f.functions),
     );
     for (const [label, wrong] of [
-      // The integer part first: the float takes the more significant word.
       [
         "flagged",
         "rea_riscv_abi_flagged rea_riscv_abi_flagged@a0:4,fa0:4 | value:rea_riscv_abi_flagged@a0:4,fa0:4 | scale:float@fa1:4",
       ],
-      // Ghidra's stock ilp32d model joins a float and an int into a pair.
       [
         "tagged",
         "rea_riscv_abi_tagged rea_riscv_abi_tagged@a1:4,a0:4 | value:rea_riscv_abi_tagged@a1:4,a0:4 | tag:int@a2:4",
       ],
-      // Stock float entries take a double whole.
       [
         "wide",
         "rea_riscv_abi_wide double@fa0:8 | a:double@fa0:8 | sel:int@a0:4",
@@ -844,7 +1054,6 @@ describe("RISC-V ilp32f conformance checks", () => {
         SINGLE_ADDRESSES,
       ),
     ).toThrow(/rea_riscv_abi_flagged call arguments/u);
-    // A typed caller names no register value outside a prototype.
     expect(() =>
       assertRiscvCaller(
         "ilp32f",

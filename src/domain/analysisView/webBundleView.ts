@@ -3,13 +3,13 @@ import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import {
   webBundleAnalysisSchema,
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
-import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { selectByteBoundedViewRowsWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -18,14 +18,15 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
@@ -111,17 +112,8 @@ export const webBundleViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
 
-/**
- * Call sites each source unknown repeats on every summary and page. The
- * shared fields are copied into every view before the page budget applies,
- * so per-call detail stays a small prefix; the parent keeps every call site.
- */
 const VIEW_CALL_SITES = 20;
 
-/**
- * A web bundle's unknowns as views repeat them: per-call detail is a prefix,
- * with the count of call sites only the parent Evidence lists.
- */
 export const webBundleViewSourceUnknownsSchema = z.array(
   webBundleAnalysisSchema.shape.unknowns.element.extend({
     call_sites_omitted: z.int().min(1).exactOptional(),
@@ -132,14 +124,12 @@ const viewSourceUnknowns = (
   unknowns: WebBundleAnalysis["unknowns"],
 ): z.output<typeof webBundleViewSourceUnknownsSchema> =>
   unknowns.map((unknown) => {
-    if (unknown.call_sites === undefined) return unknown;
-    const { items, omitted } = boundedList(unknown.call_sites, VIEW_CALL_SITES);
-    return omitted === 0
-      ? unknown
-      : { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
+    const sites = unknown.call_sites;
+    if (sites === undefined || sites.length <= VIEW_CALL_SITES) return unknown;
+    const { items, omitted } = boundedList(sites, VIEW_CALL_SITES);
+    return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
-/** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -150,23 +140,13 @@ export const projectWebBundleView = (
   if (selected === undefined)
     return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
   if (parent.operation !== "analyze_web_bundle")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message: "Web-bundle views require analyze_web_bundle Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Web-bundle views require analyze_web_bundle Evidence.",
     );
 
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report: WebBundleAnalysis = parsed.value;
-
-  const sourceLimitations = [
-    ...new Set([...parent.limitations, ...report.limitations]),
-  ];
 
   const shared = {
     ...viewParentIdentity(parent, "analyze_web_bundle"),
@@ -174,11 +154,7 @@ export const projectWebBundleView = (
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
     source_unknowns: viewSourceUnknowns(report.unknowns),
-    limitations: boundedViewMessages(
-      sourceLimitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       [
         "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
@@ -197,68 +173,65 @@ export const projectWebBundleView = (
       { collection },
     );
 
-  const buildSummary = (): z.output<typeof webBundleSummarySchema> => ({
-    target_url: report.capture.target_url,
-    target_origin: report.capture.target_origin,
-    scripts_observed: report.capture.scripts_observed,
-    scripts_analyzed: report.capture.scripts_analyzed,
-    counts: {
-      endpoints: report.observations.endpoints.length,
-      inferences: report.inferences.length,
-      endpoint_candidates: report.inferences.reduce(
-        (count, inference) =>
-          count + Number(inference.kind === "endpoint_candidate"),
-        0,
-      ),
-      chunks: report.observations.chunks.nodes.length,
-      routes: report.observations.routes.length,
-    },
-    completeness: report.completeness,
-    limitation_count: sourceLimitations.length,
-  });
-
-  if (selected.kind === "summary") {
-    const summary = buildSummary();
-    const result = {
-      kind: "summary" as const,
-      view: selected,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
+  if (selected.kind === "summary" || selected.collection === "summary") {
+    const finishSummary = <Page>(result: Page) =>
+      viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+        ? tooLarge("summary")
+        : ok(result);
+    const summary: z.output<typeof webBundleSummarySchema> = {
+      target_url: report.capture.target_url,
+      target_origin: report.capture.target_origin,
+      scripts_observed: report.capture.scripts_observed,
+      scripts_analyzed: report.capture.scripts_analyzed,
+      counts: {
+        endpoints: report.observations.endpoints.length,
+        inferences: report.inferences.length,
+        endpoint_candidates: report.inferences.reduce(
+          (count, inference) =>
+            count + Number(inference.kind === "endpoint_candidate"),
+          0,
+        ),
+        chunks: report.observations.chunks.nodes.length,
+        routes: report.observations.routes.length,
+      },
+      completeness: report.completeness,
+      limitation_count: new Set([...parent.limitations, ...report.limitations])
+        .size,
     };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge("summary")
-      : ok(result);
-  }
 
-  const view = selected;
-  if (view.collection === "summary") {
-    const summary = buildSummary();
-    const result = {
+    const coverage = completeWithinViewCoverage(1);
+    if (selected.kind === "summary")
+      return finishSummary({
+        kind: "summary" as const,
+        view: selected,
+        ...shared,
+        summary,
+        coverage,
+      });
+    return finishSummary({
       kind: "web-bundle" as const,
-      view,
+      view: selected,
       ...shared,
       completeness: report.completeness,
       items: [],
       summary,
       byte_limited: false,
-      coverage: completeWithinViewCoverage(1),
-    };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge("summary")
-      : ok(result);
+      coverage,
+    });
   }
 
-  type Item =
-    | z.output<typeof webBundleEndpointRowSchema>
-    | z.output<typeof webBundleInferenceRowSchema>;
+  const view = selected;
+  type Item = z.output<typeof webBundleViewItemsSchema>[number];
+  const indices = filterSet(view.indices);
+  const values = filterSet(view.values);
+  const scriptKeys = filterSet(view.script_keys);
   const fields = filterSet<string>(view.fields);
-  const deliverRows = <T>(
+  const deliverRows = <T extends object>(
     rows: readonly T[],
-    matches: ((row: T, source_index: number) => boolean) | undefined,
-    project: (row: T, source_index: number) => Item,
-    candidateIndices: ReadonlySet<number> | undefined,
+    collectionFilter: ReadonlySet<string> | undefined,
+    matches: (row: T) => boolean,
   ) => {
+    const filters = [values, scriptKeys, collectionFilter];
     const baseEnvelope = {
       ...shared,
       kind: "web-bundle" as const,
@@ -270,80 +243,59 @@ export const projectWebBundleView = (
       coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    const selectedRows = selectByteBoundedViewRows(
-      rows,
+    const selectedRows = selectByteBoundedViewRowsWithSingleRowFallback(
+      indices?.size === 0 || filters.some((filter) => filter?.size === 0)
+        ? []
+        : rows,
       view,
-      { matches, project, candidateIndices },
+      {
+        matches: filters.every((filter) => filter === undefined)
+          ? undefined
+          : matches,
+        project: (row, source_index): Item => ({
+          source_index,
+          ...pickSourceOrderedFields(row, fields),
+        }),
+        candidateIndices: indices,
+      },
       {
         parentEvidenceId: parent.evidenceId,
         envelope: baseEnvelope as unknown as JsonValue,
         facet: view.collection,
       },
     );
-    if (!selectedRows.ok) return tooLarge(view.collection);
 
-    const { rows: items, total, byte_limited } = selectedRows.value;
-    const result = {
-      ...baseEnvelope,
-      items: webBundleViewItemsSchema.parse(items),
-      byte_limited,
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    };
-
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge(view.collection)
-      : ok(result);
+    return ok(
+      byteBoundedItemsPage(baseEnvelope, {
+        ...selectedRows,
+        rows: webBundleViewItemsSchema.parse(selectedRows.rows),
+      }),
+    );
   };
 
   if (view.collection === "endpoints") {
-    const indices = filterSet(view.indices);
-    const values = filterSet(view.values);
-    const scriptKeys = filterSet(view.script_keys);
     const mechanisms = filterSet(view.mechanisms);
-
-    const filters = [values, scriptKeys, mechanisms];
     return deliverRows(
-      indices?.size === 0 || filters.some((filter) => filter?.size === 0)
-        ? []
-        : report.observations.endpoints,
-      filters.every((filter) => filter === undefined)
-        ? undefined
-        : (row) =>
-            (values === undefined || values.has(row.value)) &&
-            (scriptKeys === undefined ||
-              (row.script_keys !== undefined
-                ? row.script_keys.some((key) => scriptKeys.has(key))
-                : scriptKeys.has(row.location.script_key))) &&
-            (mechanisms === undefined || mechanisms.has(row.mechanism)),
-      (row, source_index) => ({
-        source_index,
-        ...pickSourceOrderedFields(row, fields),
-      }),
-      indices,
+      report.observations.endpoints,
+      mechanisms,
+      (row) =>
+        (values === undefined || values.has(row.value)) &&
+        (scriptKeys === undefined ||
+          (row.script_keys !== undefined
+            ? row.script_keys.some((key) => scriptKeys.has(key))
+            : scriptKeys.has(row.location.script_key))) &&
+        (mechanisms === undefined || mechanisms.has(row.mechanism)),
     );
   }
 
-  const indices = filterSet(view.indices);
   const kinds = filterSet(view.kinds);
-  const values = filterSet(view.values);
-  const scriptKeys = filterSet(view.script_keys);
-
-  const filters = [kinds, values, scriptKeys];
   return deliverRows(
-    indices?.size === 0 || filters.some((filter) => filter?.size === 0)
-      ? []
-      : report.inferences,
-    filters.every((filter) => filter === undefined)
-      ? undefined
-      : (row) =>
-          (kinds === undefined || kinds.has(row.kind)) &&
-          (values === undefined || values.has(row.value)) &&
-          (scriptKeys === undefined ||
-            row.basis.some((basis) => scriptKeys.has(basis.script_key))),
-    (row, source_index) => ({
-      source_index,
-      ...pickSourceOrderedFields(row, fields),
-    }),
-    indices,
+    report.inferences,
+    kinds,
+    (row) =>
+      (kinds === undefined || kinds.has(row.kind)) &&
+      (values === undefined || values.has(row.value)) &&
+      (scriptKeys === undefined ||
+        row.basis.some((basis) => scriptKeys.has(basis.script_key))),
   );
 };

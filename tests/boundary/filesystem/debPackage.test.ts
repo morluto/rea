@@ -1,3 +1,4 @@
+import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
 import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -52,6 +53,32 @@ it("reports malformed Debian package bytes as a target failure", async () => {
     failure: { kind: "malformed", format: "deb" },
   });
 });
+
+it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
+  "keeps the package report when the version epoch is invalid (%j)",
+  async (epoch) => {
+    const root = await createTestTempDirectory("rea-deb-epoch-");
+    const path = join(root, "hello.deb");
+    const raw = `${epoch}:2.03-1`;
+    const controlText = DEFAULT_CONTROL_TEXT.replace("1:2.03-1", raw);
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = createDebPackageService();
+    try {
+      const result = await service.inspect({ path });
+      if (!result.ok) throw result.error;
+      expect(result.value.normalized_result).toMatchObject({
+        control: {
+          package: "hello",
+          version: { raw, epoch: null, upstream: "2.03", revision: "1" },
+        },
+        issues: [{ kind: "malformed", field: "Version" }],
+        coverage: { status: "partial" },
+      });
+    } finally {
+      await service.close();
+    }
+  },
+);
 
 it("returns typed resource and cancellation failures", async () => {
   const root = await createTestTempDirectory("rea-deb-budget-");
@@ -152,20 +179,7 @@ it("reports typed cancellation and preserves partial control facts during XZ dat
   );
   const controller = new AbortController();
   const reason = new Error("caller cancelled during xz data decoding");
-  replaceXzBindingForTests({
-    status: "ready",
-    api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
-      decompressStream: () =>
-        new ReadableStream<Buffer>({
-          pull() {
-            controller.abort(reason);
-            throw reason;
-          },
-        }),
-    },
-  });
+  abortXzDecodeOnPull(controller, reason);
 
   const result = await createDebPackageService().inspect(
     { path },
@@ -283,3 +297,121 @@ for (const type of ["x", "g"] as const) {
     }
   });
 }
+
+it("restores fixed tar fields for a PAX deletion without changing later members", async () => {
+  const root = await createTestTempDirectory("rea-deb-pax-local-delete-");
+  const path = join(root, "local-delete.deb");
+  const bytes = debPackageFixture({
+    dataEntries: [
+      {
+        name: "global",
+        type: "g",
+        content: Buffer.concat([
+          paxRecord("path", "./global"),
+          paxRecord("linkpath", "global-target"),
+          paxRecord("uname", "global-user"),
+          paxRecord("gname", "global-group"),
+        ]),
+      },
+      {
+        name: "local",
+        type: "x",
+        content: Buffer.concat([
+          paxRecord("path", "./discarded"),
+          paxRecord("path", ""),
+          paxRecord("uname", ""),
+          paxRecord("gname", ""),
+          paxRecord("linkpath", ""),
+        ]),
+      },
+      {
+        name: "./first",
+        linkname: "first-target",
+        uname: "first-user",
+        gname: "first-group",
+      },
+      {
+        name: "./second",
+        linkname: "second-target",
+        uname: "second-user",
+        gname: "second-group",
+      },
+    ],
+  });
+  await writeFile(path, bytes);
+  const service = createDebPackageService();
+  try {
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      data_entries: [
+        {
+          path: "first",
+          link_target: "first-target",
+          user: "first-user",
+          group: "first-group",
+        },
+        {
+          path: "global",
+          link_target: "global-target",
+          user: "global-user",
+          group: "global-group",
+        },
+      ],
+    });
+  } finally {
+    await service.close();
+  }
+});
+
+it("frames regular-file payloads after a local PAX path deletion", async () => {
+  const root = await createTestTempDirectory("rea-deb-pax-file-delete-");
+  const path = join(root, "pax-files.deb");
+  const files = [
+    { name: "first", content: "a".repeat(513) },
+    { name: "second", content: "next" },
+  ];
+  const md5sums = files
+    .map(
+      ({ name, content }) =>
+        `${createHash("md5").update(content).digest("hex")}  ${name}\n`,
+    )
+    .join("");
+  await writeFile(
+    path,
+    debPackageFixture({
+      md5sums,
+      dataEntries: [
+        {
+          name: "local",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("path", "./discarded"),
+            paxRecord("path", ""),
+          ]),
+        },
+        ...files,
+      ],
+    }),
+  );
+  const service = createDebPackageService();
+  try {
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      data_entries: files.map(({ name, content }) => ({
+        path: name,
+        type: "file",
+        size: content.length,
+      })),
+      md5sums_cross_check: {
+        listed: 2,
+        present: 2,
+        missing_from_inventory: 0,
+        missing_from_md5sums: 0,
+      },
+    });
+  } finally {
+    await service.close();
+  }
+});

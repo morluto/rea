@@ -583,6 +583,10 @@ it.each([
   { path: "dir/space ", kind: "trailing dot or space" },
   { path: "dotted./file.txt", kind: "trailing dot or space" },
   { path: "spaced /file.txt", kind: "trailing dot or space" },
+  { path: "NUL", kind: "null device name" },
+  { path: "nul", kind: "null device name" },
+  { path: "NUL/inner.txt", kind: "null device name" },
+  { path: "sub/NuL", kind: "null device name" },
 ])(
   "refuses Windows $kind before materializing $path",
   async ({ path, kind }) => {
@@ -598,17 +602,18 @@ it.each([
           ? `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`
           : kind === "reserved name character"
             ? `Destination filesystem cannot represent ${JSON.stringify(path)}.`
-            : `Destination filesystem cannot represent ${JSON.stringify(path)}. Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.`;
+            : kind === "null device name"
+              ? `Destination filesystem cannot represent ${JSON.stringify(path)}. Windows paths open a name that is exactly NUL as the null device, so other programs would read nothing or fail to delete it. Leave this path out of the selection, or write the output on a non-Windows host.`
+              : `Destination filesystem cannot represent ${JSON.stringify(path)}. Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.`;
     try {
       const writing = tree.write(path, source, {
         sha256: createHash("sha256").update(bytes).digest("hex"),
         bytes: bytes.byteLength,
       });
-      // `PublishWebScripts` falls back to an isolated path on this class, so the
-      // type is part of the contract and not only the message.
       if (
         kind === "reserved name character" ||
-        kind === "trailing dot or space"
+        kind === "trailing dot or space" ||
+        kind === "null device name"
       )
         await expect(writing).rejects.toBeInstanceOf(
           DestinationPathUnrepresentableFailure,
@@ -631,9 +636,10 @@ it.each([
   "a.b.c",
   "naïve.txt",
   "CONIN$notes.txt",
-  // Device names stay accepted: Node creates them as ordinary files.
   "drivers/aux.c",
   "docs/CON",
+  "NUL.txt",
+  "nul_data",
   ".hidden",
 ])("materializes the Windows-representable name %j", async (path) => {
   const parent = await createTestTempDirectory("rea-safe-output-portable-");

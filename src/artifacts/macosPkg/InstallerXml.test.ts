@@ -18,7 +18,7 @@ const distribution = (installKBytes: string): Buffer =>
 const installKBytesOf = (installKBytes: string): number | null => {
   const parsed = parseDistributionXml(distribution(installKBytes));
   if (!parsed.ok) throw new Error("Distribution fixture did not parse");
-  return parsed.value.pkgRefs[0]?.installKBytes ?? null;
+  return parsed.value.pkg_refs[0]?.install_kbytes ?? null;
 };
 
 it("keeps installKBytes up to the uint32 maximum", () => {
@@ -44,8 +44,8 @@ it("counts check script length in UTF-8 bytes", () => {
     ),
   );
   if (!parsed.ok) throw new Error("Distribution fixture did not parse");
-  expect(parsed.value.installationCheckScriptBytes).toBe(7);
-  expect(parsed.value.volumeCheckScriptBytes).toBe(8);
+  expect(parsed.value.installation_check_script_bytes).toBe(7);
+  expect(parsed.value.volume_check_script_bytes).toBe(8);
 });
 
 it("refuses installer XML with an unrelated root element", () => {
