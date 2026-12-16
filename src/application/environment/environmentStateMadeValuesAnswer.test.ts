@@ -127,18 +127,24 @@ it("keeps counters for slash-bearing made object paths independent", () => {
   expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
     served: true,
   });
-  const receipt = objectBody(
-    tasks.answer("post_projects_tasks_by_id", {
-      id: "5",
-      body: { title: "Check the lantern" },
-    }).body,
-  );
-  const created = objectBody(
-    tasks.answer("get_tasks_by_id", { id: String(receipt["id"]) }).body,
-  );
-  expect(created).toMatchObject({
+  const create = (title: string) => {
+    const receipt = objectBody(
+      tasks.answer("post_projects_tasks_by_id", {
+        id: "5",
+        body: { title },
+      }).body,
+    );
+    return objectBody(
+      tasks.answer("get_tasks_by_id", { id: String(receipt["id"]) }).body,
+    );
+  };
+  expect(create("Check the lantern")).toMatchObject({
     subscription: { "entry/id": 21 },
     "subscription/entry": { id: 121 },
+  });
+  expect(create("Replace the wick")).toMatchObject({
+    subscription: { "entry/id": 22 },
+    "subscription/entry": { id: 122 },
   });
 });
 
