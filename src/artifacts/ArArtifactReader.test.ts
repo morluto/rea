@@ -126,7 +126,7 @@ it("discloses symbol and name tables outside their leading positions", async () 
       status: "unknown",
       limitations: [
         "1 ar member name(s) could not be decoded or represented as safe paths.",
-        "1 ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were available for name resolution but not inventoried as members.",
+        "1 ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.",
       ],
     },
   ]);
@@ -221,6 +221,31 @@ it("discloses symbol and name tables outside their leading positions", async () 
   expect([...consecutiveTables.contents]).toEqual([["other.o", "one"]]);
   expect(consecutiveTables.coverage[0]?.status).toBe("unknown");
   expect(consecutiveTables.coverage[0]?.limitations).toHaveLength(1);
+
+  const afterEc = await inspect(
+    arFile(
+      arMember("/", "first"),
+      arMember("/", "second"),
+      arMember("/<ECSYMBOLS>/", "ec-index"),
+      arMember("//", "long.o/\n"),
+      arMember("/0", "one"),
+    ),
+  );
+  expect([...afterEc.contents]).toEqual([["long.o", "one"]]);
+  expect(afterEc.metadata?.symbol_tables).toBe(3);
+  expect(afterEc.coverage[0]?.status).toBe("unknown");
+  expect(afterEc.coverage[0]?.limitations).toHaveLength(1);
+
+  const bsdImpersonator = await inspect(
+    arFile(
+      arMember("/", "index"),
+      arMember("#1/1", "/data"),
+      arMember("real.o/", "real"),
+    ),
+  );
+  expect([...bsdImpersonator.contents]).toEqual([["real.o", "real"]]);
+  expect(bsdImpersonator.metadata?.symbol_tables).toBe(1);
+  expect(bsdImpersonator.coverage[0]?.status).toBe("unknown");
 
   const thin = await inspect(
     Buffer.concat([

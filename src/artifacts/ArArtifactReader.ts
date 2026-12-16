@@ -8,7 +8,7 @@ import {
   AR_MAGIC,
   arArchiveKind,
   readArHeader,
-  AR_SYMBOL_NAMES,
+  AR_BSD_SYMBOL_NAMES,
   COFF_EC_INDEX,
   arInlineName,
   ArNameTable,
@@ -98,6 +98,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let misplacedNameTables = 0;
     let seenOrdinaryMember = false;
     let firstSymbolName: string | undefined;
+    let seenEcIndex = false;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -178,7 +179,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
           ? name.value
           : name.kind === "bsd-inline" &&
               sourcePath !== null &&
-              AR_SYMBOL_NAMES.has(sourcePath)
+              AR_BSD_SYMBOL_NAMES.has(sourcePath)
             ? sourcePath
             : undefined;
       const isSymbolTable =
@@ -203,10 +204,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
-        if (seenOrdinaryMember || nameTable !== undefined)
+        if (seenOrdinaryMember || seenEcIndex || nameTable !== undefined)
           misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
+        if (symbolName === COFF_EC_INDEX) seenEcIndex = true;
         firstSymbolName ??= symbolName;
         symbolTables += 1;
         if (
@@ -280,7 +282,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       );
     if (misplacedNameTables > 0)
       limitations.push(
-        `${String(misplacedNameTables)} ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were available for name resolution but not inventoried as members.`,
+        `${String(misplacedNameTables)} ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.`,
       );
 
     return {
