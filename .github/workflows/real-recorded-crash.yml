@@ -45,7 +45,7 @@ jobs:
       matrix:
         image: ["ubuntu:24.04", "debian:trixie-slim"]
     container:
-      image: public.ecr.aws/docker/library/${{ matrix.image }}
+      image: mirror.gcr.io/library/${{ matrix.image }}
     steps:
       - name: Install fixture and debugger prerequisites in the disposable container
         shell: bash
