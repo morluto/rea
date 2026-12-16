@@ -16,7 +16,6 @@
   "tests/acceptance/espImageCli.test.ts + tests/boundary/mcp/espImageMcp.test.ts": 1,
   "tests/acceptance/firmwareContainersCli.test.ts + tests/boundary/mcp/firmwareContainersMcp.test.ts": 1,
   "tests/acceptance/goBinaryCli.test.ts + tests/boundary/mcp/goBinaryMcp.test.ts": 1,
-  "tests/acceptance/gpuAssetHeadersCli.test.ts + tests/boundary/mcp/gpuAssetHeadersMcp.test.ts": 1,
   "tests/acceptance/kernelModuleCli.test.ts + tests/boundary/mcp/kernelModuleMcp.test.ts": 1,
   "tests/acceptance/mavenGradleMetadataCli.test.ts + tests/boundary/mcp/mavenGradleMetadataMcp.test.ts": 1,
   "tests/acceptance/nativeInitializersCli.test.ts + tests/boundary/mcp/nativeInitializersMcp.test.ts": 1,
