@@ -228,3 +228,19 @@ for (const prefix of ["", "0\n"]) {
     ]);
   });
 }
+
+it("bounds storage for thousands of one-byte fragments and preserves their order", () => {
+  const count = 32768;
+  const lines = new Utf8NdjsonLineBuffer(() => count);
+  const byte = Buffer.alloc(1);
+  for (let index = 0; index < count; index++) {
+    byte[0] = index % 2 === 0 ? 97 : 98;
+    for (const line of lines.pushRaw(byte))
+      throw new Error(JSON.stringify(line));
+  }
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(count * 2);
+  expect(texts(lines.push(Buffer.from("\n")))).toEqual([
+    "ab".repeat(count / 2),
+  ]);
+  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});
