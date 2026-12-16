@@ -23,6 +23,8 @@ function assets({ markdownStatus = 200 } = {}) {
             : markdown
               ? markdownStatus
               : 200;
+        // A static asset revalidation need not carry representation headers.
+        if (status === 304) delete headers["Content-Type"];
         return new Response(
           request.method === "HEAD" || status === 304
             ? null
@@ -124,17 +126,20 @@ await test("missing Markdown keeps HTML, and asset redirects and missing routes 
   }
 });
 
-await test("a Markdown-preferring client keeps the HTML validator when the sidecar is missing", async () => {
-  const response = await fetchAsset(
-    "/guide/",
-    {
-      headers: { Accept: "text/markdown", "If-None-Match": '"html"' },
-    },
-    { markdownStatus: 404 },
-  );
-  assert.equal(response.status, 304);
-  assert.equal(response.headers.get("ETag"), '"html"');
-  assert.equal(await response.text(), "");
+await test("HTML validators still work when the Markdown sidecar is missing", async () => {
+  for (const accept of ["text/html", "text/markdown"]) {
+    const response = await fetchAsset(
+      "/guide/",
+      {
+        headers: { Accept: accept, "If-None-Match": '"html"' },
+      },
+      { markdownStatus: 404 },
+    );
+    assert.equal(response.status, 304);
+    assert.equal(response.headers.get("ETag"), '"html"');
+    assert.equal(response.headers.get("Vary"), null);
+    assert.equal(await response.text(), "");
+  }
 });
 
 await test("methods other than GET and HEAD skip Markdown negotiation", async () => {

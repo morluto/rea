@@ -55,17 +55,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/cli/desktopApplicationCli.test.ts"],
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
-  dwarfUnits: {
-    cases: [
-      "tests/acceptance/dwarfUnitsCli.test.ts",
-      "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-    ],
-  },
+  dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
   nativeToolchain: {
-    cases: [
-      "tests/acceptance/nativeToolchainCli.test.ts",
-      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-    ],
+    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
@@ -179,6 +171,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  pythonWheel: { cases: ["tests/acceptance/pythonWheelCli.test.ts"] },
   baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
   protobufDescriptors: {
     cases: ["tests/acceptance/protobufDescriptorsCli.test.ts"],

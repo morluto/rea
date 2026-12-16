@@ -11,6 +11,7 @@ import {
   loadWindowsOwnedProcessClass,
   superviseWindowsOwnedProcess,
 } from "../../scripts/lib/windows-owned-command.mjs";
+import { launcherFailureOf } from "../../src/process/launchFailure.js";
 import { requireWindowsNativeAuthority } from "../../src/windows/WindowsNativeLoader.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
@@ -133,6 +134,45 @@ it.runIf(process.platform === "win32")(
   },
 );
 
+it.runIf(process.platform === "win32")(
+  "reports a command that resolves to no file as Node's spawn ENOENT",
+  async () => {
+    const directory = await createTestTempDirectory(
+      "rea-owned-command-missing-",
+    );
+    let launches = 0;
+    class CaptureOwnedProcess {
+      constructor() {
+        launches += 1;
+      }
+    }
+    const start = (command: string) =>
+      createWindowsOwnedCommand({
+        WindowsOwnedProcess: CaptureOwnedProcess as never,
+        command,
+        arguments: ["sample"],
+        cwd: directory,
+        environment: { PATH: directory, PATHEXT: ".EXE;.CMD" },
+      });
+
+    for (const command of ["rea-missing-tool", ".\\rea-missing-tool.exe"])
+      expect(() => start(command)).toThrow(
+        expect.objectContaining({
+          message: `spawn ${command} ENOENT`,
+          code: "ENOENT",
+          syscall: `spawn ${command}`,
+          path: command,
+          spawnargs: ["sample"],
+        }),
+      );
+    expect(launches).toBe(0);
+
+    // An absolute path stays with the native owner, which reports its own errno.
+    start(join(directory, "rea-missing-tool.exe"));
+    expect(launches).toBe(1);
+  },
+);
+
 it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
   "passes cross-spawn's resolved executable %s to the native owner",
   (executable) => {
@@ -187,7 +227,7 @@ it("supervises protocol stdin errors until the owned job and stream close", asyn
   const WindowsOwnedProcess = await loadWindowsOwnedProcessClass();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
-    command: "ignored.exe",
+    command: "C:\\ignored.exe",
     arguments: [],
     stdin: "pipe",
     cwd: undefined,
@@ -509,6 +549,28 @@ it
           },
         ),
       ).resolves.toEqual({ stdout: "0", stderr: "" });
+    } finally {
+      await commands.close();
+    }
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "gives a verifier a missing command as a launch refusal",
+  async () => {
+    const commands = await createVerifierCommands();
+    try {
+      const failure: unknown = await commands
+        .exec("rea-missing-tool", ["version"], { timeout: 10_000 })
+        .then(
+          () => undefined,
+          (cause: unknown) => cause,
+        );
+      expect(launcherFailureOf(failure)).toMatchObject({
+        kind: "missing",
+        code: "ENOENT",
+        executable: "rea-missing-tool",
+      });
     } finally {
       await commands.close();
     }

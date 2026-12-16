@@ -3,7 +3,8 @@ import type {
   GpuLocation,
 } from "../domain/gpu/gpuCodeObjects.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import { amdCount, amdRecord, amdString } from "./AmdGpuMetadata.js";
+import { amdCount, amdRecord } from "./AmdGpuMetadata.js";
+import { stringOrNull } from "../domain/stringOrNull.js";
 import { rejectGpu } from "./GpuSource.js";
 
 type Pipeline = GpuAmdPalMetadata["pipelines"][number];
@@ -109,7 +110,7 @@ export class AmdPalMetadataReader {
 
   #string(row: Record<string, unknown>, key: string, where: string) {
     if (!Object.hasOwn(row, key)) return null;
-    const value = amdString(row[key]);
+    const value = stringOrNull(row[key]);
     if (value === null)
       this.#limit(`${where} ${key} is not a string; it remains unknown`);
     return value;
@@ -147,7 +148,7 @@ export class AmdPalMetadataReader {
   ): string[] | null {
     if (!Object.hasOwn(shader, ".hardware_mapping")) return null;
     const value = shader[".hardware_mapping"];
-    const stages = Array.isArray(value) ? value.map(amdString) : null;
+    const stages = Array.isArray(value) ? value.map(stringOrNull) : null;
     if (stages === null || stages.includes(null))
       rejectGpu(`${where} .hardware_mapping is not an array of strings`);
     return stages as string[];

@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
@@ -19,6 +20,30 @@ interface ClientConfigPathFileSystem {
 const systemFileSystem: ClientConfigPathFileSystem = { lstat, realpath };
 
 /**
+ * Windows has no process.getuid, so ownership there comes from the bundled
+ * native authority (#19466). An unavailable authority or a failed native
+ * lookup stays unverified (undefined); callers refuse, never admit.
+ */
+const systemWindowsOwnerChecker = (path: string): boolean | undefined => {
+  const loaded = systemWindowsNativeAuthority();
+  if (!loaded.available) return undefined;
+  try {
+    const observed: unknown = loaded.authority.call(
+      "config_path_owner_is_current_user",
+      [path],
+    );
+    return (
+      typeof observed === "object" &&
+      observed !== null &&
+      "owned" in observed &&
+      observed.owned === true
+    );
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * Resolve one stable transaction path for a configuration file.
  * An existing user-owned config symlink resolves to its target file.
  * Parent-directory aliases resolve for regular and missing files, so a
@@ -28,7 +53,9 @@ const systemFileSystem: ClientConfigPathFileSystem = { lstat, realpath };
 export const resolveClientConfigTransactionPath = async (
   requestedPath: string,
   fileSystem: ClientConfigPathFileSystem = systemFileSystem,
+  windowsOwnerChecker?: (path: string) => boolean | undefined,
 ): Promise<string | undefined> => {
+  const isOwnedByCurrentUser = windowsOwnerChecker ?? systemWindowsOwnerChecker;
   let requestedStats: ClientConfigPathStats | undefined;
   try {
     requestedStats = await fileSystem.lstat(requestedPath);
@@ -36,7 +63,12 @@ export const resolveClientConfigTransactionPath = async (
     if (!isEnoentError(cause)) return undefined;
   }
   if (requestedStats?.isSymbolicLink() === true)
-    return resolveOwnedConfigSymlink(requestedPath, requestedStats, fileSystem);
+    return resolveOwnedConfigSymlink(
+      requestedPath,
+      requestedStats,
+      fileSystem,
+      isOwnedByCurrentUser,
+    );
   return canonicalRegularConfigPath(requestedPath, fileSystem);
 };
 
@@ -44,12 +76,20 @@ const resolveOwnedConfigSymlink = async (
   requestedPath: string,
   requestedStats: ClientConfigPathStats,
   fileSystem: ClientConfigPathFileSystem,
+  isOwnedByCurrentUser: (path: string) => boolean | undefined,
 ): Promise<string | undefined> => {
+  if (fileSystem.realpath === undefined) return undefined;
+
+  // Windows has no process.getuid. Its owner check is a native fallback that
+  // asks the bundled windows authority; POSIX keeps the UID comparison.
   const currentUid =
     typeof process.getuid === "function" ? process.getuid() : undefined;
+  const ownedByCurrentUser = (path: string, uid: number | undefined): boolean =>
+    currentUid === undefined
+      ? isOwnedByCurrentUser(path) === true
+      : uid === currentUid;
   if (
-    currentUid === undefined ||
-    requestedStats.uid !== currentUid ||
+    !ownedByCurrentUser(requestedPath, requestedStats.uid) ||
     fileSystem.realpath === undefined
   )
     return undefined;
@@ -57,7 +97,8 @@ const resolveOwnedConfigSymlink = async (
   try {
     const canonicalPath = await fileSystem.realpath(requestedPath);
     const targetStats = await fileSystem.lstat(canonicalPath);
-    return targetStats.isFile?.() === true && targetStats.uid === currentUid
+    return targetStats.isFile?.() === true &&
+      ownedByCurrentUser(canonicalPath, targetStats.uid)
       ? canonicalPath
       : undefined;
   } catch (cause: unknown) {

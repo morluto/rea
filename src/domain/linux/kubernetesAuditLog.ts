@@ -1,3 +1,4 @@
+import { stringOrNull } from "../stringOrNull.js";
 import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import {
@@ -66,9 +67,6 @@ export interface KubernetesAuditInventory {
   readonly metadata: KubernetesAuditLines;
   readonly limitations: readonly string[];
 }
-
-const stringOrNull = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;
 
 const stringArrayOrNull = (value: unknown): readonly string[] | null =>
   Array.isArray(value) &&

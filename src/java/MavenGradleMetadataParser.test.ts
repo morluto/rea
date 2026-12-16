@@ -315,6 +315,42 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
 });
 
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
+});
+
 it("lists every property in a compound CI-friendly version", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
@@ -881,6 +917,51 @@ it("refuses empty and non-metadata files", () => {
   expectFailure("not xml or json", "unsupported");
 });
 
+it("does not present a partial repeated-name count as the full required budget", async () => {
+  const root = await createTestTempDirectory("rea-gradle-partial-count-");
+  const path = join(root, "demo.module");
+  await writeFile(
+    path,
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: { group: "example", module: "demo", version: "1" },
+      variants: ["aaaa", "bbbb"].map((name) => ({
+        name,
+        dependencies: ["one", "two"].map((module) => ({
+          group: "example",
+          module,
+          version: { requires: "1" },
+        })),
+      })),
+    }),
+  );
+  const provider = new MavenGradleMetadataProvider();
+  try {
+    for (const maximum of [7, 8]) {
+      const result = await provider.inspect({
+        path,
+        max_file_bytes: 4096,
+        report_limits: { repeated_variant_name_chars: maximum },
+      });
+      if (result.ok) throw new Error("Expected a partial count refusal");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.details?.limit).toMatchObject({
+        parameter: "report_limits.repeated_variant_name_chars",
+        effective_value: maximum,
+      });
+      expect(projected.details?.limit).not.toHaveProperty("required_value");
+    }
+    const admitted = await provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { repeated_variant_name_chars: 16 },
+    });
+    if (!admitted.ok) throw admitted.error;
+  } finally {
+    await provider.close();
+  }
+});
+
 // A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
 // characters, past the fixed allowance, from about 300 KB of input.
 const repeatedVariantModule = () =>
@@ -1263,6 +1344,12 @@ it("rejects malformed decoded Gradle text without restricting unrelated variant 
   for (const value of [null, 42, false, {}, []]) {
     expectFailure(moduleText({}, { version: value }), "malformed");
     expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
     for (const key of ["org.gradle.category", "org.gradle.usage"])
       expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
   }

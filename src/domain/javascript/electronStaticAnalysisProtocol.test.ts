@@ -306,6 +306,15 @@ describe("Electron protocol calls that register nothing", () => {
       'protocol.interceptHttpProtocol("https");',
     ],
     [
+      "a generic handler without a callback",
+      'protocol.registerProtocol("app");',
+    ],
+    [
+      "a generic interceptor with a null callback",
+      'protocol.interceptProtocol("https", null);',
+    ],
+    ["a generic interceptor removal", 'protocol.uninterceptProtocol("https");'],
+    [
       "a privileged scheme object outside an array",
       'protocol.registerSchemesAsPrivileged({ scheme: "app" });',
     ],
@@ -338,6 +347,28 @@ describe("Electron protocol calls that register nothing", () => {
       `),
     ).toMatchObject([
       { scheme: literal("app"), enabled_privileges: ["secure"] },
+    ]);
+  });
+});
+
+describe("Electron generic protocol registration APIs", () => {
+  it("records registerProtocol as a handler and interceptProtocol as an interceptor", () => {
+    // Both are exported on the module and on Protocol; handle() delegates to them.
+    const protocols = protocolsOf(`
+      const { protocol, session } = require("electron");
+      protocol.registerProtocol("app", (request, callback) => callback({ data: "ok" }));
+      session.defaultSession.protocol.interceptProtocol("https", forward);
+    `);
+    expect(
+      protocols.map(({ api, role, session, scheme }) => [
+        api,
+        role,
+        session,
+        scheme,
+      ]),
+    ).toEqual([
+      ["registerProtocol", "handler", "default-protocol", literal("app")],
+      ["interceptProtocol", "interceptor", "default-session", literal("https")],
     ]);
   });
 });

@@ -85,9 +85,13 @@ export default {
     // Every answer that does not negotiate Markdown must honor the caller's
     // own validators and ranges, which the probe may have removed.
     const url = new URL(request.url);
+    // A 304 may omit Content-Type; the Markdown sidecar still has to exist.
+    const isHtml =
+      original.headers.get("Content-Type")?.startsWith("text/html") ??
+      original.status === 304;
     if (
       ![200, 206, 304].includes(original.status) ||
-      !original.headers.get("Content-Type")?.startsWith("text/html") ||
+      !isHtml ||
       (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
     )
       return htmlFallback(original, request, probeChanged, env);

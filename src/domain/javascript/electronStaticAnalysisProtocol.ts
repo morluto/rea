@@ -36,8 +36,11 @@ const PRIVILEGE_NAMES = [
   "supportFetchAPI",
 ] as const;
 
+// `registerProtocol` and `interceptProtocol` are the generic callback APIs that
+// `handle` delegates to; the module and `Protocol` export both.
 const HANDLERS = new Set([
   "handle",
+  "registerProtocol",
   "registerFileProtocol",
   "registerHttpProtocol",
   "registerStringProtocol",
@@ -45,6 +48,7 @@ const HANDLERS = new Set([
   "registerStreamProtocol",
 ]);
 const INTERCEPTORS = new Set([
+  "interceptProtocol",
   "interceptFileProtocol",
   "interceptHttpProtocol",
   "interceptStringProtocol",

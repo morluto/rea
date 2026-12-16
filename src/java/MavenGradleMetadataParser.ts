@@ -1,3 +1,4 @@
+import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
 import {
@@ -143,10 +144,6 @@ const mavenModelVersion = (root: Element): string | null => {
     );
   return declared ?? namespaceVersion;
 };
-
-/** Keep Gradle JSON spelling for Evidence and exact comparisons. */
-const gradleText = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const gradleStringField = (value: unknown, field: string): string | null => {
   if (value === undefined || typeof value === "string")
@@ -455,6 +452,11 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  const attributes = gradleObject(value.attributes, "dependency.attributes");
+  const category = gradleStringField(
+    attributes?.["org.gradle.category"],
+    "dependency.attributes.org.gradle.category",
+  );
   // Gradle publishes artifact selectors on dependencies. Constraints only
   // describe version requirements.
   const selectorField = "thirdPartyCompatibility.artifactSelector";
@@ -493,6 +495,7 @@ const parseGradleDependency = <
     variant,
     bom_import: false,
     platform,
+    ...(category === null ? {} : { requested_category: category }),
   };
 };
 

@@ -1,5 +1,8 @@
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { z } from "zod";
 import pino from "pino";
 import { expect, it } from "vitest";
@@ -64,9 +67,7 @@ const harness = () => {
   );
   const registered = cliCommand(cli, "probe")?.definition;
   if (registered === undefined) throw new Error("probe was not registered");
-  const execute = Reflect.get(registered, "run") as (
-    value: unknown,
-  ) => Promise<unknown>;
+  const execute = commandPayload(registered);
   const parse = (key: "args" | "options", value: unknown) =>
     registered[key]!.parse(value);
   // A refused command sets the shared worker's exit status; restore it.

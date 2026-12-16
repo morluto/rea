@@ -189,6 +189,8 @@ cliTest(
           // The SDK validates the canonical schema before invoking the handler.
           expect(mcpError).toMatchObject({
             code: "invalid_request",
+            message:
+              "The arguments for MCP tool capture_browser_scenario do not match its input contract.",
             category: "invalid_input",
             retryable: false,
             recovery: { kind: "inspect_input_contract", operation: tool.name },

@@ -282,7 +282,13 @@ const SERVICE_TOOL_BINDINGS = {
     },
   })) satisfies Bind<FlutterBuildAnalysisService>,
   androidAnalysis: ((service, retention) => ({
-    ...contractServiceBindings(service, ["search_android_classes"]),
+    // AndroidAnalysisService records caller choices before applying paging
+    // defaults. SDK parsing here would turn an omitted limit into a selection.
+    ...contractServiceBindings(
+      service,
+      ["search_android_classes"],
+      "application",
+    ),
     trace_android_references: {
       admission: "sdk",
       run: (input, options) =>

@@ -661,7 +661,6 @@ it("classifies nested ESP images as containers by bytes", () => {
   expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual(
     classification("container", "esp-image"),
   );
-  // An unsupported ESP8266 image is a plain file, not a container.
   expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual(
     classification("resource", "file"),
   );
@@ -678,7 +677,6 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
   const dfu = dfuseFile({
     targets: [{ alternateSetting: 0, elements: [{ address: 0, data: [1] }] }],
   });
-  // The prefix alone is not DfuSe; the suffix is observed at the stream end.
   expect(classifyArtifactBytesAtPath("firmware/update.dfu", dfu)).toEqual(
     classification("resource", "file"),
   );
@@ -692,7 +690,6 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
       dfu.length,
     ),
   ).toMatchObject(classification("container", "dfuse"));
-  // Bytes the probe never saw may follow, so it reports no suffix at all.
   const partial = probe.finish(dfu.length + 1);
   expect(partial.suffix).toBeUndefined();
   expect(
@@ -707,7 +704,6 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
   expect(classifyArtifactBytesAtPath("media/disk.bin", bytes)).toEqual(
     classification("container", "iso9660"),
   );
-  // Routing needs only the signature; parsing reports the truncation.
   expect(
     classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
   ).toEqual(classification("container", "iso9660"));
@@ -761,7 +757,6 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual(
       classification("resource", "devicetree"),
     );
-  // The devicetree header owner refuses FDT v15, so those bytes stay a file.
   expect(
     classifyArtifactBytesAtPath(
       "firmware/board.dtb",

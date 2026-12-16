@@ -246,7 +246,63 @@ it("keeps the caller's home path segments instead of normalizing them", () => {
   );
 });
 
-it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
+it.skipIf(!posix)(
+  "checks the selected Swift tools at discovery and compiles only for launch",
+  async () => {
+    const directory = await createTestTempDirectory("rea-helper-discovery-");
+    const xcrun = await writeFakeXcrun(directory);
+    await chmod(xcrun.swiftc, 0o755);
+    const host = createSystemProcessOwnershipHost("darwin", process.env, {
+      darwinCompiler: { kind: "xcrun", executable: xcrun.executable },
+    });
+    try {
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(0);
+      await rm(xcrun.sdk, { recursive: true });
+      await expect(
+        host.prepare?.(undefined, "discovery"),
+      ).rejects.toMatchObject({
+        name: "DarwinProcessOwnershipInspectionError",
+      });
+      await mkdir(xcrun.sdk);
+      await host.prepare?.();
+      expect(await xcrun.compilations()).toBe(1);
+      await rm(xcrun.executable);
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(1);
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it.skipIf(!posix)(
+  "checks a direct Swift compiler without running it and notices a repair",
+  async () => {
+    const directory = await createTestTempDirectory("rea-direct-toolchain-");
+    const xcrun = await writeFakeXcrun(directory);
+    const host = createSystemProcessOwnershipHost("darwin", {
+      REA_DARWIN_SWIFTC_PATH: xcrun.swiftc,
+      SDKROOT: xcrun.sdk,
+    });
+    try {
+      await expect(
+        host.prepare?.(undefined, "discovery"),
+      ).rejects.toMatchObject({
+        name: "DarwinProcessOwnershipInspectionError",
+      });
+      await chmod(xcrun.swiftc, 0o755);
+      await host.prepare?.(undefined, "discovery");
+      expect(await xcrun.compilations()).toBe(0);
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+it
+  .skipIf(!posix)
+  .each(["cache lookup", "reader preparation", "toolchain discovery"] as const)(
   "cancels both stalled toolchain commands during %s",
   async (operation) => {
     const { create, xcrun, root } = await fixtureCache(
@@ -268,7 +324,9 @@ it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
     const result = (
       "lookup" in owner
         ? owner.lookup(controller.signal)
-        : owner.prepare(controller.signal)
+        : operation === "toolchain discovery"
+          ? owner.checkPrerequisites(controller.signal)
+          : owner.prepare(controller.signal)
     )
       .catch((cause: unknown) => cause)
       .finally(() => {
@@ -286,9 +344,21 @@ it.skipIf(!posix).each(["cache lookup", "reader preparation"] as const)(
         '["--show-sdk-path"]',
       ]);
       expect(settled).toBe(false);
+      let closed = false;
+      const closing =
+        operation === "toolchain discovery"
+          ? owner.close().then(() => {
+              closed = true;
+            })
+          : undefined;
+      if (closing !== undefined) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(closed).toBe(false);
+      }
       const cancelledAt = performance.now();
       controller.abort(reason);
       const outcome = await result;
+      await closing;
       if (operation === "cache lookup")
         expect(outcome).toEqual({ kind: "unavailable" });
       else

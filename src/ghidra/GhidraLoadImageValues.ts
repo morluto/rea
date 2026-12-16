@@ -1,3 +1,4 @@
+import { hexLiteral } from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
@@ -20,7 +21,6 @@ import {
   type GhidraComImportSelection,
 } from "./GhidraComImport.js";
 
-const address = (offset: number): string => `0x${offset.toString(16)}`;
 const GHIDRA_DOS_LOAD_VERIFICATION_LIMITATION =
   "Verification covers original/modified FileBytes, every initialized target-backed header/module mapping, relocation records and the external entry point. Ghidra relocation symbol names are retained observations, not independently verified. Mapping ends are inclusive.";
 const limitations = [
@@ -85,7 +85,7 @@ export const prepareGhidraDosLoadImage = (
     // The exact layout admits disjoint or identical writes, so later records
     // cannot change this final memory window.
     expectedRelocations.push({
-      address: address(loadSegment * 16 + moduleOffset),
+      address: hexLiteral(loadSegment * 16 + moduleOffset),
       segment: (loadSegment + segment) & 0xffff,
       offset,
       status: "APPLIED",
@@ -152,7 +152,7 @@ export const attestGhidraDosLoadImage = (
     targetSha256,
     modifiedSha256,
   );
-  const entryAddress = address(
+  const entryAddress = hexLiteral(
     ((loadSegment + header.entrySegment) & 0xffff) * 16 + header.entryOffset,
   );
   check("entry_points", [entryAddress], [...observations.entry_points].sort());
@@ -176,7 +176,7 @@ export const attestGhidraDosLoadImage = (
       (row) =>
         row.segment === null ||
         row.offset === null ||
-        address(row.segment * 16 + row.offset) !== row.address,
+        hexLiteral(row.segment * 16 + row.offset) !== row.address,
     ),
   );
   check(
@@ -269,14 +269,16 @@ const checkMappings = (
       start === null
         ? null
         : headerMapping
-          ? `HEADER:${address(start)}`
-          : address(loadBase + start - header.headerBytes);
+          ? `HEADER:${hexLiteral(start)}`
+          : hexLiteral(loadBase + start - header.headerBytes);
     const expectedEnd =
       start === null
         ? null
         : headerMapping
-          ? `HEADER:${address(start + mapping.length - 1)}`
-          : address(loadBase + start - header.headerBytes + mapping.length - 1);
+          ? `HEADER:${hexLiteral(start + mapping.length - 1)}`
+          : hexLiteral(
+              loadBase + start - header.headerBytes + mapping.length - 1,
+            );
     check(`${at}.start`, expectedStart, mapping.start, start, mapping.start);
     check(`${at}.end`, expectedEnd, mapping.end, start, mapping.end);
     check(
@@ -485,7 +487,7 @@ const checkComLoaderMappings = (
   check("code.block", "CODE", code?.block ?? null);
   check(
     "code.end",
-    address(0x100 + bytes.length - 1),
+    hexLiteral(0x100 + bytes.length - 1),
     code?.end ?? null,
     0,
     code?.end ?? null,
@@ -513,8 +515,6 @@ const checkComLoaderMappings = (
   );
 };
 
-const hexAddress = (value: bigint): string => `0x${value.toString(16)}`;
-
 /** Verify a caller-supplied raw-binary mapping against measured Ghidra import facts. */
 export const attestGhidraRawBinaryLoadImage = (
   snapshot: { readonly sha256: string; readonly bytes: number },
@@ -532,7 +532,7 @@ export const attestGhidraRawBinaryLoadImage = (
   );
   const { baseAddress, entryPoint } = rawLoad;
   const base = BigInt(baseAddress);
-  const last = hexAddress(base + BigInt(snapshot.bytes) - 1n);
+  const last = hexLiteral(base + BigInt(snapshot.bytes) - 1n);
   const { checks, check, checkSource } = createLoadImageChecks();
   const fileMappings = observations.mappings.filter(
     (item) => item.source_file_index !== null,

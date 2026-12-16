@@ -17,7 +17,6 @@ import {
 import { collectGraphqlSchemaFacts } from "./GraphqlSchemaFacts.js";
 import { collectGraphqlOperationFacts } from "./GraphqlOperationFacts.js";
 
-/** One syntax/model interpretation owns all declarations and field bindings. */
 export function* parseGraphqlContractSteps(
   schema: GraphqlSourceDocument,
   operations?: GraphqlSourceDocument,

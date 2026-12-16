@@ -799,6 +799,7 @@ describe("web bundle API classification parity", () => {
         response.headers.get("content-type");
         request?.headers.delete("cookie");
         new URL(location.href).searchParams.get("page");
+        const params = new URLSearchParams(location.search); params.get("code");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
@@ -817,7 +818,6 @@ describe("web bundle API classification parity", () => {
     ).toEqual([
       "../search",
       "/search",
-      "/users",
       "/v1/headers",
       "cache-key",
       "https://api.example.test/headers",

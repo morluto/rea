@@ -10,10 +10,10 @@ import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+import * as frames from "../../../src/rizin/RizinDebugFrames.js";
 import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import {
   createRizinCoverageHarness,
-  abortOnCheck,
   createInjectedProcess,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
@@ -320,18 +320,26 @@ it.skipIf(process.platform === "win32")(
       }),
     });
     if (!started.ok) throw started.error;
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "dr",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let captured: string | undefined;
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await wait(...args);
+      if (result.ok) {
+        captured = result.value.output;
+        controller.abort(reason);
+      }
+      return result;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "dr", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(captured).toBe("registers");
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
-    expect(registration).toHaveBeenCalledTimes(1);
     expect(result.error.capturedOutput?.stdout).toBe("registers");
     expect(result.error.partialObservation).toMatchObject({
       parameters: { session_id: started.value.session_id, command: "dr" },
@@ -354,19 +362,23 @@ it.skipIf(process.platform === "win32")(
     });
     if (!started.ok) throw started.error;
     const reason = { stage: "frame waiter installation" };
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "wait",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let installed = false;
+    spy.mockImplementationOnce((...args) => {
+      const session = args[0];
+      const pending = wait(...args);
+      installed = session.frameWaiters.length === 1;
+      controller.abort(reason);
+      return pending;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "wait", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(installed).toBe(true);
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(registration).toHaveBeenCalledTimes(2);
-    expect(registration).toHaveBeenCalledWith("abort", expect.any(Function), {
-      once: true,
-    });
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
     expect(result.error.capturedOutput?.stdout).toBe("");

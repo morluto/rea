@@ -99,6 +99,7 @@ interface QueuedRequest {
 /** FIFO that keeps the wire serialized until Hopper actually replies. */
 export class HopperRequestQueue {
   readonly #queue: QueuedRequest[] = [];
+  #draining = false;
   #active: QueuedRequest | undefined;
 
   constructor(private readonly send: RequestSender) {}
@@ -263,16 +264,23 @@ export class HopperRequestQueue {
   }
 
   #drain(): void {
-    if (this.#active !== undefined) return;
+    if (this.#draining || this.#active !== undefined) return;
+    this.#draining = true;
+    try {
+      // A synchronous send failure can release the wire before send returns.
+      while (this.#active === undefined && this.#queue.length > 0)
+        this.#startNext();
+    } finally {
+      this.#draining = false;
+    }
+  }
+
+  #startNext(): void {
     const entry = this.#queue.shift();
     if (entry === undefined) return;
-    if (this.#expireIfElapsed(entry)) {
-      this.#drain();
-      return;
-    }
+    if (this.#expireIfElapsed(entry)) return;
     if (entry.signal?.aborted === true) {
       this.#abandon(entry, { kind: "cancelled" });
-      this.#drain();
       return;
     }
     this.#active = entry;
@@ -285,7 +293,6 @@ export class HopperRequestQueue {
       if (this.#active === entry) {
         this.#active = undefined;
         this.#releaseWire(entry);
-        this.#drain();
       }
       return;
     }

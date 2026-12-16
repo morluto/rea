@@ -36,7 +36,7 @@ import {
   type AnalysisInputIssue,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
 import {
   MCP_INPUT_SCHEMA_SPELLING,
   renderInputSchemaRemediation,
@@ -769,7 +769,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
   private transportConstraintResult(
     operation: string,
     reason: string,
-    options: AnalysisErrorOptions & ResourceConstraintRecovery,
+    options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
     limits: Readonly<Record<string, JsonValue>>,
     targetContent: boolean,
   ): CallToolResult {
@@ -875,7 +875,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     // Correcting the arguments alone cannot succeed while the session would
     // still refuse the tool, so its recovery comes first.
     const refusal = this.currentToolAdmission()?.(tool);
-    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its advertised input schema.`;
+    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its input contract.`;
     const partitioned = partitionSdkDiagnostic(validation, groups, diagnostic);
     const issues = partitioned?.issues ?? groups?.flat();
     const error = new AnalysisInputError(

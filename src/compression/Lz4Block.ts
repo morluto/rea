@@ -4,10 +4,6 @@ import {
   rejectMalformedBinary as rejectLz4,
 } from "../domain/binaryContainer.js";
 import { decodeLz4BlockWithin } from "../domain/compression/lz4Block.js";
-/**
- * Raw LZ4 blocks (CUDA's 0x2000 mode, UnityFS blocks); not an LZ4 frame
- * decoder. `maximumBytes` is the caller's decoded-output budget.
- */
 export const decodeLz4Block = async (
   input: Buffer,
   expected: number,

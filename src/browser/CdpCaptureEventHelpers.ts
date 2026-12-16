@@ -17,11 +17,6 @@ const malformedCallFrame: MalformedCdpCallFrame = {
   _tag: "MalformedCdpCallFrame",
 };
 
-/**
- * The call site is the frame at position zero. An omitted stack has no call
- * site; a malformed stack or top frame stays unknown rather than promoting a
- * caller to the call site.
- */
 export const topCallFrame = (
   value: unknown,
 ): Result<UnknownRecord | undefined, MalformedCdpCallFrame> => {
@@ -58,11 +53,6 @@ export const exclusionReasonForUrl = (
       ? "disallowed_origin"
       : "unsupported_url";
 
-/**
- * Preserve omitted and invalid protocol offsets as unknown, never invented
- * coordinates. Columns follow the shared CDP resource-column policy, which
- * keeps a negative column Chrome reports.
- */
 export const cdpSourceCoordinates = (frame: UnknownRecord | undefined) => {
   const validLine = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -93,8 +83,6 @@ export const isJsonContentType = (
 export const isJsonMediaType = (value: string | null | undefined): boolean => {
   const mediaType =
     value === null || value === undefined ? null : mediaTypeEssence(value);
-  // CDP shape collection accepts structured JSON suffixes on any media type;
-  // replay's application-only JSON policy is a separate consumer decision.
   return (
     mediaType === "application/json" || mediaType?.endsWith("+json") === true
   );
@@ -126,8 +114,6 @@ export const consolePrimitive = (
     case "undefined":
       return { type, text: "undefined" };
     case "object":
-      // The protocol delivers `null` as an object with a `null` subtype. Its
-      // sentinel is already in the event, unlike an unexpanded remote object.
       return cdpStringValue(value.subtype) === "null"
         ? { type, text: "null" }
         : undefined;

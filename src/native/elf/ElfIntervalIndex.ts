@@ -1,3 +1,4 @@
+import { compareBigInt as compareBig } from "../../domain/compareBigInt.js";
 import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
 
 /** One half-open `[low, high)` range owned by `value`. */
@@ -6,9 +7,6 @@ export interface IndexedInterval<T> {
   readonly high: bigint;
   readonly value: T;
 }
-
-const compareBig = (left: bigint, right: bigint): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 /**
  * Builds a lookup that returns, for any key, the highest-priority interval

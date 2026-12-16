@@ -9,7 +9,11 @@ const RECORDS_PER_CHUNK = Math.floor(
   (CHUNK_BYTES - CHUNK_HEADER_BYTES) / RECORD_BYTES,
 );
 
-/** Fixture header checksum, excluding bytes 0x78 through 0x7f. */
+/** Fixture file-header checksum over its first 120 bytes. */
+export const evtxFileHeaderChecksum = (bytes: Buffer): number =>
+  crc32(bytes.subarray(0, 0x78));
+
+/** Fixture chunk header checksum, excluding bytes 0x78 through 0x7f. */
 export const evtxChunkChecksum = (bytes: Buffer): number =>
   crc32(
     Buffer.concat([
@@ -49,9 +53,13 @@ export const evtxLog = (
   }
   const header = Buffer.alloc(HEADER_BLOCK_BYTES);
   header.write("ElfFile\0", 0, "latin1");
+  header.writeBigInt64LE(BigInt(chunks.length - 1), 0x10);
+  header.writeBigUInt64LE(BigInt(records + 1), 0x18);
+  header.writeUInt32LE(128, 0x20);
   header.writeUInt16LE(2, 0x24);
   header.writeUInt16LE(3, 0x26);
   header.writeUInt16LE(HEADER_BLOCK_BYTES, 0x28);
   header.writeUInt16LE(chunks.length, 0x2a);
+  header.writeUInt32LE(evtxFileHeaderChecksum(header), 0x7c);
   return Buffer.concat([header, ...chunks, ...spareSlots]);
 };

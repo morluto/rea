@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import { javaScriptMemberMutationRefusal } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { parseReferenceSourceImports } from "./referenceSourceImportParsing.js";
 
@@ -74,11 +75,13 @@ it("keeps declaration-level imports when the member-mutation phase is refused", 
       source: "setting",
     },
   );
+  const recovery = analysisErrorRemediationAction(owner);
+  if (recovery === undefined)
+    throw new Error("expected typed member-mutation recovery");
   expect(
     refused.limitations.filter(
       (limitation) =>
-        limitation.includes("probe.js") &&
-        limitation.includes(owner.remediationAction ?? "<missing>"),
+        limitation.includes("probe.js") && limitation.includes(recovery),
     ),
   ).toHaveLength(1);
 });

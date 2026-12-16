@@ -17,6 +17,7 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
+import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 import { chmod, mkdtemp, open as openFile, rm, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -105,7 +106,6 @@ const apkLimitRefusal = (
   new AnalysisResourceConstraintError(operation, boundary, message, reported, {
     retryable: false,
     limit: flutterApkLimit(field, limits),
-    remediationAction: flutterApkLimitRecovery(field, limits),
   });
 
 /**
@@ -122,7 +122,8 @@ const sha256File = async (
   const owner = new AbortController();
   const marker = {};
   const abort = () => owner.abort(marker);
-  signal?.addEventListener("abort", abort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, abort);
   try {
     const stream = createReadStream(path, { signal: owner.signal });
     for await (const chunk of stream) {
@@ -135,7 +136,7 @@ const sha256File = async (
       throw cancelledBy(operation, carriedReason(signal?.reason));
     throw cause;
   } finally {
-    signal?.removeEventListener("abort", abort);
+    listener?.[Symbol.dispose]();
   }
 };
 
@@ -270,7 +271,6 @@ const readerLimitFailure = (
       cause,
       retryable: false,
       limit: flutterApkLimit("metadata_read_bytes", limits),
-      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
     },
   );
 };

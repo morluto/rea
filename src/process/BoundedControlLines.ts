@@ -25,6 +25,19 @@ export async function* readBoundedControlLines(
   let pendingBytes = 0;
   let oversized = false;
 
+  const append = (fragment: Uint8Array, count: number): Uint8Array => {
+    if (pending === undefined || pending.length < count) {
+      const capacity = Math.min(
+        maxBytes + 1,
+        Math.max(count, 2 * (pending?.length ?? 0)),
+      );
+      const grown = new Uint8Array(capacity);
+      if (pending !== undefined) grown.set(pending.subarray(0, pendingBytes));
+      pending = grown;
+    }
+    pending.set(fragment, pendingBytes);
+    return pending;
+  };
   const decode = (bytes: Uint8Array): BoundedControlLine => {
     if (bytes.length > maxBytes) return exceeded;
     try {
@@ -57,13 +70,11 @@ export async function* readBoundedControlLines(
           if (pending === undefined || pendingBytes === 0)
             yield decode(fragment.subarray(0, length));
           else {
-            pending.set(fragment, pendingBytes);
-            yield decode(pending.subarray(0, length));
+            yield decode(append(fragment, count).subarray(0, length));
           }
           pendingBytes = 0;
         } else if (fragment.length > 0) {
-          pending ??= new Uint8Array(maxBytes + 1);
-          pending.set(fragment, pendingBytes);
+          append(fragment, count);
           pendingBytes = count;
         }
       }

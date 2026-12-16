@@ -383,6 +383,44 @@ describe("evaluateTaskChecks", () => {
     );
   });
 
+  it("reports the first mismatched request in wide line checks", () => {
+    const file = "state.log";
+    const prefix = ["first", "second", "third", "fourth"];
+    const filler = Array.from({ length: 16 }, (_, index) => `filler-${index}`);
+    const view = textView(
+      [...prefix, "early hit", ...filler, "late hit"].join("\n"),
+    );
+    const outcomes = evaluateTaskChecks(
+      [
+        {
+          id: "present",
+          kind: "lines_present",
+          file,
+          lines: [...prefix, "missing-B", "missing-A", ...filler],
+        },
+        {
+          id: "absent",
+          kind: "lines_absent",
+          file,
+          lines: ["a", "b", "c", "d", "late hit", "early hit", ...filler],
+        },
+      ],
+      new Map([[file, { format: "text", view }]]),
+    );
+    expect(outcomes).toEqual([
+      {
+        id: "present",
+        passed: false,
+        description: 'state.log has no line "missing-B"',
+      },
+      {
+        id: "absent",
+        passed: false,
+        description: 'state.log still has the line "late hit"',
+      },
+    ]);
+  });
+
   it("marks a failure for want of a readable or whole view as undecided, apart from what a view shows", () => {
     const outcomes = evaluateTaskChecks(
       [
