@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { selectViewRows } from "./analysisView/selectViewRows.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
@@ -216,7 +217,11 @@ const recordSource = (source: EvidenceRecordSource, id?: string) => {
       hasEvidence,
     };
   }
-  const retained = new Set(source.records.map(({ evidence_id: id }) => id));
+  let retained: ReadonlySet<string> | undefined;
+  const hasEvidence = (link: string): boolean => {
+    retained ??= new Set(source.records.map(({ evidence_id: id }) => id));
+    return retained.has(link);
+  };
   return {
     records: source.records,
     total: source.records.length,
@@ -224,7 +229,7 @@ const recordSource = (source: EvidenceRecordSource, id?: string) => {
       "unknownRevisions" in source
         ? source.unknownRevisions
         : source.unknowns.length,
-    hasEvidence: (link: string) => retained.has(link),
+    hasEvidence,
   };
 };
 
@@ -320,19 +325,28 @@ export const selectEvidenceRecords = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
-  const records: Evidence[] = [];
+  const selected = selectedFilters(filters);
   const bundle = recordSource(source, filters.evidence_id);
-  let matching = 0;
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
-    if (matching >= offset && records.length < limit) records.push(evidence);
-    matching += 1;
-  }
+  const unfiltered =
+    Object.keys(selected).length === 0 &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    Number.isSafeInteger(limit) &&
+    limit >= 0;
+  const { rows: records, total: matching } = selectViewRows(
+    bundle.records,
+    { offset, limit },
+    unfiltered
+      ? undefined
+      : (evidence) => matchEvidence(evidence, filters) !== undefined,
+    (evidence) => evidence,
+  );
   const missing = records.flatMap(({ evidence_links: links }) =>
     links.filter((link) => !bundle.hasEvidence(link)),
   );
   return {
     kind: "evidence-record-selection",
-    filters: selectedFilters(filters),
+    filters: selected,
     total_retained_records: bundle.total,
     matching_records: matching,
     offset,
