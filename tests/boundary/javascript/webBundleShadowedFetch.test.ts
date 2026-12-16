@@ -10,13 +10,17 @@ it("distinguishes a local fetch parameter from the browser global", () => {
       url: "https://app.example.test/main.js",
       origin: "https://app.example.test",
       cdpHash: "a".repeat(40),
-      source: 'function local(fetch) { fetch("/api/local"); } fetch("/api/live");',
+      source:
+        'function local(fetch) { fetch("/api/local"); } fetch("/api/live");',
     },
   ]);
   const bundle = analyzeWebBundleFixture(inspection);
   const { endpoints } = bundle.observations;
   expect(bundle.inferences).not.toContainEqual(
-    expect.objectContaining({ kind: "endpoint_candidate", value: "/api/local" }),
+    expect.objectContaining({
+      kind: "endpoint_candidate",
+      value: "/api/local",
+    }),
   );
   expect(endpoints.map(({ value }) => value)).toEqual(["/api/live"]);
 });
