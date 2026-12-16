@@ -672,8 +672,6 @@ it("bounds decoding work by max_entries, not only the result", async () => {
 });
 
 it("does not let a wrapped start own later data-in-code entries", async () => {
-  // [0x100001000, 0x0] stays in the start list. An entry at 0x100001080 must
-  // keep index 0. The wrapped 0x0 must not own an earlier address either.
   const first = MACHO_TEXT_BASE + 0x1000n;
   const wrapped = await parse(
     machoFunctionStartsImage({

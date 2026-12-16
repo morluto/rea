@@ -540,7 +540,6 @@ describe("Bun installation ownership", () => {
       );
       await mkdir(selectedPackage, { recursive: true });
       await writeFile(`${selected}/package.json`, "{}");
-      // The lexical alternative is also a valid project; it must not win.
       await mkdir(join(directory, "global", "node_modules", "rea-agents"), {
         recursive: true,
       });

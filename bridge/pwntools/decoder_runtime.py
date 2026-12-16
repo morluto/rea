@@ -15,7 +15,6 @@ def lower_resource_limits(policy):
         soft, hard = resource.getrlimit(kind)
         finite = [maximum] + [value for value in (soft, hard) if value != resource.RLIM_INFINITY]
         effective = min(finite)
-        # Preserve the inherited hard boundary and never raise a caller's soft limit.
         resource.setrlimit(kind, (effective, hard))
         limits[name] = effective
     return limits
@@ -31,8 +30,6 @@ def main(request_path, inspect, failure_type, profile):
     os.environ["PWNLIB_NOTERM"] = "1"
     os.environ["PWNLIB_CACHE_DIR"] = str(Path(request_path).parent / "cache")
     limits = None
-    # Release bounded emergency headroom before constructing a MemoryError reply.
-    # The outer exit-status contract also covers allocation failure during serialization.
     memory_reserve = bytearray(1024 * 1024)
     try:
         limits = lower_resource_limits(policy)

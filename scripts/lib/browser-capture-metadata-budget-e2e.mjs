@@ -10,7 +10,6 @@ import {
 const ANNOTATION_BYTES = 2 * 1024 * 1024;
 const SCRIPT_COUNT = 5;
 
-/** Verify real Chrome scriptParsed metadata is bounded before public capture retention. */
 export async function verifyBrowserCaptureMetadataBudget(endpoint) {
   const marker = "rea-capture-metadata-budget";
   let page = "";
@@ -57,8 +56,6 @@ export async function verifyBrowserCaptureMetadataBudget(endpoint) {
     if (address === null || typeof address === "string")
       throw new Error("Browser metadata fixture did not bind a TCP port");
     fixtureOrigin = `http://127.0.0.1:${String(address.port)}`;
-    // Each independent capture opens a new Debugger session. Keep each script
-    // reachable so V8 cannot collect it before the later sessions attach.
     const annotations = Array.from(
       { length: SCRIPT_COUNT },
       (_, index) =>
@@ -194,9 +191,6 @@ function assertMetadataBudget(result) {
 }
 
 function assertBundleMetadataOmissions(result, omittedMaps) {
-  // The source-map owner carries capture omissions as structured exclusions.
-  // Their presence makes aggregate coverage partial even when retained maps
-  // decoded completely; item validity remains independent of that coverage.
   const maps = webSourceMapsSchema.parse(result.observations.source_maps);
   const exclusion = maps.excluded?.find(
     ({ section, reason }) =>

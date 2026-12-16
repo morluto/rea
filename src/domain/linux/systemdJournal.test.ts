@@ -23,7 +23,7 @@ const makeJournalHeader = (
   MAGIC.copy(buf, 0);
   buf.writeUInt32LE(overrides.compatibleFlags ?? 0, 8);
   buf.writeUInt32LE(overrides.incompatibleFlags ?? 0, 12);
-  buf[16] = overrides.state ?? 1; // online
+  buf[16] = overrides.state ?? 1;
   buf.writeBigUInt64LE(overrides.headerSize ?? BigInt(HEADER_SIZE), 88);
   buf.writeBigUInt64LE(overrides.arenaSize ?? 0n, 96);
   buf.writeBigUInt64LE(overrides.tailObjectOffset ?? 0n, 136);
@@ -36,7 +36,7 @@ const makeObject = (type: number, payloadBytes: number): Buffer => {
   const aligned = (total + 7) & ~7;
   const buf = Buffer.alloc(aligned);
   buf[0] = type;
-  buf[1] = 0; // flags
+  buf[1] = 0;
   buf.writeBigUInt64LE(BigInt(total), 8);
   return buf;
 };
@@ -84,7 +84,6 @@ describe("createJournalDecoder", () => {
     expect(legacy.value.metadata.header.boot_id).not.toBeNull();
     expect(legacy.value.metadata.header.tail_entry_boot_id).toBeNull();
 
-    // COMPATIBLE_TAIL_ENTRY_BOOT_ID = 1 << 1 = 2
     const withTailBoot = decodeAll(makeJournalHeader({ compatibleFlags: 2 }));
     if (!withTailBoot.ok) throw new Error(withTailBoot.error.message);
     expect(withTailBoot.value.metadata.header.boot_id).toBeNull();
@@ -95,7 +94,7 @@ describe("createJournalDecoder", () => {
 
   it("inventories valid and unknown-type objects streamed across small chunks", () => {
     const dataObj = makeObject(1, 8); // DATA
-    const unknownObj = makeObject(99, 4); // unknown type
+    const unknownObj = makeObject(99, 4);
     const arenaSize = BigInt(dataObj.length + unknownObj.length);
     const header = makeJournalHeader({
       arenaSize,

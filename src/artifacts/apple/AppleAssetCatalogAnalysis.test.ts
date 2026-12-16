@@ -56,10 +56,6 @@ const noInterfaceBuilder = async () =>
     graph: { nodes: [], truncated: false, coverage: [] },
   }) as unknown as Awaited<ReturnType<typeof analyzeInterfaceBuilderBundle>>;
 
-/**
- * Run a stand-in Node script as assetutil under the real owned-process
- * launcher. The script reads its own arguments first, then `--info <path>`.
- */
 const standInAssetUtil = (
   script: string,
   ...scriptArguments: string[]
@@ -78,7 +74,6 @@ const standInAssetUtil = (
   return Object.assign(launcher, { pids });
 };
 
-/** A completed assetutil run the owned command reports as failed. */
 const assetUtilCommandFailure = (
   reason: OwnedCommandFailure["reason"],
   output: {
@@ -207,7 +202,6 @@ describe("Apple asset catalog application workflow", () => {
       const bundle = await createTestTempDirectory("rea-asset-catalog-absent-");
       await mkdir(join(bundle, "Contents", "Resources"), { recursive: true });
       await writeFile(join(bundle, "Contents", "Resources", "icon.icns"), "");
-      // Names that merely end in Assets.car are ordinary resources.
       await mkdir(join(bundle, "Contents", "Resources", "NotAssets.car"));
       await writeFile(
         join(bundle, "Contents", "Resources", "OldAssets.car"),
@@ -351,7 +345,6 @@ it.each([1, 2])(
     });
     await writeFile(join(resources, "Panel.nib"), archive);
     await writeFile(join(resources, "Assets.car"), "inert catalog fixture");
-    // Supplied metadata tests the post-engine join; it does not establish native catalog validity.
     const result = await analyzeFixtureCatalogs(bundle, () =>
       Promise.resolve(
         JSON.stringify(
@@ -414,8 +407,6 @@ describe("Apple asset catalog and Interface Builder concurrency", () => {
   } as unknown as Awaited<ReturnType<typeof analyzeInterfaceBuilderBundle>>;
 
   it("keeps the Interface Builder analysis running while catalogs are inspected", async () => {
-    // The Interface Builder analysis can finish only after catalog inspection
-    // starts, so a sequential implementation would never complete.
     let catalogStarted!: () => void;
     const catalogStart = new Promise<void>((resolve) => {
       catalogStarted = resolve;
@@ -599,10 +590,6 @@ it.each([
 );
 
 describe("assetutil process cleanup", () => {
-  /**
-   * A stand-in assetutil that completes, while its process-group cleanup
-   * proof is withheld until `allowCleanup`.
-   */
   const withheldCleanup = async (onRefusedCleanup?: () => void) => {
     const bundle = await createTestTempDirectory("rea-assetutil-cleanup-");
     await writeFile(join(bundle, "Assets.car"), "catalog");
@@ -655,14 +642,12 @@ describe("assetutil process cleanup", () => {
       const f = await withheldCleanup();
       const failure = await f.inspect().catch((cause: unknown) => cause);
       if (!(failure instanceof AnalysisError)) throw failure;
-      // The run itself completed; only its process cleanup is unproven.
       expect(failure).toBeInstanceOf(ProviderCleanupError);
       expect(failure.cleanupIncomplete).toBe(true);
       expect(projectAnalysisError(failure)).toMatchObject({
         code: "cleanup_incomplete",
         details: {
           operation: "inspect_asset_catalog",
-          // The completed run's output is kept with its cleanup report.
           captured_output: { stdout: "[]", exit_code: 0 },
           resources: expect.arrayContaining([
             expect.stringMatching(/^process-group:\d+$/u),
@@ -690,8 +675,6 @@ describe("assetutil process cleanup", () => {
         .inspect(controller.signal)
         .catch((cause: unknown) => cause);
       if (!(failure instanceof AnalysisError)) throw failure;
-      // The caller's cancellation is the outcome; the unproven cleanup is
-      // retained beside it rather than replacing it.
       const cancelled = primaryAnalysisError(failure);
       expect(cancelled).toBeInstanceOf(AnalysisCancelledError);
       expect(cancelled.cause).toBe(reason);
@@ -716,8 +699,6 @@ describe("assetutil process cleanup", () => {
       const first = await f.inspect().catch((cause: unknown) => cause);
       if (!(first instanceof AnalysisError)) throw first;
       expect(first.cleanupIncomplete).toBe(true);
-      // While the retained owner still cannot be proven stopped, no new
-      // assetutil process is admitted.
       await expect(f.inspect()).rejects.toMatchObject({
         reason: "unavailable",
         cleanup: { resources: first.cleanupResources },
@@ -761,7 +742,6 @@ it("joins the Interface Builder cleanup failure to a catalog defect", async () =
   expect(rejected).toBeInstanceOf(ProviderAdapterError);
   if (!(rejected instanceof ProviderAdapterError))
     throw new Error("expected an adapter failure");
-  // The defect stays the primary failure beside the reader's cleanup.
   expect(rejected.cleanupPrimary).toBeInstanceOf(ProviderAdapterError);
   expect(rejected.cleanupPrimary?.cause).toBeInstanceOf(InternalInvariantError);
   expect(rejected.cleanupIncomplete).toBe(true);
@@ -832,9 +812,6 @@ it.each(["reported carutil", "tab-indented carutil", "observed assetutil"])(
       "valid control",
     );
     await writeFile(path, "truncated catalog");
-    // The carutil variant is reported in #5698. The assetutil variant was
-    // observed with 400 zero bytes and a 400-byte truncation of Calculator's
-    // catalog. This test injects those diagnoses, without running Apple tools.
     const stderr =
       "BOMStreamWithFileAndSys: read: Operation not permitted\n" +
       (variant !== "observed assetutil"
@@ -956,8 +933,6 @@ it("preserves every own JSON metadata field through catalog inspection and page 
   const bundle = await createTestTempDirectory("rea-asset-metadata-members-");
   const catalog = Buffer.from("inert catalog for the output-decoding boundary");
   await writeFile(join(bundle, "Assets.car"), catalog);
-  // Authored producer text exercises the accepted metadata contract; it is not
-  // evidence that native assetutil emits these additional field names.
   const output =
     '[{"Name":"Toolbar","RenditionName":"Toolbar@2x","__proto__":{"Name":"metadata, not an inherited asset name"},"constructor":"retained constructor metadata","toString":false,"Unknown":{"__proto__":{"value":0}},"Empty":"","Zero":0,"Absent":null}]';
   const result = await analyzeFixtureCatalogs(bundle, async (path) => {
