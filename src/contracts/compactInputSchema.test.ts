@@ -1317,3 +1317,25 @@ it("falls back to a bounded input contract for a large literal union", () => {
     required: ["code"],
   });
 });
+
+it("retains nested array item types when wide alternatives exceed the budget", () => {
+  const nested = { type: "array", items: { type: "integer" } };
+  const { schema } = compactAtAdvertisedBudget({
+    type: "object",
+    properties: {
+      code: {
+        type: "array",
+        items: { anyOf: Array.from({ length: 150_000 }, () => nested) },
+      },
+    },
+    required: ["code"],
+    additionalProperties: false,
+  });
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(schema).toMatchObject({
+    properties: { code: { type: "array", items: nested } },
+    required: ["code"],
+  });
+});
