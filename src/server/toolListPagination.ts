@@ -200,8 +200,6 @@ const pageFromOffset = (
     end < tools.length
       ? encodeToolListCursor({ v: 1, offset: end, digest })
       : undefined;
-  // The measured tool bytes already include the commas between entries.
-  // Replace just the empty envelope to account for the actual cursor.
   const envelope = jsonByteLength(
     pageToolsListMessage(message, [], nextCursor),
   );
