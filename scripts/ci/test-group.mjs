@@ -18,8 +18,8 @@ let runner;
 let environment = process.env;
 if (group === "selected") {
   // `selected <k/n>` runs shard k of the plan's selected test files, by exact
-  // identity, in whichever projects own them. With REA_CI_TEST_HISTORY the CI
-  // sequencer balances the shards by main's recorded per-file durations.
+  // identity, in whichever projects own them. The CI sequencer balances the
+  // shards by main's recorded per-file durations when history is available.
   const [shard, ...rest] = arguments_;
   const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
   if (plan.mode !== "selected" || !testShards("fast", plan).includes(shard))
