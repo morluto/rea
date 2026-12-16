@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { webSourceLocationFixture } from "../fixtures/webSourceLocation.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import { testWaitDeadline } from "../support/testWait.js";
 
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
 const defaultMcp = lazyLocalToolsMcp();
@@ -248,6 +249,8 @@ cliTest(
       manifest = `${root}/lexical/link/../manifest.json`;
     }
     await writeFile(map, fixture.sourceMap.text);
+    // Use one deadline for the cold codec launch and its Evidence parity checks.
+    const decodeTimeoutMs = testWaitDeadline();
     const response = await cli.run({
       arguments: [
         "trace-web-source-location",
@@ -259,6 +262,8 @@ cliTest(
         fixture.sourceMap.url,
         "1",
         "0",
+        "--decode-timeout-ms",
+        String(decodeTimeoutMs),
         "--json",
       ],
       cwd: root,
@@ -270,6 +275,7 @@ cliTest(
     });
     expect(response.exitCode, response.stdout + response.stderr).toBe(0);
     expect(response.json).toMatchObject({
+      parameters: { decode_timeout_ms: decodeTimeoutMs },
       normalized_result: {
         manifest: {
           path: manifest,
@@ -309,6 +315,7 @@ cliTest(
       script_index: 0,
       source_map: { path: map, url: fixture.sourceMap.url },
       generated_position: { line: 1, column: 0 },
+      decode_timeout_ms: decodeTimeoutMs,
     };
     const evidenceId = parseEvidence(response.json).evidence_id;
     await expectEqualPositionSummary(client, input, evidenceId);

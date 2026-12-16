@@ -281,13 +281,16 @@ export class WriteEffects {
         if (tool !== at.writer) {
           const tools = touched.get(at.entity);
           const sent = tools?.get(tool);
-          if (tools !== undefined && sent !== undefined)
-            tools.set(
-              tool,
-              sent !== null && left !== null
-                ? sent.filter((field) => left.includes(field))
-                : left,
-            );
+          if (tools !== undefined && sent !== undefined) {
+            if (sent === null || left === null) tools.set(tool, left);
+            else {
+              const surviving = new Set(left);
+              tools.set(
+                tool,
+                sent.filter((field) => surviving.has(field)),
+              );
+            }
+          }
         }
       } else {
         own!.delete(tool);
