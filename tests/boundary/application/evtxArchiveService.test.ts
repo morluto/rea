@@ -109,8 +109,6 @@ it("keeps budget fields the caller omitted out of Evidence parameters", async ()
   const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (!result.ok) throw new Error(result.error.message);
-  // A caller that selected only the path must not read back REA's resolved
-  // budgets as their own selection.
   expect(result.value.evidence.parameters).toEqual({ path });
 });
 

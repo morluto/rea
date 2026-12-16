@@ -285,8 +285,6 @@ it("applies the caller-selected environment, not the ambient one, to inventory a
     maximumBytes: headerBytes - 1,
     source: "setting",
   });
-  // An ambient value that would refuse the archive must not reach callers
-  // whose selected environment leaves the setting unset.
   vi.stubEnv("REA_ASAR_MAX_HEADER_BYTES", "1");
   for (const operation of ["inventory_artifact", "inspect_artifact"] as const) {
     await expect(

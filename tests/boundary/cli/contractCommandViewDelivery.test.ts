@@ -198,8 +198,6 @@ it.each([
   expect(opened).toEqual([command]);
 });
 
-// A JSON input may name a file or stdin; reading it must not delay the
-// refusal of options the invocation can never use.
 it.each([
   [{ view: "{" }, { path: ["view"], reason: "invalid_format" }],
   // A view selects summary delivery, which still needs a bundle.

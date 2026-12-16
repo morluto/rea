@@ -655,8 +655,6 @@ describe("PE resource ownership boundaries", () => {
   });
 
   it("reads a tree that fits before a later section when Size overstates it", async () => {
-    // An oversized Size must not require the next section's bytes to share
-    // the tree's file translation; the walk never reads them.
     const baseline = peResourcesSchema.parse(
       await parse(singleResource().bytes),
     );

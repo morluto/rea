@@ -309,9 +309,9 @@ cliTest(
 );
 
 function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
-  bytes.writeUInt32LE(alignment, 152 + 36); // OptionalHeader.FileAlignment
-  bytes.writeUInt32LE(0, 264 + 8); // .dep-v0 VirtualSize
-  bytes.writeUInt32LE(alignment, 264 + 16); // .dep-v0 SizeOfRawData
+  bytes.writeUInt32LE(alignment, 152 + 36);
+  bytes.writeUInt32LE(0, 264 + 8);
+  bytes.writeUInt32LE(alignment, 264 + 16);
 }
 
 cliTest(
@@ -337,8 +337,6 @@ cliTest(
       compressed_bytes: compressedBytes,
       packages: expectedAuditablePackages(),
     });
-    // Padding separates the section size from the consumed stream that the
-    // inflate guidance names.
     expect(evidence.limitations).toEqual(
       expect.arrayContaining([
         expect.stringContaining(

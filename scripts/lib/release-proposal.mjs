@@ -37,8 +37,6 @@ export async function applyReleasePleasePatch(
       "The release proposal patch requires release-please 17.11.2",
     );
   }
-  // The patch names files relative to the dependency, which may resolve
-  // outside the checkout or to another drive.
   const gitApply = (...args) =>
     execute("git", ["apply", ...args, patch], { cwd: directory });
   const check = async (reverse) => {
@@ -72,7 +70,6 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
   return count;
 }
 
-/** The merged-release workflow owns tag creation; its push needs no proposal. */
 export async function createReleaseProposal(run, context, loadManifest) {
   if (context.eventName === "push" && context.targetBranch === "main") {
     const release = await readMergedReleasePullRequest(run, {

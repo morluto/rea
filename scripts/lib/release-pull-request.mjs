@@ -15,7 +15,6 @@ const pullRequest = z.object({
   labels: z.array(z.object({ name: z.string() })),
 });
 
-/** Own REST release-PR identity for proposal admission and publication checks. */
 export async function readMergedReleasePullRequest(run, options) {
   const repo = repository.parse(options.repository);
   const source = sha.parse(options.source);

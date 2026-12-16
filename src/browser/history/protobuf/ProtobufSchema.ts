@@ -81,17 +81,12 @@ const numericScalars: Readonly<Record<NumericScalarType, NumericScalar>> = {
   [ScalarType.SINT64]: ["varint", (reader) => String(reader.sint64())],
 };
 
-// Descriptor custom options and future fields remain opaque identity facts.
 const descriptorEquality = { registry: createRegistry(), unknown: true };
 
 const readDescriptorSet = (bytes: Uint8Array): FileDescriptorSet => {
   const encoding = getTextEncoding();
-  // The SDK has no per-fromBinary text-decoder option. Scope its encoding
-  // hook to this synchronous decode; never change ambient TextDecoder or
-  // leave different encoding semantics installed for another SDK consumer.
   configureTextEncoding({
     ...encoding,
-    // Descriptor strings are field data, including any initial U+FEFF.
     decodeUtf8: (value) => decodeStrictUtf8(value, "preserve"),
   });
   try {
@@ -142,7 +137,6 @@ const admitMessageFields = (
   return ok(undefined);
 };
 
-/** Admit descriptor identities and bound qualified names before registry construction. */
 const admitRegistryDescriptor = async (
   descriptor: FileDescriptorSet,
   budget: ProtobufBudget,
@@ -210,7 +204,6 @@ const admitRegistryDescriptor = async (
   return ok({ ...descriptor, file: [...files.values()] });
 };
 
-/** The supplied schema interprets occurrences; it never overwrites raw wire facts. */
 export class ProtobufSchema implements WireSchema {
   readonly #fields = new Map<DescMessage, ReadonlyMap<number, DescField>>();
   readonly #messages = new Map<number, DescMessage>();
@@ -230,7 +223,6 @@ export class ProtobufSchema implements WireSchema {
     budget: ProtobufBudget,
     redact: (text: string) => string,
   ): Promise<Result<ProtobufSchema, ProtobufSchemaAdmissionFailure>> {
-    // Bound the object expansion of the descriptor before the SDK allocates its message tree.
     const checked = await decodeProtobufWire(
       bytes,
       0,
@@ -357,10 +349,8 @@ export class ProtobufSchema implements WireSchema {
       field.payload_offset + field.payload_bytes,
     );
     try {
-      if (scalar === ScalarType.BYTES) return; // Exact bytes already have an accessible source range.
+      if (scalar === ScalarType.BYTES) return;
       if (scalar === ScalarType.STRING) {
-        // Wire decoding owns UTF-8 (including BOM) and literal exclusions.
-        // Reuse that fact; charge only its additional serialized representation.
         this.budget.charge(payload.length * 6);
         if (field.text === undefined)
           field.schema_status = "wire-type-mismatch";

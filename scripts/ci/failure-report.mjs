@@ -29,7 +29,6 @@ const MAX_MAIN_RUN_LOOKUPS = 100;
 const MAX_PATHS_PER_COMPARISON = 50;
 const MAX_API_REQUESTS = 250;
 
-/** Uses only failed CI candidates present in the supplied bounded timing manifest. */
 export async function reportCiFailures({
   repository,
   defaultBranch,
@@ -271,9 +270,6 @@ async function compareCandidate({
   });
 }
 
-// Each verified main run/attempt owns its lazy jobs and parsed evidence for this
-// report only. Cache nulls and rejected reads too; retries cannot spend the budget
-// repeatedly on an immutable observation that was unavailable or invalid.
 function mainEvidenceLookup(repository, api, entry, run) {
   let jobs;
   const evidence = new Map();
@@ -303,7 +299,6 @@ function mainEvidenceLookup(repository, api, entry, run) {
   };
 }
 
-// Selection and attribution share one immutable API observation per run/attempt.
 function verifiedRunLookup(repository, api) {
   const runs = new Map();
   return (entry) => {

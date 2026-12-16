@@ -65,7 +65,6 @@ it.each([
 ] as const)(
   "bounds ordinary %s by the projected JSON capacity, including scalar wrappers",
   (encoding) => {
-    // Typed scalar fields, report.value and Evidence.normalized_result each add a level.
     const maximum = MAX_JSON_DEPTH - 3;
     for (const depth of [maximum, maximum + 1]) {
       let binary: PlistValue = Buffer.from([0, 1]);
@@ -232,7 +231,6 @@ const binaryDate = (secondsSince2001: number): Buffer => {
 };
 
 const binarySharedSubmillisecondDate = (): Buffer => {
-  // Array object 0 references the same date object 1 twice.
   const bytes = Buffer.alloc(66);
   bytes[8] = 0xa2;
   bytes[9] = 1;
@@ -244,7 +242,7 @@ const binarySharedSubmillisecondDate = (): Buffer => {
 
 const binaryWithUnreachableMalformedDate = (): Buffer => {
   const bytes = Buffer.alloc(54);
-  bytes.set([0x52, 0x6f, 0x6b, 0x30], 8); // Root "ok"; unused malformed date.
+  bytes.set([0x52, 0x6f, 0x6b, 0x30], 8);
   return binaryPlistObjectTable(bytes, [8, 11], 20);
 };
 
@@ -252,7 +250,7 @@ const binaryWithReachableAndUnreachableDate = (): Buffer => {
   const bytes = Buffer.alloc(67);
   bytes.set([0xa1, 1, 0x33], 8);
   bytes.writeDoubleBE(0.1005, 11);
-  bytes[19] = 0x30; // Unreachable malformed date marker.
+  bytes[19] = 0x30;
   return binaryPlistObjectTable(bytes, [8, 10, 19], 20);
 };
 
@@ -590,7 +588,6 @@ it("keeps binary plist source values lost by XML conversion", () => {
   );
 });
 
-/** `{ first, second }` with each bigint stored as an int64 object and each number as a real. */
 const binaryNumbers = (
   first: bigint | number,
   second: bigint | number,
@@ -616,8 +613,6 @@ const binaryNumbers = (
 };
 
 it("keeps distinct binary integers exact when they round to the same number", () => {
-  // Two int64 objects whose values round to the same JSON number, as in Apple's
-  // AGXMetal*.bundle performance-counter plists.
   expect(Number(3458783209544750624n)).toBe(Number(3458783209544750632n));
   const parsed = parsePlistBinary(
     binaryNumbers(3458783209544750624n, 3458783209544750632n),
@@ -710,8 +705,6 @@ it("keeps exact decimal text for JSON integers that XML shows are integers", () 
     ].join(""),
   );
   if (!parsed.ok) throw new Error("expected plist JSON to parse");
-  // JSON keeps each literal's digits, so integers that round to the same
-  // number stay distinct.
   expect(parsed.value.value).toEqual({
     Max: { $plist_type: "integer", decimal: "18446744073709551615" },
     Min: { $plist_type: "integer", decimal: "-9223372036854775808" },
@@ -1161,7 +1154,6 @@ const duplicateKeyLimitation = (names: string, replaced: number) =>
 
 it("records binary dictionary keys declared more than once before the decoded value collapses them", () => {
   const bytes = Buffer.from(buildBinary({ a: 1, b: 2, c: 3 }));
-  // Rename the stored key "b" to "a": the dictionary now declares "a" twice.
   const key = bytes.indexOf(Buffer.from([0x51, 0x62]));
   expect(key).toBeGreaterThan(0);
   bytes[key + 1] = 0x61;
@@ -1215,7 +1207,6 @@ it("lists each repeated key once, shortens long keys and marks omitted names", (
   expect(plistDuplicateKeyLimitations(parsed)[0]).toContain(
     `"${"k".repeat(64)}"… (100 UTF-16 code units), "n0"`,
   );
-  // One key repeated three times names no further key.
   const single = parseXmlPropertyList("{ a = 1; a = 2; a = 3; }").duplicateKeys;
   expect(plistDuplicateKeyLimitations(single)[0]).toContain('("a").');
 });

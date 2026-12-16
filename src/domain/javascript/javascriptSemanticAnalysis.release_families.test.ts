@@ -2,11 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * Node's own objects expose different teardown members per acquisition, so a
- * member call that Node rejects must not be reported as a release. Every row is
- * a pair that throws at the call site on Node 24.22.1.
- */
 const rejected = [
   [
     "a numeric descriptor from fs.openSync",

@@ -52,11 +52,8 @@ type JsonInputFileFailure =
   | AnalysisResourceConstraintError;
 const READ_CHUNK_BYTES = 64 * 1024;
 const PACKED_TOKEN_PART_CODE_UNITS = 64 * 1024;
-// Retain native-parser speed for modest inputs while bounding its extra copies.
-// This selects an implementation; larger files remain accepted through streaming.
 const NATIVE_PARSE_READ_BUDGET = 8 * 1024 * 1024;
 
-/** Physical descriptor failure remains primary if cancellation arrives afterward. */
 export class JsonInputPhysicalReadFailure extends Error {
   readonly _tag = "JsonInputPhysicalReadFailure";
   readonly physicalCause: unknown;
@@ -66,7 +63,6 @@ export class JsonInputPhysicalReadFailure extends Error {
   }
 }
 
-/** Explicit cancellation fact; the caller's value is opaque and retained as data. */
 export class JsonInputCancellationFailure extends Error {
   readonly _tag = "JsonInputCancellationFailure";
   constructor(readonly reason: unknown) {
@@ -152,7 +148,6 @@ const withJsonInputPipeline = async <Value>(
   }
 };
 
-/** Node may combine its owned abort with a cooperative read cancellation. */
 const isOwnedJsonPipelineCancellation = (
   cause: unknown,
   cancellation: JsonInputCancellationFailure,
@@ -178,27 +173,20 @@ const isOwnedJsonPipelineCancellation = (
       if (!Array.isArray(failures)) return false;
       const count = failures.length;
       if (!Number.isSafeInteger(count) || count <= 0) return false;
-      // Cyclic or repeatedly shared aggregate graphs leave ownership unproven.
       seen.add(current);
       for (let index = 0; index < count; index += 1)
         pending.push(failures[index]);
     }
     return owned;
   } catch {
-    // Unreadable aggregate contents do not authorize replacing the failure.
     return false;
   }
 };
 
-/** Heap a whole-file native JSON.parse may need: the assembler's 64x container expansion plus byte and text copies. */
 export const nativeJsonParseRequiredBytes = (
   inputBytes: number,
   snapshot = false,
-): number =>
-  // The assembler estimate reserves up to 128 bytes per two-byte container.
-  // Allow that 64x expansion plus byte/text copies before native JSON.parse,
-  // whose individual container allocations cannot be intercepted.
-  (inputBytes * 72 + READ_CHUNK_BYTES) * (snapshot ? 2 : 1);
+): number => (inputBytes * 72 + READ_CHUNK_BYTES) * (snapshot ? 2 : 1);
 
 type JsonInputHeapSample = Pick<
   ReturnType<typeof getHeapStatistics>,
@@ -210,7 +198,6 @@ export interface JsonInputRuntimeProbes {
   readonly maxStringCodeUnits?: number;
 }
 
-/** Snapshot mode also reserves one projection for cooperative sealing bookkeeping. */
 const nativeParseFits = (
   inputBytes: number,
   snapshot = false,
@@ -220,7 +207,6 @@ const nativeParseFits = (
   nativeJsonParseRequiredBytes(inputBytes, snapshot) <=
     readHeap().total_available_size;
 
-/** One selected root member; repeated keys begin again with last-value semantics. */
 export interface JsonObjectMemberReader {
   readonly mode: "value" | "array";
   readonly begin: () => void;
@@ -228,7 +214,6 @@ export interface JsonObjectMemberReader {
   readonly reject: (cause: unknown) => void;
 }
 
-/** Scan selected members without retaining skipped subtrees or prior array items. */
 export const readJsonObjectFile = (
   path: string,
   operation: string,
@@ -390,8 +375,6 @@ const memberConsumer = (
     (row: unknown): typeof none | Promise<typeof none> => {
       if (typeof row !== "object" || row === null || !("value" in row))
         throw new Error("Unexpected JSON member parser result");
-      // The preceding array item has left the assembler; retain only what the
-      // consumer owns and use live headroom when admitting the next item.
       admit = admitJsonAssembly(operation, size, path);
       try {
         const accepted = member.accept(row.value);
@@ -415,7 +398,6 @@ const memberConsumer = (
   };
 };
 
-/** Parse strict UTF-8 JSON without requiring a whole-document string. */
 export const readJsonInputFile = (
   path: string,
   operation: string,
@@ -458,8 +440,6 @@ export const readJsonInputFile = (
             undefined,
             physicalRead,
           ),
-          // Fuse synchronous token stages so only file chunks cross the async
-          // stream boundary. Admission still precedes scalar/value assembly.
           asStream(
             fun(
               jsonTokenizers(operation, stats.size, path),
@@ -507,7 +487,6 @@ export const readJsonInputFile = (
   );
 };
 
-/** Keep parser failures inside the tokenizer while retaining synchronous stage fusion. */
 const jsonTokenizers = (
   operation: string,
   size: number,
@@ -530,8 +509,6 @@ const jsonTokenizers = (
         } catch (cause: unknown) {
           const failure = jsonReadFailure(cause, operation, size, path);
           if (failure !== undefined) throw failure;
-          // The pinned tokenizer reports grammar violations with plain Error;
-          // native runtime failures keep their distinct types and identities.
           if (cause instanceof Error && cause.constructor === Error)
             throw invalidJson(operation, cause.message, { cause });
           throw cause;
@@ -603,7 +580,6 @@ const packJsonScalars = (
   let parts: string | string[] = "";
   let partLength = 0;
   const appendPart = (part: string): void => {
-    // Most scalars arrive in one fragment, which can be kept as-is.
     if (typeof parts !== "string") parts.push(part);
     else parts = parts === "" ? part : [parts, part];
     partLength += part.length;
@@ -638,9 +614,6 @@ const packJsonScalars = (
           throw new RangeError("Invalid string length");
         appendPart(token.value);
         if (partLength >= PACKED_TOKEN_PART_CODE_UNITS) {
-          // The tokenizer emits short fragments. Coalesce them before retaining
-          // a scalar so millions of substring/rope nodes cannot exhaust the heap
-          // before the native string-length constraint can be reported.
           requireStringAssemblyHeadroom(
             operation,
             inputFileBytes,
@@ -675,7 +648,6 @@ const packJsonScalars = (
   };
 };
 
-/** Admit the retained value graph before the upstream assembler grows it. */
 const admitJsonAssembly = (
   operation: string,
   inputFileBytes: number,
@@ -704,10 +676,6 @@ const admitJsonAssembly = (
     }
     if (projectedBytes >= nextCheck) {
       const heap = readHeap();
-      // Conservative capacity for containers, property/array slots and UTF-16
-      // values. Keep another whole projection available for container growth,
-      // plus the next chunk of estimates between samples. This is admission
-      // against live runtime headroom, not a fixed document-size policy.
       const requiredBytes =
         projectedBytes * retainedMultiplier + READ_CHUNK_BYTES;
       if (requiredBytes > heap.total_available_size)
@@ -739,8 +707,6 @@ const requireStringAssemblyHeadroom = (
 ): void => {
   if (stringCodeUnits < PACKED_TOKEN_PART_CODE_UNITS) return;
   const heap = readHeap();
-  // Concatenation or key interning may flatten the retained rope. Reserve its
-  // UTF-16 representation and the next coalesced part before that allocation.
   const requiredBytes = 2 * (stringCodeUnits + PACKED_TOKEN_PART_CODE_UNITS);
   if (requiredBytes > heap.total_available_size)
     throw measuredHeapConstraint(
@@ -839,7 +805,6 @@ const readPrefix = async (
       return { bytes: bytes.subarray(0, offset), complete: true };
     offset += read.bytesRead;
   }
-  // One byte beyond the admitted extent proves the selected file changed.
   return { bytes, complete: false };
 };
 

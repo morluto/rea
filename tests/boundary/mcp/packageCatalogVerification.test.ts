@@ -17,7 +17,6 @@ it("verifies canonical names, converted schemas and session metadata together", 
     if (sessionDefinition === undefined)
       throw new Error("Expected the binary_session definition");
     expect(sessionDefinition.outputSchema).toBeDefined();
-    // Catalog order must not select which schema validates the lifecycle call.
     const tools = {
       ...listed,
       tools: [

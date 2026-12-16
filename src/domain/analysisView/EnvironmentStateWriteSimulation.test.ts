@@ -2342,7 +2342,6 @@ describe("entities an unmodelled write made", () => {
       ["GET", "/api/books/3", THIRD_BOOK],
       ["DELETE", "/api/books/3", "", 204],
       IMPORT,
-      // The import put the deleted book back; the copy must not take it as one the import made.
       ["GET", "/api/books/3", THIRD_BOOK],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
     ];

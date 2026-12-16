@@ -735,7 +735,6 @@ it.each(["run", "job"] as const)(
       "rea-ci-failure-report-identity-",
     );
     const calls: string[] = [];
-    // The remote response is untrusted even when the adapter advertises a number.
     const malformedAttempt = "01" as unknown as number;
     const unexpected = async () => {
       calls.push("unexpected");

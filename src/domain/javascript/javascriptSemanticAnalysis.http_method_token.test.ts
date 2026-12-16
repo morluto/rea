@@ -51,7 +51,6 @@ it.each([
 });
 
 it.each([
-  // A callable in slot 0 is the callback, so slot 1 is never read.
   [`http.request(() => {}, { method: "BAD METHOD" })`],
   // `https` keeps its default options for a falsy input.
   [`https.request(null, { method: "BAD METHOD" })`],

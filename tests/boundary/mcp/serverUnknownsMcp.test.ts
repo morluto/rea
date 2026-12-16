@@ -716,7 +716,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
     expect(parseMcpToolError(response)).toMatchObject({
       error: {
         code: "resource_constraint",
-        // The mutation committed, so the caller must not send it again.
         remediation: {
           action: expect.stringContaining(
             "Do not repeat the completed call; its change was committed.",

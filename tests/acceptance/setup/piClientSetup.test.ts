@@ -232,8 +232,6 @@ cliTest(
           OMP_PROFILE: "work",
           PI_PROFILE: "legacy",
           PI_CONFIG_DIR: ".omp-other",
-          // Pin this lifecycle's runtime selection; alias preservation has
-          // separate coverage and must not depend on the developer's PATH.
           PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(
             delimiter,
           ),
