@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Run fast CI source tests on Linux ARM64 to reduce wait time for x64 runners.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
