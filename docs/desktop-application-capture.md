@@ -137,9 +137,9 @@ the home directory are shown relative to it. Files named in an application
 window title seen so far come first, then files named exactly by
 `--state-path` or an absolute `--argument`, files the application held open,
 files under a selected folder, files in its state directories, and other
-files. Caches and WebKit, Chromium,
-or QtWebEngine storage come last unless a window title or exact selection
-gives them higher priority. Each group is sorted by path.
+files. Caches and WebKit, Chromium, or QtWebEngine storage come last unless
+a window title or exact selection gives them higher priority. Within each
+group, REA sorts by full path before shortening paths under the home directory.
 `more_changed_files` counts the files beyond the first ten. Listing caches
 last helps keep a saved document in the list when the application rewrites
 dozens of cache files on save.
