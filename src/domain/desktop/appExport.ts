@@ -200,10 +200,21 @@ export const ownedPaths = (
     );
   for (const file of documents) folders.add(owner(file, parentPath(file)));
   const sorted = [...folders].filter((folder) => folder.length > 0).sort();
-  return sorted.filter(
-    (folder) =>
-      !sorted.some((other) => other !== folder && isWithinAny(folder, [other])),
-  );
+  // Only slash boundaries can end an owning ancestor. Keep lexical output
+  // order even when an unrelated sibling sorts before the first descendant.
+  return sorted.filter((folder) => {
+    for (
+      let at = folder.indexOf("/");
+      at !== -1;
+      at = folder.indexOf("/", at + 1)
+    ) {
+      if (at > 0 && folder[at - 1] !== "/" && folders.has(folder.slice(0, at)))
+        return false;
+      if (at + 1 < folder.length && folders.has(folder.slice(0, at + 1)))
+        return false;
+    }
+    return true;
+  });
 };
 
 /** Omit portable no-op components without interpreting traversal through links. */
