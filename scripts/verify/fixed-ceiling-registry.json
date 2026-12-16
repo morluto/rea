@@ -740,5 +740,15 @@
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
     }
+  },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
+    }
   }
 }
