@@ -537,7 +537,10 @@ export const explainUpdate = (
       if (readFields.has(field) && !Object.hasOwn(evidence.after, field))
         unexplained.push(field);
   }
-  const references = new Map<string, Extract<FieldRule, { rule: "reference" }>>();
+  const references = new Map<
+    string,
+    Extract<FieldRule, { rule: "reference" }>
+  >();
   for (const rule of evidence.references ?? [])
     if (!references.has(rule.field)) references.set(rule.field, rule);
   const shownFields = new Set(evidence.shown);
