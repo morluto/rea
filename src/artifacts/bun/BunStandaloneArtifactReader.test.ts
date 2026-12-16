@@ -73,6 +73,39 @@ it.each([9, 12, 13])(
   },
 );
 
+it.each([
+  ["bun-1.3.9", 0, "binary"],
+  ["bun-1.3.9", 1, "latin1"],
+  ["bun-1.3.9", 2, "utf16"],
+  ["bun-1.3.9", 3, null],
+  ["bun-1.3.3", 2, "utf8"],
+] as const)(
+  "names %s module encoding %i as %s and keeps the stored bytes",
+  async (revision, encoding, encodingName) => {
+    const contents = Buffer.from("note ü\n", "utf16le");
+    const path = await writeAppendedBunGraph("rea-bun-encoding-", {
+      revision,
+      modules: [
+        { name: "/$bunfs/root/note.txt", contents, encoding, loader: 13 },
+      ],
+    });
+    const reader = new BunStandaloneArtifactReader(path);
+    try {
+      const [entry] = await collect(reader.entries());
+      expect(entry?.formatMetadata).toMatchObject({
+        encoding,
+        encoding_name: encodingName,
+        loader_name: "text",
+      });
+      expect((await buffer(await reader.open(entry!))).equals(contents)).toBe(
+        true,
+      );
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("admits a unique nine-module layout at its exact budget", async () => {
   const path = await writeAppendedBunGraph("rea-bun-exact-layout-", {
     modules: Array.from({ length: 9 }, (_, index) => ({
