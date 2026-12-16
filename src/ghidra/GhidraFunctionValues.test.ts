@@ -31,8 +31,6 @@ const observationOperations: ReadonlySet<GhidraFunctionOperation> = new Set([
   "read_function_instructions",
 ]);
 
-// Existing assertions focus on the value schema; this helper builds the current
-// bridge envelope and returns its normalized value for those assertions.
 const parseFunctionValueFixture = (
   operation: GhidraFunctionOperation,
   value: JsonValue,
@@ -1114,7 +1112,6 @@ const malformedOutputs = (): Array<
   ];
 };
 
-// Inclusive ranges are a wire-boundary fixture, not a claim of real-provider acceptance.
 describe("complete Ghidra function body range evidence", () => {
   const body = () => ({
     available: true,
@@ -1578,7 +1575,6 @@ it("accepts an address outside every function as an incoming-reference target, w
   expect(
     parseFunctionValueFixture("procedure_references", observation(target)),
   ).toMatchObject({ ok: true, value: { procedure: target } });
-  // A function identity keeps its classification and body; mixing fails.
   expect(
     parseFunctionValueFixture(
       "procedure_references",
@@ -1656,7 +1652,6 @@ describe("Ghidra instruction reference MMIO attribution", () => {
         { ...peripheral, target_address: target, mmio: forged },
       ],
     });
-    // Unattributed cases: the raw field must be gone, not echoed.
     for (const [arch, target] of [
       ["x86:LE:32:default", "0x40021000"],
       ["ARM:LE:32:Cortex", "register:0x40021000"],
@@ -1665,7 +1660,6 @@ describe("Ghidra instruction reference MMIO attribution", () => {
       expect(parsed.references[0]).not.toHaveProperty("mmio");
       expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
     }
-    // Attributed case: the derived value wins over the raw one.
     const parsed = parse(
       withRaw("ARM:LE:32:Cortex", "0x40021000") as JsonValue,
     );

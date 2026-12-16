@@ -18,8 +18,6 @@ it.each([false, true])(
       "../../../src/process/ProviderProcess.ts",
       import.meta.url,
     ).href;
-    // Isolate the filesystem seam in a Node process. Both analyses use the real
-    // analyzer. Failed final removal retains the real file for owning close retry.
     const script = `
     import fs from 'node:fs';
     import { createHash } from 'node:crypto';

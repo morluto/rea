@@ -17,7 +17,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_binary_hardening";
 
-/** Shared caller validation, output parsing, and Evidence provenance. */
 export class BinaryHardeningService extends BinaryDiagnosticService<BinaryHardeningPort> {
   inspect(
     rawInput: unknown,
@@ -33,7 +32,6 @@ export class BinaryHardeningService extends BinaryDiagnosticService<BinaryHarden
           "Binary hardening provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
-          // Several slices have no single family; each image keeps its own.
           const architecture =
             value.images.length === 1 ? value.images[0]?.architecture : null;
           const format =
@@ -94,7 +92,6 @@ export class BinaryHardeningService extends BinaryDiagnosticService<BinaryHarden
   }
 }
 
-/** Drop empty, overflowing, or out-of-file ranges instead of citing them. */
 const fileOffsetRange = (
   start: number,
   end: number,

@@ -307,7 +307,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     expect(timeout).toBeInstanceOf(AnalysisTimeoutError);
     expect(timeout?.cleanupIncomplete).toBe(false);
     expect(owner.stop).toHaveBeenCalledOnce();
-    // The service names the contract field; the CLI adds the flag that sets it.
     expect(timeout?.limit).toMatchObject({
       control_kind: "parameter",
       parameter: "command_timeout_ms",
@@ -554,7 +553,6 @@ it.each([false, true])(
   },
 );
 
-/** The one-shot command reports the retained debugger and why its stop is unconfirmed. */
 const retainedRizinCleanup = {
   retained_debugger_pids: [4242],
   debugger_cleanup_codes: ["stop-failed"],

@@ -7,7 +7,6 @@ import { readStableArtifact } from "../../../src/resources/readStableArtifact.js
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { spawnFailure } from "./spawnFailure.js";
 
-/** Inject producer faults around real command and workspace ownership. */
 export const createArtifactProducerFaults = ({
   mode,
   failCleanup,
@@ -28,13 +27,7 @@ export const createArtifactProducerFaults = ({
   readonly snapshot: { readonly name: string; readonly contents: string };
   readonly diskFullMessage: string;
   readonly probeArguments?: readonly string[];
-  /**
-   * Treat launches without the prlimit `--` terminator as limiter probes:
-   * never producer runs, named by `REA_FIXTURE_LIMITER`, and failed by the
-   * `probe-launch-capacity` mode.
-   */
   readonly limiterProbes?: boolean;
-  /** Launch count after which `oversized-tool` grows the tool script. */
   readonly oversizedAtCall?: number;
 }) => {
   const controller = new AbortController();
@@ -50,8 +43,6 @@ export const createArtifactProducerFaults = ({
     const limiterProbe = limiterProbes && !input.arguments.includes("--");
     if (mode === "probe-launch-capacity" && limiterProbe)
       throw spawnFailure("EAGAIN", input.command);
-    // Version and caller-declared probes are not producer runs; the
-    // post-run abort must land after the producer command.
     if (
       !limiterProbe &&
       !input.arguments.includes("--version") &&
@@ -91,7 +82,6 @@ export const createArtifactProducerFaults = ({
     if (mode === "process-cleanup" && producer)
       return {
         ...spawned,
-        // The decoder exits by itself; only the cleanup proof is withheld.
         cleanup: async () =>
           mayStopDecoder
             ? { cleaned: true, signaled: false }

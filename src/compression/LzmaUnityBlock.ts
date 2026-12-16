@@ -29,10 +29,6 @@ type WorkerReply =
       readonly message: string;
     };
 
-/**
- * Decode off-thread so AbortSignal timers remain observable. The worker only
- * hosts the shared LZMA1 owner; every verdict is that module's.
- */
 const LZMA_WORKER_SOURCE = String.raw`
 const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
 (async () => {
@@ -55,10 +51,6 @@ const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads
 })();
 `;
 
-/**
- * The shared LZMA1 owner, loaded by the worker thread. Development runs load
- * its source (Node strips its types; it imports no repository modules).
- */
 const LZMA1_MODULE_URL = new URL(
   import.meta.url.endsWith(".ts") ? "./Lzma1.ts" : "./Lzma1.js",
   import.meta.url,
@@ -68,23 +60,14 @@ type DecodeOutcome =
   | { readonly ok: true; readonly value: Buffer }
   | { readonly ok: false; readonly cause: unknown };
 
-/** The decoder's own verdict about the block, as the worker reported it. */
 const replyOutcome = (message: WorkerReply): DecodeOutcome =>
   message.ok
     ? { ok: true, value: Buffer.from(message.buffer, 0, message.byteLength) }
     : {
         ok: false,
-        // The format already admitted the declared size, so every verdict,
-        // including output that overruns that declaration, is malformed.
         cause: new BinaryFormatFailure("malformed", message.message),
       };
 
-/**
- * The worker reports decoder outcomes as messages. An error event is a
- * runtime failure, not a fact about the block, so only memory exhaustion is
- * translated (into the resource failure it is); anything else stays as Node
- * reported it rather than becoming "malformed".
- */
 const workerRuntimeFailure = (
   cause: Error & { readonly code?: unknown },
   expected: number,
@@ -105,7 +88,6 @@ const decodeAloneInWorker = async (
 ): Promise<Buffer> => {
   await yieldArtifactRead(signal);
   const lzmaPath = createRequire(import.meta.url).resolve("lzma-purejs");
-  // allocUnsafeSlow always owns a dedicated ArrayBuffer (not a SharedArrayBuffer).
   const transferable = alone.buffer as ArrayBuffer;
   return await new Promise<Buffer>((resolve, reject) => {
     let finishing = false;
@@ -202,11 +184,6 @@ const decodeAloneInWorker = async (
   });
 };
 
-/**
- * UnityFS LZMA blocks: five property bytes plus the raw stream, with no size
- * field. The block table's uncompressed length is the declared size; a
- * stream may end there or with an end marker (see `decodeLzma1KnownSize`).
- */
 export const decodeUnityLzmaBlock = async (
   input: Buffer,
   expected: number,
@@ -224,9 +201,6 @@ export const decodeUnityLzmaBlock = async (
       "LZMA decoded length exceeds the object budget",
     );
   assertArtifactReadActive(signal);
-  // UnityFS stores the five properties bytes and the coded stream, with the
-  // size in its block table; the shared owner validates the header once here
-  // so a malformed block never starts a worker, and again where it decodes.
   const alone = lzma1AloneFromRaw(input, BigInt(expected));
   const header = readLzma1AloneHeader(alone);
   if (!header.ok) return rejectLzma(`Unity LZMA block: ${header.message}`);

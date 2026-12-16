@@ -36,7 +36,6 @@ const exportedReturnFields = (value: unknown) => {
   };
 };
 
-/** Select complete return fields from a real JavaScript application result. */
 export type JavaScriptReturnFields = ReturnType<typeof exportedReturnFields>;
 
 const analyzeReturnShapesThroughCli = async (
@@ -57,7 +56,6 @@ const analyzeReturnShapesThroughCli = async (
   return { root, contract, cliEvidence };
 };
 
-/** Exercise return assertions through the compiled CLI and its real worker. */
 export const verifyJavaScriptReturnShapesThroughCli = async (
   cli: TestCli,
   source: string,
@@ -66,7 +64,6 @@ export const verifyJavaScriptReturnShapesThroughCli = async (
   await analyzeReturnShapesThroughCli(cli, source, check, "app.js");
 };
 
-/** Exercise identical return assertions through the compiled CLI and stdio MCP. */
 export const verifyJavaScriptReturnShapes = async (
   cli: TestCli,
   source: string,

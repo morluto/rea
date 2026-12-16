@@ -42,11 +42,6 @@ type McubootEntry = PositionalArtifactEntry & {
   readonly formatMetadata: McubootEntryMetadata;
 };
 
-/**
- * Inventory and extract MCUboot v1/v2 (`0x96f3b83d`) firmware images offline.
- * Plaintext image digests are verified over `header + payload + protected_tlv`;
- * encrypted payloads are marked `encrypted: true` and never opened as plain code.
- */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
   protected override readonly malformedEntryLabel = "MCUboot image";
@@ -334,7 +329,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       if (!hashers.has(item.algorithm))
         hashers.set(item.algorithm, createHash(item.algorithm));
 
-    // MCUboot hashes [0 .. ih_hdr_size + ih_img_size) followed by protected TLVs.
     const prefixEnd = header.headerSize + header.imageSize;
     let offset = 0;
     while (offset < prefixEnd) {

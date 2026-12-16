@@ -46,7 +46,6 @@ import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 const DEFAULT_DOCKER_ROOT = "/var/lib/docker";
 const CONFIG_BYTES = 1024 * 1024;
 
-/** Read what a desktop build needs from this host, changing nothing. */
 export const readDesktopBuildFacts = async (
   input: DesktopBuildFactsInput,
 ): Promise<DesktopBuildFacts> => {
@@ -132,7 +131,6 @@ export const readDesktopBuildFacts = async (
   };
 };
 
-/** Run a bounded command; undefined output with its stderr when it fails. */
 const attempt = async (
   input: DesktopBuildFactsInput,
   command: string,
@@ -180,11 +178,6 @@ const settingCommand = async (
     : { status: "invalid", value };
 };
 
-/**
- * Probe the `ps` REA's process supervisor selects: a fixed system location
- * first, REA's PATH only as the fallback. procps `ps` accepts `-p`; busybox's
- * does not.
- */
 const psFact = async (
   input: DesktopBuildFactsInput,
 ): Promise<DesktopBuildFacts["ps"]> => {
@@ -231,7 +224,6 @@ const dockerDaemon = async (
   };
 };
 
-/** Free space on the filesystem that holds `path`, or its nearest existing parent. */
 const freeSpace = async (path: string): Promise<DesktopBuildFacts["disk"]> => {
   let candidate = path;
   for (;;) {
@@ -263,7 +255,6 @@ const archiveObservationSchema = z.object({
   problem: z.string().nullable(),
 });
 
-/** Read layout and package version for the selected archive without extracting it. */
 const archiveFact = async (
   input: DesktopBuildFactsInput,
   pythonForArchive: () => Promise<string | undefined>,
@@ -341,7 +332,6 @@ const archiveFact = async (
         };
 };
 
-/** Setting names each considered registration records; values stay in its file. */
 const registrationFacts = async (
   input: DesktopBuildFactsInput,
   selectedSettings: Partial<Record<BuildComputerSetting, string>>,
@@ -368,8 +358,6 @@ const registrationFacts = async (
   );
   const registered = statuses.filter(({ command }) => command.length > 0);
   const considered = selected ?? registered.map(({ client }) => client);
-  // Every admitted client inspection settles before a failure is reported, so
-  // no file a peer opened outlives the doctor operation that owns it.
   const outcomes = await Promise.allSettled(
     considered.map(async (client) => {
       const status = registered.find((entry) => entry.client === client);
@@ -536,12 +524,6 @@ const solveEndpoint = async (
     : (selected ?? "agentenv model configuration");
 };
 
-/**
- * A doctor file whose close failed stays owned by `input.resources`, which the
- * doctor host retries on close. Report it as the doctor's typed cleanup
- * failure, bound to that owner's lease, so the error document keeps the
- * retained file and its recovery.
- */
 const doctorFileCleanupFailure = (
   lease: AnalysisCleanupLease,
   resources: readonly string[],
@@ -608,7 +590,6 @@ const canReadModelConfig = async (
   }
 };
 
-/** Sandboxes agentenv runs as `agent-<id>`, and those it labels with their id. */
 const leftoverContainers = async (
   input: DesktopBuildFactsInput,
   docker: string,

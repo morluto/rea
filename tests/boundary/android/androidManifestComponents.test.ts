@@ -407,7 +407,6 @@ it("projects declared components with resolved names and export defaults", () =>
     actions: ["android.intent.action.MAIN"],
     categories: ["android.intent.category.LAUNCHER"],
   });
-  // Absent android:exported keeps the declaration and the default separate.
   expect(inventory.items[1]).toMatchObject({
     exported: null,
     exported_default: true,
@@ -622,8 +621,6 @@ it("measures an oversized inherited permission once for the whole inventory", ()
     expect(
       byteLength.mock.calls.filter(([value]) => value === "com.example"),
     ).toHaveLength(1);
-    // Unresolved-token classification checks three markers once at the
-    // application owner, not once for every inherited component copy.
     expect(
       includes.mock.contexts.filter((value) => value === permission),
     ).toHaveLength(3);
@@ -658,7 +655,6 @@ it("retains forbidden controls and empty component names", () => {
 });
 
 it("applies the provider export default from the target SDK", () => {
-  // API 16 and below default providers to exported; API 17 and up do not.
   const legacy = parseAndroidManifestComponents(MANIFEST, "complete", "16");
   expect(legacy.items[6]).toMatchObject({
     kind: "provider",
@@ -667,7 +663,6 @@ it("applies the provider export default from the target SDK", () => {
   });
   const modern = parseAndroidManifestComponents(MANIFEST, "complete", "33");
   expect(modern.items[6]?.exported_default).toBe(false);
-  // A reported but unrecognized SDK stays unknown; omission has a legacy default.
   const unknown = parseAndroidManifestComponents(
     MANIFEST,
     "complete",
@@ -695,7 +690,6 @@ it("leaves target-31-or-later filtered components without an inferred export def
 });
 
 it("ignores action-less activity, alias and receiver filters for export defaults", () => {
-  // Android's package parser drops these filters; a service keeps them.
   const manifest = [
     '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example"><application>',
     '<activity android:name=".Main"><intent-filter><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>',

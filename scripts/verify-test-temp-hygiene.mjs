@@ -26,9 +26,6 @@ const findOwnedEntries = async (root, directory = root) => {
   return owned;
 };
 
-// Vitest's children create their temporary directories beneath this root, so
-// it is a plain directory: a private root's DELETE handle would block them on
-// Windows.
 const fixture = await VerifierFixture.open({
   prefix: "rea-test-hygiene-",
   private: false,

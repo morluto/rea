@@ -5,7 +5,6 @@ import {
   type ElfFixtureSection,
 } from "./ElfSectionTable.fixture.js";
 
-/** One `__versions` record: unsigned long CRC plus a fixed NUL-padded name. */
 export const modversionEntry = (
   crc: number | bigint,
   name: string,
@@ -31,10 +30,6 @@ export const modversionEntry = (
   return bytes;
 };
 
-/**
- * Appended module signature trailer. `sigLen` defaults to the PKCS#7 length;
- * a larger value builds an inconsistent trailer.
- */
 export const moduleSignatureTrailer = (
   pkcs7: Buffer,
   sigLen = pkcs7.length,
@@ -51,7 +46,6 @@ export const moduleSignatureTrailer = (
   );
 };
 
-/** Encode known u32 records, including __version_ext_crcs, in ELF byte order. */
 export const crc32Array = (
   crcs: readonly number[],
   little: boolean,
@@ -62,7 +56,6 @@ export const crc32Array = (
   return bytes;
 };
 
-/** Encode paired `CONFIG_EXTENDED_MODVERSIONS` sections (`__version_ext_names`, `__version_ext_crcs`). */
 export const extendedVersionSections = (
   entries: readonly { readonly crc: number; readonly name: string }[],
   little: boolean,
@@ -89,23 +82,19 @@ export interface KernelModuleFixtureOptions {
   readonly little?: boolean;
   readonly type?: number;
   readonly machine?: number;
-  /** Null omits the section. Undefined uses the synthetic default. */
   readonly modinfo?: Buffer | null;
   readonly versions?: Buffer | null;
   readonly thisModule?: Buffer | null;
   readonly ksymtab?: Buffer | null;
   readonly initText?: Buffer | null;
   readonly exitText?: Buffer | null;
-  /** Null or undefined omits these optional sections. */
   readonly ksymtabStrings?: Buffer | null;
   readonly kcrctab?: Buffer | null;
   readonly kcrctabGpl?: Buffer | null;
   readonly versionExtNames?: Buffer | null;
   readonly versionExtCrcs?: Buffer | null;
   readonly extraSections?: readonly KernelModuleFixtureSection[];
-  /** Null omits the trailer. Undefined appends a consistent PKCS#7 trailer. */
   readonly signature?: Buffer | null;
-  /** Extra file-backed sections that share one name-table string; empty by default. */
   readonly sharedNameSections?: {
     readonly name: string;
     readonly count: number;
@@ -127,7 +116,6 @@ const defaultVersions = (bits: 32 | 64, little: boolean): Buffer =>
 
 const defaultPkcs7 = (): Buffer => Buffer.from("fake-pkcs7-bytes", "latin1");
 
-/** Synthetic ET_REL image with kernel-module sections and an optional trailer. */
 export const kernelModuleFixture = (
   options: KernelModuleFixtureOptions = {},
 ): Buffer => {
@@ -197,7 +185,6 @@ export const kernelModuleFixture = (
   });
 };
 
-/** Whole-file compression magics this operation recognizes and does not decode. */
 export const compressedKernelModuleContainer = (
   codec: "gzip" | "xz" | "zstd",
 ): Buffer => {

@@ -26,26 +26,21 @@ import {
   type WriteEffect,
 } from "./environmentStateWriteRules.js";
 
-/** Last segments of a POST at a collection that deletes the entities its body names. */
 const BULK_DELETE_SEGMENTS = new Set(["delete", "remove", "destroy"]);
 
-/** What classifying an addressed write reads: the state types, their id fields and item views, and the tool's recorded calls. */
 export interface AddressFacts extends Pick<
   WriteIo,
   "withBody" | "requestBody" | "emptyResponse"
 > {
   readonly types: ReadonlySet<string>;
   readonly idField: (type: string) => string | undefined;
-  /** Where item reads of a type show its entity, and the fields each always shows. */
   readonly itemViews: (type: string) => readonly {
     readonly pointer: string;
     readonly required: readonly string[];
   }[];
-  /** The tool's successful calls. */
   readonly calls: readonly StateRecordFacts[];
 }
 
-/** An addressed write's effect, the type it writes and how its calls name the entities. */
 export interface AddressedWrite {
   readonly effect: WriteEffect;
   readonly target: string;
@@ -55,7 +50,6 @@ export interface AddressedWrite {
 const sameSegment = (left: string, right: string): boolean =>
   left.toLowerCase() === right.toLowerCase();
 
-/** Whether a literal segment names a collection: a state type ends in it. */
 const namesCollection = (
   segment: string,
   types: ReadonlySet<string>,
@@ -65,12 +59,6 @@ const namesCollection = (
     return last !== undefined && sameSegment(last, segment);
   });
 
-/**
- * A POST, PUT or PATCH to `/{type}/{id}/{segment}` that changes the entity it names: the segment
- * names no collection, and every successful call answered nothing or the entity, where an item
- * read of its type shows it and with every field that read always shows. A call that answers
- * another entity, or a 201, made a sub-resource.
- */
 export const itemAction = (
   tool: Pick<StateToolFacts, "method" | "path_template">,
   facts: AddressFacts,
@@ -123,7 +111,6 @@ export const itemAction = (
     : undefined;
 };
 
-/** The state type a collection path writes to: the type at the path, or at the path with its last segment singular or plural. */
 const collectionType = (
   segments: readonly string[],
   types: ReadonlySet<string>,
@@ -139,7 +126,6 @@ const collectionType = (
   return other.length > 0 && types.has(counterpart) ? counterpart : undefined;
 };
 
-/** How a body names entities by their ids, if it does: an array of ids, or of objects carrying the id field, at the root or as the one array member. */
 export const addressOf = (
   body: JsonValue | undefined,
   idField: string,
@@ -172,16 +158,11 @@ export const addressOf = (
   if (arrays.length !== 1) return undefined;
   const [[member, value]] = arrays as [[string, JsonValue]];
   const found = form(value, member);
-  // Shared members apply to every id an array names; objects carry their own.
   return found?.by === "elements" && Object.keys(body).length > 1
     ? undefined
     : found;
 };
 
-/**
- * A DELETE, PUT or PATCH at a type's collection, or a POST to its `delete` segment, whose every
- * successful call names held entities by id in its body, the same way.
- */
 export const bulkWrite = (
   tool: Pick<StateToolFacts, "method" | "path_template">,
   facts: AddressFacts,
@@ -210,19 +191,16 @@ export const bulkWrite = (
   const firstJson = JSON.stringify(first);
   if (forms.some((form) => JSON.stringify(form) !== firstJson))
     return undefined;
-  // An id array names entities only; an update needs members to apply.
   if (effect === "update" && first.by === "ids" && first.member === null)
     return undefined;
   return { effect, target, address: first };
 };
 
-/** One entity a bulk call names and the members it writes to it. */
 export interface NamedEntity {
   readonly id: string;
   readonly body: JsonObject | undefined;
 }
 
-/** The entities a bulk call's body names, each once, with the members each gets; undefined when the body does not take the address's form. */
 export const namedEntities = (
   address: BodyAddress,
   body: JsonValue | undefined,
@@ -260,7 +238,6 @@ export const namedEntities = (
     : undefined;
 };
 
-/** The segments of the collection a bulk call writes in: its path's, without a delete segment, with the type's spelling of the last one. */
 export const bulkCollectionOf = <T>(
   target: string,
   segments: readonly T[],
@@ -273,11 +250,9 @@ export const bulkCollectionOf = <T>(
   return collection;
 };
 
-/** An item action call's path without its action segment: the item path its entity is read under. */
 export const actionItemPath = (path: string): string =>
   `/${segmentsOf(path).slice(0, -1).join("/")}`;
 
-/** An item action or a bulk write at a collection, for a tool whose path names no target. */
 export const addressedWrite = (
   tool: StateToolFacts,
   input: Pick<AddressFacts, "types" | "idField"> & {
@@ -307,11 +282,6 @@ export const addressedWrite = (
   return itemAction(tool, facts) ?? bulkWrite(tool, facts);
 };
 
-/**
- * What an update's observation must show, and whether it may be a later read: a bulk call's
- * response may name its entities only, so it must show what the call sent; an item action never
- * takes a read another write to the entity still needs as its check.
- */
 export const observationNeeds = (
   plan: Pick<StateWritePlan, "address" | "rules">,
   named: {

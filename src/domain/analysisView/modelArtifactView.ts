@@ -39,11 +39,9 @@ import { boundedList } from "../boundedList.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
-/** Compact pickle facts: per-callable groups stay inline; every reference stays in complete Evidence. */
 const pickleSummarySchema = pickleSchema
   .omit({ references: true, opcodes: true })
   .extend({ reference_count: z.number().int().nonnegative() });
-/** Archive records are one per storage; the summary previews the first ones and counts the rest. */
 const SUMMARY_RECORD_LIMIT = 16;
 const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
   storage_count: z.number().int().nonnegative(),
@@ -214,7 +212,6 @@ const read = (
   return ok(checked(report) ?? buildChecked(report));
 };
 
-/** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
 export const projectModelArtifactView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

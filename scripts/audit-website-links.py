@@ -50,7 +50,6 @@ def github_contents(repo, parts, raw_file=False):
     ref = parts[0]
     suffix = "/".join(parts)
     if namespace or not re.fullmatch(r"[0-9a-f]{40}", ref):
-        # GitHub uses the longest matching ref before the source path.
         scopes = (namespace,) if namespace else ("heads", "tags")
         matches = []
         for scope in scopes:

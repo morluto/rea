@@ -43,8 +43,6 @@ def inspect_core(path, cache):
         if actual != required:
             raise CoreFailure("unsupported", "Expected " + package + " " + required + "; selected Python reports " + actual + ".")
     content = path.read_bytes()
-    # Bytes that diverge from the ELF magic are not an ELF; a matching prefix that
-    # ends before e_ident is complete is a truncated one.
     if content[:4] != b"\x7fELF"[: len(content[:4])]:
         raise CoreFailure("malformed", "Selected recording lacks a complete ELF identification.")
     if len(content) < 16:
@@ -126,15 +124,12 @@ def inspect_core(path, cache):
                 display = owner.split(b"\0", 1)[0].decode("utf-8", "replace") if owner else None
                 descriptor = content[descriptor_start:descriptor_start + note.n_descsz]
                 note_index = len(notes)
-                # pyelftools selects ET_CORE labels without owner context. Keep
-                # those labels only for exact CORE owners; other kinds are opaque.
                 note_type = note.n_type if owner == b"CORE\0" else note_type_id
                 notes.append({"index": note_index, "segment_index": segment_index, "type": note_type, "type_id": note_type_id,
                               "location": location(position, note_end - position, end),
                               "owner_location": location(owner_start, len(owner), end), "owner_bytes_base64": encoded(owner), "owner_display": display,
                               "descriptor_location": location(descriptor_start, len(descriptor), end), "descriptor_bytes_base64": encoded(descriptor)})
                 position = note_end
-                # Only the initial Linux CORE ABI is interpreted. Other owners retain exact bytes.
                 if owner != b"CORE\0":
                     continue
                 if note_type_id == 1:

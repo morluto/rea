@@ -33,22 +33,16 @@ const ENTRIES_PER_YIELD = 32;
 const LINK_INFO_FIXED_HEADER_BYTES = 0x1c;
 const LINK_INFO_UNICODE_HEADER_BYTES = 0x24;
 const VOLUME_UNICODE_LABEL_SELECTOR = 0x14;
-// MS-SHLLINK §2.4 exempts COMMAND_LINE_ARGUMENTS from this format limit.
 const MAX_STRING_DATA_CHARACTERS = 260;
-/** ECMAScript Date range: 8.64e15 ms either side of the Unix epoch. */
 const MAX_DATE_MS = 8_640_000_000_000_000n;
 
 const isoFromUnsigned100ns = (ticks: bigint, epoch: bigint): string | null => {
-  // Both stored clocks are unsigned and their epochs are millisecond-aligned.
-  // Truncate before epoch subtraction so pre-1970 fractions stay in their
-  // containing millisecond rather than rounding toward the Unix epoch.
   const unixMs = ticks / 10000n - epoch / 10000n;
   return unixMs < -MAX_DATE_MS || unixMs > MAX_DATE_MS
     ? null
     : new Date(Number(unixMs)).toISOString();
 };
 
-// MS-SHLLINK §2.1.1 identifies the ExtraData blocks declared by LinkFlags.
 const LINK_FLAGS: ReadonlyArray<
   readonly [
     bit: number,
@@ -124,7 +118,6 @@ const EXTRA_SIGNATURE_NAMES = {
   0xa000000c: "VistaAndAboveIDListDataBlock",
 } as const;
 
-// MS-SHLLINK §2.5.7 and §2.5.8 specify minimum sizes including the 8-byte header.
 const OPAQUE_EXTRA_MIN_PAYLOAD_BYTES: Readonly<
   Partial<Record<number, number>>
 > = {
@@ -216,7 +209,6 @@ const latin1Z = (bytes: Buffer): string => {
   return bytes.subarray(0, end === -1 ? bytes.length : end).toString("latin1");
 };
 
-/** Byte offset of the first UTF-16LE NUL code unit, or -1 when unterminated. */
 const utf16TerminatorOf = (bytes: Buffer): number => {
   for (let index = 0; index + 1 < bytes.length; index += 2) {
     if (bytes[index] === 0 && bytes[index + 1] === 0) return index;
@@ -265,18 +257,7 @@ const driveType = (
   name: DRIVE_TYPES[raw] ?? null,
 });
 
-/**
- * The final segment as Win32 opens it.
- *
- * Win32 strips trailing spaces and periods from a name before it opens the file, so
- * `app.exe.` and `app.exe ` both open `app.exe`, while `report.` opens `report`. A
- * `\\?\` path skips that pass, and an unexpanded `%VAR%` may expand to one, so both
- * keep their text.
- */
 const fileNameSegment = (path: string): string => {
-  // A device prefix fixes the normalization mode whatever the rest expands to, and a
-  // fixed drive prefix keeps Win32 as the only reader; only text that may itself turn
-  // into a `\\?\` path through expansion keeps its bytes.
   if (DEVICE_PATH.test(path) || SLASH_DEVICE_PATH.test(path)) return path;
   if (hasUnexpandedVariable(path) && !DRIVE_PREFIXED_PATH.test(path))
     return path;
@@ -285,10 +266,8 @@ const fileNameSegment = (path: string): string => {
   return name === "" ? path : `${path.slice(0, at)}${name}`;
 };
 
-/** The interpretations supported by a recorded name's source and prefix. */
 type PathNameSemantics = "win32" | "literal" | "ambiguous";
 
-/** One-letter schemes and forward-slash shares also admit Windows path readings. */
 const pathNameSemantics = (path: string): PathNameSemantics => {
   if (/^[A-Za-z]:\\/u.test(path)) return "win32";
   if (/^[A-Za-z]:/u.test(path)) return "ambiguous";
@@ -303,7 +282,6 @@ const extensionOf = (
 ): string | null => {
   if (path.length === 0) return null;
   if (semantics === "ambiguous") {
-    // Report a fact only when both possible interpretations agree.
     const literal = extensionOf(path, ansi, "literal");
     return literal === extensionOf(path, ansi, "win32") ? literal : null;
   }
@@ -313,13 +291,6 @@ const extensionOf = (
   const trimmed = named.replace(/^[a-z]:/iu, "");
   const slash = trimmed.lastIndexOf("\\");
   const name = slash === -1 ? trimmed : trimmed.slice(slash + 1);
-  // An unexpanded variable leaves the normalization mode unknown *for a source that
-  // Win32 would open*: the same text opens through Win32, which strips a trailing
-  // space, or through a `\\?\` verbatim path, which keeps it. A source that never
-  // takes the Win32 pass has no such ambiguity — a shell item's `%ROOT%.exe ` is
-  // literal identity — so the guard applies only where that pass would. The device
-  // prefix is tested on the folded value: a producer may spell it with forward
-  // slashes, and both forms reach Windows verbatim.
   if (
     semantics === "win32" &&
     hasUnexpandedVariable(path) &&
@@ -336,20 +307,13 @@ const extensionOf = (
 const foldPath = (path: string): string =>
   path.replaceAll("/", "\\").toLowerCase();
 
-/** `\\?\` and `\\.\` paths reach Windows verbatim, so their segments are kept as written. */
 const DEVICE_PATH = /^\\\\[?.]\\/u;
 
-/**
- * Compare form of a full path, from the text alone: no path is ever opened.
- * Folds case and separators, drops repeated separators and `.` segments, and
- * lets `..` remove one segment but never the drive or UNC `\\server\share` root.
- */
 const normalizePath = (path: string): string => {
   const folded = foldPath(path);
   if (DEVICE_PATH.test(folded)) return folded;
   const unc = folded.startsWith("\\\\");
   if (!unc && !/^[a-z]:\\/u.test(folded)) return folded;
-  // Empty parts drop out first, so `\\server\\share` keeps its share in the root.
   const parts = folded
     .slice(unc ? 2 : 0)
     .split("\\")
@@ -366,45 +330,26 @@ const normalizePath = (path: string): string => {
     : `${root[0] ?? ""}\\${segments.join("\\")}`;
 };
 
-/** A drive or UNC path. Filenames, relative paths, and `%VAR%` forms name no fixed location. */
 const isFullPath = (path: string): boolean =>
   /^(?:[a-z]:\\|\\\\)/u.test(foldPath(path));
 
-/** An unexpanded `%VAR%` reference: the host is never consulted, so the path stays unresolved. */
 const hasUnexpandedVariable = (path: string): boolean =>
   /%[^%\\/]+%/u.test(path);
 
-/** A drive designator with a backslash fixes Win32 as the reader of the name. */
 const DRIVE_PREFIXED_PATH = /^[A-Za-z]:\\/u;
 
-/** The device form spelled with forward slashes reaches Windows verbatim as well. */
 const SLASH_DEVICE_PATH = /^[\\/]{2}[?.][\\/]/u;
 
-/**
- * Namen padding Win32 strips from the end. Scanned from the end rather than matched
- * with `/[. ]+$/u`, whose search retries at every position and turns a long run of
- * periods followed by other text into quadratic work on caller-supplied bytes.
- */
 const trimTrailingNamePadding = (name: string): string => {
   let end = name.length;
   while (end > 0 && (name[end - 1] === "." || name[end - 1] === " ")) end--;
   return end === name.length ? name : name.slice(0, end);
 };
 
-/**
- * A recorded path and where its text came from. All-ASCII strings agree across
- * ANSI code pages, but an ASCII-valued trail byte in a multibyte string need not
- * name an ASCII character. A Latin1 projection preserves bytes, not decoded
- * character boundaries or case relationships.
- */
 type RecordedPath = {
-  /** Null when independently encoded parts cannot establish a joined path. */
   readonly path: string | null;
-  /** Holds non-ASCII text projected from ANSI bytes. */
   readonly ansi: boolean;
-  /** Holds non-ASCII UTF-16 text. */
   readonly unicode: boolean;
-  /** A suffix may establish this even when its parent's identity is unknown. */
   readonly extension: string | null;
 };
 
@@ -434,11 +379,9 @@ const recorded = (
   };
 };
 
-/** Two paths compare as text only when their non-ASCII parts share one encoding. */
 const comparableText = (left: RecordedPath, right: RecordedPath): boolean =>
   !((left.ansi || right.ansi) && (left.unicode || right.unicode));
 
-/** Opaque ANSI bytes are not Unicode characters or path separators. */
 const pathsDiffer = (
   left: RecordedPath,
   right: RecordedPath,
@@ -448,8 +391,6 @@ const pathsDiffer = (
   if (!left.ansi && !right.ansi)
     return normalizePath(left.path) !== normalizePath(right.path);
   if (left.path === right.path) return false;
-  // The identical prefix can end in a separator or a DBCS trail byte: either
-  // way, only the following ASCII tails are compared. The prefix stays opaque.
   const asciiTail = (path: string) => {
     const at = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1;
     const name = path.slice(at);
@@ -486,26 +427,20 @@ const iconDiffersFromTarget = (
   return differences.length === 0 || differences.includes(null) ? null : true;
 };
 
-/** LinkInfo local and network base paths, each joined with CommonPathSuffix. */
 const linkInfoTargets = (
   info: NonNullable<WindowsShortcut["link_info"]>,
   uncertainty: TargetPathUncertainty,
 ): RecordedPath[] => {
-  // Neither joined LinkInfo path can be proven complete without its suffix.
   if (uncertainty.suffix) return [];
   const suffixText = info.common_path_suffix_unicode ?? info.common_path_suffix;
   const suffix =
     suffixText === null || suffixText.length === 0
       ? null
       : recorded(suffixText, info.common_path_suffix_unicode === null);
-  // Each part keeps its own encoding, so an ASCII ANSI part never hides a
-  // comparable Unicode part.
   const withSuffix = (base: ReturnType<typeof recorded>): RecordedPath => {
     if (suffix === null) return base;
     const joined = `${base.path.replace(/\\$/u, "")}\\${suffix.path.replace(/^\\/u, "")}`;
     return {
-      // An opaque ANSI part still prevents publishing a joined path. Its
-      // recorded prefix can, however, establish the suffix's name semantics.
       path: base.ansi || suffix.ansi ? null : joined,
       ansi: base.ansi || suffix.ansi,
       unicode: base.unicode || suffix.unicode,
@@ -546,7 +481,6 @@ const targetPaths = (
       : linkInfoTargets(report.link_info, uncertainty);
   const relative = report.string_data.relative_path;
   if (relative !== null)
-    // A shell item carries a namespace identity, so its name is never trimmed.
     values.push(
       recorded(
         relative.value,
@@ -558,7 +492,6 @@ const targetPaths = (
     const lastFile = [...report.id_list.items]
       .reverse()
       .find((item) => item.kind === "file_entry");
-    // Type bit 0x04 marks a UTF-16LE name; otherwise the name is ANSI.
     if (lastFile?.kind === "file_entry")
       values.push(
         recorded(
@@ -568,7 +501,6 @@ const targetPaths = (
         ),
       );
   }
-  // A stored literal target, never expanded: `%VAR%` text stays as written.
   for (const block of report.extra_data.blocks) {
     if (block.decoded.kind !== "environment_variable") continue;
     const unicode = block.decoded.target_unicode.length > 0;
@@ -589,7 +521,6 @@ const observationsOf = (
 ): WindowsShortcut["observations"] => {
   const argumentsDeclared = (report.header.link_flags.raw & 0x00000020) !== 0;
   const argumentsField = report.string_data.arguments;
-  // HasArguments set but the field was not read: presence and length stay unknown.
   const argumentsValue =
     argumentsField !== null
       ? argumentsField.value
@@ -676,7 +607,6 @@ const decodeIdListItem = (
     };
   }
   if ((typeByte & 0x70) === 0x30 && data.length >= 14) {
-    // Bit 0x04 marks a UTF-16LE name, which a Latin-1 read stops at the first zero byte.
     const nameBytes = data.subarray(12);
     const name =
       (typeByte & 0x04) !== 0 ? utf16Z(nameBytes) : latin1Z(nameBytes);
@@ -704,7 +634,6 @@ type Walk = {
   pathUncertainty: TargetPathUncertainty;
 };
 
-/** A declared preferred path that could not be decoded cannot be treated as absent. */
 const selectedPathUnreadable = (
   ansiOffset: number,
   ansi: string | null,
@@ -726,7 +655,6 @@ const note = (
   if (stop) walk.stopped = true;
 };
 
-/** Charge the retained source text bytes, excluding framing. */
 const charge = (walk: Walk, bytes: number): void => {
   walk.stringBytes += bytes;
   if (walk.stringBytes > walk.maxStringBytes)
@@ -837,8 +765,6 @@ const parseVolume = (
   const size = volume.length;
   const base = walk.offset + offset;
   const labelOffset = reader.u32(12);
-  // MS-SHLLINK 2.3.1: exactly 0x14 selects VolumeLabelOffsetUnicode, and that
-  // field exists for no other value. The two label encodings never coexist.
   const hasUnicodeLabel = labelOffset === VOLUME_UNICODE_LABEL_SELECTOR;
   if (hasUnicodeLabel && size < 20)
     note(
@@ -877,8 +803,6 @@ const parseNetwork = (
   const { bytes: block } = reader;
   const size = block.length;
   const base = walk.offset + offset;
-  // MS-SHLLINK 2.3.2: DeviceNameOffset (and its Unicode twin) are only
-  // meaningful when ValidDevice is set; otherwise the fields are ignored.
   const flags = reader.u32(4);
   const validDevice = (flags & 0x1) !== 0;
   const validNetType = (flags & 0x2) !== 0;
@@ -895,8 +819,6 @@ const parseNetwork = (
   const unicode = declaresUnicode && size >= 0x1c;
   const netNameOffsetUnicode = unicode ? reader.u32(20) : 0;
   const deviceNameOffsetUnicode = unicode && validDevice ? reader.u32(24) : 0;
-  // If the optional header is truncated, keep readable ANSI data after the
-  // fixed header while the existing truncation issue marks coverage partial.
   const dataOffset = unicode ? 0x1c : 0x14;
   const result = {
     net_name: readAnsiAt(block, base, netNameOffset, 8, walk, dataOffset),
@@ -1103,7 +1025,6 @@ const parseStringField = (
   }
 };
 
-// MS-SHLLINK 2.5 defines exact sizes for these decoded blocks.
 const FIXED_EXTRA_PAYLOAD_BYTES: Readonly<Partial<Record<number, number>>> = {
   0xa0000001: 780,
   0xa0000003: 88,
@@ -1335,7 +1256,6 @@ const parseExtraData = async (
       break;
     }
     const size = file.u32(walk.offset);
-    // TerminalSize MUST be below 4; any such value ends ExtraData.
     if (size < 4) {
       terminalOffset = walk.offset;
       walk.offset += 4;
@@ -1390,11 +1310,6 @@ const parseExtraData = async (
   return { blocks, terminal_offset: terminalOffset };
 };
 
-/**
- * Read one Shell Link without resolving or executing the target.
- * Yields to the event loop and honors cancellation every
- * `ENTRIES_PER_YIELD` IDList items or ExtraData blocks.
- */
 export const parseWindowsShortcut = async (
   bytes: Buffer,
   artifact: Artifact,
@@ -1495,8 +1410,6 @@ export const parseWindowsShortcut = async (
   const extraData = !walk.stopped
     ? await parseExtraData(reader, walk, input.max_extra_data_blocks, signal)
     : { blocks: [], terminal_offset: null };
-  // The TerminalBlock ends the Shell Link. Appended bytes are not examined, so
-  // the file is not completely covered; payloads are often hidden there.
   if (extraData.terminal_offset !== null && walk.offset < bytes.length)
     note(
       walk,
@@ -1510,8 +1423,6 @@ export const parseWindowsShortcut = async (
       ? [{ signature, flagName, blockName: EXTRA_SIGNATURE_NAMES[signature] }]
       : [],
   );
-  // Only a TerminalBlock proves the whole section was read. Without one an
-  // unseen block is unknown, not absent.
   if (extraData.terminal_offset !== null) {
     for (const { flagName, blockName } of unseenBlocks)
       note(

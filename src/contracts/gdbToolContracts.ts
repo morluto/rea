@@ -16,7 +16,6 @@ import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
 const sessionId = z.string().uuid();
 
-/** Persistent GDB/MI session contracts hosted by the existing REA MCP server. */
 export const GDB_TOOL_CONTRACTS = [
   {
     name: "start_gdb_session",

@@ -1,3 +1,4 @@
+import { hasControlCharacter } from "../controlCharacter.js";
 import { win32 } from "node:path";
 
 import type {
@@ -57,7 +58,6 @@ const SPECIAL_OMISSION_KINDS: Readonly<
   7: "fifo",
 };
 
-/** Recognize leading `-rom1fs-` magic with at least the 16-byte superblock prefix. */
 export const hasRomfsMagic = (prefix: Uint8Array): boolean => {
   if (prefix.length < ROMFS_SUPERBLOCK_MIN_BYTES) return false;
   for (let i = 0; i < ROMFS_MAGIC_BYTES.length; i++) {
@@ -66,11 +66,9 @@ export const hasRomfsMagic = (prefix: Uint8Array): boolean => {
   return true;
 };
 
-/** Pad a NUL-terminated romfs string of `nameBytes` (excluding NUL) to a 16-byte multiple. */
 export const romfsPaddedStringBytes = (nameBytes: number): number =>
   (Math.floor(nameBytes / ROMFS_ALIGNMENT) + 1) * ROMFS_ALIGNMENT;
 
-/** Sum big-endian 32-bit words across `bytes` modulo 2^32. */
 export const romfsWordSum = (bytes: Uint8Array): number => {
   const wordEnd = bytes.length - (bytes.length % 4);
   const reader = new BinaryReader(
@@ -112,7 +110,6 @@ export interface RomfsOmission {
   readonly kind: ArtifactTraversalOmissionKind;
 }
 
-/** A malformed pointer or exceeded parser bound met during the directory walk. */
 export type RomfsWalkFailure =
   | ParseFailureError<"malformed">
   | ParseFailureError<"limit">;
@@ -123,13 +120,7 @@ export interface RomfsImage {
   readonly omissions: readonly RomfsOmission[];
   readonly complete: boolean;
   readonly limitations: readonly string[];
-  /** Why the walk stopped early; the entries and omissions before it stand. */
   readonly stoppedBy?: RomfsWalkFailure;
-  /**
-   * The path-budget limit met while resolving hardlink targets after the
-   * walk had already stopped; `stoppedBy` keeps the walk's own failure, and
-   * this limit's message is in `limitations`.
-   */
   readonly targetResolutionLimit?: ParseFailureError<"limit">;
 }
 
@@ -152,7 +143,6 @@ interface RomfsHeader {
   readonly headerChecksumValid: boolean;
   readonly nameIsUtf8: boolean;
   readonly sourceName: string;
-  /** Stored name bytes in hex when they are not strict UTF-8, else null. */
   readonly sourceNameBytesHex: string | null;
   readonly dataOffset: number;
   readonly prefetchedSymlinkTarget: Buffer | undefined;
@@ -168,14 +158,6 @@ interface PendingDirectory {
 const formatHex32 = (value: number): string =>
   `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
 
-const hasControlCharacter = (name: string): boolean => {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
-
 const isUnsafeSegment = (name: string): boolean =>
   name.length === 0 ||
   name === "." ||
@@ -184,11 +166,6 @@ const isUnsafeSegment = (name: string): boolean =>
   name.includes("\\") ||
   hasControlCharacter(name);
 
-/**
- * Choose a safe, unique path segment for one romfs member. Unsafe names
- * become `entry-<index>`, and sibling collisions gain a numeric suffix while
- * `source_name` and `sourcePath` retain the stored spelling.
- */
 const romfsPathSegment = (
   name: string,
   index: number,
@@ -258,12 +235,6 @@ export type RomfsParseFailure =
   | ParseFailureError<"truncated">
   | ParseFailureError<"limit">;
 
-/**
- * Parse a Linux romfs filesystem image offline using bounded reads.
- * Verifies the superblock checksum, walks directories with cycle, depth,
- * entry-count, filename-length and path-budget bounds, preserves symlinks
- * without following them, and reports special nodes as omissions.
- */
 export async function parseRomfsImage(
   fileSize: number,
   options: RomfsParseOptions,
@@ -274,12 +245,6 @@ export async function parseRomfsImage(
   return result;
 }
 
-/**
- * Like {@link parseRomfsImage}, but a failure met during the directory walk
- * returns the entries, omissions and superblock facts established before it,
- * with the failure in `stoppedBy` and coverage incomplete. Superblock failures
- * still fail the parse, since nothing about the image is established yet.
- */
 export async function inventoryRomfsImage(
   fileSize: number,
   options: RomfsParseOptions,
@@ -653,10 +618,7 @@ export async function inventoryRomfsImage(
     });
   };
 
-  // A failure inside the walk keeps every entry, omission and superblock
-  // fact established before it; the image reports where the walk stopped.
   const walk = async (): Promise<Result<void, RomfsWalkFailure>> => {
-    // Root resolution and the child walk can encounter the same headers.
     const rootHeaders = new Map<number, RomfsHeader>();
     let rootDirectoryOffset: number | undefined;
     let rootChildOffset = 0;
@@ -682,7 +644,6 @@ export async function inventoryRomfsImage(
           rootChildOffset = header.value.specInfo;
           rootPointerField = "spec_info";
         } else {
-          // Some images begin directly with a chain of root entries.
           rootChildOffset = firstHeaderOffset;
         }
         break;
@@ -735,14 +696,11 @@ export async function inventoryRomfsImage(
           prefetchedSymlinkTarget,
         } = header.value;
         pointerField = "next_filehdr";
-        // The stored bytes keep a Latin-1 display spelling from equalling the
-        // same characters stored as UTF-8.
         const sourceNameFacts =
           sourceNameBytesHex === null
             ? {}
             : { source_name_bytes_hex: sourceNameBytesHex };
 
-        // Skip directory self/parent entries so walking children cannot loop back.
         if (
           currentOffset === rootDirectoryOffset ||
           (nameIsUtf8 && (sourceName === "." || sourceName === ".."))
@@ -974,7 +932,6 @@ export async function inventoryRomfsImage(
             },
           });
         } else {
-          // rawType === 0: non-dot hardlink; record target offset without dereferencing.
           hardlinkCount += 1;
           entryLimitations.push(
             `romfs hardlink references header offset ${formatHex32(specInfo)}; hardlinks are listed without dereferencing.`,
@@ -1009,7 +966,6 @@ export async function inventoryRomfsImage(
         currentOffset = nextOffset;
       }
 
-      // Push children in reverse so DFS visits them in sibling header order.
       for (let i = childDirectories.length - 1; i >= 0; i--) {
         stack.push(childDirectories[i]!);
       }
@@ -1023,10 +979,6 @@ export async function inventoryRomfsImage(
     : walked.error;
   if (stoppedBy !== undefined) complete = false;
 
-  // Resolve hard link targets once every listed header offset is known. Each
-  // resolved target repeats a full path, so it is charged to the same path
-  // budget as listed paths before it is published; once the budget is spent,
-  // the remaining targets stay unknown.
   const pathsByHeaderOffset = new Map(
     entries.map((entry) => [entry.headerOffset, entry.path]),
   );
@@ -1073,8 +1025,6 @@ export async function inventoryRomfsImage(
           },
           { offset: entry.headerOffset + 4, field: "spec_info" },
         );
-        // A walk that already stopped keeps its own failure; the spent path
-        // budget is then reported separately instead of being dropped.
         if (stoppedBy === undefined) stoppedBy = spentLimit;
         else targetResolutionLimit = spentLimit;
         limitation = budgetSpentLimitation;
