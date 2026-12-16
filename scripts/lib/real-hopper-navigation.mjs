@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Match the rejected address and the provider's reported half-open bounds. */
 export function unmappedHopperAddressMessage(address) {
   const rejected = "0x" + BigInt(address).toString(16);
   return new RegExp(
