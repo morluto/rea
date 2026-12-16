@@ -17,6 +17,7 @@ import type {
   Page,
 } from "playwright-core";
 
+import { DEFAULT_CDP_COMMAND_TIMEOUT_MS } from "../domain/browserDeadline.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -1345,14 +1346,17 @@ const scenarioActions = [
   { step_id: "settle", action: "wait_for_timeout" as const, duration_ms: 1 },
 ];
 
-it.each([undefined, 4_321])(
-  "leaves Chromium startup timeout to the REA deadline (selected: %s)",
-  async (selected) => {
+it.each([
+  { selected: undefined, effective: DEFAULT_CDP_COMMAND_TIMEOUT_MS },
+  { selected: 4_321, effective: 4_321 },
+])(
+  "passes the effective $effective ms command deadline to startup (selected: $selected)",
+  async ({ selected, effective }) => {
     const { options } = await rejectedLaunch({
       ...launchScenario,
       ...(selected === undefined ? {} : { command_timeout_ms: selected }),
     });
-    expect(options?.timeout).toBe(0);
+    expect(options?.timeout).toBe(effective);
   },
 );
 

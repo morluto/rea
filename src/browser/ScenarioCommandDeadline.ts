@@ -80,8 +80,8 @@ const releasableCommandResult = (
 
 export const releaseLateScenarioCommand = async (
   cause: unknown,
+  pending: Promise<unknown> | undefined = scenarioCommandPending(cause),
 ): Promise<void> => {
-  const pending = scenarioCommandPending(cause);
   if (pending === undefined) return;
   let value: unknown;
   try {

@@ -430,14 +430,17 @@ const allowedBrowserEnvironment = (
     TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
   };
 };
-const ownLateScenarioCommand = (
+export const ownLateScenarioCommand = (
   cause: unknown,
   retainCleanup: ((lease: AnalysisCleanupLease) => void) | undefined,
   resource: string,
-  release: () => Promise<void> = () => releaseLateScenarioCommand(cause),
+  pending: Promise<unknown> | undefined = scenarioCommandPending(cause),
 ): boolean => {
-  if (scenarioCommandPending(cause) === undefined) return false;
-  const late = new AnalysisCleanupLease(release, [resource]);
+  if (pending === undefined) return false;
+  const late = new AnalysisCleanupLease(
+    () => releaseLateScenarioCommand(cause, pending),
+    [resource],
+  );
   retainCleanup?.(late);
   void late.release().catch(() => undefined);
   return true;
@@ -1040,9 +1043,7 @@ export const launchOwnedPlaywrightBrowser = async (
           handleSIGHUP: false,
           handleSIGINT: false,
           handleSIGTERM: false,
-          // Let the scenario deadline reject first so its pending operation
-          // still closes the context before this profile is removed.
-          timeout: 0,
+          timeout: launch.commandTimeoutMs,
           chromiumSandbox,
           args:
             platform === "android"

@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import type { Page } from "playwright-core";
+import type { Frame, Page } from "playwright-core";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { DEFAULT_CDP_COMMAND_TIMEOUT_MS } from "../domain/browserDeadline.js";
 import { classifyBrowserCompleteness } from "../domain/browserCompleteness.js";
@@ -21,10 +21,14 @@ import {
 } from "../domain/webScreenshot.js";
 import type { AnalysisCleanupLease } from "../resources/index.js";
 import { cdpOriginScopeRefusal } from "./CdpOriginScopeError.js";
-import { newPlaywrightCdpSession } from "./PlaywrightCdpSession.js";
+import {
+  newPlaywrightCdpSession,
+  type PlaywrightCdpSession,
+} from "./PlaywrightCdpSession.js";
 import {
   failBrowserOpen,
   launchOwnedPlaywrightBrowser,
+  ownLateScenarioCommand,
   throwIfOperationCancelled,
   type OpenedScenarioBrowser,
   type ScenarioBrowserLauncher,
@@ -116,12 +120,43 @@ const versionFacts = async (
   page: Page,
   signal: AbortSignal | undefined,
   timeoutMs: number,
+  retainCleanup: ((lease: AnalysisCleanupLease) => void) | undefined,
 ): Promise<WebScreenshot["browser"]> => {
-  const session = await abortable(signal, () =>
-    newPlaywrightCdpSession(page.context(), page, OPERATION),
+  const attaching = newPlaywrightCdpSession(page.context(), page, OPERATION);
+  let attachingSettled = false;
+  void attaching.then(
+    () => {
+      attachingSettled = true;
+    },
+    () => {
+      attachingSettled = true;
+    },
   );
+  let session: PlaywrightCdpSession;
   try {
-    const facts = await withScenarioCommandDeadline(
+    session = await withScenarioCommandDeadline(
+      () => abortable(signal, () => attaching),
+      timeoutMs,
+      "command",
+      "Target.attachToTarget",
+      undefined,
+      {},
+      OPERATION,
+    );
+  } catch (cause: unknown) {
+    if (!attachingSettled)
+      ownLateScenarioCommand(
+        cause,
+        retainCleanup,
+        "browser_transport",
+        attaching,
+      );
+    throw cause;
+  }
+  let facts: WebScreenshot["browser"];
+  let primary: unknown;
+  try {
+    const reply = await withScenarioCommandDeadline(
       () => abortable(signal, () => session.send("Browser.getVersion")),
       timeoutMs,
       "command",
@@ -130,16 +165,49 @@ const versionFacts = async (
       {},
       OPERATION,
     );
-    return {
-      product: facts.product,
-      protocol_version: facts.protocolVersion,
-      revision: facts.revision,
-      user_agent: facts.userAgent,
-      js_version: facts.jsVersion,
+    facts = {
+      product: reply.product,
+      protocol_version: reply.protocolVersion,
+      revision: reply.revision,
+      user_agent: reply.userAgent,
+      js_version: reply.jsVersion,
     };
+  } catch (cause: unknown) {
+    primary = cause;
+    throw cause;
   } finally {
-    await session.detach().catch(() => undefined);
+    const detaching = session.detach();
+    let detachSettled = false;
+    void detaching.then(
+      () => {
+        detachSettled = true;
+      },
+      () => {
+        detachSettled = true;
+      },
+    );
+    try {
+      await withScenarioCommandDeadline(
+        () => abortable(signal, () => detaching),
+        timeoutMs,
+        "command",
+        "Target.detachFromTarget",
+        undefined,
+        {},
+        OPERATION,
+      );
+    } catch (cause: unknown) {
+      if (!detachSettled)
+        ownLateScenarioCommand(
+          cause,
+          retainCleanup,
+          "browser_transport",
+          detaching,
+        );
+      if (primary === undefined) throw cause;
+    }
   }
+  return facts;
 };
 
 const completeCapture = async (
@@ -216,7 +284,12 @@ export const captureOwnedPlaywrightScreenshot = async (
       },
     );
     const page = opened.page;
-    const browser = await versionFacts(page, signal, timeoutMs);
+    const browser = await versionFacts(
+      page,
+      signal,
+      timeoutMs,
+      options.retainCleanup,
+    );
     await withScenarioCommandDeadline(
       () =>
         abortable(signal, async () => {
@@ -234,31 +307,55 @@ export const captureOwnedPlaywrightScreenshot = async (
     );
     throwIfOperationCancelled(signal, OPERATION);
     const finalUrl = page.url();
-    const identity = browserUrlTargetIdentity(finalUrl);
-    if (
-      identity.kind !== "url" ||
-      identity.origin === null ||
-      !allowedOrigins.includes(identity.origin)
-    )
-      throw cdpOriginScopeRefusal(OPERATION);
-    const png = await withScenarioCommandDeadline(
-      () =>
-        abortable(signal, async () => {
-          throwIfOperationCancelled(signal, OPERATION);
-          const captured = await page.screenshot({
-            type: "png",
-            fullPage: false,
-          });
-          throwIfOperationCancelled(signal, OPERATION);
-          return captured;
-        }),
-      timeoutMs,
-      "command",
-      "Page.captureScreenshot",
-      undefined,
-      {},
-      OPERATION,
-    );
+    const permittedUrl = (value: string): boolean => {
+      const identity = browserUrlTargetIdentity(value);
+      return (
+        identity.kind === "url" &&
+        identity.origin !== null &&
+        allowedOrigins.includes(identity.origin)
+      );
+    };
+    if (!permittedUrl(finalUrl)) throw cdpOriginScopeRefusal(OPERATION);
+    const mainFrame = page.mainFrame();
+    let navigated = false;
+    let leftScope = false;
+    const onFrameNavigated = (frame: Frame): void => {
+      if (frame !== mainFrame) return;
+      navigated = true;
+      if (!permittedUrl(frame.url())) leftScope = true;
+    };
+    page.on("framenavigated", onFrameNavigated);
+    const { png, capturedAt } = await (async () => {
+      try {
+        const capturedPng = await withScenarioCommandDeadline(
+          () =>
+            abortable(signal, async () => {
+              throwIfOperationCancelled(signal, OPERATION);
+              const captured = await page.screenshot({
+                type: "png",
+                fullPage: false,
+              });
+              throwIfOperationCancelled(signal, OPERATION);
+              return captured;
+            }),
+          timeoutMs,
+          "command",
+          "Page.captureScreenshot",
+          undefined,
+          {},
+          OPERATION,
+        );
+        const capturedAt = new Date().toISOString();
+        if (navigated || page.url() !== finalUrl) {
+          if (leftScope || !permittedUrl(page.url()))
+            throw cdpOriginScopeRefusal(OPERATION);
+          throw new BrowserObservationError(OPERATION, "target_changed");
+        }
+        return { png: capturedPng, capturedAt };
+      } finally {
+        page.off("framenavigated", onFrameNavigated);
+      }
+    })();
     const dimensions = readPngHeaderDimensions(png);
     if (
       dimensions === undefined ||
@@ -297,7 +394,7 @@ export const captureOwnedPlaywrightScreenshot = async (
             url: sanitized.url,
             origin: sanitized.origin,
           },
-          captured_at: new Date().toISOString(),
+          captured_at: capturedAt,
           viewport: { width: viewport.width, height: viewport.height },
           artifact,
           lifecycle: {
@@ -308,7 +405,9 @@ export const captureOwnedPlaywrightScreenshot = async (
           completeness,
           limitations: [
             "The screenshot captures only the visible viewport after the load event; the operation does not scroll, run scenario actions, navigate beyond the requested URL, or send page-evaluation probes.",
-            "The owned browser was launched by REA with a private profile and terminated after capture; its host platform and architecture are not reported in this Evidence.",
+            cleanup === "terminated-owned-process"
+              ? "The owned browser was launched by REA with a private profile and terminated after capture; its host platform and architecture are not reported in this Evidence."
+              : "The owned browser was launched by REA with a private profile; its host platform and architecture are not reported in this Evidence.",
             "The owned browser runs headless at locale en-US, timezone UTC, light color scheme, reduced motion, device scale factor 1, and with service workers blocked.",
           ],
         }),

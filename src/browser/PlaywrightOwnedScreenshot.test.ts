@@ -1,11 +1,18 @@
 import { access, rm } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  CDPSession,
+  Frame,
+  Page,
+} from "playwright-core";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { captureWebScreenshotInputSchema } from "../domain/webScreenshot.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { pngFromIdat } from "../../tests/fixtures/pngChunk.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { captureOwnedPlaywrightScreenshot } from "./PlaywrightOwnedScreenshot.js";
 import type { ScenarioBrowserLauncher } from "./PlaywrightScenarioBrowser.js";
 
@@ -30,6 +37,13 @@ const fakeContext = (options: FakePageOptions = {}) => {
   const requests: string[] = [];
   let currentUrl = options.finalUrl ?? "https://app.example.test/";
   let contextRef: BrowserContext | undefined;
+  const navigated = new Set<(frame: Frame) => void>();
+  const mainFrame = {
+    url: () => currentUrl,
+  } as unknown as Frame;
+  const childFrame = {
+    url: () => "https://other.example.test/frame",
+  } as unknown as Frame;
   const page = {
     goto: vi.fn(
       options.goto ??
@@ -42,6 +56,13 @@ const fakeContext = (options: FakePageOptions = {}) => {
     url: () => currentUrl,
     viewportSize: () => options.viewport ?? { width: 1280, height: 720 },
     screenshot: vi.fn(options.screenshotCall ?? (async () => png())),
+    mainFrame: () => mainFrame,
+    on: vi.fn((event: string, listener: (frame: Frame) => void) => {
+      if (event === "framenavigated") navigated.add(listener);
+    }),
+    off: vi.fn((event: string, listener: (frame: Frame) => void) => {
+      if (event === "framenavigated") navigated.delete(listener);
+    }),
     context: () => contextRef,
   } as unknown as Page;
   const cdp = {
@@ -58,6 +79,9 @@ const fakeContext = (options: FakePageOptions = {}) => {
       throw new Error(`Unexpected CDP method ${method}`);
     }),
   };
+  const newCDPSession = vi.fn(
+    async (_page: Page) => cdp as unknown as CDPSession,
+  );
   const close = vi.fn(async () => {});
   const context = {
     browser: () =>
@@ -68,14 +92,29 @@ const fakeContext = (options: FakePageOptions = {}) => {
       }) as unknown as Browser,
     pages: () => [page],
     newPage: async () => page,
-    newCDPSession: async () => cdp,
+    newCDPSession,
     close,
   } as unknown as BrowserContext;
   contextRef = context;
   const launchPersistentContext = vi.fn<
     ScenarioBrowserLauncher["launchPersistentContext"]
   >(async () => context);
-  return { context, page, cdp, close, launchPersistentContext, requests };
+  const navigate = (url: string, frame: Frame = mainFrame): void => {
+    if (frame === mainFrame) currentUrl = url;
+    for (const listener of [...navigated]) listener(frame);
+  };
+  return {
+    context,
+    page,
+    cdp,
+    newCDPSession,
+    close,
+    launchPersistentContext,
+    requests,
+    navigate,
+    mainFrame,
+    childFrame,
+  };
 };
 
 const run = async (
@@ -99,6 +138,7 @@ const run = async (
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 describe("captureOwnedPlaywrightScreenshot", () => {
@@ -162,6 +202,7 @@ describe("captureOwnedPlaywrightScreenshot", () => {
       completeness: { status: "complete_within_window" },
       limitations: expect.arrayContaining([
         expect.stringContaining("visible viewport"),
+        expect.stringContaining("terminated after capture"),
       ]),
     });
   });
@@ -310,14 +351,17 @@ describe("captureOwnedPlaywrightScreenshot", () => {
     expect(result.limitations).toContainEqual(
       expect.stringContaining("cleanup could not be confirmed"),
     );
+    expect(result.limitations).not.toContainEqual(
+      expect.stringContaining("terminated after capture"),
+    );
     await retained[0]!.release();
     expect(retained[0]!.released).toBe(true);
   });
 
-  it("closes a late launch before removing its profile when the command deadline expires", async () => {
-    const { errors } = await import("playwright-core");
+  it("passes the command deadline to Playwright and closes a late launch before removing its profile", async () => {
     const events: string[] = [];
     let profilePath = "";
+    let launchTimeout: unknown;
     const failure = await captureOwnedPlaywrightScreenshot(
       captureWebScreenshotInputSchema.parse({
         url: "https://app.example.test/",
@@ -328,15 +372,7 @@ describe("captureOwnedPlaywrightScreenshot", () => {
         launcher: {
           launchPersistentContext: (profile, options) => {
             profilePath = profile;
-            const timeout = options?.timeout ?? 0;
-            if (timeout !== 0)
-              return new Promise((_resolve, reject) => {
-                setTimeout(() => {
-                  events.push("native-timeout");
-                  reject(new errors.TimeoutError("native launch deadline"));
-                }, timeout);
-                setTimeout(() => events.push("late-browser-write"), 80);
-              });
+            launchTimeout = options?.timeout;
             return new Promise((resolve) => {
               setTimeout(() => {
                 resolve({
@@ -355,13 +391,204 @@ describe("captureOwnedPlaywrightScreenshot", () => {
       },
     ).catch((cause: unknown) => cause);
     await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(launchTimeout).toBe(40);
     expect(failure).toMatchObject({
       reason: "timeout",
       operation: "capture_web_screenshot",
+      diagnostics: expect.objectContaining({
+        phase: "launch",
+        command_timeout_ms: 40,
+      }),
     });
     expect(events).toEqual(["context.close", "removeDirectory"]);
     await expect(access(profilePath)).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("refuses a main-frame navigation outside allowed_origins during screenshot capture", async () => {
+    const fake = fakeContext();
+    vi.mocked(fake.page.screenshot).mockImplementationOnce(async () => {
+      fake.navigate("https://other.example.test/landing");
+      return png();
+    });
+    const failure = await run({ url: "https://app.example.test/" }, fake).catch(
+      (cause: unknown) => cause,
+    );
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(fake.page.off).toHaveBeenCalledWith(
+      "framenavigated",
+      expect.any(Function),
+    );
+    expect(failure).toMatchObject({
+      reason: "target_not_allowed",
+      operation: "capture_web_screenshot",
+    });
+  });
+
+  it("rejects a main-frame document change within the allowed origin during screenshot capture", async () => {
+    const fake = fakeContext();
+    vi.mocked(fake.page.screenshot).mockImplementationOnce(async () => {
+      fake.navigate("https://app.example.test/next");
+      return png();
+    });
+    const failure = await run({ url: "https://app.example.test/" }, fake).catch(
+      (cause: unknown) => cause,
+    );
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(failure).toMatchObject({
+      reason: "target_changed",
+      operation: "capture_web_screenshot",
+    });
+  });
+
+  it("ignores child-frame navigation during screenshot capture", async () => {
+    const fake = fakeContext();
+    vi.mocked(fake.page.screenshot).mockImplementationOnce(async () => {
+      fake.navigate("https://other.example.test/frame", fake.childFrame);
+      return png();
+    });
+    const result = await run({ url: "https://app.example.test/" }, fake);
+    expect(result.target.url).toBe("https://app.example.test/");
+    expect(fake.close).toHaveBeenCalledOnce();
+  });
+
+  it("bounds CDP session attach and detaches a late session after the command deadline", async () => {
+    const fake = fakeContext();
+    let resolveAttach: ((session: CDPSession) => void) | undefined;
+    fake.newCDPSession.mockImplementationOnce(
+      () =>
+        new Promise<CDPSession>((resolve) => {
+          resolveAttach = resolve;
+        }),
+    );
+    const retained: AnalysisCleanupLease[] = [];
+    const failure = await run(
+      { url: "https://app.example.test/", command_timeout_ms: 40 },
+      fake,
+      { retainCleanup: (lease) => retained.push(lease) },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      reason: "timeout",
+      operation: "capture_web_screenshot",
+      diagnostics: expect.objectContaining({
+        phase: "command",
+        method: "Target.attachToTarget",
+        command_timeout_ms: 40,
+      }),
+    });
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(retained).toHaveLength(1);
+    expect(retained[0]!.released).toBe(false);
+    expect(retained[0]!.cleanupResources).toContain("browser_transport");
+    resolveAttach?.(fake.cdp as unknown as CDPSession);
+    await waitFor(() => expect(fake.cdp.detach).toHaveBeenCalledOnce());
+    await waitFor(() => expect(retained[0]!.released).toBe(true));
+  });
+
+  it("bounds CDP session detach and retains the session until detach settles", async () => {
+    const fake = fakeContext();
+    let resolveDetach: (() => void) | undefined;
+    fake.cdp.detach.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDetach = resolve;
+        }),
+    );
+    const retained: AnalysisCleanupLease[] = [];
+    const failure = await run(
+      { url: "https://app.example.test/", command_timeout_ms: 40 },
+      fake,
+      { retainCleanup: (lease) => retained.push(lease) },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      reason: "timeout",
+      operation: "capture_web_screenshot",
+      diagnostics: expect.objectContaining({
+        phase: "command",
+        method: "Target.detachFromTarget",
+        command_timeout_ms: 40,
+      }),
+    });
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(retained).toHaveLength(1);
+    expect(retained[0]!.released).toBe(false);
+    expect(retained[0]!.cleanupResources).toContain("browser_transport");
+    resolveDetach?.();
+    await waitFor(() => expect(retained[0]!.released).toBe(true));
+  });
+
+  it("cancels a hung CDP session detach and retains the session until detach settles", async () => {
+    const fake = fakeContext();
+    const controller = new AbortController();
+    let resolveDetach: (() => void) | undefined;
+    fake.cdp.detach.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDetach = resolve;
+          controller.abort("stop");
+        }),
+    );
+    const retained: AnalysisCleanupLease[] = [];
+    const failure = await run(
+      { url: "https://app.example.test/", command_timeout_ms: 4_000 },
+      fake,
+      {
+        signal: controller.signal,
+        retainCleanup: (lease) => retained.push(lease),
+      },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      reason: "cancelled",
+      operation: "capture_web_screenshot",
+    });
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(retained).toHaveLength(1);
+    expect(retained[0]!.released).toBe(false);
+    expect(retained[0]!.cleanupResources).toContain("browser_transport");
+    resolveDetach?.();
+    await waitFor(() => expect(retained[0]!.released).toBe(true));
+  });
+
+  it("preserves a CDP command failure when detach also hangs and retains the session", async () => {
+    const fake = fakeContext();
+    fake.cdp.send.mockRejectedValueOnce(new Error("version failed"));
+    let resolveDetach: (() => void) | undefined;
+    fake.cdp.detach.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDetach = resolve;
+        }),
+    );
+    const retained: AnalysisCleanupLease[] = [];
+    const failure = await run(
+      { url: "https://app.example.test/", command_timeout_ms: 40 },
+      fake,
+      { retainCleanup: (lease) => retained.push(lease) },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({ message: "version failed" });
+    expect(failure).not.toMatchObject({ reason: "timeout" });
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(retained).toHaveLength(1);
+    expect(retained[0]!.released).toBe(false);
+    expect(retained[0]!.cleanupResources).toContain("browser_transport");
+    resolveDetach?.();
+    await waitFor(() => expect(retained[0]!.released).toBe(true));
+  });
+
+  it("records captured_at when the screenshot returns, before browser cleanup", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const fake = fakeContext({
+      screenshotCall: async () => {
+        vi.setSystemTime(new Date("2026-01-01T00:00:05.000Z"));
+        return png();
+      },
+    });
+    fake.close.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date("2026-01-01T00:01:00.000Z"));
+    });
+    const result = await run({ url: "https://app.example.test/" }, fake);
+    expect(result.captured_at).toBe("2026-01-01T00:00:05.000Z");
   });
 });
