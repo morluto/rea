@@ -1,7 +1,6 @@
 import type { TargetFailureKind } from "../../../../src/domain/targetFailure.js";
 import { targetFailureReaders } from "../registry.js";
 
-/** Bytes no format owner of these operations claims: 64 bytes of 0x7f. */
 const foreignBytes = (): Buffer => Buffer.alloc(64, 0x7f);
 
 const foreign = (
@@ -21,12 +20,6 @@ const foreign = (
   ],
 });
 
-/**
- * Selected-file readers refuse bytes no owner claims before decoding any
- * structure, and keep the completed file identity they hashed. The kind is
- * what each owner reports today: a magic mismatch several owners still call
- * `malformed` is recorded as such until they report `unrecognized`.
- */
 export default targetFailureReaders([
   foreign("inspect_python_pyc", "malformed", "python-pyc"),
   foreign("inspect_baml", "malformed", "baml"),

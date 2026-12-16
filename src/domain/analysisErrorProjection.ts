@@ -70,10 +70,6 @@ import {
 import { isRecord } from "../kernel/isRecord.js";
 import { reportedParseLimit } from "./parseFailure.js";
 
-/**
- * Inputs the recovery names, by contract field and operation name. Each
- * adapter renders them in its own spelling.
- */
 const relatedInputDetails = (
   related: AnalysisRelatedInputs | undefined,
 ): Record<string, JsonValue> => ({
@@ -103,26 +99,17 @@ const projectTopLevelError = (
     callerLifetime,
   );
 
-/**
- * Project expected failures into exhaustive, secret-safe caller fields. The
- * default describes a continuing caller, such as an MCP connection, and is
- * also the adapter-independent form retained inside Evidence. An adapter that
- * releases its provider session and runtime after this request, such as a
- * one-shot CLI command, passes `"invocation"`.
- */
 export const projectAnalysisError = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection => projectTopLevelError(error, callerLifetime);
 
-/** Cleanup history references output retained by its enclosing error owner. */
 export const projectAnalysisErrorWithoutCapturedOutput = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection =>
   projectTopLevelError(error, callerLifetime, "captured-output");
 
-/** Bounded fallback when the completed observation itself cannot be delivered. */
 export const projectAnalysisErrorWithoutPartialObservation = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
@@ -143,7 +130,6 @@ const unretainedObservation = (value: JsonValue | undefined) =>
     ? value
     : undefined;
 
-/** Enumerate recoveries owned by this projection, including secondary failures. */
 export function* unretainedEvidenceCandidates(
   projected: AnalysisErrorProjection,
   secondaryPath: readonly number[] = [],
@@ -169,7 +155,6 @@ export function* unretainedEvidenceCandidates(
   }
 }
 
-/** Omit one explicitly unretained recovery when a complete reply cannot fit. */
 export const omitUnretainedEvidenceFromError = (
   projected: AnalysisErrorProjection,
   limit: {
@@ -233,7 +218,6 @@ export const omitUnretainedEvidenceFromError = (
   };
 };
 
-/** Explain the delivered omission without inferring ledger membership. */
 export const recoveryOmissionRemediation = (retention: string): string =>
   retention === "unretained"
     ? "The omitted observation was not retained and could not fit within MCP delivery limits."
@@ -241,20 +225,12 @@ export const recoveryOmissionRemediation = (retention: string): string =>
       ? "The omitted observation's retention is unknown, and it could not fit within MCP delivery limits."
       : "The observation could not fit within MCP delivery limits.";
 
-/** A child failure embedded in a composed error's diagnostics. */
 export interface AnalysisChildFailure {
   readonly error: AnalysisError;
-  /** Omit output that the composing error already retains. */
   readonly capturedOutput?: "omit";
-  /** Omit recovery facts retained by the composing error. */
   readonly omitRecovery?: boolean;
 }
 
-/**
- * Record child failures as composition-time snapshots, so cleanup history
- * keeps the state it had. The invocation form is recorded only when a child's
- * projection depends on the caller lifetime; the final projection selects it.
- */
 export const childFailureDiagnostics = (
   children: Readonly<Record<string, AnalysisChildFailure>>,
   diagnostics: Readonly<Record<string, JsonValue>> = {},
@@ -295,7 +271,6 @@ export const childFailureDiagnostics = (
       };
 };
 
-/** Check the primary chain and the secondary failures included in its projection. */
 const projectionDependsOnCallerLifetime = (
   error: AnalysisError,
   includeSecondary: boolean,
@@ -387,8 +362,6 @@ const projectError = (
           source_closure: publication.completed.source_closure,
         }
       : undefined;
-  // A finalizer can add a report above the semantic primary, including while
-  // its cleanup is pending or beneath another cleanup composition.
   let cleanupReport = composed.cleanupReport;
   for (
     let owner = composed.cleanupPrimary;
@@ -506,7 +479,6 @@ const projectError = (
       ? {}
       : { completed_observation_omitted: completedSourceOmission }),
   };
-  // The retained cleanup owner's retry precedes the failed operation's hint.
   const cleanupRetry = error.cleanupRetry;
   const recovery =
     cleanupRetry === undefined
@@ -538,8 +510,6 @@ const projectError = (
     code,
     category: analysisErrorCategory(error),
     message: analysisErrorUserMessage(error, callerLifetime),
-    // `retryable` keeps its contract meaning: the unchanged request may
-    // succeed. Only the producer's retry class says so.
     retryable: retryClass === "same_call",
     retry_class: retryClass,
     remediation: {
@@ -553,11 +523,6 @@ const projectError = (
   };
 };
 
-/**
- * The retry class the failure's producer declared. Owned resources that are
- * still unreleased must settle before the request can run again, so no
- * failure with incomplete cleanup is `same_call`.
- */
 export const analysisErrorRetry = (
   error: AnalysisError,
 ): AnalysisRetryClass => {
@@ -586,7 +551,6 @@ const errorRecovery = (
 const underlyingErrorCode = (
   error: AnalysisError,
 ): AnalysisErrorProjection["code"] =>
-  // A capture whose cleanup did not finish names that as its execution failure.
   error._tag === "ProcessCaptureError" && error.cleanupIncomplete
     ? "cleanup_incomplete"
     : classifyAnalysisError(error).code;
@@ -955,13 +919,7 @@ export interface AnalysisErrorProjection extends Readonly<
   readonly code: AnalysisErrorProjectionTags["code"];
   readonly category: AnalysisErrorProjectionTags["category"];
   readonly message: string;
-  /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;
-  /**
-   * What the caller must do before the request can succeed, as its producer
-   * declared. Every projection this release builds sets it; an error retained
-   * by an earlier release may lack it.
-   */
   readonly retry_class?: AnalysisRetryClass;
   readonly remediation: Readonly<{
     action: string;

@@ -8,7 +8,6 @@ import { sameGitHubRepository } from "./github-api.mjs";
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
 const execute = promisify(execFile);
-/** Job display name owns the artifact that contains that gate's diagnostics. */
 export const STATIC_EVIDENCE_ARTIFACTS = {
   "Static checks": "static-check-reports",
   "Deep static checks": "static-deep-check-reports",
@@ -20,7 +19,6 @@ const API_ROOT = "https://api.github.com/repos";
 const SHA = /^[0-9a-f]{40}$/iu;
 const TASK_HASH = /^[a-f0-9]{16}$/u;
 
-/** Compare parsed static diagnostics only after source, task, host, and ancestry proof. */
 export function classifyFailure({
   repository,
   defaultBranch,
@@ -67,14 +65,23 @@ export function classifyFailure({
   for (const [reason, failed] of Object.entries(gates))
     if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
-  const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
+  const remaining = new Map();
+  for (const item of mainDiagnostics) {
+    const key = diagnosticKey(item);
+    if (key !== null) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   if (keys.some((key) => key === null))
     return outcome("unknown", "diagnostic_shape_not_supported");
-  if (!keys.every((key) => mainKeys.has(key)))
-    return outcome(
-      "unknown",
-      "main_run_does_not_contain_the_same_structured_diagnostic",
-    );
+  // Repeated messages can represent different source locations in the same file.
+  for (const key of keys) {
+    const count = remaining.get(key) ?? 0;
+    if (count === 0)
+      return outcome(
+        "unknown",
+        "main_run_does_not_contain_the_same_structured_diagnostic",
+      );
+    remaining.set(key, count - 1);
+  }
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(
@@ -178,7 +185,6 @@ export function validRepoPath(value) {
   );
 }
 
-/** Download one named static report archive and parse only whitelisted JSON members. */
 export async function readStaticCheckArtifact({
   repository,
   artifactId,
@@ -219,7 +225,6 @@ export async function readStaticCheckArtifact({
   }
 }
 
-/** Accept only the three named producer outputs; no archive paths are written to disk. */
 export async function parseStaticArchive(archivePath) {
   const { stdout: listing } = await execute("unzip", ["-Z1", archivePath], {
     encoding: "utf8",
@@ -292,7 +297,6 @@ function normalizeDuplicates(report) {
     report.statistics.total.percentage < 0
   )
     throw new Error("jscpd report is malformed");
-  // The producer owns the checker outcome; do not copy or infer its threshold.
   const exitCode = report.reaCheck?.exitCode;
   if (exitCode === undefined || exitCode === 0) return [];
   if (!Number.isSafeInteger(exitCode) || exitCode < 0)

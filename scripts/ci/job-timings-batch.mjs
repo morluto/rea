@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { parseGitHubTimestamp, validateRepository } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -18,8 +18,8 @@ const WORKFLOWS = [
 const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
 const TIME_BUDGET_MS = 240_000;
+const MAX_CONCURRENT_RUNS = 4;
 
-/** Collect a bounded recent sample of completed CI and Release attempts. */
 export async function collectJobTimingsBatch({
   repository,
   outputDirectory = OUTPUT_DIRECTORY,
@@ -30,7 +30,8 @@ export async function collectJobTimingsBatch({
 } = {}) {
   const identity = validateRepository(repository);
   const started = now();
-  const cutoff = new Date(started - LOOKBACK_MS).toISOString();
+  const cutoffMs = started - LOOKBACK_MS;
+  const cutoff = new Date(cutoffMs).toISOString();
   const manifest = {
     schemaVersion: 1,
     observedAt,
@@ -61,6 +62,7 @@ export async function collectJobTimingsBatch({
   const budgetExpired = () => now() - started >= TIME_BUDGET_MS;
 
   const selected = [];
+  const attempts = new Set();
   for (const workflow of WORKFLOWS) {
     if (budgetExpired()) {
       manifest.truncation.push("Time budget reached while listing workflows.");
@@ -86,29 +88,53 @@ export async function collectJobTimingsBatch({
         MAX_RUNS_PER_WORKFLOW,
       )) {
         if (
-          run.status !== "completed" ||
+          run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
-          !Number.isSafeInteger(run.run_attempt)
+          run.id <= 0 ||
+          !Number.isSafeInteger(run.run_attempt) ||
+          run.run_attempt <= 0
         ) {
           manifest.errors.push({
             scope: `workflow:${workflow.name}`,
-            runId: run.id ?? null,
+            runId: run?.id ?? null,
             message:
               "Run record missing completed status, numeric id, or numeric latest attempt.",
           });
           continue;
         }
-        if (run.created_at && Date.parse(run.created_at) < Date.parse(cutoff))
+        const createdAtMs = parseGitHubTimestamp(run.created_at);
+        if (!Number.isFinite(createdAtMs)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Run record has an invalid creation timestamp.",
+          });
           continue;
+        }
+        if (createdAtMs < cutoffMs) continue;
+        const key = `${run.id}-${run.run_attempt}`;
+        if (attempts.has(key)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            runAttempt: run.run_attempt,
+            message: "Duplicate workflow attempt in run inventory.",
+          });
+          continue;
+        }
+        attempts.add(key);
         selected.push({
-          id: run.id,
-          runAttempt: run.run_attempt,
-          workflow: workflow.name,
-          event: typeof run.event === "string" ? run.event : null,
-          headBranch:
-            typeof run.head_branch === "string" ? run.head_branch : null,
-          conclusion: run.conclusion ?? null,
-          createdAt: run.created_at ?? null,
+          createdAtMs,
+          run: {
+            id: run.id,
+            runAttempt: run.run_attempt,
+            workflow: workflow.name,
+            event: typeof run.event === "string" ? run.event : null,
+            headBranch:
+              typeof run.head_branch === "string" ? run.head_branch : null,
+            conclusion: run.conclusion ?? null,
+            createdAt: run.created_at,
+          },
         });
       }
     } catch (cause) {
@@ -119,19 +145,9 @@ export async function collectJobTimingsBatch({
     }
   }
 
-  selected.sort(
-    (left, right) =>
-      (Date.parse(right.createdAt ?? "") || 0) -
-      (Date.parse(left.createdAt ?? "") || 0),
-  );
+  selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
-  for (const run of selected) {
-    if (budgetExpired()) {
-      manifest.truncation.push(
-        "Time budget reached before all selected runs were collected.",
-      );
-      break;
-    }
+  const collectRun = async (run) => {
     const runRecord = {
       ...run,
       status: "pending",
@@ -166,22 +182,36 @@ export async function collectJobTimingsBatch({
     } catch (cause) {
       runRecord.status = "error";
       runRecord.error = errorMessage(cause);
+    }
+  };
+  // Admit the newest attempts first and keep their manifest order even when
+  // requests finish out of order. Every worker shares the same deadline.
+  let nextRun = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_CONCURRENT_RUNS, selected.length) },
+      async () => {
+        while (nextRun < selected.length && !budgetExpired())
+          await collectRun(selected[nextRun++].run);
+      },
+    ),
+  );
+  for (const run of manifest.runs) {
+    if (run.status === "error")
       manifest.errors.push({
         scope: "run",
         runId: run.id,
         runAttempt: run.runAttempt,
-        message: runRecord.error,
+        message: run.error,
       });
-    }
   }
-  if (budgetExpired() && manifest.runs.length < manifest.coverage.selectedRuns)
+  if (nextRun < selected.length)
     manifest.truncation.push(
       "Time budget reached; selected runs remain unattempted.",
     );
   return await writeManifest(outputDirectory, manifest, started, now, env);
 }
 
-// A successful classifier upload identifies an actual cap-only candidate.
 function selectionShadowCost(jobs) {
   const classifier = jobs.find((job) => job.name === "Classify changes");
   if (

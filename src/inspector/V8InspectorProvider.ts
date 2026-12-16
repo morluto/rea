@@ -65,11 +65,6 @@ import {
 
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "./providerIdentity.js";
 
-/**
- * Admission and transport cleanup for one Inspector host. Providers are created
- * per operation; the host passes one admission so those providers share cleanup
- * without a process-global counter.
- */
 export class V8InspectorAdmission {
   readonly files = new ElectronFileScope();
   readonly connections = new CdpTargetSessionOwner();
@@ -82,7 +77,6 @@ export class V8InspectorAdmission {
     operation: BrowserObservationOperation,
     work: () => Promise<Value>,
   ): Promise<Value> {
-    // A close can start while this caller waits for an earlier one.
     while (this.#closing && this.#closePromise !== undefined)
       await this.#closePromise;
     if (this.#closing)
@@ -150,9 +144,7 @@ export class V8InspectorAdmission {
   }
 }
 
-/** Maximum decoded CDP message accepted while observing one Inspector target. */
 export const INSPECTOR_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
-/** Aggregate retained metadata budget, including an estimate of JS object overhead. */
 export const INSPECTOR_MAX_RETAINED_METADATA_BYTES = 8 * 1024 * 1024;
 const RETAINED_OBJECT_OVERHEAD_BYTES = 512;
 
@@ -189,16 +181,10 @@ export interface CaptureState {
   readonly truncationReasons: Set<string>;
 }
 
-/** Attach-only provider; sends only Runtime.enable and Debugger.enable. */
 export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
   readonly #asarHeaderAdmission: AsarHeaderAdmission;
   readonly #admission: V8InspectorAdmission;
 
-  /**
-   * Header admission comes from the composition root's environment.
-   * Pass one {@link V8InspectorAdmission} when several providers must share
-   * transport cleanup. Omitted means this provider owns a fresh admission.
-   */
   constructor(
     asarHeaderAdmission: AsarHeaderAdmission = DEFAULT_ASAR_HEADER_ADMISSION,
     admission: V8InspectorAdmission = new V8InspectorAdmission(),
@@ -478,9 +464,6 @@ export class V8InspectorProvider implements JavaScriptRuntimeObservationPort {
           cleanupFailure = cause;
         }
     }
-    // Cancellation can arrive after capture has completed while the owner is
-    // waiting for its bounded transport close. Preserve it as the primary
-    // result even when cleanup completed normally.
     if (options.signal?.aborted === true && outcome?.ok === true) {
       const cancellation = cancelledBy(
         "observe_javascript_runtime",
@@ -731,8 +714,6 @@ const ingestContext = (
     return;
   }
   const previous = state.latestContexts.get(key);
-  // A lifecycle transition invalidates the old binding even if the new
-  // record cannot be retained within the metadata budget.
   state.latestContexts.delete(key);
   if (!created && previous !== undefined) {
     previous.state = "destroyed";
@@ -803,7 +784,6 @@ const waitForCapture = async (
       protocolFailure,
     ]);
   } finally {
-    // Cancel only this wait's timer. The caller owns and retains its signal.
     timerOwner.abort(OwnerCancellation.noLongerNeeded);
     removeDisconnect();
     removeProtocolFailure();

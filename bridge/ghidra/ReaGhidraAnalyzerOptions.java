@@ -20,27 +20,12 @@ import ghidra.framework.options.OptionType;
 import ghidra.framework.options.Options;
 import ghidra.program.model.listing.Program;
 
-/**
- * Set analyzer sub-options before default auto-analysis.
- *
- * The argument is the canonical JSON file REA wrote from
- * REA_GHIDRA_ANALYZER_OPTIONS. Every entry is resolved against the options
- * Ghidra registered for this program and converted to the option's own type
- * before any is set, so a rejected entry changes nothing. Each set value is
- * read back. An analyzer that is installed but not registered for this program
- * is recorded as not applicable; any other unknown name, unregistered option,
- * unsupported type or value that does not fit the type aborts the import. The
- * outcome is stored as a program property that the bridge reports during its
- * handshake.
- */
 public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
     static final String REPORT_OPTION = "REA analyzer options";
     private static final String SETTING = "REA_GHIDRA_ANALYZER_OPTIONS";
     private static final String FORMAT = "rea-ghidra-analyzer-options-v1";
     private static final Pattern DECIMAL = Pattern.compile("-?[0-9]+");
     private static final int ENUM_NAMES_SHOWN = 32;
-    // A refusal is one console line that REA classifies only up to 4096
-    // characters; the value is escaped again inside the marker's JSON.
     private static final int VALUE_CHARACTERS_SHOWN = 120;
 
     private record Entry(String analyzer, String option, JsonElement value) {
@@ -141,7 +126,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
         return entries;
     }
 
-    /** The value as the registered option's own Java type; never a lossy conversion. */
     private static Object convert(Entry entry, OptionType type, Options options) {
         JsonPrimitive value = entry.value().getAsJsonPrimitive();
         try {
@@ -223,7 +207,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
         }
     }
 
-    /** The value as JSON, shortened so the refusal stays one classifiable line. */
     private static String shown(JsonPrimitive value) {
         String json = value.toString();
         return json.length() <= VALUE_CHARACTERS_SHOWN

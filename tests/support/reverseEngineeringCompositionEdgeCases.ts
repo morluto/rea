@@ -146,7 +146,7 @@ const registerSharedReverseEngineeringEdgeCasesPart2 = (): void => {
       .mockResolvedValueOnce({ status: "incomplete", reason: "still running" })
       .mockResolvedValueOnce({ status: "incomplete", reason: "still running" })
       .mockResolvedValueOnce({ status: "verified-cleanup" });
-    await stop(); // The owned-command runner's first cleanup attempt failed.
+    await stop();
     const cleanupOwner = { stop } as unknown as ProviderProcessSupervisor;
     const runOwned = vi.fn<typeof runOwnedCommand>(async () => {
       throw new OwnedCommandFailure(

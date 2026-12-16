@@ -6,7 +6,6 @@ const callChains = [
   ["call.call.call", "other,null"],
 ] as const;
 
-/** Authored fixtures only; runtime execution is confined to their unit oracle. */
 export const capturedGenericInvocations = (["call", "apply"] as const).flatMap(
   (captured) =>
     callChains.flatMap(([chain, arguments_]) =>

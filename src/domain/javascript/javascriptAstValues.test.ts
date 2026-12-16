@@ -54,8 +54,6 @@ it("keeps string spread indices separate from named descriptor fields", () => {
     expect(read("1").status).toBe(text.length > 1 ? "dynamic" : "missing");
     for (const key of ["00", "-0", "1.0", "length"])
       expect(read(key)).toEqual({ status: "missing" });
-    // Nonempty strings keep their indexed inventory partial without expanding
-    // it into character-sized AST nodes or a potentially huge key-name array.
     expect(staticObjectPropertyNames(object)).toEqual({
       status: text.length > 0 ? "partial" : "complete",
       names: ["value"],
@@ -137,7 +135,6 @@ it("preserves ordinary method data values without executing getter effects", () 
 it("leaves only the keys a conditional literal spread can copy unresolved", () => {
   const preload = preloadProperty();
   const flag = t.identifier("flag");
-  // A falsy comparison copies no keys; a string branch copies its indices.
   const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
   for (const [argument, first, third] of [
     [
@@ -222,8 +219,6 @@ it("keeps fallback and unresolved conditional spreads unknown", () => {
     t.logicalExpression("||", flag, frame),
     t.logicalExpression("??", flag, frame),
     t.conditionalExpression(flag, t.identifier("input"), frame),
-    // A falsy `&&` operand is copied itself, and document.all, the only
-    // falsy object, can carry an expando with any key.
     t.logicalExpression("&&", flag, frame),
     t.logicalExpression(
       "&&",
@@ -264,8 +259,6 @@ it("reads nested conditional spreads beyond the former evaluator depth cap", () 
     for (let level = 0; level < levels; level++) argument = wrap(argument);
     return argument;
   };
-  // A left-deep chain nests one level per operand; a recursive reader
-  // overflows the stack at this length.
   let chain: t.Expression = negation();
   for (let operand = 0; operand < 20_000; operand++)
     chain = t.logicalExpression("&&", chain, negation());
@@ -648,11 +641,9 @@ it("bounds conditional copy sources by the keys their branches may copy", () => 
     t.logicalExpression("&&", comparison, version()),
   ]) {
     const read = staticObjectCopyPropertyReader(source);
-    // A possibly copied key is unresolved; every other key is not copied.
     expect(read("minVersion")).toEqual({ status: "dynamic" });
     expect(read("maxVersion")).toEqual({ status: "missing" });
   }
-  // An unresolved `&&` operand is copied itself, so no key is bounded.
   const unresolved = staticObjectCopyPropertyReader(
     t.logicalExpression("&&", flag, version()),
   );

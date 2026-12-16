@@ -16,7 +16,6 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Complete delivery is the harness default for these calls.
 const completeImportsEvidence = toolContract(
   "inspect_pe_imports",
 ).outputSchema.safeExtend({ normalized_result: peImportsSchema });
@@ -100,8 +99,6 @@ cliTest(
       const machine = managed ? 0x8664 ^ 0x7b79 : 0x8664;
       bytes.writeUInt16LE(machine, 132);
       if (managed) {
-        // Declare a file-backed CLR header beyond the fixture's import data.
-        // This synthetic image tests import inspection, not .NET execution.
         const cliRva = 0x1700;
         const cliHeader = peImportFixtureOffset(cliRva);
         const cliDirectory = 152 + 112 + 14 * 8;

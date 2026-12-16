@@ -86,8 +86,6 @@ fileInspectionTest(
         expect.stringContaining("max_modinfo_value_bytes at least 4097"),
       ]),
     );
-    // The result records each control by contract field; MCP text names no
-    // CLI option.
     expect(initial.normalized_result.modinfo?.omission_limits).toEqual([
       {
         control_kind: "parameter",

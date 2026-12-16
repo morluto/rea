@@ -7,7 +7,6 @@ import { idaAddressSchema } from "./IdaProtocolValues.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Apply the named public contract and IDA's explicit-address boundary before startup. */
 export const parseIdaInput = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,

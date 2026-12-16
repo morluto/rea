@@ -336,6 +336,17 @@ are runtime-wide, not scoped to a target or an individual connection.
 
 ### Failure and retry
 
+AgentEnv guest-file admission derives its wire allowance from a quarter of the
+current V8 heap, divided among three simultaneous answer copies. When the
+base64 answer and file envelopes exceed it, `details.refusal.kind` is
+`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
+`derivation` records the heap-quarter source, observed bytes and copy count.
+The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
+Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
+when the resulting allowance covers the answer. This is a launch-derived
+capacity, not a fixed release ceiling or an `update_analysis_settings` control.
+Incorrect guest size reports keep their separate correction guidance.
+
 An ASAR admission error supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
 `pending_restart` and, when known, required bytes and value source. The agent can immediately call:
@@ -738,9 +749,7 @@ It has three variants. Each one projects under `details.refusal` with the
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
-Presentation is total over these variants. Authored remediation still wins,
-so a producer that binds a parameter or setting limit omits it unless it adds
-something the facts cannot say. Without it, the variant names the recovery:
+Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
 caller's lifetime, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An

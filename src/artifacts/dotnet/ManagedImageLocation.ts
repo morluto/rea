@@ -9,13 +9,9 @@ import {
 } from "../../domain/managed/managedCliHeaderPrefix.js";
 import { readPeCoffHeader } from "../../domain/peCoffHeader.js";
 
-/** The CLI header's data directory index in the PE optional header. */
 const CLI_DIRECTORY = 14;
-/** IMAGE_COR20_HEADER is 72 bytes. */
 const CLI_HEADER_BYTES = 72;
-/** An optional header larger than this is not a PE this reader admits. */
 const MAX_OPTIONAL_HEADER_BYTES = 4096;
-/** The MZ header, through e_lfanew. */
 const MZ_PREFIX_BYTES = 64;
 
 export interface FileRange {
@@ -23,27 +19,18 @@ export interface FileRange {
   readonly size: number;
 }
 
-/** Where a managed image keeps its metadata and embedded resources. */
 export interface ManagedImageLocation {
   readonly metadata: FileRange;
-  /** Null when the CLI header declares no Resources directory. */
   readonly resources: FileRange | null;
 }
 
 export type ManagedImageLocationResult =
   | { readonly state: "located"; readonly location: ManagedImageLocation }
-  /** A PE without a CLI header, or not a PE at all. */
   | { readonly state: "absent" }
-  /** A CLI header whose directories cannot be mapped to file ranges. */
   | { readonly state: "malformed"; readonly reason: string };
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
 
-/**
- * Locate the metadata and Resources directory of a managed PE by reading
- * only its headers, section table and CLI header. `read` must return the
- * requested bytes, or fewer at the end of the file.
- */
 export const locateManagedImage = async (
   read: Read,
   fileSize: number,
@@ -103,7 +90,6 @@ export const locateManagedImage = async (
     cli.value.metadata.rva,
     cli.value.metadata.size,
   );
-  // A section may declare raw data past the end of the file.
   const inFile = (offset: number, size: number) => offset + size <= fileSize;
   if (
     metadataOffset === undefined ||

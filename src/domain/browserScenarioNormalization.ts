@@ -10,7 +10,6 @@ import {
 } from "./browserScenarioDiffValues.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Canonically order and commit a parsed browser scenario normalization policy. */
 export const commitBrowserScenarioNormalization = (
   input: BrowserScenarioNormalization,
 ): BrowserScenarioDiff["normalization"] => {
@@ -32,7 +31,6 @@ export const commitBrowserScenarioNormalization = (
   };
 };
 
-/** Digest one artifact after applying committed exact-literal rules. */
 export const digestNormalizedScenarioValue = (
   value: unknown,
   artifact: BrowserScenarioArtifactKind,
@@ -61,9 +59,6 @@ export const normalizeScenarioValue = (
     const normalized = value.map((item) =>
       normalizeScenarioValue(item, artifact, rules),
     );
-    // Storage arrays are inventories, not ordered events. Sort complete entries
-    // after literal rules; names alone can collide after redaction/normalization.
-    // Keep multiplicity and every cookie attribute or value fingerprint.
     return artifact === "storage"
       ? normalized.sort(compareStorageEntries)
       : normalized;
@@ -77,7 +72,6 @@ export const normalizeScenarioValue = (
   );
 };
 
-/** Compare parsed storage records by their fixed fields without serializing them. */
 const compareStorageEntries = (left: unknown, right: unknown): number => {
   if (!isRecord(left) || !isRecord(right))
     return compareUnicodeCodePoints(

@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
@@ -88,7 +89,6 @@ export const scanCanonicalArtifactInventoryInScope = async (
     )
   ).snapshot;
 
-/** Keep the admitted source and parsed format facts alive for extraction of this inventory. */
 export const scanCanonicalArtifactInventoryForExtractionInScope = async (
   path: string,
   options: ArtifactInventoryOptions,
@@ -104,7 +104,6 @@ export const scanCanonicalArtifactInventoryForExtractionInScope = async (
     selectedPath,
   );
 
-/** Inventory one artifact and keep its live readers and regular-file descriptor open for a scoped consumer. */
 export const scanCanonicalWithMemberAccessInScope = async <T>(
   path: string,
   options: ArtifactInventoryOptions,
@@ -144,12 +143,8 @@ const scanCanonical = async <T = undefined>(
   readonly consumed: T;
 }> => {
   const metadata = await settleChangeTimeBaseline(() => lstat(path), {
-    // The owner selected this runtime's environment; the settle limits must
-    // come from it rather than the daemon's ambient one.
     environment: options.environment,
     signal: options.signal,
-    // Callers match ArtifactReaderFailure reason "cancelled". The raw
-    // signal.reason is an AbortError and is reported as an execution failure.
     cancellationError: (reason) =>
       new ArtifactReaderFailure("cancelled", "Artifact inventory cancelled", {
         cause: reason,
@@ -327,15 +322,13 @@ const scanCanonical = async <T = undefined>(
     }
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
-    // A mount refusal does not erase the independently classified, hashed
-    // carrier. Retain only that root, with explicitly unexamined children.
     if (
       !snapshotBuilt &&
       rootFormat === "dmg" &&
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable" &&
       cause.partialObservation === undefined &&
-      options.signal?.aborted !== true
+      !isAborted(options.signal)
     ) {
       let retained: ArtifactInventorySnapshot | undefined;
       let rootFailure: unknown;
@@ -461,14 +454,11 @@ const cleanupInventoryOwners = async <T>({
 }> => {
   let finalOutcome = outcome;
   let cleanupFailure: ArtifactReaderFailure | undefined;
-  // Finalization still belongs to this operation. Preserve completed facts when
-  // cancellation arrives while an owner is being released, but keep an earlier
-  // operation or cleanup failure primary.
   const observeCancellation = (): void => {
     if (
       finalOutcome.kind === "completed" &&
       cleanupFailure === undefined &&
-      options.signal?.aborted === true
+      isAborted(options.signal)
     )
       finalOutcome = {
         kind: "failed",
@@ -551,7 +541,6 @@ interface SnapshotBuildInput extends Omit<
   readonly rootSource: RootInventorySource | undefined;
   readonly reader: ArtifactReader | undefined;
   readonly signal: AbortSignal | undefined;
-  /** A directory root's tree digest; absent for every other root. */
   readonly treeDigest: DirectoryRootDigest | undefined;
 }
 
@@ -775,7 +764,6 @@ const verifyRootDigest = async (
 const ROOT_READ_CHUNK_BYTES = 1048576;
 const ROOT_EOF_PROBE_BYTES = 4096;
 
-/** Read an already-admitted regular file descriptor without reopening or re-hashing it. */
 const readStableRootSourceBytes = async (
   path: string,
   rootSource: RootInventorySource,
@@ -845,7 +833,6 @@ const readStableRootSourceBytes = async (
   return bytes;
 };
 
-/** Read one bounded byte range from an admitted regular-file root descriptor. */
 const readStableRootSourceRange = async (
   path: string,
   rootSource: RootInventorySource,
