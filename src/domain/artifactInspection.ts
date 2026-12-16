@@ -158,16 +158,11 @@ export interface ArtifactInspectionRootImage {
 export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
-  parsedInventory?: ArtifactInventoryResult,
 ): ArtifactInspectionResult => {
   const inventoryEvidence = parseInventoryEvidence(inventoryInput);
-  const inventory =
-    parsedInventory !== undefined &&
-    parsedInventory === inventoryEvidence.normalized_result
-      ? parsedInventory
-      : artifactInventoryResultSchema.parse(
-          inventoryEvidence.normalized_result,
-        );
+  const inventory = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
   const observations = allObservations(
     inventory,
     inventoryEvidence.evidence_id,
