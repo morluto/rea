@@ -1,6 +1,11 @@
+import { writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+
 import { expect, it } from "vitest";
 
+import { createGhPullRequestHeadLookup } from "../../../scripts/ci/github-api.mjs";
 import { collectPrCiHealth } from "../../../scripts/ci/pr-ci-health.mjs";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const observedAt = Date.parse("2026-12-16T20:00:00Z");
 const createdAt = "2026-12-16T19:00:00Z";
@@ -125,4 +130,53 @@ it("proves only exact unique open heads from complete per-ref results", async ()
   expect(result.pullRequests[0]?.ci.runs).toMatchObject([
     { id: 10, identityBasis: "event_unique_head_ref_and_repository_id" },
   ]);
+});
+
+it("sends open head queries and ref variables through the GitHub client", async ({
+  skip,
+}) => {
+  skip(process.platform === "win32", "the fake gh uses a POSIX shebang");
+  const directory = await createTestTempDirectory("rea-ci-head-lookup-");
+  await writeFile(
+    join(directory, "gh"),
+    "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+    { mode: 0o700 },
+  );
+  const refs = ["fix/count+docs.v2", "release/2026-12"];
+  const lookup = createGhPullRequestHeadLookup({
+    env: { PATH: [directory, dirname(process.execPath)].join(delimiter) },
+    now: () => observedAt,
+  });
+  const response = await lookup("owner/rea", refs, {
+    requests: 0,
+    startedAt: observedAt,
+    limitMs: 10_000,
+  });
+  const args: unknown[] = Array.isArray(response) ? response : [];
+  const [command, endpoint, queryFlag, query, ...variables] = args;
+  expect([command, endpoint, queryFlag, ...variables]).toEqual([
+    "api",
+    "graphql",
+    "-f",
+    "-f",
+    "owner=owner",
+    "-f",
+    "name=rea",
+    "-f",
+    "head0=fix/count+docs.v2",
+    "-f",
+    "head1=release/2026-12",
+  ]);
+  expect(query).toContain(
+    "query=query($owner:String!, $name:String!, $head0:String!, $head1:String!)",
+  );
+  expect(query).toContain("repository(owner: $owner, name: $name)");
+  for (const [index, ref] of refs.entries()) {
+    expect(query).toContain(
+      `head${index}: pullRequests(headRefName: $head${index}, states: [OPEN], first: 12)`,
+    );
+    expect(query).not.toContain(ref);
+  }
+  expect(query).toContain("pageInfo { hasNextPage }");
+  expect(query).toContain("headRepository { databaseId }");
 });
