@@ -141,8 +141,6 @@ export const createBlockEntropyCalculator = (
   repeatedBlockSize?: number,
 ) => {
   const counts = wholeFileByteCounts();
-  // The common low counts recur across blocks. Keep the table small and
-  // compute higher counts and partial blocks from their actual lengths.
   const terms =
     repeatedBlockSize === undefined
       ? undefined
