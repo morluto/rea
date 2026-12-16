@@ -1,6 +1,9 @@
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import {
-  AnalysisCleanupLease,
+  cancelledBy,
+  carriedReason,
+  AnalysisCancelledError,
+} from "../domain/analysisErrorCore.js";
+import {
   ArtifactResourceScope,
   bindArtifactFileCleanup,
 } from "../resources/index.js";
@@ -16,10 +19,8 @@ import type {
   AnalysisProviderCandidate,
   ProviderAvailability,
   ProviderTargetSupport,
-  RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import {
   createAnalysisProfile,
   analysisProfilesEqual,
@@ -48,15 +49,7 @@ import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.j
 /** Bring-your-own Binary Ninja GUI MCP candidate; discovery performs no connection. */
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#ownedResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#ownedResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
   readonly #registrationByScope = new WeakMap<
     ProviderInspectionScope,
     Promise<Result<BinaryNinjaConfiguration, ConfigurationError>>

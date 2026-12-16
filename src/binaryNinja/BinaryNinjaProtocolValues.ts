@@ -2,6 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { normalize } from "node:path";
 import { z } from "zod";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 
 /** Normalize a Binary Ninja hexadecimal address without passing through a JavaScript number. */
@@ -56,11 +57,11 @@ export const parseBinaryNinjaDocument = (
         { cause },
       );
     }
-    if (key in metadata)
+    if (Object.hasOwn(metadata, key))
       throw new AnalysisProtocolError(
         `Binary Ninja ${tool} repeated front-matter key ${key}.`,
       );
-    metadata[key] = jsonValueSchema.parse(value);
+    setJsonProperty(metadata, key, jsonValueSchema.parse(value));
   }
   if (metadata.tool !== tool)
     throw new AnalysisProtocolError(
@@ -370,12 +371,6 @@ export const BINARY_NINJA_COLUMNS = {
     "Flags",
     "Incoming Edges",
     "Outgoing Edges",
-  ],
-  bn_function_xrefs_to: [
-    "Source",
-    "Architecture",
-    "Source Function",
-    "Target Range",
   ],
   bn_data_xrefs_to: ["Source", "Source Data Variable", "Source Definition"],
   bn_symbol_list: SYMBOL_COLUMNS,

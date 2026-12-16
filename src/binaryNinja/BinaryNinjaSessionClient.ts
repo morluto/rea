@@ -109,13 +109,12 @@ const RECOVERY =
 /** Serial read-only session whose lifecycle authority excludes the attached GUI file. */
 export class BinaryNinjaSessionClient implements AnalysisClient {
   #tail: Promise<void> = Promise.resolve();
-  #startup: Promise<void> | undefined;
   #binding: BinaryNinjaBinding | undefined;
   #previousActiveView: string | null | undefined;
+  #lastSelection: string | undefined;
   #closed = false;
   #closing = false;
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
-  #lifecycle: JsonValue[] = [];
 
   constructor(
     private readonly config: BinaryNinjaConfiguration,
@@ -278,7 +277,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         open_item: binding.openItem,
         path: binding.path,
         view,
-        lifecycle: this.#lifecycle,
+        lifecycle: [{ open_item: binding.openItem, raw_view: binding.raw }],
       },
       BINARY_NINJA_PROVIDER_IDENTITY,
       {
@@ -358,12 +357,11 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   }
 
   async #start(operation: string, options?: ExecutionOptions): Promise<void> {
-    this.#startup ??= this.#initialize(options?.signal);
+    // Execution is serialized by #tail. Only a current binding can skip discovery.
+    if (this.#binding !== undefined) return;
     try {
-      await this.#startup;
+      await this.#initialize(options?.signal);
     } catch (cause: unknown) {
-      // A failed binding is not cached: the analyst may open the file and retry.
-      this.#startup = undefined;
       if (
         cause instanceof ProviderAdapterError &&
         cause.operation === "initialize"
@@ -411,6 +409,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   }
 
   async #setActive(handle: string, signal?: AbortSignal) {
+    // Selection can take effect even if its reply is lost.
+    this.#lastSelection = handle;
     const reply = await this.#call(
       "bn_binary_view_set_active",
       { binaryView: handle },
@@ -478,11 +478,19 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     const views = (await this.#table("bn_binary_view_list", signal)).filter(
       (row) => row.openItem === item.openItem,
     );
-    const raw = views.find((row) => row.viewType === "Raw");
-    const analysis = views.filter(
+    const [raw, extraRaw] = views.filter((row) => row.viewType === "Raw");
+    const [analysis, extraAnalysis] = views.filter(
       (row) => row.recommended === "true" && row.viewType !== "Raw",
     );
-    if (raw === undefined || analysis.length !== 1)
+    if (
+      !item.openItem ||
+      !raw?.binaryView ||
+      extraRaw !== undefined ||
+      !analysis?.binaryView ||
+      !analysis.viewType ||
+      extraAnalysis !== undefined ||
+      raw.binaryView === analysis.binaryView
+    )
       throw new AnalysisProtocolError(
         "Binary Ninja did not report one recommended analysis view and a Raw view for the selected file.",
       );
@@ -491,29 +499,31 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
     );
     if (this.#previousActiveView === undefined)
       this.#previousActiveView = active.binaryView?.handle ?? null;
-    const rawHandle = raw.binaryView ?? "";
-    const analysisHandle = analysis[0]?.binaryView ?? "";
-    const selected = await this.#setActive(analysisHandle, signal);
+    const selected = await this.#setActive(analysis.binaryView, signal);
+    if (
+      selected.binaryView.openItem !== item.openItem ||
+      selected.binaryView.viewType !== analysis.viewType
+    )
+      throw new AnalysisProtocolError(
+        "Binary Ninja selected an analysis view inconsistent with the open file inventory.",
+      );
     this.#binding = {
-      openItem: item.openItem ?? "",
+      openItem: item.openItem,
       path: item.path ?? "",
       analysis: selected.binaryView,
-      raw: rawHandle,
+      raw: raw.binaryView,
     };
-    this.#lifecycle.push({
-      open_item: item.openItem ?? "",
-      raw_view: rawHandle,
-    });
   }
 
   /** Rehash the live Raw bytes and restore the analysis view, including after failure. */
-  async #verifyTargetBytes(
-    rawHandle: string,
-    analysisHandle: string,
-    signal?: AbortSignal,
-  ) {
+  async #verifyTargetBytes(signal?: AbortSignal) {
+    const binding = this.#requireBinding();
     try {
-      const rawView = (await this.#setActive(rawHandle, signal)).binaryView;
+      const rawView = (await this.#setActive(binding.raw, signal)).binaryView;
+      if (rawView.openItem !== binding.openItem || rawView.viewType !== "Raw")
+        throw new AnalysisProtocolError(
+          "Binary Ninja selected a Raw view inconsistent with the open file inventory.",
+        );
       const digest = await this.#rawDigest(rawView, signal);
       if (digest !== this.target.sha256.toLowerCase())
         throw new ProviderAdapterError(
@@ -529,10 +539,14 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
             },
           },
         );
-      return await this.#setActive(analysisHandle, signal);
+      const selected = await this.#setActive(binding.analysis.handle, signal);
+      this.#requireSameView(selected.binaryView);
+      return jsonValueSchema.parse(selected.binaryView);
     } catch (cause: unknown) {
+      // Reopening the file can replace both handles. Rediscover them on retry.
+      this.#binding = undefined;
       // Restore even if cancellation arrives after the final Raw read.
-      await this.#setActive(analysisHandle).catch(() => undefined);
+      await this.#setActive(binding.analysis.handle).catch(() => undefined);
       throw cause;
     }
   }
@@ -582,21 +596,19 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
 
   /** Re-select the bound analysis view and require settled analysis before a request. */
   async #select(options?: ExecutionOptions): Promise<JsonValue> {
-    const binding = this.#requireBinding();
-    const selected = await this.#verifyTargetBytes(
-      binding.raw,
-      binding.analysis.handle,
-      options?.signal,
-    );
-    this.#requireSameView(selected.binaryView);
+    const selected = await this.#verifyTargetBytes(options?.signal);
+    await this.#requireIdle(options?.signal);
+    return selected;
+  }
+
+  async #requireIdle(signal?: AbortSignal): Promise<void> {
     const status = binaryNinjaAnalysisStatusSchema.parse(
-      (await this.#call("bn_analysis_status", {}, options?.signal)).structured,
+      (await this.#call("bn_analysis_status", {}, signal)).structured,
     );
     if (status.analysis.state !== "IdleState")
       throw new AnalysisProtocolError(
         `Binary Ninja analysis is still running (${status.analysis.state}); retry after analysis completes.`,
       );
-    return jsonValueSchema.parse(selected.binaryView);
   }
 
   /** Another MCP client can switch the shared active view; such a request is not attributable. */
@@ -610,14 +622,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         "The Binary Ninja active view was cleared during the request; retry.",
       );
     this.#requireSameView(active.binaryView);
-    const binding = this.#requireBinding();
-    const selected = await this.#verifyTargetBytes(
-      binding.raw,
-      binding.analysis.handle,
-      options?.signal,
-    );
-    this.#requireSameView(selected.binaryView);
-    return jsonValueSchema.parse(selected.binaryView);
+    await this.#requireIdle(options?.signal);
+    return this.#verifyTargetBytes(options?.signal);
   }
 
   #requireSameView(view: BinaryNinjaView): void {
@@ -627,6 +633,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       view.openItem !== bound.openItem ||
       view.viewType !== bound.viewType ||
       view.architecture !== bound.architecture ||
+      view.platform !== bound.platform ||
       view.start !== bound.start ||
       view.end !== bound.end ||
       view.entryPoint !== bound.entryPoint
@@ -649,21 +656,21 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
     await this.#tail;
-    await this.#startup?.catch(() => undefined);
     if (this.#closed) return ok(null);
     // Restore another client's selection on a best-effort basis; REA owns only its connection.
     const previous = this.#previousActiveView;
-    if (
-      previous !== undefined &&
-      previous !== null &&
-      previous !== this.#binding?.analysis.handle
-    )
-      await this.#setActive(previous).catch((cause: unknown) => {
-        this.#lifecycle.push({
-          restore_active_view: previous,
-          failed: cause instanceof Error ? cause.message : "unknown",
-        });
-      });
+    this.#previousActiveView = undefined;
+    if (previous != null && previous !== this.#lastSelection) {
+      try {
+        const active = binaryNinjaActiveViewSchema.parse(
+          (await this.#call("bn_binary_view_get_active", {})).structured,
+        );
+        if (active.binaryView?.handle === this.#lastSelection)
+          await this.#setActive(previous);
+      } catch {
+        // A missing selection or unavailable GUI cannot prevent transport cleanup.
+      }
+    }
     try {
       await this.connection.close();
       this.#closed = true;

@@ -408,6 +408,31 @@ const withProbeResourceScope = <T>(
     }
   });
 
+/** Budget and readiness share one read per provider, inspection scope and path. */
+const scopedRegistrationReader = <T>(
+  read: (
+    path: string,
+    options: { resourceScope: RetainedResourceScope; signal: AbortSignal },
+  ) => Promise<T>,
+) => {
+  const scopes = new WeakMap<RetainedResourceScope, Map<string, Promise<T>>>();
+  return (path: string, scope: RetainedResourceScope, signal: AbortSignal) => {
+    let byPath = scopes.get(scope);
+    if (byPath === undefined) {
+      byPath = new Map();
+      scopes.set(scope, byPath);
+    }
+    let registration = byPath.get(path);
+    if (registration === undefined) {
+      registration = withProbeResourceScope(scope, path, (resourceScope) =>
+        read(path, { resourceScope, signal }),
+      );
+      byPath.set(path, registration);
+    }
+    return registration;
+  };
+};
+
 /** Compose provider diagnostics at the outer CLI adapter boundary. */
 export const createSystemDoctorHost = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -450,60 +475,12 @@ export const createSystemDoctorHost = (
     }
     return read;
   };
-  const registrationReads = new WeakMap<
-    RetainedResourceScope,
-    Map<string, ReturnType<typeof readIdaConfiguration>>
-  >();
-  const readRegistration = (
-    path: string,
-    resourceScope: RetainedResourceScope,
-    inspectionSignal: AbortSignal,
-  ) => {
-    let byPath = registrationReads.get(resourceScope);
-    if (byPath === undefined) {
-      byPath = new Map();
-      registrationReads.set(resourceScope, byPath);
-    }
-    let registration = byPath.get(path);
-    if (registration === undefined) {
-      registration = withProbeResourceScope(resourceScope, path, (probeScope) =>
-        readIdaConfiguration(path, {
-          resourceScope: probeScope,
-          signal: inspectionSignal,
-        }),
-      );
-      byPath.set(path, registration);
-    }
-    return registration;
-  };
-  const binaryNinjaReads = new WeakMap<
-    RetainedResourceScope,
-    Map<string, ReturnType<typeof readBinaryNinjaConfiguration>>
-  >();
-  const readBinaryNinjaRegistration = (
-    path: string,
-    resourceScope: RetainedResourceScope,
-    signal: AbortSignal,
-  ) => {
-    let byPath = binaryNinjaReads.get(resourceScope);
-    if (byPath === undefined) {
-      byPath = new Map();
-      binaryNinjaReads.set(resourceScope, byPath);
-    }
-    let registration = byPath.get(path);
-    if (registration === undefined) {
-      registration = withProbeResourceScope(resourceScope, path, (probeScope) =>
-        readBinaryNinjaConfiguration(path, {
-          resourceScope: probeScope,
-          signal,
-        }),
-      );
-      byPath.set(path, registration);
-    }
-    return registration;
-  };
+  const readIdaRegistration = scopedRegistrationReader(readIdaConfiguration);
+  const readBinaryNinjaRegistration = scopedRegistrationReader(
+    readBinaryNinjaConfiguration,
+  );
   const budgetProviders = [
-    { id: "ida", setting: IDA_DOCTOR_SETTINGS[0], read: readRegistration },
+    { id: "ida", setting: IDA_DOCTOR_SETTINGS[0], read: readIdaRegistration },
     {
       id: "binary-ninja",
       setting: BINARY_NINJA_DOCTOR_SETTINGS[0],
@@ -748,7 +725,7 @@ export const createSystemDoctorHost = (
                 inspectionSignal,
                 inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
                   ? undefined
-                  : readRegistration(
+                  : readIdaRegistration(
                       inspectionEnvironment.REA_IDA_MCP_CONFIG,
                       resourceScope,
                       inspectionSignal,

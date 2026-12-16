@@ -1,4 +1,5 @@
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { z } from "zod";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   cancelledBy,
@@ -95,6 +96,50 @@ type ProcedureIdentity = ReturnType<typeof identity>;
 interface Relationships {
   readonly items: ProcedureIdentity[];
   readonly coverage: RelationshipCoverage;
+}
+
+const functionEntrySchema = z.object({
+  function: binaryNinjaAddressSchema,
+  arch: z.string().min(1),
+  name: z.string().min(1),
+});
+
+/** Address-only results cannot distinguish multiple functions at one entry. */
+class RelatedFunctions {
+  readonly entries = new Map<
+    string,
+    { address: string; name: string; architecture?: string }
+  >();
+  readonly limitations = new Set<string>();
+
+  add(fn: BinaryNinjaFunction): void {
+    const prior = this.entries.get(fn.address);
+    if (
+      prior?.architecture !== undefined &&
+      (prior.architecture !== fn.architecture || prior.name !== fn.name)
+    ) {
+      this.limitations.add(
+        "Several Binary Ninja functions share an entry address. Only the first identity at each address is shown.",
+      );
+      return;
+    }
+    this.entries.set(fn.address, fn);
+  }
+
+  result(direction: "callers" | "callees"): Relationships {
+    return {
+      items: Array.from(this.entries.values(), identity),
+      coverage:
+        this.limitations.size === 0
+          ? { status: "complete" }
+          : {
+              status: "partial",
+              limitations: [...this.limitations],
+              limited_directions:
+                direction === "callers" ? ["callers"] : ["callees"],
+            },
+    };
+  }
 }
 
 const INSTRUCTION_LINE = /^(0x[0-9a-f]+) {2}(.*)$/iu;
@@ -197,7 +242,15 @@ export class BinaryNinjaOperationRunner {
       throw new AnalysisProtocolError(
         `Binary Ninja ${tool} omitted its rendered text.`,
       );
-    return parseBinaryNinjaDocument(reply.text, tool);
+    const document = parseBinaryNinjaDocument(reply.text, tool);
+    if (
+      args.address !== undefined &&
+      binaryNinjaAddressSchema.parse(document.metadata.address) !== args.address
+    )
+      throw new AnalysisProtocolError(
+        `Binary Ninja ${tool} answered for a different address.`,
+      );
+    return document;
   }
 
   /** Drain every page; a changed total means analysis changed while paging. */
@@ -288,12 +341,13 @@ export class BinaryNinjaOperationRunner {
   }
 
   private functionEntry(
-    row: Readonly<Record<string, string>>,
+    row: Readonly<Record<string, JsonValue>>,
   ): BinaryNinjaFunction {
+    const entry = functionEntrySchema.parse(row);
     return {
-      address: binaryNinjaAddressSchema.parse(row.function),
-      architecture: row.arch ?? "",
-      name: row.name ?? "",
+      address: entry.function,
+      architecture: entry.arch,
+      name: entry.name,
     };
   }
 
@@ -376,12 +430,8 @@ export class BinaryNinjaOperationRunner {
           return undefined;
         throw cause;
       }
-      const fn = {
-        address: binaryNinjaAddressSchema.parse(document.metadata.function),
-        architecture: String(document.metadata.arch ?? ""),
-        name: String(document.metadata.name ?? ""),
-      };
-      if (fn.address !== address || fn.name.length === 0)
+      const fn = this.functionEntry(document.metadata);
+      if (fn.address !== address)
         throw new AnalysisProtocolError(
           "Binary Ninja function lookup answered for a different entry.",
         );
@@ -636,6 +686,10 @@ export class BinaryNinjaOperationRunner {
         instructions.push(
           `${binaryNinjaAddressSchema.parse(match[1])}: ${match[2] ?? ""}`,
         );
+      else if (/^\s*0x/iu.test(line))
+        throw new AnalysisProtocolError(
+          "Binary Ninja returned a malformed address line in the disassembly.",
+        );
     }
     if (instructions.length === 0)
       throw new AnalysisProtocolError(
@@ -654,7 +708,7 @@ export class BinaryNinjaOperationRunner {
   }
 
   async callers(fn: BinaryNinjaFunction): Promise<Relationships> {
-    const result = new Map<string, ProcedureIdentity>();
+    const result = new RelatedFunctions();
     let unattributed = 0;
     for (const row of await this.table(
       "bn_function_callers",
@@ -666,21 +720,13 @@ export class BinaryNinjaOperationRunner {
         "bn_function_callers",
       );
       if (references.length === 0) unattributed++;
-      for (const reference of references)
-        result.set(reference.address, identity(reference));
+      for (const reference of references) result.add(reference);
     }
-    const limitation = `${String(unattributed)} call sites lie outside any analyzed function and are omitted.`;
-    return {
-      items: [...result.values()],
-      coverage:
-        unattributed === 0
-          ? { status: "complete" }
-          : {
-              status: "partial",
-              limitations: [limitation],
-              limited_directions: ["callers"],
-            },
-    };
+    if (unattributed > 0)
+      result.limitations.add(
+        `${String(unattributed)} call sites lie outside any analyzed function and are omitted.`,
+      );
+    return result.result("callers");
   }
 
   private async calleeRows(fn: BinaryNinjaFunction) {
@@ -713,10 +759,9 @@ export class BinaryNinjaOperationRunner {
     const sources = (await this.dataReferenceSources(address)).map((source) =>
       BigInt(source),
     );
-    const items = new Map<string, ProcedureIdentity>();
+    const items = new RelatedFunctions();
     for (const row of await this.table("bn_function_list", {})) {
       const fn = this.functionEntry(row);
-      if (items.has(fn.address)) continue;
       const calls = await this.calleeRows(fn);
       if (
         calls.some(
@@ -724,7 +769,7 @@ export class BinaryNinjaOperationRunner {
             binaryNinjaAddressSchema.parse(call["Callee Address"]) === address,
         )
       ) {
-        items.set(fn.address, identity(fn));
+        items.add(fn);
         continue;
       }
       if (sources.length === 0) continue;
@@ -737,18 +782,12 @@ export class BinaryNinjaOperationRunner {
         candidates.length > 0 &&
         (await this.containsReference(fn, candidates))
       )
-        items.set(fn.address, identity(fn));
+        items.add(fn);
     }
-    return {
-      items: [...items.values()],
-      coverage: {
-        status: "partial",
-        limited_directions: ["callers"],
-        limitations: [
-          "Binary Ninja MCP exposes calls from analyzed functions and data references to this symbol. Other code references to the symbol may be absent.",
-        ],
-      },
-    };
+    items.limitations.add(
+      "Binary Ninja MCP exposes calls from analyzed functions and data references to this symbol. Other code references to the symbol may be absent.",
+    );
+    return items.result("callers");
   }
 
   private relationshipAddresses(relationships: Relationships): string[] {
@@ -759,37 +798,30 @@ export class BinaryNinjaOperationRunner {
   }
 
   async callees(fn: BinaryNinjaFunction): Promise<Relationships> {
-    const result = new Map<string, ProcedureIdentity>();
+    const result = new RelatedFunctions();
     const unnamed = new Set<string>();
     for (const row of await this.calleeRows(fn)) {
       const references = parseBinaryNinjaFunctionReferences(
         row["Callee Functions"] ?? "",
         "bn_function_callees",
       );
-      for (const reference of references)
-        result.set(reference.address, identity(reference));
+      for (const reference of references) {
+        unnamed.delete(reference.address);
+        result.add(reference);
+      }
       if (references.length > 0) continue;
       // Calls through import slots name a symbol rather than an analyzed function.
       const address = binaryNinjaAddressSchema.parse(row["Callee Address"]);
-      if (result.has(address) || unnamed.has(address)) continue;
+      if (result.entries.has(address) || unnamed.has(address)) continue;
       const name = await this.symbolAt(address);
       if (name === undefined) unnamed.add(address);
-      else result.set(address, identity({ address, name }));
+      else result.entries.set(address, { address, name });
     }
-    for (const address of unnamed) result.delete(address);
-    return {
-      items: [...result.values()],
-      coverage:
-        unnamed.size === 0
-          ? { status: "complete" }
-          : {
-              status: "partial",
-              limited_directions: ["callees"],
-              limitations: [
-                `${String(unnamed.size)} callee addresses have neither an analyzed function nor a symbol and are omitted.`,
-              ],
-            },
-    };
+    if (unnamed.size > 0)
+      result.limitations.add(
+        `${String(unnamed.size)} callee addresses have neither an analyzed function nor a symbol and are omitted.`,
+      );
+    return result.result("callees");
   }
 
   private async dataReferenceSources(address: string): Promise<string[]> {

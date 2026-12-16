@@ -490,12 +490,11 @@ The initial Linux x64 IDA Free 9.4 run used native MCP 1.1.2 with a local naviga
 
 `npm run verify:binary-ninja -- --target /absolute/path/to/program --procedure NAME`
 uses the existing `REA_BINARY_NINJA_MCP_CONFIG` registration and a running
-Binary Ninja 6.0+ GUI MCP server with the target already open. It installs and
-launches nothing. It runs the production CLI dispatcher and connects the pinned
-MCP client SDK to the production REA server, then checks function Evidence and
-CLI/MCP parity for inventories, search, Pseudo C, assembly, instructions,
-callers, callees and xrefs, invalid input, close, restoration of a previously
-selected shared view, and input preservation. `--second-procedure` with
+Binary Ninja 6.0+ GUI MCP server with the target already open. The verifier
+compares the procedure identity, Pseudo C and assembly in the CLI and MCP
+function dossiers. Through MCP it also checks inventories, search, instructions,
+callers, callees, xrefs, invalid input and close. It checks the input digest and
+restoration of a previously selected shared view. `--second-procedure` with
 `--second-marker`, `--expected-string`, and `--expected-xref` add switching and
 independent oracles; without them those behaviors are listed in `unverified`.
 

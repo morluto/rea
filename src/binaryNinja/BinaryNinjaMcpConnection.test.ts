@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 import type { BinaryNinjaConfiguration } from "./BinaryNinjaConfiguration.js";
@@ -17,7 +18,7 @@ afterEach(async () => {
 
 /** Loopback server that enforces the real GUI server's protocol and bearer checks. */
 const startServer = async (
-  onRequest?: (method: string) => void,
+  onRequest?: (method: string) => void | Promise<void>,
   toolError = "No matching function was found",
 ) => {
   const seen: {
@@ -52,7 +53,7 @@ const startServer = async (
       method: string;
       params?: { name?: string };
     };
-    onRequest?.(message.method);
+    await onRequest?.(message.method);
     if (message.id === undefined) {
       response.writeHead(202).end();
       return;
@@ -118,6 +119,42 @@ const config = (url: string, token = TOKEN): BinaryNinjaConfiguration => ({
 });
 
 describe("Binary Ninja MCP connection", () => {
+  it.each(["timeout", "cancel"])(
+    "bounds the initialized notification on %s and reconnects",
+    async (mode) => {
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled during initialization");
+      let notifications = 0;
+      const initialized = phaseGate();
+      const { url } = await startServer(async (method) => {
+        if (method !== "notifications/initialized" || ++notifications !== 1)
+          return;
+        await initialized.hold();
+      });
+      const connection = createBinaryNinjaMcpConnection({
+        ...config(url),
+        timeoutMs: 400,
+      });
+      try {
+        const connecting = connection.connect(controller.signal);
+        await initialized.reached(connecting, "notifications/initialized");
+        if (mode === "cancel") controller.abort(reason);
+        await expect(connecting).rejects.toMatchObject(
+          mode === "cancel"
+            ? { _tag: "AnalysisCancelledError", cause: reason }
+            : { _tag: "AnalysisTimeoutError", timeoutMs: 400 },
+        );
+        expect(notifications).toBe(1);
+        initialized.release();
+        expect(await connection.connect()).toContain("bn_memory_read");
+        expect(notifications).toBe(2);
+      } finally {
+        initialized.release();
+        await connection.close();
+      }
+    },
+  );
+
   it("negotiates the server's protocol, authenticates, and keeps producer error codes", async () => {
     const { url, seen } = await startServer();
     const connection = createBinaryNinjaMcpConnection(config(url));

@@ -126,6 +126,66 @@ it.each([
 );
 
 describe("Binary Ninja target binding", () => {
+  it.each(["view_1", "view_2"])(
+    "refuses %s when selection reports a different open item than the inventory",
+    async (handle) => {
+      const { client, producer } = await fixture();
+      const original = producer.call.bind(producer);
+      producer.call = async (name, args) => {
+        const reply = await original(name, args);
+        if (name !== "bn_binary_view_set_active" || args.binaryView !== handle)
+          return reply;
+        return {
+          text: null,
+          structured: {
+            changed: true,
+            binaryView: {
+              ...producer.views.find((v) => v.handle === handle),
+              openItem: "other-file",
+              modified: false,
+              analysisModified: false,
+            },
+          },
+        };
+      };
+      try {
+        expect(await client.execute("list_procedures", {})).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisProtocolError" },
+        });
+        expect(producer.calls.map(({ name }) => name)).not.toContain(
+          "bn_memory_read",
+        );
+        expect(producer.calls.map(({ name }) => name)).not.toContain(
+          "bn_function_list",
+        );
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  it("rediscovers the analysis view after reopening a digest-mismatched target", async () => {
+    const { client, producer } = await fixture();
+    const original = producer.rawBytes;
+    producer.rawBytes = Buffer.alloc(original.length);
+    producer.active = "view_2";
+    try {
+      expect(await client.execute("list_procedures", {})).toMatchObject({
+        ok: false,
+        error: { diagnostics: { reason: "target_digest_mismatch" } },
+      });
+      producer.rawBytes = original;
+      producer.views[0]!.handle = "reopened";
+      producer.active = "reopened";
+      expect((await value(client, "list_procedures")).result).toHaveLength(2);
+      expect(producer.active).toBe("reopened");
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+    expect(producer.active).toBe("view_2");
+  });
+
   it("keeps a digest mismatch when the caller cancels during view restoration", async () => {
     const { client, producer } = await fixture();
     await value(client, "list_procedures");
@@ -351,6 +411,24 @@ describe("Binary Ninja startup and lifecycle", () => {
     if (!result.ok) expect(result.error.message).toContain("still running");
   });
 
+  it("keeps only partial evidence if analysis restarts during a read", async () => {
+    const { client, producer } = await fixture();
+    producer.beforeCall = (name) => {
+      if (name === "bn_function_list") producer.analysisState = "AnalyzeState";
+    };
+    try {
+      expect(await client.execute("list_procedures", {})).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisProtocolError",
+          partialObservation: { normalized_result: { status: "partial" } },
+        },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
   it("re-selects its view after another client switches it, and rejects a switch during a request", async () => {
     const { client, producer } = await fixture();
     await value(client, "list_procedures");
@@ -373,9 +451,53 @@ describe("Binary Ninja startup and lifecycle", () => {
     expect(producer.active).toBe("view_2");
     expect(producer.closes).toBe(1);
   });
+
+  it("leaves a later GUI selection alone on close", async () => {
+    const { client, producer } = await fixture();
+    producer.active = "view_2";
+    await value(client, "list_procedures");
+    producer.views.push({
+      ...producer.views[0]!,
+      handle: "user-selection",
+      recommended: false,
+    });
+    producer.active = "user-selection";
+    expect((await client.close()).ok).toBe(true);
+    expect(producer.active).toBe("user-selection");
+  });
 });
 
 describe("Binary Ninja operations", () => {
+  it.each(["name: 123", "arch: null"])(
+    "rejects malformed function identity %s",
+    async (field) => {
+      const { client, producer } = await fixture();
+      const original = producer.call.bind(producer);
+      producer.call = async (name, args) => {
+        const reply = await original(name, args);
+        if (name !== "bn_function_info") return reply;
+        const key = field.split(":")[0];
+        return {
+          ...reply,
+          text: reply
+            .text!.split("\n")
+            .map((line) => (line.startsWith(`${key}: `) ? field : line))
+            .join("\n"),
+        };
+      };
+      try {
+        expect(
+          await client.execute("procedure_address", { procedure: "0x401000" }),
+        ).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisOutputError" },
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
   it("drains every page and rejects a total that changes while paging", async () => {
     const { client, producer } = await fixture();
     producer.pageSize = 1;
@@ -509,9 +631,78 @@ describe("Binary Ninja operations", () => {
       "0x401000: push    rbp\n0x401001: call    helper\n0x401006: ret     ",
     );
   });
+
+  it("rejects a malformed instruction between valid lines", async () => {
+    const { client, producer } = await fixture();
+    producer.functions[0] = {
+      ...producer.functions[0]!,
+      disassembly: [
+        "0x401000  push    rbp",
+        "0x401001\tcall    helper",
+        "0x401006  ret",
+      ],
+    };
+    try {
+      expect(
+        await client.execute("read_function_instructions", {
+          procedure: "main",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisProtocolError" },
+      });
+    } finally {
+      await client.close();
+    }
+  });
 });
 
 describe("Binary Ninja relationships, strings and dossiers", () => {
+  it.each(["callers", "callees"] as const)(
+    "reports partial %s when architectures share an entry address",
+    async (direction) => {
+      const { client, producer } = await fixture();
+      producer.functions[0] = {
+        ...producer.functions[0]!,
+        [direction]: [
+          ["0x401001", "f (0x401200 (armv7)), g (0x401200 (thumb2))"],
+        ],
+      };
+      try {
+        const result = await value(client, `procedure_${direction}`, {
+          procedure: "main",
+        });
+        expect(result.result).toEqual(["0x401200"]);
+        expect(result.relationshipCoverage).toMatchObject({
+          status: "partial",
+          limited_directions: [direction],
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
+  it.each(["bn_symbol_list_at", "bn_data_xrefs_to"])(
+    "rejects a %s reply for a different address, including empty results",
+    async (tool) => {
+      const { client, producer } = await fixture();
+      const original = producer.call.bind(producer);
+      producer.call = (name, args) =>
+        original(name, name === tool ? { ...args, address: "0x402000" } : args);
+      try {
+        const result = await client.execute("procedure_callers", {
+          procedure: "0x403000",
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: { _tag: "AnalysisProtocolError" },
+        });
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
   it("resolves callers, callees and import slots through their symbols", async () => {
     const { client, producer } = await fixture();
     producer.pageSize = 1;
@@ -1162,6 +1353,7 @@ describe("Binary Ninja string capacity", () => {
 
 it("reports a failed connection close and retries it", async () => {
   const { client, producer } = await fixture();
+  producer.active = "view_2";
   const failure = new Error("connection still open");
   const closeConnection = vi
     .spyOn(producer, "close")
@@ -1173,7 +1365,10 @@ it("reports a failed connection close and retries it", async () => {
       error: expect.any(ProviderCleanupError),
     });
     expect(producer.closes).toBe(0);
+    expect(producer.active).toBe("view_2");
+    producer.active = "view_1";
     expect(await client.close()).toEqual({ ok: true, value: null });
+    expect(producer.active).toBe("view_1");
     expect(await client.close()).toEqual({ ok: true, value: null });
     expect(closeConnection).toHaveBeenCalledTimes(2);
     expect(producer.closes).toBe(1);

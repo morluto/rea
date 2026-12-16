@@ -78,23 +78,14 @@ const [
   importBuilt("binaryNinja/BinaryNinjaMcpConnection.js"),
   importBuilt("binaryNinja/BinaryNinjaProtocolValues.js"),
 ]);
-const { ArtifactResourceScope, AnalysisCleanupLease } =
-  await importBuilt("resources/index.js");
+const { ArtifactResourceScope } = await importBuilt("resources/index.js");
 const registrationResources = new ArtifactResourceScope();
 let registration;
 try {
   registration = await readBinaryNinjaConfiguration(
     process.env.REA_BINARY_NINJA_MCP_CONFIG,
     {
-      resourceScope: {
-        run: (operation) => registrationResources.run(operation),
-        retain: (owner, resource) =>
-          registrationResources.retain({
-            kind: "lease",
-            resource,
-            lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-          }),
-      },
+      resourceScope: registrationResources.forCloseOwners(),
     },
   );
 } finally {
@@ -377,7 +368,7 @@ const mcp = async (cliDossier) => {
       "one MCP connection, positive procedure inventory/search, contract-valid tool results, invalid input, and close",
     );
     report.checks.push(
-      "CLI/MCP function identity, pseudocode, assembly, instructions, and relationship parity",
+      "CLI and MCP agree on function identity, pseudocode and assembly. MCP instructions and relationships match the MCP dossier.",
     );
   };
   await withVerifierCleanup(verifyMcp, [
@@ -429,7 +420,7 @@ const verify = async () => {
     report.checks.push("the previous shared MCP view selection was restored");
   }
   assert.equal(await digest(), before);
-  report.checks.push("original binary unchanged and never executed");
+  report.checks.push("original binary SHA-256 unchanged");
   phase = "verifier process cleanup";
 };
 try {
@@ -457,7 +448,7 @@ try {
     await writeFile(
       resolve(values.report),
       `${JSON.stringify(report, null, 2)}\n`,
-      { mode: 0o600 },
+      { flag: "wx", mode: 0o600 },
     );
   console.log(
     JSON.stringify(

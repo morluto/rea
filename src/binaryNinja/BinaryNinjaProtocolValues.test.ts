@@ -29,6 +29,22 @@ truncated: true
 `;
 
 describe("Binary Ninja rendered replies", () => {
+  it("keeps own front-matter keys and rejects their repetition", () => {
+    const text = STRING_PAGE.replace(
+      "offset: 0",
+      'offset: 0\n__proto__: "observed"\nconstructor: "field"',
+    );
+    const { metadata } = parseBinaryNinjaDocument(text, "bn_string_list");
+    expect(Object.entries(metadata)).toContainEqual(["__proto__", "observed"]);
+    expect(Object.entries(metadata)).toContainEqual(["constructor", "field"]);
+    expect(() =>
+      parseBinaryNinjaDocument(
+        text.replace("offset: 0", "offset: 0\n__proto__: 2"),
+        "bn_string_list",
+      ),
+    ).toThrow(AnalysisProtocolError);
+  });
+
   it("parses front matter as JSON scalars and checks the producing tool", () => {
     const document = parseBinaryNinjaDocument(STRING_PAGE, "bn_string_list");
     expect(binaryNinjaPageSchema.parse(document.metadata)).toMatchObject({

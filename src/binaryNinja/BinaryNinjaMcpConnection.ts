@@ -10,6 +10,7 @@ import {
   SdkErrorCode,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
+import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { mcpRequestHeaderEntries } from "../providers/McpRequestHeaders.js";
 import { mcpToolResultSchema } from "../providers/McpToolResult.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
@@ -135,29 +136,11 @@ export const decodeBinaryNinjaToolResult = (
 export const createBinaryNinjaMcpConnection = (
   config: BinaryNinjaConfiguration,
 ): BinaryNinjaMcpConnection => {
-  const client = new StructuredContentMcpClient({
-    name: "rea-binary-ninja-provider",
-    version: "1",
-  });
+  let client: StructuredContentMcpClient | undefined;
+  let connected = false;
   const headers = new Headers(mcpRequestHeaderEntries(config.headers));
   const redact = createBinaryNinjaRedactor(headers);
   let httpResponseFailure: McpHttpResponseFailure | undefined;
-  const transport = new StreamableHTTPClientTransport(new URL(config.url), {
-    requestInit: { headers, redirect: "error" },
-    fetch: async (input, init) =>
-      validateMcpHttpResponse(
-        await fetch(input, init),
-        (failure) => {
-          httpResponseFailure ??= failure;
-          // Closing the actual transport also settles other pending SSE calls.
-          void transport.close().catch(() => undefined);
-        },
-        {
-          label: "Binary Ninja MCP",
-          maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
-        },
-      ),
-  });
   const throwIfCancelled = (
     operation: string,
     signal: AbortSignal | undefined,
@@ -165,6 +148,12 @@ export const createBinaryNinjaMcpConnection = (
     if (signal?.aborted === true)
       throw cancelledBy(operation, carriedReason(signal.reason));
   };
+  const timeout = (operation: string, cause?: Error) =>
+    new AnalysisTimeoutError(operation, config.timeoutMs, {
+      ...(cause === undefined ? {} : { cause }),
+      remediationAction:
+        "Raise timeoutMs in REA_BINARY_NINJA_MCP_CONFIG or wait for Binary Ninja analysis to finish.",
+    });
   const failure = (
     cause: unknown,
     operation: string,
@@ -189,11 +178,7 @@ export const createBinaryNinjaMcpConnection = (
     );
     const retained = new Error(reason);
     if (cause instanceof SdkError && cause.code === SdkErrorCode.RequestTimeout)
-      throw new AnalysisTimeoutError(operation, config.timeoutMs, {
-        cause: retained,
-        remediationAction:
-          "Raise timeoutMs in REA_BINARY_NINJA_MCP_CONFIG or wait for Binary Ninja analysis to finish.",
-      });
+      throw timeout(operation, retained);
     throw new ProviderAdapterError("binary-ninja", "transport", {
       cause: retained,
       diagnostics: {
@@ -207,24 +192,84 @@ export const createBinaryNinjaMcpConnection = (
     timeout: config.timeoutMs,
     ...(signal === undefined ? {} : { signal }),
   });
-  let connected = false;
+  const close = async () => {
+    if (client === undefined) return;
+    await client
+      .close()
+      .catch((cause: unknown) =>
+        failure(cause, "binary_ninja_mcp_close", undefined),
+      );
+    client = undefined;
+    connected = false;
+    httpResponseFailure = undefined;
+  };
+  const initialize = async (signal?: AbortSignal) => {
+    // A transport is single-use. Join failed startup cleanup before replacing it.
+    await close();
+    const next = new StructuredContentMcpClient({
+      name: "rea-binary-ninja-provider",
+      version: "1",
+    });
+    client = next;
+    const deadline = new ProviderStartupDeadline(config.timeoutMs, signal);
+    // The SDK does not forward request options to notifications/initialized.
+    let startupSignal: AbortSignal | undefined = deadline.signal;
+    try {
+      const transport = new StreamableHTTPClientTransport(new URL(config.url), {
+        requestInit: { headers, redirect: "error" },
+        fetch: async (input, init) =>
+          validateMcpHttpResponse(
+            await fetch(
+              input,
+              startupSignal === undefined
+                ? init
+                : {
+                    ...init,
+                    signal:
+                      init?.signal == null
+                        ? startupSignal
+                        : AbortSignal.any([init.signal, startupSignal]),
+                  },
+            ),
+            (failure) => {
+              httpResponseFailure ??= failure;
+              // Closing the actual transport also settles other pending SSE calls.
+              void transport.close().catch(() => undefined);
+            },
+            {
+              label: "Binary Ninja MCP",
+              maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
+            },
+          ),
+      });
+
+      const operation = "binary_ninja_mcp_connect";
+      await next
+        .connect(transport, options(deadline.signal))
+        .catch((cause: unknown) => {
+          if (deadline.interruption === "timeout") throw timeout(operation);
+          failure(cause, operation, signal);
+        });
+      if (deadline.interruption === "timeout") throw timeout(operation);
+      throwIfCancelled(operation, signal);
+      connected = true;
+      return next;
+    } finally {
+      startupSignal = undefined;
+      deadline.dispose();
+    }
+  };
   return {
     async connect(signal) {
       throwIfCancelled("binary_ninja_mcp_connect", signal);
-      // A failed target binding may be retried on the same initialized session.
-      if (!connected) {
-        await client
-          .connect(transport, options(signal))
-          .catch((cause: unknown) =>
-            failure(cause, "binary_ninja_mcp_connect", signal),
-          );
-        connected = true;
-      }
+      // Target discovery can retry on an already initialized session.
+      const session =
+        connected && client !== undefined ? client : await initialize(signal);
       const names: string[] = [];
       const cursors = new Set<string>();
       let cursor: string | undefined;
       do {
-        const page = await client
+        const page = await session
           .listTools(
             cursor === undefined ? undefined : { cursor },
             options(signal),
@@ -246,6 +291,8 @@ export const createBinaryNinjaMcpConnection = (
     },
     async call(name, args, signal) {
       throwIfCancelled(name, signal);
+      if (!connected || client === undefined)
+        throw new AnalysisProtocolError("Binary Ninja MCP is not connected.");
       const result = await client
         .callTool({ name, arguments: { ...args } }, options(signal))
         .catch((cause: unknown) => failure(cause, name, signal));
@@ -256,12 +303,7 @@ export const createBinaryNinjaMcpConnection = (
         return failure(cause, name, signal);
       }
     },
-    serverInfo: () => jsonValueSchema.parse(client.getServerVersion() ?? null),
-    close: () =>
-      client
-        .close()
-        .catch((cause: unknown) =>
-          failure(cause, "binary_ninja_mcp_close", undefined),
-        ),
+    serverInfo: () => jsonValueSchema.parse(client?.getServerVersion() ?? null),
+    close,
   };
 };
