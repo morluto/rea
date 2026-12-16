@@ -96,8 +96,6 @@
 
 - Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
 
-- Dispatch complete-file JSON tokens in decoded batches while preserving memory admission and end-of-file validation.
-
 - Reuse SQLite column positions for desktop task checks with 64 or more conditions. [#20109](https://github.com/morluto/rea/pull/20109) Thanks @Plastic-time.
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
@@ -118,6 +116,8 @@
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
 
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
+
+- Dispatch complete-file and selected-member JSON tokens in decoded batches while preserving memory admission, cancellation, and end-of-file validation.
 
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 

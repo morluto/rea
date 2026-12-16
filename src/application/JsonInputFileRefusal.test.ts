@@ -1,9 +1,14 @@
 import { constants } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { getHeapStatistics } from "node:v8";
 import { describe, expect, it } from "vitest";
-import { readJsonInputFile } from "./JsonInputFile.js";
+import {
+  readJsonInputFile,
+  readJsonObjectFile,
+  type JsonObjectMemberReader,
+} from "./JsonInputFile.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -171,4 +176,44 @@ describe("streamed JSON completion", () => {
     );
     expect(result).toMatchObject(expected);
   });
+});
+
+it("stops selected JSON callbacks after in-flight cancellation", async () => {
+  const directory = await createTestTempDirectory("rea-json-select-cancel-");
+  const path = join(directory, "snapshot.json");
+  // Keep both array rows in the first chunk and force the streamed reader.
+  await writeFile(
+    path,
+    '{"entries":[1,2],"padding":' + " ".repeat(8 * 1024 * 1024) + "true}",
+  );
+  const controller = new AbortController();
+  const reason = new Error("fixture cancellation");
+  const accepted: unknown[] = [];
+  const members = new Map<string, JsonObjectMemberReader>([
+    [
+      "entries",
+      {
+        mode: "array",
+        begin: () => undefined,
+        async accept(value) {
+          accepted.push(value);
+          controller.abort(reason);
+          await setImmediate();
+        },
+        reject(cause) {
+          throw cause;
+        },
+      },
+    ],
+  ]);
+
+  await expect(
+    readJsonObjectFile(
+      path,
+      "restore_analysis_snapshot",
+      [members],
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ _tag: "JsonInputCancellationFailure", reason });
+  expect(accepted).toEqual([1]);
 });
