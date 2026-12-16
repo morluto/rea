@@ -14,6 +14,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -402,7 +403,7 @@ export const createMacHopperPythonHost = (options: {
   const { signal } = options;
   const read: ImageReader = (handle, position, length) =>
     readFileHandleRange(handle, position, length, () => {
-      if (signal?.aborted === true) throw cancelledBy("doctor", signal);
+      if (isAborted(signal)) throw cancelledBy("doctor", signal);
     });
   let hardware: Promise<Hardware> | undefined;
 
