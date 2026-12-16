@@ -29,7 +29,7 @@ const producerSource = (mode: string, snapshotName: string): string =>
 const inputFileArgument = process.argv.find((argument) => argument.startsWith('--input-file='));
 const snapshotName = inputFileArgument?.slice('--input-file='.length);
 if (${JSON.stringify(mode)} !== 'input-operand' && inputFileArgument !== undefined && inputFileArgument !== ${JSON.stringify(`--input-file=./${snapshotName}`)}) throw Error('wrong snapshot name');
-if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3');
+if (!process.argv.includes('--')) console.log(process.argv.includes('--help') ? ' --as[=limits] --fsize[=limits] --cpu[=limits] --core[=limits]' : ${JSON.stringify(mode)} === 'foreign-limiter' ? 'prlimit (fixture) 1.0' : process.env.REA_FIXTURE_LIMITER + ' from util-linux 2.39.3');
 else if (process.argv.includes('--version')) {
   if (${JSON.stringify(mode)} === 'invalid-version-stdout') process.stdout.write(Buffer.concat([Buffer.from('sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3\\n'), Buffer.from([0xff])]));
   else console.log(${JSON.stringify(mode)} === 'bad-version' ? 'sigrok-cli 0.7.1' : 'sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3');
@@ -1585,4 +1585,26 @@ it("does not blame sigrok-cli alone when the limiter fails the version probe", a
     });
   }
   expect(f.calls()).toBe(6);
+});
+
+it("refuses a limiter that is not util-linux prlimit before running sigrok-cli", async () => {
+  const f = await fixture("foreign-limiter");
+  for (const result of [
+    await f.service.decode({ path: f.path, decoders: "uart" }),
+    await f.service.inspectDecoders({}),
+  ]) {
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: { configuration_key: "REA_SIGROK_PRLIMIT_COMMAND" },
+        capturedOutput: { stdout: "prlimit (fixture) 1.0\n" },
+      },
+    });
+    if (result.ok) throw new Error("Expected limiter refusal");
+    expect(result.error.message).toContain(
+      "Cannot establish the selected Linux resource limiter before running sigrok-cli.",
+    );
+  }
+  expect(f.calls()).toBe(2);
 });
