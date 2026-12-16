@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Speed up SQLite reply sizing for small rows while preserving the byte limit.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
@@ -135,6 +133,8 @@
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
+
+- Speed up SQLite reply sizing for small rows while preserving the byte limit.
 
 - Match withheld files against one path index per desktop task draft or export. [#20127](https://github.com/morluto/rea/pull/20127) Thanks @Plastic-time.
 - Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
