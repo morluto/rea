@@ -730,7 +730,6 @@ const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
       raw_result: evidence.raw_result,
     },
   };
-  // The snapshot owner seals this private entry before exposing it.
   restoredEntryDigests.set(restored, digest);
   return restored;
 };
