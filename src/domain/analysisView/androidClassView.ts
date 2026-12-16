@@ -22,8 +22,10 @@ import {
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 
-export const INSPECT_ANDROID_CLASS_OPERATION = "inspect_android_class" as const;
+export const INSPECT_ANDROID_CLASS_OPERATION =
+  "inspect_android_class" as const satisfies RetainedViewOperationName;
 
 const classSchema = androidResultSchemas.inspect_android_class;
 type AndroidClass = z.output<typeof classSchema>;

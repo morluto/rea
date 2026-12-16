@@ -1,12 +1,10 @@
-import type { TOOL_CONTRACTS } from "./toolContracts.js";
+import type { ToolOperationName } from "./toolContracts.js";
 import { z } from "zod";
 
 import {
   NON_BLANK_MESSAGE,
   NON_BLANK_PATTERN,
 } from "../domain/stringPatterns.js";
-
-type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
 
 /** Session-owned identifier family available to MCP prompt completion. */
 export type PromptCompletionKind =
@@ -27,7 +25,7 @@ export interface PromptArgumentContract {
 }
 
 interface PromptWorkflowStep {
-  readonly tools: readonly ToolName[];
+  readonly tools: readonly ToolOperationName[];
   /** Omit this route, rather than the workflow, when its tools are disabled. */
   readonly availability?: "optional";
   readonly instruction: string;

@@ -1,3 +1,7 @@
+import type {
+  NonToolRetainedViewOperationName,
+  RetainedViewOperationName,
+} from "../domain/analysisView/retainedViewOperations.js";
 import { UEFI_TOOL_CONTRACTS } from "./uefi/uefiToolContracts.js";
 import { ANALYSIS_SETTINGS_TOOL_CONTRACTS } from "./analysisSettingsContracts.js";
 import { GPU_TOOL_CONTRACTS } from "./gpu/gpuToolContracts.js";
@@ -142,6 +146,42 @@ export type ToolContractGroupId = keyof typeof TOOL_CONTRACT_GROUPS;
 type CatalogContract =
   (typeof CATALOG_CONTRACT_GROUPS)[keyof typeof CATALOG_CONTRACT_GROUPS][number];
 
+type UnknownRetainedViewOperation = Exclude<
+  RetainedViewOperationName,
+  CatalogContract["name"] | NonToolRetainedViewOperationName
+>;
+type NonToolOverlappingCatalog = Extract<
+  NonToolRetainedViewOperationName,
+  CatalogContract["name"]
+>;
+type UnregisteredNonToolRetainedViewOperation = Exclude<
+  NonToolRetainedViewOperationName,
+  RetainedViewOperationName
+>;
+type CheckedToolOperationName<
+  UnknownRetained extends never,
+  NonToolInCatalog extends never,
+  UnregisteredNonTool extends never,
+> = [UnknownRetained, NonToolInCatalog, UnregisteredNonTool] extends [
+  never,
+  never,
+  never,
+]
+  ? CatalogContract["name"]
+  : never;
+
+/**
+ * Every public MCP tool operation name declared in the contract catalog.
+ * The constraint fails typecheck, naming the operation, when
+ * `RETAINED_VIEW_OPERATIONS` and `NonToolRetainedViewOperationName` drift
+ * from `TOOL_CONTRACTS`.
+ */
+export type ToolOperationName = CheckedToolOperationName<
+  UnknownRetainedViewOperation,
+  NonToolOverlappingCatalog,
+  UnregisteredNonToolRetainedViewOperation
+>;
+
 /** Complete ordered public inventory used by registration and verification. */
 export const TOOL_CONTRACTS: readonly CatalogContract[] = Object.values(
   CATALOG_CONTRACT_GROUPS,
@@ -163,13 +203,11 @@ export const toolContractEntry = (
 ): ToolContractEntry | undefined => TOOL_CONTRACTS_BY_NAME.get(name);
 
 /** Resolve a public contract by name while retaining its exact schema types. */
-export const toolContract = <
-  Name extends (typeof TOOL_CONTRACTS)[number]["name"],
->(
+export const toolContract = <Name extends ToolOperationName>(
   name: Name,
-): Extract<(typeof TOOL_CONTRACTS)[number], { readonly name: Name }> => {
+): Extract<CatalogContract, { readonly name: Name }> => {
   const contract = TOOL_CONTRACTS_BY_NAME.get(name)?.contract as
-    | Extract<(typeof TOOL_CONTRACTS)[number], { readonly name: Name }>
+    | Extract<CatalogContract, { readonly name: Name }>
     | undefined;
   if (contract === undefined) throw new Error(`Missing tool contract: ${name}`);
   return contract;

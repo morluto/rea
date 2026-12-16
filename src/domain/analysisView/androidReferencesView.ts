@@ -17,9 +17,10 @@ import { filterSet, pickFields } from "./selectViewRows.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 
 export const TRACE_ANDROID_REFERENCES_OPERATION =
-  "trace_android_references" as const;
+  "trace_android_references" as const satisfies RetainedViewOperationName;
 
 const traceSchema = androidResultSchemas.trace_android_references;
 type Trace = z.output<typeof traceSchema>;

@@ -851,7 +851,33 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   fileStringsPageViewResultSchema,
 ]);
 
-export type AnalysisViewResult = z.output<typeof analysisViewResultSchema>;
+type RawAnalysisViewResult = z.output<typeof analysisViewResultSchema>;
+
+/**
+ * View result `parent_operation` values not declared in
+ * `RETAINED_VIEW_OPERATIONS`, excluding the two parent-agnostic views
+ * (`recorded-array` and `evidence-json`) that accept any parent operation.
+ */
+type UnregisteredViewResultParentOperation = Exclude<
+  Exclude<
+    RawAnalysisViewResult,
+    { readonly kind: "recorded-array" | "evidence-json" }
+  >["parent_operation"],
+  RetainedViewOperationName
+>;
+/**
+ * The constraint fails typecheck, naming the operation, when any page or
+ * summary member of `analysisViewResultSchema` declares a `parent_operation`
+ * outside `RETAINED_VIEW_OPERATIONS`.
+ */
+type CheckedAnalysisViewResult<Unregistered extends never> = [
+  Unregistered,
+] extends [never]
+  ? RawAnalysisViewResult
+  : never;
+
+export type AnalysisViewResult =
+  CheckedAnalysisViewResult<UnregisteredViewResultParentOperation>;
 
 /** View payload before the content digest is attached. */
 type WithoutViewDigest<T> = T extends { readonly view_digest: string }

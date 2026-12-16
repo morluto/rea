@@ -3,8 +3,8 @@ import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdent
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
 import type {
-  TOOL_CONTRACTS,
   ToolContractGroupId,
+  ToolOperationName,
 } from "../contracts/toolContracts.js";
 import { ADB_PROVIDER_IDENTITY } from "../adb/AdbProviderIdentity.js";
 import { JADX_PROVIDER_IDENTITY } from "../android/JadxRelease.js";
@@ -127,11 +127,9 @@ import { RUST_BINARY_PROVIDER_IDENTITY } from "../rust/RustBinaryProviderIdentit
 import { SIGROK_PROVIDER_IDENTITY } from "../signals/SigrokProviderIdentity.js";
 import { WABT_PROVIDER_IDENTITY } from "../wasm/WabtRelease.js";
 
-type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
-
 /** Whole source groups grow with their canonical contracts; provider subsets stay explicit. */
 export type CapabilityOperationSelection =
-  | readonly CanonicalOperationName[]
+  | readonly ToolOperationName[]
   | { readonly group: ToolContractGroupId };
 
 /** Static provenance bindings; host availability belongs to runtime inspection. */
@@ -147,7 +145,7 @@ const providerBinding = <const Operations extends CapabilityOperationSelection>(
   operations: Operations,
 ) => ({ identity, operations });
 
-const singleOperation = <const Operation extends CanonicalOperationName>(
+const singleOperation = <const Operation extends ToolOperationName>(
   identity: ProviderIdentity,
   operation: Operation,
 ) => ({ providers: [providerBinding(identity, [operation])] }) as const;

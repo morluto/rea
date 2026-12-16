@@ -16,6 +16,7 @@ import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewReq
 import {
   toolContractEntry,
   type TOOL_CONTRACTS,
+  type ToolOperationName,
 } from "../contracts/toolContracts.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -71,15 +72,12 @@ import {
 
 type CatalogContract = (typeof TOOL_CONTRACTS)[number];
 
-/** A public tool name in the contract registry. */
-export type CatalogToolName = CatalogContract["name"];
-
-type ContractNamed<Name extends CatalogToolName> = Extract<
+type ContractNamed<Name extends ToolOperationName> = Extract<
   CatalogContract,
   { readonly name: Name }
 >;
 
-type ContractInput<Name extends CatalogToolName> = z.output<
+type ContractInput<Name extends ToolOperationName> = z.output<
   ContractNamed<Name>["inputSchema"]
 >;
 
@@ -321,7 +319,7 @@ type ExternalMutationBinding<Input> = {
 } & ExclusiveBinding<"mutation">;
 
 /** How one named contract runs over MCP; only summary-capable contracts take `summary`. */
-export type ContractToolBinding<Name extends CatalogToolName> =
+export type ContractToolBinding<Name extends ToolOperationName> =
   // The SDK admits the request frame: declared Evidence inputs stay
   // unchecked until the workflow resolves them.
   | EvidenceBinding<EvidenceRequestFrameInput<ContractInput<Name>>>
@@ -339,7 +337,7 @@ export type ContractToolBinding<Name extends CatalogToolName> =
 
 /** MCP bindings keyed by their exact contract name. */
 export type ContractToolBindings = {
-  readonly [Name in CatalogToolName]?: ContractToolBinding<Name>;
+  readonly [Name in ToolOperationName]?: ContractToolBinding<Name>;
 };
 
 /** Shared logging, recording, retention and admission for bound contracts. */
@@ -405,7 +403,7 @@ const analysisQuery =
   };
 
 /** Bind every named operation of one contract service with one admission. */
-export const contractServiceBindings = <Name extends CatalogToolName>(
+export const contractServiceBindings = <Name extends ToolOperationName>(
   service: ContractToolService<Name>,
   names: readonly Name[],
   admission: ContractInputAdmission = "sdk",

@@ -1,3 +1,5 @@
+import type { ToolOperationName } from "./toolContracts.js";
+
 /** Possible effects across a tool's supported inputs, including temporary work. */
 export interface ToolEffects {
   readonly mutatesTarget: boolean;
@@ -141,7 +143,7 @@ const TARGET_CONTENT_FREE_TOOLS: ReadonlySet<string> = new Set([
   "read_guidance_section",
   "guided_workflows",
   "record_unknown",
-]);
+] as const satisfies readonly ToolOperationName[]);
 
 /**
  * Whether results of the named tool, successful or failed, can carry text that

@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { TOOL_CONTRACTS } from "./toolContracts.js";
-import { annotationsFromEffects, type ToolEffects } from "./toolEffects.js";
+import {
+  annotationsFromEffects,
+  toolContractMetadata,
+  toolReturnsTargetContent,
+  type ToolEffects,
+} from "./toolEffects.js";
 
 /**
  * Reviewed tools whose audited effects make them destructive. The derived set
@@ -106,6 +111,16 @@ describe("tool effects", () => {
       expect(contract.annotations, contract.name).toEqual(
         annotationsFromEffects(contract.effects),
       );
+  });
+
+  it("derives each contract's title and target-content marker from its declared name", () => {
+    for (const contract of TOOL_CONTRACTS) {
+      const metadata = toolContractMetadata(contract.name, contract.effects);
+      expect(contract.title, contract.name).toBe(metadata.title);
+      expect(contract.returnsTargetContent, contract.name).toBe(
+        toolReturnsTargetContent(contract.name),
+      );
+    }
   });
 });
 

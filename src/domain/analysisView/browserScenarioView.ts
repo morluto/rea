@@ -47,8 +47,10 @@ import {
   browserScenarioTransactionGroups,
   summarizeBrowserScenarioNetwork,
 } from "./browserScenarioNetworkView.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 
-const OPERATION = "capture_browser_scenario" as const;
+const OPERATION =
+  "capture_browser_scenario" as const satisfies RetainedViewOperationName;
 const readCapture = createAnalysisViewResultReader(
   retainedBrowserScenarioCaptureSchema,
 );

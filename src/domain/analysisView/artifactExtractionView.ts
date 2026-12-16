@@ -22,9 +22,11 @@ import {
   inventoryPathGlobSchema,
 } from "./inventoryPathGlob.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 
-export const EXTRACT_ARTIFACT_OPERATION = "extract_artifact" as const;
+export const EXTRACT_ARTIFACT_OPERATION =
+  "extract_artifact" as const satisfies RetainedViewOperationName;
 
 type Extracted = ArtifactExtractionResult["artifacts"][number];
 

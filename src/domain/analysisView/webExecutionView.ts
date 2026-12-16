@@ -29,9 +29,11 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
+import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { filterSet } from "./selectViewRows.js";
 
-export const WEB_EXECUTION_OPERATION = "observe_web_execution" as const;
+export const WEB_EXECUTION_OPERATION =
+  "observe_web_execution" as const satisfies RetainedViewOperationName;
 
 const shape = webExecutionObservationSchema.shape;
 const coverageScriptSchema = shape.coverage.shape.scripts.element;

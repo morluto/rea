@@ -1,7 +1,14 @@
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
+import { ANALYSIS_SETTINGS } from "../domain/analysisSettingDefinitions.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { projectAnalysisView } from "../domain/analysisView/analysisView.js";
+import {
+  RETAINED_VIEW_OPERATIONS,
+  type NonToolRetainedViewOperationName,
+  type RetainedViewOperationName,
+} from "../domain/analysisView/retainedViewOperations.js";
 import { binaryLayoutSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
 import { javascriptApplicationSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/javascriptApplicationSummarySchema.js";
 import { analysisViewRequestSchema } from "../domain/analysisView/analysisViewRequest.js";
@@ -11,7 +18,11 @@ import {
   analysisViewLayoutEvidence,
   environmentStateCaptureFixture,
 } from "../../tests/fixtures/analysisView.js";
-import { toolContract } from "./toolContracts.js";
+import {
+  TOOL_CONTRACTS,
+  toolContract,
+  type ToolOperationName,
+} from "./toolContracts.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 
 const projectSummary = (parent: {
@@ -181,4 +192,45 @@ it("registers the agent result budget for every contract whose omitted detail is
       : [];
   });
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
+});
+
+it("aligns retained view and analysis-setting operations with the contract catalog", () => {
+  expectTypeOf<
+    typeof INSPECT_ANALYSIS_VIEW_OPERATION
+  >().toExtend<ToolOperationName>();
+  expectTypeOf<RetainedViewOperationName>().toExtend<
+    ToolOperationName | NonToolRetainedViewOperationName
+  >();
+  const assertRejectsTypos = () => {
+    // @ts-expect-error misspelled public tool name must fail typecheck
+    const badTool: ToolOperationName = "inspect_analysis_vew";
+    // @ts-expect-error unregistered retained view operation must fail typecheck
+    const badRetained: RetainedViewOperationName = "inspect_analysis_view";
+    return [badTool, badRetained];
+  };
+  expect(typeof assertRejectsTypos).toBe("function");
+
+  const toolNames = new Set<string>(TOOL_CONTRACTS.map(({ name }) => name));
+  const nonToolRetained = new Set<string>(
+    Object.keys({
+      inventory_artifact: true,
+    } satisfies Record<NonToolRetainedViewOperationName, true>),
+  );
+  expect([...nonToolRetained].filter((name) => toolNames.has(name))).toEqual(
+    [],
+  );
+  expect(
+    Object.keys(RETAINED_VIEW_OPERATIONS).filter(
+      (operation) =>
+        !toolNames.has(operation) && !nonToolRetained.has(operation),
+    ),
+  ).toEqual([]);
+  for (const [setting, definition] of Object.entries(ANALYSIS_SETTINGS))
+    expect(
+      definition.operations.filter(
+        (operation) =>
+          !toolNames.has(operation) && !nonToolRetained.has(operation),
+      ),
+      setting,
+    ).toEqual([]);
 });

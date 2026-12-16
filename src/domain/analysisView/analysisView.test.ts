@@ -3,7 +3,13 @@ import {
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { expect, it, vi } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
+import {
+  artifactSummaryView,
+  producerSummarySchema,
+  subjectContext,
+} from "./analysisViewBase.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 
 import {
@@ -45,13 +51,19 @@ import {
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  RETAINED_VIEW_OPERATIONS,
+  type RetainedViewOperationName,
+} from "./retainedViewOperations.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   NATIVE_OBSERVATION_OPERATIONS,
 } from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { analysisViewResultSchema } from "./analysisViewResult.js";
+import {
+  analysisViewResultSchema,
+  type AnalysisViewResult,
+} from "./analysisViewResult.js";
 
 const layoutParent = (): AnalysisViewParent => {
   const evidence = analysisViewLayoutEvidence();
@@ -374,6 +386,33 @@ it("requires each retained view operation's declared parent Evidence predicate",
             : undefined,
     });
   expect(requiredPredicate("unregistered_operation")).toBeUndefined();
+});
+
+it("constrains summary/page schemas and retained view helpers to declared operations", () => {
+  type NonGenericParentOperation = Exclude<
+    AnalysisViewResult,
+    { readonly kind: "recorded-array" | "evidence-json" }
+  >["parent_operation"];
+  expectTypeOf<NonGenericParentOperation>().toExtend<RetainedViewOperationName>();
+
+  const assertRejectsUnregistered = (parent: AnalysisViewParent) => {
+    // @ts-expect-error unregistered summary schema operation must fail typecheck
+    producerSummarySchema("unregistered_operation", z.strictObject({}));
+    // @ts-expect-error unregistered subject context operation must fail typecheck
+    subjectContext(parent, "unregistered_operation", "missing subject");
+    artifactSummaryView(
+      parent,
+      { kind: "summary" },
+      {
+        // @ts-expect-error unregistered artifact summary operation must fail typecheck
+        operation: "unregistered_operation",
+        summary: { artifact: { path: "/tmp/a", sha256: null } },
+        examined: 1,
+        reportLimitations: [],
+      },
+    );
+  };
+  expect(typeof assertRejectsUnregistered).toBe("function");
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
