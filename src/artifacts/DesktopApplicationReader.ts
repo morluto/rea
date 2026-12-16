@@ -38,6 +38,7 @@ import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
 import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type {
   AnalysisError,
@@ -143,7 +144,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
       report === undefined ||
       (closed.kind !== "failed" &&
         outcome.kind !== "failed" &&
-        signal?.aborted !== true)
+        !isAborted(signal))
         ? undefined
         : createDesktopApplicationEvidence(
             input,
@@ -172,7 +173,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
         cause.details,
       );
     }
-    if (signal?.aborted)
+    if (isAborted(signal))
       throw new ArtifactReaderFailure(
         "cancelled",
         "Directory inspection cancelled during final cleanup",
