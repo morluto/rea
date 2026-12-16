@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   ProviderOwnedAnalysisError,
   providerErrorTag,
@@ -285,7 +286,7 @@ export const hopperCancelledBySignal = (
   signal: AbortSignal | undefined,
   requestSent = false,
 ): HopperCancelledError =>
-  signal?.aborted === true
+  isAborted(signal)
     ? new HopperCancelledError(signal.reason, { requestSent })
     : new HopperCancelledError(NO_CANCELLATION_CAUSE, { requestSent });
 
