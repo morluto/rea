@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte as isPrintable } from "../domain/printableAscii.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hasDosMzMagic } from "../domain/dosMz.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
@@ -87,8 +88,6 @@ const comLoaderSelection = (): GhidraComImportSelection => ({
   segmentRegister: GHIDRA_COM_SEGMENT_REGISTER,
   executableFormat: GHIDRA_COM_EXECUTABLE_FORMAT,
 });
-
-const isPrintable = (value: number): boolean => value >= 0x20 && value <= 0x7e;
 
 /**
  * Count `$`-terminated printable runs the way ComLoader.countDollarStrings does.

@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte as isPrintable } from "../../domain/printableAscii.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -617,8 +618,6 @@ const absentBanner = (status: "absent" | "unknown"): Report["banner"] => ({
   location: null,
   trust: UNTRUSTED,
 });
-
-const isPrintable = (value: number): boolean => value >= 0x20 && value <= 0x7e;
 
 /**
  * Text up to and including `#` when the banner's `UTS_VERSION` lacks a build
