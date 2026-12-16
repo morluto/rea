@@ -161,7 +161,7 @@ export class ArtifactAnalysisResources {
     this.#busy = true;
     const running = this.#tail
       .then(() =>
-        this.#artifacts.scope.run(() => {
+        this.#artifacts.scope.run<Result<T, AnalysisError>>(() => {
           // Failed descriptor cleanup still belongs to the preceding request until
           // this scope has drained it and admits acquisition for the new request.
           this.#artifacts.operation = operation;
