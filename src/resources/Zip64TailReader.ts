@@ -18,7 +18,6 @@ import {
   zipEndUsesSingleVolume,
 } from "../domain/zipEndOfCentralDirectory.js";
 
-/** Let zip.js consume an optional, consistent ZIP64 tail without moving bytes. */
 export class Zip64TailReader extends Reader<Reader<unknown>> {
   #initPromise: Promise<void> | undefined;
   #sentinel: number | undefined;
@@ -96,8 +95,6 @@ export class Zip64TailReader extends Reader<Reader<unknown>> {
       ).ok
     )
       return;
-    // Only the library's read view receives the equivalent ZIP64 sentinel.
-    // The source, directory records, member offsets and member bytes stay intact.
     this.#sentinel = endAt + 16;
   }
 

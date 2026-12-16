@@ -183,8 +183,6 @@ mcpTest(
         name: "inspect_devicetree",
         arguments: { path, detail: "summary", max_file_bytes: 16777216 },
       });
-      // The complete summary exceeds the response budget; its retained parent
-      // must still page, so pages cannot repeat the summary strings.
       const { error } = parseMcpToolError(response);
       expect(error.code).toBe("resource_constraint");
       const receipt = session.evidenceById(
@@ -384,8 +382,6 @@ mcpTest(
           arguments: { path: deepPath, max_depth: 256, detail: "summary" },
         }),
       ).error;
-      // At the schema maximum the reason states the fact only, so it cannot
-      // contradict the remediation that says the limit cannot be raised.
       expect(atCeiling).toMatchObject({
         code: "resource_constraint",
         message: "Devicetree exceeds max_depth (256).",

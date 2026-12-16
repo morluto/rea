@@ -19,8 +19,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { stepConditionValue } from "../../support/workflowSteps.js";
 
-// These policy expressions use only JS-compatible boolean operators, property
-// access, literals and format; exercise the parsed workflow rather than copies.
 const policyExpression = (expression: string) =>
   expression
     .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
@@ -261,8 +259,6 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   ).rejects.toMatchObject({ code: "ENOENT" });
   await expect(access(trustedHelperPath)).resolves.toBeUndefined();
 
-  // Actions hashFiles hashes file bytes, then the ordered per-file digests.
-  // A common checkout-directory prefix preserves both file contents and order.
   const targetHash = await verifyPrefixedHashFiles(
     retentionEnv,
     runnerWorkspace,
@@ -389,7 +385,6 @@ function expectNpmCacheRouting(action: Awaited<ReturnType<typeof readAction>>) {
   const revision = writer?.uses?.split("@")[1];
   expect(revision).toMatch(/^[0-9a-f]{40}$/u);
 
-  // An empty output or input must still select a single read-only restore.
   for (const allowed of ["true", "false", ""]) {
     for (const save of ["true", "false", "", "yes"]) {
       const selected = (success: boolean) =>
@@ -552,7 +547,6 @@ const expectSnapshotPolicy = (
     ["fast", false],
     ["warm", true],
   ] as const) {
-    // The deep job itself requires full qualification on a code change.
     if (job === "static-deep" && tier !== "full") continue;
     const needs = { changes: { outputs: { tier, code: String(code) } } };
     for (const step of ["restore", "check"] as const) {
@@ -721,7 +715,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.DEDUPE_NPM_DOWNLOADS).toBe("true");
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
-  // Exercise the selected trusted helper against a legacy target tree.
   const trustedInputs = z
     .object({ "sparse-checkout": z.string() })
     .parse(trustedCheckout?.with);
@@ -1020,10 +1013,6 @@ it("bounds the rolling static snapshot with Turbo age and size eviction", async 
       cacheMaxSize: z.string(),
     })
     .parse(JSON.parse(await readFile(join(repository, "turbo.json"), "utf8")));
-  // The static job restores the previous snapshot by prefix and saves the
-  // whole .turbo/cache directory again. Without local eviction every main
-  // commit carries all historical entries into a new immutable GitHub cache,
-  // growing transfers toward the 10 GB repository limit.
   expect(turbo.cacheMaxAge).toMatch(/^[1-9]\d*(s|m|h|d|w)$/u);
   const size = /^(\d+(?:\.\d+)?)(MB|GB|TB)$/iu.exec(turbo.cacheMaxSize);
   expect(size, "cacheMaxSize must use an explicit MB/GB/TB budget").not.toBe(

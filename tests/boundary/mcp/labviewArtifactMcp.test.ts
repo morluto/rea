@@ -109,7 +109,6 @@ describe("inspect_labview_artifact delivery", () => {
       ],
     });
 
-    // An unfiltered page that crosses a block boundary keeps flat source order.
     expect(
       await readPage({
         kind: "labview-artifact",

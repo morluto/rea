@@ -25,7 +25,6 @@ vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   runAdbProcess: (await import("../../../support/adb/adbProcessDouble.js"))
     .runAdbProcessDouble,
 }));
-// A running adb server makes `adb start-server` a successful no-op.
 vi.mock("../../../../src/adb/AdbServer.js", () => ({
   startAdbServer: async () => ({ ok: true, value: undefined }),
 }));
@@ -73,7 +72,6 @@ const fixture = async (
   });
   adbDouble.device.mockImplementation(async (args) => {
     if (args[2] === "shell" && args[3] === "test" && args[5] === devicePath) {
-      // The selected destination is a file.
       if (args[4] === "-d") return { exitCode: 1 };
       if (args[4] === "-e")
         return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
@@ -856,7 +854,6 @@ test("retains the push input workspace until unfinished command cleanup succeeds
     device_digest_source: "unavailable",
   });
 
-  // A subsequent operation retries the retained root (and its child command) before admitting work.
   const blocked = await provider.execute({
     operation: "list_adb_devices",
     input: {},
