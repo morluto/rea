@@ -382,7 +382,7 @@ const objectReceiverOwner = (
     )
       return {
         node: parent.id,
-        path: [...projection, ...path],
+        path: [...projection.reverse(), ...path],
         ownerInitializer: current,
       };
     if (
@@ -392,20 +392,18 @@ const objectReceiverOwner = (
     )
       return {
         node: parent.left,
-        path: [...projection, ...path],
+        path: [...projection.reverse(), ...path],
         ownerInitializer: current,
       };
     if (t.isArrayExpression(parent)) {
       const slot = semanticArrayLiteralElementOwner(current, parent, state);
       if (slot === undefined) break;
-      projection.unshift(slot.key);
+      projection.push(slot.key);
       current = slot.array;
       continue;
     }
     if (t.isObjectProperty(parent) && parent.value === current) {
-      projection.unshift(
-        semanticStaticPropertyKey(parent.key, parent.computed),
-      );
+      projection.push(semanticStaticPropertyKey(parent.key, parent.computed));
       const container = state.parentsByNode.get(parent);
       if (t.isObjectExpression(container)) {
         current = container;
@@ -506,13 +504,13 @@ const privateReceiverProjection = (
       ) {
         const key = semanticStaticPropertyKey(value.property, value.computed);
         if (key === null || t.isPrivateName(value.property)) break;
-        projection.unshift({ key, before: field });
+        projection.push({ key, before: field });
         value = unwrapJavaScriptExpression(value.object).node;
       }
       if (!t.isThisExpression(value)) continue;
       pending.push({
         receiver: isStatic ? fieldOwner : current.receiver,
-        path: [...projection, ...remaining],
+        path: [...projection.reverse(), ...remaining],
         visits,
       });
     }
