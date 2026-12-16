@@ -1411,11 +1411,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/nativeToolchainCli.test.ts",
-        "identifies a toolchain through the public CLI",
-      ),
-      test(
-        "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-        "advertises identify_native_toolchain and identifies a toolchain",
+        "identifies a toolchain through CLI and MCP with the same Evidence",
       ),
     ),
     typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
@@ -1857,6 +1853,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/nuget/NugetNupkgService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
+  "rea-python-wheel": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/pythonWheelMcp.test.ts",
+        "advertises inspect_python_wheel and verifies members against RECORD",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/python/PythonWheelService.test.ts",
         "retains completed Evidence and caller selections on late cancellation",
       ),
     ),

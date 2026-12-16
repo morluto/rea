@@ -56,6 +56,10 @@ import {
   XmlPlistTextDecodeError,
 } from "../../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  projectCarPlayInfoPlist,
+  type CarPlayInfoPlist,
+} from "../../domain/apple/carPlay.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 /**
@@ -82,10 +86,11 @@ export interface PlistBundleMetadata {
   readonly short_version: string | null;
 }
 
-/** One decoded plist with bundle metadata and decoding limitations. */
+/** One decoded plist with bundle metadata, CarPlay facts and limitations. */
 export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
+  readonly carplay: CarPlayInfoPlist;
   readonly limitations: readonly string[];
   /** Producer-identity marks for projected scalar wrappers in `value`. */
   readonly wrappedScalars: PlistWrappedScalars;
@@ -272,6 +277,7 @@ const projectPlistJsonAttempt = (
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay: projectCarPlayInfoPlist(value, wrappedScalars),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
       ...numbers.limitations(),
@@ -354,9 +360,11 @@ const projectPlistXml = (
     (item) => (literals.integers.has(item) ? numbers.project(item) : item),
     wrappedScalars,
   );
+  const carplay = projectCarPlayInfoPlist(value, wrappedScalars);
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay,
     limitations: [
       ...projectedScalarLimitations(projected),
       ...numbers.limitations(),
@@ -413,9 +421,11 @@ export const parsePlistBinary = (
       wrappedScalars,
     );
     const value = numbers.project(projected.value);
+    const carplay = projectCarPlayInfoPlist(value, wrappedScalars);
     return ok({
       value,
       bundle: projectPlistBundle(value),
+      carplay,
       limitations: [
         ...projectedScalarLimitations(projected),
         ...(expansion.datePrecisionOverlapCount === 0

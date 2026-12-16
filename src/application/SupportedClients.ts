@@ -173,6 +173,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "muse"
     | "vibe"
     | "unsupported";
 }
@@ -1456,6 +1457,40 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     discoveryPaths: kiloDiscoveryPaths,
     layeredLocation: kiloLayeredLocation,
     format: "kilo",
+  }),
+  defineClient({
+    name: "muse",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["type", "transport", "url"],
+      stdio: [
+        { kind: "optional-enum", field: "type", values: ["stdio"] },
+        {
+          kind: "optional-enum",
+          field: "transport",
+          values: ["stdio"],
+          preserveOnRewrite: false,
+        },
+        { kind: "present", field: "url" },
+        {
+          kind: "all",
+          conditions: [
+            { kind: "present", field: "type" },
+            { kind: "present", field: "transport" },
+          ],
+        },
+      ],
+    },
+    displayName: "Muse Code",
+    mcpAdd: { aliases: ["muse-code"], projectPaths: [".mcp.json"] },
+    // Muse Code documents only the XDG location: `$XDG_CONFIG_HOME/muse/settings.json`,
+    // defaulting to `~/.config/muse/settings.json`. Its settings carry `schema_version`,
+    // which the writer preserves.
+    configPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse", "settings.json"),
+    markerPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse"),
+    format: "muse",
   }),
   defineClient({
     // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills

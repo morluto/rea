@@ -704,3 +704,90 @@ it("rejects incomplete live job evidence after a collector miss", async () => {
     await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
   }
 });
+
+it("does not fetch a different run or attempt by coercing malformed IDs", async () => {
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      return {};
+    },
+  });
+  for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
+    await expect(api.getRun("owner/rea", invalid)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(
+      api.getJobs("owner/rea", 10, invalid as unknown as number),
+    ).rejects.toThrow(/positive safe integers/u);
+  }
+  expect(calls).toEqual([]);
+});
+
+it.each(["run", "job"] as const)(
+  "rejects a noncanonical attempt in %s response evidence",
+  async (response) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-failure-report-identity-",
+    );
+    const calls: string[] = [];
+    // The remote response is untrusted even when the adapter advertises a number.
+    const malformedAttempt = "01" as unknown as number;
+    const unexpected = async () => {
+      calls.push("unexpected");
+      throw new Error("Malformed evidence reached attribution");
+    };
+    const api: FailureReportApi = {
+      async getRun() {
+        calls.push("run");
+        return run({ run_attempt: response === "run" ? malformedAttempt : 1 });
+      },
+      async getJobs() {
+        calls.push("jobs");
+        return [
+          {
+            ...job(),
+            run_id: 10,
+            run_attempt: response === "job" ? malformedAttempt : 1,
+          },
+        ];
+      },
+      getStaticEvidence: unexpected,
+      getAncestry: unexpected,
+      verifyExecutionSource: unexpected,
+      getBlobIdentity: unexpected,
+    };
+    const result = await reportCiFailures({
+      repository: "owner/rea",
+      defaultBranch: "main",
+      batchManifest: {
+        repository: "owner/rea",
+        runs: [
+          {
+            id: 10,
+            runAttempt: 1,
+            workflow: "CI",
+            event: "pull_request",
+            conclusion: "failure",
+            status: "collected",
+          },
+        ],
+      },
+      outputDirectory,
+      api,
+    });
+    expect(result.failures).toEqual([
+      {
+        runId: 10,
+        runAttempt: 1,
+        classification: "unknown",
+        reason: `workflow_${response}_identity_mismatch`,
+      },
+    ]);
+    expect(calls).toEqual(response === "run" ? ["run"] : ["run", "jobs"]);
+  },
+);

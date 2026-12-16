@@ -65,6 +65,7 @@ import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nati
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
+import { pythonWheelSummaryViewResultSchema } from "./summarySchemas/pythonWheelSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
@@ -184,6 +185,7 @@ const retainedSummaryViewResultSchemas = {
   trace_android_references: androidReferencesSummaryViewResultSchema,
   extract_artifact: artifactExtractionSummaryViewResultSchema,
   inspect_nuget_nupkg: nugetNupkgSummaryViewResultSchema,
+  inspect_python_wheel: pythonWheelSummaryViewResultSchema,
   inspect_vsix_package: vsixPackageSummaryViewResultSchema,
   inspect_baml: bamlDocumentSummaryViewResultSchema,
   inspect_uniffi_library: uniffiLibrarySummaryViewResultSchema,

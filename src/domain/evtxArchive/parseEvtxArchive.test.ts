@@ -344,6 +344,8 @@ describe("parseEvtxArchive chunk boundaries", () => {
     ).toEqual([["record-limit-reached", 3]]);
     expect(first.diagnostics[0]?.message).toContain("offset=3");
     expect(first.source_coverage.status).toBe("complete-within-scope");
+    // The summary counts the whole log, not the listed page.
+    expect(first.summary.events).toBe(4);
     const next = parsed(log, { offset: 3, maxRecords: 3 });
     expect(
       next.events.map((event) => [event.ordinal, event.event_record_id]),
@@ -356,13 +358,16 @@ describe("parseEvtxArchive chunk boundaries", () => {
       next_offset: null,
     });
     expect(next.diagnostics).toEqual([]);
-    expect(parsed(log, { offset: 9 }).page).toEqual({
+    expect(next.summary.events).toBe(4);
+    const beyond = parsed(log, { offset: 9 });
+    expect(beyond.page).toEqual({
       offset: 9,
       limit: 100,
       returned: 0,
       total: 4,
       next_offset: null,
     });
+    expect(beyond.summary.events).toBe(4);
   });
 
   it("reports chunk facts for records outside the listed page", () => {

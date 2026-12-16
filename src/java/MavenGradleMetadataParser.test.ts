@@ -315,6 +315,42 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
 });
 
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
+});
+
 it("lists every property in a compound CI-friendly version", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
@@ -1308,6 +1344,12 @@ it("rejects malformed decoded Gradle text without restricting unrelated variant 
   for (const value of [null, 42, false, {}, []]) {
     expectFailure(moduleText({}, { version: value }), "malformed");
     expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
     for (const key of ["org.gradle.category", "org.gradle.usage"])
       expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
   }

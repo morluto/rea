@@ -17,7 +17,7 @@ import {
 } from "./artifacts.mjs";
 import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
 import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
-import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
 const BATCH_DIRECTORY = join(".cache", "ci-job-timings");
@@ -326,13 +326,17 @@ function verifiedRunLookup(repository, api) {
 
 function hasRunIdentity(run, entry) {
   return (
-    String(run?.id) === String(entry.id) &&
+    isGitHubId(run?.id) &&
+    isGitHubId(run.run_attempt) &&
+    String(run.id) === String(entry.id) &&
     Number(run.run_attempt) === Number(entry.runAttempt) &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );
 }
 function hasJobIdentity(job, entry) {
   return (
+    isGitHubId(job?.run_id) &&
+    isGitHubId(job.run_attempt) &&
     String(job.run_id) === String(entry.id) &&
     Number(job.run_attempt) === Number(entry.runAttempt)
   );
@@ -486,7 +490,7 @@ function validateRepository(value) {
     throw new Error("repository must be owner/name");
 }
 function positiveId(value) {
-  if (!Number.isSafeInteger(Number(value)) || Number(value) < 1)
+  if (!isGitHubId(value))
     throw new Error(
       "GitHub run and attempt IDs must be positive safe integers",
     );

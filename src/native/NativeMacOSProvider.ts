@@ -838,6 +838,7 @@ class NativeMacOSClient implements AnalysisClient {
           : { bundle_provenance: bundleProvenance }),
         designated_requirement: requirementText,
         entitlements: entitlementValue.value,
+        carplay: entitlementValue.carplay,
         slices: {
           described,
           architectures,
