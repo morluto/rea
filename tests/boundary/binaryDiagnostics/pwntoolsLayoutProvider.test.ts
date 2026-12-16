@@ -9,6 +9,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { PwntoolsLayoutProvider } from "../../../src/native/pwntools/PwntoolsLayoutProvider.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../../../src/native/pwntools/PwntoolsProviderIdentity.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -55,15 +56,7 @@ it.runIf(!unsupportedHost).each([
           );
         return spawnOwnedProviderProcess({
           ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            failure === "EFBIG"
-              ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-              : failure === "SIGXFSZ"
-                ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-                : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-          ],
+          ...linuxResourceFailureFixture(failure),
         });
       },
     );

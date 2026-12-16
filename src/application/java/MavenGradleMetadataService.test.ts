@@ -115,7 +115,6 @@ it.for([
     },
   },
 ])("rejects $name before forming Evidence", async ({ report, path }) => {
-  // Untrusted runtime providers can return values outside the typed port.
   const result = await inspect(report as MavenGradleMetadata, path);
   if (result.ok) throw new Error("Provider output entered Evidence");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);

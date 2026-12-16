@@ -462,6 +462,11 @@ export const documentationSections = [
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",

@@ -130,7 +130,6 @@ const selectComparisonRows = (
   }));
 };
 
-/** Page completed classifications; filters never reclassify a subset or upgrade source coverage. */
 export const projectEndpointComparisonView = createReportProjector(
   staticObservedEndpointComparisonSchema,
   ["summary", "endpoint-comparison"],

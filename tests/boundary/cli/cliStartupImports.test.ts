@@ -12,6 +12,14 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const MARKER = "REA_TEST_RESOLVED ";
+const BROWSER_COMPOSITION = {
+  name: "browser-composition",
+  path: "/dist/composition/browserObservation.js",
+};
+const BUNDLED_BROWSER_COMPOSITION = {
+  ...BROWSER_COMPOSITION,
+  bundledSource: true,
+};
 // Dependencies and composition modules used by one command family; startup
 // must not resolve them just to register the complete command catalog.
 const DEFERRED_IMPORTS = [
@@ -252,6 +260,12 @@ describe("CLI startup imports", () => {
         ),
       ),
     ).resolves.toContain("environment-export");
+    await expect(
+      resolvedPackages(
+        evaluate('await import("./dist/composition/browserObservation.js");'),
+        [BROWSER_COMPOSITION],
+      ),
+    ).resolves.toContain("browser-composition");
     const missingBrowser = join(
       await createTestTempDirectory("rea-startup-browser-"),
       "missing-browser",
@@ -356,6 +370,10 @@ describe("CLI startup imports", () => {
         symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
         bundledSource: true,
       },
+      {
+        ...BUNDLED_BROWSER_COMPOSITION,
+        symbol: /export \{[^}]*\bcreateBrowserObservationProvider\b/u,
+      },
     ];
     const entries = controls.map(({ symbol }) => {
       const chunk = chunks.find(({ source }) => symbol.test(source));
@@ -422,6 +440,17 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("keeps the live browser out of offline comparison and observation discovery", async () => {
+    const imports = [BUNDLED_BROWSER_COMPOSITION];
+    for (const name of ["compare-web-screenshots", "inspect-web-page"])
+      await expect(
+        resolvedPackages(
+          ["scripts/rea.mjs", name, "--schema", "--json"],
+          imports,
+        ),
+      ).resolves.toEqual(new Set());
+  });
+
   it("does not load artifact comparison for inventory discovery", async () => {
     const imports = [
       {

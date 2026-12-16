@@ -610,6 +610,52 @@ describe("CdpElectronProvider transport lifecycle", () => {
     await expect.poll(() => browser.activeConnectionCount()).toBe(0);
   });
 
+  it("retains the socket close failure when Electron listing is cancelled during cleanup", async () => {
+    const root = await electronFixture();
+    const browser = await startFakeCdpBrowser({
+      electronFileUrl: pathToFileURL(join(root, "index.html")).href,
+    });
+    browsers.push(browser);
+    const provider = new CdpElectronProvider();
+    const controller = new AbortController();
+    const cancellation = new Error("caller cancelled Electron listing");
+    const close = phaseGate();
+    const closeSpy = vi
+      .spyOn(CdpConnection.prototype, "close")
+      .mockImplementationOnce(() => close.hold());
+    const listing = provider.listTargets(
+      listElectronTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+      { signal: controller.signal },
+    );
+    try {
+      await close.reached(listing, "Electron listing socket close");
+      controller.abort(cancellation);
+      close.reject(new Error("controlled Electron socket close failure"));
+
+      const result = await listing;
+      if (result.ok) throw new Error("Expected cancelled listing");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toEqual(["browser-endpoint"]);
+      expect(result.error.cleanupPrimary).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: cancellation,
+        diagnostics: {
+          completed_prefix: { discovered_targets: expect.any(Number) },
+        },
+      });
+      await provider.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expect.poll(() => browser.activeConnectionCount()).toBe(0);
+    } finally {
+      close.release();
+      await listing.catch(() => undefined);
+      closeSpy.mockRestore();
+      await provider.close();
+    }
+  });
+
   it("retains a failed Electron transport close and retries it before the next inspection", async () => {
     const root = await electronFixture();
     const browser = await startFakeCdpBrowser({

@@ -274,6 +274,9 @@ it("preserves distinct decompile and value-flow options on the wire", async () =
 it("writes one authenticated cancel frame for an interrupted request and keeps awaiting its reply", async () => {
   const { wire, writes, pending } = harness(limit(8_192));
   const interrupt = new AbortController();
+  interrupt.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const request = wire.request(
     "procedure_pseudo_code",
     { procedure: "main" },

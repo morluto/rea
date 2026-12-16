@@ -127,8 +127,6 @@ describe("parseFieldDiscovery", () => {
       [wide(1), wide(2)].join("\n"),
       input({ kind: "fields" }),
     );
-    // The first record is always returned; the second would exceed the
-    // 8 MiB page budget, so the page ends early and says so.
     expect(result.records.map((record) => record.abbreviation)).toEqual([
       "x.y1",
     ]);
@@ -151,7 +149,6 @@ describe("parseFieldDiscovery", () => {
   });
 });
 
-/** Captures what a parse attempt throws, or undefined when it succeeds. */
 const parseFailureOf = (run: () => unknown): unknown => {
   try {
     run();

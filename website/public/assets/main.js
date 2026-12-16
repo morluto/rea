@@ -97,6 +97,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
+  initializeSectionCopy(t);
 
   function initializeStepComparisons() {
     document
@@ -190,6 +191,50 @@ async function initializeWebsite() {
   initializeBackToTop();
 
   return initializeGitHubStars(t);
+}
+
+function initializeSectionCopy(t) {
+  const data = document.getElementById("section-markdown");
+  if (!data) return;
+  const sections = JSON.parse(data.textContent);
+  for (const [id, markdown] of Object.entries(sections)) {
+    const heading = document.getElementById(id)?.querySelector(":scope > h2");
+    if (!heading) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "section-copy";
+    const label = t("Copy section as Markdown");
+    button.textContent = label;
+    button.setAttribute("aria-live", "polite");
+    heading.after(button);
+
+    let reset;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(markdown);
+        button.textContent = t("Copied");
+        window.clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.textContent = label;
+        }, 2000);
+      } catch {
+        window.clearTimeout(reset);
+        button.textContent = label;
+        const field = document.createElement("textarea");
+        field.className = "section-selection";
+        field.readOnly = true;
+        field.value = markdown;
+        field.setAttribute("aria-label", t("Copy manually"));
+        field.addEventListener("blur", () => field.remove());
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") button.focus();
+        });
+        button.after(field);
+        field.focus();
+        field.select();
+      }
+    });
+  }
 }
 
 initializeWebsite().catch((cause) => {

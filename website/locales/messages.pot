@@ -15410,6 +15410,27 @@ msgid ""
 "settings above."
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr ""
+
+#: website/public/assets/guide-search.js:65
+#, python-brace-format
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr ""
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr ""
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr ""
+
 #: website/public/assets/home.js:29
 msgctxt "runtime"
 msgid "Press % to see what happens to 10."
@@ -15431,7 +15452,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15449,6 +15470,16 @@ msgstr ""
 #: website/public/assets/main.js:86
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
+msgstr ""
+
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr ""
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
 msgstr ""
 
 #: website/public/assets/page.js:71

@@ -36,7 +36,6 @@ const servingOf = (
   store: new EnvironmentStateStore(inputs.state),
 });
 
-/** Serve the state the view extracts from a synthetic timed capture. */
 const servingFrom = (rows: readonly TimedCaptureRow[]) =>
   servingOf(
     environmentStateServeInputs(
@@ -76,7 +75,6 @@ const refusal = (
   return projectAnalysisError(result.error);
 };
 
-/** Replace the served state with the initial one changed by `edit`. */
 const load = (
   serving: ReturnType<typeof servingOf>,
   edit: (entities: Record<string, unknown>[]) => Record<string, unknown>[],
@@ -110,7 +108,6 @@ describe("item answers", () => {
         id: "2",
       },
     });
-    // The envelope comes from one record; another entity is still answered from the state.
     expect(answer(serving, "get_users_by_id", { id: "3" })).toMatchObject({
       body: { login: "viewer" },
       replay: { record_ordinal: 5, exact_match: false },
@@ -152,8 +149,6 @@ describe("item answers", () => {
       if (!result.ok) throw result.error;
       return result.value;
     };
-    // The repeated separator route is answered from the collection it was
-    // extracted under, instead of reporting its own entity as missing.
     expect(itemAnswer("/api//books/{numeric}")).toMatchObject({
       body: { title: "Repeated separator" },
       state: {
@@ -163,7 +158,6 @@ describe("item answers", () => {
         id: "1",
       },
     });
-    // The single separator route stays distinct.
     expect(itemAnswer("/api/books/{numeric}")).toMatchObject({
       body: { title: "Single separator" },
       state: { source: "state", collection: "/api/books", id: "1" },
@@ -343,7 +337,6 @@ describe("list answers", () => {
       replay: { record_ordinal: 2 },
       state: { source: "recording", reason: "unrecorded-request" },
     });
-    // Replay's tie-break picks the first line here, but the arguments name the second exactly.
     const items = servingFrom([
       ["GET", "/api/items?a=1&b=2", [{ id: 1 }]],
       ["GET", "/api/items?a=1", [{ id: 1 }, { id: 2 }]],
@@ -553,8 +546,6 @@ describe("recorded and document answers", () => {
       state: { source: "state", view: "document" },
     });
 
-    // The content is under the limit as text, but JSON escaping makes the
-    // actual reply body exceed it. The refusal reports that encoded extent.
     const escaped = "\n".repeat(REPLAY_BODY_LIMIT_BYTES / 2 + 1);
     const bodyBytes = Buffer.byteLength(JSON.stringify(escaped), "utf8");
     expect(escaped.length).toBeLessThan(REPLAY_BODY_LIMIT_BYTES);
@@ -602,7 +593,6 @@ describe("recorded and document answers", () => {
       { tool: "get_settings", path: "/api/settings", value: { theme: "blue" } },
     ]);
     expect(answer(serving, "get_settings", {}).body).toEqual({ theme: "blue" });
-    // Only the Evidence's own value cites its record; an edited one cites none and an invented citation is refused.
     expect(serving.store.snapshot().rea_state.documents).toEqual([
       { tool: "get_settings", path: "/api/settings", value: { theme: "blue" } },
     ]);

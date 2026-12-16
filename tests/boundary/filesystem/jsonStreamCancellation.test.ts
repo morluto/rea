@@ -8,7 +8,10 @@ import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 const observedStream = vi.hoisted(() => ({
   stream: undefined as
-    | { on(event: string, listener: () => void): unknown }
+    | {
+        readonly destroyed: boolean;
+        on(event: string, listener: () => void): unknown;
+      }
     | undefined,
 }));
 vi.mock("stream-chain", async (importOriginal) => {
@@ -62,6 +65,9 @@ it.each([
     await writeFile(path, " ".repeat(8 * 1024 * 1024) + '{"items":[1,2]}');
     const controller = new AbortController();
     const reason = { caller: "cancel while accepting a member" };
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const consumerFailure =
       consumer === "foreign cancellation"
         ? new AggregateError(
@@ -132,8 +138,10 @@ it.each([
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
       expect(eofObserved).toBe(phase === "after EOF");
-      if (consumer === "complete") controller.abort(reason);
-      else {
+      if (consumer === "complete") {
+        controller.abort(reason);
+        expect(observedStream.stream?.destroyed).toBe(true);
+      } else {
         // Observe a real consumer error after pipeline's own error listeners,
         // then cancel while that same pipeline is settling the failure.
         if (observedStream.stream === undefined)

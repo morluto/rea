@@ -83,8 +83,15 @@ describe("PNG visual diff", () => {
         before: one,
         after: near,
         channel_threshold: 2,
-      }).status,
-    ).toBe("identical");
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.5,
+    });
     expect(
       compareFixture({
         before: one,
@@ -99,12 +106,16 @@ describe("PNG visual diff", () => {
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+      encodePng(4, 1, [0, 10, 20, 30, 11, 20, 30, 10, 21, 30, 10, 20, 31], {
         colorType: 2,
         transparency: transparent,
       }),
     );
-    const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
+    const rgba = artifact(
+      4,
+      1,
+      [10, 20, 30, 0, 11, 20, 30, 255, 10, 21, 30, 255, 10, 20, 31, 255],
+    );
     expect(compareFixture({ before: rgb, after: rgba })).toMatchObject({
       status: "identical",
       changed_pixels: 0,
@@ -213,6 +224,25 @@ describe("PNG comparison memory budget", () => {
     );
   });
 
+  it("charges the extra compressed buffer for split IDAT chunks", () => {
+    const compressed = deflateSync(Buffer.from([0]));
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        headerOnlyPng(0x7fffffff, 1).subarray(0, 33),
+        pngChunk("IDAT", compressed.subarray(0, 2)),
+        pngChunk("IDAT", compressed.subarray(2)),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      expect.objectContaining({
+        reportedLimits: expect.objectContaining({
+          estimated_working_memory_bytes: "25769803935",
+        }),
+      }),
+    );
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -229,7 +259,7 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

@@ -12605,7 +12605,17 @@ msgstr ""
 "Στον πολλαπλασιασμό, το 10 γίνεται 0,1. Πατήστε = για να εκτελέσετε τον "
 "πολλαπλασιασμό."
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "Αντιγραφή ενότητας ως Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "Χειροκίνητη αντιγραφή"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Αντιγράφηκε"
@@ -18802,6 +18812,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "Αναζήτηση στους οδηγούς"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "Δεν βρέθηκαν οδηγοί"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "Η αναζήτηση στους οδηγούς δεν είναι διαθέσιμη"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Αποτελέσματα ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

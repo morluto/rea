@@ -10,7 +10,6 @@ import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
 import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
-/** Shared input, Evidence and retained delivery boundary for CLI, MCP and SDK callers. */
 export class ModelArtifactService extends ArtifactProviderService<ModelArtifactPort> {
   inspect(
     raw: unknown,

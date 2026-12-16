@@ -67,11 +67,6 @@ describe("encryption limitations of a selected universal slice", () => {
   });
 });
 
-/**
- * A thin arm64 executable whose __TEXT segment, mapping file 0x0-0x80000 at
- * VM 0x100000000, declares `sections` empty sections, and whose
- * LC_ENCRYPTION_INFO_64 marks file 0x70000-0x74000 as ciphertext.
- */
 const manySectionMacho = (sections: number): Buffer => {
   const image = Buffer.alloc(0x80000);
   const segmentSize = 72 + 80 * sections;

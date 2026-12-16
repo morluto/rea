@@ -3,6 +3,7 @@ import { it } from "vitest";
 import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
 
+// distinct-adapter: CLI checks configuration refusals for missing or relative Wireshark tools. MCP checks advertised pcap schemas plus inline evidence and Evidence bundle records through an injected provider.
 it.each([
   ["inspect-pcap-client"],
   ["inspect-pcap-capture", "/nonexistent/capture.pcap"],

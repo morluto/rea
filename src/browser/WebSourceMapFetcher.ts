@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import * as t from "@babel/types";
 import { createHash } from "node:crypto";
@@ -156,7 +157,7 @@ export const fetchWebSourceMaps = async (
     callerAbort.reason = signal?.reason;
     operationController.abort(callerAbort);
   };
-  signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const subscription = signal && addAbortListener(signal, abortFromCaller);
   const operationSignal = operationController.signal;
   const deadlineAt = performance.now() + fetchTimeoutMs;
   const budget = {
@@ -320,7 +321,7 @@ export const fetchWebSourceMaps = async (
         new Error("Source-map operation finished before admission."),
       );
     clearTimeout(timeout);
-    signal?.removeEventListener("abort", abortFromCaller);
+    subscription?.[Symbol.dispose]();
   }
   if (outcome === undefined)
     outcome =
@@ -1220,14 +1221,14 @@ const awaitWithAbort = <T>(
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
     let settled = false;
-    const cleanup = (): void => signal.removeEventListener("abort", abort);
+    const cleanup = (): void => subscription[Symbol.dispose]();
     const abort = (): void => {
       if (settled) return;
       settled = true;
       cleanup();
       reject(signal.reason);
     };
-    signal.addEventListener("abort", abort, { once: true });
+    const subscription = addAbortListener(signal, abort);
     void operation().then(
       (value) => {
         if (settled) return;
@@ -1253,14 +1254,14 @@ const promiseWithAbort = (
   if (signal === undefined) return promise;
   return new Promise((resolve, reject) => {
     let settled = false;
-    const cleanup = (): void => signal.removeEventListener("abort", abort);
+    const cleanup = (): void => subscription[Symbol.dispose]();
     const abort = (): void => {
       if (settled) return;
       settled = true;
       cleanup();
       reject(new SourceMapPendingFetch(promise, signal, resource));
     };
-    signal.addEventListener("abort", abort, { once: true });
+    const subscription = addAbortListener(signal, abort);
     void promise.then(
       (response) => {
         if (settled) return;
