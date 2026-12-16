@@ -315,6 +315,11 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {

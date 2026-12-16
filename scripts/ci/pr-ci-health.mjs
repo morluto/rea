@@ -549,14 +549,15 @@ async function listOpenPullRequests({ requestGet, identity }) {
 }
 
 async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  const cutoffIso = new Date(cutoff).toISOString();
+  let created = encodeURIComponent(`>=${cutoffIso}`);
   let expected;
   let countError;
   const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
-      const cutoffIso = new Date(cutoff).toISOString();
       const response = await requestGet(
-        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`,
+        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=${created}&per_page=${PAGE_SIZE}&page=${page}`,
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
@@ -574,7 +575,18 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
             countError ??= "workflow_run_inventory_incomplete";
         }
       }
-      return response.workflow_runs;
+      const runs = response.workflow_runs;
+      if (page === 1 && expected !== undefined && runs.length === PAGE_SIZE) {
+        const newestCreatedAt = Math.max(
+          ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
+        );
+        // Keep later pages in the inventory observed by the first request.
+        if (Number.isFinite(newestCreatedAt) && newestCreatedAt >= cutoff)
+          created = encodeURIComponent(
+            `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
+          );
+      }
+      return runs;
     },
     (rows) => {
       if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");

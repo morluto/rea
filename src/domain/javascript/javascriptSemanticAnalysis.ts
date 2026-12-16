@@ -2232,11 +2232,12 @@ const nestedScope = (
       const names: string[] = [];
       let id = parent.id;
       while (t.isTSQualifiedName(id)) {
-        names.unshift(id.right.name);
+        names.push(id.right.name);
         id = id.left;
       }
       if (t.isIdentifier(id) || t.isStringLiteral(id)) {
-        names.unshift(t.isIdentifier(id) ? id.name : id.value);
+        names.push(t.isIdentifier(id) ? id.name : id.value);
+        names.reverse();
         let owner = namespaceDeclarationScope(parent, parentScope, state);
         for (const [index, name] of names.entries()) {
           const key = JSON.stringify([owner.scopeId, name]);
