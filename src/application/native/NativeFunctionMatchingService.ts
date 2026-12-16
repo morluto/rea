@@ -79,6 +79,8 @@ const matchWithAdmission = async (
     right,
     leftObservations,
     rightObservations,
+    leftFormatObservations,
+    rightFormatObservations,
     directLinks,
     sources,
   } = await resolveNativeMatchingSources(input, admission, lookup);
@@ -86,11 +88,13 @@ const matchWithAdmission = async (
     left,
     leftObservations,
     checkpoint,
+    leftFormatObservations,
   );
   const rightFunctions = await readFunctionInventory(
     right,
     rightObservations,
     checkpoint,
+    rightFormatObservations,
   );
   const leftTarget = evidenceFileTarget(left);
   const rightTarget = evidenceFileTarget(right);
@@ -134,6 +138,8 @@ const matchWithAdmission = async (
       });
     }
   }
+  const hasFormatObservations =
+    leftFormatObservations.length > 0 || rightFormatObservations.length > 0;
   const limitations = [
     ...new Set([
       ...left.limitations.map((x) => `Left: ${x}`),
@@ -141,6 +147,11 @@ const matchWithAdmission = async (
       "Coverage is restricted to the supplied provider-observed inventories; missing/truncated inventory facts never prove absence from either binary.",
       "Only unique exact symbols and bytes are paired. Compatible observed CFG/call/string fingerprints propose unresolved candidates, never identity or equivalence. Missing structural coverage stays unknown.",
       "Name or byte correspondence is not behavioral equivalence; use analyze_function for selected pairs, then compare_functions. Existing dossier pairs include directly usable retained-reference inputs.",
+      ...(hasFormatObservations
+        ? [
+            "Independent format-owned symbol observations corroborate exact address-and-name function symbols only; data exports, re-exports, non-function symbols, stripped functions and rebased addresses remain unmatched.",
+          ]
+        : []),
       ...(byteSources.length === 0 ? [] : [nativeFunctionByteSourceGuidance]),
       ...(!compatible
         ? [

@@ -24,14 +24,50 @@ or optional `list_names` Evidence identify dynamic/default names to exclude.
 Unknown or conflicting origin does not establish name correspondence; complete
 independent body bytes remain eligible. Exact names establish name correspondence,
 not unchanged code or original-source identity. Ghidra publishes its symbol facts;
-Hopper, IDA and older imported dossiers retain unknown origin when no such facts
-were observed. Display spelling alone, including `EntryPoint` or `FUN_` prefixes,
-does not establish whether a name was generated.
+Kuna, Hopper, IDA and older imported dossiers retain unknown origin when no such
+facts were observed. Display spelling alone, including `EntryPoint` or `FUN_`
+prefixes, does not establish whether a name was generated.
 
-Authentic Evidence selected for the wrong side, role, target, provider, profile
-or document returns an input error naming the selected field or observation
-index. Re-select compatible observations; authentication or contradictory producer
-facts retain their separate integrity failures.
+When a provider omits symbol origin, `left_observations` and `right_observations`
+also admit independent artifact-bound format-owned symbol Evidence for the side's
+exact binary (`sha256`, format, architecture and Mach-O universal slice):
+
+- `inspect_macho` corroborates locally defined addressed exports whose exact
+  address falls inside a single executable `S_REGULAR` section with
+  `S_ATTR_PURE_INSTRUCTIONS`. Re-exports, non-executable data sections (such as
+  `__DATA,__data`), non-instruction sections (`__TEXT,__cstring`, `__TEXT,__const`,
+  `__TEXT,__stubs`) and header symbols outside any section are excluded.
+- `inspect_macho_function_starts`, when supplied alongside `inspect_macho`,
+  combines compatible pages for the same slice, corroborates observed
+  `LC_FUNCTION_STARTS` entries, excludes `LC_DATA_IN_CODE` ranges, and refutes
+  absent addresses only when combined pages cover every `0..total_starts-1`
+  entry with complete decode coverage and a valid `__TEXT` anchor. Partial or
+  truncated pages never refute addresses outside the examined page.
+- `inspect_binary_layout` corroborates linked ELF `.symtab` and `.dynsym`
+  `STT_FUNC` symbols placed inside an allocated executable file-backed section;
+  `STT_OBJECT`, `STT_NOTYPE`, `STT_TLS`, `STT_GNU_IFUNC`, undefined symbols and
+  relocatable (`ET_REL`) section offsets are excluded.
+- `inspect_native_exports` corroborates ELF `type: "function"` exports with
+  valid UTF-8 names and non-zero `st_value`; `object`, `tls`, `ifunc` and `other`
+  exports are excluded, and PE export tables are refused because they do not
+  distinguish functions from data exports.
+
+Format-owned symbol corroboration requires exact canonical address and exact
+source name agreement. Rebased inventories whose addresses differ from the
+binary's static virtual addresses, non-default address spaces, stripped binaries,
+conflicting generated/named or function/non-function observations, and names
+observed at additional addresses outside the supplied inventory remain unmatched.
+Provider-scoped observations (`list_names`, `procedure_info`, `read_bytes` and
+`analyze_function`) still require the inventory's exact target, provider,
+analysis profile and document context; cross-provider observations from another
+disassembler remain refused even for the same target digest. Corroborated members
+cite the format Evidence IDs in `evidence_links`, while `source_coverage` keeps
+inventory completeness `unknown`.
+
+Authentic Evidence selected for the wrong side, role, target, provider, profile,
+architecture, slice or document returns an input error naming the selected field
+or observation index. Re-select compatible observations; authentication or
+contradictory producer facts retain their separate integrity failures.
 
 For unmatched candidates, optionally supply `left_observations` and
 `right_observations`. `procedure_info` or existing `analyze_function` dossiers

@@ -26,6 +26,12 @@ import {
   FunctionByteCoverage,
   type NativeMatchingCheckpoint,
 } from "./functionByteCoverage.js";
+import {
+  extractFormatSymbolFacts,
+  type AdmittedFormatSymbolObservation,
+  type FormatSymbolDisposition,
+  type FormatSymbolFacts,
+} from "./formatSymbolEvidence.js";
 
 const matchingBodySchema = z.discriminatedUnion("available", [
   unavailableNativeFactSchema,
@@ -98,11 +104,14 @@ interface Detail {
 interface Symbols {
   readonly values: AddressedValue[];
   readonly links: Set<string>;
+  /** Exact source Evidence IDs that marked each symbol name as generated at this address. */
+  readonly generatedLinksByName: Map<string, Set<string>>;
 }
 interface Facts {
   readonly details: Map<string, Detail>;
   readonly symbols: Map<string, Symbols>;
   readonly bytes: FunctionByteCoverage;
+  readonly formatSymbols: FormatSymbolFacts;
 }
 
 const addBody = (
@@ -164,9 +173,24 @@ const addSymbol = (
   const address = symbol.address;
   let group = symbols.get(address);
   if (group === undefined)
-    symbols.set(address, (group = { values: [], links: new Set() }));
+    symbols.set(
+      address,
+      (group = {
+        values: [],
+        links: new Set(),
+        generatedLinksByName: new Map(),
+      }),
+    );
   group.values.push(symbol);
   group.links.add(evidenceId);
+  if (nativeSymbolOrigin(symbol.symbol) === "generated") {
+    let links = group.generatedLinksByName.get(symbol.value);
+    if (links === undefined) {
+      links = new Set();
+      group.generatedLinksByName.set(symbol.value, links);
+    }
+    links.add(evidenceId);
+  }
 };
 const addNames = async (
   observation: Evidence,
@@ -213,9 +237,16 @@ const addBytes = async (
 const reportedSymbol = (
   row: AddressedValue,
   known: Symbols | undefined,
+  formatDisposition: FormatSymbolDisposition | undefined,
 ): {
   readonly value: string | null;
-  readonly origin: "known" | "unknown" | "conflicting";
+  readonly origin:
+    | "known"
+    | "unknown"
+    | "conflicting"
+    | "conflicting-format"
+    | "non-function"
+    | "ambiguous-format";
 } => {
   const names = [
     ...(row.symbol === undefined ? [] : [row]),
@@ -224,17 +255,27 @@ const reportedSymbol = (
   const generated = names.some(
     (symbol) => nativeSymbolOrigin(symbol.symbol) === "generated",
   );
-  const named = names.some(
+  const providerNamed = names.some(
     (symbol) => nativeSymbolOrigin(symbol.symbol) === "named",
   );
+  const formatNamed = formatDisposition?.status === "corroborated";
+  const named = providerNamed || formatNamed;
+  if (generated && named) return { value: null, origin: "conflicting" };
+  if (formatDisposition?.status === "conflicting")
+    return { value: null, origin: "conflicting-format" };
+  if (formatDisposition?.status === "non-function")
+    return {
+      value: null,
+      origin: providerNamed ? "conflicting-format" : "non-function",
+    };
+  if (formatDisposition?.status === "ambiguous-duplicate")
+    return { value: null, origin: "ambiguous-format" };
   return {
     value: row.value.length === 0 || generated || !named ? null : row.value,
     origin:
-      generated && named
-        ? "conflicting"
-        : names.some((symbol) => symbol.symbol !== undefined)
-          ? "known"
-          : "unknown",
+      names.some((symbol) => symbol.symbol !== undefined) || formatNamed
+        ? "known"
+        : "unknown",
   };
 };
 const functionFact = async (
@@ -248,16 +289,20 @@ const functionFact = async (
 ): Promise<MatchingFunction> => {
   const address = row.address,
     detail = facts.details.get(address),
-    symbols = facts.symbols.get(address);
+    symbols = facts.symbols.get(address),
+    formatDisposition = facts.formatSymbols.lookup(address, row.value);
   // Bound expansion before creating per-occurrence sets, arrays and subsequent
   // schema/Evidence serialization copies. Same-address aliases repeat these links.
   for (const link of detail?.links ?? [])
     await checkpoint(256 + 8 * link.length);
   for (const link of symbols?.links ?? [])
     await checkpoint(256 + 8 * link.length);
+  for (const link of formatDisposition?.links ?? [])
+    await checkpoint(256 + 8 * link.length);
   const links = new Set([inventory.evidence_id]);
   for (const link of detail?.links ?? []) links.add(link);
   for (const link of symbols?.links ?? []) links.add(link);
+  for (const link of formatDisposition?.links ?? []) links.add(link);
   const body = detail?.conflict ? undefined : detail?.body;
   const fingerprint = await facts.bytes.fingerprint(body);
   for (const link of fingerprint?.links ?? []) {
@@ -265,7 +310,7 @@ const functionFact = async (
     links.add(link);
   }
   const limitations: string[] = [];
-  const symbol = reportedSymbol(row, symbols);
+  const symbol = reportedSymbol(row, symbols, formatDisposition);
   if (fingerprint === null)
     limitations.push(
       detail?.conflict
@@ -279,6 +324,18 @@ const functionFact = async (
   if (symbol.origin === "conflicting")
     limitations.push(
       "Conflicting generated and named symbol-origin observations; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
+    );
+  if (symbol.origin === "conflicting-format")
+    limitations.push(
+      "Conflicting format symbol observations for this address and name; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
+    );
+  if (symbol.origin === "non-function")
+    limitations.push(
+      "Independent format observations classify this symbol as non-function or outside pure-instruction code; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
+    );
+  if (symbol.origin === "ambiguous-format")
+    limitations.push(
+      "Independent format symbol observations report this name at additional addresses outside the supplied inventory or with conflicting symbol facts; exact-name matching is unavailable. Independent complete body bytes remain eligible.",
     );
   if (detail?.dossier === null)
     limitations.push(
@@ -326,6 +383,7 @@ export const readFunctionInventory = async (
   inventory: Evidence,
   observations: readonly Evidence[],
   checkpoint: NativeMatchingCheckpoint,
+  formatObservations: readonly AdmittedFormatSymbolObservation[] = [],
 ): Promise<MatchingFunction[]> => {
   // Charge each row's member before parsing clones it, so a borrowed retained
   // inventory is bounded without walking the resident record and an oversized
@@ -335,26 +393,60 @@ export const readFunctionInventory = async (
     for (const row of source as unknown[]) await checkpoint(rowBytes(row));
   await checkpoint(256 + 8 * inventory.evidence_id.length);
   const rows = matchingRows(listProceduresFact, source);
-  const facts: Facts = {
-    details: new Map(),
-    symbols: new Map(),
-    bytes: new FunctionByteCoverage(checkpoint),
-  };
+  const details = new Map<string, Detail>();
+  const symbols = new Map<string, Symbols>();
+  const bytes = new FunctionByteCoverage(checkpoint);
   for (const observation of observations) {
     await checkpoint();
     switch (observation.operation) {
       case "list_names":
-        await addNames(observation, facts.symbols, checkpoint);
+        await addNames(observation, symbols, checkpoint);
         break;
       case "read_bytes":
-        await addBytes(observation, facts.bytes);
+        await addBytes(observation, bytes);
         break;
       case "procedure_info":
       case "analyze_function":
-        addBody(observation, facts.details, facts.symbols);
+        addBody(observation, details, symbols);
         break;
     }
   }
+  const providerGeneratedRows = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (nativeSymbolOrigin(row.symbol) !== "generated") continue;
+    let names = providerGeneratedRows.get(row.address);
+    if (names === undefined) {
+      names = new Set();
+      providerGeneratedRows.set(row.address, names);
+    }
+    names.add(row.value);
+  }
+  const providerGeneratedLinks = (
+    address: string,
+    name: string,
+  ): ReadonlySet<string> | undefined => {
+    const fromInventory =
+      providerGeneratedRows.get(address)?.has(name) === true;
+    const fromObservations = symbols
+      .get(address)
+      ?.generatedLinksByName.get(name);
+    if (!fromInventory && fromObservations === undefined) return undefined;
+    if (!fromInventory) return fromObservations;
+    if (fromObservations === undefined) return new Set([inventory.evidence_id]);
+    return new Set([inventory.evidence_id, ...fromObservations]);
+  };
+  const formatSymbols = await extractFormatSymbolFacts(
+    formatObservations,
+    rows,
+    checkpoint,
+    providerGeneratedLinks,
+  );
+  const facts: Facts = {
+    details,
+    symbols,
+    bytes,
+    formatSymbols,
+  };
   const functions: MatchingFunction[] = [];
   for (let sourceIndex = 0; sourceIndex < rows.length; sourceIndex++) {
     const row = rows[sourceIndex]!;
