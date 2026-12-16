@@ -95,17 +95,20 @@ const constantReturn = (
   return null;
 };
 
-/** The older UDL convention is established by the named scaffolding contract. */
+/** A legacy owner, null for a competing unreadable contract, or undefined without legacy evidence. */
 const legacyUdlOwner = (
   contracts: ReadonlyMap<string, number | null>,
   namespace: string | undefined,
   crate: string | undefined,
-): string | undefined => {
-  const version = namespace === undefined ? null : contracts.get(namespace);
-  const crateVersion = crate === undefined ? null : contracts.get(crate);
-  return version != null &&
-    version < FIRST_CRATE_SCOPED_CONTRACT_VERSION &&
-    (crateVersion ?? version) < FIRST_CRATE_SCOPED_CONTRACT_VERSION
+): string | null | undefined => {
+  const version =
+    namespace === undefined ? undefined : contracts.get(namespace);
+  if (version == null || version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+    return undefined;
+  const crateVersion = crate === undefined ? undefined : contracts.get(crate);
+  if (crateVersion === null) return null;
+  return crateVersion === undefined ||
+    crateVersion < FIRST_CRATE_SCOPED_CONTRACT_VERSION
     ? namespace
     : undefined;
 };
@@ -120,7 +123,7 @@ const metadataBuffer = (
 > & {
   /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
   readonly failed: boolean;
-  readonly legacyOwner?: string;
+  readonly legacyOwner?: string | null;
 } => {
   if (bytes === null || bytes.length === 0)
     return { kind_code: null, kind: null, fields: {}, failed: true };
@@ -145,7 +148,8 @@ const metadataBuffer = (
         return {
           kind_code: code,
           kind: known.kind,
-          fields: { module_path, file_stub },
+          fields:
+            legacyOwner === null ? { module_path } : { module_path, file_stub },
           failed: false,
           legacyOwner,
         };
@@ -384,6 +388,7 @@ export const decodeUniffiLibrary = (
   let unreadableMetadata = 0;
   let unsupportedMetadata = 0;
   let unassignedMetadata = 0;
+  let ambiguousMetadata = 0;
   let ambiguousOwners = 0;
 
   for (const { name, address } of exports) {
@@ -396,13 +401,17 @@ export const decodeUniffiLibrary = (
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
       const crate = decoded.fields.crate_name ?? decoded.fields.module_path;
-      const owner =
-        legacyOwner ??
-        (decoded.kind === "namespace"
-          ? legacyUdlOwner(contracts, decoded.fields.name, crate)
-          : undefined) ??
-        crate ??
-        metadataOwner(name);
+      const legacyAssignment =
+        legacyOwner !== undefined
+          ? legacyOwner
+          : decoded.kind === "namespace"
+            ? legacyUdlOwner(contracts, decoded.fields.name, crate)
+            : undefined;
+      if (legacyAssignment === null) {
+        ambiguousMetadata += 1;
+        continue;
+      }
+      const owner = legacyAssignment ?? crate ?? metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
@@ -540,6 +549,13 @@ export const decodeUniffiLibrary = (
       `${String(unreadableConstants)} contract version or checksum function(s) do not compile to a single constant return this reader decodes; their values are null.`,
     );
     coverage.recordOmission("undecoded constants");
+  }
+  if (ambiguousMetadata > 0) {
+    limitations.push(
+      String(ambiguousMetadata) +
+        " UNIFFI_META symbol(s) could belong to either of two namespaces because a competing contract is unreadable. Their metadata is not listed.",
+    );
+    coverage.recordOmission("ambiguous metadata owners");
   }
   if (unassignedMetadata > 0) {
     limitations.push(

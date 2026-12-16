@@ -279,6 +279,32 @@ it.each([
   },
 );
 
+it("leaves metadata unassigned when a competing crate contract is unreadable", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic_file"),
+    },
+    { name: "ffi_arithmetic_uniffi_contract_version", bytes: x86Return32(22) },
+    { name: "ffi_arithmetical_uniffi_contract_version" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces).toMatchObject([
+    { name: "arithmetic", contract_version: 22, metadata: [] },
+    { name: "arithmetical", contract_version: null, metadata: [] },
+  ]);
+  expect(decoded.coverage.status).toBe("partial");
+  expect(decoded.limitations).toContainEqual(
+    expect.stringContaining(
+      "2 UNIFFI_META symbol(s) could belong to either of two namespaces",
+    ),
+  );
+});
+
 it("retains an older two-field UDL file under its verified namespace", () => {
   const { exports, read } = library([
     {
