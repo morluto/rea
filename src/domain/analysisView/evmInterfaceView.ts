@@ -19,7 +19,6 @@ import {
 } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
-/** Retained inferred candidates or exact text; offsets for text count UTF-16 code units. */
 export const evmViewRequestSchema = z.strictObject({
   kind: z.literal("evm"),
   facet: z.enum(["functions", "bytecode_hex", "stdout", "stderr"]),
@@ -32,7 +31,6 @@ export const evmViewItemSchema = z.union([
   analysisTextPageItemSchema,
 ]);
 
-/** Complete inferred interface facts without the unrequested hex or duplicated stdout. */
 export const evmSummarySchema = z.strictObject({
   artifact: evmInterfaceSchema.shape.artifact,
   bytecode: evmInterfaceSchema.shape.bytecode.omit({ hex: true }),
@@ -48,7 +46,6 @@ export const evmSummarySchema = z.strictObject({
   limitations: evmInterfaceSchema.shape.limitations,
 });
 
-/** Select already authenticated producer facts; no interpreter or provider is invoked. */
 export const projectEvmInterfaceView = createReportProjector(
   evmInterfaceSchema,
   ["summary", "evm"],

@@ -20,11 +20,6 @@ import { readQualcommMbnInspection } from "./QualcommMbnLocation.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * Inventory a Qualcomm MBN image's header, code (or ELF hash table),
- * signature, certificate chain and metadata regions as stored byte ranges.
- * Signatures are located, never verified.
- */
 export class QualcommMbnArtifactReader extends PositionalArtifactReader<QualcommMbnMetadata> {
   override readonly format = "qualcomm-mbn" as const;
   protected override readonly malformedEntryLabel = "Qualcomm MBN region";
@@ -50,7 +45,6 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
         `Qualcomm MBN header: ${inspection.detail}`,
         { offset: 0, field: "header" },
       );
-    // Classification admits an ELF image only for its hash segment.
     if (inspection.kind === "elf" && inspection.hashSegment === null)
       throw malformedArtifact(
         "qualcomm-mbn",

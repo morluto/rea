@@ -36,14 +36,12 @@ const ADD_BREAD = {
   ],
 };
 
-/** Export the two-task capture, its near miss at checkpoint `near`, with these tasks and end checkpoints. */
 const exportSeveral = async (
   tasks: readonly unknown[],
   taskEnds: readonly string[],
   near = "near-add-eggs",
 ) => exportCapture(severalEndsCapture(near), tasks, taskEnds);
 
-/** Export `recorded` with these tasks and end checkpoints, and a screenshot of each checkpoint `shots` names, as a build computer keeps them. */
 const exportCapture = async (
   recorded: DesktopApplicationCapture,
   tasks: readonly unknown[],
@@ -193,7 +191,6 @@ describe("exportDesktopApplication with several tasks", () => {
   );
 });
 
-/** A reader that prints the note's lines, as an app's headless mode would print a file REA reads as binary. */
 const LINES_READER = {
   id: "lines",
   file: NOTE,
@@ -218,7 +215,6 @@ const SHOW_LIST = {
   ],
 };
 
-/** Eggs added by `end`, then the list shown on screen, which no file records, by `end-show-list`. */
 const shownAfterEggsCapture = (): DesktopApplicationCapture => {
   const base = seedEndCapture();
   const { checkpoints } = base.state;

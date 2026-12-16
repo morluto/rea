@@ -34,7 +34,6 @@ const target = (letter: string) => ({
   sha256: letter.repeat(64),
 });
 
-// Synthetic records with the shapes the issue observed; no provider is run.
 const annotation = (letter: string, name: string) =>
   createEvidence(target(letter), GHIDRA, {
     operation: "annotate_native_function",
@@ -61,7 +60,6 @@ const trace = createEvidence(target("a"), GHIDRA, {
 });
 const LEDGER = [annotatedA, pseudocode, annotatedB, trace];
 type Record_ = (typeof LEDGER)[number];
-/** Canonical bundle order: exact Evidence ID code-point order. */
 const canonical = (records: readonly Record_[]) =>
   [...records].sort((left, right) =>
     left.evidence_id < right.evidence_id ? -1 : 1,
@@ -175,6 +173,28 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   expect(unknown.isError).not.toBe(true);
   const canonicalBundle = session.immutableEvidenceBundle();
   expect(canonicalBundle.unknowns).toHaveLength(1);
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    for (const selection of [
+      { filters },
+      { filters, offset: 1 },
+      { filters: { ...filters, operation: "procedure_pseudo_code" } },
+      { filters: { evidence_id: unretainedSource.evidence_id } },
+    ]) {
+      const options = { detail: "summary" as const, ...selection };
+      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      if (!expected.ok) throw expected.error;
+      const result = await reply(options);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        result: expected.value,
+      });
+    }
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
@@ -198,6 +218,19 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(builder).toHaveBeenCalledOnce();
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    const updated = await reply({
+      detail: "summary",
+      filters: { evidence_id: trace.evidence_id },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      result: {
+        total_retained_records: canonicalBundle.records.length + 1,
+        unknown_revisions: 1,
+        matching_records: 1,
+        direct_links: 2,
+        missing_direct_links: 0,
+      },
+    });
     expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
     const page = await reply({
       detail: "records",
@@ -229,7 +262,6 @@ it.each(["compact"] as const)(
       next_offset: null,
       missing_evidence_links: [],
     });
-    // The readback is the retained record itself, authenticated under its original ID.
     expect(exact.selection.records).toEqual([annotatedA]);
     expect(parseEvidence(exact.selection.records[0]).evidence_id).toBe(
       annotatedA.evidence_id,
@@ -253,7 +285,6 @@ it.each(["compact"] as const)(
         limit: 1,
       }),
     ).toBe(true);
-    // Pages follow canonical bundle order across distinct targets.
     const annotations = canonical([annotatedA, annotatedB]);
     const first = await select({
       filters: { operation: "annotate_native_function" },
@@ -296,7 +327,6 @@ it("reports only the selected records' unretained direct links", async () => {
   expect(selected.selection.missing_evidence_links).toEqual([
     unretainedSource.evidence_id,
   ]);
-  // Unselected records never contribute closure facts.
   expect(
     (await select({ filters: { operation: "annotate_native_function" } }))
       .selection.missing_evidence_links,
@@ -374,7 +404,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   });
   const failed = parseMcpToolError(await reply({ detail: "records" })).error;
   expect(failed.code).toBe("resource_constraint");
-  // Guidance comes from its owning value; the limit facts are checked separately.
   expect(failed.remediation?.action).toContain(MCP_TRANSPORT_EVIDENCE_RECORDS);
   const limits = z
     .object({
@@ -389,7 +418,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   expect(limits.response_bytes_at_least).toBeGreaterThan(
     limits.result_budget_bytes,
   );
-  // An exact selection that excludes the large record still fits.
   expect(
     (await select({ filters: { evidence_id: annotatedA.evidence_id } }))
       .selection.records,

@@ -47,7 +47,6 @@ describe("Linux process table prerequisite discovery", () => {
       expect(failure).toBeInstanceOf(LinuxOwnedProcessPrerequisiteError);
       expect(failure).toMatchObject({
         cause,
-        // The refusal records which ps ran: a fixed system path or PATH.
         message: expect.stringMatching(/\(ran ps (?:at \/|from REA's PATH)/u),
         diagnostics: {
           system_code: code,
@@ -59,7 +58,6 @@ describe("Linux process table prerequisite discovery", () => {
       expect(availability).toMatchObject({
         status: "unavailable",
         reason: expect.stringContaining(code),
-        // Provider status keeps which ps ran, not only the system code.
         diagnostics: {
           system_code: code,
           ps_command: expect.stringMatching(/(?:^|\/)ps$/u),

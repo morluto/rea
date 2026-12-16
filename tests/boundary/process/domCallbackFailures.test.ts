@@ -41,8 +41,6 @@ processTest(
         api: "readiness",
       },
     ];
-    // Execute the real classic scripts with controlled DOM/bridge seams. This
-    // covers discarded event returns, not a live Electron or browser runtime.
     const source = `
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

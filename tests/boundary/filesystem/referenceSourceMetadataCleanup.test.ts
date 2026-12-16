@@ -217,7 +217,6 @@ it("preserves Git metadata cleanup failure and the completed source read", async
 it.each([
   { read: "loose", close: "loose", code: "EIO" },
   { read: "packed", close: "packed", code: "EIO" },
-  // A directory-shaped candidate is skipped, so the next probe can also fail.
   { read: "packed", close: "loose", code: "EISDIR" },
 ] as const)(
   "keeps the $read ref $code primary and retains $close ref cleanup",
@@ -365,7 +364,6 @@ it.each([
       const flags = args[1];
       if (typeof flags !== "number")
         throw new Error("Expected numeric regular-file admission flags");
-      // Preserve admission flags; neither O_TRUNC nor a write is used.
       const handle = await actual.open(
         args[0],
         flags | constants.O_WRONLY,

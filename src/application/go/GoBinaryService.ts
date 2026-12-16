@@ -19,9 +19,7 @@ import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.
 
 const OPERATION = "inspect_go_binary";
 
-/** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
 export class GoBinaryService extends ArtifactProviderService<GoBinaryPort> {
-  /** Inspect one explicitly selected file without acquiring a binary session. */
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

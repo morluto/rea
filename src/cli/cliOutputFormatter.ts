@@ -1,3 +1,4 @@
+import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
  * The TOON, JSON, YAML and JSON Lines encodings and the Markdown layout are
@@ -43,12 +44,10 @@ export interface CliDelimitedOutputOptions {
 
 type DelimitedScalar = string | number | boolean | null | undefined;
 
-/** Check selected output, including keys, before using a non-JSON text format. */
 export const containsUnpairedSurrogate = (value: unknown): boolean => {
   return containsText(value, hasUnpairedSurrogate);
 };
 
-/** Markdown renderers replace NUL as well as UTF-8-invalid code units. */
 export const containsUnrepresentableMarkdown = (value: unknown): boolean =>
   containsText(
     value,
@@ -100,7 +99,6 @@ export interface PreparedDelimitedOutput {
   readonly format: "csv" | "tsv";
 }
 
-/** Render one CLI result document in the selected output format. */
 export const formatCliOutput = (
   value: unknown,
   format: CliOutputFormat,
@@ -124,7 +122,6 @@ export const formatCliOutput = (
     : formatDocument(value, format);
 };
 
-/** JSON with BigInt values written as decimal strings. */
 const stringifyJson = (value: unknown, indent?: number): string =>
   JSON.stringify(
     value,
@@ -133,7 +130,6 @@ const stringifyJson = (value: unknown, indent?: number): string =>
     indent,
   );
 
-/** YAML loads on first use, so runs that never select it skip its startup. */
 let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
@@ -162,7 +158,6 @@ const DELIMITED_SURROGATE_MESSAGE =
 const DELIMITED_FORMULA_MESSAGE =
   "CSV/TSV output refuses spreadsheet formula-leading text; JSON retains the exact value.";
 
-/** Validate a complete row page before the caller writes any output. */
 export const prepareDelimitedOutput = (
   rows: unknown,
   format: "csv" | "tsv",
@@ -235,7 +230,6 @@ export const delimitedOutputInputError = (
   operation = "render-cli-delimited-output",
 ): AnalysisInputError => invalidAnalysisInputValue(operation, path, message);
 
-/** Stream a page after its rows and cells have been validated and snapshotted. */
 export function* formatDelimitedOutputParts({
   encodedHeaders,
   rows,
@@ -289,10 +283,6 @@ const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
   value.every((item) => isRecord(item)) &&
   value.some((item) => Object.keys(item).length > 0);
 
-const isWordCharacter = (character: string | undefined): boolean =>
-  character !== undefined && /[\p{L}\p{N}]/u.test(character);
-
-/** Underscore runs between word characters cannot open or close emphasis. */
 const escapeInlineSyntax = (
   match: string,
   offset: number,
@@ -331,14 +321,10 @@ const escapeTableCell = (value: string): string =>
 const encodeMarkdownWhitespace = (whitespace: string): string =>
   whitespace.replace(/\s/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const isAsciiInlineSpace = (character: string): boolean =>
-  character === " " || character === "\t";
-
-const encodeMarkdownEdges = (
-  value: string,
-  predicate: (character: string) => boolean,
-): string => {
-  const { start, end } = edgeSpan(value, predicate);
+const encodeMarkdownEdges = (value: string): string => {
+  const { start, end } = edgeSpan(value, (character) =>
+    markdownEdgeWhitespace.test(character),
+  );
   return start === 0 && end === value.length
     ? value
     : encodeMarkdownWhitespace(value.slice(0, start)) +
@@ -346,13 +332,11 @@ const encodeMarkdownEdges = (
         encodeMarkdownWhitespace(value.slice(end));
 };
 
-/** Heading and paragraph facts are literal data, including block syntax. */
 const escapeMarkdownText = (value: string): string =>
   encodeMarkdownEdges(
     escapeTableCell(value)
       .replace(/^(\s*)([-+=])/, "$1\\$2")
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
-    isAsciiInlineSpace,
   );
 
 const markdownHeading = (path: readonly string[]): string =>
@@ -360,14 +344,9 @@ const markdownHeading = (path: readonly string[]): string =>
 
 const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
 
-/** Encode edge spacing that Markdown can represent as character references. */
 const encodeMarkdownTableCell = (value: string): string =>
-  encodeMarkdownEdges(escapeTableCell(value), (character) =>
-    markdownEdgeWhitespace.test(character),
-  );
+  encodeMarkdownEdges(escapeTableCell(value));
 
-// Keep ordinary tables aligned, but don't spend more than three empty cells
-// or padding characters per populated cell or character.
 const MAX_TABLE_EXPANSION = 4;
 
 const renderTable = (
@@ -378,7 +357,6 @@ const renderTable = (
   const escapedHeaders = headers.map(encodeMarkdownTableCell);
   const widths = escapedHeaders.map((header) => header.length);
   const lengths = widths.slice();
-  // Both callers give this renderer fresh rows to use as scratch space.
   for (const row of rows) {
     for (let index = 0; index < escapedHeaders.length; index += 1) {
       const cell = encodeMarkdownTableCell(row[index] ?? "");
@@ -388,8 +366,6 @@ const renderTable = (
     }
   }
 
-  // Markdown needs delimiters, not equal source widths. A single long value
-  // should not add its length to every other row or to the separator.
   for (const [index, width] of widths.entries())
     if (width * (rows.length + 1) > MAX_TABLE_EXPANSION * lengths[index]!)
       widths[index] = 1;
@@ -402,10 +378,9 @@ const renderTable = (
   return lines.join("\n");
 };
 
-/** Keep nested JSON facts inside their owning table cell. */
 const markdownCell = (value: unknown): string =>
   value !== null && typeof value === "object"
-    ? JSON.stringify(value)
+    ? stringifyJson(value)
     : value === undefined
       ? ""
       : String(value);
@@ -426,7 +401,6 @@ const formatObjectTable = (
     fields += names.length;
     for (const name of names) keys.add(name);
   }
-  // Decide before allocating a row for every combination of record and key.
   if (keys.size * items.length > MAX_TABLE_EXPANSION * fields)
     return renderTable(
       ["Record"],

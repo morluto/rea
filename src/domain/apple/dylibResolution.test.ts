@@ -131,7 +131,6 @@ it.each([
   },
 );
 
-/** In-memory tree: files are images (or "data"), symlinks map to targets. */
 const memoryView = (
   files: Readonly<Record<string, MachoImageFacts | "data">>,
   symlinks: Readonly<Record<string, string>> = {},
@@ -935,10 +934,6 @@ it.each([
 );
 
 it("grades an arm64 process's slices as dyld does with pointer-authentication keys off", async () => {
-  // On arm64e hardware dyld runs arm64 processes keys-off, loads arm64e-only
-  // libraries and prefers the arm64e slice of a fat one (observed on macOS
-  // 27 with an ad-hoc signed library). An unversioned arm64e subtype is not
-  // among the slices it accepts.
   const arm64e = { architecture: "arm64e", cpu_subtype: 0x80000002 };
   const trace = await traceDylibLoading(
     memoryView({
@@ -989,7 +984,6 @@ it("grades an arm64 process's slices as dyld does with pointer-authentication ke
     "architecture-missing",
     "unresolved",
   ]);
-  // Only the loaded arm64e slice's own dependency is traced.
   expect(
     trace.edges
       .filter(({ loader }) => loader === "Contents/MacOS/libfat.dylib")
@@ -1001,9 +995,6 @@ it("grades an arm64 process's slices as dyld does with pointer-authentication ke
 });
 
 it("keeps plain arm64 grading for an iOS simulator process", async () => {
-  // dyld_sim is plain arm64, so a simulator process must pick the simulator
-  // arm64 slice of a fat arm64 (IOSSIMULATOR) + arm64e (IOS) library rather
-  // than the device slice, which would then fail the platform check.
   const trace = await traceDylibLoading(
     memoryView({
       [MAIN]: executable({
@@ -1360,7 +1351,6 @@ describe("conditional loads", () => {
       resolution: { status: "conditional", image: VENDOR },
       loader_conditional: false,
     });
-    // Required, weak and lazy findings below the fallback are all qualified.
     for (const kind of [
       "required-load-unresolved",
       "weak-load-unresolved",

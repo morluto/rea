@@ -31,7 +31,6 @@ const swfRegions = (
   }),
 });
 
-/** Inspect the top-level SWF tag stream and serve selected binary-data payloads. */
 export class SwfArtifactReader extends DecodedRegionArtifactReader<SwfMovie> {
   constructor(
     path: string,

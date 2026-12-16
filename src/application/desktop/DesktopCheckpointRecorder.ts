@@ -11,7 +11,6 @@ import {
 import type { CaptureContentStore } from "../../ports/CaptureContentStore.js";
 import type { DesktopCaptureProvider } from "../../ports/DesktopApplicationSession.js";
 
-/** Where each checkpoint walks and which paths count as application state. */
 export interface CheckpointScope {
   readonly roots: readonly string[];
   readonly contentRoots: readonly string[];
@@ -42,17 +41,14 @@ const sameVersion = (left: DesktopPathState, right: DesktopPathState) =>
   left.mtime_ns === right.mtime_ns &&
   left.inode === right.inode;
 
-/** Walks, diffs and retains state for each checkpoint in turn. */
 export class CheckpointRecorder {
   readonly checkpoints: DesktopCheckpoint[] = [];
   readonly baselineNonFiles: {
     path: string;
     type: "directory" | "symlink" | "other";
   }[] = [];
-  /** Mount points any walk recorded without entering. */
   readonly mountPoints = new Set<string>();
   #previous: DesktopWalk = EMPTY_WALK;
-  /** Digests keyed by path, valid only for the file version they were read from. */
   readonly #hashes = new Map<
     string,
     { readonly sha256: string; readonly state: DesktopPathState }
@@ -111,7 +107,6 @@ export class CheckpointRecorder {
     return { changes, unconfirmed };
   }
 
-  /** Walk the roots and record one checkpoint; the first one is the baseline. */
   async record(
     name: string,
     trigger: DesktopCheckpoint["trigger"],

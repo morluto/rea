@@ -878,3 +878,52 @@ it("retains runs from a fetched page when the advertised total changes", async (
     workflowRunPages: 2,
   });
 });
+
+it("quarantines overlapping PR pages while retaining unrelated candidates", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+    if (endpoint.endsWith("&page=2"))
+      return [rawPull(63, { draft: true }), rawPull(64, { mergeable: true })];
+    return [
+      rawPull(62, { mergeable: true }),
+      rawPull(63, { mergeable: true }),
+      ...Array.from({ length: 98 }, (_, i) =>
+        rawPull(1000 + i, { draft: true }),
+      ),
+    ];
+  });
+  expect(report.scan).toMatchObject({
+    status: "partial",
+    pullRequestInventoryComplete: false,
+    pullRequestPages: 2,
+    errors: ["pull_request_page_malformed"],
+  });
+  expect(report.pullRequests.map((p) => p.number)).toEqual([62, 64]);
+  expect(report.pullRequests.map((p) => p.ci.category)).toEqual([
+    "deferred",
+    "deferred",
+  ]);
+});
+
+it("keeps PR observations with unknown numbers separate", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+    return [
+      rawPull(65, { number: null, mergeable: true }),
+      rawPull(66, { number: null, mergeable: true }),
+    ];
+  });
+  expect(report.scan.pullRequestInventoryComplete).toBe(true);
+  expect(report.pullRequests).toMatchObject([
+    {
+      number: null,
+      head: { ref: "feature-65" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+    {
+      number: null,
+      head: { ref: "feature-66" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+  ]);
+});

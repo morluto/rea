@@ -38,7 +38,6 @@ it("retains final stderr between verified exit and output close during stop", as
   await withVerifierCleanup(async () => {
     expect(owner.stop()).toBe(stopped);
     await awaitAcknowledgement(started, stopped, "process cleanup");
-    // Let cleanup observe exit before delivering the separately acknowledged output.
     await new Promise<void>((resolve) => setImmediate(resolve));
     producer.stderr.end("final launcher diagnostic");
     producer.stdout.end();
@@ -525,7 +524,6 @@ it("observes an exit that completed before supervision", () => {
 it("reports a reached process memory limit only when the handle observed one", () => {
   let reached = false;
   const producer = createProducer();
-  // A live accessor, as on the owned Windows process handle.
   Object.defineProperty(producer, "memoryLimitReached", { get: () => reached });
   const exitSnapshots: unknown[] = [];
   const supervisor = new ProviderProcessSupervisor(
@@ -538,7 +536,6 @@ it("reports a reached process memory limit only when the handle observed one", (
   );
   try {
     expect(supervisor.snapshot()).not.toHaveProperty("memoryLimitReached");
-    // Owned launchers record the job notification before emitting exit.
     reached = true;
     producer.emit("exit", 3, null);
     expect(supervisor.snapshot()).toMatchObject({
@@ -793,7 +790,6 @@ it("marks a stop the owner requested before any signal it sends", async () => {
     process: stopped,
     ownsProcessLifetime: true,
     cleanup: async () => {
-      // The owner's group cleanup is the SIGKILL sender here.
       expect(owner.snapshot().stopRequested).toBe(true);
       stopped.emit("exit", null, "SIGKILL");
       stopped.stdout.end();
@@ -827,7 +823,6 @@ it("retains a stream's latest bytes in tail retention, with checkpoints over wha
       diagnosticTruncated: true,
       stderr: { text: "efghij", bytes: 6, observedBytes: 10 },
     });
-    // Bytes before the retained tail are gone, so that range is incomplete.
     expect(supervisor.snapshotOutputSince(first)).toMatchObject({
       complete: false,
       snapshot: { stderr: { text: "efghij" } },
@@ -838,7 +833,6 @@ it("retains a stream's latest bytes in tail retention, with checkpoints over wha
       complete: true,
       snapshot: { stderr: { text: "kl", bytes: 2 } },
     });
-    // A character the cut would split is dropped whole, not decoded as U+FFFD.
     producer.stderr.write(Buffer.from("é12345"));
     expect(supervisor.snapshot().stderr).toEqual({
       text: "12345",
@@ -914,7 +908,6 @@ describe("event-time snapshot capture before lazy materialization", () => {
       {
         maxDiagnosticBytes: { stdout: 8, stderr: 8 },
         onDiagnostic: (event) => {
-          // Store only the event object; do not access `.snapshot` yet.
           if (event.type === "exit") exitEvent = event;
           else if (event.type === "output-close") closeEvent = event;
         },
@@ -924,12 +917,10 @@ describe("event-time snapshot capture before lazy materialization", () => {
       producer.stdout.write("out-1");
       producer.stderr.write("err-1");
       producer.emit("exit", 0, null);
-      // Late stderr overflows stderr budget after `exit` was emitted.
       producer.stderr.write("-tail-overflow");
       producer.stdout.end();
       producer.stderr.end();
       producer.emit("close", 0, null);
-      // Clear retained buffers before reading either stored `.snapshot`.
       supervisor.resetOutput();
 
       expect(exitEvent?.snapshot).toEqual({

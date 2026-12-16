@@ -27,7 +27,6 @@ import {
 
 import { cliProgressReporter } from "./cliProgress.js";
 
-/** Register CLI equivalents of the passive browser MCP tools. */
 export const registerBrowserCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -89,7 +88,6 @@ export const registerBrowserCommands = (
       evidenceDelivery: true,
     },
     async (input, { signal, delivery }) => {
-      // Delivery fields select the reply; the capture takes the rest.
       const parsed = inspectWebPageInputSchema.safeParse(input);
       if (!parsed.success)
         return browserCliError(
@@ -140,7 +138,6 @@ export const registerBrowserCommands = (
     observeThroughBrowser(observeSession, (provider, input, options) =>
       observeWebSession(provider, input, {
         ...options,
-        // Report the armed observation on stderr, as MCP does.
         progress: cliProgressReporter,
       }),
     ),
@@ -208,7 +205,6 @@ const registerBundleAnalysis = (
       },
     },
     async (input, { signal, delivery }) => {
-      // Delivery fields select the reply; the analysis takes the rest.
       const parsed = analyzeWebBundleInputSchema.safeParse(input);
       if (!parsed.success)
         return browserCliError(

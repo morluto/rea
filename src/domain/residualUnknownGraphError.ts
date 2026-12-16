@@ -1,4 +1,3 @@
-/** Facts emitted by the residual-unknown graph validator, without bundle payloads. */
 export type ResidualUnknownGraphConstraint = { readonly unknown_id: string } & (
   | {
       readonly kind:
@@ -33,7 +32,6 @@ export const describeResidualUnknownGraphConstraint = (
   }
 };
 
-/** Caller input violates a residual-unknown reference or history constraint. */
 export class InvalidResidualUnknownGraphError extends TypeError {
   constructor(readonly constraint: ResidualUnknownGraphConstraint) {
     super(describeResidualUnknownGraphConstraint(constraint));

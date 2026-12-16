@@ -88,33 +88,27 @@ import { PWNTOOLS_PROVIDER_IDENTITY } from "./PwntoolsProviderIdentity.js";
 import { pwntoolsInputBytes } from "../../config/pwntoolsInputLimit.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** Names the detected host so a host refusal is not read as a target refusal. */
 const pwntoolsHostRequirement = (
   platform: NodeJS.Platform,
   arch: string,
 ): string =>
   `The real-verified pwntools artifact profile runs only on a Linux x64 host; this host is ${platform}/${arch}. The selected target was not read.`;
 
-/** The pwntools profile runs only on Linux x64; discovery and execution share this check. */
 export const pwntoolsHostSupported = (
   platform: NodeJS.Platform,
   arch: string,
 ): boolean => platform === "linux" && arch === "x64";
 
-/** Owned launcher seam shared by the offline pwntools artifact adapters. */
 export type PwntoolsLauncher = NonNullable<
   Parameters<typeof runOwnedCommand>[2]
 >["launcher"];
-/** Owner-bound execution; replies and failure files are stable only after this settles without cleanup uncertainty. */
 export type PwntoolsCommand = (
   spawn: OwnedProviderProcessSpawnOptions,
-  /** Project the original failure without reading files an unresolved worker may change. */
   failure: (cause: unknown) => AnalysisError,
 ) => Promise<ProviderProcessSnapshot>;
 type DecoderReport = AnalysisPartialObservation & {
   readonly diagnostics: AnalysisCapturedOutput;
 };
-/** Adapter-selected semantics around a shared owned pwntools process boundary. */
 export interface PwntoolsDecoderProfile<
   Input extends {
     readonly path: string;
@@ -127,7 +121,6 @@ export interface PwntoolsDecoderProfile<
   readonly identity: ProviderIdentity;
   readonly operation: string;
   readonly bridge: URL;
-  /** The format the worker reads, named in a malformed-target refusal. */
   readonly targetFormat: string;
   readonly payloadSchema: z.ZodType<Payload>;
   readonly project: (context: {
@@ -136,12 +129,10 @@ export interface PwntoolsDecoderProfile<
     readonly snapshot: { readonly bytes: Buffer; readonly sha256: string };
     readonly diagnostics: AnalysisCapturedOutput;
   }) => Report;
-  /** Describe admitted facts when the reply cannot be finalized before enrichment. */
   readonly partialObservation?: (
     input: Input,
     report: Report,
   ) => AnalysisPartialObservation;
-  /** Optional resource-acquiring work starts only after base report admission and reply finalization. */
   readonly enrich?: (context: {
     readonly environment: Readonly<NodeJS.ProcessEnv>;
     readonly input: Input;
@@ -156,7 +147,6 @@ export interface PwntoolsDecoderProfile<
   }) => Promise<Report>;
 }
 
-/** Thin owned-process adapter; all ELF parsing and heuristics come from unchanged upstream code. */
 export class PwntoolsDecoder<
   Input extends {
     readonly path: string;
@@ -197,13 +187,11 @@ export class PwntoolsDecoder<
     readonly createRuntime: () => Promise<
       Pick<PrivateRuntimeRoot, "path" | "close">
     > = () => PrivateRuntimeRoot.create({ prefix: "rea-artifact-decoder-" }),
-    /** The host the decoder runs on; selects the supported-host gate. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {
     this.identity = profile.identity;
   }
 
-  /** Snapshot one explicit artifact and return complete static observations without launching the selected object as a host process. */
   inspect(
     input: Input,
     options?: ExecutionOptions,
@@ -211,7 +199,6 @@ export class PwntoolsDecoder<
     return this.#enqueue(() => this.#inspect(input, options), options);
   }
 
-  /** Finalize an admitted inspection before publishing its outcome; rejected admission acquires nothing and does not close the provider. */
   inspectAndClose(
     input: Input,
     options?: ExecutionOptions,
@@ -295,9 +282,6 @@ export class PwntoolsDecoder<
       | "runtime"
       | "request"
       | undefined;
-    // The ceiling that applies when the caller omits producer_limits.input_bytes;
-    // a per-call failure reports it as the parameter's default. Undefined when
-    // omitting it would fail configuration instead.
     let omittedInputBytes: number | undefined;
     const context = {
       operation: OPERATION,
@@ -407,8 +391,6 @@ export class PwntoolsDecoder<
         );
       inputBytesSource = inputLimit.source;
       if (inputLimit.source === "request") {
-        // An unusable launch value has no ceiling to fall back to; keep it
-        // unknown rather than reporting the built-in default.
         const omitted = pwntoolsInputBytes(environment);
         omittedInputBytes = omitted.configured ? omitted.bytes : undefined;
       } else omittedInputBytes = inputLimit.bytes;
@@ -444,7 +426,6 @@ export class PwntoolsDecoder<
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
         });
       } catch (cause: unknown) {
-        // Normalize Node's abort envelope only at the write that produced it.
         if (
           options?.signal?.aborted === true &&
           cause !== options.signal.reason &&
@@ -593,8 +574,6 @@ export class PwntoolsDecoder<
               remediationAction: `Review reported limits and available host memory; allocation failure alone does not prove exhaustion. ${pwntoolsBudgetRecovery(producerLimits)}`,
             },
           );
-        // The worker's ELF owner raised the kind: bytes that break the
-        // format, or end inside a header it measured.
         if (reply.reason === "malformed" || reply.reason === "truncated")
           throw new AnalysisTargetFailureError(
             OPERATION,
@@ -688,8 +667,6 @@ export class PwntoolsDecoder<
                 projectAnalysisErrorWithoutCapturedOutput(replyFinalization),
             });
       }
-      // The command owner has exhausted this operation's cleanup attempts.
-      // Keep its resources and do not consume files an unresolved worker may change.
       if (cause instanceof AnalysisError && cause.cleanupIncomplete) {
         if (this.#pendingCleanup !== undefined) {
           this.#pendingCleanup.failure = cause;
@@ -748,7 +725,6 @@ export class PwntoolsDecoder<
     options: ExecutionOptions | undefined,
     failure: (cause: unknown) => AnalysisError,
   ): Promise<ProviderProcessSnapshot> {
-    // A runtime is registered before either decoder stage may acquire a process.
     const pending = this.#pendingCleanup;
     if (pending === undefined)
       throw invariantViolation("Decoder command requires an owned runtime.");
@@ -758,9 +734,6 @@ export class PwntoolsDecoder<
         await runOwnedCommand(
           {
             ...spawn,
-            // Every decoder stage can replace its launcher through exec,
-            // including the optional Python-to-GDB handoff. Preserve explicit
-            // pins; otherwise keep parent/group/run-token proof across exec.
             expectedCommand: spawn.expectedCommand ?? null,
           },
           {
@@ -797,7 +770,6 @@ export class PwntoolsDecoder<
     const cleanup = await this.#completeCleanup(() => this.#retireProcess());
     if (cleanup !== undefined) {
       if (outcome.ok) throw cleanup;
-      // Until retirement succeeds, resource-limit markers remain unverified.
       const primary = failure(outcome.error);
       throw analysisErrorWithCleanupDependencies(
         primary,
@@ -809,7 +781,6 @@ export class PwntoolsDecoder<
     return outcome.value;
   }
 
-  /** Drain the running inspection, reject queued acquisition, and retry retained processes before deleting their files. */
   close(): Promise<void> {
     this.#closing = true;
     this.#closePromise ??= this.#tail
@@ -950,7 +921,6 @@ export class PwntoolsDecoder<
             this.profile.operation,
           );
     }
-    // Retained descriptors still own local evidence under this root.
     if (failure !== undefined) return failure;
     const pending = this.#pendingCleanup;
     if (pending?.root !== undefined) {

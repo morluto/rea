@@ -6,7 +6,6 @@ type PositionalFileRead = (
   ...args: [Buffer, number, number, number | null]
 ) => Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
 
-/** Fail one selected descriptor read after aborting with an independently chosen reason. */
 export const failFileReadAfterAbort = async (
   path: string,
   controller: AbortController,

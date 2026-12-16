@@ -59,11 +59,6 @@ import {
 import { addJavaScriptBundlerNodes } from "./JavaScriptArtifactGraphBundlers.js";
 import { addElectronBoundaries } from "./ElectronBoundaryGraph.js";
 
-/**
- * Build a validated application graph with cooperative immutable ownership.
- * Constructing the graph input also runs in steps: projecting every module
- * relationship and finding at once held the event loop for seconds.
- */
 export function* buildImmutableJavaScriptArtifactGraphSteps(
   snapshot: ArtifactInventorySnapshot,
   fileSet: JavaScriptArtifactFileSet,
@@ -80,7 +75,6 @@ export function* buildImmutableJavaScriptArtifactGraphSteps(
     fileSet,
     analysis,
   );
-  // The input was built here and is not retained, so it can be transferred.
   return {
     graph: yield* sealTransferredJavaScriptApplicationGraphSteps(input.graph),
     electronSummary: input.electronSummary,
@@ -143,13 +137,10 @@ function* buildJavaScriptArtifactGraphInputSteps(
         (!("text" in file) || !file.text.included)
       )
         recordModuleGap(file);
-      // Unread HTML can conceal inline scripts with Electron IPC calls.
       if (file.kind === "html" && (!("text" in file) || !file.text.included))
         ipcSourceGap = true;
     }
   }
-  // Omitted module relationships can hide another launch owner. Do not expand
-  // retained facts beyond the projection guard merely to recover ownership.
   for (const analyzed of analysis.files) {
     if (
       analyzed.file.kind === "javascript" &&
@@ -230,8 +221,6 @@ function* buildJavaScriptArtifactGraphInputSteps(
   yield;
   addJavaScriptArtifactFiles(context);
   yield;
-  // Raw observations remain on the file nodes. Only admitted expansions feed
-  // the relationship builders, including their Electron and bundler callers.
   const projectedFiles = analysis.files.map((file) =>
     file.application_projection_failure === undefined
       ? file
@@ -256,9 +245,6 @@ function* buildJavaScriptArtifactGraphInputSteps(
     yield* addJavaScriptStaticFindingsSteps(projectionContext);
   const resourceBounds = semanticResourceBounds(context);
   const coverage = graphCoverage(context, resourceBounds);
-  // Graph-wide partial coverage can describe unrelated dynamic values or
-  // source maps. Qualify IPC pairing by omitted JavaScript sources instead:
-  // their hidden handlers could compete with an observed match.
   const ipc = createElectronIpcContext(
     projectionContext.analysis,
     (file) => applicationRootPath(projectionContext, file),
@@ -347,8 +333,6 @@ const graphCoverage = (
           : javaScriptAnalysisCoverageLimits(failure.limits),
       ),
   );
-  // Capped inline script locations truncate the result. The total omission
-  // stays unknown because the unanalyzed bodies hide an unknown fact count.
   const inlineScriptsTruncated =
     omittedHtmlInlineScriptLocations(context.analysis.html_inline_scripts) > 0;
   if (
@@ -381,10 +365,6 @@ const graphCoverage = (
       );
     return partialApplicationCoverage([], nestedArchiveWasOpaque ? null : 0);
   }
-  // Structure-only keeps static and Electron facts and does not build
-  // source-module or export-binding nodes. The omitted node count is unknown
-  // without semantic analysis. Complete coverage would let a comparison treat
-  // those unchanged bindings as removed.
   if (context.analysis.semantic_analysis === "structure-only")
     return partialApplicationCoverage([], null);
   return completeApplicationCoverage();
@@ -403,7 +383,6 @@ const semanticResourceBounds = (context: JavaScriptArtifactGraphContext) => [
   ).values(),
 ];
 
-/** Complete traversal found no entries, so there was nothing to analyze. */
 const EMPTY_INPUT_LIMITATION =
   "No JavaScript inputs were found: the complete inventory contains no files. Select the directory or .asar that holds the application sources; for a desktop installation directory, call inspect_desktop_application or audit_release_exposure.";
 
@@ -424,8 +403,6 @@ const graphLimitations = (
 ): string[] => {
   const ipc = ipcContext.records;
   const pairings = ipcContext.states;
-  // Shared with the Electron summary so both outputs describe one coverage
-  // result, including when a rejected projection drops a file from the graph.
   const electronSemantics = electronSemanticsState(context.analysis);
   return [
     ...context.analysis.limitations,

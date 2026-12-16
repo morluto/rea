@@ -6,36 +6,26 @@ import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ProbeToolCall } from "./environmentCompareMatch.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Field names that hold an identifier: `id`, `uuid`, `guid`, or names ending in `id` or `_id`. */
 export const ID_FIELD = /^(id|uuid|guid)$|(_id|Id|ID|_uuid|Uuid)$/u;
 
 const isScalarId = (value: JsonValue | undefined): value is string | number =>
   (typeof value === "string" && value !== "") ||
   (typeof value === "number" && Number.isFinite(value));
 
-/** Entity identity fields, whose values an answer's own collection scopes. */
 export const IDENTITY_FIELD = /^(id|uuid|guid)$/u;
 
-/**
- * Live identifier values and the environment's values they stand for, in both directions: one map for the whole probe,
- * and one per collection for the ids of its own entities, since two collections can reuse a live id for entities the
- * environment holds under different ids.
- */
 export class IdMap {
   readonly #toEnv = new Map<string, string | number>();
   readonly #toLive = new Map<string, string | number>();
-  readonly #scoped = new Map<string, Map<string, string | number>>();
+  readonly #scoped = new Map<
+    string,
+    { byLive: Map<string, string | number>; envKeys: Set<string> }
+  >();
   readonly #envValues = new Set<string>();
   readonly #stateReferenceFields = new Map<string, Set<string>>();
-  // Equal-pair collisions can make either side unsafe: raw equality on the second pair would hide its conflict.
   readonly #ambiguousEnvValues = new Set<string>();
   #conflicts = 0;
 
-  /**
-   * Pair a live value with an environment value. The first pairing of either side wins; if a conflict includes an equal
-   * pair, the accepted global destination is withheld from translation so raw equality cannot hide that conflict. A
-   * collection keeps its own first pairing, including equal values. `size` counts usable non-identity translations.
-   */
   learn(
     live: string | number,
     env: string | number,
@@ -70,37 +60,38 @@ export class IdMap {
       this.#noteStateReference(liveKey, stateReferenceField);
   }
 
-  /** Store one collection's pairing. False when it conflicts with a pairing that collection already kept. */
   #pairScoped(
     scope: string,
     liveKey: string,
     env: string | number,
     envKey: string,
   ): boolean {
-    const scoped =
-      this.#scoped.get(scope) ?? new Map<string, string | number>();
-    const known = scoped.get(liveKey);
+    const scoped = this.#scoped.get(scope) ?? {
+      byLive: new Map<string, string | number>(),
+      envKeys: new Set<string>(),
+    };
+    const known = scoped.byLive.get(liveKey);
     if (known !== undefined) {
       if (String(known) !== envKey) this.#conflicts += 1;
       return false;
     }
-    for (const value of scoped.values()) {
-      if (String(value) === envKey) {
-        this.#conflicts += 1;
-        return false;
-      }
+    if (scoped.envKeys.has(envKey)) {
+      this.#conflicts += 1;
+      return false;
     }
-    scoped.set(liveKey, env);
+    scoped.byLive.set(liveKey, env);
+    scoped.envKeys.add(envKey);
     this.#scoped.set(scope, scoped);
     this.#envValues.add(envKey);
     return true;
   }
 
-  /** The environment's value for a live one: the collection's own when a scope is given and it knows one, else the probe's. */
   env(live: string | number, scope?: string): string | number | undefined {
     const liveKey = String(live);
     const scoped =
-      scope === undefined ? undefined : this.#scoped.get(scope)?.get(liveKey);
+      scope === undefined
+        ? undefined
+        : this.#scoped.get(scope)?.byLive.get(liveKey);
     if (scoped !== undefined) return scoped;
     const global = this.#toEnv.get(liveKey);
     return global !== undefined && !this.#ambiguousEnvValues.has(String(global))
@@ -112,7 +103,7 @@ export class IdMap {
     const key = String(value);
     return (
       this.#toEnv.has(key) ||
-      [...this.#scoped.values()].some((scoped) => scoped.has(key))
+      [...this.#scoped.values()].some((scoped) => scoped.byLive.has(key))
     );
   }
 
@@ -126,7 +117,6 @@ export class IdMap {
     this.#stateReferenceFields.set(value, fields);
   }
 
-  /** A non-identifier string field that learning proved is an id in environment state. */
   isStateReference(value: string, field: string): boolean {
     return this.#stateReferenceFields.get(String(value))?.has(field) ?? false;
   }
@@ -143,7 +133,6 @@ export class IdMap {
   }
 }
 
-/** A field every object element has as a non-empty string, unique on its side; not an identifier, which differs across sides. */
 const keyCandidates = (items: readonly JsonObject[]): Set<string> => {
   const candidates = new Set<string>();
   const first = items[0];
@@ -160,7 +149,6 @@ const keyCandidates = (items: readonly JsonObject[]): Set<string> => {
   return candidates;
 };
 
-/** How two arrays pair: by a natural key, by position because no key is shared, or by position although a shared key paired nothing. */
 interface Pairing {
   readonly pairs: Array<readonly [number, number]>;
   readonly by: "key" | "position" | "unmatched";
@@ -199,16 +187,11 @@ const pairing = (
   return byPosition(shared.length > 0 ? "unmatched" : "position");
 };
 
-/**
- * Pair two arrays' object elements by the natural key that pairs the most, as [live index, env index]; arrays of other
- * values, or with no shared key, pair by position up to the shorter length.
- */
 export const pairElements = (
   live: readonly JsonValue[],
   env: readonly JsonValue[],
 ): Array<readonly [number, number]> => pairing(live, env).pairs;
 
-/** Whether an object's keys are evidently identifiers: digits or UUIDs, or each the identity of the entry it keys. */
 const keyedByIds = (
   entries: readonly (readonly [string, JsonValue])[],
 ): boolean =>
@@ -225,7 +208,6 @@ const keyedByIds = (
         )),
   );
 
-/** Whether an answer's object is keyed by learned ids, read as learning reads one: a key both sides share needs every key evidently an id, and otherwise each entry is an entity or each key evidently an id. */
 export const keyedByLearnedIds = (
   live: JsonObject,
   env: JsonObject,
@@ -238,10 +220,6 @@ export const keyedByLearnedIds = (
     : entries.every(([, value]) => isRecord(value)) || keyedByIds(entries);
 };
 
-/**
- * Two objects keyed by ids, whose object values pair by a natural key: each pair maps the live key to the environment's
- * and is learned from in turn. Returns whether the objects were read that way.
- */
 const learnKeyedEntries = (
   live: JsonObject,
   env: JsonObject,
@@ -264,8 +242,6 @@ const learnKeyedEntries = (
     liveEntries.map(([, value]) => value),
     envEntries.map(([, value]) => value),
   );
-  // Re-seeded ids can reuse a key for another entity, but ordinary fields overlap too: keys that overlap are read as ids
-  // only when they evidently are ids and every entry pairs.
   if (
     paired.by !== "key" ||
     (shared > 0 &&
@@ -286,14 +262,11 @@ const learnKeyedEntries = (
   return true;
 };
 
-/** What learning reads besides the two values: the map it adds to, the ids the state holds, and where the answer's own entities sit. */
 interface LearnContext {
   readonly map: IdMap;
   readonly heldIds: ReadonlySet<string>;
   readonly scope: string | undefined;
-  /** JSON pointer of the answer's own entity, or of the array holding its entities. */
   readonly entityAt: string;
-  /** The write answers with the new id alone, at `entityAt`, rather than an entity object. */
   readonly identity: boolean;
 }
 
@@ -307,8 +280,6 @@ const learnAt = (
   place: { readonly at: string; readonly own: boolean },
 ): void => {
   if (Array.isArray(live) && Array.isArray(env)) {
-    // Items paired only by position stand for the same entities only when nothing could pair them by a key and the
-    // arrays are the same length; otherwise a filtered or reordered list would teach wrong ids.
     const paired = pairing(live, env);
     if (
       paired.by === "unmatched" ||
@@ -337,8 +308,6 @@ const learnAt = (
   for (const [key, value] of Object.entries(live)) {
     if (!Object.hasOwn(env, key)) continue;
     const other = env[key];
-    // Outside identifier fields, only strings held as ids can teach a
-    // mapping. A numeric counter that equals an id must stay literal.
     if (isScalarId(value) && isScalarId(other)) {
       const identifierField = ID_FIELD.test(key);
       if (
@@ -363,18 +332,11 @@ const learnAt = (
   }
 };
 
-/**
- * Learn identifier pairs from the live and environment answers to one call: identifier fields, and strings the state holds
- * as ids, of objects that pair, at any depth. The identity fields of the answer's own entities, the object or the items of
- * the array at `entityAt` (the root by default), are also learned under `scope`, the collection the call names. A write
- * whose response is only the new id (`identity`) learns that scalar at `entityAt`.
- */
 export const learnIds = (
   live: JsonValue | undefined,
   env: JsonValue | undefined,
   map: IdMap,
   known: {
-    /** Ids the environment's state holds, which mark a string outside identifier fields as an id. */
     readonly heldIds: ReadonlySet<string>;
     readonly scope?: string;
     readonly entityAt?: string;
@@ -394,7 +356,6 @@ export const learnIds = (
     { at: "", own: false },
   );
 
-/** A live identifier as the environment's value, in its own type; unchanged when unmapped. */
 const translateScalarId = (
   value: JsonValue,
   map: IdMap,
@@ -410,7 +371,6 @@ const translateScalarId = (
       : value;
 };
 
-/** A value with every string or number equal to a mapped live identifier replaced by the environment's value, in its own type. */
 export const translateValue = (value: JsonValue, map: IdMap): JsonValue => {
   if (Array.isArray(value))
     return value.map((item) => translateValue(item, map));
@@ -424,7 +384,6 @@ export const translateValue = (value: JsonValue, map: IdMap): JsonValue => {
   return translateScalarId(value, map);
 };
 
-/** A bulk write's body argument, how it names its entities, and the collection whose own mapping translates those ids. */
 export interface BulkIds {
   readonly body: string;
   readonly address: BodyAddress;
@@ -432,7 +391,6 @@ export interface BulkIds {
   readonly scope: string;
 }
 
-/** A bulk write's body with each id it names translated by its collection's own mapping, and every other value as `translateValue` does. */
 const translateBulkBody = (
   body: JsonValue,
   map: IdMap,
@@ -465,7 +423,6 @@ const translateBulkBody = (
     : translateValue(body, map);
 };
 
-/** The arguments the environment is called with: path values as matched, already in its terms, paging values as sent, a bulk body's ids by their collection's mapping, and every other value translated. */
 export const environmentArguments = (
   call: ProbeToolCall,
   map: IdMap,
@@ -482,11 +439,6 @@ export const environmentArguments = (
     ]),
   );
 
-/**
- * A request path with every segment that decodes to a mapped live identifier replaced by the environment's value,
- * encoded. `scopeAt` names the collection of the segment at a position after the leading slash, whose own mapping wins.
- * `literalAt` keeps a template's literal segments, so a mapped id cannot rename the route itself.
- */
 export const translatePath = (
   path: string,
   map: IdMap,

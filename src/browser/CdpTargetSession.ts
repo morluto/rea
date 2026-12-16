@@ -31,7 +31,6 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 
-/** One CDP connection scoped either by a flat browser session or page socket. */
 export interface CdpTargetSession {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;
@@ -47,21 +46,12 @@ const createCdpTargetSession = (
   domainCleanup: connection.trackTargetDomains(sessionId),
 });
 
-/** The committed document a target session selected: root frame, loader and URL. */
 export interface CdpDocumentIdentity {
   readonly frameId: string;
-  /** Absent when CDP did not report the loader, which leaves the document unproven. */
   readonly loaderId?: string | undefined;
-  /** The frame's complete URL, absent when CDP did not report a readable one. */
   readonly url?: string | undefined;
 }
 
-/**
- * How a later observation relates to the selected document. Only a different
- * root frame or loader proves `changed`; a missing loader is `unknown`, never a
- * change, and a known unchanged loader at another URL is a same-document
- * navigation. Consumers decide what each outcome means for their evidence.
- */
 export type CdpDocumentComparison =
   | "same"
   | "same_document_navigation"
@@ -71,7 +61,6 @@ export type CdpDocumentComparison =
 const knownLoader = (loaderId: string | undefined): string | undefined =>
   loaderId === "" ? undefined : loaderId;
 
-/** Compare two observations of the selected target's root document. */
 export const compareCdpDocuments = (
   selected: CdpDocumentIdentity,
   observed: CdpDocumentIdentity,
@@ -84,7 +73,6 @@ export const compareCdpDocuments = (
   return selected.url === observed.url ? "same" : "same_document_navigation";
 };
 
-/** The reply root's document, or undefined when the reply cannot identify it. */
 export const cdpRootDocument = (
   tree: CdpFrameTree,
 ): CdpDocumentIdentity | undefined => {
@@ -100,17 +88,11 @@ export const cdpRootDocument = (
   return { frameId, loaderId, url: observedFrameUrl(tree.root.url) };
 };
 
-/** Coverage note for a document whose loader identity CDP did not report. */
 export const unverifiedDocumentLimitation = (
   selected: CdpDocumentIdentity,
 ): string =>
   `The ${knownLoader(selected.loaderId) === undefined ? "initial" : "final"} document loader identity was unavailable, so document stability could not be verified. Retry after the page finishes loading.`;
 
-/**
- * Tracks the selected document across observations. A change is sticky: once
- * another document was observed, evidence gathered since selection may mix
- * documents. The first identity stays as the evidence subject.
- */
 export class CdpDocumentTracker {
   readonly selected: CdpDocumentIdentity;
   #current: CdpDocumentIdentity;
@@ -126,12 +108,10 @@ export class CdpDocumentTracker {
     return this.#current;
   }
 
-  /** Another root frame or loader was observed since selection. */
   get changed(): boolean {
     return this.#changed;
   }
 
-  /** Some observation lacked the loader needed to prove the document. */
   get unknown(): boolean {
     return this.#unknown;
   }
@@ -140,7 +120,6 @@ export class CdpDocumentTracker {
     const comparison = compareCdpDocuments(this.#current, observed);
     if (comparison === "changed") this.#changed = true;
     if (comparison === "unknown") this.#unknown = true;
-    // A missing loader does not forget the loader that proved this document.
     this.#current = {
       ...observed,
       loaderId:
@@ -151,13 +130,8 @@ export class CdpDocumentTracker {
   }
 }
 
-/** Discovery for one caller-selected endpoint and the browser socket that read it. */
 export interface CdpOpenedEndpoint {
   readonly discovery: CdpEndpointDiscovery;
-  /**
-   * Browser socket kept for the target session, because a browser may ask
-   * the user to approve each socket. HTTP discovery opens no socket.
-   */
   readonly connection: CdpConnection | undefined;
   readonly reusableBrowserSocket?: boolean;
 }
@@ -170,10 +144,6 @@ interface CdpEndpointOptions {
   readonly reuseBrowserSocket?: boolean;
 }
 
-/**
- * Discover one passive browser endpoint through its selected transport. A
- * browser socket's handshake and discovery share one discovery deadline.
- */
 export const openCdpEndpoint = async (
   endpoint: BrowserObservationEndpoint,
   operation: BrowserObservationOperation,
@@ -196,16 +166,11 @@ export const openCdpEndpoint = async (
       connection: undefined,
     };
   const reuseBrowserSocket = owner !== undefined && requestReuse === true;
-  // The browser-socket handshake and discovery commands stay on the discovery
-  // deadline. The selected command deadline starts only after discovery returns.
   const discoveryGuardTimeoutMs = Math.min(
     MAX_NODE_TIMER_DELAY_MS,
     discoveryTimeoutMs + 1_000,
   );
   const discoveryLimits = {
-    // Stay past the discovery abort so a stalled open or discovery command is
-    // labeled as discovery, not as command_timeout_ms, without overflowing
-    // 32-bit timers.
     commandTimeoutMs: discoveryGuardTimeoutMs,
     handshakeTimeoutMs: discoveryGuardTimeoutMs,
   };
@@ -286,7 +251,6 @@ export const openCdpEndpoint = async (
   );
 };
 
-/** Open one authorized target through its supported browser or page transport. */
 export const openCdpTargetSession = async (
   discovery: CdpEndpointDiscovery,
   target: CdpEndpointTarget,
@@ -325,7 +289,6 @@ export const openCdpTargetSession = async (
   }
 };
 
-/** Attach one target through an open browser socket, which the session then owns. */
 export const attachCdpTargetSession = async (
   connection: CdpConnection,
   target: CdpEndpointTarget,
@@ -348,7 +311,6 @@ export const attachCdpTargetSession = async (
   }
 };
 
-/** Finish failed admission without allowing cleanup to replace its primary. */
 export const failCdpOpenAfterCleanup = async (
   connection: CdpConnection,
   primary: unknown,
@@ -385,7 +347,6 @@ const combineOpenFailure = (
         { cause: primary },
       );
 
-/** Disable enabled domains, detach browser sessions, and release or close REA's socket. */
 export const closeCdpTargetSession = async (
   targetSession: CdpTargetSession,
   signal?: AbortSignal,
@@ -435,8 +396,6 @@ const cleanupCdpTargetCommands = async (
       }
     }
     if (sessionId === undefined) return true;
-    // Cancellation skips optional domain shutdown but still releases the
-    // attached session using its independent, bounded cleanup signal.
     if (cleanup.signal.aborted) return false;
     try {
       await connection.send(
@@ -448,7 +407,6 @@ const cleanupCdpTargetCommands = async (
       return true;
     } catch (cause: unknown) {
       if (isCdpSessionGoneRejection(cause)) return true;
-      // If detachment is unconfirmed, transport close becomes the definitive boundary.
       return false;
     }
   } finally {

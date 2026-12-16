@@ -28,12 +28,10 @@ const { source: servedSource, served } = await environmentServeServed(fixture);
 interface PlanOptions {
   readonly name?: string;
   readonly tarball?: string;
-  /** Replaces the fixture's retained exchanges. */
   readonly exchanges?: EnvironmentSource["exchanges"];
   readonly served?: EnvironmentBundleOptions["served"];
 }
 
-/** Plan the fixture bundle served from its derived state. */
 const planBundle = (options: PlanOptions = {}) =>
   planEnvironmentBundle(
     options.exchanges === undefined
@@ -46,7 +44,6 @@ const planBundle = (options: PlanOptions = {}) =>
     },
   );
 
-/** Prepare the state as the export does, under the checked bundle name. */
 const exportPreparation =
   (source: EnvironmentSource, capture: unknown) => (name: string) =>
     prepareServedState(source, capture, {
@@ -54,7 +51,6 @@ const exportPreparation =
       operation: ENVIRONMENT_EXPORT_OPERATION,
     });
 
-/** Plan under a name expected to be refused before the state is prepared, and project the refusal. */
 const nameRefusal = async (name: string) => {
   const refused = await planBundle({
     name,
@@ -85,7 +81,6 @@ describe("planEnvironmentBundle", () => {
   it("plans the echo-shaped file set under the manifest name with byte-exact copies beside the Dockerfile", async () => {
     const planned = await plan();
     expect(planned.name).toBe("grafana-example");
-    // Served from the derived state: the 19 manifest tools less the 5 write tools.
     expect(planned.toolCount).toBe(14);
     expect(planned.state).toEqual({
       served: true,
@@ -121,7 +116,6 @@ describe("planEnvironmentBundle", () => {
 
   it("writes a verifier that checks the served tool count and the status the server answers the first parameterless GET tool with", async () => {
     const planned = await plan();
-    // Served tools are name-ordered, so the first parameterless GET is the annotations list; the state answers it from its recording.
     expect(planned.check).toEqual({
       tool: "get_annotations",
       recordOrdinal: 25,
@@ -308,7 +302,6 @@ describe("planEnvironmentBundle served check", () => {
   });
 
   it("expects the status of the state's answer where it differs from replay's", async () => {
-    // Without arguments replay keeps the first line; the state answers the line {} names exactly.
     const items = environmentStateServeFixture(
       timedCaptureEvidence([
         ["GET", "/api/items?a=1", [{ id: 1 }], 206],
@@ -386,7 +379,6 @@ describe("planEnvironmentBundle without a state", () => {
   });
 
   it("serves and predicts replay when the state's catalog exceeds the discovery budget that replay's fits", async () => {
-    // Locate the state admission boundary instead of pinning a count to description sizes.
     const reads = servedSource.manifest.tools.filter(
       ({ method }) => method === "GET",
     );
@@ -411,7 +403,6 @@ describe("planEnvironmentBundle without a state", () => {
       ).ok;
     let fitting = 0;
     let exceeding = reads.length;
-    // This fixture ceiling bounds setup if catalog admission stops refusing.
     const fixtureToolLimit = 4096;
     while (exceeding < fixtureToolLimit && stateFits(exceeding)) {
       fitting = exceeding;

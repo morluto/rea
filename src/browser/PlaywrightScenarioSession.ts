@@ -263,9 +263,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
           },
         },
       );
-      // Own the cleanup before awaiting it. An open that already failed gets
-      // its bounded release now, so a clean failure is not reported as
-      // retained; a cancellation of a still-pending open returns at once.
       options.retainCleanup?.(cleanup);
       const releasing = withPlaywrightExecutionBoundary(
         () => cleanup.release(),
@@ -414,8 +411,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         storage !== undefined && options.signal?.aborted === true;
       let policyStopsLoading = !storageStopsLoading;
       const cleanup = async () => {
-        // Cancelling the wait cannot revoke an already-sent cookie mutation.
-        // Join its acknowledgement before releasing the browser transport.
         await pageInitialization?.catch(() => undefined);
         let storageFailure: { readonly cause: unknown } | undefined;
         let policyFailure: { readonly cause: unknown } | undefined;
@@ -427,9 +422,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
               policyStopsLoading = true;
           } catch (failure: unknown) {
             storageFailure = { cause: failure };
-            // Ownership transfers only after the storage attempt is no longer
-            // in flight. Its failure does not establish that navigation stop
-            // succeeded, so the policy owner must confirm it before release.
             policyStopsLoading = true;
           }
         }
@@ -494,7 +486,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     return this.eventCapture.result();
   }
 
-  /** Preserve event coverage gaps for the aggregate capture's completeness. */
   eventLimitations(): readonly string[] {
     return this.eventCapture.limitations();
   }
@@ -515,8 +506,6 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     action: BrowserScenarioAction,
     signal?: AbortSignal,
   ): Promise<void> {
-    // A policy connection lost after the previous step's check would leave
-    // this action's documents unprotected; report it before acting.
     this.serviceWorkers?.assertConnected();
     await withPlaywrightExecutionBoundary(
       () =>

@@ -66,8 +66,6 @@ const metadataOf = async (text: string) => {
   const reader = new KubernetesAuditLogArtifactReader(
     await writeLog("audit.log", text),
   );
-  // The log declares no members, so the traversal only builds the inventory
-  // and reports what it could not establish through the coverage callback.
   try {
     const { coverage } = await collectEntriesWithCoverage(reader);
     const limitations = coverage.flatMap((traversal) => traversal.limitations);

@@ -18,11 +18,6 @@ import type {
 } from "../../domain/targetFormats.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 
-/**
- * One admitted target per format. A format added to `BinaryTarget` fails
- * compilation here until it has a fixture, and the cases below then require
- * every vocabulary that persists or projects targets to accept it.
- */
 type TargetFixtures = {
   readonly [Format in TargetFormat]: BinaryTarget & {
     readonly format: Format;
@@ -228,8 +223,6 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // ESP flash dumps and ESP8266 images are the caller-selected formats
-      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
         kind:

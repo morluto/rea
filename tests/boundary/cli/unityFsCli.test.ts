@@ -23,7 +23,6 @@ cliTest.for([
       blockCompression: 0,
       blocksInfoCompression: 0,
     });
-    // The fixture's fixed tail starts at 32; its format-8 header is padded to 64.
     const declaredSize = {
       "fixed header": 16,
       "header padding": 63,

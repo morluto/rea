@@ -21,11 +21,6 @@ type DigestFrame =
       written: number;
     };
 
-/**
- * Hash owned, validated JSON in bounded steps without a document-sized string.
- * A `counted` total grows by the UTF-8 bytes hashed: the canonical text's exact
- * length, which equals `jsonValueByteLength` for JSON without undefined members.
- */
 export function* canonicalJsonDigestSteps(
   value: JsonValue,
   counted?: { bytes: number },
@@ -118,7 +113,6 @@ export function* canonicalJsonDigestSteps(
       } else {
         item = frame.value;
       }
-      // Resume containers directly; scalar members need no temporary value frame.
       if (flushed) {
         flushed = false;
         yield;
