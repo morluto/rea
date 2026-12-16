@@ -50,6 +50,7 @@ const cases = [
   },
   {
     name: "resolution discovery does not suppress a subsequent executable load",
+    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");require("../shared/window.cjs");',
