@@ -76,6 +76,7 @@ export const readAnalysisSnapshot = async (
       signal,
       resources,
       READ_OPERATION,
+      { combineScans: true },
     );
     if (!loaded.ok) return loaded;
     signal?.throwIfAborted();
