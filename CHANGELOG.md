@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reduce the size of the parent-artifact lookup during inventory graph finalization.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -400,6 +398,8 @@
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
+
+- Reduce the size of the parent-artifact lookup during inventory graph finalization.
 
 - Index only possible parents when assigning artifact inventory relationships.
 
