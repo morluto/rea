@@ -15243,7 +15243,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "गुणा में 10 बन जाता है 0.1। गुणा करने के लिए = दबाएँ।"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "अनुभाग को Markdown के रूप में कॉपी करें"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "खुद कॉपी करें"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "कॉपी हो गया"
@@ -18270,6 +18280,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "गाइड में खोजें"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "कोई मिलती-जुलती गाइड नहीं मिली"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "गाइड में खोज उपलब्ध नहीं है"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "परिणाम ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

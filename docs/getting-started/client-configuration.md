@@ -588,6 +588,32 @@ compact input schemas keep each advertised tool within a bounded size. LM Studio
 this registration, and a local model called an REA tool through it. Linux and
 Windows remain unverified.
 
+## Muse Code
+
+For Muse Code, setup writes `mcpServers.rea` into
+`$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
+`~/.config/muse/settings.json`. Muse Code documents only that location, so setup
+does not look for a second one. The entry setup writes is
+`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
+select stdio through `command` alone or the legacy `transport:"stdio"`
+selector. A row with both selectors, or with both `command` and `url`, is
+ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
+the canonical `type` selector while preserving its environment and policy.
+
+Muse Code requires `schema_version: 1` in `settings.json`. Setup supplies it
+when absent and refuses an unsupported existing version before writing.
+The reader requires strict JSON: comments, trailing commas, and a byte
+order mark are reported instead of rewritten.
+
+A document already using the legacy `mcp_servers` table keeps that table.
+Setup refuses documents containing both tables because Muse disables MCP
+for that configuration. `rea uninstall` can still remove an owned REA row
+from either table while preserving unrelated rows and settings, including
+an unsupported version.
+
+These rules follow the [upstream MCP configuration guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/extend/mcp-servers/).
+A native Muse Code session and trusted project overlay behavior remain unverified.
+
 ## Pi
 
 For [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md),

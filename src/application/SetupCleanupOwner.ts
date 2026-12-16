@@ -203,10 +203,16 @@ export class SetupCleanupOwner {
 
   close(): Promise<AnalysisError | undefined> {
     if (this.#closing !== undefined) return this.#closing;
-    const attempt = this.#attempt().finally(() => {
+    // Publish the join point first, but still seal every child synchronously.
+    let begin!: (result: Promise<AnalysisError | undefined>) => void;
+    const shared = new Promise<AnalysisError | undefined>((resolve) => {
+      begin = resolve;
+    });
+    const attempt = shared.finally(() => {
       if (this.#closing === attempt) this.#closing = undefined;
     });
     this.#closing = attempt;
+    begin(this.#attempt());
     return attempt;
   }
 

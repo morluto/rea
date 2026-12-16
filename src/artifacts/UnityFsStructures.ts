@@ -31,6 +31,7 @@ import {
   unityFsLayoutFlags,
 } from "../domain/unityfsFormat.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { unityFsCoverageLimitations } from "./UnityFsCoverage.js";
 
 /** Per-decode resource limits, not format limits. Plain blocks are streamed. */
 const MAX_BLOCK_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -68,6 +69,7 @@ export interface UnityFsHeader {
     | {
         readonly status: "available";
         readonly blocksInfoOffset: number;
+        readonly afterFixed: number;
         readonly afterHeader: number;
         readonly dataPadding: boolean;
       };
@@ -107,6 +109,7 @@ export interface UnityFsBlocksInfo {
   readonly blocks: readonly UnityFsBlock[];
   readonly nodes: readonly UnityFsNode[];
   readonly dataStart: number;
+  readonly limitations: readonly string[];
 }
 
 export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
@@ -237,6 +240,7 @@ export const readUnityFsHeader = async (
     ...common,
     layout: {
       status: "available",
+      afterFixed: facts.afterFixed,
       afterHeader: position,
       blocksInfoOffset,
       dataPadding: layout.dataPadding,
@@ -362,7 +366,12 @@ const parseBlocks = async (
     compressedStart += compressedSize;
     streamStart += uncompressedSize;
   }
-  return { blocks, nodeOffset: cursor, streamSize: streamStart };
+  return {
+    blocks,
+    nodeOffset: cursor,
+    streamSize: streamStart,
+    compressedBytes: compressedStart,
+  };
 };
 
 const parseNodes = async (
@@ -370,7 +379,7 @@ const parseNodes = async (
   blockTable: { readonly nodeOffset: number; readonly streamSize: number },
   budget: Budget,
   signal?: AbortSignal,
-): Promise<UnityFsNode[]> => {
+) => {
   let cursor = blockTable.nodeOffset;
   if (cursor + 4 > table.bytes.length)
     throw unityFsFormatFailure("node count is missing from the table");
@@ -425,7 +434,7 @@ const parseNodes = async (
       path,
     });
   }
-  return nodes;
+  return { nodes, tableEnd: cursor };
 };
 
 export const readUnityFsBlocksInfo = async (
@@ -473,11 +482,23 @@ export const readUnityFsBlocksInfo = async (
     "unityfs",
   );
   const parsed = await parseBlocks(table, dataEnd - dataStart, budget, signal);
-  const nodes = await parseNodes(table, parsed, budget, signal);
+  const { nodes, tableEnd } = await parseNodes(table, parsed, budget, signal);
   return {
     dataHash: table.range(0, 16, "UnityFS data hash").toString("hex"),
     blocks: parsed.blocks,
     nodes,
     dataStart,
+    limitations: await unityFsCoverageLimitations({
+      handle,
+      header,
+      layout,
+      unalignedDataStart,
+      dataStart,
+      compressedBytes: parsed.compressedBytes,
+      streamSize: parsed.streamSize,
+      nodes,
+      tableEnd,
+      signal,
+    }),
   };
 };

@@ -175,6 +175,68 @@ it("validates the proposed PR head before generating and checking release docs",
   }
 });
 
+// Capture the expanded argv without letting either release script run.
+async function releaseNodeArgs(
+  step: z.infer<typeof stepSchema>,
+  env: NodeJS.ProcessEnv,
+) {
+  const mock = `
+    PATH=/dev/null
+    exec 3>&1 >/dev/null
+    node() { printf '%s\\0' "$@" >&3; return "$fixture_exit"; }
+  `;
+  const command = z.string().parse(step.run);
+  const run = (exit: number) =>
+    execFileAsync("bash", ["-e", "-o", "pipefail", "-c", mock + command], {
+      env: { ...env, fixture_exit: String(exit) },
+    });
+  const { stdout } = await run(0);
+  await expect(run(17), step.name).rejects.toMatchObject({ code: 17, stdout });
+  return stdout.split("\0").slice(0, -1);
+}
+
+async function expectProposal(
+  step: z.infer<typeof stepSchema> | undefined,
+  branch: string,
+) {
+  if (!step) throw new Error("Missing release proposal step");
+  expect(step["continue-on-error"] ?? false).toBe(false);
+  const push = branch === "main";
+  const sha = "1".repeat(40);
+  const source = push ? sha : "2".repeat(40);
+  const environment = (token: string) =>
+    stepEnvironment(step, {
+      github: { sha },
+      inputs: push ? {} : { phase: "prepare", release_branch: branch },
+      steps: push ? {} : { branch: { outputs: { sha: source } } },
+      secrets: {
+        RELEASE_PLEASE_TOKEN: token,
+        GITHUB_TOKEN: "fixture-built-in",
+      },
+    });
+  const env = environment("");
+  expect(env.GH_TOKEN).toBe("fixture-built-in");
+  expect(environment("fixture-custom").GH_TOKEN).toBe("fixture-custom");
+  expect(env.SOURCE_SHA).toBe(source);
+  if (process.platform === "win32") return;
+  const [script, ...args] = await releaseNodeArgs(step, {
+    GITHUB_SHA: sha,
+    ...env,
+  });
+  expect(script).toBe("scripts/release-proposal.mjs");
+  const { values } = parseArgs({
+    args,
+    options: {
+      "target-branch": { type: "string" },
+      "source-sha": { type: "string" },
+    },
+  });
+  expect(values).toEqual({
+    "target-branch": branch,
+    "source-sha": source,
+  });
+}
+
 it("keeps main pushes proposal-only and gates merged-release automation", async () => {
   const workflow = await readReleaseWorkflow();
   expect(workflow.on.push).toEqual({ branches: ["main"] });
@@ -186,7 +248,7 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   expect(proposal.if).toBe(
     "github.event_name == 'push' && github.repository == 'morluto/rea'",
   );
-  const controllerIndex = proposal.steps.findIndex((step) =>
+  const controller = proposal.steps.find((step) =>
     step.run?.includes("scripts/release-proposal.mjs"),
   );
   const editorialIndex = proposal.steps.indexOf(editorialStep(proposal));
@@ -196,13 +258,7 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
         index,
       );
   }
-  const controller = proposal.steps[controllerIndex];
-  expect(controller?.env?.GH_TOKEN).toBe(
-    "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
-  );
-  expect(controller?.run).toContain("--target-branch main");
-  expect(controller?.run).toContain('--source-sha "$SOURCE_SHA"');
-  expect(controller?.env?.SOURCE_SHA).toBe("${{ github.sha }}");
+  await expectProposal(controller, "main");
   expect(controller?.if).toBe("steps.editorial.outputs.frozen != 'true'");
   expect(
     proposal.steps.some((step) =>
@@ -479,10 +535,7 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
   });
   const steps = workflow.jobs["release-please"].steps;
   const proposal = steps.find((step) => step.id === "proposal");
-  expect(proposal?.run).toContain("scripts/release-proposal.mjs");
-  expect(proposal?.run).toContain('--target-branch "$RELEASE_BRANCH"');
-  expect(proposal?.env?.SOURCE_SHA).toBe("${{ steps.branch.outputs.sha }}");
-  expect(proposal?.run).toContain('--source-sha "$SOURCE_SHA"');
+  await expectProposal(proposal, "release/5.0.0");
 });
 
 it.skipIf(process.platform === "win32").each([
@@ -706,23 +759,8 @@ it.each([
       expect(env.RELEASE_TARGET_BRANCH, id).toBe(branch);
       if (process.platform === "win32") continue;
 
-      // Capture the arguments after Bash expands the optional merged PR.
-      const mock = `
-        PATH=/dev/null
-        exec 3>&1 >/dev/null
-        node() { printf '%s\\0' "$@" >&3; return "$fixture_exit"; }
-      `;
-      const run = (exit: number) =>
-        execFileAsync(
-          "bash",
-          ["-e", "-o", "pipefail", "-c", mock + notes.run],
-          {
-            env: { GITHUB_SHA: source, ...env, fixture_exit: String(exit) },
-          },
-        );
-      const { stdout } = await run(0);
       const args = parseArgs({
-        args: stdout.split("\0").slice(0, -1),
+        args: await releaseNodeArgs(notes, { GITHUB_SHA: source, ...env }),
         allowPositionals: true,
         options: {
           repository: { type: "string" },
@@ -741,7 +779,6 @@ it.each([
         "target-branch": branch,
         ...(pr ? { pr } : {}),
       });
-      await expect(run(17), id).rejects.toMatchObject({ code: 17, stdout });
     }
   },
 );

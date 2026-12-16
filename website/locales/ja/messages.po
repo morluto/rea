@@ -9008,7 +9008,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "ページ上部へ"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "セクションを Markdown としてコピー"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "手動でコピー"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "コピーしました"
@@ -16811,6 +16821,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "ガイドを検索"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "一致するガイドはありません"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "ガイドを検索できません"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "検索結果 ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

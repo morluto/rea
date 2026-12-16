@@ -79,3 +79,13 @@ export const createXhrOpenRequestQuery =
     completeSemanticSteps(index.indexMemberMutationFactsSteps());
     return isXhrOpenRequest(node, index.bindings, index) === true;
   };
+
+export const isNetworkRequestSpelling = (name: string): boolean =>
+  name === "fetch" ||
+  name === "WebSocket" ||
+  name === "EventSource" ||
+  name === "sendBeacon" ||
+  name === "window.fetch" ||
+  name === "globalThis.fetch" ||
+  name === "self.fetch" ||
+  name === "navigator.sendBeacon";

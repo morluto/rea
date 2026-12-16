@@ -14162,7 +14162,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "ഗുണനത്തിന്, 10 എന്നത് 0.1 ആകുന്നു. ഗുണിക്കാൻ = അമർത്തുക."
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "വിഭാഗം Markdown ആയി പകർത്തുക"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "സ്വമേധയാ പകർത്തുക"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "കോപ്പി ചെയ്തു"
@@ -18680,6 +18690,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "ഗൈഡുകളിൽ തിരയുക"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "പൊരുത്തപ്പെടുന്ന ഗൈഡുകളില്ല"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "ഗൈഡുകളിൽ തിരയാൻ കഴിയില്ല"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "ഫലങ്ങൾ ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

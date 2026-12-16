@@ -471,7 +471,10 @@ const expectedInventory = (
   readonly unavailableFiles: ReadonlySet<string>;
   readonly ambiguousPath: string | undefined;
 } => {
-  const nodes = new Map(snapshot.nodes.map((node) => [node.artifact_id, node]));
+  // Scoped analysis still validates the entire inventory. Avoid materializing
+  // a second array and an entry tuple per node while building this index.
+  const nodes = new Map<string, (typeof snapshot.nodes)[number]>();
+  for (const node of snapshot.nodes) nodes.set(node.artifact_id, node);
   const files = new Map<string, ExpectedFile>();
   const containers = new Map<string, ExpectedContainer>();
   const unavailableFiles = new Set<string>();

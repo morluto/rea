@@ -82,6 +82,10 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import type { ResolvedAppBundleResourceRoot } from "../domain/apple/bundleResourceRoot.js";
+import {
+  projectCarPlayEntitlements,
+  type CarPlayEntitlements,
+} from "../domain/apple/carPlay.js";
 
 export const nativeCommandCleanupFailure = (
   failures: readonly NativeCommandCleanupFailure[],
@@ -567,6 +571,7 @@ export const nativePlistObservation = (input: {
     format,
     value: parsed.value,
     bundle: parsed.bundle,
+    carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
     ...(resourceRoot === undefined
@@ -596,19 +601,30 @@ export const parseEntitlements = (
   output: string,
 ): {
   readonly value: JsonValue;
+  readonly carplay: CarPlayEntitlements;
   readonly limitations: readonly string[];
 } => {
   const start = output.indexOf("<?xml");
   const end = output.lastIndexOf("</plist>");
-  if (start < 0 || end < start) return { value: null, limitations: [] };
+  if (start < 0 || end < start)
+    return {
+      value: null,
+      carplay: projectCarPlayEntitlements(null),
+      limitations: [],
+    };
   const decoded = parseXmlPropertyList(
     output.slice(start, end + "</plist>".length),
   );
-  const projected = projectPlistValue(decoded.value);
+  const wrappedScalars = new WeakSet<object>();
+  const projected = projectPlistValue(decoded.value, (scalar) =>
+    wrappedScalars.add(scalar),
+  );
+  const carplay = projectCarPlayEntitlements(projected.value, wrappedScalars);
   const numbers = createPlistNumberProjection(decoded.numberLiterals);
   const value = numbers.project(projected.value);
   return {
     value,
+    carplay,
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),

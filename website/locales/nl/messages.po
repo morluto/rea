@@ -15458,7 +15458,17 @@ msgstr ""
 "Bij vermenigvuldigen wordt 10 gelijk aan 0.1. Druk op = om te "
 "vermenigvuldigen."
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "Sectie kopiëren als Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "Handmatig kopiëren"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Gekopieerd"
@@ -18502,6 +18512,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "Gidsen doorzoeken"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "Geen gidsen gevonden"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "Zoeken in gidsen is niet beschikbaar"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Resultaten ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
