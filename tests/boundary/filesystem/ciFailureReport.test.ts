@@ -704,3 +704,23 @@ it("rejects incomplete live job evidence after a collector miss", async () => {
     await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
   }
 });
+
+it("does not fetch a different run or attempt by coercing malformed IDs", async () => {
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      return {};
+    },
+  });
+  for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
+    await expect(api.getRun("owner/rea", invalid)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+  }
+  expect(calls).toEqual([]);
+});
