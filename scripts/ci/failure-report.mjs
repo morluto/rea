@@ -16,7 +16,7 @@ import {
   validRepoPath,
 } from "./artifacts.mjs";
 import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
-import { parseAttemptJobs } from "./job-timings.mjs";
+import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
 import { normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
@@ -361,6 +361,7 @@ export function createGitHubApi({
     async getJobs(repository, id, attempt) {
       const runId = positiveId(id);
       const runAttempt = positiveId(attempt);
+      const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
       if (collectedJobsDirectory) {
         const path = join(
           collectedJobsDirectory,
@@ -368,11 +369,9 @@ export function createGitHubApi({
           "jobs.json",
         );
         try {
-          const jobs = parseAttemptJobs(
-            await readBoundedFile(path),
-            { runId: Number(runId), runAttempt: Number(runAttempt) },
-            { requireTotalCount: true },
-          );
+          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
+            requireTotalCount: true,
+          });
           if (
             jobs.length < JOB_PAGE_SIZE &&
             jobs.every((job) => job.status === "completed")
@@ -385,9 +384,11 @@ export function createGitHubApi({
       const page = await request(
         `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
       );
-      if (!Array.isArray(page.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
+      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
         throw new Error("job_list_incomplete_or_malformed");
-      return page.jobs;
+      return validateAttemptJobPages([page], identity, {
+        requireTotalCount: true,
+      });
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
