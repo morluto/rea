@@ -262,8 +262,18 @@ it.skipIf(process.platform === "win32").each([
       recordedCrashNobleRefresh,
       recordedCrashDownload,
       recordedCrashNobleRefresh,
-      recordedCrashDownload,
+      "download --kill-after=5s 100s",
       "install untimed",
+    ],
+  ],
+  [
+    "noble-budget-exhausted",
+    "noble",
+    124,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
     ],
   ],
   [
@@ -331,6 +341,8 @@ it.skipIf(process.platform === "win32").each([
       REA_OS_RELEASE=$2
       REA_APT_SOURCES_ROOT=$3
       refresh_calls=0
+      unset SECONDS
+      SECONDS=0
       timeout() {
         local args="$1 $2"
         shift 2
@@ -342,6 +354,10 @@ it.skipIf(process.platform === "win32").each([
           *" update "*)
             refresh_calls=$((refresh_calls + 1))
             record_stage refresh
+            case "$mode" in
+              noble-download-fallback) SECONDS=$((SECONDS + 65)) ;;
+              noble-budget-exhausted) SECONDS=$((SECONDS + 75)) ;;
+            esac
             [[ " $* " == *" Acquire::Languages=none "* ]] || return 98
             [[ " $* " != *" -qq "* ]] || return 99
             if [[ $mode == refresh && " $* " == *" --error-on=any "* ]]; then
@@ -360,6 +376,11 @@ it.skipIf(process.platform === "win32").each([
             if [[ $mode == noble-download-fail ]]; then return 100; fi
             if [[ $mode == noble-download-fallback ]] &&
               ! grep -Fq azure.archive.ubuntu.com "$REA_APT_SOURCES_ROOT/sources.list.d/ubuntu.sources"; then
+              SECONDS=$((SECONDS + 100))
+              return 100
+            fi
+            if [[ $mode == noble-budget-exhausted ]]; then
+              SECONDS=$((SECONDS + 180))
               return 100
             fi
             ;;
