@@ -11,6 +11,7 @@ import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import {
   mbnElfImage,
   mbnElfWithHashSegment,
+  mbnElfWithV7HashSegment,
   mbnLegacyImage,
 } from "../domain/qualcommMbnImage.fixture.js";
 import {
@@ -251,6 +252,64 @@ it("inventories an ELF with a hash segment as MBN by content", async () => {
     "header.bin",
     "signature.bin",
   ]);
+});
+
+it("inventories an MBN v7 hash segment and its metadata regions", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn("a740_zap.mbn", mbnElfWithV7HashSegment()),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      kind: "qualcomm-mbn",
+      layout: "elf",
+      header: {
+        version: 7,
+        header_bytes: 40,
+        image_size: null,
+        code_size: 144,
+        signature_pointer: null,
+        signature_size: 104,
+        certificate_chain_pointer: null,
+        certificate_chain_size: 3360,
+        common_metadata_size: 24,
+        metadata0_size: 0,
+        metadata1_size: 224,
+        qti_signature_size: 0,
+        qti_certificate_chain_size: 0,
+      },
+      elf: {
+        program_header_count: 3,
+        hash_segment_program_header: 1,
+        hash_size: 48,
+        hash_count: 3,
+      },
+    },
+  });
+  const regions = Object.fromEntries(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.source_location]),
+  );
+  expect(Object.keys(regions).sort()).toEqual([
+    "certificate-chain.bin",
+    "common-metadata.bin",
+    "hash-table.bin",
+    "header.bin",
+    "metadata1.bin",
+    "signature.bin",
+  ]);
+  expect(regions).toMatchObject({
+    "header.bin": { offset: 160, length: 40 },
+    "common-metadata.bin": { offset: 200, length: 24 },
+    "metadata1.bin": { offset: 224, length: 224 },
+    "hash-table.bin": { offset: 448, length: 144 },
+    "signature.bin": { offset: 592, length: 104 },
+    "certificate-chain.bin": { offset: 696, length: 3360 },
+  });
 });
 
 it("extracts an ELF MBN resolved as an ELF target", async () => {

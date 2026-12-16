@@ -28,6 +28,7 @@ signature and certificate-chain pointers and sizes.
 | 3       | 40 bytes    | Flash source offset (`image_source`) and destination at offsets 8 and 12 |
 | 5       | 40 bytes    | QTI signature and certificate-chain sizes at offsets 8 and 12            |
 | 6       | 48 bytes    | Version 5 fields plus QTI and OEM metadata sizes at offsets 40 and 44    |
+| 7       | 40 bytes    | Common, QTI and OEM metadata sizes at offsets 8, 12 and 16               |
 
 In version 3, `image_source` reports the raw flash source offset from header
 offset 8, and `image_source_name` is `null` when not independently established
@@ -36,6 +37,14 @@ metadata follow the header and precede the code. In versions 5 and 6, the QTI
 signature and certificate chain follow the code and precede the OEM signature
 and certificate chain. The image size counts all payload regions and excludes
 the header. Fields absent from a version are reported as null.
+
+Version 7 keeps the code and certificate-chain sizes at offsets 20 and 36, and
+moves the QTI signature, QTI certificate-chain and signature sizes to offsets
+24, 28 and 32. The common metadata follows the header, then come the QTI and
+OEM metadata, the code, the QTI signature and certificate chain, and the
+signature and certificate chain. Version 7 declares no image size, image
+source, destination or pointers, so those fields are null, and REA reads it
+only in an ELF hash segment.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:
@@ -46,7 +55,8 @@ region. The regions are listed as occurrences:
 | `code.bin`                       | the code region                |
 | `signature.bin`                  | the signature                  |
 | `certificate-chain.bin`          | the certificate chain          |
-| `metadata0.bin`, `metadata1.bin` | version 6 QTI and OEM metadata |
+| `common-metadata.bin`            | v7 common metadata             |
+| `metadata0.bin`, `metadata1.bin` | v6 and v7 QTI and OEM metadata |
 
 The QTI signature and certificate chain are available as `qti-signature.bin`
 and `qti-certificate-chain.bin` when present.
@@ -62,7 +72,8 @@ A modem or TrustZone ELF image that carries a Qualcomm hash segment is
 inventoried and extracted as `qualcomm-mbn`: REA finds the first program
 header whose `p_flags` bits 24-26 equal 2. Binary target resolution still
 reads the file as ELF, so native analysis is unchanged. An ELF image
-without a hash segment stays an ELF artifact.
+without a hash segment stays an ELF artifact. The hash segment starts with an
+MBN header of version 3, 5, 6 or 7.
 
 `inspect-artifact` reads the MBN header at the hash segment's file offset
 and reports layout `elf` with the ELF class, byte order, machine, program
@@ -90,7 +101,9 @@ reported as `null`.
 Source tests cover synthesized version 3, 5, and 6 legacy headers,
 headers whose sizes or pointers disagree, a truncated signature range,
 header-sized files without their code region, ELF32 images with and without
-a hash segment through inventory and extraction, a truncated hash-segment
+a hash segment through inventory and extraction, a version 7 hash segment
+with the header words of linux-firmware `qcom/sm8550/a740_zap.mbn`, a
+version 7 header outside an ELF image, a truncated hash-segment
 signature, a hash segment that is not an MBN header, program header count
 65535, a wrong entry size, a table past the file end, several hash segments,
 version 6 hash headers cut short, a version 5 segment with a reduced `p_filesz`,
