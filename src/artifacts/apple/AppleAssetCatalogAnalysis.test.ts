@@ -383,10 +383,6 @@ it("joins UIKit NIBArchive image placeholders by their resource name", async () 
   const bundle = await createTestTempDirectory("rea-asset-uikit-nib-join-");
   const resources = join(bundle, "Contents", "Resources");
   await mkdir(resources, { recursive: true });
-  // UIKit archives an image view's image as a UIImageNibPlaceholder whose
-  // UIResourceName names the image. A system symbol also sets
-  // UISystemSymbolResourceName to the same string; like an AppKit
-  // NSCatalogName "system" reference, it is joined by name and stays unmatched.
   const archive = encodeNibArchiveFixture({
     classes: [
       "NSObject",
@@ -427,7 +423,6 @@ it("joins UIKit NIBArchive image placeholders by their resource name", async () 
   });
   await writeFile(join(resources, "Pin.nib"), archive);
   await writeFile(join(resources, "Assets.car"), "inert catalog fixture");
-  // Supplied metadata tests the post-engine join; it does not establish native catalog validity.
   const result = await analyzeFixtureCatalogs(bundle, () =>
     Promise.resolve(
       JSON.stringify([

@@ -532,7 +532,6 @@ const classifyObject = (
   const value = className?.toLowerCase() ?? "";
   if (value.includes("constraint")) return "constraint";
   if (value.includes("layoutguide")) return "layout_guide";
-  // UIKit's archived image reference, not a proxy such as File's Owner.
   if (value === "uiimagenibplaceholder") return "resource";
   if (
     value.includes("placeholder") ||
