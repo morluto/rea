@@ -267,7 +267,6 @@ const ownedEntrySchema = createEntrySchema(
   jsonObjectSchema,
 );
 
-/** Prepare payloads exclusively owned by the snapshot file decoder. */
 export const prepareOwnedSnapshotEntry = snapshotEntryPreparer(
   ownedEntrySchema,
   createWorkflowEntrySchema(ownedEntrySchema),
