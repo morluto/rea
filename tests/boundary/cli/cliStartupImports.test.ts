@@ -673,7 +673,13 @@ describe("Bundled heavy startup controls", () => {
         Promise.all([
           inspectCommands.exec(
             process.execPath,
-            ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
+            [
+              `--import=${createResolutionHook(HEAVY_SHARED_MODULES)}`,
+              "scripts/rea.mjs",
+              "inspect-artifact",
+              leftDir,
+              "--json",
+            ],
             {
               cwd: process.cwd(),
               maxBuffer: 16 * 1_024 * 1_024,
@@ -692,14 +698,11 @@ describe("Bundled heavy startup controls", () => {
         ]),
       [() => inspectCommands.close()],
     );
+    expect(resolvedMarkers(leftOut.stderr)).not.toContain(
+      "analysis-view-service",
+    );
     await writeFile(leftEvidence, leftOut.stdout);
     await writeFile(rightEvidence, rightOut.stdout);
-
-    const inspectResolved = await resolvedPackages(
-      ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
-      HEAVY_SHARED_MODULES,
-    );
-    expect(inspectResolved).not.toContain("analysis-view-service");
 
     const compareInput = join(dir, "compare.json");
     await writeFile(

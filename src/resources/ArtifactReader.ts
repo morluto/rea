@@ -278,6 +278,7 @@ export interface ArtifactReader {
     | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "apple-pef"
     | "mql-program"
     | "esp8266-image"
     | "ntfs-mft"

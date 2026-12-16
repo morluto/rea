@@ -51,7 +51,7 @@ env:
 jobs:
   changes:
     name: Classify changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
       # Release Please must satisfy the existing required CI gate on the PR merge candidate.
@@ -736,7 +736,7 @@ jobs:
     outputs:
       windows_test_files: ${{ steps.test-report.outputs.windows_test_files }}
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     env:
       SHARD_RESULT: ${{ needs[needs.changes.outputs.test_shard_job].result }}
@@ -874,10 +874,19 @@ jobs:
           SOURCE_REQUIRED: ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}
           SOURCE_RESULT: ${{ needs.test-source.result }}
         run: |
-          if [ "${CODE_REQUIRED}" = "true" ]; then
-            test "${SHARD_RESULT}" = "success" || exit 1
-            test "${SOURCE_REQUIRED}" != "true" || test "${SOURCE_RESULT}" = "success"
+          if [ "${CODE_REQUIRED}" != "true" ]; then
+            exit 0
           fi
+          status=0
+          if [ "${SHARD_RESULT}" != "success" ]; then
+            printf '::error::Selected portable test shards ended with %s.\n' "${SHARD_RESULT:-missing}"
+            status=1
+          fi
+          if [ "${SOURCE_REQUIRED}" = "true" ] && [ "${SOURCE_RESULT}" != "success" ]; then
+            printf '::error::Required source tests ended with %s.\n' "${SOURCE_RESULT:-missing}"
+            status=1
+          fi
+          exit "$status"
 
   conformance-fixtures:
     name: Source-built conformance fixtures
@@ -1423,7 +1432,7 @@ jobs:
     name: Documentation
     needs: changes
     if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1664,7 +1673,7 @@ jobs:
         android_metadata,
         website,
       ]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

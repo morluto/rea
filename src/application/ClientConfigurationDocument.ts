@@ -884,7 +884,8 @@ const deleteJsonMembers = (
   text: string,
   object: Node,
   properties: readonly Node[],
-): string => applyEdits(text, jsonChildRemovalEdits(text, object, properties));
+): string =>
+  applyJsonValueEdits(text, jsonChildRemovalEdits(text, object, properties));
 
 const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
   if (node.type === "object") {
