@@ -14,10 +14,8 @@ import {
 } from "./runtimeFiles.js";
 import { relativeHomePath, stateDirectoryOf } from "./stateRoles.js";
 
-/** The most paths a limitation or README line names before counting the rest. */
 const MAX_LISTED = 8;
 
-/** Home folders other apps keep files in too, most specific first: a path in one collapses to its child there. */
 const SHARED_PARENTS = [
   ".local/share",
   ".local/state",
@@ -26,11 +24,6 @@ const SHARED_PARENTS = [
   ".local",
 ];
 
-/**
- * A home file's top state folder: its folder in a shared folder, such as
- * `.config/MuseScore`, the hidden folder of the home it lies in, or else its
- * own folder; a file directly in the home or a shared folder is itself.
- */
 const topFolder = (file: string): string => {
   const shared = SHARED_PARENTS.find((parent) => file.startsWith(`${parent}/`));
   const rest = (
@@ -42,21 +35,12 @@ const topFolder = (file: string): string => {
   return first.startsWith(".") ? first : parentPath(file);
 };
 
-/**
- * The folders under the home where files changed during the capture that the
- * bundle neither owns nor seeds, each collapsed to its top state folder, or
- * to the file's own folder or the file when that holds an owned path, nested
- * ones into the outermost. Desktop services' files are left out. A path is
- * looked up by the folders it lies in, so the work grows with the number of
- * files and their depth rather than with the folders compared pairwise.
- */
 export const unownedChangedFolders = (
   files: ReadonlyMap<string, DesktopStatePath>,
   owned: readonly string[],
   leftOut: (home: string) => boolean = () => false,
 ): readonly string[] => {
   const ownedPaths = new Set(owned);
-  // The owned paths and every folder holding one.
   const holdingOwned = new Set(
     owned.flatMap((path) => [path, ...slashPrefixes(path)]),
   );
@@ -85,28 +69,13 @@ export const unownedChangedFolders = (
     .sort();
 };
 
-/** What a seed file the app keeps for its own running, seeded as captured, is. */
 export type RuntimeSeedKind = RuntimeFileKind;
 
-/** Seed files of one kind, each collapsed to the folder that holds that kind, or itself. */
 export interface RuntimeSeeds {
   readonly kind: RuntimeSeedKind;
   readonly paths: readonly string[];
 }
 
-/**
- * Locks named for the file beside them, by the name they lock: GnuCash's
- * `<file>.LCK`, Grisbi's `.<file>.lock`, and VYM's `<file>.<ext>.lock`, whose
- * file has an extension, so a project's `Gemfile.lock` or `Cargo.lock` is not
- * one.
-/**
- * Whether a home file is a lock an app holds while it runs: a profile lock's
- * name anywhere, LibreOffice's document lock, a lock named for a file of the
- * `recorded` home paths beside it (`siblingLockTargets`), or a `*.lock` or
- * `*.lck` file directly in one of the app's state directories, home-relative.
- * Elsewhere such a file may be a project's own, such as `Cargo.lock`, which
- * pins dependencies rather than marking a profile in use.
- */
 export const isLockFile = (
   file: string,
   stateDirectories: readonly string[],
@@ -119,8 +88,6 @@ export const isLockFile = (
     recorded.has(folder.length === 0 ? locked : `${folder}/${locked}`),
   );
   if (besideItsFile) return true;
-  // One directly in the home is an app's, as wxWidgets' single-instance `~/poedit.lock`;
-  // each state directory on its own, so one nested in another is still found.
   return (
     /\.(?:lock|lck)$/iu.test(name) &&
     (folder.length === 0 ||
@@ -136,7 +103,6 @@ const KIND_LABELS: Readonly<Record<RuntimeSeedKind, string>> = {
   cache: "caches",
 };
 
-/** The seed's web engine storage and caches, which the app keeps for its own running rather than as the user's data. */
 export const runtimeSeeds = (
   seedFiles: readonly string[],
 ): readonly RuntimeSeeds[] => {
@@ -154,26 +120,16 @@ export const runtimeSeeds = (
   });
 };
 
-/** Names as a list, the first eight named and the rest counted. */
 export const counted = (names: readonly string[]): string =>
   describeBoundedList(boundedList(names, MAX_LISTED), ", ");
 
-/** Home paths as a list, the first eight named and the rest counted. */
 const listed = (paths: readonly string[], markdown: boolean): string =>
   counted(paths.map((path) => (markdown ? `\`~/${path}\`` : `~/${path}`)));
 
-/** An absolute path as a limitation spells it: `~` and `~/<path>` in the home, else as it is. */
 const fromHome = (path: string, home: string): string => {
   const relative = path === home ? "" : relativeHomePath(path, home);
   return relative === null ? path : relative === "" ? "~" : `~/${relative}`;
 };
-
-/**
- * The folders the app held files open in outside the capture's content roots,
- * once each: those whose starting content the capture did not retain. A lock
- * file's folder is not one, since a lock holds nothing to retain, so
- * Poedit's `~/poedit.lock` does not make the home such a folder.
- */
 
 export const unretainedOpenedDirectories = (
   opened: readonly string[],
@@ -205,7 +161,6 @@ export const unretainedOpenedDirectories = (
   ];
 };
 
-/** The capture's limitation on folders the app held files open in whose starting content it did not retain; none when there are none. */
 export const unretainedOpenedLimitation = (
   directories: readonly string[],
   home: string,
@@ -214,11 +169,6 @@ export const unretainedOpenedLimitation = (
     ? undefined
     : `The application held files open in ${counted(directories.map((directory) => fromHome(directory, home)))}, whose starting content was not retained; name them with ${STATE_PATH_INPUTS} to retain it.`;
 
-/**
- * The export's limitation on those folders: a file there is seeded only when
- * the capture retained it, as it does one written during the capture, and
- * the seed files there are named; none when there are no such folders.
- */
 export const heldOpenLimitation = (
   directories: readonly string[],
   home: string,
@@ -232,7 +182,6 @@ export const heldOpenLimitation = (
   return `The application held files open in ${counted(directories.map((directory) => fromHome(directory, home)))}, whose content from before the capture was not retained: a file there is seeded only when the capture retained it, such as one written during the capture; the seed holds ${there.length === 0 ? "none" : listed(there, false)} from there.`;
 };
 
-/** The limitation naming lock files left out of the seed; none when there were none. */
 export const leftOutLocksLimitation = (
   locks: readonly string[],
 ): string | undefined =>
@@ -240,18 +189,12 @@ export const leftOutLocksLimitation = (
     ? undefined
     : `Left out of the seed: lock files the app holds while it runs, since a copied one makes the app find its profile or document in use and can keep it from starting: ${listed(locks, false)}. data/reset restores the seed without them.`;
 
-/**
- * The limitation naming dconf databases that changed by the seed checkpoint,
- * whose version there REA could not read, so the app's settings in them are
- * not seeded; none when there are none.
- */
 export const unreadDconfLimitation = (
   databases: ReadonlyMap<string, DesktopStatePath>,
   seed: number,
 ): string | undefined => {
   const unread = [...databases].flatMap(([home, path]) => {
     const version = versionAt(path, seed);
-    // A version after the baseline means the database changed by the seed.
     return version?.present === true &&
       version.checkpoint_index > 0 &&
       version.view_error !== null
@@ -288,7 +231,6 @@ export const unreadDconfLimitation = (
   return `${names} changed by the seed checkpoint but could not be read (${errors}), so the app's settings stored in dconf, if any, are not seeded. ${[...recovery].join(" ")}`;
 };
 
-/** Files in the desktop Trash at the seed, which the state view never makes the app's, so the seed leaves them out. */
 export const trashedFiles = (
   files: ReadonlyMap<string, DesktopStatePath>,
   seed: number,
@@ -302,8 +244,6 @@ export const trashedFiles = (
     .map(([home]) => home)
     .sort();
 
-/** Which home files the seed leaves out as locks. A document whose name only
- * looks like a lock stays, and a lock named itself by the caller stays. */
 export const leftOutFiles = (
   files: ReadonlyMap<string, DesktopStatePath>,
   stateDirectories: readonly string[],
@@ -320,13 +260,11 @@ export const leftOutFiles = (
   const isLeftOut = (home: string) => {
     if (!isLockFile(home, stateDirectories, recorded) || selected.has(home))
       return false;
-    // A lock named for a file beside it is the app's, even when a title made it a document. A document that merely ends in `.lock` stays.
     return besideRecordedFile(home) || files.get(home)?.role !== "document";
   };
   return isLeftOut;
 };
 
-/** The limitation naming unowned folders the capture saw change; none when there are none. */
 export const unownedFoldersLimitation = (
   folders: readonly string[],
 ): string | undefined =>
@@ -334,7 +272,6 @@ export const unownedFoldersLimitation = (
     ? undefined
     : `${String(folders.length)} file(s) or folder(s) under the home changed during the capture, which the bundle neither owns nor seeds, so the app starts without what it saved there, such as settings a first-run dialog writes: ${listed(folders, false)}. To own them, capture again naming them with ${STATE_PATH_INPUTS}.`;
 
-/** The limitation naming seeded web engine storage and caches; none when the seed holds none. */
 export const runtimeSeedsLimitation = (
   seeds: readonly RuntimeSeeds[],
 ): string | undefined =>
@@ -342,7 +279,6 @@ export const runtimeSeedsLimitation = (
     ? undefined
     : `The seed holds files the app keeps for its own running, seeded as captured: ${seeds.map(({ kind, paths }) => `${KIND_LABELS[kind]} ${listed(paths, false)}`).join("; ")}. A stale one can change how the app starts.`;
 
-/** The README lines on unowned folders, runtime seeds and left-out locks. */
 export const unownedReadmeNotes = (
   folders: readonly string[],
   seeds: readonly RuntimeSeeds[],
@@ -373,7 +309,7 @@ export const unownedReadmeNotes = (
     .join("");
 
 /** Index exact roots and both spellings of slash boundaries for repeated containment queries. */
-const withinRoots = (roots: readonly string[]) => {
+export const withinRoots = (roots: readonly string[]) => {
   const exact = new Set(roots);
   return (path: string) =>
     exact.has(path) ||

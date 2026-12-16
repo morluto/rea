@@ -20,6 +20,7 @@ export interface CdpFrameTreeNode {
   readonly enclosing: CdpFrameTreeNode | undefined;
   readonly facts: CdpFrameFacts;
   readonly url: CdpFrameUrlObservation;
+  readonly unreachableUrl: string | undefined;
   readonly securityOrigin: string | undefined;
   readonly children: readonly CdpFrameTreeNode[];
 }
@@ -80,6 +81,7 @@ const walkTrees = (
       enclosing,
       facts: cdpFrameRecordFacts(frame),
       url: observeCdpFrameUrl(frame),
+      unreachableUrl: cdpStringValue(frame?.unreachableUrl),
       securityOrigin: cdpStringValue(frame?.securityOrigin),
       children: [],
     };

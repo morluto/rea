@@ -29,7 +29,6 @@ const MAX_MAIN_RUN_LOOKUPS = 100;
 const MAX_PATHS_PER_COMPARISON = 50;
 const MAX_API_REQUESTS = 250;
 
-/** Uses only failed CI candidates present in the supplied bounded timing manifest. */
 export async function reportCiFailures({
   repository,
   defaultBranch,
@@ -141,6 +140,7 @@ async function analyzeFailedRun({
   const jobs = await api.getJobs(repository, entry.id, entry.runAttempt);
   if (jobs.some((job) => !hasJobIdentity(job, entry)))
     throw new Error("workflow_job_identity_mismatch");
+  const ambiguous = ambiguousJobNames(jobs);
   const failedJobs = jobs.filter(
     (job) => job.status === "completed" && isFailedConclusion(job.conclusion),
   );
@@ -157,6 +157,7 @@ async function analyzeFailedRun({
   for (const job of failedJobs) {
     let classification;
     try {
+      if (ambiguous.has(job.name)) throw new Error("ambiguous_job_name");
       classification = await attributeToMain({
         repository,
         defaultBranch,
@@ -271,6 +272,17 @@ async function compareCandidate({
   });
 }
 
+// Static artifacts are addressed by name and attempt, so even successful siblings matter.
+function ambiguousJobNames(jobs) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const { name } of jobs) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 // Each verified main run/attempt owns its lazy jobs and parsed evidence for this
 // report only. Cache nulls and rejected reads too; retries cannot spend the budget
 // repeatedly on an immutable observation that was unavailable or invalid.
@@ -280,7 +292,9 @@ function mainEvidenceLookup(repository, api, entry, run) {
   return (name) => {
     jobs ??= Promise.resolve().then(async () => {
       const items = await api.getJobs(repository, entry.id, entry.runAttempt);
-      return items.some((item) => !hasJobIdentity(item, entry)) ? [] : items;
+      if (items.some((item) => !hasJobIdentity(item, entry))) return [];
+      const ambiguous = ambiguousJobNames(items);
+      return items.filter((item) => !ambiguous.has(item.name));
     });
     if (!evidence.has(name))
       evidence.set(
@@ -303,7 +317,6 @@ function mainEvidenceLookup(repository, api, entry, run) {
   };
 }
 
-// Selection and attribution share one immutable API observation per run/attempt.
 function verifiedRunLookup(repository, api) {
   const runs = new Map();
   return (entry) => {

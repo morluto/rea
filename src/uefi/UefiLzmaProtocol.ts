@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
@@ -149,7 +150,7 @@ export class LzmaFrameReader {
     const { signal, onAbort, isClosed, onError, onEof, allowCleanEof } =
       options;
     while (this.#queue.available < length) {
-      if (signal?.aborted) throw onAbort ? onAbort() : signal.reason;
+      if (isAborted(signal)) throw onAbort ? onAbort() : signal.reason;
       if (this.#error !== undefined)
         throw onError ? onError(this.#error) : this.#error;
       if (this.#ended || isClosed?.() === true) {
@@ -162,7 +163,7 @@ export class LzmaFrameReader {
           this.#waiter = undefined;
           reject(onAbort ? onAbort() : signal?.reason);
         };
-        if (signal?.aborted) {
+        if (isAborted(signal)) {
           handleAbort();
           return;
         }

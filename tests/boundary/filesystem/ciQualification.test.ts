@@ -47,6 +47,7 @@ function run(overrides: Record<string, unknown> = {}) {
     conclusion: "success",
     path: ".github/workflows/ci.yml@main",
     event: "schedule",
+    run_attempt: 1,
     created_at: new Date(now - 120_000).toISOString(),
     head_sha: validSha,
     head_branch: "main",
@@ -211,6 +212,26 @@ const rejectedCandidates: Array<
     "untrusted workflow",
     artifact,
     () => run({ path: ".github/workflows/release.yml" }),
+  ],
+  [
+    "receipt older than the workflow",
+    () => artifact({ created_at: new Date(now - 180000).toISOString() }),
+    run,
+  ],
+  [
+    "receipt left over from a previous attempt",
+    artifact,
+    () =>
+      run({
+        run_attempt: 2,
+        run_started_at: new Date(now - 30000).toISOString(),
+      }),
+  ],
+  ["rerun without a verifiable start", artifact, () => run({ run_attempt: 2 })],
+  [
+    "receipt without a verified producer attempt",
+    artifact,
+    () => run({ run_attempt: undefined }),
   ],
   ["failed run", artifact, () => run({ conclusion: "failure" })],
   [
@@ -467,7 +488,6 @@ it("records a fast-sweep receipt on scheduled fast runs without letting it satis
   );
   expect(receipt).toMatchObject({ schemaVersion: 1, tier: "fast" });
 
-  // A fast-sweep artifact must NOT satisfy a full qualification lookup.
   const fastArtifact = artifact({ name: "ci-fast-sweep-v1" });
   const fullLookup = await decide(fastArtifact, run());
   expect(fullLookup.decision).toMatchObject({ run_full: true });
@@ -537,4 +557,15 @@ it("reuses verified qualification when the run reports different repository casi
     run({ head_repository: { full_name: "Example/REA" } }),
   );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
+
+it("reuses a recent receipt uploaded after the rerun began", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({
+      run_attempt: 2,
+      run_started_at: new Date(now - 90000).toISOString(),
+    }),
+  );
+  expect(decision.run_full).toBe(false);
 });

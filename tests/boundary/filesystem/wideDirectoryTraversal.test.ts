@@ -11,7 +11,6 @@ import {
 } from "../../support/workspace/workspaceFixture.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
-/** More children than one call can receive as arguments on V8's default stack. */
 const CHILD_DIRECTORIES = 130_000;
 const childNames = (): string[] =>
   Array.from({ length: CHILD_DIRECTORIES }, (_, index) => `d${index}`);
@@ -45,8 +44,6 @@ const traverse = async (
   }
 };
 
-// One shallow tree serves both independent traversal owners; every child is
-// empty, so only the parent's child list is wide.
 describe("directory traversal of a parent wider than call arguments allow", () => {
   let workspace: TestWorkspace | undefined;
   let root = "";
@@ -75,8 +72,6 @@ describe("directory traversal of a parent wider than call arguments allow", () =
       CHILD_DIRECTORIES + 1,
       (path, controller) => {
         if (marker === undefined) {
-          // Populate the first observed child so native directory order does not
-          // require walking every scheduled directory to witness descent.
           marker = `${path}/probe.txt`;
           return writeFile(join(root, marker), "scheduled child");
         }
@@ -95,7 +90,6 @@ describe("directory traversal of a parent wider than call arguments allow", () =
     expect(listed.paths.at(-1)).toBe(marker);
     expect(missingChildren(listed.paths)).toEqual([]);
 
-    // A smaller selected allowance stays a typed refusal at its actual bound.
     const refused = await traverse(root, 2_000);
     expect(refused.paths).toHaveLength(2_000);
     expect(refused.failure).toBeInstanceOf(ArtifactReaderFailure);

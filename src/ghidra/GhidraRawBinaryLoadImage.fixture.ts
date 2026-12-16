@@ -16,11 +16,6 @@ const DEFAULT_ENTRY_POINTS: Record<FixtureRawBinaryArchitecture, string> = {
   x86: "0x100000",
   x86_64: "0x100000000",
 };
-/**
- * An ARM raw-binary target, its snapshot facts and the import Ghidra reports
- * for it, all derived from `bytes` mapped at the load's base. The default is
- * a legacy load of an ARM `bx lr` at its entry.
- */
 export const fixtureRawBinaryLoadImage = (
   bytes: Buffer = Buffer.from("1eff2fe1", "hex"),
   rawLoad: RawBinaryLoad = {

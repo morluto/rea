@@ -11,7 +11,6 @@ import {
   type EvtxEvent,
 } from "./evtxArchive.js";
 
-/** Every EVTX file and chunk starts with an 8-byte signature. */
 const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
@@ -22,7 +21,6 @@ const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
 const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
 const RECORD_MAGIC = 0x00002a2a;
-/** `SystemTime` counts 100 ns ticks from 1601-01-01, as NTFS does. */
 const WINDOWS_EPOCH_OFFSET_MS = 11_644_473_600_000;
 
 type Diagnostic = Omit<EvtxArchive["diagnostics"][number], "diagnostic_id">;
@@ -31,10 +29,8 @@ interface DecodeState {
   readonly artifactDigest: string;
   readonly events: EvtxEvent[];
   readonly diagnostics: Diagnostic[];
-  /** File-wide ordinal of the first record this page lists. */
   readonly offset: number;
   readonly maxRecords: number;
-  /** Records walked so far across the whole file, listed or not. */
   records: number;
   maxRecordId: bigint | null;
   diagnosticsSuppressed: boolean;
@@ -43,7 +39,6 @@ interface DecodeState {
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-/** One reader per buffer: every field read in a chunk reuses it. */
 const readers = new WeakMap<Buffer, BinaryReader>();
 
 const reader = (bytes: Buffer): BinaryReader => {
@@ -70,10 +65,6 @@ const timestamp = (bytes: Buffer, offset: number) => {
   };
 };
 
-/**
- * EVTX stores the checksum as CRC32 over the 512-byte chunk header, skipping
- * bytes `0x78..0x7f`, including the stored checksum at `0x7c`.
- */
 const chunkHeaderChecksum = (
   chunk: Buffer,
   reading: BinaryReader,
@@ -98,10 +89,6 @@ const diagnose = (
   state.diagnostics.push({ chunk_number: chunkNumber, ordinal, code, message });
 };
 
-/**
- * Walks one chunk's record list. Bytes at or after the free-space offset are
- * unused; non-zero bytes before it that the walk never reaches are diagnosed.
- */
 const readChunk = (
   chunk: Buffer,
   chunkNumber: number,
@@ -116,10 +103,6 @@ const readChunk = (
   let truncation: string | null = null;
   const startOrdinal = state.records;
   let lastCursor = 0;
-  // 0x30 is the chunk's free-space offset: bytes from there to the end are
-  // unused. A wrapped log discards records without zeroing them, so stale
-  // bytes that still parse as a record header would otherwise be inventoried
-  // as live events. An invalid offset cannot establish which bytes are live.
   const reading = reader(chunk);
   const freeSpaceOffset = reading.u32(0x30);
   const validOffset =
@@ -174,8 +157,6 @@ const readChunk = (
     const recordId = recordIdValue.toString();
     if (state.maxRecordId === null || recordIdValue > state.maxRecordId)
       state.maxRecordId = recordIdValue;
-    // Every record is walked so chunk facts and the total cover the whole
-    // file, but only the selected page is materialised.
     if (
       recordOrdinal >= state.offset &&
       state.events.length < state.maxRecords
@@ -192,15 +173,11 @@ const readChunk = (
         chunk_number: chunkNumber,
         chunk_offset: cursor,
         event_record_id: recordId,
-        /** Header time; the XML `SystemTime` is not decoded in this step. */
         header_timestamp_ms: written.milliseconds,
         header_timestamp: written.iso,
         record_bytes: size,
       });
     }
-    // The endpoints describe the first and last RECORD, not the first and last
-    // record that happened to carry a value: taking the first non-null would
-    // report an inner record's timestamp (or id) when an endpoint is unset.
     if (events === 0) {
       first = recordId;
       firstTs = timestamp(chunk, cursor + 16).milliseconds;
@@ -218,8 +195,6 @@ const readChunk = (
       "truncated-record",
       truncation,
     );
-  // Archived chunks set the free-space offset to the chunk end with zero
-  // padding after the last record; non-zero bytes there were never walked.
   const unexamined =
     truncation === null &&
     validOffset &&
@@ -234,9 +209,6 @@ const readChunk = (
       `Non-zero bytes between byte ${cursor} and the free-space offset ${recordLimit} were not inventoried; the declared last record does not reach the end of the used region.`,
     );
   state.records += events;
-  // Record numbers and identifiers are distinct header fields; compare the
-  // record identifiers with the stated endpoints at 0x18 and 0x20. An empty
-  // chunk stating an endpoint claims records the walk did not observe.
   const stated = {
     first: readRecordId(reading, 0x18),
     last: readRecordId(reading, 0x20),
@@ -264,7 +236,6 @@ const readChunk = (
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the chunk contains no records.`,
       );
   }
-  // A damaged or unexamined tail leaves the true final record unobserved.
   const lastTs =
     truncation === null && !unexamined && events > 0
       ? timestamp(chunk, lastCursor + 16).milliseconds
@@ -298,7 +269,6 @@ const LIMITATIONS = [
   "File and chunk header checksums are evaluated when enabled; per-record integrity and template resolution are not verified.",
 ];
 
-/** The selected window over every record the walk examined. */
 const recordPage = (state: DecodeState): EvtxArchive["page"] => {
   const end = state.offset + state.events.length;
   return {
@@ -412,7 +382,6 @@ export const parseEvtxArchive = (
       "file-header-dirty",
       "The file header marks the log dirty (not cleanly closed); its chunk count and tail records may be stale.",
     );
-  // Full alone does not prove records were lost, so it limits claims only.
   if ((flags & 2) !== 0)
     limitations = [
       ...LIMITATIONS,
@@ -431,9 +400,6 @@ export const parseEvtxArchive = (
     const start = headerBlockBytes + index * EVTX_ARCHIVE_CHUNK_BYTES;
     return bytes.subarray(start, start + EVTX_ARCHIVE_CHUNK_BYTES);
   };
-  // Exported logs keep zero-filled slots after the declared chunks. As in
-  // libevtx and omerbenamram/evtx, such a slot is unused space; a nonzero slot
-  // there may hold recoverable data, so it is still read and diagnosed.
   const unusedSlots = new Set<number>();
   for (let index = declaredChunkCount; index < chunkCount; index += 1)
     if (slot(index).equals(EMPTY_CHUNK_SLOT)) unusedSlots.add(index);
@@ -495,10 +461,6 @@ export const parseEvtxArchive = (
       continue;
     }
     const inventory = readChunk(chunk, index, index, state);
-    // A mismatched header checksum stays visible in `chunks[].checksum`, but
-    // the summary view omits `chunks`, so an analyst reading only the summary
-    // would see zero diagnostics and complete coverage over a chunk whose
-    // stored checksum does not describe its bytes.
     if (inventory.checksum === "mismatched")
       diagnose(
         state,
@@ -530,8 +492,6 @@ export const parseEvtxArchive = (
       code: "diagnostic-limit-reached",
       message: `More than ${EVTX_ARCHIVE_MAX_DIAGNOSTICS} diagnostics; the rest were summarised.`,
     });
-  // Coverage describes what the walk lost, so it is decided before the page
-  // note: records outside the selected window were examined, not lost.
   const complete =
     state.diagnostics.length === 0 && chunks.length === usedSlotCount;
   const page = recordPage(state);
@@ -544,8 +504,6 @@ export const parseEvtxArchive = (
     });
   return finish(
     {
-      // `0x18` is the next-record identifier, not a version field; EVTX
-      // stores the minor version at `0x24` and the major at `0x26`.
       major: header.u16(0x26),
       minor: header.u16(0x24),
       header_block_bytes: headerBlockBytes,
