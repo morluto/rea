@@ -199,7 +199,7 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
 
 it("omits stored regions that exceed the hash segment p_filesz", async () => {
   const image = mbnElfWithHashSegment({ version: 5 });
-  image.writeUInt32LE(40, 52 + 32 + 16); // p_filesz of the second ELF32 program header
+  image.writeUInt32LE(40, 52 + 32 + 16);
   const path = await writeMbn("short-segment.mdt", image);
   const reader = new QualcommMbnArtifactReader(path);
   try {

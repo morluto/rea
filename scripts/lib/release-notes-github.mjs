@@ -61,12 +61,10 @@ async function remainingPages(run, repository, selection, field) {
   return nodes;
 }
 
-/** GitHub's commit authors include co-authors; unresolved identities remain explicit. */
 export async function collectGitHubCredits(run, repository, commits) {
   const shipped = new Set(commits.map((commit) => commit.sha));
   const numbers = new Set();
   const result = [];
-  // Small query batches limit transient GraphQL work, never the history examined.
   for (let offset = 0; offset < commits.length; offset += 20) {
     const batch = commits.slice(offset, offset + 20);
     const selection = batch

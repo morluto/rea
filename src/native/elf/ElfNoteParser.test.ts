@@ -565,7 +565,6 @@ it("refuses a Zstandard frame requiring more than the decoder window allowance",
   const header = Buffer.alloc(24);
   header.writeUInt32LE(2, 0);
   header.writeBigUInt64LE(1n, 16);
-  // An empty last raw block with Window_Descriptor 0x90: a 2^28-byte window.
   const frame = Buffer.from("28b52ffd0090010000", "hex");
   expect(
     decodeElfSectionNameTable(
@@ -1211,8 +1210,6 @@ it("preserves interior NULs in GNU gold alongside a bounded trailing scan", asyn
   const started = process.cpuUsage();
   const report = await parse(image);
   const { user, system } = process.cpuUsage(started);
-  // The nonzero tail exposes quadratic NUL trimming. Measure CPU to avoid
-  // charging scheduler delays against the parser on loaded runners.
   expect(user + system).toBeLessThan(1_000_000);
   expect(report.entries.map(({ gnu }) => gnu?.gold_version)).toEqual([
     "gold\0\0x",
@@ -1256,8 +1253,6 @@ it("fails when the entry budget is exhausted", async () => {
 });
 
 it("reads a glibc-sized note table with the default entry budget", async () => {
-  // Ubuntu's libc.so.6 has 79 SystemTap probe notes beside its build-id, ABI
-  // tag and GNU property notes; this table has the first two and the probes.
   const probes = Array.from({ length: 79 }, () =>
     elfNote("stapsdt", 3, Buffer.alloc(40)),
   );
@@ -1584,19 +1579,19 @@ it.each([
 });
 
 it("tolerates malformed core notes by returning null without throwing", async () => {
-  const truncatedPrpsinfo = elfNote("CORE", 3, Buffer.alloc(20)); // requires 136 for 64-bit
+  const truncatedPrpsinfo = elfNote("CORE", 3, Buffer.alloc(20));
   const truncatedFile = elfNote(
     "CORE",
     0x46494c45,
-    Buffer.from("01000000000000000010000000000000", "hex"), // count 1, page_size 4096, but no map entries or filenames
+    Buffer.from("01000000000000000010000000000000", "hex"),
   );
-  const truncatedSiginfo = elfNote("CORE", 0x53494749, Buffer.alloc(4)); // requires 12 bytes
+  const truncatedSiginfo = elfNote("CORE", 0x53494749, Buffer.alloc(4));
   const unterminatedAuxv = elfNote(
     "CORE",
     6,
-    Buffer.from("06000000000000000010000000000000", "hex"), // AT_PAGESZ=4096 but lacks AT_NULL terminator
+    Buffer.from("06000000000000000010000000000000", "hex"),
   );
-  const truncatedAuxv = elfNote("CORE", 6, Buffer.alloc(7)); // not multiple of entry size
+  const truncatedAuxv = elfNote("CORE", 6, Buffer.alloc(7));
   const notes = Buffer.concat([
     truncatedPrpsinfo,
     truncatedFile,
@@ -1645,9 +1640,9 @@ it("tolerates malformed core notes by returning null without throwing", async ()
 
 it("decodes siginfo using target ABI for MIPS machines", async () => {
   const desc = Buffer.alloc(128);
-  desc.writeInt32LE(11, 0); // signo = SIGSEGV
-  desc.writeInt32LE(1, 4); // code = SEGV_MAPERR (offset 4 on MIPS)
-  desc.writeInt32LE(0, 8); // errno = 0 (offset 8 on MIPS)
+  desc.writeInt32LE(11, 0);
+  desc.writeInt32LE(1, 4);
+  desc.writeInt32LE(0, 8);
   const mipsSiginfo = elfNote("CORE", 0x53494749, desc, true);
   const bytes = elfNoteFixture({
     bits: 32,
@@ -1734,7 +1729,6 @@ it.each([32, 64] as const)(
     const descriptorBytes = little
       ? file.readUInt32LE(4)
       : file.readUInt32BE(4);
-    // A five-byte CORE owner including its NUL pads to eight bytes.
     const descriptor = file.subarray(20, 20 + descriptorBytes);
     const inspect = (tail: Buffer) => {
       const payload = Buffer.concat([descriptor, tail]);
@@ -1781,7 +1775,7 @@ it.each([32, 64] as const)(
 it("does not spend text budget on malformed or discarded NT_FILE paths", async () => {
   const header = Buffer.alloc(16);
   header.writeBigUInt64LE(32n, 0);
-  header.writeBigUInt64LE(4096n, 8); // page_size = 4096
+  header.writeBigUInt64LE(4096n, 8);
   const mappings = Buffer.alloc(32 * 24);
   const paths = Buffer.from(
     "/bin/app\0unterminated_path_without_null",
@@ -1798,8 +1792,6 @@ it("does not spend text budget on malformed or discarded NT_FILE paths", async (
     ownership: "program",
     notes: Buffer.concat([badFileNote, valid]),
   });
-  // Two CORE owners use 14 bytes each; one ELF64 mapping uses 54, and
-  // the retained Latin-1 path plus its hex spelling uses 3 bytes per byte.
   const budget = 2 * 14 + 54 + path.length * 3;
   expect(image.length).toBeLessThanOrEqual(budget);
   const bytes = Buffer.concat([image, Buffer.alloc(budget - image.length)]);
@@ -1958,8 +1950,6 @@ it("degrades truncated, unterminated, or non-printable Android ident notes to nu
 });
 
 it("charges TextBudget for scanned and retained Android ident strings", async () => {
-  // 6 aliased headers over a 552-byte file: 128 scanned once <= 552, and
-  // 6 * (23 owner + 12 retained) = 210 <= 552 (un-cached 6 * 128 = 768 > 552).
   const typicalIdent = androidIdentNote({
     androidApi: 24,
     ndkVersion: "r27c",
@@ -1975,7 +1965,6 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     ),
   ).toBe(true);
 
-  // 6 aliased headers * (23 owner + 126 retained) = 894 bytes > 552-byte file.
   const maxStrings = androidIdentNote({
     androidApi: 24,
     ndkVersion: "v".repeat(63),
@@ -1986,10 +1975,6 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     noteTextLimit(retained.length),
   );
 
-  // Share one 132-byte descriptor range across a GNU gold-version header
-  // (namesz=24) and a nested Android ident header (namesz=8 at +16) so
-  // `hashed` stays 132 (cached by range) and `used` stays 148, while
-  // `scanned` reaches 132 (GNU) + 128 (Android) = 260 bytes.
   const identDescriptor = Buffer.alloc(132);
   identDescriptor.writeUInt32LE(24, 0);
   identDescriptor.write("r27c\0", 4, "latin1");

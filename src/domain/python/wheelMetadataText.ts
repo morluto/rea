@@ -5,27 +5,16 @@ import {
   type Keyed,
 } from "../keyedCollection.js";
 
-/** One `Key: value` field of a core-metadata or WHEEL document. */
 export interface PythonWheelHeaderField {
-  /** Field name folded to lower case; names are case-insensitive. */
   readonly name: string;
   readonly value: string;
 }
 
-/** A document's fields in file order, keyed by folded name, repeats retained. */
 export type PythonWheelHeaders = Keyed<PythonWheelHeaderField>;
 
-/**
- * Read the header block of an email-style metadata document. Parsing stops at
- * the first blank line, where a METADATA description body may begin. A line
- * that starts with a space or tab continues the previous field. Lines that
- * are neither a field nor a continuation are counted, not guessed at.
- */
 export const parsePythonWheelHeaders = (
   text: string,
 ): { fields: PythonWheelHeaders; unparsedLines: number } => {
-  // Folded lines are collected and joined once, so a field with many
-  // continuation lines is not copied again for each of them.
   const folded: { name: string; lines: string[] }[] = [];
   let unparsedLines = 0;
   for (const line of text.split(/\r\n|\r|\n/u)) {
@@ -55,11 +44,6 @@ export const parsePythonWheelHeaders = (
   return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
 };
 
-/**
- * The value of a field the format allows once: null when absent or blank.
- * A repeated field has no single value, so it is also null and its name is
- * added to `repeated` for the caller to report.
- */
 export const pythonWheelHeaderValue = (
   fields: PythonWheelHeaders,
   name: string,
@@ -75,7 +59,6 @@ export const pythonWheelHeaderValue = (
     : selected.value.value;
 };
 
-/** Every nonempty value of a field the format allows to repeat, in file order. */
 export const pythonWheelHeaderValues = (
   fields: PythonWheelHeaders,
   name: string,
@@ -119,10 +102,8 @@ export const parsePythonWheelEntryPoints = (
   return { entries, unparsedLines };
 };
 
-/** One RECORD row as spelled: path, `algorithm=digest`, and size. */
 export interface PythonWheelRecordRow {
   readonly path: string;
-  /** Lower-case algorithm name; null when the hash field is empty. */
   readonly algorithm: string | null;
   /** urlsafe-base64 digest without padding; null when the hash field is empty. */
   readonly digest: string | null;
@@ -133,13 +114,6 @@ export interface PythonWheelRecordRow {
 /** Fields a RECORD row has; a row keeps no more than these while it is read. */
 const RECORD_FIELDS = 3;
 
-/**
- * Split CSV text into rows as Python's `csv.reader` does with its default
- * dialect, which is what installers read RECORD with. A quote opens a quoted
- * field only at the start of a field; elsewhere it is an ordinary character.
- * Inside a quoted field `""` is one quote. Each row yields its first three
- * fields and its field count, so a row of many fields is not retained.
- */
 function* csvRows(
   text: string,
 ): Generator<{ readonly fields: string[]; readonly count: number }, void> {
@@ -192,12 +166,6 @@ function* csvRows(
   }
 }
 
-/**
- * Read RECORD rows one at a time, so a caller accounts for each row it keeps
- * before the next is built. A row needs exactly three fields and a nonempty
- * path; a hash field that is neither empty nor `algorithm=digest` is also
- * malformed. A malformed row yields undefined.
- */
 export function* pythonWheelRecordRows(
   text: string,
 ): Generator<PythonWheelRecordRow | undefined, void> {

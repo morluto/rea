@@ -4,10 +4,8 @@ import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
-/** Maximum JSON nesting accepted before recursive result cloning. */
 export const MAX_JSON_DEPTH = 1000;
 
-/** JSON-safe value shared by domain, application, and adapter boundaries. */
 export type JsonValue =
   | string
   | number
@@ -16,10 +14,6 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-/**
- * Structural equality for admitted JSON. Object keys are unordered, array
- * elements are ordered, and undefined is the sentinel for an absent root.
- */
 export const equalJsonValues = (
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -50,23 +44,14 @@ export const equalJsonValues = (
   return true;
 };
 
-/** Whether a UTF-16 code unit can continue a JSON number or literal token. */
 const jsonTokenUnit = (code: number): boolean =>
-  (code >= 0x30 && code <= 0x39) || // 0-9
-  (code >= 0x41 && code <= 0x5a) || // A-Z
-  (code >= 0x61 && code <= 0x7a) || // a-z
-  code === 0x2b || // +
-  code === 0x2d || // -
-  code === 0x2e; // .
+  (code >= 0x30 && code <= 0x39) ||
+  (code >= 0x41 && code <= 0x5a) ||
+  (code >= 0x61 && code <= 0x7a) ||
+  code === 0x2b ||
+  code === 0x2d ||
+  code === 0x2e;
 
-/**
- * How many values `JSON.parse(source)` would allocate (objects, arrays,
- * strings including member names, numbers, booleans and nulls), counted in
- * one scan without building them. Counting stops at `limit + 1`, so a caller
- * can refuse a document whose decoded tree would outgrow its text before
- * parsing it. Ill-formed text returns an approximate count; `JSON.parse`
- * still reports the syntax failure.
- */
 export const countJsonValues = (source: string, limit: number): number => {
   let values = 0;
   let inString = false;
@@ -94,13 +79,10 @@ export const countJsonValues = (source: string, limit: number): number => {
 
 const immutableValidation = new WeakMap<object, string | undefined>();
 
-/** How validation treats an object member whose value is `undefined`. */
 interface JsonValidationOptions {
-  /** Treat it as absent, as `JSON.stringify` does, instead of rejecting it. */
   readonly omitUndefinedMembers?: boolean;
 }
 
-/** Validate JSON meaning and nesting without cloning a trusted immutable value. */
 export const jsonValueValidationIssue = (
   root: unknown,
   options: JsonValidationOptions = {},
@@ -112,7 +94,6 @@ export const jsonValueValidationIssue = (
   }
 };
 
-/** Check a validated value's nesting without queuing whole containers. */
 export const jsonValueExceedsDepth = (
   root: JsonValue,
   limit: number,
@@ -168,7 +149,6 @@ export const jsonValueExceedsDepth = (
   }
 };
 
-/** Validate JSON in bounded steps; cache only authenticated immutable roots. */
 export function* jsonValueValidationSteps(
   root: unknown,
   options: JsonValidationOptions = {},
@@ -339,10 +319,8 @@ const validatedJsonValue = z
       context.addIssue({ code: "custom", message: issue, continue: false });
   })
   .transform((value) => value as JsonValue);
-// Keep both stages nonrecursive in public and Standard Schema projections.
 validatedJsonValue._zod.toJSONSchema = () => ({});
 
-/** Parse bounded JSON and retain all own data members without prototype setters. */
 export const jsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -350,11 +328,6 @@ export const jsonValueSchema = z
   .transform(preserveJsonValue);
 jsonValueSchema._zod.toJSONSchema = () => ({});
 
-/**
- * Parse a value as `JSON.stringify` writes it: object members whose value is
- * `undefined` are omitted, and everything else must be bounded JSON. Typed
- * producer records may spell an absent optional member as `undefined`.
- */
 export const serializedJsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -368,7 +341,6 @@ export const serializedJsonValueSchema = z
   .transform((value) => copyJsonValue(value as JsonValue, true, true));
 serializedJsonValueSchema._zod.toJSONSchema = () => ({});
 
-/** Parse bounded JSON into detached mutable copies, cloning sealed subtrees. */
 export const detachedJsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -376,7 +348,6 @@ export const detachedJsonValueSchema = z
   .transform(detachJsonValue);
 detachedJsonValueSchema._zod.toJSONSchema = () => ({});
 
-/** Validate JSON that the current boundary exclusively owns, without a second full-tree copy. */
 export const ownedJsonValueSchema = z
   .unknown()
   .nonoptional()
@@ -390,16 +361,13 @@ const objectValidation = z.custom<Record<string, JsonValue>>(
 const objectProjection = () => ({ type: "object", additionalProperties: {} });
 objectValidation._zod.toJSONSchema = objectProjection;
 
-/** JSON object boundary for caller-visible parameter maps. */
 export const jsonObjectSchema = jsonValueSchema.pipe(objectValidation);
 jsonObjectSchema._zod.toJSONSchema = objectProjection;
 
-/** Detached JSON object boundary for mutable caller exports. */
 export const detachedJsonObjectSchema =
   detachedJsonValueSchema.pipe(objectValidation);
 detachedJsonObjectSchema._zod.toJSONSchema = objectProjection;
 
-/** Validate an exclusively owned JSON object while retaining its existing tree. */
 export const ownedJsonObjectSchema =
   ownedJsonValueSchema.pipe(objectValidation);
 ownedJsonObjectSchema._zod.toJSONSchema = objectProjection;

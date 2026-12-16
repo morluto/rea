@@ -488,8 +488,7 @@ describe("cache listing and retention", () => {
               : query.get("sort") === "created_at" &&
                   query.get("direction") === "desc"
                 ? [cache(101, `${prefix}last`, "2026-10-20T00:00:00Z")]
-                : // Restoring the last entry moves it to the front under the API default.
-                  [cache(100, `${prefix}99`, "2026-10-20T01:00:00Z")],
+                : [cache(100, `${prefix}99`, "2026-10-20T01:00:00Z")],
         };
       },
       repository,

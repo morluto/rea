@@ -22,7 +22,6 @@ def write_json(path, value):
 
 class SectionMarkdown(MarkdownConverter):
     def convert_pre(self, el, text, parent_tags):
-        # Examples can themselves contain Markdown fences.
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
         code = text.removesuffix("\n")
@@ -42,7 +41,6 @@ def section_payload(main, canonical):
         sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
     if not sections:
         return ""
-    # Keep Markdown links out of the plain-text URL scan and escape HTML script delimiters.
     payload = json.dumps(sections, ensure_ascii=False).replace("<", "\\u003c").replace("/", "\\/")
     return f'<script type="application/json" id="section-markdown">{payload}</script>\n'
 
@@ -133,12 +131,10 @@ def prepare_markdown(site):
         main = soup.find("main")
         if main is None:
             continue
-        # Preserve fallback notices and closed disclosures; remove interface chrome.
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
         index = index_guide(site, path, soup, main, indexes)
-        # These spans are separate lines in the shared flow component's CSS.
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
         canonical = page_url(site, path)
@@ -150,7 +146,6 @@ def prepare_markdown(site):
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
         path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
-        # Keep the complete page export independent of the section controls.
         parts = path.relative_to(site).parts
         if parts[0] == (soup.html or {}).get("lang"):
             parts = parts[1:]

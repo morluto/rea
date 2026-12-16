@@ -64,34 +64,26 @@ const METHOD_DEF_TABLE = 0x06;
 const MEMBER_REF_TABLE = 0x0a;
 const METHOD_SPEC_TABLE = 0x2b;
 const USER_STRING_TABLE = 0x70;
-/** FieldAttributes.Static: an enum's members; `value__` is the instance field. */
 const STATIC_FIELD = 0x0010;
-/** Names that announce an enum of kinds. */
 const KIND_NAME = /(?:Type|Kind|Mode|Category)$/u;
 const GUID_TEXT =
   "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const GUID = new RegExp(`^(?:\\{(${GUID_TEXT})\\}|(${GUID_TEXT}))$`, "iu");
-/** Bits an unsigned underlying type keeps of a pushed constant. */
 const UNSIGNED_BITS = new Map([
   ["u1", 8],
   ["u2", 16],
   ["u4", 32],
   ["u8", 64],
 ]);
-/** Accounted bytes of one retained row beside its text. */
 const ROW_BYTES = 128;
-/** Accounted bytes of one cached non-value-type parameter slot in `callees`. */
 const PARAMETER_SLOT_BYTES = 16;
-/** Accounted bytes of one cached value-type parameter entry beside its name. */
 const PARAMETER_OBJECT_BYTES = 64;
 const CALLS = new Set(["call", "callvirt", "newobj"]);
-/** Instructions that push one value and pop none. */
 const SINGLE_PUSH =
   /^(?:ld(?:arg|arga|loc|loca)(?:\.[0-3s])?|ldnull|ldstr|ldsfld|ldsflda|ldtoken|ldftn|ldc\..+)$/u;
 
 type CalleeParameter = {
   readonly name: string;
-  /** TypeDef row when the type is defined here, else null. */
   readonly definition: number | null;
 } | null;
 
@@ -100,7 +92,6 @@ interface Callee {
   readonly parameters: readonly CalleeParameter[];
 }
 
-/** The constant an `ldc` pushes, as decimal text; null for other instructions. */
 const constantOf = ({ opcode, operand }: ParsedInstruction): string | null => {
   const implicit = /^ldc\.i4\.(m1|[0-8])$/u.exec(opcode);
   if (implicit !== null) return implicit[1] === "m1" ? "-1" : implicit[1]!;
@@ -112,7 +103,6 @@ const constantOf = ({ opcode, operand }: ParsedInstruction): string | null => {
   return null;
 };
 
-/** Absolute targets of every branch and switch, so joins stop argument matching. */
 const branchTargets = (
   instructions: readonly ParsedInstruction[],
   il: Buffer,
@@ -123,7 +113,6 @@ const branchTargets = (
     if (instruction.operandKind === "branch" && instruction.operand !== null)
       targets.add(Number(instruction.operand));
     else if (instruction.operandKind === "switch") {
-      // switch N, then N 32-bit targets relative to the next instruction.
       const count = reader.u32(instruction.offset + 1);
       const next = instruction.offset + 5 + count * 4;
       for (let index = 0; index < count; index += 1)
@@ -133,25 +122,17 @@ const branchTargets = (
   return targets;
 };
 
-/** A constant pushed for one of a call's parameters. */
 interface PushedConstant {
   readonly parameter: number;
   readonly value: string;
   readonly offset: number;
 }
 
-/** The fields `recordArguments` derives for each site. */
 type EnumArgumentFacts = Pick<
   ManagedEnumArgument,
   "enum" | "defined_here" | "value" | "member" | "callee" | "parameter"
 >;
 
-/**
- * The constants pushed for a call's parameters, in IL order. Walking back from
- * the call, each instruction that pushes one value and pops none supplies the
- * next parameter from the end; a branch target, where the stack is a join, or
- * any other instruction stops the walk.
- */
 const pushedConstants = (
   instructions: readonly ParsedInstruction[],
   call: number,
@@ -205,7 +186,6 @@ const recover = (
   appendManagedParseIssues(issues, parsedTypes.issues);
   const { operand: signatureTypeName, displayName: displayTypeName } =
     managedSignatureTypeNames(layout, issues, parsedTypes, references);
-  /** One spelling, nesting included, for definitions and signature operands. */
   const nameOf = (table: number, row: number): string | null =>
     table === TYPE_DEF_TABLE || table === TYPE_REF_TABLE
       ? displayTypeName({
@@ -224,7 +204,6 @@ const recover = (
 
   let entries = 0;
   let textBytes = 0;
-  /** Charge one retained row, or a type's header when `rows` is 0, before it is kept. */
   const report = (rows: number, ...texts: readonly string[]): void => {
     entries += rows;
     if (entries > input.max_entries)
@@ -245,8 +224,6 @@ const recover = (
     budget.reserve(ROW_BYTES + rowText, null);
   };
 
-  // Enums: TypeDefs that extend System.Enum, with their constant members. A
-  // core library defines System.Enum itself, so its enums extend a TypeDef.
   const typeNames = new Map<number, string>();
   const enumRows = new Map<number, ManagedFeatureEnum>();
   const enumTokens = new Set<string>();
@@ -314,7 +291,6 @@ const recover = (
     });
   }
 
-  // Callees: their names and which parameters take a value type.
   const callees = new Map<string, Callee | null>();
   const methodName = (
     row: number,
@@ -402,7 +378,6 @@ const recover = (
       budget.reserve(ROW_BYTES + jsonStringByteLength(name), null);
       callee = { name, parameters };
     } else if (table === METHOD_SPEC_TABLE) {
-      // A generic method instantiation calls its MethodDef or MemberRef.
       const cursor = metadataRowCursor(bytes, layout, METHOD_SPEC_TABLE, row);
       const method = decodeMetadataCodedIndex(
         cursor.readIndex(layout.codedIndexSize("MethodDefOrRef")),
@@ -430,7 +405,6 @@ const recover = (
   };
 
   const enumArguments: ManagedEnumArgument[] = [];
-  /** Each #US literal's GUID form, or null, decided once. */
   const guids = new Map<number, string | null>();
   const guidLiterals: ManagedFeatureInventory["guid_literals"] = [];
   const guidOf = (reference: MetadataTokenFact): string | null => {
@@ -447,7 +421,6 @@ const recover = (
     guids.set(reference.row, value);
     return value;
   };
-  /** Record each constant a call passes for an enum parameter, in IL order. */
   const recordArguments = (
     callee: Callee,
     pushed: readonly PushedConstant[],
@@ -458,7 +431,6 @@ const recover = (
       if (type === null || type === undefined) continue;
       const local =
         type.definition === null ? undefined : enumRows.get(type.definition);
-      // An unsigned enum's constant is pushed as its signed bit pattern.
       const bits = UNSIGNED_BITS.get(local?.underlying_type ?? "");
       const value =
         bits === undefined ? raw : BigInt.asUintN(bits, BigInt(raw)).toString();
@@ -541,7 +513,6 @@ const recover = (
         if (!scanMethod(definition, methodName(row, definition)))
           undecoded += 1;
       } catch (cause: unknown) {
-        // A budget stops the whole call; a malformed body is one omission.
         const malformed =
           (cause instanceof ManagedReaderFailure &&
             !(cause instanceof ManagedRepresentationFailure)) ||
@@ -565,7 +536,6 @@ const recover = (
     );
     coverage.recordOmission("undecoded methods");
   }
-  // readTypeDefinitions already carries the member-list issues.
   if (issues.length > 0) {
     limitations.push(
       `${String(issues.length)} metadata issue(s) leave some names, signatures, members or literals uncertain.`,
@@ -586,11 +556,6 @@ const recover = (
   };
 };
 
-/**
- * {@link recover}, with the managed reader's refusals as parse failures: a
- * representation budget is a named limit, other issues malformed or
- * unsupported input.
- */
 export const inventoryManagedFeatures = (
   ...args: Parameters<typeof recover>
 ): ManagedFeatureInventory => {

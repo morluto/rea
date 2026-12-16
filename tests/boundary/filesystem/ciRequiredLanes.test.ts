@@ -119,12 +119,17 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
     jobMinutes * 60 - 300,
   );
+  const windowsSteps = z
+    .object({ runs: z.object({ steps }) })
+    .parse(await action("windows-cross-compiler")).runs.steps;
+  expect(windowsSteps.filter((step) => step.uses === archive)).toEqual([
+    { uses: archive },
+  ]);
   expect(
-    z
-      .object({ runs: z.object({ steps }) })
-      .parse(await action("windows-cross-compiler"))
-      .runs.steps.filter((step) => step.uses === archive),
-  ).toEqual([{ uses: archive }]);
+    windowsSteps.find((step) => step.uses === install)?.with,
+  ).toMatchObject({
+    "retry-canonical-archive": "true",
+  });
   expect(
     steps
       .parse((await workflow("real-signal-recording.yml")).jobs.sigrok?.steps)
@@ -1540,15 +1545,24 @@ it("requires every client schema engine and adds meta-validation only for full b
 });
 
 it.skipIf(process.platform === "win32").each([
-  ["true", "180", [0], 0],
-  ["false", "120", [0], 0],
-  ["false", "120", [124, 0], 0],
-  ["false", "120", [124, 124, 100], 0],
-  ["true", "360", [100, 124, 0], 17],
-  ["true", "180", [], 0],
+  ["true", "180", [0], 0, false, 0],
+  ["false", "120", [0], 0, true, 0],
+  ["false", "120", [124, 0], 0, false, 0],
+  ["false", "120", [124, 124, 100], 0, true, 2],
+  ["false", "120", [100, 124, 0], 0, true, 3],
+  ["false", "120", [100, 100, 124], 0, true, 0],
+  ["true", "360", [100, 124, 0], 17, false, 0],
+  ["true", "180", [], 0, false, 0],
 ] as const)(
-  "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j and install exit %i",
-  async (recommends, seconds, downloads, installExit) => {
+  "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j, install exit %i and archive fallback=%s",
+  async (
+    recommends,
+    seconds,
+    downloads,
+    installExit,
+    retry,
+    canonicalAttempt,
+  ) => {
     const step = z.object({
       shell: z.literal("bash"),
       run: z.string(),
@@ -1557,11 +1571,18 @@ it.skipIf(process.platform === "win32").each([
     const { run, env } = z
       .object({ runs: z.object({ steps: z.tuple([step]) }) })
       .parse(await action("host-apt-packages")).runs.steps[0];
+    const root = await createTestTempDirectory("rea-host-apt-packages-");
+    const mirrorList = join(root, "apt-mirrors.txt");
+    const azure = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:1";
+    const canonical = "https://archive.ubuntu.com/ubuntu/\tpriority:1";
+    const security = "https://security.ubuntu.com/ubuntu/\tpriority:2";
+    await writeFile(mirrorList, `${azure}\n${security}\n`);
     const packages = downloads.length ? ["package-one", "package-two"] : [];
     const inputs: Record<string, string> = {
       packages: packages.join(" "),
       "download-timeout-seconds": seconds,
       "install-recommends": recommends,
+      "retry-canonical-archive": String(retry),
     };
     const bindings = Object.fromEntries(
       Object.entries(env).map(([key, value]) => [
@@ -1577,23 +1598,37 @@ it.skipIf(process.platform === "win32").each([
       read -r -a statuses <<< "$fixture_downloads"
       attempt_count=0
       sudo() {
+        if [[ $1 == sed ]]; then
+          shift
+          /usr/bin/sed "$@"
+          return
+        fi
         printf 'call'
         printf '\\0%s' "$@"
         echo
         if [[ $1 == timeout ]]; then
+          IFS= read -r mirror < "$fixture_mirror_list"
+          printf 'mirror\\0%s\\n' "$mirror"
           attempt_count=$((attempt_count + 1))
           return "\${statuses[attempt_count - 1]:-99}"
         fi
         return "$fixture_install"
       }
+      grep() { /usr/bin/grep "$@"; }
       sleep() { :; }
     `;
     const result = await executeWorkflowFixture(
       "bash",
-      ["-e", "-c", mock + run],
+      [
+        "-e",
+        "-c",
+        mock +
+          run.replace("/etc/apt/apt-mirrors.txt", '"$fixture_mirror_list"'),
+      ],
       {
         env: {
           ...bindings,
+          fixture_mirror_list: mirrorList,
           fixture_downloads: downloads.join(" "),
           fixture_install: String(installExit),
         },
@@ -1609,6 +1644,25 @@ it.skipIf(process.platform === "win32").each([
     const last = downloads.at(-1);
     expect(result.code).toBe(last === 0 ? installExit : (last ?? 1));
     expect(calls).toHaveLength(downloads.length + Number(last === 0));
+    expect(
+      result.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("mirror\0"))
+        .map((line) => line.slice("mirror\0".length)),
+    ).toEqual(
+      downloads.map((_, index) =>
+        canonicalAttempt > 0 && index + 1 >= canonicalAttempt
+          ? canonical
+          : azure,
+      ),
+    );
+    expect(await readFile(mirrorList, "utf8")).toBe(
+      `${canonicalAttempt > 0 ? canonical : azure}\n${security}\n`,
+    );
+    if (canonicalAttempt > 0)
+      expect(await readFile(`${mirrorList}.canonical.bak`, "utf8")).toBe(
+        `${azure}\n${security}\n`,
+      );
     for (const [index, call] of calls.entries()) {
       const downloading = index < downloads.length;
       const prefix = downloading

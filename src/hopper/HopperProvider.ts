@@ -91,30 +91,18 @@ import {
 } from "./HopperProviderMetadata.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Concrete analysis provider backed by REA's private Hopper bridge. */
 export class HopperProvider implements AnalysisProviderCandidate {
   private readonly environment: Readonly<NodeJS.ProcessEnv>;
-  /** The configured launcher, else the one automatic discovery selected. */
   readonly #launcherSpelling: string;
   readonly #launcherPath: string;
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
 
-  /**
-   * Host platform, injected so availability and launch-mode decisions can be
-   * exercised for any host rather than only the machine running the suite.
-   * Mirrors `GhidraProvider`, which already threads its installation host's
-   * platform the same way.
-   */
   constructor(
     private readonly config: AppConfig,
     private readonly logger: Logger,
     environment: Readonly<NodeJS.ProcessEnv>,
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
-    /**
-     * Linux launcher authentication from Hopper setup, supplied by
-     * composition. Without it a Linux launch is refused before Hopper runs.
-     */
     private readonly linuxLauncherVerification?: LinuxHopperLauncherVerification,
   ) {
     this.environment = snapshotEnvironment(environment, platform);
@@ -123,7 +111,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
       platform,
       environment,
     );
-    // Bind lookup once; retain the selected spelling for diagnostics.
     this.#launcherPath = absoluteCallerPath(this.#launcherSpelling);
   }
 
@@ -154,7 +141,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
       };
     try {
       accessSync(this.#launcherPath, constants.X_OK);
-      // A searchable directory, such as an .app bundle, also passes X_OK.
       if (!statSync(this.#launcherPath).isFile())
         throw new TypeError("Hopper launcher is not a regular file");
       return {
@@ -164,7 +150,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
         diagnostics,
       };
     } catch (cause: unknown) {
-      // best-effort cleanup: optional launcher probing; failure means unavailable.
       void cause;
       return {
         status: "unavailable",
@@ -412,12 +397,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
         lease,
       });
     };
-    // Read once from the admitted source before the first Mach-O result;
-    // other targets have no slice encryption state to wait for. With
-    // derived loader arguments Hopper opens REA's thin image of the slice: a
-    // prepared image, or a private copy of a thin target. Without a prepared
-    // image a universal file reaches Hopper whole, through its FAT loader.
-    // REA does not verify the base Hopper loads the thin image at.
     const machoProgram: MachoProgramInput =
       this.config.hopperLoaderArgs.length > 0
         ? {
@@ -428,10 +407,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
         : preparedImage !== undefined || target.format === "mach-o"
           ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
           : { kind: "rea-universal-container", engine: "Hopper" };
-    // Each shared read, including one restarted after a stopped read, is
-    // admitted by its own scope: a descriptor an earlier read failed to close
-    // is retried first, and blocks the read while it stays open. Requests
-    // already hold `sourceReads` admission, so the reads cannot nest in it.
     const encryptionReads = new ArtifactResourceScope();
     const encryption =
       machoTargetSliceOffset(target) === undefined
@@ -453,7 +428,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
       reconciliationReason?: string,
     ) =>
       createAnalysisExecution(normalized, executionProvider, {
-        // Retain the source reply when an adapter-owned projection changes it.
         rawResult,
         ...(reconciliationReason === undefined
           ? {}
@@ -531,7 +505,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 : options),
               operation,
             };
-            // The client validates each reply against its method contract.
             const call = <M extends HopperReplyMethod>(method: M) =>
               client.callTool(method, parameters, callOptions);
             if (operation === "list_names") {
@@ -574,10 +547,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   : operation === "analyze_function"
                     ? await call("analyze_function")
                     : await call("procedure_references");
-              // A reply outside its contract keeps its raw reply as partial
-              // reconciliation Evidence; other failures return directly.
-              // An address outside every procedure has no forward callers to
-              // reconcile: Hopper's recorded references are the observation.
               if (
                 native.ok &&
                 "target_kind" in native.value &&
@@ -587,7 +556,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   projectExecution(
                     operation,
                     projectHopperAddressReferences(native.value),
-                    // Retain the target identity and completeness facts.
                     hopperReplyJson(native.value),
                     hopperAddressReferencesReason(native.value),
                   ),
@@ -640,9 +608,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
           });
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          // A read that left its descriptor open reports its own outcome,
-          // such as the caller's cancellation, with that cleanup; a cancelled
-          // read keeps the caller's own reason as its cause.
           if (cause.cleanup !== undefined || cause.reason === "cancelled")
             return err(
               classifyProviderFailure(cause, {
@@ -673,7 +638,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
         }
       },
       executeIfReady: async (operation, parameters, options) => {
-        // A result before the first execute would lack the encryption state.
         if (
           (operation !== "list_documents" && operation !== "list_procedures") ||
           (encryption !== undefined && encryption.limitations === undefined)
