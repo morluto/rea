@@ -49,6 +49,7 @@ import {
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { parseRomfsImage } from "./firmware/romfs.js";
+import { buildTrxImage } from "./firmware/trx.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -809,4 +810,14 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
+});
+
+it("recognizes a Broadcom TRX header only with version 1 or 2", () => {
+  expect(recognize(buildTrxImage())).toMatchObject(recognizedFormat("trx"));
+  expect(recognize(buildTrxImage({ version: 2 }))).toMatchObject(
+    recognizedFormat("trx"),
+  );
+  expect(recognize(buildTrxImage({ version: 3 }))).not.toMatchObject(
+    recognizedFormat("trx"),
+  );
 });
