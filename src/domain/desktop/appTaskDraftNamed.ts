@@ -54,10 +54,21 @@ import { isRecord } from "../../kernel/isRecord.js";
 type Suggestion = DesktopTaskCheckInput;
 
 /** Pointers without a listed descendant: a container listed with its members is suggested through them. */
-export const innermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => other.startsWith(`${pointer}/`)),
-  );
+export const innermost = (pointers: readonly string[]): readonly string[] => {
+  const parents = new Set<string>();
+  const listed = new Set(pointers);
+  for (const pointer of listed) {
+    for (
+      let at = pointer.indexOf("/");
+      at >= 0;
+      at = pointer.indexOf("/", at + 1)
+    ) {
+      const prefix = pointer.slice(0, at);
+      if (listed.has(prefix)) parents.add(prefix);
+    }
+  }
+  return pointers.filter((pointer) => !parents.has(pointer));
+};
 
 /** Whether a check at a pointer is decided by name: no object or array reached by position, no array searched that the view may cut. */
 const byName = (view: JsonValue | null, pointer: string, tree: CheckTree) => {
