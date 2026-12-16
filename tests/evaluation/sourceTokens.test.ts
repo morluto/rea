@@ -6,7 +6,6 @@ const count = (source: string) =>
   [...blankComments(source).matchAll(cliText)].length;
 
 it("keeps code after a string that holds a comment opener", () => {
-  // Observed in #11477: a glob-like string hid the remediation text after it.
   const source = [
     'const missing = "No lib/*/libapp.so was found";',
     'const remediation = "(CLI --pool-policy JSON)";',
@@ -35,7 +34,6 @@ it("reads a regular expression after a statement block", () => {
         `${block} /[/*]/.test(v); const r = "--pool-policy"; /* real comment */`,
       ),
     ).toBe(1);
-  // An object literal's `}` ends an operand, so `/` after it divides.
   expect(
     count(
       'const r = { n: 1 } / 2; const h = "--pool-policy"; const g = "a/b";',

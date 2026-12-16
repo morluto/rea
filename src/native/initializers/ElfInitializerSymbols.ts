@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { readInitializerWord } from "./initializerWord.js";
 import { setImmediate as immediate } from "node:timers/promises";
@@ -489,7 +490,7 @@ export const sectionRelocations = async (
     [...bySection].map(([section, slots]) => [
       section,
       [...slots.values()].sort((left, right) =>
-        left.va < right.va ? -1 : left.va > right.va ? 1 : 0,
+        compareBigInt(left.va, right.va),
       ),
     ]),
   );

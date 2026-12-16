@@ -24,7 +24,6 @@ import {
 
 const metadata = { command: "fixture", duration: "1ms" };
 
-/** Fail at the formatter boundary after the command has returned its result. */
 const formattingFailureValue = (
   cause = new RangeError("Invalid string length"),
 ) =>
@@ -116,8 +115,6 @@ describe("CLI formatting stage admission", () => {
           unpacked: false,
         });
       });
-      // A second traversal would be observable here. The producer already
-      // classified this exact projection before the formatter sees it.
       Object.defineProperty(value.value as object, "details", {
         get() {
           throw new Error("Diagnostics were interpreted again");
@@ -312,10 +309,6 @@ describe("CLI formatting recovery outcomes", () => {
   });
 });
 
-// Every CLI presentation recovers a post-result string-capacity failure the
-// same way. tests/acceptance/cliFormattingCapacity.test.ts keeps one real
-// process per encoder boundary and outcome; this table checks each
-// presentation's recovery document in process.
 describe("CLI formatting capacity recovery for each presentation", () => {
   const presentations = [
     { name: "default TOON", arguments: [] },
@@ -337,7 +330,6 @@ describe("CLI formatting capacity recovery for each presentation", () => {
     },
   ] as const;
 
-  /** A completed command failure whose details exceed a runtime string. */
   const oversizedFailure = async () => {
     const previousExitCode = process.exitCode;
     try {
@@ -377,9 +369,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
       if (output === undefined) throw new Error("Missing output owner");
       const value =
         outcome === "success"
-          ? // The envelope reads the result's top level; only encoding
-            // reaches the nested value.
-            { result: formattingFailureValue() }
+          ? { result: formattingFailureValue() }
           : await oversizedFailure();
       const previousExitCode = process.exitCode;
       try {
@@ -425,7 +415,6 @@ describe("CLI formatting capacity recovery for each presentation", () => {
       expect(text).toContain("formatted_characters");
       expect(text).not.toContain("[truncated:");
       if (outcome === "failure") expect(text).toContain("target_unavailable");
-      // Only the full-output envelope carries the invocation's meta.duration.
       if (options.fullOutput) expect(text).toContain(metadata.duration);
       else expect(text).not.toContain(metadata.duration);
       if (options.format === "yaml") {

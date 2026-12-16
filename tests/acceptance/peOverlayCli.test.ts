@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
@@ -10,7 +10,12 @@ import {
   ZIP_LOCAL_HEADER,
 } from "../../src/native/pe/PeOverlay.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../support/mcp/fileInspection.js";
 
 const overlayContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -214,3 +219,65 @@ cliTest("recognizes a leading XML plist in the overlay", async ({ cli }) => {
     }),
   ]);
 });
+
+cliTest(
+  "reads a PE overlay through packaged MCP and refuses oversized or relative paths",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pe-overlay-mcp-");
+    const path = join(root, "app.exe");
+    const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
+    await writeFile(path, bytes);
+    const call = await cli.sharedMcpCall!();
+    const response = await call("inspect_pe_overlay", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = overlayContract.outputSchema.parse(
+      response.structuredContent,
+    );
+    expect(evidence.parameters).toEqual({ path });
+    expect(evidence.normalized_result.ranges).toEqual([
+      expect.objectContaining({
+        role: "other",
+        offset: 0x400,
+        size: ZIP_LOCAL_HEADER.length,
+        sha256: sha256Hex(ZIP_LOCAL_HEADER),
+        leading_format: "zip",
+      }),
+    ]);
+    const cliResult = await cli.run({
+      arguments: ["inspect-pe-overlay", path, "--json"],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expect(
+      overlayContract.outputSchema.parse(cliResult.json).normalized_result,
+    ).toEqual(evidence.normalized_result);
+    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
+
+    const tooSmall = await call("inspect_pe_overlay", {
+      path,
+      max_file_bytes: 64,
+    });
+    expect(parseMcpToolError(tooSmall).error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_pe_overlay",
+          control: "max_file_bytes",
+          effective_value: 64,
+        },
+      },
+    });
+
+    const bad = await call("inspect_pe_overlay", { path: "relative.exe" });
+    expect(parseMcpToolError(bad).error).toMatchObject({
+      code: "invalid_request",
+    });
+  },
+);
+
+fileInspectionTest(
+  "advertises inspect_pe_overlay over MCP",
+  async ({ client }) => {
+    await expectInspectionHints(client, "inspect_pe_overlay");
+  },
+);

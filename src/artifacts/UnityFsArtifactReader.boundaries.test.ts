@@ -21,8 +21,6 @@ import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-unity-boundary-", "bundle", bytes);
 
-// A valid two-sequence LZ4 block: one literal, a distance-one match, five final
-// literals. The decoder yields after the large match, before the last sequence.
 const repeatedBlock = (data: Buffer): Buffer => {
   const extra = data.length - 6 - 19;
   const extension = [
@@ -133,8 +131,6 @@ describe("UnityFS declared container bounds", () => {
       blocksInfoCompression: 0,
       blockCompression: 0,
     });
-    // A one-byte unsupported block declares more than the 256 MiB work floor.
-    // Its bytes need not be decoded to reject the declared virtual extent.
     bytes.writeUInt32BE(256 * 1024 * 1024 + 1, 64 + 20);
     bytes.writeUInt16BE(4, 64 + 28);
     const reader = new UnityFsArtifactReader(
@@ -267,9 +263,6 @@ describe("UnityFS per-block decode budget", () => {
       const tableOffset = blocksInfoAtEnd
         ? bytes.length - bytes.readUInt32BE(40)
         : 64;
-      // Keep the produced encoded bytes, then declare a decoded size that
-      // exceeds the decoder allowance. Writers emit one LZMA block for a whole
-      // bundle, so this budget must not erase the directory.
       bytes.writeUInt32BE(64 * 1024 * 1024 + 1, tableOffset + 20);
       const control = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -287,8 +280,6 @@ describe("UnityFS per-block decode budget", () => {
         await control.close();
       }
 
-      // The encoded declaration now exceeds the whole carrier, so it cannot
-      // describe a block even though the same decoded limit still applies.
       bytes.writeUInt32BE(bytes.length, tableOffset + 24);
       const invalid = new UnityFsArtifactReader(await fixture(bytes));
       try {
@@ -311,8 +302,6 @@ describe("UnityFS per-block encoded budget", () => {
       blocksInfoCompression: 0,
       blockCompression: 2,
     });
-    // One byte above the encoded allowance (64 MiB + 64 MiB / 255 + 16),
-    // with the decoded size untouched; a sparse carrier keeps it in range.
     const encoded =
       64 * 1024 * 1024 + Math.floor((64 * 1024 * 1024) / 255) + 17;
     bytes.writeUInt32BE(encoded, 64 + 24);
@@ -369,7 +358,7 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
           reason: "limit",
           boundary: "memory",
         });
-        expect(reads).toHaveBeenCalledTimes(1); // bounded header only
+        expect(reads).toHaveBeenCalledTimes(1);
       } finally {
         try {
           await reader.close();
@@ -389,8 +378,6 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     const tableSize = 20 + 300_000 * 10 + 4;
     bytes.writeUInt32BE(tableSize, 40);
     bytes.writeUInt32BE(tableSize, 44);
-    // Keep the padded data area start inside the carrier so only the row
-    // representation budget can reject this table.
     const file = Buffer.alloc(64 + Math.ceil(tableSize / 16) * 16);
     bytes.subarray(0, 64).copy(file);
     file.writeBigUInt64BE(BigInt(file.length), 32);
@@ -455,13 +442,9 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
         blockCompression: 0,
       },
     );
-    // First path consumes most of the second row. The minimum total table-size
-    // check alone cannot establish each subsequent fixed row's bounds.
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
     const reader = new UnityFsArtifactReader(await fixture(bytes));
     try {
-      // A short read is named as truncation; "malformed" would send a caller to the
-      // structural recovery for a file that is merely cut off.
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
         message: expect.stringContaining("UnityFS is truncated:"),
@@ -514,8 +497,6 @@ it.each([1, 2])(
       flags: 0x40,
     });
     const tableSize = original.readUInt32BE(40);
-    // Insert an empty block between two one-byte plain blocks, preserving
-    // the member's two-byte virtual extent and the directory's exact bounds.
     const emptyBlock = Buffer.alloc(10);
     emptyBlock.writeUInt32BE(1, 4);
     emptyBlock.writeUInt16BE(codec, 8);

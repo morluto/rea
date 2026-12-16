@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { callOk } from "../support/mcp/toolResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -22,36 +27,41 @@ const cases = [
     name: "texture.dds",
     bytes: ddsBc7Fixture(),
     region: "payload.bin",
+    role: "payload",
   },
   {
     format: "glb",
     name: "model.glb",
     bytes: glbFixture(),
     region: "images/0.png",
+    role: "image",
   },
   {
     format: "ktx",
     name: "texture.ktx",
     bytes: ktxFixture(),
     region: "levels/0.bin",
+    role: "level",
   },
   {
     format: "ktx2",
     name: "texture.ktx2",
     bytes: ktx2Fixture(),
     region: "levels/0.bin",
+    role: "data-format-descriptor",
   },
   {
     format: "ktx",
     name: "paletted.ktx",
     bytes: ktxPalettedFixture(),
     region: "levels/0.bin",
+    role: "level",
   },
 ] as const;
 
 cliTest.for(cases)(
-  "reports $format header facts and extracts its regions through the compiled CLI",
-  async ({ format, name, bytes, region }, { cli }) => {
+  "compares $name header and retained region facts across CLI and MCP and extracts its bytes",
+  async ({ format, name, bytes, region, role }, { cli }) => {
     const directory = await createTestTempDirectory("rea-gpu-asset-cli-");
     const source = join(directory, name);
     await writeFile(source, bytes);
@@ -61,10 +71,38 @@ cliTest.for(cases)(
     const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({ kind: format, extent_check: "consistent" });
+    const root = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(root).toMatchObject({ kind: format, extent_check: "consistent" });
+
+    // KTX2 exposes the format descriptor separately from the extracted level.
+    const path = format === "ktx2" ? "dfd.bin" : region;
+    const metadata = graph.occurrences.find(
+      (row) => row.logical_path === path,
+    )?.format_metadata;
+    expect(metadata).toMatchObject({ kind: "gpu-asset-region", role });
+
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.summary.root_format_metadata).toEqual(root);
+      const view = await inspectRetainedOccurrences(
+        call,
+        summary.parent_evidence_id,
+        {
+          logical_paths: [path],
+          fields: ["logical_path", "format_metadata"],
+        },
+      );
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: [{ logical_path: path, format_metadata: metadata }],
+      });
+    } finally {
+      await callOk(call, "close_binary");
+    }
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },

@@ -3,7 +3,6 @@ import { matchesGlob } from "node:path";
 const groupedProjects = (group, projects) =>
   projects.map(({ name, ...settings }) => ({ name, group, ...settings }));
 
-/** Canonical file ownership shared by Vitest and development-test planning. */
 export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
   {
     name: "domain",
@@ -79,7 +78,6 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
 
 const ALL_TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
 
-/** Return the unique Vitest owner for an exact repository-relative test path. */
 export const projectForTest = (testPath) => {
   if (
     typeof testPath !== "string" ||

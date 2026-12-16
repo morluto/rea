@@ -66,7 +66,6 @@ describe("evidence-file source reads", () => {
     if (!fromBundle.ok) throw fromBundle.error;
     expect(parentChecked).toBe(true);
 
-    // A later read must authenticate new bytes rather than reuse a path-based proof.
     await writeFile(
       single,
       JSON.stringify({ ...source, normalized_result: { changed: true } }),
@@ -76,7 +75,6 @@ describe("evidence-file source reads", () => {
       error: { _tag: "EvidenceFileError", reason: "wrong-kind" },
     });
 
-    // Cancellation arriving during an async resolveSelected callback is observed.
     await writeFile(single, JSON.stringify(source));
     const abortController = new AbortController();
     const abortReason = new Error("aborted during async resolveSelected");
@@ -159,7 +157,6 @@ describe("evidence-file source reads", () => {
     if (!selected.ok) throw selected.error;
     expect(selected.value.evidence_id).toBe(capture.evidence_id);
 
-    // Ambiguity and a missing selection are input errors that name the records held.
     const ambiguous = await readEvidenceFileSource(several);
     expect(ambiguous).toMatchObject({
       ok: false,
@@ -181,7 +178,6 @@ describe("evidence-file source reads", () => {
       },
     });
 
-    // An empty bundle has nothing to select, even when an id is named.
     const empty = join(root, "empty.json");
     await writeFile(empty, JSON.stringify(createEvidenceBundle([])));
     for (const named of [undefined, absent])
@@ -195,7 +191,6 @@ describe("evidence-file source reads", () => {
         },
       });
 
-    // Bundle authentication uses the same integrity classification as bundle import.
     const invalid = join(root, "invalid.json");
     await writeFile(invalid, JSON.stringify({ records: [{ hello: 1 }] }));
     expect(await readEvidenceFileSource(invalid)).toMatchObject({
@@ -377,12 +372,6 @@ it("keeps bundle-selection errors useful when operation labels exceed the reply 
 });
 
 describe("malformed Evidence file diagnostics (#8453)", () => {
-  /**
-   * A malformed file can carry tens of thousands of field issues. Projecting all
-   * of them expanded the error past the MCP response budget, which replaced the
-   * typed file error and its path with a transport `resource_constraint`. The
-   * reader now bounds the projected issues and says how many were omitted.
-   */
   const manyIssues = (count: number): Evidence => {
     const source = structuredClone(analysisViewCaptureEvidence());
     return {
@@ -405,8 +394,6 @@ describe("malformed Evidence file diagnostics (#8453)", () => {
     const issues = (result.error as { contentIssues?: readonly unknown[] })
       .contentIssues;
     expect(issues).toBeDefined();
-    // Bounded: far below the 125,000 source issues, and small enough for the
-    // default MCP response budget.
     expect(issues?.length ?? 0).toBeLessThan(1_000);
     expect(Buffer.byteLength(JSON.stringify(issues), "utf8")).toBeLessThan(
       1 << 20,
