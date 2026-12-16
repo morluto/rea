@@ -439,7 +439,6 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  // Closure rows follow the full canonical order, including nonmatching records.
   const bundle = linkSource(
     source,
     traversal === "direct" ? filters.evidence_id : undefined,
