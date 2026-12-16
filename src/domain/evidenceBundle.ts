@@ -134,11 +134,18 @@ const bundleArtifactManifests = (
       previous.architecture === architecture
     )
       continue;
-    const manifest = artifactManifestSchema.parse({
-      digest: { sha256 },
-      format,
-      architecture,
-    });
+    const declaration = { digest: { sha256 }, format, architecture };
+    const known =
+      previous !== undefined &&
+      typeof format === "string" &&
+      (architecture === null || typeof architecture === "string")
+        ? manifests.get(JSON.stringify(declaration))
+        : undefined;
+    if (known !== undefined) {
+      byDigest.set(sha256, known);
+      continue;
+    }
+    const manifest = artifactManifestSchema.parse(declaration);
     byDigest.set(sha256, manifest);
     manifests.set(JSON.stringify(manifest), manifest);
   }
