@@ -42,9 +42,9 @@ Version 7 keeps the code and certificate-chain sizes at offsets 20 and 36, and
 moves the QTI signature, QTI certificate-chain and signature sizes to offsets
 24, 28 and 32. The common metadata follows the header, then come the QTI and
 OEM metadata, the code, the QTI signature and certificate chain, and the
-signature and certificate chain. Version 7 declares no image size, image
-source, destination or pointers, so those fields are null, and REA reads it
-only in an ELF hash segment.
+signature and certificate chain. Version 7 reserves the first word. It
+declares no image ID, image size, image source, destination or pointers, so
+those fields are null. REA reads version 7 only in an ELF hash segment.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:

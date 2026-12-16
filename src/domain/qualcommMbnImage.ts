@@ -54,7 +54,7 @@ export interface QualcommMbnByteRange {
 }
 
 export interface QualcommMbnHeader {
-  readonly imageId: number;
+  readonly imageId: number | null;
   readonly version: MbnVersion;
   readonly imageSource: number | null;
   readonly imageSourceName: null;
@@ -247,7 +247,7 @@ const readRawHeader = (
   if (bytes.length < headerBytes) return { truncatedVersion: version };
   if (version === 7)
     return {
-      imageId: reader.u32(0),
+      imageId: null,
       version,
       imageSource: null,
       imageSourceName: null,

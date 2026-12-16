@@ -12,6 +12,8 @@
 
 ### Fixes
 
+- Inspect Qualcomm MBN version 7 hash segments in ELF images and keep saved inventories from older MBN versions readable. [#18733](https://github.com/morluto/rea/pull/18733). Thanks @viniciusdsandrade.
+
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.

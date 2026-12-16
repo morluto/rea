@@ -269,6 +269,7 @@ it("inventories an MBN v7 hash segment and its metadata regions", async () => {
       header: {
         version: 7,
         header_bytes: 40,
+        image_id: null,
         image_size: null,
         code_size: 144,
         signature_pointer: null,

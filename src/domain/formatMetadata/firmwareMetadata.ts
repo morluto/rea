@@ -747,7 +747,7 @@ export const qualcommMbnMetadataSchema = z.strictObject({
         z.literal(7),
       ]),
       header_bytes: z.union([z.literal(40), z.literal(48)]),
-      image_id: uint32,
+      image_id: uint32.nullable(),
       image_source: uint32.nullable(),
       image_source_name: z
         .enum(["nand", "nor", "emmc", "emmc-user"])
