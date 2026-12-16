@@ -44,7 +44,6 @@ import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
   fixedCeilingConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -61,6 +60,12 @@ import {
   type WebNetworkCapture,
 } from "../../domain/webNetworkCapture.js";
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
+import type { AnalysisSettingsReader } from "../../domain/analysisSettings.js";
+import type { ArtifactMemberCount } from "../../domain/artifactReaderLimits.js";
+import {
+  operationZipMemberCount,
+  zipMemberCountRefusal,
+} from "../../config/artifactMemberCount.js";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
@@ -78,40 +83,55 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "inspect_web_network_capture";
 
-/** One owned snapshot/process/root lifecycle for replaceable historical format decoders. */
+const memberCountRefusal = (
+  format: string,
+  resolved: ArtifactMemberCount | undefined,
+  reply: { readonly message: string; readonly pointer: string },
+): AnalysisError =>
+  resolved === undefined
+    ? new ProviderAdapterError(format, OPERATION, {
+        diagnostics: {
+          phase: "decoder",
+          failure_kind: "member-count",
+          reason: reply.message,
+          pointer: reply.pointer,
+        },
+      })
+    : zipMemberCountRefusal(OPERATION, resolved);
+
 export class HistoricalCaptureDecoder {
   readonly #resources: ArtifactResourceScope;
   readonly #heap: CaptureDecoderHeap;
 
+  readonly createRuntime: () => Promise<
+    Pick<PrivateRuntimeRoot, "path" | "close">
+  >;
+
   constructor(
     readonly adapters: readonly HistoricalCaptureFormatAdapter[],
     readonly environment: Readonly<NodeJS.ProcessEnv>,
-    readonly createRuntime: () => Promise<
-      Pick<PrivateRuntimeRoot, "path" | "close">
-    > = () => PrivateRuntimeRoot.create({ prefix: "rea-web-capture-" }),
-    resources = new ArtifactResourceScope(),
+    createRuntime?: () => Promise<Pick<PrivateRuntimeRoot, "path" | "close">>,
+    resources?: ArtifactResourceScope,
+    readonly settings?: AnalysisSettingsReader,
   ) {
-    this.#resources = resources;
-    // Adapters that launch the Node decoder already carry its parsed heap.
-    // Reuse that fact. This environment is only the fallback when none do,
-    // or when those facts disagree.
+    this.createRuntime =
+      createRuntime ??
+      (() => PrivateRuntimeRoot.create({ prefix: "rea-web-capture-" }));
+    this.#resources = resources ?? new ArtifactResourceScope();
     const shared = sharedCaptureDecoderHeap(adapters);
     this.#heap = shared ?? resolveCaptureDecoderHeap(environment);
   }
 
-  /** Heap the selected adapter launches, or the shared fallback when it has none. */
   #reportedHeap(
     adapter: HistoricalCaptureFormatAdapter | undefined,
   ): CaptureDecoderHeap {
     return adapter?.heap ?? this.#heap;
   }
 
-  /** Retry retained readers and private roots at service shutdown. */
   close(): Promise<void> {
     return this.#resources.close();
   }
 
-  /** Snapshot the selected artifact, decode it offline, and release private credentials and processes. */
   async inspect(
     input: InspectWebNetworkCaptureInput,
     options?: ExecutionOptions,
@@ -189,6 +209,10 @@ export class HistoricalCaptureDecoder {
             bytes: snapshot.bytes.length,
           };
           phase = "decoder";
+          const memberCount =
+            input.format === "saz"
+              ? operationZipMemberCount(this.environment, this.settings)
+              : undefined;
           runtime = await this.createRuntime();
           const snapshotPath = join(runtime.path, "capture.snapshot");
           const requestPath = join(runtime.path, "request.json");
@@ -207,6 +231,9 @@ export class HistoricalCaptureDecoder {
               reply_path: replyPath,
               sensitive_values: input.sensitive_values,
               budgets: captureBudgets(),
+              ...(memberCount === undefined
+                ? {}
+                : { member_count: memberCount.value }),
             }),
             { mode: 0o600, flag: "wx" },
           );
@@ -228,13 +255,10 @@ export class HistoricalCaptureDecoder {
                 input.capture_timeout_ms,
               ),
               diagnosticBytes: 1024 * 1024,
-              // Node adapters declare their V8 heap; the mitmproxy decoder is Python.
               ...(adapter.heap === undefined ? {} : { runtime: "v8" as const }),
             },
             options?.signal === undefined ? {} : { signal: options.signal },
           );
-          // A decoder that survived a failed allocation may still reply; its
-          // reply is not trusted as complete once the limit was reached.
           if (completed.memoryLimitReached === true)
             throw captureMemoryFailure(
               input,
@@ -261,7 +285,6 @@ export class HistoricalCaptureDecoder {
                   message: reply.message,
                 },
               ]);
-            // No capture budget raises a ceiling the decoder's reader named.
             if (reply.reason === "fixed-limit")
               throw fixedCeilingConstraint(
                 OPERATION,
@@ -269,6 +292,8 @@ export class HistoricalCaptureDecoder {
                 reply.message,
                 reply.ceiling,
               );
+            if (reply.reason === "member-count")
+              throw memberCountRefusal(input.format, memberCount, reply);
             const limit = captureLimitForReply(reply.reason);
             if (limit !== undefined) {
               const { parameter, expected } = CAPTURE_LIMITS[limit];
@@ -445,9 +470,6 @@ export class HistoricalCaptureDecoder {
               lease: processLease,
             });
           }
-          // Preparation transfers independent helper/descriptor owners. Keep that
-          // typed stage separate from the decoder supervisor lease above: its
-          // historical error already follows the post-launch completion owner.
           const effectiveCpuSeconds = await recordedDecoderCpuSeconds(
             runtime?.path,
             cause,
@@ -529,7 +551,6 @@ export class HistoricalCaptureDecoder {
           const owner = { kind: "lease" as const, resource: root.path, lease };
           let cause: unknown;
           if (runtimeResources.hasPending) {
-            // Failed child cleanup is retried by the service owner, after active peers settle.
             this.#resources.retain(owner);
             cause = new ProviderCleanupError(
               input.format,
@@ -564,7 +585,6 @@ export class HistoricalCaptureDecoder {
   }
 }
 
-/** One shared parsed heap, when every Node adapter agrees. Disagreement stays unresolved here. */
 const sharedCaptureDecoderHeap = (
   adapters: readonly HistoricalCaptureFormatAdapter[],
 ): CaptureDecoderHeap | undefined => {
@@ -583,7 +603,6 @@ const sharedCaptureDecoderHeap = (
     : undefined;
 };
 
-/** The Node capture decoder runs on this executable; only Node.js enforces its V8 heap flags. */
 const nodeMemoryLimitation = (heap: CaptureDecoderHeap): string => {
   const recovery = captureDecoderHeapRecovery(heap);
   if (NODE_CAPTURE_HEAP_ENFORCED)

@@ -26,10 +26,6 @@ const exhausted = (
   return failure;
 };
 
-/**
- * Count the header prefix the reader parses and every positional read of
- * `handle` against `budget`, failing before the read that would exceed it.
- */
 export const budgetArtifactReads = (
   handle: StableArtifactHandle,
   budget: ArtifactReadBudget,
@@ -55,7 +51,6 @@ export const budgetArtifactReads = (
   };
 };
 
-/** The typed refusal for an exhausted read allowance, or undefined for any other cause. */
 export const artifactReadBudgetConstraint = (
   operation: string,
   cause: unknown,
@@ -75,7 +70,6 @@ export const artifactReadBudgetConstraint = (
     default_value: budget.defaultBytes,
     applies_at: "next_call",
   };
-  const raisable = requiredBytes <= budget.ceilingBytes;
   return new AnalysisResourceConstraintError(
     operation,
     "capacity",
@@ -85,17 +79,10 @@ export const artifactReadBudgetConstraint = (
       cause,
       limit,
       retryable: false,
-      remediationAction: raisable
-        ? `Raise ${budget.parameter} to at least ${String(requiredBytes)} bytes and retry; it bounds the bytes this reader reads, not the file size.`
-        : `The reads this image needs exceed the ${String(budget.ceilingBytes)}-byte ${budget.parameter} ceiling. This release has no runtime override.`,
     },
   );
 };
 
-/**
- * A file larger than the identity pass admits. `max_file_bytes` does not
- * raise this ceiling; it bounds only the bytes the reader reads.
- */
 export const artifactFileCeilingConstraint = (
   operation: string,
   cause: ArtifactReaderFailure,

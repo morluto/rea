@@ -1,4 +1,11 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
+import {
+  hasWindowsReservedFilenameCharacter,
+  hasWindowsTrailingDotOrSpace,
+  isWindowsNullDeviceName,
+  windowsDestinationPathIssue,
+} from "../domain/portablePathSegment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -17,6 +24,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { streamChunkToBuffer } from "./StreamBytes.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import {
   ArtifactPathRegistry,
@@ -25,6 +33,7 @@ import {
   normalizeArtifactPath,
 } from "./ArtifactPaths.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { SafeOutputTreeDestinationRefusal } from "./SafeOutputTreeAdmission.js";
 import { SafeOutputTreeCreationFailure } from "./SafeOutputTreeCreationFailure.js";
@@ -44,14 +53,12 @@ import {
 } from "./SafeOutputTreeIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** One file durably written to an operation-owned output tree. */
 export interface SafeOutputFile {
   readonly relativePath: string;
   readonly sha256: string;
   readonly bytesWritten: number;
 }
 
-/** Cleanup state established while rolling back an uncommitted tree. */
 export type SafeOutputCleanup =
   | { readonly status: "not-required" }
   | { readonly status: "complete"; readonly residualPaths: readonly [] }
@@ -60,11 +67,9 @@ export type SafeOutputCleanup =
       readonly residualPaths: readonly [string, ...string[]];
     };
 
-/** Admit an output root's own syntax before any filesystem effect. */
 const admitOutputRootSyntax = (outputRoot: string): string => {
   if (!isAbsolute(outputRoot))
     throw new SafeOutputTreeDestinationRefusal("Output root must be absolute");
-  // Path syntax follows the host; `platform` selects only the name policy.
   const requested = absoluteCallerPath(outputRoot);
   const name = basename(requested);
   if (name === "." || name === "..")
@@ -72,11 +77,6 @@ const admitOutputRootSyntax = (outputRoot: string): string => {
   return requested;
 };
 
-/**
- * Create a root's missing parents only after its syntax is admitted, so a
- * refused selection leaves no directories behind. A file in the parent path
- * refuses the selection instead of surfacing as a host write failure.
- */
 const createOutputParents = async (outputRoot: string): Promise<void> => {
   const requested = admitOutputRootSyntax(outputRoot);
   await mkdir(dirname(requested), { recursive: true, mode: 0o700 }).catch(
@@ -98,12 +98,6 @@ const createOutputParents = async (outputRoot: string): Promise<void> => {
   );
 };
 
-/**
- * Materialize files in a tree created by this operation.
- *
- * Path identities are revalidated around operations, but Node has no portable
- * descriptor-relative traversal; a syscall-boundary pathname race remains.
- */
 export class SafeOutputTree {
   readonly #registry = new ArtifactPathRegistry();
   readonly #outputRoot: string;
@@ -112,8 +106,8 @@ export class SafeOutputTree {
   readonly #creatingDirectories = new Map<string, Promise<DirectoryIdentity>>();
   readonly #unknownDirectories = new Set<string>();
   readonly #ownedFiles = new Map<string, FileIdentity>();
-  /** Exclusive files awaiting identity admission; admitted identity and handles have separate owners. */
   readonly #pendingFiles = new Map<string, OwnedFileHandle>();
+  readonly #pendingFileIdentity = new Map<string, FileIdentity>();
   readonly #openHandles = new Set<OwnedFileHandle>();
   #published = false;
   #createdRoot = true;
@@ -129,20 +123,11 @@ export class SafeOutputTree {
     this.#outputRoot = outputRoot;
   }
 
-  /**
-   * Exclusively create the destination, or explicitly admit a caller-owned empty
-   * directory. Admission never grants authority to remove that existing root.
-   *
-   * Windows inherits ACLs: mode bits do not establish owner-only access there.
-   * Directory `fchmod`/`fsync` are skipped on Windows because those operations
-   * have no equivalent on the directory descriptor.
-   */
   static async create(
     outputRoot: string,
     platform: NodeJS.Platform = HOST_PLATFORM.platform,
     options: {
       readonly acceptExistingEmpty?: boolean;
-      /** Create missing parents, after the root's own syntax is admitted. */
       readonly createParents?: boolean;
     } = {},
   ): Promise<SafeOutputTree> {
@@ -165,8 +150,6 @@ export class SafeOutputTree {
     try {
       const rootIdentity = await readDirectoryIdentity(canonicalOutput).catch(
         (cause: unknown) => {
-          // An accepted existing root that is not a directory refuses the
-          // selection itself; a root this call created was replaced by a host race.
           if (
             !created &&
             cause instanceof ArtifactReaderFailure &&
@@ -183,21 +166,27 @@ export class SafeOutputTree {
         throw new SafeOutputTreeDestinationRefusal(
           "Output directory is not empty",
         );
-      if (created)
-        await tree.#secureCreatedDirectory(canonicalOutput, rootIdentity);
-      await assertPathIdentity(canonicalOutput, rootIdentity);
+      if (created) {
+        tree.#rootIdentity = await tree.#secureCreatedDirectory(
+          canonicalOutput,
+          rootIdentity,
+        );
+      }
+      await assertPathIdentity(canonicalOutput, tree.#rootIdentity);
       return tree;
     } catch (cause: unknown) {
+      // The caller still owns this directory. A refusal must not hand back a
+      // tree whose rollback treats the caller's files as an unowned remainder.
+      if (!created && cause instanceof SafeOutputTreeDestinationRefusal)
+        throw cause;
       throw new SafeOutputTreeCreationFailure(cause, tree);
     }
   }
 
-  /** Read-only early admission; create() still rechecks and acquires exclusively. */
   static async checkDestination(outputRoot: string): Promise<void> {
     const { canonicalOutput } = await this.resolveDestination(outputRoot);
     const existing = await lstat(canonicalOutput).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
+      if (systemCodeFromError(cause) === "ENOENT") return undefined;
       if (
         cause instanceof Error &&
         "code" in cause &&
@@ -228,15 +217,12 @@ export class SafeOutputTree {
     });
   }
 
-  /** Resolve an admissible parent without acquiring output; create rechecks it. */
   static async resolveDestination(outputRoot: string) {
     const requested = admitOutputRootSyntax(outputRoot);
     const name = basename(requested);
     let parent: string;
     try {
       const selectedParent = dirname(requested);
-      // Darwin realpath can collapse file/.. despite stat rejecting that
-      // traversal. Admit the selected directory before canonicalizing it.
       if (!(await stat(selectedParent)).isDirectory())
         throw new SafeOutputTreeDestinationRefusal(
           "Output parent must be a directory",
@@ -267,7 +253,6 @@ export class SafeOutputTree {
     return this.#outputRoot;
   }
 
-  /** The output was durably committed, even if descriptor cleanup later failed. */
   get published(): boolean {
     return this.#published;
   }
@@ -276,7 +261,6 @@ export class SafeOutputTree {
     return structuredClone(this.#cleanup);
   }
 
-  /** Stream one regular file with exact byte and digest verification. */
   async write(
     relativePath: string,
     source: Readable,
@@ -316,7 +300,7 @@ export class SafeOutputTree {
       });
       const ownedHandle = this.#trackHandle(handle);
       this.#pendingFiles.set(destination, ownedHandle);
-      const fileIdentity = await readFileIdentity(
+      let fileIdentity = await readFileIdentity(
         ownedHandle.handle,
         destination,
       );
@@ -325,11 +309,22 @@ export class SafeOutputTree {
       this.#pendingFiles.delete(destination);
       if (this.platform !== "win32") {
         await ownedHandle.handle.chmod(0o600);
-        if (((await ownedHandle.handle.stat()).mode & 0o777) !== 0o600)
+        const postFileStat = await ownedHandle.handle.stat({ bigint: true });
+        if (postFileStat.dev !== fileIdentity.dev)
+          throw new ArtifactReaderFailure(
+            "path",
+            `Extraction file identity changed: ${destination}`,
+          );
+        if ((postFileStat.mode & 0o777n) !== 0o600n)
           throw new ArtifactReaderFailure(
             "path",
             "Could not establish private output file permissions",
           );
+        fileIdentity = {
+          dev: postFileStat.dev,
+          ino: postFileStat.ino,
+        };
+        this.#ownedFiles.set(destination, fileIdentity);
       }
       const hash = createHash("sha256");
       let bytes = 0;
@@ -345,7 +340,15 @@ export class SafeOutputTree {
           );
         bytes += chunk.length;
         hash.update(chunk);
-        await writeAll(ownedHandle.handle, chunk);
+        await writeFileHandleChunk(
+          ownedHandle.handle,
+          chunk,
+          () =>
+            new ArtifactReaderFailure(
+              "unavailable",
+              "Output stopped accepting bytes",
+            ),
+        );
       }
       if (bytes !== expected.bytes)
         throw new ArtifactReaderFailure(
@@ -397,14 +400,12 @@ export class SafeOutputTree {
     }
   }
 
-  /** Sync files' containing directories from children to root, then publish the root in its parent. */
   async commit(signal?: AbortSignal): Promise<void> {
     this.#assertWritable();
     abortIfNeeded(signal);
     await this.#assertOwnedDirectories();
     await this.#assertExactEntries();
     abortIfNeeded(signal);
-    // Windows has no directory fsync; file contents are already synced in write().
     if (this.platform === "win32") {
       this.#published = true;
       return;
@@ -423,8 +424,6 @@ export class SafeOutputTree {
           readonly cause: unknown;
         } = { kind: "synced" };
     try {
-      // A directory's entries become durable before its parent publishes the
-      // child directory name. Keep only one nested descriptor open at a time.
       const directories = [...this.#nestedDirectories].reverse();
       directories.push([this.#outputRoot, this.#requireRootIdentity()]);
       for (const [path, identity] of directories) {
@@ -484,7 +483,6 @@ export class SafeOutputTree {
     }
   }
 
-  /** Remove only this operation's unsealed tree and verify absence. */
   async rollback(): Promise<SafeOutputCleanup> {
     if (this.#published) {
       await this.closeHandles();
@@ -497,9 +495,31 @@ export class SafeOutputTree {
       residualPaths: [basename(this.#outputRoot)],
     };
     let removalFailure: unknown;
+    let admitFailure: unknown;
     try {
       await this.#admitPendingFiles();
-      await this.closeHandles();
+    } catch (cause: unknown) {
+      admitFailure = cause;
+    }
+    let closeFailure: unknown;
+    try {
+      await (admitFailure === undefined
+        ? this.closeHandles()
+        : this.#closeAdmittedHandles());
+    } catch (cause: unknown) {
+      closeFailure = cause;
+    }
+    if (admitFailure !== undefined) {
+      throw ArtifactReaderFailure.withCleanup(
+        admitFailure,
+        ArtifactReaderFailure.cleanupObservation(
+          closeFailure ?? admitFailure,
+          this.#outputRoot,
+        ),
+      );
+    }
+    try {
+      if (closeFailure !== undefined) throw closeFailure;
       await this.#assertOwnedDirectories();
       await removeOwnedTree({
         outputRoot: this.#outputRoot,
@@ -544,8 +564,8 @@ export class SafeOutputTree {
   async #secureCreatedDirectory(
     path: string,
     identity: DirectoryIdentity,
-  ): Promise<void> {
-    if (this.platform === "win32") return;
+  ): Promise<DirectoryIdentity> {
+    if (this.platform === "win32") return identity;
     const stagingHandle = this.#trackHandle(
       await open(path, constants.O_RDONLY | constants.O_DIRECTORY).catch(
         async (cause: unknown) => {
@@ -555,8 +575,6 @@ export class SafeOutputTree {
             cause.code !== "EACCES"
           )
             throw cause;
-          // Owner-read can be masked at mkdir; repair only the proven created
-          // directory under the same portable pathname-race boundary.
           await assertPathIdentity(path, identity);
           await chmod(path, 0o700);
           await assertPathIdentity(path, identity);
@@ -565,19 +583,25 @@ export class SafeOutputTree {
       ),
     );
     let setup:
-      | { readonly kind: "ready" }
+      | { readonly kind: "ready"; readonly identity: DirectoryIdentity }
       | {
           readonly kind: "failed";
           readonly cause: unknown;
-        } = { kind: "ready" };
+        } = { kind: "ready", identity };
     try {
       await assertHandleIdentity(stagingHandle.handle, identity, path);
       await stagingHandle.handle.chmod(0o700);
-      if (((await stagingHandle.handle.stat()).mode & 0o777) !== 0o700)
+      const postStat = await stagingHandle.handle.stat({ bigint: true });
+      if (postStat.dev !== identity.dev) throw replacedDirectory(path);
+      if ((postStat.mode & 0o777n) !== 0o700n)
         throw new ArtifactReaderFailure(
           "path",
           "Could not establish owner access to output directory",
         );
+      setup = {
+        kind: "ready",
+        identity: { dev: postStat.dev, ino: postStat.ino },
+      };
     } catch (cause: unknown) {
       setup = { kind: "failed", cause };
     }
@@ -592,6 +616,7 @@ export class SafeOutputTree {
       throw closeCause;
     }
     if (setup.kind === "failed") throw setup.cause;
+    return setup.identity;
   }
 
   async #prepareParent(
@@ -621,7 +646,7 @@ export class SafeOutputTree {
         const existingIdentity = this.#nestedDirectories.get(current);
         if (existingIdentity === undefined) throw replacedDirectory(current);
         await assertPathIdentity(current, existingIdentity);
-      } else {
+      } else if (!this.#nestedDirectories.has(current)) {
         const ensureDir = async (): Promise<DirectoryIdentity> => {
           const creation = await mkdir(current, { mode: 0o700 }).then(
             () => ({ kind: "created" }) as const,
@@ -640,10 +665,7 @@ export class SafeOutputTree {
               logicalPath,
               creation.cause,
             );
-            const known = this.#nestedDirectories.get(current);
-            if (known === undefined) throw replacedDirectory(current);
-            await assertPathIdentity(current, known);
-            return known;
+            throw replacedDirectory(current);
           }
           const createdIdentity = await readDirectoryIdentity(current).catch(
             (cause: unknown) => {
@@ -652,8 +674,12 @@ export class SafeOutputTree {
             },
           );
           this.#nestedDirectories.set(current, createdIdentity);
-          await this.#secureCreatedDirectory(current, createdIdentity);
-          return createdIdentity;
+          const securedIdentity = await this.#secureCreatedDirectory(
+            current,
+            createdIdentity,
+          );
+          this.#nestedDirectories.set(current, securedIdentity);
+          return securedIdentity;
         };
         const pending = ensureDir();
         this.#creatingDirectories.set(current, pending);
@@ -737,10 +763,23 @@ export class SafeOutputTree {
     this.#openHandles.delete(owner);
   }
 
-  /** Release descriptors without deleting an inspectable partial output tree. */
   async closeHandles(): Promise<void> {
+    await this.#closeOpenHandles();
+  }
+
+  async #closeAdmittedHandles(): Promise<void> {
+    const retain = new Set<OwnedFileHandle>();
+    for (const [path, owner] of this.#pendingFiles)
+      if (!this.#pendingFileIdentity.has(path)) retain.add(owner);
+    await this.#closeOpenHandles(retain);
+  }
+
+  async #closeOpenHandles(
+    retain?: ReadonlySet<OwnedFileHandle>,
+  ): Promise<void> {
     const failures: unknown[] = [];
     for (const owner of this.#openHandles) {
+      if (retain?.has(owner) === true) continue;
       try {
         await this.#closeHandle(owner);
       } catch (cause: unknown) {
@@ -755,9 +794,14 @@ export class SafeOutputTree {
     for (const [path, owner] of this.#pendingFiles) {
       let identity = this.#ownedFiles.get(path);
       if (identity === undefined) {
-        identity = await readFileIdentity(owner.handle, path);
+        identity = this.#pendingFileIdentity.get(path);
+        if (identity === undefined) {
+          identity = await readFileIdentity(owner.handle, path);
+          this.#pendingFileIdentity.set(path, identity);
+        }
         await assertFilePathIdentity(path, identity);
         this.#ownedFiles.set(path, identity);
+        this.#pendingFileIdentity.delete(path);
       }
       this.#pendingFiles.delete(path);
     }
@@ -773,51 +817,48 @@ type DirectoryLineageEntry = {
   readonly identity: DirectoryIdentity;
 };
 
-const writeAll = async (
-  handle: Awaited<ReturnType<typeof open>>,
-  chunk: Buffer,
-): Promise<void> => {
-  let offset = 0;
-  while (offset < chunk.length) {
-    const { bytesWritten } = await handle.write(
-      chunk,
-      offset,
-      chunk.length - offset,
-    );
-    if (bytesWritten === 0)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        "Output stopped accepting bytes",
-      );
-    offset += bytesWritten;
-  }
-};
-
 const normalizeDestinationPath = (
   relativePath: string,
   platform: NodeJS.Platform,
 ): string => {
   const path = normalizeArtifactPath(relativePath);
-  if (platform === "win32" && path.includes("\\"))
-    throw new ArtifactReaderFailure(
-      "path",
-      `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; backslashes denote path separators.`,
-    );
-  if (platform === "win32" && path.includes(":"))
-    throw new ArtifactReaderFailure(
-      "path",
-      `Windows destination cannot materialize artifact path as a regular file: ${path}; ':' denotes alternate data stream syntax.`,
-    );
-  if (platform === "win32" && /[\u0001-\u001f]/u.test(path))
-    throw new ArtifactReaderFailure(
-      "path",
-      `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`,
-    );
+  if (platform === "win32") {
+    const issue = windowsDestinationPathIssue(path);
+    if (issue === "backslash")
+      throw new ArtifactReaderFailure(
+        "path",
+        `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; backslashes denote path separators.`,
+      );
+    if (issue === "colon")
+      throw new ArtifactReaderFailure(
+        "path",
+        `Windows destination cannot materialize artifact path as a regular file: ${path}; ':' denotes alternate data stream syntax.`,
+      );
+    if (issue === "control")
+      throw new ArtifactReaderFailure(
+        "path",
+        `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`,
+      );
+    if (hasWindowsReservedFilenameCharacter(path))
+      throw new DestinationPathUnrepresentableFailure(path, {});
+    if (path.split("/").some(hasWindowsTrailingDotOrSpace))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
+    if (path.split("/").some(isWindowsNullDeviceName))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths open a name that is exactly NUL as the null device, so other programs would read nothing or fail to delete it. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
+  }
   return path;
 };
 
 const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact extraction cancelled",
@@ -833,7 +874,6 @@ const isCancellationFailure = (
 const isAlreadyExists = (cause: unknown): boolean =>
   cause instanceof Error && "code" in cause && cause.code === "EEXIST";
 
-/** Fail when this directory already holds another spelling of the requested segment. */
 const throwIfDestinationCaseCollision = async (
   parentDirectory: string,
   logicalPath: string,

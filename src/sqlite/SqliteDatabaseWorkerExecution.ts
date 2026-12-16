@@ -2,7 +2,7 @@ import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { safeParseUtf8Json } from "../domain/safeJson.js";
 import {
   bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   completedStableArtifact,
   readStableArtifact,
   ArtifactReaderFailure,
@@ -25,8 +25,6 @@ import {
   AnalysisTargetFailureError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import {
   sqliteDatabaseSchema,
@@ -48,6 +46,7 @@ import {
   SQLITE_WORKER_HEAP_BYTES,
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 
 const operation = "inspect_sqlite_database";
 const {
@@ -82,18 +81,15 @@ const replySchema = z.discriminatedUnion("ok", [
     }),
   ]),
 ]);
-/** Replaceable launcher retains the shared owned-process supervision boundary. */
 export type SqliteWorkerLauncher = NonNullable<
   Parameters<typeof runOwnedCommand>[2]
 >["launcher"];
 
-/** Validated worker facts and the exact reply descriptor's finalization outcome. */
 interface SqliteWorkerInspection {
   readonly inspection: z.output<typeof inspectionSchema>;
   readonly finalization: AnalysisError | undefined;
 }
 
-// Each input rejection names the caller argument that requires correction.
 const rejectedArgument = {
   unsupported: "path",
   selection: "table",
@@ -167,9 +163,16 @@ const rejectedReply = (
       {
         capturedOutput,
         diagnostics: { selected_path: selectedPath },
-        retryable: false,
-        remediationAction:
-          "The SQLite value/record, SQL statement and worker JSON reply allowances are each fixed at 16 MiB; this refusal does not identify which was exceeded. worker_timeout_ms and client deadlines do not raise them. If it preserves the requested facts, select exact columns, reduce row_limit, or use schema_scope: inventory instead of database. This worker refusal leaves no completed Evidence to retrieve. Do not repeat the unchanged request or truncate required database bytes.",
+        ...fixedAllowanceOptions(
+          "The SQLite value/record, SQL statement and worker reply allowance",
+          "bytes",
+          {
+            limit: SQLITE_DATABASE_LIMITS.outputBytes,
+            unit: "bytes",
+            narrowing:
+              "This refusal does not identify which of the three allowances was exceeded, and worker_timeout_ms does not raise them; if it preserves the requested facts, select exact columns, reduce row_limit, or use schema_scope: inventory instead of database.",
+          },
+        ),
       },
     );
   if (reply.reason === "column-limit")
@@ -184,17 +187,22 @@ const rejectedReply = (
       {
         capturedOutput,
         diagnostics: { selected_path: selectedPath },
-        retryable: false,
-        remediationAction: `The selected database is readable; only the combined projection exceeded this connection's native result-column limit. Request at most ${String(reply.engine_column_limit)} columns per call, splitting wider facts across calls, or omit table to inspect stored declarations with schema_scope: database. The limit belongs to SQLite's connection, so worker_timeout_ms and client deadlines do not raise it. Do not repeat the unchanged request.`,
+        ...fixedAllowanceOptions(
+          "SQLite's result-column limit for this connection",
+          "count",
+          {
+            limit: reply.engine_column_limit,
+            unit: "columns",
+            narrowing: `The database is readable; request at most ${String(reply.engine_column_limit)} columns per call, splitting wider facts across calls, or omit table to inspect stored declarations with schema_scope: database.`,
+          },
+        ),
       },
     );
-  // SQLite established that the selected snapshot's bytes are not a valid
-  // database: a target refusal at the caller's path, not a bad argument.
-  if (reply.reason === "malformed")
+  if (reply.reason === "malformed" || reply.reason === "unrecognized")
     return new AnalysisTargetFailureError(
       operation,
       selectedPath,
-      { kind: "malformed", format: "sqlite", detail: reply.message },
+      { kind: reply.reason, format: "sqlite", detail: reply.message },
       { capturedOutput },
     );
   const argument = rejectedArgument[reply.reason];
@@ -202,7 +210,6 @@ const rejectedReply = (
     {
       path: [argument],
       reason: "invalid_format",
-      // The worker sees only the private snapshot, so name the caller's selection here.
       message:
         argument === "path"
           ? `Selected SQLite database is invalid (${reply.message}): ${selectedPath}`
@@ -211,7 +218,6 @@ const rejectedReply = (
   ]);
 };
 
-/** Execute only the private snapshot and validate the bounded worker protocol. */
 export const executeSqliteDatabaseWorker = async (request: {
   readonly input: InspectSqliteDatabaseInput;
   readonly root: string;
@@ -304,11 +310,6 @@ export const executeSqliteDatabaseWorker = async (request: {
   return { inspection: reply.inspection, finalization };
 };
 
-/**
- * How a failed worker-reply read is reported. The shared classifier keeps a
- * typed failure, the read's cancellation and its unresolved cleanup; anything
- * else means the owned worker's reply is missing or malformed.
- */
 const sqliteReplyReadDialect = (
   capturedOutput: AnalysisCapturedOutput,
 ): ProviderFailureDialect => ({
@@ -323,7 +324,6 @@ const sqliteReplyReadDialect = (
     ),
 });
 
-/** Stable bytes remain usable when only their descriptor's final close failed. */
 const sqliteReplyCompletionFailure = (
   cause: ArtifactReaderFailure,
   capturedOutput: AnalysisCapturedOutput,
@@ -341,15 +341,12 @@ const sqliteReplyCompletionFailure = (
   );
   bindArtifactFileCleanup(cause, cleanup);
   if (cause.reason !== "cancelled") return cleanup;
-  const cancellation = cancelledBy(
-    operation,
-    carriedReason(artifactFileCancellationCause(cause)),
-    { capturedOutput },
-  );
+  const cancellation = artifactFileCancellationError(operation, cause, {
+    capturedOutput,
+  });
   return analysisErrorWithCleanupDependencies(cancellation, cleanup, operation);
 };
 
-/** A malformed reply or producer refusal stays primary over its later close. */
 export const sqliteReplyFinalizationFailure = (
   primary: AnalysisError,
   finalization: AnalysisError | undefined,

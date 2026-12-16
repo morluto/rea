@@ -1,5 +1,7 @@
 import {
+  globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
   registerMcpClientsOnHost,
 } from "../../tests/fixtures/mcpRegistration.js";
 import {
@@ -8,7 +10,6 @@ import {
   readFile,
   readdir,
   rename,
-  rm,
   stat,
   symlink,
   writeFile,
@@ -26,30 +27,14 @@ beforeEach(() => {
 });
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { mcpClientRegistrationWritten } from "./McpClientRegistration.js";
-import {
-  mcpClientRegistrationProfile,
-  resolveMcpRegistrationClients,
-  type McpRegistrationClient,
-} from "./McpRegistrationCatalog.js";
+import { resolveMcpRegistrationClients } from "./McpRegistrationCatalog.js";
 import { withClientConfigurationTransaction } from "./ClientConfigurationTransaction.js";
 
-const clientFor = (
-  path: string,
-  format: McpRegistrationClient["format"] = "amp",
-  id: McpRegistrationClient["id"] = "amp",
-): McpRegistrationClient => ({
-  id,
-  registrationProfile: mcpClientRegistrationProfile(id),
-  displayName: id,
-  configPath: path,
-  format,
-  scope: "global",
-});
 const register = (
   path: string,
   launcher: { command: string; args: readonly string[] },
   signal?: AbortSignal,
-) => registerMcpClientOnHost(clientFor(path), launcher, signal, resources);
+) => registerMcpClientOnHost(globalClient(path), launcher, signal, resources);
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import * as regularReads from "../process/RegularFileRead.js";
 
@@ -280,14 +265,12 @@ it("selects Goose, Zed and Cline extension native settings paths for their platf
       environment: { XDG_CONFIG_HOME: "/custom" },
       expected: "/custom/zed/settings.json",
     },
-    // Zed's dirs::config_dir ignores a relative XDG_CONFIG_HOME.
     {
       agent: "zed",
       platform: "linux" as const,
       environment: { XDG_CONFIG_HOME: "relative" },
       expected: "/home/user/.config/zed/settings.json",
     },
-    // The Cline extension stores settings in VS Code's selected user data.
     {
       agent: "cline",
       platform: "linux" as const,
@@ -365,7 +348,6 @@ it("refuses global Junie registration when known configuration disables or obscu
   expect(await register({})).toMatchObject({ ok: true });
   await writeFile(config, JSON.stringify({ "mcp-default-locations": "no" }));
   expect(await register({})).toMatchObject({ ok: false });
-  // Junie reads strict JSON, so a document it cannot load decides nothing.
   for (const source of [
     '{ // comment\n "mcp-default-locations": true }',
     '{ "mcp-default-locations": true, }',
@@ -396,8 +378,6 @@ it("selects an absolute JUNIE_HOME and refuses a relative one before writing", a
   expect(absolute.value[0]?.configPath).toBe(
     join(selectedHome, "mcp", "mcp.json"),
   );
-  // Junie resolves a relative home against its own working directory, which
-  // REA cannot know; resolving it against `cwd` would write the wrong file.
   const relative = await select("selected-junie");
   expect(relative).toMatchObject({
     ok: false,
@@ -410,12 +390,7 @@ it("selects an absolute JUNIE_HOME and refuses a relative one before writing", a
     lstat(join(home, "selected-junie", "mcp")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
-const settingsFixture = async (original?: string) => {
-  const directory = await createTestTempDirectory("rea-amp-writer-");
-  const path = join(directory, "settings.json");
-  if (original !== undefined) await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-amp-writer-");
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -564,7 +539,6 @@ describe("Registration cancellation and mixed outcomes", () => {
       _tag: "AnalysisCancelledError",
       diagnostics: { configured: true },
     });
-    // Callers that warn about written settings still see this write.
     expect(mcpClientRegistrationWritten(result)).toBe(true);
     expect(
       mcpClientRegistrationWritten(
@@ -594,7 +568,7 @@ describe("Registration cancellation with independent failures", () => {
       },
     );
     const outcomes = await registerMcpClientsOnHost(
-      [clientFor(first.path), clientFor(second.path)],
+      [globalClient(first.path), globalClient(second.path)],
       launcher,
       controller.signal,
       resources,
@@ -630,7 +604,7 @@ describe("Registration cancellation with independent failures", () => {
         throw new Error("Unexpected staging owner");
       });
     const outcomes = await registerMcpClientsOnHost(
-      [clientFor(first.path), clientFor(second.path)],
+      [globalClient(first.path), globalClient(second.path)],
       launcher,
       controller.signal,
       resources,
@@ -686,8 +660,8 @@ describe("Registration cancellation and sibling outcomes", () => {
     const bad = await settingsFixture("null");
     const good = await settingsFixture("{}");
     const clients = [
-      clientFor(bad.path),
-      clientFor(good.path, "json", "cursor"),
+      globalClient(bad.path),
+      globalClient(good.path, "json", "cursor"),
     ];
     const outcomes = await registerMcpClientsOnHost(
       clients,
@@ -801,7 +775,6 @@ describe("Client registration publication recovery", () => {
           throw new Error("fixture first staging cleanup denied");
         return originalClose.call(this);
       });
-    // Observe forbidden nested admission without leaving a self-waiting test.
     const originalRun = resources.run.bind(resources);
     let activeAdmission = false;
     let nestedAdmissions = 0;
@@ -827,9 +800,9 @@ describe("Client registration publication recovery", () => {
       let projected: readonly string[];
       {
         const clients = [
-          clientFor(first.path),
+          globalClient(first.path),
           {
-            ...clientFor(second.path, "kilo", "kilo-code"),
+            ...globalClient(second.path, "kilo", "kilo-code"),
             configPaths: [lower, second.path],
           },
         ];
@@ -904,4 +877,44 @@ it("refuses a semantic no-op when the admitted file was replaced with identical 
   expect(await register(path, launcher)).toMatchObject({ ok: false });
   expect(replaced).toBe(true);
   expect(await readFile(path, "utf8")).toBe(original);
+});
+
+it("canonicalizes an existing Muse legacy selector through MCP registration", async () => {
+  const home = await createTestTempDirectory("rea-muse-legacy-registration-");
+  const path = join(home, "settings.json");
+  const original = {
+    schema_version: 1,
+    mcpServers: {
+      peer: { command: "peer" },
+      rea: {
+        command: "old",
+        transport: "stdio",
+        env: { KEEP: "1" },
+        cwd: "/fixture",
+        required: false,
+      },
+    },
+  };
+  await writeFile(path, JSON.stringify(original));
+  const result = await registerMcpClientOnHost(
+    globalClient(path, "muse", "muse-code"),
+    { command: "rea", args: ["mcp"] },
+    undefined,
+    resources,
+  );
+  expect(result.ok).toBe(true);
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+    ...original,
+    mcpServers: {
+      ...original.mcpServers,
+      rea: {
+        command: "rea",
+        args: ["mcp"],
+        type: "stdio",
+        env: { KEEP: "1" },
+        cwd: "/fixture",
+        required: false,
+      },
+    },
+  });
 });

@@ -1,7 +1,11 @@
+import { projectView as project } from "../../../tests/fixtures/projectAnalysisView.js";
+import {
+  androidPackageComponent as component,
+  androidPackageReport as report,
+} from "../../../tests/fixtures/androidPackageReport.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
-import type { JsonValue } from "../jsonValue.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -10,84 +14,6 @@ import {
 } from "./summarySchemas/androidSummarySchemas.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
-const component = (name: string, extra: Record<string, JsonValue> = {}) => ({
-  kind: "activity",
-  declared_name: name,
-  name,
-  exported: null,
-  exported_default: null,
-  permission: null,
-  permission_source: "none",
-  intent_filter_count: 0,
-  actions: [] as string[],
-  categories: [],
-  foreground_service_type: null,
-  authorities: null,
-  target_activity: null,
-  declaration_coverage: "complete",
-  declaration_index: 0,
-  location: null,
-  enabled: null,
-  enabled_declaration: null,
-  process: null,
-  grant_uri_permissions: null,
-  grant_uri_permissions_declaration: null,
-  intent_filters: [],
-  meta_data: [],
-  ...extra,
-});
-const report = (
-  items = [
-    component("example.One", {
-      declared_name: ".One",
-      exported: true,
-      actions: ["VIEW"],
-      declaration_index: 10,
-      declaration_coverage: "complete",
-    }),
-    component("example.Boot", {
-      kind: "receiver",
-      exported_default: true,
-      actions: ["BOOT"],
-      declaration_index: 20,
-    }),
-    component("example.One", {
-      declared_name: ".One",
-      exported: false,
-      actions: ["VIEW"],
-      declaration_index: 30,
-      declaration_coverage: "partial",
-    }),
-  ],
-) => ({
-  engine: {
-    name: "jadx",
-    version: null,
-    artifact_sha256: "e".repeat(64),
-    source_revision: null,
-    worker_count: 1,
-    heap_limit_mib: null,
-  },
-  package_name: "example",
-  version_name: null,
-  version_code: null,
-  min_sdk: null,
-  target_sdk: "35",
-  permissions: [],
-  manifest: {
-    status: "complete",
-    text: "<manifest/>",
-    reported_total_bytes: 11,
-  },
-  components: {
-    status: "partial",
-    items,
-    limitations: ["Producer component limit"],
-  },
-  class_count: 3,
-  resource_count: 0,
-  signature_verification: "not_performed",
-});
 const parent = (value = report()): AnalysisViewParent => {
   const evidence = createEvidence(
     { path: "/retained.apk", sha256: "a".repeat(64), format: "apk" },
@@ -108,30 +34,26 @@ const parent = (value = report()): AnalysisViewParent => {
     limitations: evidence.limitations,
   };
 };
-const project = (source: AnalysisViewParent, view: unknown) => {
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse(view),
+
+const componentPage = (
+  source: AnalysisViewParent,
+  selection: Record<string, unknown>,
+) =>
+  androidComponentsViewResultSchema.parse(
+    project(source, { kind: "android", facet: "components", ...selection }),
   );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
 
 it("keeps parent ordinals, duplicate declarations and coverage after filtering, paging and field selection", () => {
   const source = parent();
   const before = JSON.stringify(source);
-  const page = androidComponentsViewResultSchema.parse(
-    project(source, {
-      kind: "android",
-      facet: "components",
-      names: [".One"],
-      actions: ["VIEW"],
-      kinds: ["activity"],
-      offset: 1,
-      limit: 1,
-      fields: ["name", "declaration_index"],
-    }),
-  );
+  const page = componentPage(source, {
+    names: [".One"],
+    actions: ["VIEW"],
+    kinds: ["activity"],
+    offset: 1,
+    limit: 1,
+    fields: ["name", "declaration_index"],
+  });
   expect(page.items).toEqual([
     {
       source_index: 2,
@@ -206,14 +128,7 @@ it("counts explicit exported declarations separately from defaults and declarati
     exported_defaults: { true: 1, false: 0, unknown: 2 },
     declaration_coverage: { complete: 2, partial: 1 },
   });
-  const explicit = androidComponentsViewResultSchema.parse(
-    project(source, {
-      kind: "android",
-      facet: "components",
-      exported: true,
-      fields: [],
-    }),
-  );
+  const explicit = componentPage(source, { exported: true, fields: [] });
   expect(explicit.items.map((row) => row.source_index)).toEqual([0]);
   const unknown = androidComponentSummaryViewResultSchema.parse(
     project(source, {
@@ -233,9 +148,7 @@ it("preserves partial source coverage on empty filtered pages and never turns em
     { kinds: [] },
     { actions: ["absent"] },
   ]) {
-    const page = androidComponentsViewResultSchema.parse(
-      project(parent(), { kind: "android", facet: "components", ...selection }),
-    );
+    const page = componentPage(parent(), selection);
     expect(page.items).toEqual([]);
     expect(page.coverage.total).toBe(0);
     expect(page.source_status).toBe("partial");
@@ -261,9 +174,7 @@ it("bounds selected row serialization and lets field selection recover without c
   expect(projectAnalysisError(wide.error).remediation.action).toContain(
     "select fewer fields",
   );
-  const small = androidComponentsViewResultSchema.parse(
-    project(source, { kind: "android", facet: "components", fields: ["name"] }),
-  );
+  const small = componentPage(source, { fields: ["name"] });
   expect(small.items).toEqual([
     { source_index: 0, name: "large.Class", declaration_coverage: "complete" },
   ]);
@@ -277,14 +188,7 @@ it("returns a resumable byte-limited page instead of silently omitting later row
       ),
     ),
   );
-  const first = androidComponentsViewResultSchema.parse(
-    project(source, {
-      kind: "android",
-      facet: "components",
-      limit: 3,
-      fields: ["process"],
-    }),
-  );
+  const first = componentPage(source, { limit: 3, fields: ["process"] });
   expect(first.byte_limited).toBe(true);
   expect(first.items.map((row) => row.source_index)).toEqual([0, 1]);
   expect(first.coverage).toMatchObject({
@@ -292,15 +196,11 @@ it("returns a resumable byte-limited page instead of silently omitting later row
     next_offset: 2,
     exhausted: false,
   });
-  const last = androidComponentsViewResultSchema.parse(
-    project(source, {
-      kind: "android",
-      facet: "components",
-      offset: 2,
-      limit: 3,
-      fields: ["process"],
-    }),
-  );
+  const last = componentPage(source, {
+    offset: 2,
+    limit: 3,
+    fields: ["process"],
+  });
   expect(last.items.map((row) => row.source_index)).toEqual([2]);
   expect(last.coverage.exhausted).toBe(true);
 });

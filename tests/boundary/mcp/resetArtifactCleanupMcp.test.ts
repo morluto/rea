@@ -1,5 +1,5 @@
+import { successfulTool as call } from "../../support/mcp/mcpFixture.js";
 import type { Client } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -20,18 +20,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const call = async (
-  client: Client,
-  name: string,
-  arguments_: Record<string, unknown> = {},
-): Promise<CallToolResult> => {
-  const reply = await client.callTool({ name, arguments: arguments_ });
-  expect(reply.isError, `${name}: ${JSON.stringify(reply.content)}`).not.toBe(
-    true,
-  );
-  return reply;
-};
 
 const currentBundle = async (client: Client) =>
   parseMcpEvidenceBundle(await call(client, "get_evidence_bundle"));
@@ -107,16 +95,12 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
       },
     },
   );
-  // The mixed-owner control simulates only the existing process scope's retry
-  // result; it never launches or signals a target.
   const retryProcess = vi
     .spyOn(ProcessCaptureResourceScope.prototype, "retryCleanup")
     .mockImplementation(async function (this: ProcessCaptureResourceScope) {
       if (!processCleanupAllowed) throw processFailure;
       await originalProcessRetry.call(this);
     });
-  // Only the final cleanup fault is simulated. Public MCP export publishes a
-  // real canonical bundle and its actual scope retains the real staging owner.
   const close = vi
     .spyOn(OwnedStagedOutput.prototype, "close")
     .mockImplementation(async function (this: OwnedStagedOutput) {
@@ -219,8 +203,6 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
     });
     expect(cleanupAttempts).toBe(5);
     expect(await currentBundle(client)).toEqual(createEvidenceBundle([]));
-    // Reset retries the shared scope without closing it: a fresh import/export
-    // still works, including both original Unknown revisions and Evidence IDs.
     await call(client, "import_evidence_bundle", { path: exportPath });
     const restoredPath = join(root, "restored.json");
     await call(client, "export_evidence_bundle", { path: restoredPath });

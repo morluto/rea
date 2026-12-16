@@ -1,22 +1,14 @@
 import type * as t from "@babel/types";
 
-/** A lexical substitution environment, never a JavaScript execution context. */
 export interface SymbolicEnvironment {
   readonly values: ReadonlyMap<string, SymbolicValue>;
   readonly parent?: SymbolicEnvironment;
-  /** Stable activation identity, shared by its completed views. */
   readonly activation?: object;
-  /** Known synchronous caller, distinct from lexical capture. */
   readonly caller?: SymbolicEnvironment;
-  /** Source point at which the current function is being symbolically executed. */
   readonly point?: t.Node;
-  /** Lexical function scope for point-sensitive local initializer checks. */
   readonly scopeId?: string;
-  /** Function activation captured by this environment, when one exists. */
   readonly scopeNode?: t.Function;
-  /** Completion boundary proven for this captured activation. */
   readonly completedAt?: t.Node;
-  /** Shared completion facts must remain unchanged through this later exit. */
   readonly commonThrough?: t.Node;
 }
 
@@ -26,10 +18,18 @@ export interface SymbolicCondition {
 }
 
 export interface SymbolicMetadata {
-  /** Predicates required for this value to be selected. */
   readonly conditions?: readonly SymbolicCondition[];
-  /** A control-flow join prevented a sound predicate from being retained. */
   readonly conditionUnresolved?: true;
+}
+
+export interface SymbolicMemberWrites {
+  readonly overwrittenMembers?: ReadonlySet<string>;
+  readonly memberEnumeration?: ReadonlyMap<
+    string,
+    "present" | "absent" | "unknown"
+  >;
+  readonly memberEnumerationUnknownCount?: number;
+  readonly memberDescriptorChanges?: ReadonlySet<string>;
 }
 
 export interface SymbolicFunction extends SymbolicMetadata {
@@ -37,12 +37,15 @@ export interface SymbolicFunction extends SymbolicMetadata {
   readonly node: t.Function;
   readonly environment: SymbolicEnvironment;
   readonly origins: readonly t.Node[];
-  /** Return statement completing the activation that produced this value. */
   readonly returnPoint?: t.Node;
 }
 
 export type SymbolicValue = (
-  | { readonly kind: "unknown"; readonly reason: string }
+  | {
+      readonly kind: "unknown";
+      readonly reason: string;
+      readonly unknownCount?: true;
+    }
   | {
       readonly kind: "literal";
       readonly value: string | number | boolean | null | undefined;
@@ -61,7 +64,6 @@ export type SymbolicValue = (
       readonly kind: "namespace";
       readonly bindingId: string;
       readonly environment: SymbolicEnvironment;
-      /** Namespace identity does not establish the mutable root's runtime value. */
       readonly runtimeValueUnknown?: true;
     }
   | {
@@ -82,12 +84,21 @@ export type SymbolicValue = (
     }
   | SymbolicFunction
 ) &
-  SymbolicMetadata;
+  SymbolicMetadata &
+  SymbolicMemberWrites;
 
 export const symbolicUnknown = (reason: string): SymbolicValue => ({
   kind: "unknown",
   reason,
 });
+export const symbolicUnknownCount = (reason: string): SymbolicValue => ({
+  kind: "unknown",
+  reason,
+  unknownCount: true,
+});
+export const symbolicHasUnknownCount = (
+  value: SymbolicValue | undefined,
+): boolean => value?.kind === "unknown" && value.unknownCount === true;
 export const symbolicVariants = (
   value: SymbolicValue,
 ): readonly SymbolicValue[] =>
@@ -123,7 +134,6 @@ export const symbolicTruth = (value: SymbolicValue): boolean | undefined => {
       : undefined;
 };
 
-/** Attach selection predicates to values while preserving their representation. */
 export const symbolicCondition = (
   value: SymbolicValue,
   condition: SymbolicCondition,

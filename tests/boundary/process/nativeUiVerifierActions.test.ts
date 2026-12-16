@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -13,8 +12,6 @@ it.each(["complete", "drop CLI", "drop MCP"])(
   "requires each native UI adapter's own action (%s)",
   async (mode) => {
     const directory = await createTestTempDirectory("rea-ui-action-oracle-");
-    // Authored AX recordings qualify adapter action assertions, not macOS
-    // permissions, native capture, Swift compilation or process ownership.
     await writeFile(
       join(directory, "recording.mjs"),
       `

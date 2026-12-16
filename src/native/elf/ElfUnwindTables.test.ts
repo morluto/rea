@@ -19,10 +19,10 @@ import {
   elfUnwindFixture,
   elfUnwindSectionlessFixture,
 } from "./ElfUnwindTables.fixture.js";
+import { elfSectionTableFixture } from "./ElfSectionTable.fixture.js";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
-// Pass-through spies that count how often symbol names are scanned and decoded.
 const stringTable = vi.hoisted(() => ({
   observed: [] as number[],
   decoded: [] as number[],
@@ -353,7 +353,6 @@ it("keeps earlier FDEs when a later record is truncated", async () => {
   expect(report.ranges.map((range) => range.start)).toEqual([
     address(UNWIND_FN_A),
   ]);
-  // The second CIE is decoded, but no returned range names it.
   expect(report.cies.map((cie) => cie.index)).toEqual([0]);
   expect(report.coverage.total_cies).toBe(2);
   expect(report.limitations).toContain(".eh_frame ended inside a record.");
@@ -926,8 +925,6 @@ it("keeps the GOT unknown when repeated allocated .got.plt sections disagree", a
 it("keeps the GOT unknown when compressed dynamic storage resembles decoded entries", async () => {
   const bytes = elfUnwindFixture({ header: "match", datarel: "dynamic" });
   const section = findSection(bytes, ".dynamic");
-  // The payload still resembles ordinary DT_PLTGOT/DT_NULL entries, but the
-  // declaration makes it opaque compressed storage, not a decoded table.
   bytes.writeBigUInt64LE(0x800n, section.headerOffset + 8);
   const report = await parse(bytes);
   expect(report.ranges.map((range) => range.start)).not.toContain(
@@ -938,6 +935,98 @@ it("keeps the GOT unknown when compressed dynamic storage resembles decoded entr
     "A DW_EH_PE_datarel .eh_frame value needs a GOT base that could not be determined; that value is unresolved.",
   );
 });
+
+const DT_NULL = 0;
+const DT_PLTGOT = 3;
+const DT_DEBUG = 21;
+const OTHER_GOT_VA = UNWIND_GOT_VA + 0x1000;
+
+it.each([
+  [
+    "a second DT_PLTGOT names another base",
+    [
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      [DT_PLTGOT, OTHER_GOT_VA],
+      [DT_NULL, 0],
+    ],
+  ],
+  [
+    "the table has no DT_NULL terminator",
+    [
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      [DT_DEBUG, 0],
+    ],
+  ],
+  [
+    "the scan bound ends before DT_NULL",
+    [
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      ...Array.from({ length: 4096 }, () => [DT_DEBUG, 0] as const),
+      [DT_PLTGOT, OTHER_GOT_VA],
+      [DT_NULL, 0],
+    ],
+  ],
+] as const)("keeps the GOT unknown when %s", async (_label, dynamicEntries) => {
+  const report = await parse(
+    elfUnwindFixture({ header: "match", datarel: "dynamic", dynamicEntries }),
+  );
+  const starts = report.ranges.map((range) => range.start);
+  expect(starts).not.toContain(address(UNWIND_FN_A));
+  expect(starts).toContain(address(UNWIND_FN_B));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(GOT_UNKNOWN);
+});
+
+it("keeps the GOT unknown when PT_DYNAMIC lies outside the file, even with a .got.plt section", async () => {
+  const bytes = elfUnwindFixture({
+    header: "match",
+    datarel: "dynamic",
+    gotPlt: true,
+    dynamicPrograms: 1,
+    dynamicSection: false,
+  });
+  bytes.writeBigUInt64LE(BigInt(bytes.length), bytes.length - 56 + 8);
+  const report = await parse(bytes);
+  expect(report.ranges.map((range) => range.start)).not.toContain(
+    address(UNWIND_FN_A),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(GOT_UNKNOWN);
+});
+
+it.each([
+  [
+    "a repeated DT_PLTGOT names the same base",
+    [
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      [DT_NULL, 0],
+    ],
+  ],
+  [
+    "a conflicting DT_PLTGOT follows DT_NULL",
+    [
+      [DT_PLTGOT, UNWIND_GOT_VA],
+      [DT_NULL, 0],
+      [DT_PLTGOT, OTHER_GOT_VA],
+    ],
+  ],
+] as const)(
+  "resolves the GOT from DT_PLTGOT when %s",
+  async (_label, dynamicEntries) => {
+    const report = await parse(
+      elfUnwindFixture({ header: "match", datarel: "dynamic", dynamicEntries }),
+    );
+    expect(report.ranges.map((range) => range.start)).toEqual([
+      address(UNWIND_FN_A),
+      address(UNWIND_FN_B),
+    ]);
+    expect(report.coverage.status).toBe("complete");
+    expect(report.limitations).toContain(
+      "DW_EH_PE_datarel .eh_frame values were resolved against the GOT base from DT_PLTGOT.",
+    );
+  },
+);
 
 it("caps .eh_frame_hdr rows at the max_ranges budget and marks the comparison incomplete", async () => {
   const report = await parse(elfUnwindFixture({ header: "duplicate-row" }), {
@@ -1049,6 +1138,68 @@ it("skips an FDE with a raw zero initial location as a discarded entry", async (
   expect(report.limitations).toContain(
     "1 FDE has a zero initial location and was skipped as a discarded entry.",
   );
+});
+
+it("skips relocatable-object FDEs whose initial locations are unrelocated", async () => {
+  const relocatable = (addend: number): Buffer => {
+    const cie = Buffer.from([
+      0x14, 0, 0, 0, 0, 0, 0, 0, 1, 0x7a, 0x52, 0, 1, 0x7c, 8, 1, 0x1b, 0x0c, 4,
+      4, 0x88, 1, 0, 0,
+    ]);
+    const fde = Buffer.from([
+      0x10, 0, 0, 0, 0x1c, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    fde.writeUInt32LE(addend, 8);
+    const symtab = Buffer.alloc(32);
+    symtab.writeUInt8(0x03, 16 + 12);
+    symtab.writeUInt16LE(1, 16 + 14);
+    const rel = Buffer.alloc(8);
+    rel.writeUInt32LE(cie.length + 8, 0);
+    rel.writeUInt32LE((1 << 8) | 2, 4);
+    const bytes = elfSectionTableFixture(
+      [
+        { name: ".text", type: 1, flags: 6, align: 16, body: Buffer.alloc(64) },
+        {
+          name: ".eh_frame",
+          type: 1,
+          flags: 2,
+          align: 4,
+          body: Buffer.concat([cie, fde, Buffer.alloc(4)]),
+        },
+        { name: ".rel.eh_frame", type: 9, align: 4, body: rel },
+        { name: ".symtab", type: 2, align: 4, body: symtab },
+        { name: ".strtab", type: 3, body: Buffer.alloc(1) },
+      ],
+      { bits: 32, little: true, type: 1, machine: 3 },
+    );
+    for (const [index, link, info, entrySize] of [
+      [3, 4, 2, 8],
+      [4, 5, 2, 16],
+    ] as const) {
+      bytes.writeUInt32LE(link, 52 + index * 40 + 24);
+      bytes.writeUInt32LE(info, 52 + index * 40 + 28);
+      bytes.writeUInt32LE(entrySize, 52 + index * 40 + 36);
+    }
+    return bytes;
+  };
+  for (const addend of [0x30, 0]) {
+    const report = await parse(relocatable(addend));
+    expect(report.type_name).toBe("relocatable");
+    expect(report.ranges).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      total_ranges: 0,
+      examined_records: 2,
+    });
+    expect(report.limitations).toContain(
+      "1 FDE in this relocatable object has an unrelocated initial location; its function start is unknown and it was skipped.",
+    );
+  }
+  const linked = relocatable(0x30);
+  linked.writeUInt16LE(3, 16); // ET_DYN
+  expect((await parse(linked)).ranges).toMatchObject([
+    { start: "0x50", end: "0x60" },
+  ]);
 });
 
 it("does not claim PT_GNU_EH_FRAME was ignored when it supplied the header", async () => {
@@ -1175,7 +1326,6 @@ it("scans and decodes a symbol name shared by many symbols once, only for FDE st
     total_ranges: 2,
     ranges_with_symbols: 2,
   });
-  // Section names are observed too; only the shared symbol name is counted.
   const shared = (lengths: readonly number[]) =>
     lengths.filter((length) => length === 60000).length;
   expect(shared(stringTable.observed)).toBe(1);
@@ -1419,8 +1569,6 @@ it("names a range from an STT_GNU_IFUNC resolver symbol at its exact start", asy
 });
 
 it("names an ARM Thumb range from a function symbol whose value sets bit 0", async () => {
-  // AAELF32: a Thumb STT_FUNC value is the code address with bit 0 set, and
-  // an IFUNC resolver in Thumb code is marked the same way.
   for (const variant of [
     { symbolSource: "symtab" },
     { symbolSource: "dynsym" },
@@ -1440,7 +1588,6 @@ it("names an ARM Thumb range from a function symbol whose value sets bit 0", asy
       symbol: { text: "alpha" },
     });
   }
-  // Another machine keeps the value as written, so bit 0 names no FDE start.
   const x86 = await parse(
     elfUnwindFixture({ bits: 32, machine: 3, header: "match", thumb: true }),
   );

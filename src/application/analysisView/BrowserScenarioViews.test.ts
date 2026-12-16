@@ -1,3 +1,5 @@
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../domain/analysisView/analysisViewErrors.js";
+import { analysisViewResultSchema } from "../../domain/analysisView/analysisViewResult.js";
 import { createHash } from "node:crypto";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
@@ -27,7 +29,6 @@ const tree = (text: string) => ({
   },
 });
 
-/** Three steps: navigate to /quiz, capture its tree, then fail on a missing control. */
 const quizCapture = (
   thirdStep: "failed" | "completed" = "failed",
 ): BrowserScenarioCapture => {
@@ -159,7 +160,6 @@ describe("browser scenario analysis views", () => {
       summary.summary as Record<string, unknown> & {
         steps: Record<string, unknown>[];
       };
-    // before_url repeats only across a discontinuity; not_requested sections are omitted.
     expect(steps[0]).toHaveProperty("before_url");
     expect(steps[1]).not.toHaveProperty("before_url");
     expect(steps[2]).not.toHaveProperty("before_url");
@@ -418,7 +418,6 @@ describe("browser scenario retained boundaries", () => {
       offset: 0,
       limit: 1,
     };
-    // Parse defaults at the public boundary rather than supplying a manually normalized request.
     const page = await inspectAnalysisView({
       source: { kind: "inline", evidence: scenarioCaptureEvidence(capture) },
       view: request,
@@ -670,5 +669,83 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   expect(await view(capture, request)).toMatchObject({
     items: { state: "captured", text: "" },
     coverage: { status: "empty", total: 0, exhausted: true },
+  });
+});
+
+it("continues large transaction pages without splitting transaction evidence", async () => {
+  const exchanges = Array.from({ length: 450 }, (_, index) => ({
+    method: "GET",
+    url: `/resource/${index}/${"detail".repeat(270)}`,
+    status: 200,
+  }));
+  const capture = scenarioCaptureFixture(exchanges);
+  const read = async (offset: number) => {
+    const projected = analysisViewResultSchema.parse(
+      await view(capture, {
+        kind: "browser-scenario",
+        collection: "transactions",
+        event_kinds: ["request", "response"],
+        offset,
+        limit: exchanges.length,
+      }),
+    );
+    if (
+      projected.kind !== "browser-scenario" ||
+      projected.items.collection !== "transactions"
+    )
+      throw new Error("Expected a scenario transaction page");
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return projected;
+  };
+  const first = await read(0);
+  const next = first.coverage.next_offset;
+  if (first.items.collection !== "transactions" || next === null)
+    throw new Error("Expected a continuation offset");
+  expect(next).toBe(first.items.rows.length);
+  const last = await read(next);
+  if (last.items.collection !== "transactions")
+    throw new Error("Expected transactions");
+  const rows = [...first.items.rows, ...last.items.rows];
+  expect(rows).toHaveLength(exchanges.length);
+  expect(new Set(rows.map((row) => row.transaction_id)).size).toBe(
+    exchanges.length,
+  );
+  expect(rows.every((row) => row.events.length === 2)).toBe(true);
+  expect(last.coverage).toMatchObject({
+    total: exchanges.length,
+    next_offset: null,
+  });
+});
+
+it("delivers an oversized DOM step on its own and continues after it", async () => {
+  const base = scenarioCaptureFixture([]);
+  const [initial, next] = base.steps;
+  if (initial === undefined || next === undefined)
+    throw new Error("Fixture lacks steps");
+  const dom = tree("x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
+  const capture = {
+    ...base,
+    steps: [{ ...initial, artifacts: { ...initial.artifacts, dom } }, next],
+  };
+  const read = (offset: number) =>
+    view(capture, {
+      kind: "browser-scenario",
+      collection: "steps",
+      artifacts: ["dom"],
+      limit: 2,
+      offset,
+    });
+  expect(await read(0)).toMatchObject({
+    items: {
+      collection: "steps",
+      rows: [{ step_index: 0, artifacts: { dom } }],
+    },
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
+  expect(await read(1)).toMatchObject({
+    items: { collection: "steps", rows: [{ step_index: 1 }] },
+    coverage: { examined: 1, total: 2, next_offset: null },
   });
 });

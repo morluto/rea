@@ -26,6 +26,8 @@ import { ARTIFACT_TOOL_CONTRACTS } from "../../src/contracts/artifactToolContrac
 
 import { err, ok as resultOk } from "../../src/domain/result.js";
 import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
   availableFixtureProvider,
   supportedFixtureTarget,
   observed,
@@ -42,11 +44,7 @@ type TestBinarySessionOptions = {
 
 type FixtureClientFactory = AnalysisProvider["createClient"];
 
-const FIXTURE_IDENTITY = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
+const FIXTURE_IDENTITY = createFixtureProviderIdentity();
 
 const FIXTURE_OPERATIONS: readonly Exclude<AnalysisOperation, "health">[] = [
   ...OFFICIAL_TOOL_CONTRACTS,
@@ -56,7 +54,6 @@ const FIXTURE_OPERATIONS: readonly Exclude<AnalysisOperation, "health">[] = [
   ...ARTIFACT_TOOL_CONTRACTS,
 ].map(({ name }) => name);
 
-/** Declare fixture client operations before composing the production registry route. */
 export const createTestProviderRouter = (
   provider: AnalysisProvider | FixtureClientFactory,
   options: TestBinarySessionOptions = {},
@@ -72,15 +69,7 @@ export const createTestProviderRouter = (
               available: true,
               reason: null,
               cachePolicy: "live",
-              effects: {
-                mutatesArtifact: false,
-                launchesProcess: false,
-                mayShowUi: false,
-                mayAccessNetwork: false,
-                mayWriteFilesystem: false,
-                changesPermissions: false,
-                requiresRoot: false,
-              },
+              effects: noProviderEffects(),
               limitations: [],
             })),
           createClient: provider,
@@ -109,14 +98,12 @@ export const createTestProviderRouter = (
   );
 };
 
-/** Create a focused session with production registry and auxiliary routing. */
 export const createTestBinarySession = (
   provider: AnalysisProvider | FixtureClientFactory,
   options: TestBinarySessionOptions = {},
 ): BinarySession =>
   new BinarySession(createTestProviderRouter(provider, options));
 
-/** Materialize two distinct targets for session lifecycle tests. */
 export const createBinarySessionTargets = async (): Promise<
   readonly [string, string]
 > => {
@@ -127,16 +114,11 @@ export const createBinarySessionTargets = async (): Promise<
   return [first, second];
 };
 
-/** Create a provider whose calls and declared effects are observable by tests. */
 export const createCacheProvider = (
   calls: string[],
   mayWriteFilesystem = false,
 ): AnalysisProvider => {
-  const identity = {
-    id: "fixture",
-    name: "Fixture analysis provider",
-    version: "1",
-  } as const;
+  const identity = createFixtureProviderIdentity();
   return {
     identity: () => identity,
     resolveAnalysisProfile: () =>
@@ -159,7 +141,6 @@ export const createCacheProvider = (
   };
 };
 
-/** Controllable client used to observe session replacement and cancellation. */
 export class ControllableAnalysisClient implements AnalysisClient {
   closed = 0;
 
@@ -183,7 +164,6 @@ export class ControllableAnalysisClient implements AnalysisClient {
   }
 }
 
-/** Create an explicitly resolved promise for lifecycle interleaving tests. */
 export const createDeferred = <T>(): {
   readonly promise: Promise<T>;
   resolve(value: T): void;

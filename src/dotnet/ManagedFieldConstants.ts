@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
 import type { ManagedFieldConstant } from "../domain/managed/managedFieldConstant.js";
 import {
@@ -26,7 +27,6 @@ import {
 
 type Declaration = ManagedFieldConstant["declarations"][number];
 
-/** Index physical declarations once; only selected fields decode their blobs. */
 const fieldConstantDeclarations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -67,14 +67,11 @@ const fieldConstantDeclarations = (
       padding: typeAndPadding >>> 8,
       blob_index: blobIndex,
     };
-    const previous = result.get(parent.row);
-    if (previous === undefined) result.set(parent.row, [declaration]);
-    else previous.push(declaration);
+    appendToMapList(result, parent.row, declaration);
   }
   return result;
 };
 
-/** The shared metadata budget owns both decoding allocations and retained values. */
 export const createManagedFieldConstantReader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

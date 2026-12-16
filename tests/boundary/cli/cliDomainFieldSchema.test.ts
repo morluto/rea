@@ -12,17 +12,13 @@ type CliInstance = ReturnType<typeof createCli>;
 const serve = async (cli: CliInstance, argv: readonly string[]) => {
   const { stdout, exitCode } = await serveInProcessCli(cli, argv);
   expect(exitCode, argv.join(" ")).toBe(0);
+  const fieldGroup = () =>
+    z
+      .object({ properties: z.record(z.string(), z.unknown()) })
+      .passthrough()
+      .optional();
   return z
-    .object({
-      args: z
-        .object({ properties: z.record(z.string(), z.unknown()) })
-        .passthrough()
-        .optional(),
-      options: z
-        .object({ properties: z.record(z.string(), z.unknown()) })
-        .passthrough()
-        .optional(),
-    })
+    .object({ args: fieldGroup(), options: fieldGroup() })
     .parse(JSON.parse(stdout));
 };
 

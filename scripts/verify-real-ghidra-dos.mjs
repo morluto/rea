@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpOperationResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { functionBodySchema } from "../dist/domain/native/functionBody.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { buildDosMzFixture } from "../tests/conformance/ghidra/dos-mz-fixture.mjs";
 import {
   assertVerifierCleanupComplete,
@@ -28,25 +29,18 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-// This lane intentionally has no game paths, binary seeds or compiler dependency.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-dos.mjs");
 if (!["linux", "darwin", "win32"].includes(process.platform))
   throw new Error("verify:ghidra:dos supports Linux, macOS and Windows hosts.");
-// Windows P0 is read-only: annotation and naming edits must be refused.
 const windows = process.platform === "win32";
 if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "verify:ghidra:dos prerequisite missing: GHIDRA_INSTALL_DIR (bring your own Ghidra).",
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 if (installation.status !== "available")
   throw new Error(
     `verify:ghidra:dos prerequisite unavailable: ${JSON.stringify(installation)}`,
@@ -73,7 +67,6 @@ await writeFile(targetPath, fixture.bytes, { mode: 0o600 });
 const sha256 = digest(fixture.bytes);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const env = {
-  // Windows children need the system environment (SystemRoot, profile paths).
   ...(windows ? { ...process.env, TMP: runtime, TEMP: runtime } : {}),
   PATH: process.env.PATH ?? "/usr/bin:/bin",
   TMPDIR: runtime,
@@ -93,7 +86,6 @@ const expected = {
   near: address(fixture.near_offset),
   far: address(fixture.far_offset),
 };
-// The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -101,7 +93,9 @@ const transport = new StdioClientTransport({
   env,
   stderr: "pipe",
 });
-const client = new Client({ name: "rea-real-dos-proof", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "rea-real-dos-proof", version: "1" }),
+);
 let stderr = "";
 let connected = false;
 let verifierRun;
@@ -125,7 +119,6 @@ workspaceFixture.releaseAfter(async () => {
     "Owned Ghidra runtime survived close",
   );
   verifierRun = await completeVerifierRun(run);
-  // Windows has no retained Job Object lease, so lineage observation is unavailable.
   if (!windows) assertVerifierCleanupComplete(verifierRun.process_lineage);
 });
 await withVerifierFixture(workspaceFixture, async () => {
@@ -163,20 +156,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       "Each real Ghidra relocation must record its symbol observation",
     );
     const cliImage = await cliEvidence("inspect-native-load-image");
-    // Snapshot filenames are session-specific. Every measured byte/range/check is stable.
-    const stableImage = (value) => ({
-      ...value,
-      observations: {
-        ...value.observations,
-        source_files: value.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(
-      stableImage(cliImage.normalized_result),
-      stableImage(image),
-    );
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     const mapped = await call("address_to_file_offset", {
       address: expected.entry,
     });
@@ -228,7 +208,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       name: "address_to_file_offset",
       arguments: { address: "0x80000" },
     });
-    // address_unmapped is a well-formed address with no memory block.
     const noSourceError = requireMcpToolError(noSource);
     assert.partialDeepStrictEqual(noSourceError, {
       code: "invalid_request",
@@ -270,9 +249,12 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(session.open, true);
     const facts = {};
     for (const [key, identity] of Object.entries(identities)) {
-      const procedure = identity.address; // Use returned addresses, never symbol-name heuristics.
+      const procedure = identity.address;
       assert.match(procedure, /^0x[0-9a-f]+$/u);
-      const resolved = await call("procedure_address", { procedure });
+      const resolved = await call("procedure_address", {
+        detail: "complete",
+        procedure,
+      });
       assert.equal(resolved, procedure, "Flat address round-trip drifted");
       const info = await call("procedure_info", { procedure });
       const dossierResult = await evidenceCall("analyze_function", {
@@ -290,6 +272,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       const containingQueries = [procedure, info.body.ranges.at(-1).end];
       for (const query of containingQueries) {
         const containing = await call("resolve_containing_procedure", {
+          detail: "complete",
           address: query,
         });
         assert.equal(containing.found, true);
@@ -299,6 +282,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       }
       if (key === "entry") {
         const gap = await call("resolve_containing_procedure", {
+          detail: "complete",
           address: address(0x10),
         });
         assert.equal(
@@ -414,7 +398,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       address: address(fixture.far_call_offset),
     });
     assert.equal(hexBytes(nearCall.bytes), "e81a00");
-    // Source far segment 0004 is relocated by the independently fixed 1000 load segment.
     assert.equal(hexBytes(farCall.bytes), "9a00000410");
     for (const [key, instruction] of [
       ["near", nearCall],
@@ -439,8 +422,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       arguments: { procedure: "0xffffffffffffffff" },
     });
     assert.equal(invalid.isError, true, "Unmapped address did not fail");
-    // The CLI reads a fresh session, so compare it with MCP before the boundary
-    // helper's temporary rename and restoration.
     const entryWindow = await call("read_function_instructions", {
       procedure: identities.entry.address,
     });
@@ -457,8 +438,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     );
     const entrySymbol = entryWindow.procedure.symbol;
     assert.ok(entrySymbol != null, "The DOS entry needs observed symbol facts");
-    // Restoring the name is itself a user edit, so Ghidra records user provenance.
-    // Windows P0 refuses edits and never renames, so its entry stays unchanged.
     assert.deepEqual(
       await call("read_function_instructions", {
         procedure: identities.entry.address,
@@ -567,14 +546,9 @@ await withVerifierFixture(workspaceFixture, async () => {
 });
 assert.ok(report, "No DOS proof report was produced");
 verifierRun = await completeVerifierRun(run);
-// The release already required a verified lineage. This later observation is the report.
 process.stdout.write(
   `${JSON.stringify({ verifier_run: verifierRun, ...report, cleanup: "complete" })}\n`,
 );
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 function hexBytes(bytes) {
   assert.equal(typeof bytes, "string");
   return bytes.replace(/\s/gu, "").toLowerCase();
@@ -666,8 +640,6 @@ async function cliEvidence(command, procedure, options = []) {
   return evidence;
 }
 
-// Preserve all body/instruction/decompilation/reference observations; raw high-pcode
-// address-space selector tokens are process-specific and are not a semantic oracle.
 function stableDossierObservations(dossier) {
   const { native_value_flow: flow, ...observations } = dossier;
   assert.ok(flow, "Dossier omitted native value-flow availability");

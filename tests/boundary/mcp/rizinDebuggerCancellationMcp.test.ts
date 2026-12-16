@@ -1,6 +1,5 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -67,7 +66,6 @@ process.stdin.on("data", (chunk) => {
     );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    // An absolute spelling that resolution changes: interior "." is removed.
     const callerPath = "/tmp/./relative/../rizin-fixture.bin";
     try {
       await server.connect(serverTransport);

@@ -12,6 +12,8 @@ import {
   analysisErrorWithCleanupFailure,
   providerCleanupErrorFromFailures,
   withInheritedCleanupOwnership,
+  withProjectedCleanupResources,
+  withSecondaryCleanupFailure,
 } from "./analysisErrorCleanup.js";
 import {
   projectAnalysisError,
@@ -113,17 +115,16 @@ it("reads completion through nested compositions from the releasing owner only",
     ["owned-worker"],
     {},
   ).bindCleanupDependencies([inner]);
-  // Cleanup state is not writable state of an error value.
   expect(Reflect.set(outer, "cleanupIncomplete", false)).toBe(false);
   expect(outer.cleanupIncomplete).toBe(true);
   releaseOwnedCleanup(owner);
   expect(outer.cleanupIncomplete).toBe(false);
   expect(inner.cleanupIncomplete).toBe(false);
-  // Completion is monotonic: a later binding cannot reopen it.
   outer.bindCleanupDependencies([
     new ProviderCleanupError("fixture", ["later"], {}),
   ]);
   expect(outer.cleanupIncomplete).toBe(false);
+  expect(outer.cleanupResources).toEqual([]);
 });
 
 it("keeps completion when a dependency is bound after release without an intermediate read", () => {
@@ -517,7 +518,7 @@ it.each(["primary", "cleanup", "default", "cleanup-continuing"] as const)(
       owner === "cleanup"
         ? cleanupAction
         : owner === "default"
-          ? "This analysis is unavailable for the current target. Choose another analysis or target."
+          ? "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names."
           : primaryAction;
     expect(projectAnalysisError(composed).remediation.action).toBe(
       owner === "cleanup-continuing" ? cleanupAction : expected,
@@ -604,6 +605,23 @@ it("defaults the aggregate cause to the owned failures", () => {
   expect((composite.cause as AggregateError).message).toBe("");
 });
 
+it("tracks the original release while projecting only current cleanup resources", () => {
+  const owner = new ProviderCleanupError("fixture", ["private-path"], {});
+  const projection = { cleanupResources: ["first"] };
+  const wrapper = withProjectedCleanupResources(
+    new ProviderCleanupError("fixture", ["stale"], {}),
+    owner,
+    projection,
+  );
+  expect(wrapper.cleanupResources).toEqual(["first"]);
+  projection.cleanupResources = ["remaining"];
+  expect(wrapper.cleanupResources).toEqual(["remaining"]);
+  expect(wrapper.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(owner);
+  expect(wrapper.cleanupIncomplete).toBe(false);
+  expect(wrapper.cleanupResources).toEqual([]);
+});
+
 it("follows an existing owner's release via withInheritedCleanupOwnership", () => {
   const owner = new ProviderCleanupError("fixture", ["owned-handle"], {});
   const cleanup = { reason: owner.message, resources: owner.cleanupResources };
@@ -638,4 +656,48 @@ it("follows an existing owner's release via withInheritedCleanupOwnership", () =
   );
   expect(cleanWrapper.hasCleanupOwner).toBe(false);
   expect(cleanWrapper.cleanupIncomplete).toBe(false);
+});
+
+it("reports a capability refusal as retryable once its cleanup settles", () => {
+  const error = new AnalysisCapabilityUnavailableError(
+    "ghidra",
+    "inspect",
+    "the selected provider is unavailable",
+    {
+      retry: "same_call",
+      cleanup: { reason: "close denied", resources: ["owned-worker"] },
+    },
+  );
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.retryable).toBe(false);
+  releaseOwnedCleanup(error);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.retryable).toBe(true);
+});
+
+it("keeps a refusal the owner did not mark retryable non-retryable", () => {
+  const error = new AnalysisCapabilityUnavailableError(
+    "ghidra",
+    "inspect",
+    "the selected provider is unavailable",
+  );
+  expect(error.retryable).toBe(false);
+});
+
+it("keeps cleanupIncomplete and cleanupResources consistent when attaching secondary cleanup to a non-cleanup error", () => {
+  const primary = new AnalysisInputError("open", undefined, []);
+  const secondary = new ProviderCleanupError("fixture", ["leaked-fd"], {});
+  withSecondaryCleanupFailure(primary, secondary);
+  expect(primary.cleanupIncomplete).toBe(true);
+  expect(primary.cleanupResources).toEqual(["leaked-fd"]);
+
+  releaseOwnedCleanup(secondary);
+  expect(primary.cleanupIncomplete).toBe(false);
+  expect(primary.cleanupResources).toEqual([]);
+
+  primary.bindCleanupDependencies([
+    new ProviderCleanupError("fixture", ["after-settlement"], {}),
+  ]);
+  expect(primary.cleanupIncomplete).toBe(false);
+  expect(primary.cleanupResources).toEqual([]);
 });

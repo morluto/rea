@@ -1,3 +1,7 @@
+import {
+  DEFAULT_TAR_READER_LIMITS,
+  type TarReaderLimits,
+} from "../../domain/artifactReaderLimits.js";
 import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -24,7 +28,7 @@ import {
 } from "../../resources/index.js";
 import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { ownAsyncArtifactStream } from "../OwnedAsyncArtifactStream.js";
+import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
   GzipTarStream,
   PlainTarStream,
@@ -34,8 +38,6 @@ import {
 import { walkTar, type TarMember } from "./TarWalk.js";
 
 const CHUNK_BYTES = 64 * 1024;
-/** Bound active member streams; each gzip stream owns one inflater. */
-const MAX_MEMBER_STREAMS = 4;
 
 type TarEntry = ArtifactEntry & {
   readonly formatMetadata: Extract<
@@ -56,25 +58,23 @@ interface PreparedTar {
   readonly metadata: TarMetadata;
 }
 
-/**
- * POSIX ustar, pax and GNU tar, stored or gzip-compressed. Preparation walks
- * every header once. Stored members are carrier ranges. Gzip members are
- * read by decompressing forward from the start; an idle decompression is
- * kept so members opened in archive order cost one pass. Every decompressed
- * byte and every stored member read is charged to the plaintext-work allowance.
- */
 export class TarArtifactReader implements ArtifactReader {
   readonly format = "tar" as const;
   readonly #scope = new ArtifactResourceScope();
-  readonly #streams = new Map<Readable, AbortController>();
+  readonly #streams = new OwnedAsyncArtifactStreams(
+    this.#scope,
+    "tar",
+    CHUNK_BYTES,
+  );
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedTar | undefined;
   #compression: TarMetadata["compression"] = "none";
-  /** Plaintext bytes allowed across gzip decompression and stored member reads. */
   #inflation = new Budget(0);
-  /** An idle gzip decompression positioned after the last member it served. */
   #idle: GzipTarStream | undefined;
   #closing = false;
 
@@ -82,6 +82,7 @@ export class TarArtifactReader implements ArtifactReader {
     path: string,
     admitted?: StableRegularFileDescriptor,
     expandedBytes?: number,
+    private readonly limits: TarReaderLimits = DEFAULT_TAR_READER_LIMITS,
   ) {
     this.#source = new ArtifactFileSource(path, "tar archive", admitted);
     this.#expandedBytes = expandedBytes;
@@ -111,11 +112,7 @@ export class TarArtifactReader implements ArtifactReader {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
       if (this.#prepared !== undefined) await this.#source.read(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.#assertOpen(signal);
     const prepared = this.#prepared!;
@@ -150,49 +147,17 @@ export class TarArtifactReader implements ArtifactReader {
         );
       const { handle, initial } = await this.#source.read(signal);
       this.#assertOpen(signal);
-      if (this.#streams.size >= MAX_MEMBER_STREAMS)
-        throw new ArtifactReaderFailure(
-          "limit",
-          "tar reader already owns four active member streams",
-          { boundary: "capacity" },
-        );
-      const controller = new AbortController();
-      return ownAsyncArtifactStream(
+      return this.#streams.open(signal, (active) =>
         this.#compression === "gzip"
-          ? this.#gzipChunks(
-              handle,
-              initial.size,
-              state.member,
-              controller.signal,
-            )
-          : this.#storedChunks(
-              handle,
-              initial.size,
-              state.member,
-              controller.signal,
-            ),
-        controller,
-        {
-          scope: this.#scope,
-          streams: this.#streams,
-          signal,
-          label: "tar",
-          highWaterMark: CHUNK_BYTES,
-        },
+          ? this.#gzipChunks(handle, initial.size, state.member, active)
+          : this.#storedChunks(handle, initial.size, state.member, active),
       );
     });
   }
 
   async close(): Promise<void> {
     this.#closing = true;
-    for (const [stream, controller] of this.#streams) {
-      const cause = new ArtifactReaderFailure(
-        "unavailable",
-        "tar reader closed",
-      );
-      controller.abort(cause);
-      stream.destroy(cause);
-    }
+    this.#streams.close();
     this.#idle?.close();
     this.#idle = undefined;
     await this.#scope.close();
@@ -211,7 +176,6 @@ export class TarArtifactReader implements ArtifactReader {
       throw new ArtifactReaderFailure("unavailable", "tar reader is closed");
   }
 
-  /** Charge plaintext bytes to the archive expansion allowance. */
   #charge = (bytes: number): void => {
     const budget = this.#inflation;
     budget.charge(bytes, () =>
@@ -246,7 +210,7 @@ export class TarArtifactReader implements ArtifactReader {
         : new PlainTarStream(handle, initial.size);
     let walk;
     try {
-      walk = await walkTar(stream, signal);
+      walk = await walkTar(stream, signal, this.limits);
     } finally {
       stream.close();
     }
@@ -261,11 +225,13 @@ export class TarArtifactReader implements ArtifactReader {
             ? {}
             : { sourcePath: member.sourcePath }),
           kind: member.kind,
+          ...(member.linkTarget === undefined
+            ? {}
+            : { linkTarget: member.linkTarget }),
           declaredSize: member.kind === "file" ? member.size : null,
           compressedSize: null,
           executable: member.kind === "file" && (member.mode & 0o111) !== 0,
           encrypted: false,
-          // Gzip member offsets are decompressed-stream positions, not file bytes.
           byteOffset:
             compression === "none" && member.kind === "file"
               ? member.dataOffset
@@ -377,7 +343,7 @@ export class TarArtifactReader implements ArtifactReader {
         }
       } catch (cause: unknown) {
         if (cause instanceof TarStreamEnded)
-          throw new ArtifactReaderFailure("integrity", cause.detail, {
+          throw new ArtifactReaderFailure("integrity", cause.message, {
             integrityCheck: "declared-size",
             cause,
           });

@@ -1,7 +1,6 @@
 import {
   bindArtifactFileCleanup,
   ArtifactResourceScope,
-  AnalysisCleanupLease,
 } from "../resources/index.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { launchRegexMatchingLimitation } from "../process/RegexMatcher.js";
@@ -28,10 +27,9 @@ import type {
   AnalysisProviderCandidate,
   ProviderAvailability,
   ProviderTargetSupport,
-  RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Result } from "../domain/result.js";
@@ -41,6 +39,7 @@ import {
   IDA_COMPATIBILITY_PROFILES,
   type IdaConfiguration,
   idaConfigurationError,
+  IDA_NOT_CONFIGURED_REMEDIATION,
 } from "./IdaConfiguration.js";
 import {
   createIdaMcpConnection,
@@ -71,23 +70,15 @@ const IDA_ARCHITECTURES = {
   m68k: "unsupported",
   hexagon: "ghidra",
   xtensa: "unsupported",
+  "8051": "unsupported",
 } as const satisfies Record<
   BinaryArchitecture,
   "supported" | "unsupported" | "ghidra"
 >;
 
-/** Bring-your-own IDA MCP candidate; discovery performs no provider startup. */
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#ownedResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#ownedResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
   readonly #registrationByScope = new WeakMap<
     ProviderInspectionScope,
     Promise<Result<IdaConfiguration, ConfigurationError>>
@@ -213,7 +204,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
       registration_path: this.config.idaMcpConfigPath ?? null,
       live_connection_probed: false,
     };
-    // Readiness-gated operations carry the same owner observation and repair.
     const unavailable = (
       availability: Extract<ProviderAvailability, { status: "unavailable" }>,
     ): AnalysisProviderReadinessSnapshot => ({
@@ -315,7 +305,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
       return {
         status: "unsupported",
         code: "architecture_unsupported",
-        // Header-declared families that Ghidra admits keep the pointer there.
         reason:
           lane === "ghidra"
             ? `REA's IDA adapter has no verified ${target.architecture} lane. Select a supported Ghidra profile instead.`
@@ -337,7 +326,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
     options: AnalysisProviderInspectionOptions,
   ): Promise<ProviderTargetSupport> {
     const base = this.inspectTargetSupport(target);
-    // Only IDA databases and universal Mach-O depend on the registration.
     if (base.status !== "unknown") return base;
     const config = await this.#configuration(options);
     if (!config.ok)
@@ -347,8 +335,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
         reason: "IDA registration could not be resolved.",
         diagnostics: base.diagnostics,
       };
-    // Only a Hex-Rays lease opens a private database copy; attached GUIs and
-    // database supervisors have no verified route for an existing database.
     if (target.kind === "database") {
       if (config.value.protocol !== "hexrays")
         return {
@@ -373,9 +359,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
         diagnostics: base.diagnostics,
       };
     }
-    // Attached identity is the recorded whole-input digest, which every slice
-    // of a universal file shares, so it cannot prove the GUI loaded the slice
-    // admission selected. Headless mode thins that slice into its own input.
     if (config.value.mode === "attached")
       return {
         status: "unsupported",
@@ -448,7 +431,15 @@ export class IdaProvider implements AnalysisProviderCandidate {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) this.#registrationByScope.set(scope, pending);
+    if (scope?.active === true) {
+      this.#registrationByScope.set(scope, pending);
+      // The read observes the first caller's signal; a cancelled or failed
+      // read must not answer every later caller in this scope.
+      pending.catch(() => {
+        if (this.#registrationByScope.get(scope) === pending)
+          this.#registrationByScope.delete(scope);
+      });
+    }
     const registration = await pending;
     return registration;
   }
@@ -482,12 +473,17 @@ export class IdaProvider implements AnalysisProviderCandidate {
 
 const readIdaConfigurationNotConfigured = () =>
   err(
-    idaConfigurationError(
-      "Set REA_IDA_MCP_CONFIG to an upstream IDA MCP JSON registration; see docs/providers/ida-provider.md.",
-    ),
+    new ConfigurationError("REA_IDA_MCP_CONFIG is not set.", {
+      settings: [
+        {
+          setting: "REA_IDA_MCP_CONFIG",
+          constraint: "must name an upstream IDA MCP registration JSON file",
+        },
+      ],
+      remediationAction: IDA_NOT_CONFIGURED_REMEDIATION,
+    }),
   );
 
-/** Project IDA's admission refusal into provider availability. */
 const idaRefusalAvailability = (
   admission: Extract<IdaAdmission, { readonly admitted: false }>,
   registrationDiagnostics: Readonly<Record<string, unknown>>,

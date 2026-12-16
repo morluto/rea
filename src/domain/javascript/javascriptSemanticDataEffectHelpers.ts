@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { knownCoverage } from "../coverageAccumulator.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
 import { semanticBuiltinNamespacePath } from "./javascriptSemanticProvenance.js";
@@ -11,6 +12,7 @@ import {
 } from "./javascriptSemanticRequireOrigin.js";
 import type {
   JavaScriptModuleOrigin,
+  JavaScriptSemanticCallable,
   JavaScriptSemanticProjectedResultBinding,
 } from "./javascriptSemanticIr.js";
 import {
@@ -38,7 +40,7 @@ import {
 } from "./javascriptSemanticState.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import {
-  readExactJavaScriptLiteral,
+  stringValue,
   semanticMemberChain,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
@@ -49,7 +51,6 @@ export interface SemanticProjectedBinding extends JavaScriptSemanticProjectedRes
   readonly identifier: t.Identifier;
 }
 
-/** Resolve bindings written by the nearest variable or assignment owner. */
 export const assignedSemanticResultBindings = (
   node: t.Node,
   ancestors: readonly t.Node[],
@@ -108,7 +109,7 @@ const projectedPatternBindings = (
           bindingId: binding.bindingId,
           identifier: current,
           projectionPath: path,
-          resolution: partial ? "partial" : "complete",
+          resolution: knownCoverage(!partial, "data-effect projection partial"),
         });
       return;
     }
@@ -146,7 +147,6 @@ export const semanticProjectedBindingFacts = (
 ): JavaScriptSemanticProjectedResultBinding[] =>
   bindings.map(({ identifier: _identifier, ...fact }) => fact);
 
-/** Return a scalar owner only for an unprojected identifier result. */
 export const scalarAssignedResultBinding = (
   bindings: readonly SemanticProjectedBinding[],
 ): string | null =>
@@ -154,7 +154,6 @@ export const scalarAssignedResultBinding = (
     ? (bindings[0]?.bindingId ?? null)
     : null;
 
-/** Shared mutable stacks reset before each deterministic data-effect pass. */
 export interface DataEffectTraversalContext {
   readonly state: JavaScriptSemanticAnalysisState;
   readonly callableIds: ReadonlySet<string>;
@@ -162,7 +161,16 @@ export interface DataEffectTraversalContext {
   readonly ancestors: t.Node[];
 }
 
-/** Recover the complete callable export path using the shared mutation proof. */
+export const createDataEffectTraversalContext = (
+  state: JavaScriptSemanticAnalysisState,
+  callables: readonly JavaScriptSemanticCallable[],
+): DataEffectTraversalContext => ({
+  state,
+  callableIds: new Set(callables.map(({ callableId }) => callableId)),
+  callableStack: [],
+  ancestors: [],
+});
+
 export const builtinDataEffectCallablePath = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -176,7 +184,6 @@ export const builtinDataEffectCallablePath = (
   );
 };
 
-/** Recover a proven built-in or a conditional built-in identity. */
 export const builtinDataEffectIdentity = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -203,7 +210,6 @@ export const builtinDataEffectIdentity = (
     : { path: candidate, builtinAuthority: "candidate" };
 };
 
-/** Recover the default HTTP agent protocol only while its shared slot is intact. */
 export const semanticDefaultHttpProtocol = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -483,8 +489,6 @@ const computeBuiltinBindingPath = (
   savedObjectCapture?: t.Node,
 ): readonly string[] | null => {
   if (binding === undefined || visited.has(binding.bindingId)) return null;
-  // A source-owned initializer is not available before its ordered execution.
-  // Hoisted imports and unresolved activation order retain their existing facts.
   if (
     binding.directOrigins.length === 0 &&
     semanticStableInitializer(binding, state) !== undefined
@@ -496,8 +500,6 @@ const computeBuiltinBindingPath = (
     );
     if (read.status === "ordered" && !read.hasDefiniteInitializer) return null;
   }
-  // Provenance identifies the module, independently of whether a selected slot
-  // still refers to its original built-in after member mutation or escape.
   if (
     bindingMemberEffectMayPrecedeReads(
       state,
@@ -514,8 +516,6 @@ const computeBuiltinBindingPath = (
               ? [savedObjectCapture]
               : []),
           ];
-        // A function-value escape cannot replace its native [[Call]]. An
-        // escaped containing object can still replace the selected method.
         return (!callableValue || path.length < selectedPath.length) &&
           !originalBuiltinReceiver(node, state, allowCandidate)
           ? [capture]
@@ -607,7 +607,6 @@ const computeBuiltinBindingPath = (
           current.savedObjectCapture,
         );
         if (sourcePath === null) return null;
-        // Normalize ESM default namespaces at their owner before projecting an alias.
         resolvedPath = [...sourcePath, ...current.path].slice(
           0,
           sourcePath.length + current.path.length - selectedPath.length,
@@ -622,7 +621,14 @@ const computeBuiltinBindingPath = (
           node: node.object,
           path: [key, ...current.path],
           savedObjectCapture: current.savedObjectCapture,
-          // Freeze a selected function, not later member reads through a saved object.
+          capture:
+            callableValue && selectedPath.length === 0 ? node : current.capture,
+        });
+      } else if (t.isTSQualifiedName(node)) {
+        pending.push({
+          node: node.left,
+          path: [node.right.name, ...current.path],
+          savedObjectCapture: current.savedObjectCapture,
           capture:
             callableValue && selectedPath.length === 0 ? node : current.capture,
         });
@@ -665,8 +671,6 @@ const computeBuiltinBindingPath = (
       }
     }
   }
-  // Only a direct ESM default import denotes the built-in namespace;
-  // require("node:fs").default is a literal property, not interop syntax.
   return binding.directOrigins.length > 0 &&
     semanticBuiltinNamespacePath(importedPath)
     ? []
@@ -676,7 +680,6 @@ const computeBuiltinBindingPath = (
       }).importedPath;
 };
 
-/** Interpret known Node namespace aliases without changing source provenance. */
 const builtinNamespaceOrigin = (
   origin: JavaScriptModuleOrigin,
 ): JavaScriptModuleOrigin => {
@@ -734,7 +737,6 @@ const affectsBuiltinPath = (
     semanticPropertyPathKeyMatches(key, selected[index]!),
   );
 
-// A Map, so a specifier named like an Object.prototype key finds nothing.
 const BUILTIN_RECEIVER_METHODS: ReadonlyMap<
   string,
   ReadonlySet<string>
@@ -789,8 +791,6 @@ interface BuiltinEffectIndex {
   readonly candidateReceivers: WeakMap<t.Node, boolean>;
 }
 
-// Derived passes run after mutation collection. These indexes share that state's
-// lifetime and never cache facts while its mutation owner is still producing them.
 const builtinEffectIndexes = semanticConsumerMemo<BuiltinEffectIndex>();
 
 const builtinEffectIndex = (
@@ -848,7 +848,6 @@ const builtinModuleEffects = (
   return effects;
 };
 
-/** A named ESM process env/argv value snapshots the object, not later slot replacement. */
 const processSnapshotObjectRoot = (
   origin: JavaScriptModuleOrigin,
   selected: readonly string[],
@@ -861,12 +860,10 @@ const processSnapshotObjectRoot = (
   const [root, ...rest] = [...origin.importedPath, ...selected];
   if ((root !== "env" && root !== "argv") || rest.length === 0)
     return undefined;
-  // The default export is the mutable process object, not a snapshot slot.
   if (origin.importedPath[0] === "default") return undefined;
   return root;
 };
 
-/** Check shared exports at the use or method-capture point, not at every later call. */
 export const requiredModuleChanged = (
   specifier: string,
   selected: readonly string[],
@@ -877,6 +874,8 @@ export const requiredModuleChanged = (
   allowCandidate = false,
   ignoreCandidateEffects = false,
   snapshotObjectRoot?: "env" | "argv",
+  descendantsMatter = false,
+  ignoreRootSlotWrite = false,
 ): boolean => {
   const identity = semanticRequireExportsIdentity(specifier, selected);
   return builtinModuleEffects(identity.specifier, state, allowCandidate).some(
@@ -889,6 +888,12 @@ export const requiredModuleChanged = (
         path[0] === snapshotObjectRoot
       ) &&
       !(
+        ignoreRootSlotWrite &&
+        kind === "write" &&
+        path.length === 1 &&
+        path[0] === identity.path[0]
+      ) &&
+      !(
         savedObjectCapture !== undefined &&
         path.length < identity.path.length &&
         semanticTopLevelEffectFollowsCapture(
@@ -897,7 +902,12 @@ export const requiredModuleChanged = (
           state.parentsByNode,
         )
       ) &&
-      affectsBuiltinPath(path, identity.path) &&
+      (affectsBuiltinPath(path, identity.path) ||
+        (descendantsMatter &&
+          path.length > identity.path.length &&
+          identity.path.every((key, index) =>
+            semanticPropertyPathKeyMatches(path[index]!, key),
+          ))) &&
       !semanticTopLevelEffectFollowsCapture(
         capture,
         node,
@@ -909,7 +919,53 @@ export const requiredModuleChanged = (
   );
 };
 
-/** Calling an unchanged built-in as a member is not an escape to unknown code. */
+export const builtinModuleSlotUnmodified = (
+  specifier: string,
+  path: readonly string[],
+  use: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  !requiredModuleChanged(specifier, path, use, state, false, undefined, true);
+
+export const builtinModuleSubtreeUnmodified = (
+  specifier: string,
+  path: readonly string[],
+  use: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  !requiredModuleChanged(
+    specifier,
+    path,
+    use,
+    state,
+    false,
+    undefined,
+    true,
+    false,
+    undefined,
+    true,
+  );
+
+export const builtinSharedPrototypeUnmodified = (
+  specifier: string,
+  path: readonly string[],
+  use: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  !requiredModuleChanged(
+    specifier,
+    path,
+    use,
+    state,
+    false,
+    undefined,
+    true,
+    false,
+    undefined,
+    true,
+    true,
+  );
+
 const originalBuiltinReceiver = (
   node: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -979,8 +1035,6 @@ const computeOriginalBuiltinReceiver = (
     origin.importedPath[0] === "posix";
   if (origin.importedPath.length !== 0 && !posixReceiver) return false;
   const method = semanticStaticPropertyKey(callee.property, callee.computed);
-  // ESM namespace/named exports are snapshots, whereas the default object and
-  // CommonJS exports share mutable slots with require().
   const sources =
     provenance === undefined || boundOrigin === undefined
       ? [sourceOrigin]
@@ -1092,7 +1146,6 @@ const semanticExpressionModuleOrigin = (
   return undefined;
 };
 
-/** Recognize global or node:process aliases without accepting shadowing. */
 export const isSemanticProcessObject = (
   node: t.Expression | t.Super,
   state: JavaScriptSemanticAnalysisState,
@@ -1119,7 +1172,6 @@ export const isSemanticProcessObject = (
   );
 };
 
-/** Preserve conditional process identity across loader and mutation uncertainty. */
 export const semanticProcessObjectIdentity = (
   node: t.Expression | t.Super,
   state: JavaScriptSemanticAnalysisState,
@@ -1156,7 +1208,6 @@ export const semanticProcessObjectIdentity = (
     : null;
 };
 
-/** Resolve the nearest direct variable/assignment owner before a callable. */
 export const outerDataEffectBinding = (
   node: t.Node,
   context: DataEffectTraversalContext,
@@ -1195,41 +1246,22 @@ export const traverseDataEffects = (
   });
 };
 
-/** Resolve one direct identifier argument to a lexical binding. */
+type DataEffectArgument =
+  | t.CallExpression["arguments"][number]
+  | t.JSXNamespacedName;
+
 export const dataEffectArgumentBindingId = (
-  node:
-    | t.Expression
-    | t.SpreadElement
-    | t.JSXNamespacedName
-    | t.ArgumentPlaceholder
-    | undefined,
+  node: DataEffectArgument | undefined,
   state: JavaScriptSemanticAnalysisState,
 ): string | null =>
   t.isIdentifier(node)
     ? (resolveSemanticBindingState(state, node, node.name)?.bindingId ?? null)
     : null;
 
-/**
- * Read one static string or expression-free template. A template recovered
- * with an invalid escape has no cooked value; its raw spelling is not a
- * JavaScript string, so it stays dynamic.
- */
 export const dataEffectLiteralString = (
-  node:
-    | t.Expression
-    | t.SpreadElement
-    | t.JSXNamespacedName
-    | t.ArgumentPlaceholder
-    | undefined,
-): string | null => {
-  if (node === undefined) return null;
-  const literal = readExactJavaScriptLiteral(node);
-  return literal.found && typeof literal.value === "string"
-    ? literal.value
-    : null;
-};
+  node: DataEffectArgument | undefined,
+): string | null => stringValue(node) ?? null;
 
-/** Read a member callee from call or construction syntax. */
 export const dataEffectMemberCallee = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
 ): t.MemberExpression | t.OptionalMemberExpression | null =>

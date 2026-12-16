@@ -1,3 +1,4 @@
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ElfUnwindRangesService } from "./ElfUnwindRangesService.js";
@@ -14,10 +15,7 @@ import {
   elfUnwindSectionlessFixture,
 } from "../../native/elf/ElfUnwindTables.fixture.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
 const identity = ELF_UNWIND_RANGES_PROVIDER;
@@ -62,26 +60,12 @@ const accept = async (
   }).inspect(input);
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new ElfUnwindRangesService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "app" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  if (!relative.ok) expect(relative.error).toBeInstanceOf(AnalysisInputError);
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  expect(calls).toBe(0);
-});
+it("rejects a relative path and extra arguments before reading", () =>
+  expectInvalidInspectionInputs(
+    report,
+    "app",
+    (inspect) => new ElfUnwindRangesService({ identity, inspect }),
+  ));
 
 it("records an absent unwind table for the selected ELF", async () => {
   const result = await accept(report);
@@ -186,7 +170,6 @@ it("bounds CIE Evidence locations by the page, not by the CIE count", async () =
   expect(result.value.normalized_result).toMatchObject({
     cies: [{ index: 1 }],
   });
-  // Artifact path, .eh_frame, .eh_frame_hdr, .debug_frame, one CIE, one FDE.
   expect(result.value.locations).toHaveLength(6);
 });
 

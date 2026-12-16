@@ -11,11 +11,11 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   PCAP_PRODUCER_LIMITS,
   pcapProducerLimit,
-  pcapProducerLimitRecovery,
 } from "../domain/pcap/pcapAnalysis.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { withSecondaryCleanupFailure } from "../domain/analysisErrorCleanup.js";
@@ -36,10 +36,8 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_pcap_capture";
 
-/** An owned capture copy and every descriptor needed to release it safely. */
 export class PcapSnapshot {
   private readonly handles = new Set<OwnedFileHandle>();
-  /** Descriptors whose failed completion close an error still reports. */
   private readonly completionCleanup = new Map<
     OwnedFileHandle,
     AnalysisCleanupLease
@@ -72,7 +70,6 @@ export class PcapSnapshot {
     this.handles.delete(handle);
     this.completionCleanup.delete(handle);
   }
-  /** Retry through a reported descriptor's lease so its error reads the release. */
   private retryRelease(handle: OwnedFileHandle): Promise<void> {
     return (
       this.completionCleanup.get(handle)?.release() ?? this.release(handle)
@@ -97,7 +94,7 @@ export class PcapSnapshot {
       );
       lease.bindCleanupError(cleanup);
       this.completionCleanup.set(handle, lease);
-      if (signal?.aborted !== true) throw cleanup;
+      if (!isAborted(signal)) throw cleanup;
       const cancelled = cancelledBy(OPERATION, signal, {
         cleanup: {
           reason: "Owned snapshot descriptor close could not be confirmed",
@@ -109,7 +106,6 @@ export class PcapSnapshot {
     }
   }
 
-  /** `maximumBytes` is the caller's `producer_limits.input_bytes`. */
   async capture(
     path: string,
     signal?: AbortSignal,
@@ -168,10 +164,10 @@ export class PcapSnapshot {
           { max_capture_bytes: maximumBytes },
           {
             retryable: false,
-            limit: pcapProducerLimit("input_bytes", maximumBytes),
-            remediationAction: pcapProducerLimitRecovery(
+            limit: pcapProducerLimit(
               "input_bytes",
               maximumBytes,
+              Number(before.size),
             ),
           },
         );
@@ -252,7 +248,6 @@ export class PcapSnapshot {
     }
   }
 
-  /** Recheck byte identity after both tools; a read-only mode alone is not proof. */
   async verify(
     expected: { bytes: number; sha256: string },
     selectedPath: string,

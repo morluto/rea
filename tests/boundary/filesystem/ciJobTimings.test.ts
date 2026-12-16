@@ -18,6 +18,14 @@ const reporter = fileURLToPath(
 
 const attempt = { run_id: 42, run_attempt: 2 };
 
+const completedJobFixture = (name: string, details: Record<string, unknown>) =>
+  createFixture([
+    {
+      total_count: 1,
+      jobs: [{ ...attempt, id: 1, name, status: "completed", ...details }],
+    },
+  ]);
+
 it("merges paginated jobs, reports elapsed metrics, and preserves raw responses", async () => {
   const fixture = await createFixture([
     {
@@ -25,6 +33,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 1,
           name: "Build package",
           workflow_name: "CI",
           status: "completed",
@@ -52,6 +61,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 2,
           name: "Queued lane",
           status: "queued",
           created_at: "2026-10-13T00:00:00Z",
@@ -62,6 +72,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         {
           ...attempt,
           name: "Running lane",
+          id: 3,
           status: "in_progress",
           created_at: "2026-10-13T00:00:00Z",
           started_at: "2026-10-13T00:00:15Z",
@@ -76,6 +87,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         },
         {
           ...attempt,
+          id: 4,
           name: "Skipped lane",
           status: "completed",
           conclusion: "skipped",
@@ -190,26 +202,15 @@ it.each(["ci.yml", "release.yml"])(
     const uploads = namesFor("upload");
     const downloads = namesFor("download");
     expect(uploads.length + downloads.length).toBeGreaterThan(0);
-    const fixture = await createFixture([
-      {
-        jobs: [
-          {
-            ...attempt,
-            name: filename,
-            status: "completed",
-            steps: [
-              ...uploads,
-              ...downloads,
-              "Cache npm package downloads",
-            ].map((name) => ({
-              name,
-              started_at: "2026-10-13T00:00:00Z",
-              completed_at: "2026-10-13T00:00:01Z",
-            })),
-          },
-        ],
-      },
-    ]);
+    const fixture = await completedJobFixture(filename, {
+      steps: [...uploads, ...downloads, "Cache npm package downloads"].map(
+        (name) => ({
+          name,
+          started_at: "2026-10-13T00:00:00Z",
+          completed_at: "2026-10-13T00:00:01Z",
+        }),
+      ),
+    });
     await runReporter(fixture);
     const report = JSON.parse(
       await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -229,32 +230,23 @@ it.each(["ci.yml", "release.yml"])(
 
 it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
   const at = "2026-10-13T00:00:10Z";
-  const fixture = await createFixture([
-    {
-      jobs: [
-        {
-          ...attempt,
-          name: "Portable tests",
-          status: "completed",
-          conclusion: "failure",
-          steps: [
-            {
-              name: "Publish successful timing history",
-              conclusion: "skipped",
-              started_at: at,
-              completed_at: at,
-            },
-            {
-              name: "Upload reports artifact",
-              conclusion: "success",
-              started_at: at,
-              completed_at: "2026-10-13T00:00:11Z",
-            },
-          ],
-        },
-      ],
-    },
-  ]);
+  const fixture = await completedJobFixture("Portable tests", {
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Publish successful timing history",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+      },
+      {
+        name: "Upload reports artifact",
+        conclusion: "success",
+        started_at: at,
+        completed_at: "2026-10-13T00:00:11Z",
+      },
+    ],
+  });
   await runReporter(fixture);
   const report = JSON.parse(
     await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -272,21 +264,12 @@ it("excludes skipped artifact steps even when GitHub supplies timestamps", async
 });
 
 it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
-  const fixture = await createFixture([
-    {
-      jobs: [
-        {
-          ...attempt,
-          name: "Invalid dates",
-          status: "completed",
-          created_at: "not-a-date",
-          started_at: "2026-10-13T00:00:10Z",
-          completed_at: "2026-10-13T00:00:05Z",
-          steps: [],
-        },
-      ],
-    },
-  ]);
+  const fixture = await completedJobFixture("Invalid dates", {
+    created_at: "not-a-date",
+    started_at: "2026-10-13T00:00:10Z",
+    completed_at: "2026-10-13T00:00:05Z",
+    steps: [],
+  });
   await runReporter(fixture);
   const report = JSON.parse(
     await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -309,7 +292,12 @@ it("marks invalid and out-of-order timestamps unknown instead of emitting negati
 
 it("fails on malformed pages or a failed GitHub API request", async () => {
   const malformed = await createFixture([{ jobs: "not-an-array" }]);
-  await expect(runReporter(malformed)).rejects.toThrow();
+  await expect(runReporter(malformed)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "GitHub jobs API page must contain a jobs array",
+    ),
+  });
   await expect(
     readFile(join(malformed.outputDirectory, "jobs.json"), "utf8"),
   ).resolves.toBe(malformed.raw);
@@ -318,13 +306,36 @@ it("fails on malformed pages or a failed GitHub API request", async () => {
   await mkdir(failedApi.outputDirectory, { recursive: true });
   const oldRaw = join(failedApi.outputDirectory, "jobs.json");
   await writeFile(oldRaw, '{"prior":true}');
-  await expect(runReporter(failedApi)).rejects.toThrow();
+  await expect(runReporter(failedApi)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "CI timing telemetry failed: Command failed: gh api",
+    ),
+  });
   await expect(readFile(oldRaw, "utf8")).rejects.toMatchObject({
     code: "ENOENT",
   });
 });
 
 it.each([
+  [
+    "missing page totals",
+    "total_count does not match",
+    [{ jobs: [{ ...attempt, id: 1, name: "Build", status: "completed" }] }],
+  ],
+  [
+    "jobs with no usable identity",
+    "invalid job ID",
+    [
+      {
+        total_count: 2,
+        jobs: [
+          { ...attempt, id: 1, name: "Build", status: "completed" },
+          { ...attempt, id: null, name: "Build", status: "completed" },
+        ],
+      },
+    ],
+  ],
   [
     "jobs from a different run",
     "belongs to a different workflow run or attempt",
@@ -436,3 +447,71 @@ function runReporter(fixture: Awaited<ReturnType<typeof createFixture>>) {
     },
   });
 }
+
+it("excludes rolled dates from queue and step metrics while retaining valid execution", async () => {
+  const invalid = "2026-02-29T00:00:00Z";
+  const start = "2026-03-01T00:00:10Z";
+  const fixture = await completedJobFixture("calendar", {
+    created_at: invalid,
+    started_at: start,
+    completed_at: "2026-03-01T00:00:21Z",
+    steps: [
+      {
+        name: "Install dependencies (npm ci)",
+        started_at: invalid,
+        completed_at: start,
+      },
+      {
+        name: "Install dependencies (npm ci)",
+        started_at: start,
+        completed_at: "2026-03-01T00:00:21Z",
+      },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0]).toMatchObject({
+    createdAt: invalid,
+    queue: { seconds: null, reason: "invalid timestamp" },
+    execution: { seconds: 11 },
+  });
+  expect(report.stepCosts.npmCi).toMatchObject([
+    { duration: { seconds: null, reason: "invalid timestamp" } },
+    { duration: { seconds: 11 } },
+  ]);
+  expect(await readFile(fixture.summary, "utf8")).toContain(
+    "| npmCi | 2 | 11 | 1 |",
+  );
+  expect(report.aggregates.queueSeconds.count).toBe(0);
+});
+
+it.each([
+  { status: "in_progress", seconds: 0, expected: null },
+  { status: "completed", seconds: 4, expected: 4 },
+  { status: undefined, seconds: 6, expected: 6 },
+])(
+  "measures install time from the step's own status ($status)",
+  async ({ status, seconds, expected }) => {
+    const fixture = await completedJobFixture("Build", {
+      status: "in_progress",
+      steps: [
+        {
+          name: "Install dependencies (npm ci)",
+          status,
+          started_at: "2026-10-13T00:00:10Z",
+          completed_at: new Date(
+            Date.parse("2026-10-13T00:00:10Z") + seconds * 1000,
+          ).toISOString(),
+        },
+      ],
+    });
+    await runReporter(fixture);
+    const report = JSON.parse(
+      await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+    );
+    expect(report.jobs[0].steps[0].duration.seconds).toBe(expected);
+    expect(report.stepCosts.npmCi[0].duration.seconds).toBe(expected);
+  },
+);

@@ -199,10 +199,19 @@ it.each(["before command", "during command"] as const)(
         );
       const result = await client.execute("list_architectures", {});
       if (result.ok) throw new Error("Expected target identity refusal");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisArtifactChangedError",
-        operation: "list_architectures",
-      });
+      expect(result.error).toMatchObject(
+        phase === "before command"
+          ? {
+              _tag: "ArtifactOperationError",
+              operation: "list_architectures",
+              reason: "integrity",
+              integrityCheck: "admitted-identity",
+            }
+          : {
+              _tag: "AnalysisArtifactChangedError",
+              operation: "list_architectures",
+            },
+      );
       expect(capture).toHaveBeenCalledTimes(phase === "before command" ? 0 : 1);
     } finally {
       await client.close();

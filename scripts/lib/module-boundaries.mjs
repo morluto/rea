@@ -6,6 +6,13 @@ import { readImportSpecifiers } from "./import-specifiers.mjs";
 import { isLayerException } from "./module-layers.mjs";
 
 const PURE_LAYERS = new Set(["kernel", "domain", "contracts"]);
+const OUTER_LAYERS = new Set([
+  "application",
+  "composition",
+  "server",
+  "cli",
+  "main",
+]);
 const MIGRATED_PROVIDER_ROOTS = new Set([
   "sqlite",
   "evm",
@@ -14,9 +21,13 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "model",
   "gpu",
   "python",
+  "deb",
   "nuget",
+  "vsix",
+  "oci",
   "rust",
   "wasm",
+  "yara",
   "captures",
   "signals",
   "android",
@@ -34,7 +45,6 @@ const repositoryPath = (root, path) =>
 
 const packageImports = new Map();
 
-/** Read the package map once per repository root. */
 const readPackageImports = (root) => {
   if (!packageImports.has(root)) {
     try {
@@ -52,10 +62,6 @@ const readPackageImports = (root) => {
   return packageImports.get(root);
 };
 
-/**
- * The file an exact-string package-map specifier names, as Node loads it.
- * Conditional, array, pattern, undeclared and non-relative mappings are refused.
- */
 export const packageImportTarget = (root, specifier) => {
   const target = readPackageImports(root)[specifier];
   if (typeof target !== "string" || !target.startsWith("./"))
@@ -67,14 +73,6 @@ export const packageImportTarget = (root, specifier) => {
   );
 };
 
-/**
- * The own source file a package-map specifier names.
- *
- * The map points at built output under `dist/`, so the same ownership rule is
- * applied to the source file that produces it. Without this the gate silently
- * accepts every `#`-prefixed import, which is the spelling the package map exists
- * to encourage.
- */
 const packageMapTarget = (root, specifier) => {
   const target = packageImportTarget(root, specifier);
   const source = repositoryPath(root, target)
@@ -100,13 +98,9 @@ const failedBoundary = (file, target, typeOnly) => {
   if (!file.startsWith("src/") || !target.startsWith("src/")) return undefined;
   const layer = file.split("/")[1];
   const targetLayer = target.split("/")[1];
-  if (
-    file.startsWith("src/process/capture/") &&
-    (["application", "composition", "server", "cli", "main"].includes(
-      targetLayer,
-    ) ||
-      /^src\/(?:cli|main)\./u.test(target))
-  )
+  const entryPoint = /^src\/(?:cli|main)\./u.test(target);
+  const importsOuterLayer = entryPoint || OUTER_LAYERS.has(targetLayer);
+  if (file.startsWith("src/process/capture/") && importsOuterLayer)
     return "process-capture";
   if (
     file.startsWith("src/application/javascript/") &&
@@ -121,16 +115,13 @@ const failedBoundary = (file, target, typeOnly) => {
       file.startsWith("src/artifacts/inventory/") ||
       file.startsWith("src/artifacts/extraction/") ||
       /^src\/artifacts\/ArtifactHash\.(?:js|ts)$/u.test(file)) &&
-    (["application", "composition", "server", "cli", "main"].includes(
-      targetLayer,
-    ) ||
-      /^src\/(?:cli|main)\./u.test(target))
+    importsOuterLayer
   )
     return "artifact-acquisition";
   if (PURE_LAYERS.has(layer) && !isLayerException(file, target)) {
     if (
       (/^src\/[^/]+\//u.test(target) && !PURE_LAYERS.has(targetLayer)) ||
-      /^src\/(?:cli|main)\./u.test(target)
+      entryPoint
     )
       return "pure-layer";
   }
@@ -138,13 +129,8 @@ const failedBoundary = (file, target, typeOnly) => {
     return "application-composition";
   if (
     (layer === "application" || layer === "server") &&
-    !typeOnly &&
-    CENTRALIZED_CONSTRUCTOR_OWNER.test(target)
-  )
-    return "provider-construction";
-  if (
-    (layer === "application" || layer === "server") &&
-    (MIGRATED_PROVIDER_ROOTS.has(targetLayer) ||
+    ((!typeOnly && CENTRALIZED_CONSTRUCTOR_OWNER.test(target)) ||
+      MIGRATED_PROVIDER_ROOTS.has(targetLayer) ||
       /^src\/(?:artifacts\/ArtifactProvider|dotnet\/ManagedStaticProvider|native\/NativeMacOSProvider)\.[^/]+$/u.test(
         target,
       ) ||
@@ -154,7 +140,6 @@ const failedBoundary = (file, target, typeOnly) => {
   return undefined;
 };
 
-/** Each own-source import of a file, resolved to its repository path. */
 export const resolveModuleImports = (file, source, root) => {
   const absoluteFile = resolve(root, file);
   const importer = repositoryPath(root, absoluteFile);
@@ -173,11 +158,9 @@ export const resolveModuleImports = (file, source, root) => {
   return imports;
 };
 
-/** Check resolved source ownership, including type imports and reexports. */
 export const inspectModuleBoundaries = (file, source, root) =>
   inspectResolvedModuleBoundaries(resolveModuleImports(file, source, root));
 
-/** Check already resolved imports, as returned by resolveModuleImports. */
 export const inspectResolvedModuleBoundaries = (imports) => {
   const violations = [];
   for (const { file, line, specifier, typeOnly, target } of imports) {

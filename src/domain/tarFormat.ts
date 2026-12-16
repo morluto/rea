@@ -1,16 +1,9 @@
-import { constants as zlibConstants, gunzipSync } from "node:zlib";
+import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
-/**
- * POSIX tar headers (POSIX.1-2001 `pax` and `ustar`, IEEE Std 1003.1-2017
- * "pax" Extended Description) and the GNU tar extensions documented in the
- * GNU tar manual, "Basic Tar Format". Every header is one 512-byte block;
- * member data follows in whole blocks. Only headers are interpreted here.
- */
 export const TAR_BLOCK_BYTES = 512;
 
-/** The ustar `magic` field at offset 257: POSIX `ustar\0` or GNU `ustar ` + ` \0`. */
 const TAR_MAGIC_OFFSET = 257;
 const TAR_CHECKSUM_OFFSET = 148;
 const TAR_CHECKSUM_BYTES = 8;
@@ -22,32 +15,28 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
   prefix[1] === 0x8b &&
   prefix[2] === 0x08;
 
-/** Header dialect, from the `magic` and `version` fields. */
 export type TarHeaderDialect = "ustar" | "gnu";
 
-const headerDialect = (block: Uint8Array): TarHeaderDialect | undefined => {
+export const tarHeaderDialect = (
+  block: Uint8Array,
+): TarHeaderDialect | undefined => {
+  if (block.length < TAR_MAGIC_OFFSET + 8) return undefined;
   const magic = Buffer.from(
     block.buffer,
     block.byteOffset + TAR_MAGIC_OFFSET,
     8,
   ).toString("latin1");
   if (magic === "ustar\u000000") return "ustar";
-  // Some ustar writers leave the version field as spaces or NULs.
   if (magic.startsWith("ustar\u0000")) return "ustar";
   if (magic === "ustar  \u0000") return "gnu";
   return undefined;
 };
 
-/** Whether every byte is zero, as in the end-of-archive blocks. */
 export const isZeroBlock = (block: Uint8Array): boolean =>
   block.every((byte) => byte === 0);
 
-/**
- * Whether the header checksum agrees: the sum of all header bytes with the
- * checksum field read as spaces. Historic writers summed signed bytes, which
- * POSIX readers also accept.
- */
-const checksumMatches = (block: Uint8Array): boolean => {
+export const tarHeaderChecksumMatches = (block: Uint8Array): boolean => {
+  if (block.length < TAR_BLOCK_BYTES) return false;
   const declared = parseTarNumber(
     block.subarray(
       TAR_CHECKSUM_OFFSET,
@@ -69,16 +58,9 @@ const checksumMatches = (block: Uint8Array): boolean => {
   return declared === BigInt(unsigned) || declared === BigInt(signed);
 };
 
-/**
- * A numeric header field: octal digits with optional leading spaces and a
- * NUL or space terminator, or the GNU base-256 form flagged by the high bit
- * of the first byte. `undefined` when the field is neither.
- */
 export const parseTarNumber = (field: Uint8Array): bigint | undefined => {
   if (field.length === 0) return undefined;
   if ((field[0]! & 0x80) !== 0) {
-    // GNU base-256: the remaining bits are a big-endian two's complement
-    // number, so 0xff bytes encode a negative value such as a pre-1970 time.
     let value = BigInt(field[0]! & 0x7f);
     for (let index = 1; index < field.length; index++)
       value = (value << 8n) | BigInt(field[index]!);
@@ -88,30 +70,23 @@ export const parseTarNumber = (field: Uint8Array): bigint | undefined => {
   let index = 0;
   while (index < field.length && field[index] === 0x20) index++;
   let value = 0n;
-  let digits = 0;
   for (; index < field.length; index++) {
     const byte = field[index]!;
-    if (byte >= 0x30 && byte <= 0x37) {
-      value = value * 8n + BigInt(byte - 0x30);
-      digits++;
-      continue;
-    }
-    if (byte === 0 || byte === 0x20) break;
-    return undefined;
+    if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
+    else if (byte === 0 || byte === 0x20) break;
+    else return undefined;
   }
   for (; index < field.length; index++)
     if (field[index] !== 0 && field[index] !== 0x20) return undefined;
-  return digits === 0 ? 0n : value;
+  return value;
 };
 
-/** Bytes of a NUL-terminated header string field. */
 const fieldBytes = (block: Uint8Array, offset: number, length: number) => {
   const field = block.subarray(offset, offset + length);
   const end = field.indexOf(0);
   return field.subarray(0, end === -1 ? field.length : end);
 };
 
-/** One decoded tar header block, before pax or GNU long-name records apply. */
 export interface TarHeaderBlock {
   readonly dialect: TarHeaderDialect;
   readonly name: Uint8Array;
@@ -120,7 +95,6 @@ export interface TarHeaderBlock {
   readonly gid: bigint;
   readonly size: bigint;
   readonly mtime: bigint;
-  /** The raw `typeflag` byte; NUL is the historic regular-file flag. */
   readonly typeflag: number;
   readonly linkname: Uint8Array;
   readonly uname: Uint8Array;
@@ -132,19 +106,18 @@ export type TarHeaderParse =
   | { readonly state: "zero" }
   | { readonly state: "invalid"; readonly reason: string };
 
-/** Decode one 512-byte header block. */
 export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (block.length !== TAR_BLOCK_BYTES)
     return { state: "invalid", reason: "header block is incomplete" };
   if (isZeroBlock(block)) return { state: "zero" };
-  const dialect = headerDialect(block);
+  const dialect = tarHeaderDialect(block);
   if (dialect === undefined)
     return {
       state: "invalid",
       reason:
         "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
     };
-  if (!checksumMatches(block))
+  if (!tarHeaderChecksumMatches(block))
     return { state: "invalid", reason: "header checksum does not match" };
   const number = (offset: number, length: number) =>
     parseTarNumber(block.subarray(offset, offset + length));
@@ -153,7 +126,6 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   const gid = number(116, 8);
   const size = number(124, 12);
   const mtime = number(136, 12);
-  // Only a modification time may be negative.
   if (
     mode === undefined ||
     uid === undefined ||
@@ -167,8 +139,6 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   )
     return { state: "invalid", reason: "header has a malformed numeric field" };
   const name = fieldBytes(block, 0, 100);
-  // The ustar prefix field joins the name with a slash. GNU headers reuse
-  // those bytes for access and change times, so they never carry a prefix.
   const prefix = dialect === "ustar" ? fieldBytes(block, 345, 155) : undefined;
   return {
     state: "header",
@@ -191,17 +161,15 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   };
 };
 
-/** Whether a block is a checksum-valid ustar or GNU header. */
 export const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
-/**
- * Compressed bytes the gzip-wrapped tar probe inflates. Deflate expands at
- * most about 1032:1, so the probe output stays under the cap below.
- */
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+// Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
+const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
 /**
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
@@ -225,55 +193,66 @@ const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   return at <= prefix.length ? at : undefined;
 };
 
-/**
- * Whether the leading bytes are a gzip member whose first decompressed block
- * is a tar header. Only a bounded prefix is inflated; a gzip stream that is
- * not tar is not claimed.
- */
+/** Grow the probe only when optional RFC 1952 framing needs more bytes. */
+export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
+  if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
+  const flags = prefix[3]!;
+  if ((flags & 0x18) !== 0) {
+    const header = gzipHeaderBytes(prefix);
+    return header === undefined
+      ? MAX_GZIP_TAR_PROBE_BYTES
+      : Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, MAX_GZIP_TAR_PROBE_BYTES);
+  }
+  if ((flags & 0x4) === 0) return 0;
+  return 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_INPUT_BYTES;
+};
+
+/** RFC 1952 member trailer: CRC32 and ISIZE. */
+const GZIP_MEMBER_TRAILER_BYTES = 8;
+
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   if (!hasGzipMagic(prefix)) return false;
   try {
-    // Leave out the last 8 bytes: when the prefix is the whole file they are
-    // the CRC32 and ISIZE trailer, which a probe must not verify. A damaged
-    // trailer is the reader's fact to report, not a reason to forget the tar.
-    // The bound applies to compressed data after the header's optional
-    // fields, so a long name or comment does not hide the first block.
-    const header = gzipHeaderBytes(prefix);
-    if (header === undefined) return false;
-    const input = prefix.subarray(
-      0,
-      Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, prefix.length - 8),
-    );
-    const inflated = gunzipSync(input, {
-      finishFlush: zlibConstants.Z_SYNC_FLUSH,
-      maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES,
-    });
-    return hasTarHeader(inflated);
+    const first = gzipHeaderBytes(prefix);
+    if (first === undefined) return false;
+    const window = prefix.subarray(0, first + GZIP_TAR_PROBE_INPUT_BYTES);
+    const inflated: Buffer[] = [];
+    let produced = 0;
+    let offset = 0;
+    while (produced < TAR_BLOCK_BYTES) {
+      const header = gzipHeaderBytes(window.subarray(offset));
+      if (header === undefined) break;
+      const data = window.subarray(offset + header);
+      const { buffer, engine } = inflateRawSync(data, {
+        finishFlush: zlibConstants.Z_SYNC_FLUSH,
+        info: true,
+        maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES - produced,
+      }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      inflated.push(buffer);
+      produced += buffer.length;
+      if (engine.bytesWritten >= data.length) break;
+      offset += header + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
+      if (!hasGzipMagic(window.subarray(offset))) break;
+    }
+    return hasTarHeader(Buffer.concat(inflated, produced));
   } catch {
-    // A corrupt or oversized prefix is not a claim; the bytes stay unrecognized.
     return false;
   }
 };
 
-/** Plain or gzip-wrapped tar, from a file's leading bytes. */
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
 ): "none" | "gzip" | undefined =>
   hasTarHeader(prefix) ? "none" : hasGzipTarPrefix(prefix) ? "gzip" : undefined;
 
-/**
- * Why a first block that carries the ustar or GNU magic is not a header REA
- * reads, or `undefined` when it has no such magic or is a valid header.
- */
 export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
   if (prefix.length < TAR_BLOCK_BYTES) return undefined;
   const block = prefix.subarray(0, TAR_BLOCK_BYTES);
-  if (headerDialect(block) === undefined) return undefined;
+  if (tarHeaderDialect(block) === undefined) return undefined;
   const parsed = parseTarHeaderBlock(block);
   return parsed.state === "invalid" ? `tar first ${parsed.reason}` : undefined;
 };
 
-/** Typeflags POSIX and GNU tar define (GNU tar manual, "Basic Tar Format"). */
 export const TAR_TYPEFLAGS = {
   regular: [0x30, 0x00, 0x37],
   hardLink: 0x31,
@@ -292,48 +271,111 @@ export const TAR_TYPEFLAGS = {
 
 export type TarPaxRecords = ReadonlyMap<string, string>;
 
-/**
- * Parse pax extended-header records: `"<length> <key>=<value>\n"`, where
- * `length` counts the whole record in bytes. Values are UTF-8.
- */
-export const parsePaxRecords = (
+export interface TarPaxRecordError {
+  readonly offset: number;
+  readonly reason: string;
+}
+
+export const walkPaxRecords = (
   bytes: Uint8Array,
-): { readonly records: TarPaxRecords } | { readonly reason: string } => {
-  const records = new Map<string, string>();
+  onRecord: (key: Uint8Array, value: Uint8Array, stop: () => void) => void,
+): TarPaxRecordError | undefined => {
   let offset = 0;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+  };
   while (offset < bytes.length) {
-    // Trailing NUL padding ends the records.
     if (bytes[offset] === 0 && bytes.subarray(offset).every((b) => b === 0))
       break;
     const space = bytes.indexOf(0x20, offset);
     if (space === -1 || space - offset > 20)
-      return { reason: "pax record has no length field" };
+      return { offset, reason: "pax record has no length field" };
     const lengthText = Buffer.from(bytes.subarray(offset, space)).toString(
       "latin1",
     );
     if (!/^[1-9][0-9]*$/u.test(lengthText))
-      return { reason: "pax record length is not a decimal number" };
+      return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
     const end = offset + length;
     if (!Number.isSafeInteger(end) || end > bytes.length || end <= space + 1)
-      return { reason: "pax record length exceeds its extended header" };
+      return {
+        offset,
+        reason: "pax record length exceeds its extended header",
+      };
     if (bytes[end - 1] !== 0x0a)
-      return { reason: "pax record does not end with a newline" };
+      return { offset, reason: "pax record does not end with a newline" };
     const body = bytes.subarray(space + 1, end - 1);
     const equals = body.indexOf(0x3d);
-    if (equals <= 0) return { reason: "pax record has no keyword" };
-    const value = body.subarray(equals + 1);
-    if (!isStrictUtf8(value))
-      return { reason: "pax record value is not UTF-8" };
-    records.set(
-      Buffer.from(body.subarray(0, equals)).toString("utf8"),
-      Buffer.from(value).toString("utf8"),
-    );
+    if (equals <= 0) return { offset, reason: "pax record has no keyword" };
+    onRecord(body.subarray(0, equals), body.subarray(equals + 1), stop);
+    if (stopped) return undefined;
     offset = end;
   }
-  return { records };
+  return undefined;
 };
 
-/** Number of whole blocks that hold `size` data bytes. */
+const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
+
+const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
+
+export const parsePaxRecords = (
+  bytes: Uint8Array,
+):
+  | {
+      readonly records: TarPaxRecords;
+      readonly latin1: readonly string[];
+      readonly binary: boolean;
+    }
+  | { readonly reason: string } => {
+  const records = new Map<string, string>();
+  const latin1 = new Set<string>();
+  let binary = false;
+  let invalidValue = false;
+  const error = walkPaxRecords(bytes, (key, value) => {
+    if (invalidValue) return;
+    const keyword = Buffer.from(key).toString("utf8");
+    if (
+      keyword.startsWith(SCHILY_XATTR_PREFIX) &&
+      keyword.length > SCHILY_XATTR_PREFIX.length &&
+      !key.includes(0) &&
+      isStrictUtf8(key)
+    )
+      return;
+    const utf8 = isStrictUtf8(value);
+    if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
+      invalidValue = true;
+      return;
+    }
+    const text = Buffer.from(value).toString(utf8 ? "utf8" : "latin1");
+    records.set(keyword, text);
+    if (utf8) latin1.delete(keyword);
+    else latin1.add(keyword);
+    binary ||= keyword === "hdrcharset" && text === "BINARY";
+  });
+  if (error !== undefined) return { reason: error.reason };
+  if (invalidValue) return { reason: "pax record value is not UTF-8" };
+  return { records, latin1: [...latin1], binary };
+};
+
 export const tarPaddedSize = (size: number): number =>
   Math.ceil(size / TAR_BLOCK_BYTES) * TAR_BLOCK_BYTES;
+
+export const isTarDirectoryHeader = (flag: number, name: string): boolean =>
+  flag === TAR_TYPEFLAGS.directory || (flag === 0 && name.endsWith("/"));
+
+const HEADER_ONLY_TYPEFLAGS: ReadonlySet<number> = new Set([
+  TAR_TYPEFLAGS.symlink,
+  TAR_TYPEFLAGS.characterDevice,
+  TAR_TYPEFLAGS.blockDevice,
+  TAR_TYPEFLAGS.fifo,
+]);
+
+export const tarStoredDataBytes = (
+  flag: number,
+  name: string,
+  size: number,
+): number =>
+  isTarDirectoryHeader(flag, name) || HEADER_ONLY_TYPEFLAGS.has(flag)
+    ? 0
+    : size;

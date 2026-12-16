@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { constants, type BigIntStats } from "node:fs";
 import {
   lstat,
@@ -40,6 +41,7 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import { hostExecutableMarking } from "./hostExecutableMarking.js";
 import { resolveArtifactSourcePath } from "./ArtifactSelectedSource.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
 export type DirectoryArtifactEntry = ArtifactEntry & {
   readonly kind: "file" | "directory" | "symlink";
@@ -52,13 +54,10 @@ interface DirectoryArtifactRoot {
 
 interface DirectoryTraversalOptions extends ArtifactTraversalOptions {
   readonly descendInto?: (path: string) => boolean;
-  /** Bound examined children, including omitted special entries. */
   readonly maximumEntries?: number;
-  /** Charge an examined child to a caller's shared allowance before inspection. */
   readonly admitExaminedEntry?: () => void;
 }
 
-/** Exhausted an examined-entry budget; unrelated I/O and cleanup failures stay distinct. */
 export class DirectoryArtifactTraversalLimit extends ArtifactReaderFailure {
   constructor(
     readonly examinedEntries: number,
@@ -70,18 +69,8 @@ export class DirectoryArtifactTraversalLimit extends ArtifactReaderFailure {
   }
 }
 
-/**
- * The selected root could not be admitted or opened. The consumer that owns
- * the caller's selection classifies it; `cause` retains the host failure.
- */
 export class DirectoryArtifactRootFailure extends ArtifactReaderFailure {}
 
-/**
- * A selected child entry could not be opened because the host denied read
- * access. The consumer that owns the caller's selection classifies it;
- * `systemCode` and `entryPath` retain what the host actually reported so the
- * classification never has to be re-derived from message text.
- */
 export class DirectoryArtifactEntryAccessDenied extends ArtifactReaderFailure {
   constructor(
     readonly systemCode: "EACCES" | "EPERM",
@@ -93,7 +82,6 @@ export class DirectoryArtifactEntryAccessDenied extends ArtifactReaderFailure {
   }
 }
 
-/** Non-symlink-following directory reader. */
 export class DirectoryArtifactReader implements ArtifactReader {
   readonly format = "directory" as const;
   #rootPromise: Promise<DirectoryArtifactRoot> | undefined;
@@ -109,7 +97,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     this.#rootPath = root;
   }
 
-  /** Enumerate entries, optionally restricting descent while retaining directories. */
   async *entries(
     signal?: AbortSignal,
     selection?: DirectoryTraversalOptions | ((path: string) => boolean),
@@ -187,12 +174,10 @@ export class DirectoryArtifactReader implements ArtifactReader {
               `Directory contains ${String(unrepresentableNameCount)} entry name(s) that are not valid UTF-8; no filesystem operations were performed for them. First raw basename bytes: ${firstUnrepresentableNameHex ?? "unknown"}.`,
             ],
           }
-        : // Unreadable directories declared their own omission above.
-          { status: "complete", limitations: [] },
+        : { status: "complete", limitations: [] },
     );
   }
 
-  /** Admission facts, shared with traversal; the selected root may be a symlink. */
   rootObservation(): Promise<DirectoryArtifactRoot> {
     return this.#resolveRoot();
   }
@@ -239,7 +224,7 @@ export class DirectoryArtifactReader implements ArtifactReader {
     const handle = new OwnedDirectoryHandle(
       await opendir(directory, { encoding: "buffer" as BufferEncoding }).catch(
         (cause: unknown) => {
-          const code = hostErrorCode(cause);
+          const code = reportedSystemCode(cause);
           if (directory !== root && (code === "EACCES" || code === "EPERM"))
             throw new DirectoryArtifactEntryAccessDenied(
               code,
@@ -294,8 +279,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
           metadata.isSymbolicLink()
             ? await readlink(absolute, { encoding: "buffer" }).then(
                 observedSymlinkTarget,
-                // A link replaced after lstat keeps its target unknown;
-                // consumers that need it treat the member as unexamined.
                 () => undefined,
               )
             : undefined,
@@ -347,7 +330,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     }
   }
 
-  /** Open an entry only against the file state captured when it was enumerated. */
   async #openFile(
     entry: ArtifactEntry,
     signal?: AbortSignal,
@@ -434,7 +416,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     );
   }
 
-  /** Borrow an admitted entry for bounded random reads; retain failed cleanup. */
   async inspectFile<Value>(
     entry: ArtifactEntry,
     inspect: (file: FileHandle) => Promise<Value>,
@@ -656,7 +637,7 @@ const directoryIoFailure = (
   Failure: typeof ArtifactReaderFailure = ArtifactReaderFailure,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  const code = hostErrorCode(cause);
+  const code = reportedSystemCode(cause);
   const suffix = code === undefined ? "" : ` (${code})`;
   const detail = errorMessage(cause);
   return new Failure(
@@ -668,25 +649,12 @@ const directoryIoFailure = (
   );
 };
 
-/** The host errno a lower-level failure reported, when it reported one. */
-const hostErrorCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  typeof cause.code === "string"
-    ? cause.code
-    : undefined;
-
-/**
- * Report a refused entry open as the host's read-access denial so the consumer
- * that owns the caller's selection can classify it without re-reading text.
- */
 const entryOpenFailure = (
   entry: ArtifactEntry,
   cause: unknown,
 ): ArtifactReaderFailure => {
   const failure = directoryIoFailure("open entry", entry.adapterKey, cause);
-  const code = hostErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === "EACCES" || code === "EPERM"
     ? new DirectoryArtifactEntryAccessDenied(
         code,
@@ -710,14 +678,12 @@ const mapStableFileRead = async function* (
   const expectedBytes = identity.size;
   try {
     for await (const chunk of readArtifactFileChunks(handle, {
-      // Include one extra byte so a growing file cannot make this read unbounded.
       end: expectedBytes,
       signal,
     })) {
       abortIfNeeded(signal);
       bytes += BigInt(chunk.length);
       if (bytes > expectedBytes) {
-        // Count the probe for validation without delivering bytes beyond the admitted range.
         const admitted = chunk.length - Number(bytes - expectedBytes);
         if (admitted > 0) yield chunk.subarray(0, admitted);
         break;
@@ -773,7 +739,7 @@ const withDirectoryIoContext = async <T>(
 };
 
 const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact traversal cancelled",

@@ -1,5 +1,11 @@
 import { execFile } from "node:child_process";
-import { appendFile, copyFile, mkdir, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -32,7 +38,6 @@ const infoPlist = (identifier: string, entries = ""): string =>
 </plist>
 `;
 
-/** Build a minimal `.app` whose launcher is a real signed Mach-O copy. */
 const buildBundle = async (
   root: string,
   identifier: string,
@@ -59,7 +64,6 @@ const buildBundle = async (
 const minimumEntry = (value: string): string =>
   `\n  <key>LSMinimumSystemVersion</key>\n  ${value}`;
 
-/** An unsigned bundle carrying only an Info.plist, for requirement reads. */
 const infoPlistBundle = async (entries: string): Promise<string> => {
   const root = await createTestTempDirectory("rea-hopper-minimum-");
   const app = join(root, "Hopper Disassembler.app");
@@ -82,8 +86,6 @@ describe("macOS Hopper publisher verification", () => {
     async () => {
       const root = await createTestTempDirectory("rea-hopper-publisher-");
       const app = await buildBundle(root, HOPPER_PUBLISHER.bundleIdentifier);
-      // The pre-pinned checks accept this bundle: `codesign --verify` succeeds
-      // for ad-hoc signatures and the identifier clause alone also matches.
       await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
       await expect(host().validBundle(app)).resolves.toBe(
         "unverified_publisher",
@@ -131,14 +133,13 @@ describe("macOS Hopper publisher verification", () => {
     const app = await infoPlistBundle(minimumEntry("<real>12.4</real>"));
     const failure = host().minimumSystemVersion(app);
     await expect(failure).rejects.toBeInstanceOf(TypeError);
-    // The refusal names the key and the exact plist it read.
     await expect(failure).rejects.toThrow("LSMinimumSystemVersion");
     await expect(failure).rejects.toThrow(join(app, "Contents", "Info.plist"));
   });
 
   it("discloses the exact code requirement the installer enforces", () => {
     expect(macHopperInstallDisclosure.commands).toContain(
-      `codesign --verify --strict '-R= identifier "${HOPPER_PUBLISHER.bundleIdentifier}" and anchor apple generic and certificate leaf[subject.OU] = "${HOPPER_PUBLISHER.teamIdentifier}"' <mounted-hopper.app>`,
+      `/usr/bin/codesign --verify --strict '-R= identifier "${HOPPER_PUBLISHER.bundleIdentifier}" and anchor apple generic and certificate leaf[subject.OU] = "${HOPPER_PUBLISHER.teamIdentifier}"' <mounted-hopper.app>`,
     );
   });
 
@@ -160,10 +161,6 @@ describe("macOS Hopper publisher verification", () => {
     },
   );
 
-  // Opt-in positive control: point this at a mounted official Hopper bundle,
-  // for example `hdiutil attach -readonly -nobrowse Hopper-6.6.0-demo.dmg`.
-  // It proves the pinned requirement is satisfiable by the real publisher, so
-  // a quoting or argument mistake cannot hide behind the rejection arms.
   const realApp = process.env.REA_HOPPER_MACOS_APP;
   it.skipIf(realApp === undefined)(
     "accepts the officially signed Hopper application",
@@ -178,6 +175,42 @@ describe("macOS Hopper publisher verification", () => {
           process.env,
         ),
       ).resolves.toBe("verified");
+    },
+  );
+});
+
+describe("macOS Hopper installer tools", () => {
+  it.skipIf(process.platform === "win32")(
+    "never runs a codesign, hdiutil or open found on REA's PATH",
+    async () => {
+      const root = await createTestTempDirectory("rea-hopper-path-tools-");
+      const bin = join(root, "bin");
+      const ran = join(root, "ran");
+      await mkdir(bin);
+      for (const tool of ["codesign", "hdiutil", "open"])
+        await writeFile(
+          join(bin, tool),
+          `#!/bin/sh\necho ${tool} >> '${ran}'\n`,
+          { mode: 0o755 },
+        );
+      const installer = systemMacHopperInstallHost(
+        "/home/rea-test",
+        { ...process.env, PATH: bin },
+        () => Promise.resolve(undefined),
+      );
+      const app = join(root, "Hopper Disassembler.app");
+      const [verification] = await Promise.allSettled([
+        installer.validBundle(app),
+        installer.mount(join(root, "hopper.dmg"), join(root, "mount")),
+        installer.openApplication(app),
+      ]);
+      expect(verification).not.toEqual({
+        status: "fulfilled",
+        value: "verified",
+      });
+      await expect(readFile(ran, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     },
   );
 });

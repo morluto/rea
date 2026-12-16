@@ -1,5 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { Writable } from "node:stream";
+import { cliResultDestination } from "./cliDestination.js";
 
 import { z } from "zod";
 
@@ -59,7 +59,6 @@ import { ownCliProcessResource } from "./cliResources.js";
 
 let retainedResources: ArtifactResourceScope | undefined;
 
-/** Close the exact registration cleanup owners, retaining failures for retry. */
 export const closeCliMcpRegistrationResources = async (): Promise<void> => {
   const resources = retainedResources;
   if (resources === undefined) return;
@@ -92,7 +91,6 @@ interface RegistrationPresentation {
   fail(): void;
 }
 
-/** Route only the named REA registration operation; other builtin commands keep their owners. */
 export const serveMcpRegistration = (
   global: CliGlobalArguments,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -126,14 +124,16 @@ export const serveMcpRegistration = (
   })();
 };
 
-/** Bind one invocation's rendering, explicit redaction and exit behavior. */
 const createRegistrationPresentation = (
   global: CliGlobalArguments,
   options: ServeOptions,
 ): RegistrationPresentation | undefined => {
   const write =
     options.stdout ?? ((text: string) => process.stdout.write(text));
+  let exitRequested = false;
   const fail = () => {
+    if (exitRequested) return;
+    exitRequested = true;
     if (options.exit !== undefined) options.exit(1);
     else process.exitCode = 1;
   };
@@ -153,21 +153,7 @@ const createRegistrationPresentation = (
     fail();
     return undefined;
   }
-  const destination =
-    options.stdout === undefined
-      ? process.stdout
-      : new Writable({
-          write(chunk: Buffer, _encoding, callback) {
-            try {
-              write(chunk.toString());
-              callback();
-            } catch (error) {
-              callback(
-                error instanceof Error ? error : new Error(String(error)),
-              );
-            }
-          },
-        });
+  const destination = cliResultDestination(options.stdout);
   const result = createCliResultOutput(output, destination);
   const document = async (value: unknown, failure = false) => {
     const handled = await result?.write(value, {
@@ -213,7 +199,6 @@ const createRegistrationPresentation = (
   };
 };
 
-/** Discovery never resolves configuration locations or acquires resource owners. */
 const serveRegistrationDiscovery = async (
   flags: ReadonlySet<string>,
   presentation: RegistrationPresentation,
@@ -330,6 +315,7 @@ const executeRegistration = async (
           signal,
           resources,
           platform,
+          environment,
         ),
       };
     })

@@ -9,6 +9,7 @@ import type {
   WebSocket,
   Worker,
 } from "playwright-core";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 import type { SanitizedBrowserUrl } from "../domain/browserObservation.js";
 import { Budget } from "../domain/budget.js";
@@ -53,8 +54,8 @@ type UnindexedEvent = BrowserScenarioEvent extends infer Event
 interface EventCaptureOptions {
   readonly page: Page;
   readonly context?: BrowserContext;
-  /** A fresh launch context is wholly owned; connected contexts can contain other tabs. */
   readonly ownsContext?: boolean;
+  readonly trackPopupDiscovery?: boolean;
   readonly enabled: ReadonlySet<EventName>;
   readonly secrets: BrowserScenarioSecrets;
   readonly network?: BrowserNetworkContentSelection;
@@ -62,8 +63,6 @@ interface EventCaptureOptions {
   readonly signal?: AbortSignal;
 }
 
-// Conservative allocation accounting includes UTF-16 storage and worst-case
-// JSON escaping. Check before schema cloning; never serialize to measure.
 const MAX_LISTENER_OWNERS = 2048;
 const allocationCost = (value: unknown, remaining: number): number => {
   if (typeof value === "string") return value.length * 8 + 2;
@@ -91,7 +90,6 @@ type TextEvent = Exclude<
   { readonly transaction_id: string }
 >;
 
-/** Count parsed text without allocating another serialization or copying bodies. */
 const eventTextUnits = (value: unknown): number => {
   if (typeof value === "string") return value.length;
   if (value === null || typeof value !== "object") return 0;
@@ -103,10 +101,8 @@ const eventTextUnits = (value: unknown): number => {
 };
 
 type EventKind = BrowserScenarioEvent["kind"];
-/** Arrival-ordered Playwright event capture with current-step attribution. */
 export class PlaywrightScenarioEvents {
   private readonly items: BrowserScenarioEvent[] = [];
-  /** Keep only the observed redaction mode for retained bodies, outside Evidence. */
   private readonly networkBodyRedaction = new WeakMap<
     BrowserScenarioEvent,
     NetworkBodyRedaction
@@ -130,6 +126,8 @@ export class PlaywrightScenarioEvents {
   private readonly secrets: BrowserScenarioSecrets;
   private readonly limits: BrowserScenarioCaptureLimits;
   private readonly ownsContext: boolean;
+  private readonly observePopups: boolean;
+  private discoveredPopup = false;
   private pages = new WeakSet<Page>();
   private readonly incompleteFamilies = new Set<EventName>();
   private readonly network: PlaywrightScenarioNetwork | undefined;
@@ -139,6 +137,7 @@ export class PlaywrightScenarioEvents {
   private sourcePrivacyIncomplete = false;
   private opaqueRedirectObserved = false;
   private eventPrivacyFinalized = false;
+  private finalizationCompleted = false;
 
   constructor(options: EventCaptureOptions) {
     const network = options.network ?? {
@@ -153,8 +152,10 @@ export class PlaywrightScenarioEvents {
     this.limits = options.limits ?? DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS;
     this.retained = new Budget(this.limits.max_total_event_allocation_bytes);
     this.ownsContext = options.ownsContext === true;
+    this.observePopups =
+      this.enabled.size > 0 || options.trackPopupDiscovery === true;
     this.pages.add(options.page);
-    if (this.ownsContext && this.enabled.size > 0) {
+    if (this.ownsContext && this.observePopups) {
       const context = options.context ?? options.page.context();
       const onPage = (page: Page) => this.popup(page);
       context.on("page", onPage);
@@ -179,8 +180,6 @@ export class PlaywrightScenarioEvents {
         try {
           return this.pages.has(request.frame().page());
         } catch (cause: unknown) {
-          // Initial popup navigations can lack a frame. Never guess ownership
-          // from a URL in a shared context; connect captures are attach-limited.
           void cause;
           return false;
         }
@@ -215,7 +214,6 @@ export class PlaywrightScenarioEvents {
     this.stepIndex = index;
   }
 
-  /** Manual page fetch can conceal a redirect response from Playwright. */
   opaqueRequestRedirect(): void {
     if (!this.sealed && this.enabled.has("network"))
       this.opaqueRedirectObserved = true;
@@ -229,7 +227,10 @@ export class PlaywrightScenarioEvents {
     return this.sequence;
   }
 
-  /** Drain selected network content and freeze the result before browser teardown. */
+  captureFinalized(): boolean {
+    return this.finalizationCompleted;
+  }
+
   async finish(): Promise<void> {
     this.stopNetwork?.();
     this.stopNetwork = undefined;
@@ -244,9 +245,13 @@ export class PlaywrightScenarioEvents {
         this.sealed = true;
       }
     }
+    this.finalizationCompleted = true;
   }
 
-  /** Report selected popup event families with unrecoverable pre-discovery gaps. */
+  hasDiscoveredPopup(): boolean {
+    return this.discoveredPopup;
+  }
+
   limitations(): readonly string[] {
     const popupGaps = [...this.incompleteFamilies].map(
       (family) =>
@@ -294,14 +299,14 @@ export class PlaywrightScenarioEvents {
       items: this.items,
       omissions: {
         by_kind: [...omittedKinds]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([kind, omission]) => ({
             kind,
             count: omission.count,
             reasons: [...omission.reasons].sort(),
           })),
         network_transactions: [...this.omittedNetwork]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([transaction_id, omission]) => ({
             transaction_id,
             omitted_kinds: [...omission.kinds].sort(),
@@ -313,7 +318,6 @@ export class PlaywrightScenarioEvents {
     };
   }
 
-  /** Apply final known secrets to retained event text independently of source readiness. */
   private async finalizeEventPrivacy(): Promise<void> {
     if (this.eventPrivacyFinalized) return;
     const sources = this.network?.sourcePrivacy() ?? new Map<string, boolean>();
@@ -614,7 +618,6 @@ export class PlaywrightScenarioEvents {
     return this.admitProducerText(kind, values, false).status === "retained";
   }
 
-  /** Admit conservative output cost before running redaction or cloning. */
   private admitProducerText(
     kind: EventKind,
     values: Iterable<string>,
@@ -804,9 +807,7 @@ export class PlaywrightScenarioEvents {
       page.on("worker", onWorker);
       this.retainListener(page, () => page.off("worker", onWorker));
     }
-    // Any selected family needs descendant discovery in shared contexts.
-    // Popup lifecycle records remain gated on their own selector below.
-    if (this.enabled.size > 0) {
+    if (this.observePopups) {
       const onPopup = (popup: Page) => this.popup(popup);
       page.on("popup", onPopup);
       this.retainListener(page, () => page.off("popup", onPopup));
@@ -919,7 +920,8 @@ export class PlaywrightScenarioEvents {
 
   private popup(page: Page): void {
     if (this.pages.has(page)) return;
-    if (!this.admitOwner("popup-opened")) return;
+    this.discoveredPopup = true;
+    if (this.enabled.size === 0 || !this.admitOwner("popup-opened")) return;
     this.pages.add(page);
     for (const family of [
       "frames",

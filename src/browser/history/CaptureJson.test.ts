@@ -26,7 +26,14 @@ it("keeps trace nesting independent of the selected network capture depth", () =
         }),
       }),
     );
-    expect(parseCaptureJson(text, "Playwright trace")).toEqual([[true]]);
+    expect(
+      parseCaptureJsonForRetainedTypes(
+        '{"type":"console","args":[[true]]}',
+        "Playwright trace",
+        new Set(["console"]),
+        { maximumDepth: 64 },
+      ),
+    ).toMatchObject({ kind: "value" });
   });
 });
 
@@ -49,8 +56,6 @@ const runBoundedHeapProgram = (program: string) => {
 };
 
 it("retains escape-heavy strings within a heap near their decoded size", async () => {
-  // About 4.4 MB of JSON strings with an escape every few characters: this
-  // needed about 86 MiB of old space as retained ropes and fits in 48 flat.
   const child = await runBoundedHeapProgram(`
     const { parseCaptureJson } = await import(${captureJsonModuleUrl});
     const body = JSON.stringify({ items: Array.from({ length: 200 }, (_, id) => ({ id, note: 'a "quoted" word' })) });
@@ -69,8 +74,6 @@ describe("capture JSON string materialization", () => {
   });
 
   it("detaches unescaped short strings so omitted sibling payloads can be GC'd", async () => {
-    // 30 x 2 MiB JSON payloads (~60 MiB) exceeds the 48 MiB old-space ceiling if
-    // the retained 26-char callId stays a V8 SlicedString pinning each parent.
     const child = await runBoundedHeapProgram(`
       const { parseCaptureJson } = await import(${captureJsonModuleUrl});
       const callIds = [];

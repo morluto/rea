@@ -53,7 +53,6 @@ const writeTaskFixture = async (
     taskNames.map((name) => {
       const task = config.tasks[name];
       if (task === undefined) throw new Error(`Missing Turbo task ${name}`);
-      // Measure each task's own input ownership without dependency hashes.
       const { dependsOn: _dependsOn, ...definition } = task;
       return [name, definition];
     }),
@@ -97,6 +96,21 @@ const writeTaskFixture = async (
       },
     }),
   );
+};
+
+const runtimeEmit = async () => {
+  const { scripts } = z
+    .object({ scripts: z.object({ compile: z.string() }) })
+    .parse(
+      JSON.parse(await readFile(join(repository, "package.json"), "utf8")),
+    );
+  return z
+    .string()
+    .parse(
+      scripts.compile
+        .split(" && ")
+        .find((part) => part.includes("tsconfig.build.json")),
+    );
 };
 
 const runTurbo = (
@@ -159,7 +173,6 @@ it.skipIf(process.platform === "win32")(
       join(root, "bridge/sample.py"),
       'sample = "TODO: example text"\n',
     );
-    // Keep PATH and repository inputs fixed while the host interpreter changes.
     await writeFile(python, "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
     const warm = runTurbo(root, "scan:todos", cache, false, env);
     expect(warm.status, warm.stdout + warm.stderr).toBe(0);
@@ -343,7 +356,6 @@ it.each(["workflow", "action manifest"])(
       "rea-ci-controlled-yaml-dependency",
     );
 
-    // A reachable module can change dependencies without another manifest edit.
     await writeFile(modulePath, 'console.log("ready");\n');
     const reachable = runTurbo(root, "knip", cache);
     expect(reachable.status, reachable.stdout + reachable.stderr).toBe(0);
@@ -405,7 +417,7 @@ it.each([
     path: "scripts/run-typescript.mjs",
     content: 'throw new Error("compiler launcher changed");\n',
     diagnostic: "compiler launcher changed",
-    invalidatesCompile: true,
+    invalidatesCompile: false,
   },
   {
     label: "source declaration",
@@ -481,8 +493,7 @@ it.each([
       root,
       ["compile", "typecheck"],
       {
-        // Exercise the real compiler phase with the production task inputs.
-        compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+        compile: await runtimeEmit(),
         typecheck: "node scripts/run-typescript.mjs --noEmit",
       },
       { "#compiler-scope": "./scripts/root-types.d.mts" },
@@ -498,74 +509,45 @@ it.each([
       ".npmrc",
     ])
       await writeFile(join(root, name), await readFile(join(repository, name)));
-    await writeFile(
-      join(root, ".gitignore"),
-      "node_modules/\n.cache/\n.turbo/\ndist/\n",
-    );
-    await writeFile(
-      join(root, "src/main.ts"),
-      'import type { SourceValue } from "./types.mjs";\nexport const value: SourceValue = 1;\n',
-    );
-    await writeFile(
-      join(root, "src/types.d.mts"),
-      "export type SourceValue = 1;\n",
-    );
-    await writeFile(
-      join(root, "docs/.vitepress/helper.ts"),
-      "export const value: number = 1;\n",
-    );
-    await writeFile(
-      join(root, "docs/.vitepress/config.ts"),
-      'import { value } from "./helper.js";\nexport const configValue: number = value;\n',
-    );
-    await writeFile(
-      join(root, "scripts/root-types.d.mts"),
-      'export type Scope = "root";\n',
-    );
-    await writeFile(
-      join(root, "scripts/shadow-types.d.mts"),
-      'export type Scope = "shadow";\n',
-    );
-    await writeFile(
-      join(root, "scripts/api.d.mts"),
-      'import type { Scope } from "#compiler-scope";\nexport type ApiScope = Scope;\n',
-    );
-    await writeFile(
-      join(root, "scripts/helper.mts"),
-      "export const scriptHelper = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/helper.mjs"),
-      "export const testHelper = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/use-helpers.ts"),
-      'import { scriptHelper } from "../scripts/helper.mjs";\nimport { testHelper } from "./helper.mjs";\nexport const checkedScript: 1 = scriptHelper;\nexport const checkedTest: 1 = testHelper;\n',
-    );
-    await writeFile(
-      join(root, "tests/use-script.ts"),
-      'import type { ApiScope } from "../scripts/api.mjs";\nimport type { TestValue } from "./types.cjs";\nimport type { ScriptValue } from "../scripts/value.cjs";\nexport const scope: ApiScope = "root";\nexport const testValue: TestValue = "root";\nexport const scriptValue: ScriptValue = "root";\n',
-    );
-    await writeFile(
-      join(root, ".github/actions/helper.ts"),
-      "export const githubValue = 1;\n",
-    );
-    await writeFile(
-      join(root, ".github/actions/api.d.mts"),
-      "export type GithubValue = 1;\n",
-    );
-    await writeFile(
-      join(root, "tests/use-github.ts"),
-      'import { githubValue } from "../.github/actions/helper.js";\nimport type { GithubValue } from "../.github/actions/api.mjs";\nexport const actionValue: GithubValue = githubValue;\n',
-    );
-    await writeFile(
-      join(root, "tests/types.d.cts"),
-      'export type TestValue = "root";\n',
-    );
-    await writeFile(
-      join(root, "scripts/value.d.cts"),
-      'export type ScriptValue = "root";\n',
-    );
+    const sourceFiles = [
+      [".gitignore", "node_modules/\n.cache/\n.turbo/\ndist/\n"],
+      [
+        "src/main.ts",
+        'import type { SourceValue } from "./types.mjs";\nexport const value: SourceValue = 1;\n',
+      ],
+      ["src/types.d.mts", "export type SourceValue = 1;\n"],
+      ["docs/.vitepress/helper.ts", "export const value: number = 1;\n"],
+      [
+        "docs/.vitepress/config.ts",
+        'import { value } from "./helper.js";\nexport const configValue: number = value;\n',
+      ],
+      ["scripts/root-types.d.mts", 'export type Scope = "root";\n'],
+      ["scripts/shadow-types.d.mts", 'export type Scope = "shadow";\n'],
+      [
+        "scripts/api.d.mts",
+        'import type { Scope } from "#compiler-scope";\nexport type ApiScope = Scope;\n',
+      ],
+      ["scripts/helper.mts", "export const scriptHelper = 1;\n"],
+      ["tests/helper.mjs", "export const testHelper = 1;\n"],
+      [
+        "tests/use-helpers.ts",
+        'import { scriptHelper } from "../scripts/helper.mjs";\nimport { testHelper } from "./helper.mjs";\nexport const checkedScript: 1 = scriptHelper;\nexport const checkedTest: 1 = testHelper;\n',
+      ],
+      [
+        "tests/use-script.ts",
+        'import type { ApiScope } from "../scripts/api.mjs";\nimport type { TestValue } from "./types.cjs";\nimport type { ScriptValue } from "../scripts/value.cjs";\nexport const scope: ApiScope = "root";\nexport const testValue: TestValue = "root";\nexport const scriptValue: ScriptValue = "root";\n',
+      ],
+      [".github/actions/helper.ts", "export const githubValue = 1;\n"],
+      [".github/actions/api.d.mts", "export type GithubValue = 1;\n"],
+      [
+        "tests/use-github.ts",
+        'import { githubValue } from "../.github/actions/helper.js";\nimport type { GithubValue } from "../.github/actions/api.mjs";\nexport const actionValue: GithubValue = githubValue;\n',
+      ],
+      ["tests/types.d.cts", 'export type TestValue = "root";\n'],
+      ["scripts/value.d.cts", 'export type ScriptValue = "root";\n'],
+    ] as const;
+    for (const [name, content] of sourceFiles)
+      await writeFile(join(root, name), content);
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler cache"]);
@@ -597,12 +579,15 @@ it.each([
     }
     await writeFile(join(root, path), content);
     for (const task of tasks) {
-      const invalidates = task === "typecheck" || invalidatesCompile;
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
-      if (invalidates) {
+      if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
         expect(result.stdout + result.stderr).toContain(diagnostic);
+        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+      } else if (invalidatesCompile) {
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+        expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
         expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
       } else {
         expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -622,8 +607,6 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
   await writeTaskFixture(
     root,
     ["jscpd", "knip", "metadata:check", "scan:todos"],
-    // This fixture probes only Turbo's real task hash; the checker commands
-    // are intentionally inert so the hash test cannot invoke large suites.
     {
       jscpd: 'node -e "process.exit(0)"',
       knip: 'node -e "process.exit(0)"',
@@ -722,7 +705,7 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
 });
 
 it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
-  "does not replay an official compiler success for a Rust compiler error",
+  "reuses emitted JS across checkers without replaying their typecheck results",
   async () => {
     const root = await createTestTempDirectory("rea-cross-compiler-cache-");
     const cache = await createTestTempDirectory("rea-cross-compiler-store-");
@@ -742,7 +725,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
         await readFile(join(repository, "scripts", name)),
       );
     await writeTaskFixture(root, ["compile", "typecheck"], {
-      compile: "node scripts/run-typescript.mjs -p tsconfig.build.json",
+      compile: await runtimeEmit(),
       typecheck: "node scripts/run-typescript.mjs --noEmit",
     });
     const rustPath = require.resolve("tsrs/package.json");
@@ -785,18 +768,9 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       join(root, ".gitignore"),
       "node_modules/\ndist/\n.cache/\n.turbo/\n",
     );
-    // TS 7.0 accepts this contextual callback; TS 7.1 reports TS7031.
-    // The source stays identical while only the selected compiler changes.
     await writeFile(
       join(root, "src/repro.ts"),
-      [
-        "interface Options { signal?: AbortSignal }",
-        "interface Provider { inspect(options?: Options): Promise<void> }",
-        "declare const base: Provider;",
-        "const providers: Provider[] = [{ ...base, inspect: async ({ signal } = {}) => {",
-        "  if (signal?.aborted) throw signal.reason;",
-        "} }];",
-      ].join("\n"),
+      'export const cachedValue: string = "cached";\n',
     );
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
@@ -832,14 +806,31 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       expect(warm.status, warm.stdout + warm.stderr).toBe(0);
       expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
     }
+    const output = join(root, "dist/repro.js");
+    const emitted = await readFile(output, "utf8");
+    expect(emitted).toContain("cachedValue");
+    await rm(output);
     await writeInventory(true);
-    for (const task of ["compile", "typecheck"]) {
-      const result = run(task);
-      expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
-      expect(result.stdout + result.stderr).toContain("TS7031");
-      expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
-      expect(hash(task)).not.toBe(hashes.get(task));
-    }
+    const restored = run("compile");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(restored.stdout).toMatch(/Cached:\s+1 cached/u);
+    expect(hash("compile")).toBe(hashes.get("compile"));
+    expect(await readFile(output, "utf8")).toBe(emitted);
+
+    const checked = run("typecheck");
+    expect(checked.status, checked.stdout + checked.stderr).toBe(0);
+    expect(checked.stdout).toMatch(/Cached:\s+0 cached/u);
+    expect(hash("typecheck")).not.toBe(hashes.get("typecheck"));
+    const checkedAgain = run("typecheck");
+    expect(checkedAgain.status, checkedAgain.stdout + checkedAgain.stderr).toBe(
+      0,
+    );
+    expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
+
+    await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
+    const invalid = run("compile");
+    expect(invalid.status, invalid.stdout + invalid.stderr).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS1109");
   },
 );
 

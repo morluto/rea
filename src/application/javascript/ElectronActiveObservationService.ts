@@ -24,8 +24,10 @@ import {
 } from "../../domain/javascript/electronActiveObservation.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createElectronActiveEvidence } from "./ElectronActiveEvidence.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import {
+  completeProviderEvidence,
+  parseProviderJsonReport,
+} from "../ProviderOperationExecution.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "capture_electron_scenario" as const;
@@ -36,10 +38,6 @@ type ElectronPathField =
   | "application_path"
   | "application_root";
 
-/**
- * Why a selected path was not admitted. Host permission denial is not
- * malformed caller input: the path may be correct, but REA cannot read it.
- */
 type PathAdmissionFailure =
   | {
       readonly kind: "invalid";
@@ -69,8 +67,6 @@ const resolveInputPath = async (
   selected: string,
 ): Promise<Result<string, PathAdmissionFailure>> => {
   try {
-    // Darwin realpath can collapse file/.. even though native lookup rejects
-    // that traversal. Admit the selected path before canonicalizing it.
     const metadata = await stat(selected);
     if (field === "application_root" && !metadata.isDirectory()) {
       const cause = new Error("not a directory");
@@ -100,11 +96,6 @@ const resolveInputPath = async (
   }
 };
 
-/**
- * Resolve the executable and require a launchable regular file before any
- * spawn. Denied resolution or metadata reads are host access failures; a
- * readable file without execute permission is an invalid selection.
- */
 const resolveExecutablePath = async (
   selected: string,
 ): ReturnType<typeof resolveInputPath> => {
@@ -142,11 +133,6 @@ const notExecutable = (
   cause,
 });
 
-/**
- * Admit every selected path before any provider work. Invalid selections are
- * reported together as input issues; a host access denial is reported only
- * when no selection is invalid, because correcting the request comes first.
- */
 const canonicalizeInput = async (
   input: ElectronActiveObservationInput,
 ): Promise<Result<CanonicalElectronActiveObservationInput, AnalysisError>> => {
@@ -189,7 +175,6 @@ const canonicalizeInput = async (
   });
 };
 
-/** Canonicalize request paths and execute one provider-owned Electron run. */
 export const captureElectronScenario = async (
   provider: ElectronActiveObservationPort | undefined,
   input: ElectronActiveObservationInput,
@@ -211,41 +196,31 @@ export const captureElectronScenario = async (
     );
   const captured = await provider.capture(canonical.value, options);
   if (!captured.ok) return captured;
-  const json = jsonValueSchema.safeParse(captured.value);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Electron provider returned non-JSON active capture data.",
-        { cause: json.error },
-      ),
-    );
-  const report = electronActiveObservationResultSchema.safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        OPERATION,
-        "Electron provider returned a malformed active capture.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    OPERATION,
+    captured.value,
+    electronActiveObservationResultSchema,
+    "Electron provider returned non-JSON active capture data.",
+    "Electron provider returned a malformed active capture.",
+  );
+  if (!report.ok) return report;
   if (
-    report.data.application.executable_path !==
+    report.value.facts.application.executable_path !==
       canonical.value.executable_path ||
-    report.data.application.application_path !==
+    report.value.facts.application.application_path !==
       canonical.value.application_path
   )
     return err(
       new AnalysisOutputError(
         OPERATION,
         "Electron provider changed the selected executable or application.",
-        { partialObservation: report.data },
+        { partialObservation: report.value.facts },
       ),
     );
   return completeProviderEvidence(
     createElectronActiveEvidence(
       input,
-      report.data,
+      report.value.facts,
       provider.identity(),
       canonical.value,
     ),

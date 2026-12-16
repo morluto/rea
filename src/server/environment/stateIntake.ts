@@ -21,9 +21,12 @@ import {
   withOwnedRegularFile,
 } from "../../filesystem/OwnedRegularFile.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Why a named file or download could not be read, or a call was cancelled: a category naming neither the uri nor the content. */
 export type IntakeFailure =
   | "not-found"
   | "permission"
@@ -35,7 +38,6 @@ export type IntakeFailure =
   | "network"
   | "cancelled";
 
-/** A JSON-RPC error the data plane answers with; `data` locates a document problem, names an intake failure or states the response budget. */
 export interface RpcError {
   readonly code: number;
   readonly message: string;
@@ -46,42 +48,33 @@ export interface RpcError {
 }
 
 const INVALID_PARAMS = -32602;
-/** The data plane could not complete an operation whose params were valid. */
 export const SERVER_ERROR = -32000;
 
-/** A call the server's stop or its caller's departure ended before it could change the state. */
 export const CANCELLED: RpcError = {
   code: SERVER_ERROR,
   message: "the call was cancelled and left the state unchanged",
   data: { reason: "cancelled" },
 };
 
-/** An https state download must finish within this time. */
 const STATE_FETCH_TIMEOUT_MS = 30_000;
 
-/** Fetches one https state document; injectable so tests make no external requests. */
 export type StateFetcher = (url: URL, signal: AbortSignal) => Promise<Response>;
 
-/** Redirects are refused so a download never leaves the https origin the caller named. */
 const fetchStateDocument: StateFetcher = (url, signal) =>
   fetch(url, { signal, redirect: "error" });
 
-/** How `data/add` reaches documents a uri names; injectable so tests make no external requests and need not wait. */
 export interface StateIntake {
   readonly fetchState: StateFetcher;
   readonly timeoutMs: number;
 }
 
-/** The intake a served environment uses. */
 export const DEFAULT_STATE_INTAKE: StateIntake = {
   fetchState: fetchStateDocument,
   timeoutMs: STATE_FETCH_TIMEOUT_MS,
 };
 
-/** Stands in for a number that native JSON parsing or serialization would change. */
 const NOT_EXACT_JSON = Symbol("not exact JSON");
 
-/** Mark values native parsing would change, so validation refuses them rather than storing an altered value. */
 export const exactJsonReviver = (
   _key: string,
   value: unknown,
@@ -122,7 +115,6 @@ const FILE_FAILURES: ReadonlyMap<string, IntakeFailure> = new Map([
   ["ESTALE", "changed"],
 ]);
 
-/** The coarse category of a file open or read failure, from its error code. */
 const fileFailure = (cause: unknown): IntakeFailure =>
   (cause instanceof Error && "code" in cause
     ? FILE_FAILURES.get(String(cause.code))
@@ -131,7 +123,6 @@ const fileFailure = (cause: unknown): IntakeFailure =>
 const MAX_INLINE_BASE64_CHARACTERS =
   Math.ceil(STATE_INTAKE_LIMIT_BYTES / 3) * 4;
 
-/** Parse loaded bytes as UTF-8 JSON, marking values parsing would change; the content is never echoed. */
 const parseDocumentBytes = (bytes: Uint8Array): Result<unknown, RpcError> => {
   let text: string;
   try {
@@ -158,7 +149,6 @@ const STILL_OPEN: RpcError = {
     "an earlier state file is still open after its close failed, so no file was read",
 };
 
-/** Read one regular file within the intake limit; a descriptor whose close fails stays with `files`, which retries it before each later read. */
 const readStateFile = async (
   path: string,
   files: ArtifactResourceScope,
@@ -195,17 +185,6 @@ const readStateFile = async (
   }
 };
 
-/** An abort settles the race directly, before any later read or response. */
-const whenAborted = (signal: AbortSignal): Promise<undefined> =>
-  new Promise((resolve) => {
-    if (signal.aborted) resolve(undefined);
-    else
-      signal.addEventListener("abort", () => resolve(undefined), {
-        once: true,
-      });
-  });
-
-/** What ends a download: its time limit or the caller's cancellation; `failure` names which, or a network failure when neither did. */
 interface DownloadBounds {
   readonly signal: AbortSignal;
   readonly failure: () => IntakeFailure;
@@ -223,16 +202,12 @@ const downloadBounds = (
   };
 };
 
-/** Cancel the stream's remaining work and return its reader lock. */
 const cancelReader = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
 ): Promise<void> => {
   try {
     await reader.cancel();
   } catch (cause: unknown) {
-    // Cancel also rejects with the stored read error of an already errored
-    // stream. A failed underlying cancel closes the stream and rejects only
-    // cancel(), so that failure still belongs to the cleanup owner.
     const alreadyErrored = await reader.closed.then(
       () => false,
       () => true,
@@ -250,7 +225,6 @@ const discardBody = (
   if (body !== null) responses.cancel(() => cancelReader(body.getReader()));
 };
 
-/** Read a response body within the intake limit and the download's bounds, whether or not the fetcher ties the body to the signal. */
 const readCapped = async (
   body: ReadableStream<Uint8Array> | null,
   bounds: DownloadBounds,
@@ -258,24 +232,21 @@ const readCapped = async (
 ): Promise<Result<Buffer, RpcError>> => {
   if (body === null) return ok(Buffer.alloc(0));
   const reader = body.getReader();
-  const aborted = whenAborted(bounds.signal);
   const chunks: Uint8Array[] = [];
   let total = 0;
   let mustCancel = true;
   try {
     for (;;) {
-      let result: ReadableStreamReadResult<Uint8Array> | undefined;
+      if (bounds.signal.aborted) return err(fetchFailed(bounds.failure()));
+      let result: ReadableStreamReadResult<Uint8Array> | AbortedWait;
       try {
-        result = bounds.signal.aborted
-          ? undefined
-          : await Promise.race([aborted, reader.read()]);
+        result = await waitForAbortable(reader.read(), bounds.signal);
       } catch (cause: unknown) {
-        // A rejected read already ended the stream. An error handling a
-        // fulfilled chunk below can still leave the stream open.
         mustCancel = false;
         throw cause;
       }
-      if (result === undefined) return err(fetchFailed(bounds.failure()));
+      if (result instanceof AbortedWait)
+        return err(fetchFailed(bounds.failure()));
       if (result.done) {
         mustCancel = false;
         return ok(Buffer.concat(chunks, total));
@@ -287,14 +258,11 @@ const readCapped = async (
   } catch {
     return err(fetchFailed(bounds.failure()));
   } finally {
-    // A tee's sibling can be caller-owned. Retain cancellation without waiting
-    // for the sibling, and release the reader once the cancellation settles.
     if (mustCancel) responses.cancel(() => cancelReader(reader));
     else reader.releaseLock();
   }
 };
 
-/** Download one https document within the time and size limits, ending it when `cancel` aborts. */
 const downloadState = async (
   url: URL,
   intake: StateIntake,
@@ -305,14 +273,13 @@ const downloadState = async (
   const fetching = Promise.resolve().then(() =>
     intake.fetchState(url, bounds.signal),
   );
-  let response: Response | undefined;
+  let response: Response | AbortedWait;
   try {
-    response = await Promise.race([whenAborted(bounds.signal), fetching]);
+    response = await waitForAbortable(fetching, bounds.signal);
   } catch {
     return err(fetchFailed(bounds.failure()));
   }
-  if (response === undefined) {
-    // A response that arrives after the download ended is released unread.
+  if (response instanceof AbortedWait) {
     void fetching
       .then(
         (late) => discardBody(late.body, responses),
@@ -323,7 +290,6 @@ const downloadState = async (
   }
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (!response.ok || declared > STATE_INTAKE_LIMIT_BYTES) {
-    // Cancel this branch without waiting for a potentially independent tee sibling.
     discardBody(response.body, responses);
     return err(
       response.ok
@@ -341,10 +307,8 @@ const NETWORK_SHARE = invalidParams(
   "a file:// uri names a path on this host, not a network share",
 );
 
-/** A path that names a host before its first segment, as `\\server\share` or `//server/share` does. */
 const UNC_PATH = /^[\\/]{2}/u;
 
-/** The local path a `file://` uri names; another host or a UNC path would open a network share, so neither is opened. */
 const localFilePath = (url: URL): Result<string, RpcError> => {
   if (url.host !== "" && url.host !== "localhost") return err(NETWORK_SHARE);
   if (UNC_PATH.test(url.pathname)) return err(NETWORK_SHARE);
@@ -357,7 +321,6 @@ const localFilePath = (url: URL): Result<string, RpcError> => {
   return UNC_PATH.test(path) ? err(NETWORK_SHARE) : ok(path);
 };
 
-/** The bytes a file part carries inline or names by a `file://` or `https://` uri; `cancel` ends a download. */
 const fileBytes = async (
   file: Readonly<Record<string, unknown>>,
   intake: StateIntake,
@@ -390,7 +353,6 @@ const fileBytes = async (
   return path.ok ? readStateFile(path.value, files) : path;
 };
 
-/** The state document one `data/add` part carries, parsed but not yet validated; `cancel` ends a download and `files` owns file descriptors whose close failed. */
 export const partDocument = async (
   part: unknown,
   intake: StateIntake,

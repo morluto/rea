@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "../domain/canonicalDigest.js";
+import { canonicalJsonSerializer } from "../domain/canonicalDigest.js";
 
 import type { InspectWebPageInput } from "../domain/browserObservation.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
@@ -63,7 +63,6 @@ type StorageFingerprintCapture = {
   readonly complete: boolean;
 };
 
-/** Capture stable hashes of approved storage content without returning values. */
 export const captureStorageFingerprints = async ({
   context,
   origin,
@@ -140,8 +139,6 @@ const addCookies = async (
     }
     const { partitionKey, partitionKeyOpaque } = cookie;
     const partition = recordValue(partitionKey);
-    // Older Chrome reports a string partition key. A missing key with no
-    // opaque flag means unpartitioned; malformed metadata leaves it unknown.
     const partitionKnown =
       (partitionKeyOpaque === undefined || partitionKeyOpaque === false) &&
       (partitionKey === undefined ||
@@ -442,7 +439,6 @@ const addFingerprint = (
       stableValueComplete(input.identity) &&
       stableValueComplete(input.value),
   };
-  // The IndexedDB schema projection includes the database version.
   state.items.push(
     input.scope === "indexed_db_schema"
       ? { ...fingerprint, scope: input.scope, projection_version: 2 }
@@ -454,12 +450,11 @@ const STORAGE_ENTRY_PAGE_SIZE = 1_000;
 
 const digest = (value: unknown): string => sha256Hex(encodedValue(value));
 
-const encodedValue = (value: unknown): Uint8Array | string => {
-  if (value instanceof Uint8Array) return value;
-  const encoded = serializeCanonicalValue(stableValue(value));
-  if (encoded === undefined) throw new TypeError("Expected canonical JSON");
-  return encoded;
-};
+const serializeStorageJson = canonicalJsonSerializer("Expected canonical JSON");
+const encodedValue = (value: unknown): Uint8Array | string =>
+  value instanceof Uint8Array
+    ? value
+    : serializeStorageJson(stableValue(value));
 
 const stableValue = (value: unknown): unknown => {
   if (
@@ -497,9 +492,6 @@ const stableValueComplete = (value: unknown): boolean => {
   return entries.every(([, item]) => stableValueComplete(item));
 };
 
-/** Decode CDP value evidence once; debugger labels/references are not content.
- * https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#type-RemoteObject
- */
 const decodeRemoteObject = (value: unknown): unknown => {
   const record = recordValue(value);
   if (record === undefined) return undefined;

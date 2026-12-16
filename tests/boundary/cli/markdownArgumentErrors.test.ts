@@ -1,9 +1,10 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   registerCliCommand,
   cliCommand,
 } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { parseFragment } from "parse5";
 import { estimateTokenCount } from "tokenx";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
 import { afterAll, expect, it } from "vitest";
@@ -16,6 +17,7 @@ import {
 import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -62,35 +64,18 @@ cliTest(
     const renderer = await createMarkdownRenderer(process.cwd(), {
       linkify: false,
     });
-    const visibleText = (node: DefaultTreeAdapterTypes.Node): string =>
-      node.nodeName === "#text" && "value" in node
-        ? node.value
-        : "childNodes" in node
-          ? node.childNodes.map(visibleText).join("")
-          : "";
-    const renderedCells = (output: string): string[] => {
-      const cells: string[] = [];
-      const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-        if ("tagName" in node && node.tagName === "td") {
-          cells.push(visibleText(node));
-        } else if ("childNodes" in node) node.childNodes.forEach(visit);
-      };
-      visit(parseFragment(renderer.render(output)));
-      return cells;
-    };
-    expect(renderedCells(markdown.stdout)).toContain(message);
-    expect(renderedCells(full.stdout)).toContain(message);
+    const dataCells = (output: string) =>
+      renderedCells(renderer.render(output), "data");
+    expect(dataCells(markdown.stdout)).toContain(message);
+    expect(dataCells(full.stdout)).toContain(message);
     expect(Number(count.stdout.trim())).toBe(
       estimateTokenCount(markdown.stdout),
     );
     expect(
-      visibleText(parseFragment(renderer.render(window.stdout))),
+      renderedText(parseFragment(renderer.render(window.stdout))),
     ).toContain("[truncated: showing tokens 0–20 of ");
     expect(window.stdout).toContain("nextOffset");
 
-    // A different parser error echoes the pipe-containing input before a much
-    // longer choice list. Compare the visible cell with the unmodified
-    // machine-readable diagnostic, not a subset.
     const doctorArgs = ["doctor", "--client", "x|y"];
     const doctorMd = await cli.run({
       arguments: [...doctorArgs, "--format", "md"],
@@ -104,7 +89,7 @@ cliTest(
       .message as string;
     expect(doctorMessage).toContain("Unknown client 'x|y'.");
     expect(doctorMessage.split(", ").length).toBeGreaterThan(2);
-    expect(renderedCells(doctorMd.stdout)).toContain(doctorMessage);
+    expect(dataCells(doctorMd.stdout)).toContain(doctorMessage);
   },
 );
 
@@ -147,8 +132,6 @@ cliTest(
   },
 );
 
-// Exercise literal field facts at the presentation boundary; shipped schemas
-// cannot manufacture all punctuation/whitespace combinations as issue fields.
 const fixtureDiagnostic = (
   value: string,
   secret: string,
@@ -157,7 +140,7 @@ const fixtureDiagnostic = (
 ): string => {
   const cli = createCommandCli();
   registerCliCommand(cli, "inspect", {
-    run: () => undefined,
+    run: () => new CliOutcome(undefined),
   });
   const entry = cliCommand(cli, "inspect")!;
   return renderCliCommandFailure(
@@ -232,14 +215,10 @@ it("retains upstream Markdown literal-cell protections after redaction", async (
   const renderer = await createMarkdownRenderer(process.cwd(), {
     linkify: false,
   });
-  const text = (node: DefaultTreeAdapterTypes.Node): string =>
-    node.nodeName === "#text" && "value" in node
-      ? node.value
-      : "childNodes" in node
-        ? node.childNodes.map(text).join("")
-        : "";
-  const rendered = text(parseFragment(renderer.render(md)));
-  const redactedRendered = text(parseFragment(renderer.render(redactedMd)));
+  const rendered = renderedText(parseFragment(renderer.render(md)));
+  const redactedRendered = renderedText(
+    parseFragment(renderer.render(redactedMd)),
+  );
   expect(rendered).toContain(value);
   expect(redactedRendered).not.toContain(secret);
   expect(redactedRendered).toContain("[REDACTED]");

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { resolveGhidraAnalysisProfile } from "../dist/ghidra/GhidraAnalysisProfile.js";
 import { GhidraClient } from "../dist/ghidra/GhidraClient.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "../dist/ghidra/GhidraLauncher.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../dist/ghidra/GhidraProviderMetadata.js";
@@ -60,13 +60,10 @@ if (installDir === undefined || !isAbsolute(installDir))
   throw new Error(
     `Set GHIDRA_INSTALL_DIR to the absolute root of an extracted Ghidra ${SUPPORTED_GHIDRA_VERSION} release.`,
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
+const installation = await inspectVerifierGhidraFromEnvironment(
+  process.env,
   installDir,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+);
 if (
   installation.status !== "available" ||
   installation.analyzeHeadlessPath === null
@@ -83,7 +80,6 @@ const expectedNativeTarget = nativeFixtureTarget(
   process.platform,
   process.arch,
 );
-// Ghidra children read and write under the root; a plain root admits them on every host.
 const fixtures = await VerifierFixture.open({
   prefix: "rea-ghidra-fixtures-",
   private: false,
@@ -126,7 +122,6 @@ const crossTarget = crossFormat
   : aarch64JumpTableOnly
     ? "aarch64-linux-gnu"
     : `${expectedNativeTarget.format}/${expectedNativeTarget.architecture}`;
-// Compilers, linkers and the CLI share one command owner, created before they start.
 const commands = await createVerifierCommands();
 try {
   for (const [command, role] of toolchain) {
@@ -149,9 +144,6 @@ try {
       "Ghidra verification and command cleanup both failed",
     );
   }
-  // The preflight never used the fixture. Release it when the command owner
-  // closed. A failed close stays registered, so release keeps the root, names
-  // it, and leaves the fixture as a cleanup lease.
   try {
     await fixtures.release();
   } catch (releaseCause) {
@@ -188,10 +180,6 @@ await withVerifierFixture(fixtures, async () => {
       "-o",
       strippedPath,
     ]);
-    // The dense jump-table oracle needs the switch lowered to a table: GCC 16 and
-    // later expand dense switches as compare chains at -O0, so the CLI oracle
-    // runs against an optimized build while the debug fixture keeps its -O0
-    // stack-local and DWARF shape.
     const jumpTableFlags = ["-O2", "-g", "-fno-inline"];
     if (expectedNativeTarget.format === "elf")
       jumpTableFlags.push("-fno-pie", "-no-pie");
@@ -233,7 +221,6 @@ await withVerifierFixture(fixtures, async () => {
           ]);
         }
       }
-      // Compile the assembly fixtures through the same operator-selected Clang.
       const switchFixtures = [
         ...[0, 2, 10].map((selectorBias) => ({
           source: "../tests/conformance/ghidra/relative-switch-signed.S",
@@ -435,7 +422,6 @@ await withVerifierFixture(fixtures, async () => {
   let completed;
   try {
     completed = await completeVerifierRun(verifierRun);
-    // Windows has no retained Job Object lease, so lineage observation is unavailable.
     if (process.platform !== "win32")
       assertVerifierCleanupComplete(completed.process_lineage);
   } catch (cause) {
@@ -619,8 +605,6 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
     profileDigest: profile.value.profile.digest,
   });
 
-  // The fixture root is removed only after this client confirms it closed;
-  // a failed close is retried by the fixture's release.
   const closeClient = fixtures.releaseAfter(
     onceConfirmed(async () => {
       const closed = await client.close();

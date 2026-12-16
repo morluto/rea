@@ -21,11 +21,19 @@ import {
 } from "./GpuObject.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import { readCudaFatbinary } from "./CudaFatbinary.js";
-import { decodeGpuPayload, decodeGpuPayloadStream } from "./GpuPayloadCodec.js";
+import {
+  decodeGpuPayload,
+  decodeGpuPayloadStream,
+  isTruncatedGpuPayloadFailure,
+} from "./GpuPayloadCodec.js";
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
 } from "../domain/compression/zstandardFrameAllowance.js";
+import {
+  ZSTANDARD_MAGIC_BYTES,
+  zstandardFrameKind,
+} from "../domain/compression/zstandardFrameWire.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createHash } from "node:crypto";
 import { scheduler } from "node:timers/promises";
@@ -35,6 +43,7 @@ import {
   BinaryResourceFailure,
   hasElfMagic,
   isBinaryStringReadLimit,
+  NATIVE_STRUCTURE_LIMIT,
 } from "../domain/binaryContainer.js";
 import { hasDosMzMagic } from "../domain/dosMz.js";
 import {
@@ -49,10 +58,9 @@ import {
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
+  CONTAINER_SCAN_CHUNK_BYTES,
   GpuBufferSource,
   checkGpuRange,
-  GPU_OBJECT_BYTES,
-  GPU_REPORT_BYTES,
   GpuReportCapacityFailure,
   gpuCount,
   nextGpuContainerOffset,
@@ -60,6 +68,16 @@ import {
   rejectGpu,
   type GpuSource,
 } from "./GpuSource.js";
+import {
+  DEFAULT_GPU_REPORT_BYTES,
+  GPU_CONTAINER_NESTING_LIMIT,
+  GPU_OBJECT_BYTES_LIMIT,
+  GPU_WORK_BYTES_LIMIT,
+  formatGpuByteBudget,
+  gpuBudgetParameterForLimit,
+  resolveGpuCodeObjectsBudgets,
+  type GpuCodeObjectsBudgets,
+} from "../domain/gpu/gpuCodeObjectsBudgets.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import {
   readGpuElfKernels,
@@ -68,6 +86,7 @@ import {
 } from "./GpuElfKernels.js";
 import {
   createPtxTargetTracker,
+  createPtxVersionScanner,
   ptxTargetIdentity,
   readPtxKernels,
   readPtxTarget,
@@ -82,7 +101,6 @@ const readPtxText = (
 ): string | null => {
   try {
     if (coverage === "complete") return decodeStrictUtf8(bytes, "preserve");
-    // The probe can end in the middle of an otherwise valid scalar.
     return strictUtf8Decoder("preserve").decode(bytes, { stream: true });
   } catch (cause) {
     if (!(cause instanceof TypeError)) throw cause;
@@ -90,7 +108,15 @@ const readPtxText = (
   }
 };
 
-/** File declarations only. Every child range stays in its named parent coordinate space. */
+interface MeteredGpuSource extends GpuSource {
+  readWorkOnly?(
+    offset: number,
+    size: number,
+    maximumBytes: number,
+  ): Promise<Buffer>;
+  readPrecharged?(offset: number, size: number): Promise<Buffer>;
+}
+
 export class GpuInventory {
   readonly objects: GpuObject[] = [];
   readonly kernels: GpuKernel[] = [];
@@ -108,30 +134,51 @@ export class GpuInventory {
     GpuObject,
     string | AmdGpuTargetIdentity | null
   >();
+  readonly #meteredSources = new WeakSet<GpuSource>();
   readonly #selectedObjects: ReadonlySet<string> | undefined;
   readonly #selectedTargets: ReadonlySet<string> | undefined;
+  readonly #budgets: GpuCodeObjectsBudgets;
   constructor(
     readonly input: GpuCodeObjectsInput,
     readonly signal?: AbortSignal,
   ) {
+    this.#budgets = resolveGpuCodeObjectsBudgets(input);
     this.#selectedObjects =
       input.object_ids === undefined ? undefined : new Set(input.object_ids);
     this.#selectedTargets =
       input.targets === undefined ? undefined : new Set(input.targets);
-    this.#retain({ path: input.path, limitations: this.limitations });
-    this.#factBytes += 1024;
+    const headerBytes =
+      jsonValueByteLength(
+        { path: input.path, limitations: this.limitations },
+        DEFAULT_GPU_REPORT_BYTES,
+      ) + 2;
+    const baselineRequired = headerBytes + 1024;
+    if (baselineRequired > this.#budgets.maxReportBytes)
+      throw new GpuReportCapacityFailure(
+        this.#budgets.maxReportBytes,
+        baselineRequired,
+      );
+    this.#factBytes = baselineRequired;
   }
   #retain(value: JsonValue): void {
-    const bytes = jsonValueByteLength(value, GPU_REPORT_BYTES);
-    if (bytes + 2 > GPU_REPORT_BYTES - this.#factBytes)
-      throw new GpuReportCapacityFailure();
+    const bytes = jsonValueByteLength(value, this.#budgets.maxReportBytes);
+    if (bytes + 2 > this.#budgets.maxReportBytes - this.#factBytes) {
+      const required =
+        bytes <= this.#budgets.maxReportBytes
+          ? this.#factBytes + bytes + 2
+          : undefined;
+      throw new GpuReportCapacityFailure(
+        this.#budgets.maxReportBytes,
+        required,
+      );
+    }
     this.#factBytes += bytes + 2;
   }
   #add(row: GpuObject, amdTarget?: AmdGpuTargetIdentity | null): void {
     if (row.raw_flags !== null || row.bundle_id !== null)
       this.#outerTargets.set(row, amdTarget ?? row.target);
     this.#retain(row);
-    this.#retain(" ".repeat(32)); // Reserve all later inspection-state changes.
+    this.#retain(" ".repeat(32));
     this.objects.push(row);
   }
   #decoded(row: GpuObject, sha256: string, size: number): void {
@@ -148,19 +195,69 @@ export class GpuInventory {
     this.#retain(messages);
     row.limitations.push(...messages);
   }
-  /** Reserve input/output work atomically, before any payload allocation or read. */
-  #budgetWork(...sizes: (number | bigint)[]): void {
+  #reserveWork(...sizes: (number | bigint)[]): void {
     let workBytes = this.#workBytes;
+    const { maxWorkBytes } = this.#budgets;
     for (const size of sizes) {
-      if (size > Math.min(GPU_OBJECT_BYTES, 512 * 1024 * 1024 - workBytes))
+      if (size > maxWorkBytes - workBytes) {
+        const workLabel =
+          maxWorkBytes % (1024 * 1024) === 0
+            ? `${String(maxWorkBytes / (1024 * 1024))} MiB`
+            : `${String(maxWorkBytes)} bytes`;
         throw new BinaryResourceFailure(
           "structure",
-          GPU_OBJECT_BYTES,
-          "GPU reads/decoding exceed 128 MiB per buffer or 512 MiB per inspection",
+          maxWorkBytes,
+          `GPU reads/decoding exceed ${workLabel} per inspection`,
+          GPU_WORK_BYTES_LIMIT,
+          "bytes",
         );
+      }
       workBytes += Number(size);
     }
     this.#workBytes = workBytes;
+  }
+  #checkObjectBytes(...sizes: (number | bigint)[]): void {
+    const { maxObjectBytes } = this.#budgets;
+    for (const size of sizes) {
+      if (size > maxObjectBytes)
+        throw new BinaryResourceFailure(
+          "structure",
+          maxObjectBytes,
+          `GPU read/decoding buffer exceeds the ${String(maxObjectBytes)}-byte object budget`,
+          GPU_OBJECT_BYTES_LIMIT,
+          "bytes",
+        );
+    }
+  }
+  #budgetWork(...sizes: (number | bigint)[]): void {
+    this.#checkObjectBytes(...sizes);
+    this.#reserveWork(...sizes);
+  }
+  #readRecognitionChunk(
+    source: MeteredGpuSource,
+    offset: number,
+    size: number,
+    maximumBytes: number,
+  ): Promise<Buffer> {
+    if (source.readWorkOnly !== undefined)
+      return source.readWorkOnly(offset, size, maximumBytes);
+    if (source.readBounded !== undefined)
+      return source.readBounded(offset, size, maximumBytes);
+    return source.read(offset, size);
+  }
+  #reserveReadWork(
+    source: GpuSource,
+    readBytes: number,
+    ...extra: (number | bigint)[]
+  ): void {
+    if (!this.#meteredSources.has(source)) {
+      this.#budgetWork(readBytes, ...extra);
+      return;
+    }
+    const previous = this.#workBytes;
+    this.#budgetWork(readBytes, ...extra);
+    this.#workBytes = previous;
+    if (extra.length > 0) this.#reserveWork(...extra);
   }
   #selected(row: GpuObject): boolean {
     return (
@@ -171,7 +268,7 @@ export class GpuInventory {
     );
   }
   async inspect(
-    source: GpuSource,
+    source: MeteredGpuSource,
     depth = 0,
   ): Promise<GpuCodeObjects["format"]> {
     assertArtifactReadActive(this.signal);
@@ -180,8 +277,15 @@ export class GpuInventory {
         "structure",
         8,
         "GPU container nesting exceeds eight levels",
+        GPU_CONTAINER_NESTING_LIMIT,
       );
-    const prefix = await source.read(0, Math.min(32, source.size));
+    const prefixLength = Math.min(32, source.size);
+    const prefix = await this.#readRecognitionChunk(
+      source,
+      0,
+      prefixLength,
+      32,
+    );
     if (prefix.subarray(0, 4).equals(Buffer.from([0x50, 0xed, 0x55, 0xba]))) {
       await this.#cuda(source);
       return "cuda-fatbin";
@@ -201,9 +305,18 @@ export class GpuInventory {
       const directory = await readGpuNativeDirectory(
         source,
         elf
-          ? readElfSectionDirectory(source.size)
-          : readPeSectionDirectory(source.size),
+          ? readElfSectionDirectory(
+              source.size,
+              this.#budgets.maxStructureBytes === undefined
+                ? undefined
+                : { structureBytes: this.#budgets.maxStructureBytes },
+            )
+          : readPeSectionDirectory(
+              source.size,
+              this.#budgets.maxStructureBytes,
+            ),
         () => yieldArtifactRead(this.signal),
+        this.#budgets.maxStructureBytes,
       );
       if (elf && (directory.machine === 190 || directory.machine === 224)) {
         const row = gpuObject(source, {
@@ -219,6 +332,7 @@ export class GpuInventory {
           await this.#amdPayload(source, row, directory);
         else await this.#payload(source, row);
       } else {
+        const parentMetered = this.#meteredSources.has(source);
         for (const section of directory.sections) {
           this.examined_sections++;
           if (section.name === null) {
@@ -236,15 +350,6 @@ export class GpuInventory {
           }
           const offset = gpuCount(section.offset),
             size = gpuCount(section.size);
-          const borrowed: GpuSource = {
-            size,
-            containerId: source.containerId,
-            read: (start, length) => {
-              checkGpuRange(size, start, length);
-              return source.read(offset + start, length);
-            },
-          };
-          // A section is a coordinate space with an explicit physical backing, including PE short names.
           const row = gpuObject(source, {
             offset: offset,
             size: size,
@@ -262,7 +367,51 @@ export class GpuInventory {
           row.location.section_index = section.index;
           row.location.section_name = section.name;
           this.#add(row);
-          const sectionSource: GpuSource = { ...borrowed, containerId: row.id };
+          const sectionSource: MeteredGpuSource = {
+            size,
+            containerId: row.id,
+            maxObjectBytes: this.#budgets.maxObjectBytes,
+            read: (start, length) => {
+              checkGpuRange(size, start, length, this.#budgets.maxObjectBytes);
+              if (!parentMetered) this.#budgetWork(length);
+              return source.read(offset + start, length);
+            },
+            readBounded: (start, length, maximumBytes, limitName) => {
+              checkGpuRange(size, start, length, maximumBytes, limitName);
+              if (!parentMetered) {
+                if (limitName === NATIVE_STRUCTURE_LIMIT)
+                  this.#reserveWork(length);
+                else this.#budgetWork(length);
+              }
+              return source.readBounded !== undefined
+                ? source.readBounded(
+                    offset + start,
+                    length,
+                    maximumBytes,
+                    limitName,
+                  )
+                : source.read(offset + start, length);
+            },
+            readWorkOnly: (start, length, maximumBytes) => {
+              checkGpuRange(size, start, length, maximumBytes);
+              if (!parentMetered) this.#reserveWork(length);
+              return this.#readRecognitionChunk(
+                source,
+                offset + start,
+                length,
+                maximumBytes,
+              );
+            },
+            readPrecharged: (start, length) => {
+              checkGpuRange(size, start, length, size);
+              if (source.readPrecharged !== undefined)
+                return source.readPrecharged(offset + start, length);
+              return source.readBounded !== undefined
+                ? source.readBounded(offset + start, length, size)
+                : source.read(offset + start, length);
+            },
+          };
+          this.#meteredSources.add(sectionSource);
           try {
             await this.inspect(sectionSource, depth + 1);
             row.inspection = "complete";
@@ -274,13 +423,70 @@ export class GpuInventory {
       }
       return directory.format;
     }
-    // PTX is positively identified by its directives, never by extension or arbitrary embedded text.
-    const probe = await source.read(0, Math.min(source.size, GPU_REPORT_BYTES));
+    const probeSize = Math.min(source.size, this.#budgets.maxReportBytes);
+    const scanner = createPtxVersionScanner();
+    let firstPiece: Buffer | undefined;
+    let scanned = 0;
+    let verdict: "yes" | "no" | "incomplete" = "incomplete";
+    let chunkLimit = 4096;
+    while (scanned < probeSize && verdict === "incomplete") {
+      if (scanned > 0) await yieldArtifactRead(this.signal);
+      const want = Math.min(chunkLimit, probeSize - scanned);
+      const piece = await this.#readRecognitionChunk(
+        source,
+        scanned,
+        want,
+        CONTAINER_SCAN_CHUNK_BYTES,
+      );
+      firstPiece = scanned === 0 ? piece : undefined;
+      scanned += piece.length;
+      verdict = scanner.feed(piece);
+      chunkLimit = CONTAINER_SCAN_CHUNK_BYTES;
+    }
+    if (verdict === "incomplete" && scanned === source.size)
+      verdict = scanner.finish();
+    if (verdict === "no") {
+      firstPiece = undefined;
+      throw new BinaryFormatFailure(
+        "unsupported",
+        "No supported CUDA/HIP container or PTX declarations were identified",
+      );
+    }
+    if (verdict === "incomplete") {
+      firstPiece = undefined;
+      throw new BinaryResourceFailure(
+        "structure",
+        this.#budgets.maxReportBytes,
+        `Standalone text recognition exceeds the ${String(this.#budgets.maxReportBytes)}-byte PTX budget before a target was established`,
+        "gpu-retained-report-bytes",
+        "bytes",
+      );
+    }
+    let probe: Buffer;
+    const metered = this.#meteredSources.has(source);
+    if (firstPiece !== undefined && scanned === probeSize) {
+      this.#checkObjectBytes(probeSize);
+      if (!metered) this.#reserveWork(probeSize);
+      probe = firstPiece;
+      firstPiece = undefined;
+    } else {
+      firstPiece = undefined;
+      this.#checkObjectBytes(probeSize);
+      const remainingWork = metered
+        ? Math.max(0, probeSize - scanned)
+        : probeSize;
+      if (remainingWork > 0) this.#reserveWork(remainingWork);
+      probe =
+        metered && source.readPrecharged !== undefined
+          ? await source.readPrecharged(0, probeSize)
+          : await source.read(0, probeSize);
+    }
     const complete = probe.length === source.size;
     const text = readPtxText(probe, complete ? "complete" : "prefix");
-    // Replacement decoding may identify a malformed candidate. Only strict
-    // text can establish its target or become retained PTX text evidence.
-    const targetFacts = readPtxTarget(text ?? probe.toString("utf8"));
+    const targetFacts = readPtxTarget(
+      text ?? probe.toString("utf8"),
+      this.#budgets.maxTokenBytes,
+    );
     if (targetFacts.recognized) {
       const row = gpuObject(source, {
         offset: 0,
@@ -290,7 +496,7 @@ export class GpuInventory {
       if (text === null) row.limitations.push(PTX_INVALID_UTF8);
       if (!complete)
         row.limitations.push(
-          "PTX target scan reached the 16 MiB text budget before all module directives were examined.",
+          `PTX target scan reached the ${formatGpuByteBudget(this.#budgets.maxReportBytes)} text budget before all module directives were examined.`,
         );
       if (complete && text !== null) {
         row.target = targetFacts.target;
@@ -303,7 +509,13 @@ export class GpuInventory {
       }
       this.#add(row);
       await this.#payload(
-        complete ? new GpuBufferSource(probe, source.containerId) : source,
+        complete
+          ? new GpuBufferSource(
+              probe,
+              source.containerId,
+              this.#budgets.maxObjectBytes,
+            )
+          : source,
         row,
         complete
           ? { standalonePtx: text === null ? null : { text, targetFacts } }
@@ -314,8 +526,10 @@ export class GpuInventory {
     if (!complete)
       throw new BinaryResourceFailure(
         "structure",
-        GPU_REPORT_BYTES,
-        "Standalone text recognition exceeds the 16 MiB PTX budget before a target was established",
+        this.#budgets.maxReportBytes,
+        `Standalone text recognition exceeds the ${String(this.#budgets.maxReportBytes)}-byte PTX budget before a target was established`,
+        "gpu-retained-report-bytes",
+        "bytes",
       );
     throw new BinaryFormatFailure(
       "unsupported",
@@ -335,7 +549,11 @@ export class GpuInventory {
       : cause.kind === "unsupported"
         ? "unsupported"
         : "malformed";
-    this.#objectLimitations(row, [cause.message]);
+    const message =
+      cause instanceof BinaryResourceFailure
+        ? gpuCapacityLimitationMessage(cause)
+        : cause.message;
+    this.#objectLimitations(row, [message]);
   }
   async #payload(
     source: GpuSource,
@@ -367,12 +585,14 @@ export class GpuInventory {
       let coverage: "complete" | "partial" = "complete";
       if (
         row.kind === "ptx" &&
-        (decodedSize === null || decodedSize > GPU_REPORT_BYTES)
+        (decodedSize === null || decodedSize > this.#budgets.maxReportBytes)
       )
         throw new BinaryResourceFailure(
           "structure",
-          GPU_REPORT_BYTES,
-          "PTX text exceeds the 16 MiB retained report budget",
+          this.#budgets.maxReportBytes,
+          `PTX text exceeds the ${String(this.#budgets.maxReportBytes)}-byte retained report budget`,
+          "gpu-retained-report-bytes",
+          "bytes",
         );
       const compression = row.compression;
       const compressed =
@@ -381,10 +601,12 @@ export class GpuInventory {
         compression === "lz4";
       if (compressed && decodedSize === null)
         rejectGpu("Compressed GPU object has no decoded length");
-      this.#budgetWork(
-        row.location.size,
-        ...(compressed ? [decodedSize!] : []),
-      );
+      if (standalonePtx === undefined)
+        this.#reserveReadWork(
+          source,
+          row.location.size,
+          ...(compressed ? [decodedSize!] : []),
+        );
       let bytes = await source.read(row.location.offset, row.location.size);
       if (compressed) {
         try {
@@ -393,6 +615,7 @@ export class GpuInventory {
             compression,
             Number(decodedSize),
             this.signal,
+            this.#budgets.maxObjectBytes,
           );
         } catch (cause) {
           if (cause instanceof ZstandardFrameAllowanceError)
@@ -414,11 +637,13 @@ export class GpuInventory {
       }
       const decodedSha256 = sha256Hex(bytes);
       this.#decoded(row, decodedSha256, bytes.length);
-      const decoded = new GpuBufferSource(bytes, row.id);
+      const decoded = new GpuBufferSource(
+        bytes,
+        row.id,
+        this.#budgets.maxObjectBytes,
+      );
       if (row.kind === "ptx") {
-        // Standalone discovery already retained this encoding failure.
         if (standalonePtx === null) return;
-        // NVIDIA appends NUL alignment padding to an uncompressed PTX entry.
         let length = bytes.length;
         if (row.raw_flags !== null)
           while (length > 0 && bytes[length - 1] === 0) length--;
@@ -437,9 +662,6 @@ export class GpuInventory {
         };
         this.#retain(artifact);
         this.ptx_artifacts.push(artifact);
-        // Extract target directives and kernel entries in a single token pass
-        // for embedded PTX; on a parse failure fall back to readPtxTarget so
-        // any target directives after a malformed entry are still preserved.
         const tracker =
           standalonePtx === undefined ? createPtxTargetTracker() : undefined;
         const firstKernel = this.kernels.length;
@@ -464,6 +686,7 @@ export class GpuInventory {
             text,
             row.id,
             tracker,
+            this.#budgets,
           )) {
             this.#retain(kernel);
             this.kernels.push(kernel);
@@ -471,7 +694,10 @@ export class GpuInventory {
           }
         } catch (cause) {
           if (!(cause instanceof GpuReportCapacityFailure))
-            finishTarget(standalonePtx?.targetFacts ?? readPtxTarget(text));
+            finishTarget(
+              standalonePtx?.targetFacts ??
+                readPtxTarget(text, this.#budgets.maxTokenBytes),
+            );
           throw cause;
         }
         finishTarget(standalonePtx?.targetFacts ?? tracker!.facts());
@@ -554,20 +780,40 @@ export class GpuInventory {
     row: GpuObject,
     directory?: NativeSectionDirectory,
   ): Promise<void> {
+    const parentMetered = this.#meteredSources.has(source);
     const child: GpuSource = {
       size: row.location.size,
       containerId: row.id,
+      maxObjectBytes: this.#budgets.maxObjectBytes,
       read: (offset, size) => {
-        checkGpuRange(row.location.size, offset, size);
-        this.#budgetWork(size);
+        checkGpuRange(
+          row.location.size,
+          offset,
+          size,
+          this.#budgets.maxObjectBytes,
+        );
+        if (!parentMetered) this.#budgetWork(size);
         return source.read(row.location.offset + offset, size);
       },
+      readBounded: (offset, size, maximumBytes, limitName) => {
+        checkGpuRange(row.location.size, offset, size, maximumBytes, limitName);
+        if (!parentMetered) {
+          if (limitName === NATIVE_STRUCTURE_LIMIT) this.#reserveWork(size);
+          else this.#budgetWork(size);
+        }
+        return source.readBounded !== undefined
+          ? source.readBounded(
+              row.location.offset + offset,
+              size,
+              maximumBytes,
+              limitName,
+            )
+          : source.read(row.location.offset + offset, size);
+      },
     };
+    this.#meteredSources.add(child);
 
     try {
-      // An AMD target declaration does not establish an ELF representation.
-      // Without an outer target, inventory must still avoid an ELF corruption
-      // claim for recognizable bitcode; its inner target remains unexamined.
       if (
         directory === undefined &&
         isLlvmBitcode(await child.read(0, Math.min(4, child.size)))
@@ -582,10 +828,16 @@ export class GpuInventory {
         directory ??
         (await readGpuNativeDirectory(
           child,
-          readElfSectionDirectory(child.size),
+          readElfSectionDirectory(
+            child.size,
+            this.#budgets.maxStructureBytes === undefined
+              ? undefined
+              : { structureBytes: this.#budgets.maxStructureBytes },
+          ),
           () => yieldArtifactRead(this.signal),
+          this.#budgets.maxStructureBytes,
         ));
-      const inspected = await readAmdElfMetadata(child, native);
+      const inspected = await readAmdElfMetadata(child, native, this.#budgets);
       const prepared = inspected.ok ? inspected.value : inspected.error.partial;
       if (prepared.limitations.length > 0) this.discovery = "partial";
       this.#target(row, {
@@ -632,6 +884,7 @@ export class GpuInventory {
       (target) => {
         conflict = this.#target(row, target);
       },
+      this.#budgets,
     );
     this.#objectLimitations(row, parsed.limitations);
     return conflict !== undefined ? "partial" : parsed.coverage;
@@ -660,6 +913,7 @@ export class GpuInventory {
           source,
           base,
           this.signal,
+          this.#budgets,
         );
         for (const { object: row, amdTarget } of directory.declarations) {
           this.#add(row, amdTarget);
@@ -668,7 +922,7 @@ export class GpuInventory {
             await this.#amdPayload(source, row);
           else await this.#payload(source, row);
         }
-        base = await nextGpuContainerOffset(source, directory.end);
+        base = await nextGpuContainerOffset(source, directory.end, this.signal);
         continue;
       }
       if (!prefix.subarray(0, CCOB_MAGIC.length).equals(CCOB_MAGIC))
@@ -694,11 +948,9 @@ export class GpuInventory {
         this.discovery = "partial";
       } else
         try {
-          // v1 has no encoded size. Supply a bounded suffix, then retain only
-          // the codec's completed extent, never an embedded CCOB marker.
           const inputSize =
             version === 1
-              ? Math.min(total - width, GPU_OBJECT_BYTES)
+              ? Math.min(total - width, this.#budgets.maxObjectBytes)
               : total - width;
           let data: Buffer;
           if (version === 1) {
@@ -707,8 +959,12 @@ export class GpuInventory {
               legacyWindow !== undefined &&
               start >= legacyWindow.offset &&
               start < legacyWindow.offset + legacyWindow.bytes.length;
-            const readWindow = async (): Promise<Buffer> => {
-              this.#budgetWork(inputSize, declaredDecodedSize);
+            const readWindow = async (
+              chargeDecoded: boolean,
+            ): Promise<Buffer> => {
+              if (chargeDecoded)
+                this.#reserveReadWork(source, inputSize, declaredDecodedSize);
+              else this.#reserveReadWork(source, inputSize);
               legacyWindow = undefined;
               const bytes = await source.read(start, inputSize);
               legacyWindow = { offset: start, bytes };
@@ -717,37 +973,93 @@ export class GpuInventory {
             if (cached) this.#budgetWork(declaredDecodedSize);
             let encoded: Buffer | undefined = cached
               ? legacyWindow!.bytes.subarray(start - legacyWindow!.offset)
-              : await readWindow();
+              : await readWindow(true);
             const decoded = Number(declaredDecodedSize);
             const available = encoded.length;
             const compression = row.compression;
-            const completed = await decodeGpuPayloadStream(
+            const ccobWindowLimit = (): BinaryResourceFailure =>
+              new BinaryResourceFailure(
+                "structure",
+                this.#budgets.maxObjectBytes,
+                `Legacy CCOB v1 compressed payload exceeds the ${String(this.#budgets.maxObjectBytes)}-byte object budget`,
+                GPU_OBJECT_BYTES_LIMIT,
+                "bytes",
+              );
+            const decodeRefilledWindow = async () => {
+              encoded = undefined;
+              const refilled = await readWindow(false);
+              encoded = refilled;
+              return decodeGpuPayloadStream(
+                refilled,
+                compression,
+                decoded,
+                this.signal,
+              ).catch((refillCause: unknown) => {
+                if (
+                  isTruncatedGpuPayloadFailure(refillCause) &&
+                  total - width > this.#budgets.maxObjectBytes
+                )
+                  throw ccobWindowLimit();
+                throw refillCause;
+              });
+            };
+            let refilled = false;
+            let completed:
+              | Awaited<ReturnType<typeof decodeGpuPayloadStream>>
+              | undefined = await decodeGpuPayloadStream(
               encoded,
               compression,
               decoded,
               this.signal,
             ).catch(async (cause: unknown) => {
-              // A cached window may end inside this sibling. Refill once
-              // before treating that incomplete view as a malformed stream.
               if (
-                !(cause instanceof BinaryFormatFailure) ||
-                !cached ||
-                available >= inputSize
+                isTruncatedGpuPayloadFailure(cause) &&
+                cached &&
+                available < inputSize
+              ) {
+                refilled = true;
+                return decodeRefilledWindow();
+              }
+              if (
+                isTruncatedGpuPayloadFailure(cause) &&
+                total - width > this.#budgets.maxObjectBytes
               )
-                throw cause;
-              // Retire the previous window before allocating its replacement.
-              encoded = undefined;
-              return decodeGpuPayloadStream(
-                await readWindow(),
-                compression,
-                decoded,
-                this.signal,
-              );
+                throw ccobWindowLimit();
+              throw cause;
             });
+            const hasFollowingZstandardFrame = async (
+              consumedBytes: number,
+            ): Promise<boolean> => {
+              if (total - width - consumedBytes < ZSTANDARD_MAGIC_BYTES)
+                return false;
+              const peek = await source.read(
+                start + consumedBytes,
+                ZSTANDARD_MAGIC_BYTES,
+              );
+              return zstandardFrameKind(peek, 0) !== undefined;
+            };
+            while (
+              completed.inputExhausted &&
+              (await hasFollowingZstandardFrame(completed.consumedBytes))
+            ) {
+              if (completed.frameAllowanceReached !== undefined)
+                throw new ZstandardFrameAllowanceError(
+                  completed.frameAllowanceReached,
+                  completed.consumedBytes,
+                );
+              if (!refilled && cached && available < inputSize) {
+                completed = undefined;
+                refilled = true;
+                completed = await decodeRefilledWindow();
+                continue;
+              }
+              if (total - width > this.#budgets.maxObjectBytes)
+                throw ccobWindowLimit();
+              break;
+            }
             total = width + completed.consumedBytes;
             extentKnown = true;
             this.#encodedExtent(row, completed.consumedBytes);
-            // Publish the completed parent extent before inspecting its children.
             this.#add(row);
             data = completed.buffer;
             if (data.length !== decoded)
@@ -755,12 +1067,13 @@ export class GpuInventory {
                 "GPU decompressed length disagrees with its declaration",
               );
           } else {
-            this.#budgetWork(inputSize, declaredDecodedSize);
+            this.#reserveReadWork(source, inputSize, declaredDecodedSize);
             data = await decodeGpuPayload(
               await source.read(base + width, inputSize),
               row.compression,
               Number(declaredDecodedSize),
               this.signal,
+              this.#budgets.maxObjectBytes,
             );
           }
           if (
@@ -772,7 +1085,10 @@ export class GpuInventory {
           )
             rejectGpu("CCOB truncated MD5 does not match decoded bytes");
           this.#decoded(row, sha256Hex(data), data.length);
-          await this.inspect(new GpuBufferSource(data, row.id), depth + 1);
+          await this.inspect(
+            new GpuBufferSource(data, row.id, this.#budgets.maxObjectBytes),
+            depth + 1,
+          );
           row.inspection = "complete";
         } catch (cause) {
           this.#retainFailure(row, cause);
@@ -781,12 +1097,15 @@ export class GpuInventory {
       if (!extentKnown) {
         if (row.inspection !== "capacity")
           try {
-            total = await findLegacyCcobRecoveryTotal(source, base);
+            total = await findLegacyCcobRecoveryTotal(
+              source,
+              base,
+              this.#budgets.maxObjectBytes,
+            );
           } catch (cause) {
             if (!(cause instanceof BinaryResourceFailure)) throw cause;
             this.#retainFailure(row, cause);
           }
-        // A capacity refusal cannot establish a boundary for later siblings.
         if (row.inspection === "capacity") {
           this.#objectLimitations(row, [
             "CCOB v1 codec extent is unknown; the retained size is only the containing tail, not a completed codec extent. Later siblings were not inferred.",
@@ -802,13 +1121,18 @@ export class GpuInventory {
         ]);
         this.#add(row);
       }
-      base = await nextGpuContainerOffset(source, base + total);
+      base = await nextGpuContainerOffset(source, base + total, this.signal);
     }
   }
 }
 const LLVM_BITCODE_LIMITATION =
   "LLVM bitcode kernel metadata is outside current coverage; bitcode validity and inner target were not inspected.";
-/** LLVM raw and wrapper signatures identify representation, not bitcode validity. */
+const gpuCapacityLimitationMessage = (cause: BinaryResourceFailure): string => {
+  const parameter = gpuBudgetParameterForLimit(cause.failure.limit.name);
+  return parameter === undefined
+    ? cause.message
+    : `${cause.message} (parameter: ${parameter})`;
+};
 const isLlvmBitcode = (bytes: Buffer): boolean => {
   if (bytes.length < 4) return false;
   const magic = new BinaryReader(bytes, true, "llvm-bitcode").u32(0);

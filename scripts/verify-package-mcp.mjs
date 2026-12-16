@@ -16,6 +16,7 @@ import { parseEvidence } from "../dist/domain/evidence.js";
 import * as prompts from "./verify-package-prompts.mjs";
 import { verifyCompleteToolCatalog } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const verifyMcpToolsAndPrompts = async (client, mcpOptions) => {
   await verifyCompleteToolCatalog(client, mcpOptions);
@@ -103,7 +104,7 @@ const verifyMcpNonLinuxCurrentDocument = async (
   const batch = await client.callTool(
     {
       name: "batch_decompile",
-      arguments: { addresses: ["0x1000"] },
+      arguments: { detail: "complete", addresses: ["0x1000"] },
     },
     mcpOptions,
   );
@@ -121,7 +122,6 @@ const verifyMcpNonLinuxCurrentDocument = async (
 
 const verifyMcpBinaryLifecycle = async (client, mcpOptions) => {
   await verifyMcpOpenAndBind(client, mcpOptions);
-  // Completion never starts a provider; only an ordinary operation readies it.
   await prompts.verifyPromptCompletion(client, mcpOptions, []);
   if (process.platform === "linux") {
     await verifyMcpLinuxToolAvailability(client, mcpOptions);
@@ -171,7 +171,7 @@ const verifyMcpInlineArtifactEvidence = async (
   let outputRoot;
   try {
     const inspected = await client.callTool(
-      { name: "inspect_artifact", arguments: {} },
+      { name: "inspect_artifact", arguments: { detail: "complete" } },
       mcpOptions,
     );
     assert.notEqual(inspected.structuredContent, undefined);
@@ -240,7 +240,6 @@ const verifyMcpInlineArtifactEvidence = async (
   }
 };
 
-/** Check CLI diagnostics, then verify catalog and Evidence through the installed plugin. */
 export async function verifyPackageMcp({
   commands,
   cli,
@@ -278,7 +277,9 @@ export async function verifyPackageMcp({
   transport.stderr?.on("data", (chunk) => {
     mcpStderr += chunk.toString();
   });
-  const client = new Client({ name: "package-smoke", version: "1.0.0" });
+  const client = completeEvidenceClient(
+    new Client({ name: "package-smoke", version: "1.0.0" }),
+  );
   await withVerifierCleanup(async () => {
     try {
       await client.connect(transport);

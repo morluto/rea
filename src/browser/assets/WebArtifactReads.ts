@@ -3,11 +3,11 @@ import type { WebArtifactAcquisition as Acquisition } from "../../domain/webArti
 import { isAbortOf } from "../../process/SignalAbort.js";
 import { z } from "zod";
 import {
+  artifactFileCleanupError,
   ArtifactReaderFailure,
-  stableArtifactInputRecovery,
-  artifactFileCancellationCause,
+  stableArtifactInputOptions,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
-  bindArtifactFileCleanup,
   type ArtifactFilePrimaryFacts,
   type ArtifactResourceScope,
   completedStableArtifact,
@@ -19,16 +19,15 @@ import {
   AnalysisError,
   primaryAnalysisError,
 } from "../../domain/analysisErrorBase.js";
+import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { safeParseJson } from "../../domain/safeJson.js";
 import {
@@ -37,21 +36,19 @@ import {
 } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** The selected artifact and input field owning a reader failure. */
 export interface WebArtifactReadContext {
   readonly operation: "trace_web_module_imports" | "trace_web_source_location";
   readonly field: readonly (string | number)[];
   readonly targetPath: string;
-  /** Whether the caller named this file, rather than a manifest deriving it. */
   readonly callerSelected: boolean;
-  /** Exact resource recovery supplied by the selected artifact owner. */
   readonly limitRecovery?: string;
+  readonly limit?: (
+    cause: ArtifactReaderFailure,
+  ) => AnalysisParameterLimit | undefined;
 }
 
-/** The ParseFailure format of a captured web artifact document. */
 const WEB_ARTIFACT_FORMAT = "captured-web-artifact";
 
-/** Decode exact UTF-8 content, preserving a BOM for digest verification. */
 export const decodeWebArtifact = (bytes: Buffer): string => {
   try {
     return decodeStrictUtf8(bytes, "preserve");
@@ -64,7 +61,6 @@ export const decodeWebArtifact = (bytes: Buffer): string => {
   }
 };
 
-/** Own the independently completed physical reads throughout web acquisition. */
 export class WebArtifactAcquisition {
   readonly files: Acquisition["files"] = [];
 
@@ -142,7 +138,6 @@ export class WebArtifactAcquisition {
   }
 }
 
-/** Preserve artifact format, integrity, OS I/O, and cancellation reasons. */
 export const webArtifactReadError = (
   cause: unknown,
   context: WebArtifactReadContext,
@@ -153,14 +148,12 @@ export const webArtifactReadError = (
     context,
     signal,
   );
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const cleanup = new ProviderCleanupError(
-      "captured-web-artifacts",
-      cause.cleanup.resources,
-      { reason: cause.cleanup.reason },
-      { cause, operation: context.operation },
-    );
-    bindArtifactFileCleanup(cause, cleanup);
+  const cleanup = artifactFileCleanupError(
+    cause,
+    "captured-web-artifacts",
+    context.operation,
+  );
+  if (cleanup !== undefined) {
     return analysisErrorWithCleanupDependencies(
       primary,
       cleanup,
@@ -182,10 +175,7 @@ const webArtifactPrimaryError = (
     cause instanceof ArtifactReaderFailure &&
     cause.reason === "cancelled"
   )
-    return cancelledBy(
-      context.operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    return artifactFileCancellationError(context.operation, cause);
   if (origin === "owned-or-classified" && isAbortOf(cause, signal))
     return cancelledBy(context.operation, signal);
   const selection = context.callerSelected
@@ -204,7 +194,8 @@ const webArtifactPrimaryError = (
   if (
     origin === "owned-or-classified" &&
     cause instanceof ArtifactReaderFailure
-  )
+  ) {
+    const limit = cause.reason === "limit" ? context.limit?.(cause) : undefined;
     return new ArtifactOperationError(
       context.operation,
       artifactOperationReason(cause),
@@ -214,14 +205,17 @@ const webArtifactPrimaryError = (
         : cause.message,
       {
         cause,
-        ...(cause.reason === "limit" && context.limitRecovery !== undefined
-          ? { remediationAction: context.limitRecovery }
-          : {}),
+        ...(limit !== undefined
+          ? { limit }
+          : cause.reason === "limit" && context.limitRecovery !== undefined
+            ? { remediationAction: context.limitRecovery }
+            : {}),
         ...(cause.integrityCheck === undefined
           ? {}
           : { integrityCheck: cause.integrityCheck }),
       },
     );
+  }
   if (
     cause instanceof Error &&
     "code" in cause &&
@@ -236,7 +230,6 @@ const webArtifactPrimaryError = (
       `${context.targetPath}: ${cause.code}: ${cause.message}`,
       { cause },
     );
-  // A malformed producer document, distinct from host I/O failures.
   const malformed =
     cause instanceof ParseFailureError && cause.failure.kind === "malformed"
       ? cause.failure
@@ -267,10 +260,6 @@ const webArtifactPrimaryError = (
   });
 };
 
-/**
- * Report a missing, non-regular or unreadable caller-selected file as the
- * caller's selection or a host permission denial, not an artifact fault.
- */
 const selectedFileError = (
   { cause, origin }: ArtifactFilePrimaryFacts,
   context: WebArtifactReadContext,
@@ -278,12 +267,7 @@ const selectedFileError = (
   const selected = (message: string) =>
     new AnalysisInputError(
       context.operation,
-      {
-        cause,
-        ...(cause instanceof ArtifactReaderFailure
-          ? stableArtifactInputRecovery(cause)
-          : {}),
-      },
+      stableArtifactInputOptions(cause),
       [{ path: context.field, reason: "invalid_value", message }],
     );
   if (

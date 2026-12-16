@@ -14,6 +14,12 @@ import { historicalSourceGraphSchema } from "../../../src/domain/referenceSource
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
+const expectedLink = (
+  path: string,
+  target: string,
+  state: "internal" | "external" | "missing",
+) => expect.objectContaining({ path, target, target_state: state });
+
 cliTest.skipIf(process.platform === "win32")(
   "resolves source symlink targets through native traversal across retargeting and missing files",
   async ({ cli }) => {
@@ -59,66 +65,38 @@ cliTest.skipIf(process.platform === "win32")(
     const first = await run();
     expect(first.entries).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: "selected.js",
-          target: "first/source.js",
-          target_state: "internal",
-        }),
-        expect.objectContaining({
-          path: "parent.js",
-          target: "source.js",
-          target_state: "internal",
-        }),
-        expect.objectContaining({
-          path: "missing-parent.js",
-          target: `${root}/absent/../source.js`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "directory-required.js",
-          target: `${root}/source.js/`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "file-parent.js",
-          target: `${root}/source.js/..`,
-          target_state: "missing",
-        }),
-        expect.objectContaining({
-          path: "file-parent-child.js",
-          target: `${root}/source.js/../source.js`,
-          target_state: "missing",
-        }),
+        expectedLink("selected.js", "first/source.js", "internal"),
+        expectedLink("parent.js", "source.js", "internal"),
+        expectedLink(
+          "missing-parent.js",
+          `${root}/absent/../source.js`,
+          "missing",
+        ),
+        expectedLink("directory-required.js", `${root}/source.js/`, "missing"),
+        expectedLink("file-parent.js", `${root}/source.js/..`, "missing"),
+        expectedLink(
+          "file-parent-child.js",
+          `${root}/source.js/../source.js`,
+          "missing",
+        ),
       ]),
     );
     await unlink(alias);
     await symlink(join(root, "second/deep"), alias);
     const second = await run();
     expect(second.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: "second/source.js",
-        target_state: "internal",
-      }),
+      expectedLink("selected.js", "second/source.js", "internal"),
     );
     await unlink(join(root, "second/source.js"));
     const missing = await run();
     expect(missing.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: "second/source.js",
-        target_state: "missing",
-      }),
+      expectedLink("selected.js", "second/source.js", "missing"),
     );
     await unlink(alias);
     await symlink(join(outside, "deep"), alias);
     const external = await run();
     expect(external.entries).toContainEqual(
-      expect.objectContaining({
-        path: "selected.js",
-        target: join(outside, "source.js"),
-        target_state: "external",
-      }),
+      expectedLink("selected.js", join(outside, "source.js"), "external"),
     );
     expect(
       external.entries

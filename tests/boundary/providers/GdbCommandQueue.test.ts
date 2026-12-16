@@ -104,8 +104,6 @@ it("serializes live commands and keeps cancelled placeholders within the GDB que
     const controller = new AbortController();
     const response = manager.execute(sessionId, command, controller.signal);
     pending.push(response);
-    // If the request queued instead of refusing at capacity, cancel it
-    // without releasing the active command.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort();
     return response;
@@ -187,6 +185,66 @@ it("serializes live commands and keeps cancelled placeholders within the GDB que
     expect(manager.status(sessionId)).toBeUndefined();
     await expectNoUnmodeledGdbCommands(unmodeledPath);
   } finally {
+    try {
+      await Promise.all(
+        Object.values(releasePaths).map((path) => writeFile(path, "")),
+      );
+    } finally {
+      await Promise.allSettled(pending);
+    }
+  }
+});
+
+it("admits one close past a full GDB command queue and bounds a second concurrent close", async () => {
+  directory = await mkdtemp(join(tmpdir(), "rea-gdb-close-admission-"));
+  const { provider, activePath, releasePaths, unmodeledPath } =
+    await makeQueueProvider(directory);
+  const manager = new GdbSessionManager({
+    spawnProcess: fixtureOwner.spawnProcess,
+    platform: "linux",
+    environment: { REA_GDB_COMMAND: provider },
+  });
+  managers.push(manager);
+  const {
+    value: { session_id: sessionId },
+  } = await expectGdbSessionStarted(manager);
+  const active = manager.execute(sessionId, "hold");
+  const pending: Promise<unknown>[] = [active];
+  const controllers = Array.from({ length: 15 }, () => new AbortController());
+  try {
+    await awaitAcknowledgement(
+      waitFor(async () =>
+        expect(await readFile(activePath, "utf8")).toBe(consoleLine("hold")),
+      ),
+      active,
+      "held GDB command hold",
+    );
+    const queued = controllers.map((controller, index) =>
+      manager.execute(sessionId, `queued-${index}`, controller.signal),
+    );
+    const firstClose = manager.close(sessionId);
+    const secondClose = manager.close(sessionId);
+    pending.push(...queued, firstClose, secondClose);
+    for (const controller of controllers) controller.abort();
+    await writeFile(releasePaths.hold, "");
+    expect(await secondClose).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "close_gdb_session",
+        resource: "transport",
+        reportedLimits: { max_pending_commands: 16 },
+      },
+    });
+    expect((await active).ok).toBe(true);
+    expect(await firstClose).toMatchObject({
+      ok: true,
+      value: { target_state: "none_observed" },
+    });
+    expect(manager.status(sessionId)).toBeUndefined();
+    await expectNoUnmodeledGdbCommands(unmodeledPath);
+  } finally {
+    for (const controller of controllers) controller.abort();
     try {
       await Promise.all(
         Object.values(releasePaths).map((path) => writeFile(path, "")),

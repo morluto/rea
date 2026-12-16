@@ -1,3 +1,9 @@
+import {
+  FUNCTION_COMPARISON_PROFILE,
+  FUNCTION_COMPARISON_PROVIDER,
+} from "./comparisonEvidenceIdentity.js";
+import { createEvidence, type Evidence } from "./evidence.js";
+import { unknownTarget } from "./targetIdentity.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import {
@@ -12,7 +18,6 @@ import {
 import { overallStatus, summarize } from "./functionComparisonResults.js";
 import { compareDimensions } from "./functionComparisonDimensions.js";
 
-/** Compare two authenticated function snapshots without fuzzy matching. */
 export const compareFunctions = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
@@ -51,4 +56,29 @@ export const compareFunctions = (
       ]),
     ].sort((a, b) => compareUnicodeCodePoints(a, b)),
   });
+};
+
+export const compareFunctionSnapshotsWithEvidence = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+): { comparison: FunctionComparisonResult; evidence: Evidence } => {
+  const comparison = compareFunctions(left, right);
+  const leftId = left.evidence.evidence_id;
+  const rightId = right.evidence.evidence_id;
+  const evidence = createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    FUNCTION_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.function-comparison",
+      operation: "compare_functions",
+      analysisProfile: FUNCTION_COMPARISON_PROFILE,
+      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      result: comparison,
+      confidence: "derived",
+      authority: "analyst-inference",
+      limitations: comparison.limitations,
+      evidenceLinks: [leftId, rightId],
+    },
+  );
+  return { comparison, evidence };
 };

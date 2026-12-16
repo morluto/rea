@@ -32,7 +32,6 @@ import { FUNCTION_COMPARISON_PROVIDER } from "../../domain/comparisonEvidenceIde
 
 const OPERATION = "match_native_functions";
 
-/** Effective admission budget, separate from caller-authored Evidence parameters. */
 export interface NativeFunctionMatchingOptions extends ExecutionOptions {
   readonly representationAllowance?: NativeMatchingAllowance;
 }
@@ -42,7 +41,6 @@ export interface NativeFunctionMatchingResult {
   readonly detail: MatchNativeFunctionsInput["detail"];
 }
 
-/** Pair existing observations through one source/analysis admission. */
 export const matchNativeFunctions = async (
   rawInput: unknown,
   options?: NativeFunctionMatchingOptions,
@@ -201,7 +199,7 @@ const matchWithAdmission = async (
         right_evidence_id: right.evidence_id,
         left_observation_ids: leftObservations.map((x) => x.evidence_id),
         right_observation_ids: rightObservations.map((x) => x.evidence_id),
-        algorithm: "exact-symbol-body-bytes-and-structural-candidates-v1",
+        algorithm: "exact-symbol-body-bytes-and-structural-candidates-v2",
       },
       result: report,
       limitations,
@@ -212,7 +210,6 @@ const matchWithAdmission = async (
   return { evidence, sources, detail: input.detail };
 };
 
-/** Preserve cleanup owners and expected failures; unexpected implementation failures escape. */
 const matchingFailure = (
   cause: unknown,
   options: ExecutionOptions | undefined,
@@ -224,7 +221,6 @@ const matchingFailure = (
   throw cause;
 };
 
-/** Load selected portable records; do not retain unrelated records across bundles. */
 export const matchNativeFunctionsFromBundles = async (
   input: MatchNativeFunctionsInput,
   paths: readonly string[],

@@ -154,7 +154,6 @@ async function runUnicodeSourceMapComparison(
   expect(validateOutput(reply.structuredContent)).toBe(true);
 }
 
-/** A project-ignored exclusion without the pattern that admission requires. */
 const exclusionWithoutPattern = {
   path: "vendor/removed.ts",
   entry_kind: "file",
@@ -337,8 +336,6 @@ async function assertRejectedEvidenceReferences(
       },
     });
     expect(parseMcpToolError(rejected)).toMatchObject({
-      // A recorded Evidence with the wrong operation or predicate is an
-      // invalid caller input, not a provider failure.
       error: {
         code: "invalid_request",
         category: "invalid_input",

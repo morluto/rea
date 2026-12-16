@@ -1,28 +1,31 @@
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
-  classifyProviderFailure,
-  type ProviderFailureDialect,
-} from "../providers/classifyProviderFailure.js";
-import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
+  recordingProducerFailureDialect,
+  type RecordingProducerPhase,
+} from "../providers/recordingProducerFailure.js";
 import {
   BOUNDED_PRODUCER_LIMITS as LIMITS,
+  producerLimitControl,
   resolveProducerLimits,
 } from "../domain/producerResourceLimits.js";
 import { SIGROK_PROVIDER_IDENTITY } from "./SigrokProviderIdentity.js";
+import {
+  producerOutputBytesLimit,
+  resolveProducerOutputBytes,
+} from "../config/producerOutputBytes.js";
+import {
+  sigrokHostSupported,
+  sigrokUnsupportedHostError,
+} from "./SigrokHostAdmission.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   type InspectSignalDecodersInput,
   signalDecodersSchema,
 } from "../domain/signals/signalDecoders.js";
-import {
-  isParseLimit,
-  parseLimitConstraint,
-} from "../domain/parseFailureAnalysisError.js";
-import {
-  DECODER_CATALOG_FORMAT,
-  parseDecoderDiscovery,
-} from "./parseDecoderDiscovery.js";
+import { parseDecoderDiscovery } from "./parseDecoderDiscovery.js";
 import {
   parseSigrokSelectorRejection,
   type SigrokSelection,
@@ -42,18 +45,15 @@ import {
   type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import type { SignalRecordingPort } from "../ports/signals/SignalRecordingPort.js";
-import {
-  ArtifactReaderFailure,
-  readStableArtifact,
-} from "../resources/index.js";
+import { readStableArtifact } from "../resources/index.js";
 import {
   ARTIFACT_PRODUCER_LIMITATION,
   ArtifactAnalysisResources,
   type ArtifactAnalysisRuntime,
 } from "../process/ArtifactAnalysisResources.js";
 import {
-  artifactResourceDialect,
   createArtifactAnalysisResources,
+  finishArtifactRun,
 } from "../providers/artifactResourceFailure.js";
 import {
   assertArtifactCommandPath,
@@ -65,13 +65,12 @@ import {
 } from "../domain/analysisErrorBase.js";
 import {
   AnalysisArtifactChangedError,
-  AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { windowAnnotationText } from "../domain/signals/annotationTextWindow.js";
 import {
@@ -79,27 +78,15 @@ import {
   signalRecordingSchema,
 } from "../domain/signals/signalRecording.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
-import {
-  runOwnedCommand,
-  OwnedCommandFailure,
-} from "../process/OwnedCommand.js";
+import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
-import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "decode_signal_recording";
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
-/** Signal decoding runs only on Linux; discovery and execution share this check. */
-export const sigrokHostSupported = (platform: NodeJS.Platform): boolean =>
-  platform === "linux";
+export { sigrokHostSupported };
 
-/**
- * A nonzero version probe ran under the resource limiter, so the status is not
- * attributed to sigrok-cli alone.
- */
 class UnattributedVersionProbeFailure extends Error {
   readonly statusOwner = "limiter-or-tool" as const;
 
@@ -111,7 +98,6 @@ class UnattributedVersionProbeFailure extends Error {
   }
 }
 
-/** Decode selected recordings only, retaining cleanup ownership across failures. */
 export class SigrokRecordingProvider implements SignalRecordingPort {
   readonly #resources: ArtifactAnalysisResources;
   constructor(
@@ -161,24 +147,29 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
     input: DecodeSignalRecordingInput | InspectSignalDecodersInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    const limits = resolveProducerLimits(LIMITS, input.producer_limits);
+    const output = resolveProducerOutputBytes(
+      input.producer_limits?.output_bytes,
+      this.environment,
+    );
+    const limits = resolveProducerLimits(LIMITS, {
+      ...input.producer_limits,
+      ...(output.ok ? { output_bytes: output.value.value } : {}),
+    });
     const environment = snapshotEnvironment(this.environment, this.platform);
     const operation = "path" in input ? OPERATION : "inspect_signal_decoders";
-    let phase: "configuration" | "workspace" | "producer" | "integrity" =
-      "configuration";
+    let phase: RecordingProducerPhase = "configuration";
     let capturedOutput: AnalysisCapturedOutput | undefined;
     let resourcePath = "path" in input ? input.path : "sigrok decoder catalog";
     let effectiveLimits: LinuxResourceLimits | undefined;
     let root: ArtifactAnalysisRuntime | undefined;
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       await this.#resources.release();
+      if (!output.ok) throw output.error;
       if (!sigrokHostSupported(this.platform))
-        throw new Error(
-          "Signal decoding requires Linux with util-linux prlimit and REA_SIGROK_COMMAND so expanded recordings are processed under an enforced address-space limit.",
-        );
+        throw sigrokUnsupportedHostError(operation);
       const configured = environment.REA_SIGROK_COMMAND ?? "";
       if (!isAbsolute(configured))
         throw new Error(
@@ -218,13 +209,10 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
       phase = "workspace";
       root = await this.createRuntime();
       this.#resources.retain(root, undefined);
-      // The private root is fresh; reuse the basename so its parser-relevant
-      // suffix is preserved without growing a valid source name.
       const snapshotName = "path" in input ? basename(input.path) : "recording";
       const snapshotPath = join(root.path, snapshotName);
       const execute = async (
         args: readonly string[],
-        // Caller selectors this command loads; their refusals are input errors.
         selection?: SigrokSelection,
       ) => {
         capturedOutput = undefined;
@@ -292,8 +280,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
               },
             },
           );
-        // Selected-channel and input-option refusals can be diagnostics rather
-        // than process failures: fallback annotations may still exit successfully.
         const rejection =
           selection === undefined
             ? undefined
@@ -304,7 +290,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
             { capturedOutput, userMessage: rejection.message },
             [rejection],
           );
-        // The probe runs under the limiter, so either program may own the status.
         if (output.exitCode !== 0 && phase === "configuration")
           throw new UnattributedVersionProbeFailure();
         if (output.exitCode !== 0)
@@ -374,9 +359,11 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
       } else {
         const selected = await this.#resources.readSelectedArtifact({
           path: input.path,
-          maximumBytes: limits.input_bytes,
-          allowanceName: "the sigrok input allowance",
-          budgetParameter: "producer_limits.input_bytes",
+          budget: producerLimitControl(
+            "input_bytes",
+            limits.input_bytes,
+            LIMITS.input_bytes,
+          ),
           observedOutput: capturedOutput,
           signal: options?.signal,
         });
@@ -388,8 +375,6 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         phase = "producer";
         const args = [
           "--dont-scan",
-          // An explicit relative path preserves filename hints while keeping
-          // a recording named "-" distinct from sigrok's stdin operand.
           `--input-file=./${snapshotName}`,
           `--protocol-decoders=${input.decoders}`,
           "--protocol-decoder-samplenum",
@@ -447,143 +432,42 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         );
       }
     } catch (cause) {
-      if (
-        root !== undefined &&
-        cause instanceof OwnedCommandFailure &&
-        cause.cleanupOwner !== undefined
-      )
-        this.#resources.retain(root, cause.cleanupOwner);
-      result = err(
-        classifyProviderFailure(
-          cause,
-          this.#failureDialect(
-            phase,
-            resourcePath,
-            root?.path ?? null,
-            effectiveLimits,
-            capturedOutput,
-            operation,
-            limits,
-          ),
-        ),
-      );
-    }
-    const completed = result;
-    return finalizedResult(
-      await runOwned(async () => completed, {
-        providerId: this.#resources.providerId,
+      this.#resources.retainCommandCleanup(root, cause);
+      const dialect = recordingProducerFailureDialect(this.#resources, {
         operation,
-        signal: options?.signal,
-        close: () => this.#resources.release(),
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
-      }),
-    );
-  }
-  /** This provider's dialect for the shared provider failure classifier. */
-  #failureDialect(
-    phase: "configuration" | "workspace" | "producer" | "integrity",
-    path: string,
-    workspacePath: string | null,
-    effectiveLimits: LinuxResourceLimits | undefined,
-    observedOutput: AnalysisCapturedOutput | undefined,
-    operation: string,
-    limits: {
-      readonly output_bytes: number;
-      readonly command_timeout_ms: number;
-    },
-  ): ProviderFailureDialect {
-    const command = this.#resources.commandContext(
-      limits,
-      effectiveLimits,
-      operation,
-      "producer_limits",
-    );
-    // A post-run identity read reports what the resources own about it.
-    if (phase === "integrity")
-      return artifactResourceDialect(this.#resources, {
-        kind: "integrity",
-        operation,
-        path,
-        capturedOutput: observedOutput,
-      });
-    return {
-      providerId: SIGROK_PROVIDER_IDENTITY.id,
-      operation,
-      recognise: (cause) =>
-        isParseLimit(cause, DECODER_CATALOG_FORMAT)
-          ? parseLimitConstraint(operation, "memory", cause, {
-              ...(observedOutput === undefined
-                ? {}
-                : { capturedOutput: observedOutput }),
-              ...fixedAllowanceOptions(
-                "The sigrok decoder-discovery line allowance",
-                "capture",
-                { limit: cause.failure.limit.maximum, unit: "lines" },
+        phase,
+        path: resourcePath,
+        workspacePath: root?.path ?? null,
+        limits: {
+          selected: limits,
+          defaults: LIMITS,
+          output: output.ok
+            ? producerOutputBytesLimit(output.value)
+            : producerLimitControl(
+                "output_bytes",
+                limits.output_bytes,
+                LIMITS.output_bytes,
               ),
-            })
-          : undefined,
-      command: () => command,
-      // The retained workspace owns a command's unresolved cleanup and reports
-      // it when the run finishes; the command reports only its own outcome.
-      commandCleanup: (_failure, _primary, outcome) =>
-        classifyProviderOutcome(outcome, command),
-      readCleanup: (read, primary) =>
-        this.#resources.readCleanupFailure(
-          read,
-          primary,
-          observedOutput,
-          operation,
+        },
+        effectiveLimits,
+        observedOutput: capturedOutput,
+        configurationHelp: toolSetupRemediation(
+          "sigrok",
+          "On Linux, configure sigrok-cli 0.7.2 through REA_SIGROK_COMMAND and util-linux prlimit through REA_SIGROK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
         ),
-      observedOutput,
-      unclassified: (cause) => {
-        const reason = errorMessage(cause);
-        if (phase === "workspace")
-          return privateWorkspaceFailure(
-            SIGROK_PROVIDER_IDENTITY.id,
-            operation,
-            cause,
-            workspacePath,
-          );
-        if (phase === "configuration")
-          return new AnalysisCapabilityUnavailableError(
-            SIGROK_PROVIDER_IDENTITY.id,
-            operation,
-            reason,
-            {
-              cause,
-              ...(observedOutput === undefined
-                ? {}
-                : { capturedOutput: observedOutput }),
-              ...(cause instanceof UnattributedVersionProbeFailure
-                ? {
-                    diagnostics: {
-                      version_probe_status_owner: cause.statusOwner,
-                    },
-                  }
-                : {}),
-              userMessage: `${reason} On Linux, configure sigrok-cli 0.7.2 through REA_SIGROK_COMMAND and util-linux prlimit through REA_SIGROK_PRLIMIT_COMMAND (default /usr/bin/prlimit).`,
-            },
-          );
-        if (
-          cause instanceof ArtifactReaderFailure &&
-          cause.reason === "integrity"
-        )
-          return new AnalysisArtifactChangedError(operation, path, reason, {
-            cause,
-          });
-        return new AnalysisOutputError(operation, reason, {
-          cause,
-          ...(observedOutput === undefined
-            ? {}
-            : { capturedOutput: observedOutput }),
-        });
-      },
-    };
+        configurationDiagnostics: (failure) =>
+          failure instanceof UnattributedVersionProbeFailure
+            ? { version_probe_status_owner: failure.statusOwner }
+            : undefined,
+      });
+      result = err(classifyProviderFailure(cause, dialect));
+    }
+    return finishArtifactRun(
+      this.#resources,
+      result,
+      observedExecutionEvidence(operation, input),
+      operation,
+      options?.signal,
+    );
   }
 }

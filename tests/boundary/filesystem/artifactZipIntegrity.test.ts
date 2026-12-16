@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
+import { buffer } from "node:stream/consumers";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, onTestFinished } from "vitest";
@@ -12,7 +13,7 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSingleEntryZip,
-  rewriteSingleEntryZipName,
+  rewriteZipMemberName,
 } from "../../fixtures/zipNames.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -223,7 +224,7 @@ it.each([
     const archive = await readFile(path);
     await writeFile(
       path,
-      rewriteSingleEntryZipName(archive, placeholderName, rawName, utf8Flag),
+      rewriteZipMemberName(archive, placeholderName, rawName, { utf8Flag }),
     );
 
     const inventory = await inventoryArtifact(path);
@@ -260,7 +261,7 @@ it
     const archive = await readFile(path);
     await writeFile(
       path,
-      rewriteSingleEntryZipName(archive, placeholderName, rawName, utf8Flag),
+      rewriteZipMemberName(archive, placeholderName, rawName, { utf8Flag }),
     );
     const target = await parseBinaryTarget(path);
     if (!target.ok) throw target.error;
@@ -353,7 +354,7 @@ it("rejects malformed UTF-8 in flagged ZIP member names", async () => {
   const archive = await readFile(path);
   await writeFile(
     path,
-    rewriteSingleEntryZipName(archive, "x.txt", malformedName, true),
+    rewriteZipMemberName(archive, "x.txt", malformedName, { utf8Flag: true }),
   );
 
   await expect(inventoryArtifact(path)).rejects.toMatchObject({
@@ -457,9 +458,7 @@ it("binds ZIP opens to the emitted entry metadata", async () => {
     Reflect.set(second, "adapterKey", originalKey);
 
     const stream = await reader.open({ ...second });
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-    expect(Buffer.concat(chunks).toString()).toBe("second bytes");
+    expect((await buffer(stream)).toString()).toBe("second bytes");
   } finally {
     await reader.close();
   }
@@ -474,22 +473,10 @@ cliTest(
     await writer.add("x.txt", new TextReader("first bytes\n"), { level: 0 });
     await writer.add("y.txt", new TextReader("later bytes\n"), { level: 0 });
     const bytes = Buffer.from(await writer.close());
-    // zip.js refuses to produce duplicate names. Rename the second local and
-    // central-directory records without changing their data, sizes, or CRCs.
-    for (const [signature, headerSize] of [
-      [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 30],
-      [Buffer.from([0x50, 0x4b, 0x01, 0x02]), 46],
-    ] as const) {
-      const first = bytes.indexOf(signature);
-      const second = bytes.indexOf(signature, first + 4);
-      if (first < 0 || second <= first)
-        throw new Error("Expected both ZIP member headers");
-      expect(
-        bytes.subarray(second + headerSize, second + headerSize + 5).toString(),
-      ).toBe("y.txt");
-      bytes.write("x.txt", second + headerSize);
-    }
-    await writeFile(path, bytes);
+    await writeFile(
+      path,
+      rewriteZipMemberName(bytes, "y.txt", "x.txt", { entryIndex: 1 }),
+    );
 
     const reader = new ZipArtifactReader(path, "zip");
     try {
@@ -505,10 +492,9 @@ cliTest(
         [first.value, "first bytes\n"],
         [second.value, "later bytes\n"],
       ] as const) {
-        const chunks: Buffer[] = [];
-        for await (const chunk of await reader.open({ ...entry }))
-          chunks.push(Buffer.from(chunk));
-        expect(Buffer.concat(chunks).toString()).toBe(expected);
+        expect((await buffer(await reader.open({ ...entry }))).toString()).toBe(
+          expected,
+        );
       }
     } finally {
       await reader.close();
@@ -587,10 +573,9 @@ it("can enumerate case-distinct ZIP members again without losing entry identity"
       ]);
       const contents = [];
       for (const entry of entries) {
-        const chunks: Buffer[] = [];
-        for await (const chunk of await reader.open({ ...entry }))
-          chunks.push(Buffer.from(chunk));
-        contents.push(Buffer.concat(chunks).toString());
+        contents.push(
+          (await buffer(await reader.open({ ...entry }))).toString(),
+        );
       }
       expect(contents).toEqual(["first bytes\n", "later bytes\n"]);
     }
@@ -649,7 +634,6 @@ it("preserves encrypted-member and malformed-compression observations", async ()
       hash_status: "unavailable",
     }),
   );
-  // REA does not decrypt entries, so complete extraction is unsupported.
   const extractionRoot = join(root, "encrypted-output");
   const extraction = await withArtifactClient(encryptedTarget.value, (client) =>
     client.execute("extract_artifact", { output_root: extractionRoot }),
@@ -685,16 +669,12 @@ it("preserves encrypted-member and malformed-compression observations", async ()
     30 +
     bytes.readUInt16LE(localHeader + 26) +
     bytes.readUInt16LE(localHeader + 28);
-  // DEFLATE reserves block type 3. Flipping only the final-block bit can
-  // still produce valid compressed data and test the CRC instead.
   bytes[dataOffset] = 0xff;
   await writeFile(corruptPath, bytes);
 
   await expectInventoryFailure(
     corruptPath,
     "malformed",
-    // With CRC verification enabled, the native inflater can report the
-    // checksum fault before surfacing the compressed-data fault.
     /^ZIP archive is malformed: Invalid (?:compressed data|CRC32)$/u,
   );
 });
@@ -750,8 +730,6 @@ it("reports a member with an unsupported compression method as unavailable and k
     level: 0,
   });
   const bytes = Buffer.from(await writer.close());
-  // Declare LZMA (14) in the first member's headers; REA reads only stored,
-  // Deflate and Zstandard data. unzip and bsdtar still list both members.
   const localHeader = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   const centralHeader = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
   if (localHeader < 0 || centralHeader < 0)
@@ -782,15 +760,12 @@ it("reports a member with an unsupported compression method as unavailable and k
       sha256: createHash("sha256").update("sibling bytes").digest("hex"),
     }),
   );
-  // The central directory lists every entry; only one member's content is
-  // unreadable, so entry coverage stays complete, as for an encrypted member.
   expect(inventory.coverage).toEqual({
     scope: "container-entries",
     status: "complete",
   });
 });
 
-/** Inventory one archive through the provider and expect the ZIP owner's target failure. */
 const expectInventoryFailure = async (
   path: string,
   kind: "malformed" | "truncated",
@@ -827,10 +802,10 @@ const zipWithUnicodePath = (
   centralExtra: Uint8Array,
 ): Buffer => {
   const placeholder = "x".repeat(rawName.length);
-  return rewriteSingleEntryZipName(
+  return rewriteZipMemberName(
     zipArchive([{ name: placeholder, data: "member bytes", centralExtra }]),
     placeholder,
     rawName,
-    false,
+    { utf8Flag: false },
   );
 };

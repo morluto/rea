@@ -19,23 +19,22 @@ import {
   type UpdateInstallation,
 } from "./Update.js";
 import { planIntegrationMaintenance } from "./UpdateMaintenance.js";
+import { withoutPackageRunnerIdentity } from "./ClientRegistrationIdentity.js";
+import { fridaBindingReadiness } from "../frida/FridaBindingReadiness.js";
 import { UpdateCommandRunner } from "./UpdateCommandRunner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** npm filesystem queries used to identify the installation being updated. */
 export interface NpmInstallationHost {
   canonicalPath(path: string): Promise<string>;
   globalRoot(): Promise<string>;
   globalPrefix(): Promise<string>;
 }
 
-/** Filesystem queries used to identify a Bun global installation. */
 export interface BunInstallationHost {
   canonicalPath(path: string): Promise<string>;
   isFile(path: string): Promise<boolean>;
 }
 
-/** Resolve the global prefix only when it owns the running package. */
 export const detectNpmInstallation = async (
   packageRoot: string,
   host: NpmInstallationHost,
@@ -44,7 +43,6 @@ export const detectNpmInstallation = async (
   try {
     canonicalPackageRoot = await host.canonicalPath(packageRoot);
   } catch (cause: unknown) {
-    // best-effort cleanup: optional install-location probing; unknown means not npm-managed.
     void cause;
     return undefined;
   }
@@ -60,7 +58,6 @@ export const detectNpmInstallation = async (
         : { manager: "npm", prefix, packageRoot: canonicalPackageRoot };
     }
   } catch (cause: unknown) {
-    // The curl installer uses a Unix prefix that may differ from npm's current default.
     void cause;
   }
   const nodeModules = dirname(canonicalPackageRoot);
@@ -81,19 +78,11 @@ export const detectNpmInstallation = async (
 const nonemptyEnvironment = (value: string | undefined): string | undefined =>
   value === undefined || value.length === 0 ? undefined : value;
 
-/**
- * Bun's global project directory for the selected environment, in Bun's precedence:
- * BUN_INSTALL_GLOBAL_DIR, then $BUN_INSTALL/install/global, then
- * $XDG_CACHE_HOME/.bun/install/global, then ~/.bun/install/global.
- * Resolve against the caller's cwd before reusing the path as a subprocess cwd.
- */
 export const bunGlobalDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string => {
   const explicit = nonemptyEnvironment(environment.BUN_INSTALL_GLOBAL_DIR);
-  // Bun opens the explicit project path with native filesystem traversal;
-  // its derived BUN_INSTALL/XDG paths below are normalized lexically instead.
   if (explicit !== undefined) return absoluteCallerPath(explicit);
   const installRoot = nonemptyEnvironment(environment.BUN_INSTALL);
   if (installRoot !== undefined)
@@ -104,12 +93,6 @@ export const bunGlobalDirectory = (
   return resolve(cacheRoot, ".bun", "install", "global");
 };
 
-/**
- * Identify the running package as Bun's global installation.
- * Bun walks up to an ancestor project when its global directory has no
- * package.json, so the global manifest must exist before `bun add --global`
- * can be trusted to update this package root.
- */
 export const detectBunInstallation = async (
   packageRoot: string,
   globalDirectory: string,
@@ -136,7 +119,6 @@ export const detectBunInstallation = async (
       packageRoot: canonicalPackageRoot,
     };
   } catch (cause: unknown) {
-    // best-effort cleanup: optional install-location probing; unknown means not Bun-managed.
     void cause;
     return undefined;
   }
@@ -145,7 +127,6 @@ export const detectBunInstallation = async (
 const INVALID_NPM_RELEASE_METADATA =
   "Invalid npm release metadata: expected a version string or a single-element version array.";
 
-/** bun info arguments for dist-tags.latest; Bun resolves its configured registry. */
 const BUN_LATEST_VERSION_COMMAND: readonly string[] = [
   "bun",
   "info",
@@ -154,7 +135,6 @@ const BUN_LATEST_VERSION_COMMAND: readonly string[] = [
   "--json",
 ];
 
-/** npm view arguments for dist-tags.latest, scoped to the owning prefix when known. */
 const npmLatestVersionCommand = (
   installation: NpmInstallation | undefined,
 ): readonly string[] => [
@@ -169,30 +149,16 @@ const npmLatestVersionCommand = (
   "--fetch-timeout=10000",
 ];
 
-/**
- * Read one latest version from `npm view --json`.
- * npm 11 emits a JSON string. npm 12 emits that string as a one-element array.
- */
 const parseNpmLatestVersion = (metadata: string): Result<string, string> => {
   const decoded = safeParseJson(metadata);
   if (!decoded.ok) return decoded;
-  const version = readNpmLatestVersion(decoded.value);
-  return version === undefined
-    ? err(INVALID_NPM_RELEASE_METADATA)
-    : ok(version);
+  const { value } = decoded;
+  const version = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return typeof version === "string" && version.length > 0
+    ? ok(version)
+    : err(INVALID_NPM_RELEASE_METADATA);
 };
 
-const readNpmLatestVersion = (value: unknown): string | undefined => {
-  if (typeof value === "string") return nonemptyVersion(value);
-  if (!Array.isArray(value) || value.length !== 1) return undefined;
-  const only = value[0];
-  return typeof only === "string" ? nonemptyVersion(only) : undefined;
-};
-
-const nonemptyVersion = (value: string): string | undefined =>
-  value.length === 0 ? undefined : value;
-
-/** Classify `npm view` or `bun info` output as a version or a lookup failure. */
 const npmReleaseLookup = (
   response: Result<string, string>,
 ): Result<string, ReleaseLookupFailure> => {
@@ -207,18 +173,11 @@ const isFile = async (path: string): Promise<boolean> => {
   try {
     return (await stat(path)).isFile();
   } catch (cause: unknown) {
-    // best-effort cleanup: a missing or unreadable manifest is not an owned Bun global project.
     void cause;
     return false;
   }
 };
 
-/**
- * Environment and working directory for package-manager subprocesses.
- * Bun commands run inside the identified global project with that directory
- * pinned, so the caller's current project and Bun's ancestor search are never
- * selected. npm keeps the caller's working directory; its prefix is explicit.
- */
 const packageManagerContext = (
   installation: UpdateInstallation | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -236,7 +195,6 @@ const packageManagerContext = (
       }
     : { environment, workingDirectory: undefined };
 
-/** Create package-manager, registry, verification, and read-only maintenance effects. */
 export const systemUpdateHost = (
   packageRoot = fileURLToPath(new URL("../..", import.meta.url)),
   home: string | undefined = undefined,
@@ -278,7 +236,6 @@ export const systemUpdateHost = (
             detail: version.error.detail,
           });
         const bunVersion = valid(version.value);
-        // bun info was introduced in 1.2.17; older releases reserve the command.
         if (bunVersion === null || lt(bunVersion, "1.2.17"))
           return err({
             kind: "unsupported-package-manager",
@@ -322,6 +279,13 @@ export const systemUpdateHost = (
       );
       return result.ok ? result : err(result.error.detail);
     },
+    optionalProviderReadiness: async (installation) => [
+      await fridaBindingReadiness(
+        installation.packageRoot,
+        installation.manager,
+        withoutPackageRunnerIdentity(environment, platform),
+      ),
+    ],
     planMaintenance: (installation) =>
       planIntegrationMaintenance(
         home ?? homeDirectoryFromEnvironment(environment, platform),

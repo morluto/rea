@@ -14,8 +14,11 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "../../lib/complete-evidence.mjs";
 
-/** Verify real Windows cancellation, disconnect and abrupt CLI owner exit. */
 export async function verifyWindowsAndroidLifecycle(options) {
   assert.equal(process.platform, "win32");
   await verifyJavaSelection(options.environment);
@@ -47,14 +50,11 @@ async function verifyJavaSelection(environment) {
     environment,
     "inspect_android_package",
   );
-  // A plain directory, as before: the junction below is created in it.
   const rootFixture = await VerifierFixture.open({
     prefix: "rea-windows-java-selection-",
     private: false,
   });
   const alias = join(rootFixture.path, "JDK 路径 with spaces");
-  // Unlink the junction before the root is removed, so removal never follows
-  // it into the borrowed JDK.
   rootFixture.releaseAfter(() =>
     unlink(alias).catch((cause) => {
       if (cause.code !== "ENOENT") throw cause;
@@ -66,7 +66,6 @@ async function verifyJavaSelection(environment) {
     ),
   );
   await withVerifierFixture(rootFixture, async () => {
-    // The owned junction borrows the selected JDK directory without copying it.
     await symlink(dirname(selected.java), alias, "junction");
     pathEnvironment.Path = `"${alias}"`;
     const onPath = await resolveJadxConfigurationInputs(
@@ -99,10 +98,12 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
   transport.stderr?.on("data", (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-65536);
   });
-  const client = new Client({
-    name: `rea-windows-android-${mode}`,
-    version: "1",
-  });
+  const client = completeEvidenceClient(
+    new Client({
+      name: `rea-windows-android-${mode}`,
+      version: "1",
+    }),
+  );
   let observer;
   try {
     await client.connect(transport);
@@ -111,7 +112,10 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
     const controller = new AbortController();
     const pending = client
       .callTool(
-        { name: "inspect_android_package", arguments: { path } },
+        {
+          name: "inspect_android_package",
+          arguments: { detail: "complete", path },
+        },
         { timeout: 150000, signal: controller.signal },
       )
       .then(
@@ -144,7 +148,10 @@ async function verifyMcp({ entrypoint, environment, path, repository }, mode) {
       );
       await client.ping();
       const next = await client.callTool(
-        { name: "inspect_android_package", arguments: { path } },
+        {
+          name: "inspect_android_package",
+          arguments: { detail: "complete", path },
+        },
         { timeout: 150000 },
       );
       assert.notEqual(next.isError, true, JSON.stringify(next));
@@ -170,7 +177,15 @@ async function verifyCliOwnerExit({
   const baseline = new Set(await runtimeRoots());
   const child = spawn(
     process.execPath,
-    [entrypoint, "inspect-android-package", path, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments([
+        "inspect-android-package",
+        path,
+        "--format",
+        "json",
+      ])),
+    ],
     { cwd: repository, env: environment, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
@@ -186,8 +201,6 @@ async function verifyCliOwnerExit({
   const observer = observeJava(child.pid);
   try {
     await observer.acquired;
-    // Node's Windows SIGTERM terminates the retained child handle abruptly.
-    // The Java job must settle through kill-on-owner-close without JS cleanup.
     assert.equal(child.kill(), true);
     await deadline(exited, 15000);
     await observer.verifyExit();
@@ -235,8 +248,6 @@ async function verifyCliOwnerExit({
 
 function observeJava(ownerPid) {
   assert.ok(Number.isSafeInteger(ownerPid) && ownerPid > 0);
-  // Retain actual process handles and creation times. The process table only
-  // discovers the child; no PID or executable path grants termination authority.
   const source = `
     $ErrorActionPreference='Stop'
     $owner=Get-Process -Id ${ownerPid}

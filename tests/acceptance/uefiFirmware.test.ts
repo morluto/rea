@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sha256 } from "../support/sha256.js";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -18,17 +19,17 @@ import {
   buildFv,
   buildImage,
   buildSection,
+  guidBytes,
 } from "../../tests/fixtures/uefiImage.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+const fileMcp = lazyLocalToolsMcp();
+
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../../scripts/rea.mjs", import.meta.url));
-
-const sha256 = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const DRIVER_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 const PAD_GUID = "fff12b8d-d7da-47f8-b4cf-1a0a2a1c1b1c";
@@ -37,19 +38,14 @@ const PAYLOAD = Buffer.from(
   "hex",
 );
 
-/**
- * One B550-shaped flash image: an erased lead-in with no volume at offset 0,
- * the platform volume at 0x1000 carrying two FFS files (one payload, one pad
- * file), and a second volume holding a third file.
- */
 const PE_SECTION = buildSection(0x10, PAYLOAD);
+const DRIVER_FILE = buildFfsFile({
+  guid: DRIVER_GUID,
+  typeCode: 0x07,
+  payload: PE_SECTION,
+});
 
 const buildFlashImage = (): Buffer => {
-  const payloadFile = buildFfsFile({
-    guid: DRIVER_GUID,
-    typeCode: 0x07,
-    payload: PE_SECTION,
-  });
   const padFile = buildFfsFile({
     guid: PAD_GUID,
     typeCode: 0xf0,
@@ -62,11 +58,10 @@ const buildFlashImage = (): Buffer => {
   });
   const body = buildImage({
     volumes: [
-      buildFv({ files: [payloadFile, padFile] }).buffer,
+      buildFv({ files: [DRIVER_FILE, padFile] }).buffer,
       buildFv({ files: [trailingFile] }).buffer,
     ],
   });
-  // An erased lead-in keeps the first volume away from offset 0.
   return Buffer.concat([Buffer.alloc(0x1000, 0xff), body]);
 };
 
@@ -113,13 +108,12 @@ it("maps a flash image end to end through CLI inspection and MCP session invento
   expect(inspected.input_size).toBe(image.length);
   expect(inspected.flash_image.sha256).toBe(sha256(image));
   expect(inspected.flash_image.entry_basis).toBe("scanned");
-  // 0x1000 lead volume, then the trailing volume right after the first block.
   expect(inspected.firmware_volumes.map((volume) => volume.offset)).toEqual([
     0x1000, 0x2000,
   ]);
   expect(inspected.unknown_regions.length).toBeGreaterThan(0);
 
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const opened = await call("open_binary", { path: imagePath });
   expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
 
@@ -211,8 +205,6 @@ it("maps a flash image end to end through CLI inspection and MCP session invento
   expect(extractResult.files).toHaveLength(1);
   const publishedFile = extractResult.files[0];
   if (publishedFile === undefined) throw new Error("extraction lost its file");
-  // The extractor publishes decoded payload with its own original byte range;
-  // published bytes must equal exactly that image range.
   const publishedRange = publishedFile.original_file_range;
   if (publishedRange === null)
     throw new Error("flash payload lost its source range");
@@ -250,8 +242,6 @@ it("maps a flash image end to end through CLI inspection and MCP session invento
 it("never admits prose carrying a `_FVH` string as the flash image format", async () => {
   const root = await createTestTempDirectory("rea-uefi-probe-negative-");
   const path = join(root, "text-with-signature.txt");
-  // A plain text file carrying `_FVH` must not claim the flash image format;
-  // unrecognized files stay outside artifact admission entirely.
   await writeFile(
     path,
     Buffer.concat([
@@ -313,13 +303,12 @@ it("keeps deep-provider analysis unavailable for the admitted uefi target", asyn
   const root = await createTestTempDirectory("rea-uefi-deep-rejection-");
   const imagePath = join(root, "image.FIb");
   await writeFile(imagePath, buildFlashImage());
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const opened = await call("open_binary", { path: imagePath });
   expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
   const deep = await call("analyze_function", { procedure: "main" });
   expect(deep.isError).toBe(true);
   const rejection = parseMcpToolError(deep);
-  // Session-level rejection is typed, with per-provider reasons retained.
   expect(rejection.error).toMatchObject({
     code: "capability_unavailable",
     category: "unsupported_provider",
@@ -342,23 +331,18 @@ it("retains an opaque volume and reports only the unparsed ranges in the selecte
   const nvDataGuid = "fff12b8d-7696-4c8b-a985-2747075b4f50";
   const valid = buildFv({
     fileSystemGuid: "5473c07a-3dcb-4dca-bd6f-1e9689e7349a",
-    files: [
-      buildFfsFile({ guid: DRIVER_GUID, typeCode: 0x07, payload: PE_SECTION }),
-    ],
+    files: [DRIVER_FILE],
   });
   const opaque = buildFv({
     fileSystemGuid: nvDataGuid,
-    // These bytes could be walked as FFS if the volume GUID were ignored.
-    files: [
-      buildFfsFile({ guid: DRIVER_GUID, typeCode: 0x07, payload: PE_SECTION }),
-    ],
+    files: [DRIVER_FILE],
   });
   const opaqueOffset = valid.buffer.length;
   const suffix = Buffer.from("vendor footer");
   const suffixOffset = opaqueOffset + opaque.buffer.length;
   await writeFile(path, Buffer.concat([valid.buffer, opaque.buffer, suffix]));
 
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const { normalized_result: inspection } = parseEvidence(
     (await call("inspect_uefi_firmware", { path, detail: "complete" }))
       .structuredContent,
@@ -449,7 +433,6 @@ it("retains an opaque volume and reports only the unparsed ranges in the selecte
 it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", async () => {
   const root = await createTestTempDirectory("rea-nvar-record-");
   const path = join(root, "variables.fd");
-  // Two contiguous NVAR records: Setup links forward to a nameless data entry.
   await writeFile(
     path,
     Buffer.from(
@@ -457,7 +440,7 @@ it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", a
       "hex",
     ),
   );
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const response = await call("inspect_uefi_nvram", { path });
   const result = uefiResultSchemas.inspect_uefi_nvram.parse(
     parseEvidence(response.structuredContent).normalized_result,
@@ -487,6 +470,68 @@ it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", a
   ]);
 });
 
+it("publishes an EDK2 variable store and keeps an unusable store signature from reading as absence", async () => {
+  const root = await createTestTempDirectory("rea-edk2-store-");
+  const store = Buffer.alloc(0x100, 0xff);
+  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(store, 0);
+  store.writeUInt32LE(0x100, 16);
+  store.writeUInt8(0x5a, 20);
+  store.writeUInt8(0xfe, 21);
+  const name = Buffer.from("Lang\0", "utf16le");
+  const data = Buffer.from("eng", "ascii");
+  store.writeUInt16LE(0x55aa, 28);
+  store.writeUInt8(0x3f, 30);
+  store.writeUInt32LE(0x7, 32);
+  store.writeUInt32LE(name.length, 36);
+  store.writeUInt32LE(data.length, 40);
+  guidBytes("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(store, 44);
+  name.copy(store, 60);
+  data.copy(store, 60 + name.length);
+  const storePath = join(root, "vars.fd");
+  await writeFile(storePath, store);
+
+  const unusable = Buffer.from(store);
+  unusable.writeUInt8(0xff, 20);
+  const unusablePath = join(root, "unusable.fd");
+  await writeFile(unusablePath, unusable);
+
+  const { call } = await fileMcp();
+  const parsed = async (path: string) =>
+    uefiResultSchemas.inspect_uefi_nvram.parse(
+      parseEvidence(
+        (await call("inspect_uefi_nvram", { path })).structuredContent,
+      ).normalized_result,
+    );
+  const result = await parsed(storePath);
+  expect(result.coverage).toBe("complete");
+  expect(result.edk2_stores).toMatchObject([
+    {
+      offset: 0,
+      authenticated: false,
+      variables: [
+        {
+          name: "Lang",
+          state: "added",
+          attributes: 7,
+          vendor_guid: "8be4df61-93ca-11d2-aa0d-00e098032b8c",
+          data_offset: 60 + name.length,
+          data_length: 3,
+          data_sha256: sha256(data),
+        },
+      ],
+    },
+  ]);
+
+  const rejected = await parsed(unusablePath);
+  expect(rejected.edk2_stores).toEqual([]);
+  expect(rejected.limitations.join(" ")).toContain(
+    "not a formatted variable-store header",
+  );
+  expect(rejected.limitations.join(" ")).not.toContain(
+    "No EDK2 variable stores",
+  );
+});
+
 cliTest(
   "shares volume and file scan limits across MCP and CLI extraction",
   async ({ cli: command }) => {
@@ -514,7 +559,7 @@ cliTest(
       Buffer.concat([...Array<Buffer>(512).fill(empty), last]),
     );
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await fileMcp();
     const observed = await call("inspect_uefi_firmware", {
       path,
       max_volumes: 513,
@@ -558,6 +603,9 @@ cliTest(
       });
     const refused = {
       code: "invalid_request",
+      remediation: {
+        action: expect.stringMatching(/inspect[-_]uefi[-_]firmware/u),
+      },
       details: {
         issues: [
           {
@@ -599,7 +647,7 @@ it("attributes an existing output directory to output_directory", async () => {
   await writeFile(imagePath, buildFlashImage());
   const existing = join(root, "existing");
   await mkdir(existing);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
 
   const refused = await call("extract_uefi_firmware", {
     path: imagePath,

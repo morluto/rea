@@ -20,6 +20,7 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
@@ -101,7 +102,6 @@ const connect = async (
   });
   const client = new Client(
     { name: "deferred-runtime-boundary", version: "1" },
-    // Compile output validators for the tools a test calls, not the catalog.
     { versionNegotiation: { mode }, jsonSchemaValidator: schemaValidation },
   );
   onTestFinished(async () => {
@@ -150,7 +150,6 @@ it.each([
         );
       validatedToolSchemas.add(signature);
     }
-    // Discovery is not recorded; the launcher advertises its compact schema.
     const discovery = initial.tools.find(
       ({ name }) => name === "discover_tools",
     );
@@ -183,7 +182,6 @@ it.each([
       );
     }
     const call = async (name: string, args: Record<string, unknown>) => {
-      // Without a listed output schema, call with the listed definition.
       if (environment.REA_MCP_OUTPUT_SCHEMA_PROFILE !== "compact") {
         const definition = (await client.listTools()).tools.find(
           (tool) => tool.name === name,
@@ -331,16 +329,12 @@ it.each([
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
-      await client.callTool({
-        name: "discover_tools",
-        arguments: { names: ["list_unknowns"] },
-      });
+      await callOk(client, "discover_tools", { names: ["list_unknowns"] });
       discovery = await client.listTools();
     }
     expect(await loadedModules()).toEqual(
       new Set(eager ? ["entrypoint", ...analysisModules] : ["entrypoint"]),
     );
-    // Keep output-off coverage too, using this connection's named definition.
     const toolDefinition = discovery.tools.find(
       ({ name }) => name === "list_unknowns",
     );
@@ -450,8 +444,6 @@ it.each([
     }: {
       outputSchema?: unknown;
     }) => tool;
-    // Compact output schemas come from the recorded catalog. The rest of
-    // each tool's wire definition must match the deferred off-profile listing.
     if (mode === "legacy") {
       const eager = await connect(mode, {
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
@@ -468,7 +460,6 @@ it.each([
     expect(before.tools.map(withoutOutput)).toEqual(
       recorded.tools.map(withoutOutput),
     );
-    // The default output profile omits the recorded output schemas.
     expect(
       before.tools.filter(({ outputSchema }) => outputSchema !== undefined),
     ).toEqual([]);
@@ -492,8 +483,6 @@ it.each([
           prompt,
       ),
     );
-    // Discovery is checked in full above. Validate each called tool's actual
-    // schema without compiling unrelated outputs in every fresh SDK client.
     const results = await Promise.all([
       artifactMcpCall(client, { name: "list_unknowns", arguments: {} }),
       artifactMcpCall(client, {
@@ -662,7 +651,6 @@ console.log(JSON.stringify({ result, output, closeCalls, unregistrations }));
 type DeferredPublisher = Parameters<McpServe>[0];
 const legacyContext = { era: "legacy" } as const;
 
-/** Drive the compiled runtime and recorded catalog with a controlled transport. */
 const deferredLifecycle = async (
   serve: (
     publish: DeferredPublisher,
@@ -830,6 +818,135 @@ it("joins late transport publication and seals the deferred server registry befo
   }
 });
 
+it.each([
+  { eagerResult: 0, exitCodes: [] as const, settled: "resolved" },
+  { eagerResult: 1, exitCodes: [1] as const, settled: "rejected" },
+])(
+  "keeps eager startup result $eagerResult when close aborts during its cleanup",
+  async ({ eagerResult, exitCodes, settled }) => {
+    const directory = await createTestTempDirectory("rea-deferred-startup-");
+    const stub = join(directory, "eager-stub.mjs");
+    const hook = join(directory, "register-eager-hook.mjs");
+    const resolver = join(directory, "resolve-eager.mjs");
+    await writeFile(
+      stub,
+      `export const runEager = async (dependencies) => {
+  dependencies.captureShutdown?.(async () => {});
+  globalThis.__markEagerEntered();
+  await globalThis.__cleanupHold;
+  globalThis.__eagerSawAbort = dependencies.startupSignal?.aborted === true;
+  return globalThis.__eagerResult;
+};
+`,
+    );
+    await writeFile(
+      resolver,
+      `import { pathToFileURL } from "node:url";
+const stub = pathToFileURL(${JSON.stringify(stub)}).href;
+export async function resolve(specifier, context, next) {
+  const fromDeferred = context.parentURL?.includes("/dist/main/deferredRuntime.js") === true;
+  const eager = specifier === "./eagerRuntime.js" || specifier.endsWith("/main/eagerRuntime.js");
+  if (fromDeferred && eager) return { url: stub, shortCircuit: true };
+  return next(specifier, context);
+}
+`,
+    );
+    await writeFile(
+      hook,
+      `import { register } from "node:module";
+import { pathToFileURL } from "node:url";
+register(pathToFileURL(${JSON.stringify(resolver)}).href, import.meta.url);
+`,
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        `--import=${hook}`,
+        "--input-type=module",
+        "--eval",
+        `
+import { runDeferred } from "./dist/main/deferredRuntime.js";
+import { parseConfig } from "./dist/config/parseConfig.js";
+const parsed = parseConfig({ HOME: process.env.HOME, REA_LOG_LEVEL: "silent" });
+if (!parsed.ok) throw parsed.error;
+const exitCodes = [];
+let releaseCleanup;
+globalThis.__cleanupHold = new Promise((resolve) => { releaseCleanup = resolve; });
+globalThis.__eagerResult = ${String(eagerResult)};
+globalThis.__eagerEntered = new Promise((resolve) => { globalThis.__markEagerEntered = resolve; });
+const outcome = {};
+const result = await runDeferred({
+  env: {},
+  writeStderr: () => {},
+  setExitCode: (code) => { exitCodes.push(code); },
+  registerShutdown: () => () => {},
+  serve: async (factory) => {
+    const server = factory({});
+    const loading = server.ensureRuntime().then(
+      () => ({ settled: "resolved" }),
+      (cause) => ({
+        settled: "rejected",
+        message: cause instanceof Error ? cause.message : "",
+      }),
+    );
+    await globalThis.__eagerEntered;
+    const closing = server.close();
+    releaseCleanup();
+    outcome.loading = await loading;
+    outcome.close = await closing.then(
+      () => ({ settled: "resolved" }),
+      (cause) => ({
+        settled: "rejected",
+        name: cause instanceof AggregateError ? "AggregateError" : cause instanceof Error ? cause.name : "",
+        message: cause instanceof Error ? cause.message : "",
+      }),
+    );
+    return { close: async () => {} };
+  },
+}, parsed.value);
+const loading = outcome.loading;
+console.log(JSON.stringify({
+  result,
+  exitCodes,
+  sawAbort: globalThis.__eagerSawAbort === true,
+  loading: loading.settled === "rejected"
+    ? { settled: loading.settled, message: loading.message }
+    : { settled: loading.settled },
+  close: outcome.close,
+}));
+`,
+      ],
+      {
+        cwd: process.cwd(),
+        env: withCompileCache({
+          ...process.env,
+          EAGER_RESULT: String(eagerResult),
+        }),
+        encoding: "utf8",
+        timeout: 15000,
+      },
+    );
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(0);
+    const report = JSON.parse(child.stdout) as {
+      readonly result: number;
+      readonly exitCodes: readonly number[];
+      readonly sawAbort: boolean;
+      readonly loading: { readonly settled: string; readonly message?: string };
+      readonly close: { readonly settled: string };
+    };
+    expect(report.result).toBe(0);
+    expect(report.sawAbort).toBe(true);
+    expect(report.exitCodes).toEqual([...exitCodes]);
+    expect(report.close).toEqual({ settled: "resolved" });
+    expect(report.loading).toEqual(
+      settled === "rejected"
+        ? { settled: "rejected", message: SERVER_START_FAILED }
+        : { settled: "resolved" },
+    );
+  },
+);
+
 it("runs the real static artifact workflow after deferred initialization", async () => {
   const { client } = await connect("legacy");
   const opened = await client.callTool({
@@ -866,8 +983,6 @@ const copyCompiledPackage = async (prefix: string): Promise<string> => {
   await cp(resolve("dist"), join(directory, "dist"), { recursive: true });
   await mkdir(join(directory, "scripts/lib"), { recursive: true });
   await cp(resolve("scripts/rea.mjs"), join(directory, "scripts/rea.mjs"));
-  // Copy the helpers selected by the package, so this fixture exercises the
-  // same launcher files that an installation receives.
   const manifest = JSON.parse(await readFile("package.json", "utf8")) as {
     files: string[];
   };
@@ -945,7 +1060,6 @@ it.each([
     await mkdir(join(directory, "dist"));
     await mkdir(join(directory, "scripts"));
     await cp(resolve("scripts/record-mcp-catalog.mjs"), script);
-    // Fault injection tests recorder ownership, not provider or SDK behavior.
     const close = (owner: string) => `async () => {
       const { appendFileSync } = await import("node:fs");
       appendFileSync(${JSON.stringify(log)}, JSON.stringify(${JSON.stringify(owner)}) + "\\n");
@@ -961,8 +1075,6 @@ it.each([
       "/dist/logger.js": "export const silentLogger = {};",
       "/dist/contracts/promptContracts.js":
         "export const PROMPT_CONTRACTS = [];",
-      // The recorder derives Evidence-input names from these contracts. This
-      // fault injection has no tools, so the derived list stays empty.
       "/dist/contracts/toolContracts.js": "export const TOOL_CONTRACTS = [];",
       "/dist/domain/evidenceInputContract.js":
         "export const getEvidenceInputContract = () => ({ hasEvidenceReferenceAlternative: false });",
@@ -1021,8 +1133,6 @@ registerHooks({
         .map((line): unknown => JSON.parse(line))
         .sort(),
     ).toEqual(
-      // A successful listing also records compact output schemas, which owns
-      // a second server and client. A producer failure stops before that.
       (producerFails
         ? ["client", "server", "session"]
         : ["client", "client", "server", "server", "session"]
@@ -1195,8 +1305,6 @@ it("distinguishes an exhausted production discovery page from an unmatched query
     next_step: expect.stringContaining("Call the returned tool"),
   });
   const before = await client.listTools();
-  // Each newly visible page publishes one event. Wait for both before
-  // probing pages that must leave the catalog alone.
   await expect.poll(() => changed).toBe(2);
   for (const offset of [total, total + 1]) {
     const page = await discover({ query: "inspect", offset, limit: 1 });

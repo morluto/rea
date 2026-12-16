@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected POM or module metadata through the same shared workflow as MCP. */
 export const registerMavenGradleMetadataCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -24,6 +23,7 @@ export const registerMavenGradleMetadataCommands = (
         "Inspect a Maven POM or Gradle module-metadata document without running Maven or Gradle",
       positionals: ["path"],
       callerPaths: ["path"],
+      jsonText: ["report_limits"],
       fields: {
         path: {
           description: "Local Maven pom.xml or Gradle .module metadata file",

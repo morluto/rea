@@ -9,7 +9,6 @@ import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.
 import { observeSettlement } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { observeOwnedProcessGroups } from "../../../src/process/ProcessOwnershipObservation.js";
 
-/** Process group id that cannot exist on any supported host. */
 const ABSENT_GROUP_ID = 4_294_967_295;
 
 const observeGroup = async (groupId: number) =>
@@ -57,7 +56,6 @@ const stopOwnedFixture = async (
     );
 };
 
-// Windows Job Object ownership has a separate settlement path from POSIX PGIDs.
 describe.skipIf(process.platform === "win32")(
   "settlement deadline classification",
   () => {

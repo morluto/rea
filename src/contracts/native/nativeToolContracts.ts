@@ -5,6 +5,7 @@ import {
   nativeUiObservationInputSchema,
   nativeUiScenarioInputSchema,
 } from "../../domain/native/nativeUiObservation.js";
+import { windowsProcessSamplingInputSchema } from "../../domain/native/windowsProcessSampling.js";
 
 import type { ToolContract } from "../toolContractTypes.js";
 import { nativeOutputSchemas } from "../toolOutputSchemaGroups.js";
@@ -12,6 +13,7 @@ import { jsonValueSchema } from "../../domain/jsonValue.js";
 import { localPathStringSchema } from "../../domain/localPath.js";
 import type { EffectAudit } from "../toolEffects.js";
 import {
+  evidenceEffects,
   toolContractMetadata,
   nativeEvidenceEffects,
   toolEffects,
@@ -29,6 +31,11 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     pid: 123,
     window_id: 456,
     steps: [{ kind: "wait", milliseconds: 100 }],
+  },
+  sample_windows_process: {
+    pid: 123,
+    duration_ms: 2000,
+    interval_ms: 250,
   },
   demangle_swift: { symbols: ["$s4Test3fooyyF"] },
   observe_native_calls: {
@@ -48,12 +55,13 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
 
 const native = <
   Name extends keyof typeof nativeOutputSchemas,
-  Schema extends z.ZodObject,
+  Shape extends z.ZodRawShape,
+  Config extends z.core.$ZodObjectConfig,
 >(
   name: Name,
   audit: EffectAudit,
   description: string,
-  inputSchema: Schema,
+  inputSchema: z.ZodObject<Shape, Config>,
   retainedSummary?: ToolContract["retainedSummary"],
 ) => {
   const outputSchema = requireOutputSchema(nativeOutputSchemas, name);
@@ -64,7 +72,7 @@ const native = <
     description,
     kind: "native-provider",
     cli: true,
-    requiresActiveTarget: true,
+    availability: "active-target",
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema,
@@ -79,7 +87,6 @@ const native = <
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
-/** Ordered single-line symbols; `swift-demangle` ends each result with LF. */
 export const swiftSymbolsSchema = z.array(
   z
     .string()
@@ -88,8 +95,7 @@ export const swiftSymbolsSchema = z.array(
     .regex(/^[^\x00]*$/u, "Swift symbols cannot contain NUL."),
 );
 
-/** Provider-neutral semantic operations backed initially by macOS utilities. */
-export const NATIVE_TOOL_CONTRACTS = [
+export const NATIVE_UI_TOOL_CONTRACTS = [
   native(
     "observe_native_ui",
     toolEffects({
@@ -97,7 +103,7 @@ export const NATIVE_TOOL_CONTRACTS = [
       launchesProcess: true,
       writesFilesystem: true,
     }),
-    "Observe one already-running native app window by PID/window ID, bound to the active Mach-O target. Returns a bounded accessibility tree and window screenshot; screenshot or accessibility must be enabled. Permission denial does not broaden capture or launch the target. native_ui_deadline_ms sets this call's deadline independently of output and wait-step limits. Use capture_native_ui_scenario to interact.",
+    "Observe one already-running native app window by PID/window ID, bound to the active Mach-O (macOS) or PE (Windows) target. Returns a bounded accessibility tree (macOS AX or Windows UI Automation) and selected-window screenshot; screenshot or accessibility must be enabled. Permission denial does not broaden capture or launch the target. native_ui_deadline_ms sets this call's deadline independently of output and wait-step limits. Use capture_native_ui_scenario to interact.",
     nativeUiObservationInputSchema,
   ),
   native(
@@ -113,12 +119,14 @@ export const NATIVE_TOOL_CONTRACTS = [
       executesForeignCode: true,
       idempotent: false,
     }),
-    "Interact with one exact native app window through selected-element press, scroll, AXValue text entry and bounded waits. Returns ordered before/after captures and per-step failures; screenshot or accessibility must be enabled. Actions may change app data, network activity and persistent state; REA leaves that state in place. native_ui_deadline_ms controls the scenario deadline, independently of output allowance and wait-step caps. Use observe_native_ui for observation only.",
+    "Interact with one exact native app window on macOS (Mach-O, AX actions) or Windows (PE, UI Automation patterns) through selected-element click, scroll, text-value entry and bounded waits, with no global event injection. Returns ordered before/after captures and per-step failures; screenshot or accessibility must be enabled. Actions may change app data, network activity and persistent state; REA leaves that state in place. native_ui_deadline_ms controls the scenario deadline, independently of output allowance and wait-step caps. Use observe_native_ui for observation only.",
     nativeUiScenarioInputSchema,
   ),
+] as const satisfies readonly ToolContract[];
+
+export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "observe_native_calls",
-    // The owned process can change files, show UI and use the network.
     toolEffects({
       mutatesSession: true,
       writesFilesystem: true,
@@ -149,7 +157,7 @@ export const NATIVE_TOOL_CONTRACTS = [
   native(
     "inspect_signature",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect the selected Mach-O slice's signing identity, hashes, authorities, requirement, entitlements and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
+    "Inspect the selected Mach-O slice's signing identity, hashes, authorities, requirement, entitlements (with derived CarPlay categories, including video) and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
     z.object({
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
@@ -157,7 +165,7 @@ export const NATIVE_TOOL_CONTRACTS = [
   native(
     "inspect_plist",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Parse Info.plist from an open binary or bundle-resource session, or select path within that session. Use open_binary or open_bundle_resources first. Returns normalized JSON from a private temporary copy of the selected plist. native_command_timeout_ms bounds each file/plutil command independently of input, decode and nesting limits. XML requires plutil validation and may be refused at a shallower depth.",
+    "Parse Info.plist from an open binary or bundle-resource session, or select path within that session. Use open_binary or open_bundle_resources first. Returns normalized JSON from a private temporary copy of the selected plist, with its bundle metadata and any CarPlay scene declaration. native_command_timeout_ms bounds each file/plutil command independently of input, decode and nesting limits. XML requires plutil validation and may be refused at a shallower depth.",
     z.object({
       path: localPathStringSchema
         .optional()
@@ -186,4 +194,23 @@ export const NATIVE_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
+export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
+  native(
+    "sample_windows_process",
+    nativeEvidenceEffects,
+    "Sample one already-running Windows process read-only by PID, bound to the active PE executable target (verifying live MEM_IMAGE backing-file identity and SHA-256). Measures private/working-set memory, process and per-thread CPU deltas (Toolhelp + GetThreadTimes + GetThreadDescription), handle and GDI/USER object counts, thread-pool peak-to-final settle behavior, and start/end loaded module deltas classified into system, target-directory, and third-party DLLs. Starts no target process, injects no code, and fails closed on access-denied PIDs.",
+    windowsProcessSamplingInputSchema,
+  ),
+] as const satisfies readonly ToolContract[];
+
+export const NATIVE_TOOL_CONTRACTS = [
+  ...NATIVE_UI_TOOL_CONTRACTS,
+  ...NATIVE_WINDOWS_TOOL_CONTRACTS,
+  ...NATIVE_MACOS_TOOL_CONTRACTS,
+] as const satisfies readonly ToolContract[];
+
 export type NativeToolName = (typeof NATIVE_TOOL_CONTRACTS)[number]["name"];
+export type NativeUiToolName =
+  (typeof NATIVE_UI_TOOL_CONTRACTS)[number]["name"];
+export type NativeMacOSToolName =
+  (typeof NATIVE_MACOS_TOOL_CONTRACTS)[number]["name"];

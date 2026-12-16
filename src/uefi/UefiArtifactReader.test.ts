@@ -1,6 +1,6 @@
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
@@ -23,7 +23,6 @@ import { UefiArtifactReader } from "./UefiArtifactReader.js";
 
 const DRIVER_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 
-/** Erased lead-in, one block-aligned volume, one payload FFS file. */
 const buildReaderImage = (): Buffer => {
   const payloadFile = buildFfsFile({
     guid: DRIVER_GUID,
@@ -76,12 +75,6 @@ const inventory = async (image: Buffer) => {
   return { reader, entries, omissions, coverage };
 };
 
-const readAll = async (stream: Readable): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks);
-};
-
 describe("UefiArtifactReader", () => {
   it("maps an erased lead-in, one volume, and its exact owned FFS bytes", async () => {
     const image = buildReaderImage();
@@ -113,7 +106,7 @@ describe("UefiArtifactReader", () => {
       reason: "integrity",
       integrityCheck: "foreign-entry",
     });
-    expect(await readAll(await reader.open(file))).toEqual(
+    expect(await buffer(await reader.open(file))).toEqual(
       image.subarray(0x1048, 0x1048 + 24 + 12),
     );
   });
@@ -244,8 +237,6 @@ it("reports an unreadable extended FFS header after a valid file", async () => {
     typeCode: 0x07,
     payload: Buffer.alloc(3976),
   });
-  // The aligned file ends at 0xfe8. This following LARGE_FILE header has
-  // a complete compact prefix and no room for its eight-byte ExtendedSize.
   const tail = Buffer.alloc(24, 0);
   tail[19] = 0x01;
   const image = buildFv({ files: [file, tail] }).buffer;
@@ -276,7 +267,7 @@ it("retains the readable prefix of a truncated FFS body and reports unknown cove
   const retained = entries.find(({ kind }) => kind === "file");
   expect(retained).toMatchObject({ byteOffset: 72, declaredSize: 4024 });
   if (retained === undefined) throw new Error("readable FFS bytes were lost");
-  const bytes = await readAll(await reader.open(retained));
+  const bytes = await buffer(await reader.open(retained));
   expect(bytes.length).toBe(4024);
   expect(omissions).toEqual([retained.path]);
   expect(coverage).toEqual({
@@ -436,7 +427,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
   const invalid = Buffer.alloc(32, 0xff);
   invalid[19] = 1;
   invalid[23] = 0x1f;
-  // Leave five records after charging the volume candidates and their maps.
   const lastVolume = buildFv({
     blockMapEntries:
       UEFI_FIRMWARE_LIMITS.scanRecords -
@@ -465,7 +455,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
 
 it("retains an aligned volume with a corrupted header checksum and surfaces fv-checksum-mismatch", async () => {
   const image = buildReaderImage();
-  // Corrupt the revision byte inside the volume header at 0x1000 so checksumValid is false.
   image[0x1000 + 55] = 3;
   const { entries, coverage } = await inventory(image);
   expect(entries.map((entry) => [entry.path, entry.kind])).toEqual([

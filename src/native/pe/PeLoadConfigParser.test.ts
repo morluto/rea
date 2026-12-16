@@ -6,11 +6,11 @@ import {
   type PeLoadConfigField,
 } from "../../domain/native/peLoadConfig.js";
 import {
-  parsePeLoadConfig,
   parsePeLoadConfigFromHandle,
-  parsePeLoadConfigFromImage,
+  parsePeLoadConfigFromReader,
 } from "./PeLoadConfigParser.js";
 import { readPeHardening } from "../hardening/PeHardening.js";
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { readPeImage } from "../../domain/native/peImage.js";
 import {
   PE_LOAD_CONFIG_FIXTURE,
@@ -19,7 +19,6 @@ import {
   type PeLoadConfigFixtureOptions,
 } from "./PeLoadConfig.fixture.js";
 
-/** Element reads of every parsed image's section and mapping tables. */
 const tableReads = vi.hoisted(() => ({
   count: 0,
   budget: Infinity,
@@ -31,7 +30,6 @@ vi.mock("../../domain/native/peImage.js", async (importOriginal) => {
   const counted = <T extends object>(table: readonly T[]): readonly T[] =>
     new Proxy(table, {
       get(target, key, receiver) {
-        // Past the budget a walk fails at once instead of finishing.
         if (
           typeof key === "string" &&
           /^\d+$/u.test(key) &&
@@ -41,17 +39,21 @@ vi.mock("../../domain/native/peImage.js", async (importOriginal) => {
         return Reflect.get(target, key, receiver) as unknown;
       },
     });
+  const countImage = (image: ReturnType<typeof actual.readPeImage>) => {
+    tableReads.imageReads++;
+    return {
+      ...image,
+      sections: counted(image.sections),
+      mappings: counted(image.mappings),
+    };
+  };
   return {
     ...actual,
-    readPeImage: (bytes: Buffer) => {
-      tableReads.imageReads++;
-      const image = actual.readPeImage(bytes);
-      return {
-        ...image,
-        sections: counted(image.sections),
-        mappings: counted(image.mappings),
-      };
-    },
+    readPeImage: (...args: Parameters<typeof actual.readPeImage>) =>
+      countImage(actual.readPeImage(...args)),
+    readPeImageFromReader: async (
+      ...args: Parameters<typeof actual.readPeImageFromReader>
+    ) => countImage(await actual.readPeImageFromReader(...args)),
   };
 });
 
@@ -61,13 +63,19 @@ const parseBytes = (
   bytes: Buffer,
   max_callbacks = input.max_callbacks,
   signal?: AbortSignal,
-) =>
-  parsePeLoadConfig(
-    bytes,
-    { path: input.path, sha256: "a".repeat(64), bytes: bytes.length },
+) => {
+  const artifact = {
+    path: input.path,
+    sha256: "a".repeat(64),
+    bytes: bytes.length,
+  };
+  return parsePeLoadConfigFromHandle(
+    { ...bufferByteSource(bytes, 64), sha256: artifact.sha256 },
+    artifact,
     { ...input, max_callbacks },
     signal,
   );
+};
 
 const parse = (
   options: PeLoadConfigFixtureOptions = {},
@@ -79,7 +87,6 @@ describe.each([32, 64] as const)("PE%s load configuration", (bits) => {
     const report = await parse({ bits });
     expect(peLoadConfigSchema.safeParse(report).success).toBe(true);
     expect(report.tls?.callbacks).toHaveLength(3);
-    // The callback array starts at file offset 0x800 and includes its null slot.
     expect(report.tls?.callback_array_locations).toEqual([
       { offset: 0x800, bytes: bits === 32 ? 16 : 32 },
     ]);
@@ -193,8 +200,6 @@ describe.each([32, 64] as const)("PE%s load configuration", (bits) => {
     expect((await parse({ bits, malformed: "tls-half" })).tls).toBeNull();
   });
   it("reads the TLS structure at its RVA when the directory Size is short", async () => {
-    // corkami tls.exe and 16 siblings declare TLS Size 0; the loader reads
-    // IMAGE_TLS_DIRECTORY at the RVA and ignores Size.
     const report = await parse({ bits, malformed: "tls-truncated" });
     expect(report.tls?.directory.size).toBe(8);
     expect(report.tls?.callbacks).toEqual(
@@ -236,7 +241,6 @@ it("reads Size bytes past a legacy 64-byte PE32 directory", async () => {
 
 it("preserves pointer precision and unknown flag bits", async () => {
   const bytes = peLoadConfigImage();
-  // PE64 load config at 0x640; XFG slot at +280, GuardFlags at +144.
   bytes.writeBigUInt64LE(0xfedcba9876543210n, 0x640 + 280);
   bytes.writeUInt32LE(0xf0200100, 0x640 + 144);
   const report = await parseBytes(bytes);
@@ -271,25 +275,20 @@ it("requires the full physical section extent even when its virtual bytes fit", 
     0,
     0x1620,
   );
-  await expect(
-    parsePeLoadConfig(
-      bytes,
-      { path: "/sample.exe", sha256: "a".repeat(64), bytes: bytes.length },
-      inspectPeLoadConfigInputSchema.parse({ path: "/sample.exe" }),
-    ),
-  ).rejects.toMatchObject({ failure: { kind: "truncated" } });
+  await expect(parseBytes(bytes)).rejects.toMatchObject({
+    failure: { kind: "truncated" },
+  });
 });
 
 it("resolves callback sections without rescanning the largest section table", async () => {
   const bytes = peManySectionsImage(65535, 4096);
-  // Building the section index reads each entry about twice (131071 here); a
-  // per-callback scan would read about 4096 x 65535 entries.
   tableReads.count = 0;
   tableReads.budget = 4 * 65535;
   onTestFinished(() => {
     tableReads.budget = Infinity;
   });
   const report = await parseBytes(bytes, 4096);
+  expect(tableReads.count).toBeGreaterThan(0);
   expect(tableReads.count).toBeLessThanOrEqual(tableReads.budget);
   expect(report.tls?.callbacks).toHaveLength(4096);
   expect(report.tls?.callbacks.every(({ section }) => section === ".v")).toBe(
@@ -297,11 +296,6 @@ it("resolves callback sections without rescanning the largest section table", as
   );
 });
 
-/**
- * IMAGE_LOAD_CONFIG_DIRECTORY32/64 member offsets transcribed from the PE/COFF
- * specification and llvm/Object/COFF.h (coff_load_configuration32/64), kept
- * independent of the parser's layout table.
- */
 const SPEC_FIELDS: Record<
   32 | 64,
   readonly (readonly [PeLoadConfigField, number, 2 | 4 | 8])[]
@@ -350,16 +344,13 @@ const SPEC_FIELDS: Record<
   ],
 };
 
-/** Load-config file offset in the synthetic image: `.data` 0x600 + RVA 0x40. */
 const LOAD_CONFIG_AT = 0x640;
 
-/** A distinct sentinel per field that fills its whole width. */
 const sentinel = (index: number, width: 2 | 4 | 8): bigint =>
   width === 8
     ? 0x0000_0102_0304_0500n + BigInt(index)
     : BigInt((width === 4 ? 0x01020300 : 0x1200) + index);
 
-/** Rewrite the struct from spec offsets alone, then declare `size`. */
 const specImage = (bits: 32 | 64, size: number): Buffer => {
   const known = bits === 32 ? 192 : 320;
   const bytes = peLoadConfigImage({
@@ -379,7 +370,6 @@ const specImage = (bits: 32 | 64, size: number): Buffer => {
   return bytes;
 };
 
-/** The report value a field takes when Size covers it. */
 const expectedField = (name: PeLoadConfigField, value: bigint): unknown => {
   if (name === "guard_flags")
     return expect.objectContaining({ raw: Number(value) });
@@ -410,7 +400,6 @@ describe.each([32, 64] as const)(
         if (config === null) throw new Error("Expected a load configuration");
         expect(config.size).toBe(size);
         SPEC_FIELDS[bits].forEach(([field, offset, width], fieldIndex) => {
-          // PE32+ SafeSEH-named slots are never a handler table.
           const covered =
             offset + width <= size &&
             !(bits === 64 && field.startsWith("se_handler"));
@@ -462,11 +451,7 @@ it.each([32, 64] as const)(
       layout.dataFile + layout.tlsRva - layout.dataRva + 4 * (bits / 8);
     bytes.writeUInt32LE(0xfedcba98, offset);
     bytes.writeUInt32LE(0x80100000, offset + 4);
-    const report = await parsePeLoadConfig(
-      bytes,
-      { path: "/sample.exe", sha256: "a".repeat(64), bytes: bytes.length },
-      inspectPeLoadConfigInputSchema.parse({ path: "/sample.exe" }),
-    );
+    const report = await parseBytes(bytes);
     expect(report.tls).toMatchObject({
       size_of_zero_fill: 0xfedcba98,
       characteristics: 0x80100000,
@@ -484,20 +469,19 @@ describe("PE load-config reuse and lazy section indexing", () => {
     }
   });
 
-  it("reuses a pre-parsed PeImage via parsePeLoadConfigFromImage and in readPeHardening", async () => {
+  it("reuses a pre-parsed PE image for load configuration and hardening", async () => {
     const bytes = peLoadConfigImage({ bits: 64 });
     const artifact = {
       path: "/sample.exe",
       sha256: "a".repeat(64),
       bytes: bytes.length,
     };
-    const input = inspectPeLoadConfigInputSchema.parse({ path: "/sample.exe" });
-    const expected = await parsePeLoadConfig(bytes, artifact, input);
+    const expected = await parseBytes(bytes);
 
     tableReads.imageReads = 0;
     const image = readPeImage(bytes);
-    const fromImage = await parsePeLoadConfigFromImage(
-      bytes,
+    const fromImage = await parsePeLoadConfigFromReader(
+      bufferByteSource(bytes).readRange,
       image,
       artifact,
       input,

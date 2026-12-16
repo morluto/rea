@@ -1,4 +1,5 @@
 import {
+  artifactFileCleanupError,
   ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
@@ -48,7 +49,7 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 interface WorkspaceRoot {
@@ -58,18 +59,15 @@ interface WorkspaceRoot {
 interface Workspace extends WorkspaceRoot {
   readonly input: string;
   readonly bytes: number;
-  /** Leading bytes of the input kept while it was copied and hashed. */
   readonly prefix: Buffer;
 }
 
-/** The private input's size and the leading bytes kept from its verified copy. */
 export interface KunaInputHead {
   readonly bytes: number;
   readonly prefix: Buffer;
 }
 
 export interface KunaTargetCommandSnapshot extends ProviderProcessSnapshot {
-  /** Canonical, digest-checked private input used by this command. */
   readonly input: string;
 }
 
@@ -78,29 +76,19 @@ export interface KunaTargetCommandRequest {
   readonly operation: string;
   readonly arguments: (input: string) => readonly string[];
   readonly outputBytes: number;
-  /** Parses stdout as it arrives instead of buffering it in the snapshot. */
   readonly stdout?: Writable;
   readonly deadline: KunaDeadline;
   readonly signal: AbortSignal;
-  /** Admission remains owned until the native process is proven stopped. */
   readonly releaseRun?: KunaRunRelease;
 }
 
-/** Own the digest-checked target copy and every command that can still use it. */
 const workspaceCopyFailure = (cause: unknown) =>
   new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:workspace", { cause });
 
-/**
- * How a failed workspace copy is reported. The shared classifier keeps typed
- * failures and the copy's cancellation; a copy whose descriptor cleanup failed
- * reports that cleanup with the copy's own failure as its primary.
- */
 const KUNA_WORKSPACE_COPY_DIALECT: ProviderFailureDialect = {
   providerId: KUNA_PROVIDER_ID,
   operation: "kuna:workspace",
   readCleanup: (read, primary) => {
-    // A completed copy's cleanup is the only failure; an unfinished plain
-    // read keeps its own failure as the primary.
     const reported =
       primary ??
       (read instanceof ArtifactFileCleanupFailure
@@ -139,7 +127,6 @@ export class KunaTargetCommands {
     private readonly lifetime: {
       readonly signal: AbortSignal;
       readonly launcher?: KunaProcessLauncher;
-      /** Leading bytes in-process readers need, kept while the copy is hashed. */
       readonly inputPrefix?: KunaInputPrefix;
     },
   ) {}
@@ -163,7 +150,6 @@ export class KunaTargetCommands {
     return this.#run(request);
   }
 
-  /** Establish the immutable input before waiting for a foreground run slot. */
   prepare(): Promise<Result<null, AnalysisError>> {
     if (this.#closing || this.lifetime.signal.aborted)
       return Promise.resolve(
@@ -183,11 +169,6 @@ export class KunaTargetCommands {
     );
   }
 
-  /**
-   * The verified input's size and kept leading bytes, establishing the input
-   * first. They come from the stream that was hashed, so they are exactly
-   * the bytes Kuna analyzes, and reading them opens no file.
-   */
   inputHead(operation: string): Promise<Result<KunaInputHead, AnalysisError>> {
     if (this.#closing || this.lifetime.signal.aborted)
       return Promise.resolve(
@@ -235,7 +216,9 @@ export class KunaTargetCommands {
               [resource],
             );
             this.#resources.retain({ kind: "lease", resource, lease });
-            failedHashClose = { owner, lease };
+            if (owner instanceof OwnedFileHandle)
+              failedHashClose = { owner, lease };
+            return lease;
           },
         });
         if (outcome.kind === "retained") {
@@ -271,7 +254,6 @@ export class KunaTargetCommands {
     }
   }
 
-  /** Called after the session signal aborts; failures keep their retry owners. */
   close(): Promise<Result<null, ProviderCleanupError>> {
     this.#closing = true;
     this.#closeAttempt ??= this.#closeCommands().finally(() => {
@@ -354,19 +336,12 @@ export class KunaTargetCommands {
     try {
       return await this.#resources.run(work);
     } catch (cause: unknown) {
-      if (
-        cause instanceof ArtifactReaderFailure &&
-        cause.cleanup !== undefined
-      ) {
-        const failure = new ProviderCleanupError(
-          KUNA_PROVIDER_ID,
-          cause.cleanup.resources,
-          { reason: cause.cleanup.reason },
-          { cause, operation },
-        );
-        bindArtifactFileCleanup(cause, failure);
-        return err(failure);
-      }
+      const fileCleanup = artifactFileCleanupError(
+        cause,
+        KUNA_PROVIDER_ID,
+        operation,
+      );
+      if (fileCleanup !== undefined) return err(fileCleanup);
       if (this.#closing && cause instanceof ArtifactReaderFailure)
         return err(cancelledBy(operation, carriedReason(cause)));
       throw cause;
@@ -456,7 +431,6 @@ export class KunaTargetCommands {
     }
   }
 
-  /** Rollback and the original outcome share the exact root cleanup lease. */
   async #workspaceFailure(
     primary: AnalysisError,
     owned: WorkspaceRoot | undefined,

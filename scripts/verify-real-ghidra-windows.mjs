@@ -19,7 +19,7 @@ import {
   parseGhidraInventoryInput,
   parseGhidraInventoryResult,
 } from "../dist/ghidra/GhidraInventoryValues.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "../dist/ghidra/GhidraLauncher.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../dist/ghidra/GhidraProviderMetadata.js";
@@ -60,13 +60,10 @@ if (installDir === undefined || !isAbsolute(installDir))
   throw new Error(
     `Set GHIDRA_INSTALL_DIR to the absolute root of Ghidra ${SUPPORTED_GHIDRA_VERSION}.`,
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
+const installation = await inspectVerifierGhidraFromEnvironment(
+  process.env,
   installDir,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+);
 if (
   installation.status !== "available" ||
   installation.analyzeHeadlessPath === null ||
@@ -114,9 +111,7 @@ const client = new GhidraClient({
     configurationDirectoryName: installation.configurationDirectoryName,
     environment: process.env,
     analyzeHeadlessPath: installation.analyzeHeadlessPath,
-    ...(process.env.JAVA_HOME === undefined
-      ? {}
-      : { javaHome: process.env.JAVA_HOME }),
+    javaHome: installation.javaHome,
     bridgeScriptPath: fileURLToPath(
       new URL("../bridge/ghidra/ReaGhidraBridge.java", import.meta.url),
     ),
@@ -287,11 +282,6 @@ try {
       `Windows Ghidra operation proof was incomplete: ${JSON.stringify({ missing: missingOperations, unexpected: unexpectedOperations })}`,
     );
 
-  // The reference controls occupy the EXE fixture's additional function.
-  // DLL fixtures retain their independent exported-caller/return controls.
-  // ARM/ARM64 fixtures verify function entry, decompiler readback and the
-  // exported caller/callee relationship; the x86/x64 compact-reference
-  // value-flow battery has no ARM/ARM64 instruction encoding in this fixture.
   const compactReferences =
     dllFixture || architecture === "arm" || architecture === "arm64"
       ? null
@@ -356,7 +346,6 @@ try {
     fixture.calleeAddress,
   );
 } catch (cause) {
-  // Preserve completed real-provider facts if a separate adapter proof fails.
   process.stdout.write(
     `${JSON.stringify({
       ...report,

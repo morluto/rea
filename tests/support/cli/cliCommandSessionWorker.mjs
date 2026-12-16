@@ -1,8 +1,11 @@
 import { Readable, Writable } from "node:stream";
-import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  compiledRuntimeExists,
+  missingCompiledRuntimeMessage,
+} from "../../../scripts/lib/cli-compiled-runtime.mjs";
 import { prepareCliProcessEnvironment } from "../../../scripts/lib/cli-process-environment.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
@@ -10,8 +13,6 @@ import {
   encodeCliSessionFrame,
 } from "./cliCommandSessionFrames.mjs";
 
-// Commands run through the same one-shot owner as scripts/rea.mjs. Output is
-// captured per command so this process can serve the next invocation.
 const packageRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../..",
@@ -21,8 +22,6 @@ const { default: packageJson } = await import(
   { with: { type: "json" } }
 );
 
-// Present the launcher's entrypoint, as a fresh `rea` process does. The
-// runtime derives the current registration command from it at load time.
 process.argv[1] = resolve(packageRoot, "scripts/rea.mjs");
 
 const runtimeFiles = [
@@ -35,16 +34,16 @@ prepareCliProcessEnvironment(
   process.platform,
   packageJson.version,
 );
-if (!(await compiledRuntimeExists(runtimeFiles))) {
-  process.stderr.write(
-    `REA's compiled runtime is missing. Run \`npm ci && npm run build:cached\` in ${packageRoot} to install dependencies and build REA, then restart it. If this is an installed package, reinstall rea-agents.\n`,
-  );
+if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
+  process.stderr.write(missingCompiledRuntimeMessage(packageRoot));
   process.exit(1);
 }
 
 const { closeCliResources } = await import("../../../dist/cli-runtime/cli.js");
 const { runOneShotCli } =
   await import("../../../dist/cli-runtime/cliOneShot.js");
+/** @type {Array<() => unknown>} */
+const cleanupTasks = [closeCliResources];
 
 const writeFrame = (value) =>
   new Promise((resolveWrite, rejectWrite) => {
@@ -57,7 +56,6 @@ const writeFrame = (value) =>
 await writeFrame({ ready: true });
 
 let chain = Promise.resolve();
-// EOF drains admitted commands; failure seals input and skips commands not yet started.
 /** @type {{ kind: "open" } | { kind: "ended" } | { kind: "failed", cause: unknown }} */
 let completion = { kind: "open" };
 /** @type {(() => void) | undefined} */
@@ -102,7 +100,7 @@ try {
     await inputStopped;
     await chain;
     if (completion.kind === "failed") throw completion.cause;
-  }, [closeCliResources]);
+  }, cleanupTasks);
 } catch (cause) {
   console.error(cause);
   process.exit(1);
@@ -168,8 +166,6 @@ async function runOneShot(args) {
   const originalStderrWrite = process.stderr.write.bind(process.stderr);
   process.stdout.write = captureWrite(stdoutChunks);
   process.stderr.write = captureWrite(stderrChunks);
-  // This process's stdin carries session frames. Give each command the empty,
-  // ended stdin a fresh process receives when the caller supplies no input.
   const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
   const commandStdin = Readable.from([]);
   Object.defineProperty(process, "stdin", {
@@ -199,8 +195,6 @@ async function runOneShot(args) {
       },
       stdoutIsTerminal: destination.isTTY,
       resultDestination: destination,
-      // The session frames own this process's stdout; a command's reader
-      // cannot close it.
       closedStdoutStatus: 1,
       writeStdout: (text) => {
         process.stdout.write(text);
@@ -214,11 +208,10 @@ async function runOneShot(args) {
       setExitCode: (code) => {
         process.exitCode = code;
       },
-      // The session closes CLI resources once, after its last command.
-      ownCliResources: () => {},
+      ownCliResources: (close) => {
+        cleanupTasks.push(close);
+      },
       exitRequested: () => exitOutput !== undefined,
-      // This process serves the next command; record the status and finish
-      // the pending result in place of exiting.
       exit: (code, finishOutput) => {
         explicitExit = code;
         exitOutput = finishOutput(code);
@@ -252,25 +245,4 @@ function captureWrite(chunks) {
     if (typeof done === "function") done();
     return true;
   };
-}
-
-async function compiledRuntimeExists(paths) {
-  for (const path of paths) {
-    try {
-      await access(resolve(packageRoot, path));
-    } catch (cause) {
-      if (isMissing(cause)) return false;
-      throw cause;
-    }
-  }
-  return true;
-}
-
-function isMissing(cause) {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === "ENOENT"
-  );
 }

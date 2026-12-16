@@ -61,7 +61,6 @@ const updateInput = (unknown: ResidualUnknown) =>
     resolution: unknown.resolution,
   });
 
-/** A completed unrestricted control supplies admission boundaries without repeating the estimator. */
 const recordCost = (evidence: Evidence): number => {
   const records = new InvestigationRecords({
     maximumRepresentationBytes: Number.MAX_SAFE_INTEGER,
@@ -191,7 +190,11 @@ it("admits exact capacity, rejects cumulative growth atomically, and releases ac
   expect(records.statistics()).toEqual(before);
   expect(records.recordEvidence(second)).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisResourceConstraintError", resource: "capacity" },
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      resource: "capacity",
+      recovery: { measuredExhaustion: true },
+    },
   });
   expect(records.statistics()).toEqual(before);
   expect(records.evidenceForAnalysis(first.evidence_id)).toBe(borrowed);

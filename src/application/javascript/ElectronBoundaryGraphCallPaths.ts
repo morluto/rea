@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import { IPC_COVERAGE_LIMITED_PAIRING_BASIS } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
@@ -12,10 +13,10 @@ import {
   addElectronInferenceEdge,
   ELECTRON_CANDIDATE_LIMITATION,
   electronFindingSourceNode,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 import {
   artifactLocalIdentity,
-  javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
   type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
@@ -28,15 +29,12 @@ interface ProjectedPath {
   readonly nodes: readonly ApplicationNode[];
 }
 
-/** Retain context-specific wrapper paths, then join only unique IPC records. */
 export const addElectronCallPaths = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,
 ): void => {
   const projected: ProjectedPath[] = [];
-  for (const { file, javascript } of context.analysis.files) {
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const path of javascript.electron.call_paths ?? []) {
       const pathId = electronCallPathId(file.path, path);
       const nodes = path.steps.map((step, index) =>
@@ -92,12 +90,7 @@ export const addElectronCallPaths = (
       const first = nodes[0],
         entry = path.steps[0];
       const owner = entry
-        ? electronFindingSourceNode(
-            context,
-            file,
-            entry.module_key,
-            entry.module_runtime ?? undefined,
-          )
+        ? electronFindingSourceNode(context, file, entry)
         : undefined;
       if (first && entry && owner)
         addElectronInferenceEdge(context, {
@@ -247,9 +240,7 @@ const indexProjectedPaths = (
       byChannel = new Map();
       indexed[entryKind].set(entry.file.path, byChannel);
     }
-    const bucket = byChannel.get(channel);
-    if (bucket === undefined) byChannel.set(channel, [entry]);
-    else bucket.push(entry);
+    appendToMapList(byChannel, channel, entry);
   }
   return indexed;
 };

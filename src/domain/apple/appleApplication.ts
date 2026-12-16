@@ -1,6 +1,9 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
+import { isMachOFormat } from "../binaryTargetTypes.js";
 
 import {
   anatomyNameIs,
@@ -8,19 +11,16 @@ import {
   appleBundleSchema,
   findWithinRoot,
   projectAppleBundleAnatomy,
-  isMachOFormat,
   isSidecar,
   isWithinAnyRoot,
   platformsOf,
 } from "./appleBundleAnatomy.js";
 import {
   isSwiftRuntimeLibrary,
+  nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
-import {
-  hasCompleteInventoryCoverage,
-  type ParsedInventorySet,
-} from "../artifactInventoryEvidence.js";
+import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -28,21 +28,22 @@ import {
   projectCartesianCandidates,
 } from "../bridgeCandidateProjection.js";
 import {
+  invalidInventoryRootFormat,
   projectedComponentSchema,
+  projectionCoverage,
+  projectionCoverageSchema,
   projectionEvidenceIdSchema,
   projectionPathSchema,
   projectedInventoryEntries,
-  projectedFileComponents,
   unavailableComponentSchema,
   type ProjectedInventoryEntry,
 } from "../mobileApplicationGraphProjection.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 
 const APPLE_ROOT_FORMATS = ["ipa", "directory", "zip", "dmg"] as const;
 
-/** Deterministic, execution-free Apple application inventory projection. */
 export const appleApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("aap"),
   root_sha256: digestSchema,
@@ -89,11 +90,7 @@ export const appleApplicationProjectionResultSchema = z.strictObject({
     }),
   ),
   bridge_candidate_coverage: bridgeCandidateCoverageSchema,
-  coverage: z.strictObject({
-    status: z.enum(["complete-within-inventory", "partial"]),
-    // Count completeness is separate from the declared coverage status.
-    inventory_complete: z.boolean(),
-  }),
+  coverage: projectionCoverageSchema,
   limitations: z.array(z.string()),
 });
 
@@ -104,27 +101,30 @@ export type AppleApplicationProjectionResult = z.infer<
 type Component = z.infer<typeof projectedComponentSchema>;
 type RootFormat = (typeof APPLE_ROOT_FORMATS)[number];
 
-/** Project an already authenticated inventory without reparsing its source. */
 export const projectAppleInventory = (
   source: ParsedInventorySet,
 ): Result<AppleApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
-  const rootFormatResult = appleRootFormat(inventory.manifest.root_format);
-  if (!rootFormatResult.ok) return rootFormatResult;
-  const rootFormat = rootFormatResult.value;
-  const { entries, limitations: unresolved } =
+  const format = inventory.manifest.root_format;
+  const rootFormat = APPLE_ROOT_FORMATS.find(
+    (candidate) => candidate === format,
+  );
+  if (rootFormat === undefined)
+    return invalidInventoryRootFormat(
+      "project_apple_application_graph",
+      `Apple application projection requires IPA, directory, ZIP, or DMG inventory Evidence (got ${format})`,
+    );
+  const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const inventoried = projectedFileComponents(entries);
   const { roots, bundles } = projectAppleBundleAnatomy(entries, {
     name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
     format: rootFormat,
   });
   const { all, unattributed } = attributeComponents(
-    inventoried,
+    fileComponents,
     roots,
     rootFormat,
   );
-  // Directories have no file bytes; symlinks already have their own path-only output.
   const unavailable = attributeComponents(
     entries.flatMap(({ kind, unavailable }) =>
       (kind === "file" || kind === "slice") && unavailable !== undefined
@@ -134,32 +134,32 @@ export const projectAppleInventory = (
     roots,
     rootFormat,
   );
-  const classified = classifyComponents(entries, all, roots, bundles);
-  const runtimeFamilies = identifyRuntimeFamilies(all);
+  const { families, ...components } = classify(entries, all, roots, bundles);
   const bridgeProjection = identifyBridgeCandidates(
-    classified.javascript,
+    components.javascript,
     uniqueSortedBy(
-      [...classified.executables, ...classified.native_libraries],
+      [...components.executables, ...components.native_libraries],
       (component) => component.path,
     ),
     roots,
   );
-  const inventoryComplete = hasCompleteInventoryCoverage(
+  const { coverage, sourceLimitations, bridgeLimitations } = projectionCoverage(
     inventory,
-    "container-entries",
+    bridgeProjection.coverage,
+    unavailable.all.length,
   );
   const limitations = [
     ...unresolved,
     ...inventory.limitations,
+    ...sourceLimitations,
     ...projectionLimitations({
-      complete: inventoryComplete,
+      bridgeLimitations,
       roots,
       bundles,
       sidecars: entries.some(({ path }) => isSidecar(path)),
       symlinks: entries.some(({ kind }) => kind === "symlink"),
       unattributed: unattributed + unavailable.unattributed,
       unavailable: unavailable.all.length > 0,
-      bridgeCandidateCoverage: bridgeProjection.coverage,
     }),
   ];
   const withoutId = {
@@ -171,24 +171,16 @@ export const projectAppleInventory = (
       .sort(compare),
     application_roots: roots,
     bundles,
-    components: classified,
+    components,
     unavailable_components: unavailable.all,
     symlinks: entries
       .filter(({ kind }) => kind === "symlink")
       .map(({ path }) => path)
       .sort(compare),
-    runtime_families: runtimeFamilies,
+    runtime_families: families,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
-    coverage: {
-      status:
-        inventoryComplete &&
-        unavailable.all.length === 0 &&
-        bridgeProjection.coverage.status === "complete"
-          ? ("complete-within-inventory" as const)
-          : ("partial" as const),
-      inventory_complete: inventory.complete,
-    },
+    coverage,
     limitations,
   };
   return ok(
@@ -199,16 +191,9 @@ export const projectAppleInventory = (
   );
 };
 
-/** Identify the complete projection, including source Evidence provenance. */
 export const appleProjectionId = (projection: unknown): string =>
   `aap_${digestCanonicalValue(projection, "Apple application projection")}`;
 
-/**
- * AppleDouble sidecars describe neighbouring files and are never components.
- * IPA projection keeps every other archive component, as before. Directory,
- * ZIP, and DMG inventories can hold installers and other siblings, so only
- * components inside an application root are attributed to it.
- */
 const attributeComponents = <Entry extends { readonly path: string }>(
   inventoried: readonly Entry[],
   roots: readonly string[],
@@ -219,29 +204,6 @@ const attributeComponents = <Entry extends { readonly path: string }>(
   const rootSet = new Set(roots);
   const all = visible.filter(({ path }) => isWithinAnyRoot(path, rootSet));
   return { all, unattributed: visible.length - all.length };
-};
-
-const appleRootFormat = (
-  format: string,
-): Result<RootFormat, AnalysisInputError> => {
-  const root = APPLE_ROOT_FORMATS.find((candidate) => candidate === format);
-  if (root === undefined)
-    return err(
-      new AnalysisInputError("project_apple_application_graph", {}, [
-        {
-          path: [
-            "inventory_evidence",
-            0,
-            "normalized_result",
-            "manifest",
-            "root_format",
-          ],
-          reason: "invalid_value",
-          message: `Apple application projection requires IPA, directory, ZIP, or DMG inventory Evidence (got ${format})`,
-        },
-      ]),
-    );
-  return ok(root);
 };
 
 const isNativeLibrary = (path: string): boolean =>
@@ -255,7 +217,7 @@ const launchdDomain = (path: string): "agent" | "daemon" | undefined => {
   return undefined;
 };
 
-const classifyComponents = (
+const classify = (
   entries: readonly ProjectedInventoryEntry[],
   all: readonly Component[],
   roots: readonly string[],
@@ -276,17 +238,27 @@ const classifyComponents = (
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    AppleApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     const tail = lastSegment(path);
     const nativeLib = isNativeLibrary(path);
     if (anatomyNameIs(tail, "Info.plist")) bundle_metadata.push(component);
-    // An unrooted IPA library is listed only under native_libraries.
-    if (isMachOFormat(format) && (!nativeLib || withinApp(path)))
-      executables.push(component);
+    if (isMachOFormat(format)) {
+      families.add("native");
+      if (!nativeLib || withinApp(path)) executables.push(component);
+    } else if (isJavaScriptApplicationFormat(format)) {
+      javascript.push(component);
+      families.add("javascript");
+    }
     if (isWithinAnyRoot(path, frameworkRootSet)) frameworks.push(component);
     if (nativeLib) native_libraries.push(component);
-    if (format === "javascript-bundle") javascript.push(component);
+    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
+      families.add("swift-objective-c");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
     if (
       anatomyTailMatches(path, ["_CodeSignature", "CodeResources"]) ||
       anatomyNameIs(tail, "embedded.mobileprovision") ||
@@ -326,27 +298,10 @@ const classifyComponents = (
     privileged_helpers,
     launchd_plists,
     helpers,
+    families: [...families].sort(compare),
   };
 };
 
-const identifyRuntimeFamilies = (all: readonly Component[]) => {
-  const families = new Set<
-    z.infer<
-      typeof appleApplicationProjectionResultSchema
-    >["runtime_families"][number]
-  >();
-  for (const { path, format } of all) {
-    if (isMachOFormat(format)) families.add("native");
-    else if (format === "javascript-bundle") families.add("javascript");
-    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
-      families.add("swift-objective-c");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compare);
-};
-
-/** Pair scripts and native code within matching application-root groups. */
 const identifyBridgeCandidates = (
   scripts: readonly Component[],
   native: readonly Component[],
@@ -362,12 +317,8 @@ const identifyBridgeCandidates = (
     else scriptGroups.push({ root, left: [script] });
   }
   const nativeByRoot = new Map<string | null, Component[]>();
-  for (const item of native) {
-    const root = owner(item.path);
-    const scoped = nativeByRoot.get(root) ?? [];
-    scoped.push(item);
-    nativeByRoot.set(root, scoped);
-  }
+  for (const item of native)
+    appendToMapList(nativeByRoot, owner(item.path), item);
   const groups = scriptGroups.map(({ root, left }) => ({
     left,
     right: nativeByRoot.get(root) ?? [],
@@ -377,38 +328,21 @@ const identifyBridgeCandidates = (
     createCandidate: (source_path, item) => ({
       source_path,
       native_path: item.path,
-      basis: bridgeBasis(item.path),
+      basis:
+        nativeRuntimeBridgeBasis(item.path) ?? "javascript-and-native-content",
     }),
   });
 };
 
-const bridgeBasis = (
-  path: string,
-):
-  | "javascript-and-native-content"
-  | "react-native-convention"
-  | "flutter-convention"
-  | "unity-convention" => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
-  return "javascript-and-native-content";
-};
-
 const projectionLimitations = (facts: {
-  readonly complete: boolean;
+  readonly bridgeLimitations: readonly string[];
   readonly roots: readonly string[];
   readonly bundles: readonly z.infer<typeof appleBundleSchema>[];
   readonly sidecars: boolean;
   readonly symlinks: boolean;
   readonly unattributed: number;
   readonly unavailable: boolean;
-  readonly bridgeCandidateCoverage: AppleApplicationProjectionResult["bridge_candidate_coverage"];
 }): string[] => [
-  ...(!facts.complete
-    ? ["Source inventory coverage is partial; absence is unknown."]
-    : []),
   ...(facts.roots.length === 0
     ? [
         "No application bundle (Payload/*.app or *.app/Contents) was present in the supplied inventory pages.",
@@ -437,17 +371,13 @@ const projectionLimitations = (facts: {
         "AppleDouble sidecar entries (._* files and __MACOSX/) describe neighbouring files and are excluded from bundle roles.",
       ]
     : []),
-  ...(facts.bridgeCandidateCoverage.status === "partial"
-    ? [
-        `Bridge candidate pairs exceeded the projection safety budget; ${facts.bridgeCandidateCoverage.omitted_candidates} hypotheses are omitted. Component arrays still include every component from the supplied inventory pages.`,
-      ]
-    : []),
+  ...facts.bridgeLimitations,
   ...(facts.unavailable
     ? [
         "Some inventoried files have no authenticated content identity. Their paths and limitations are retained in unavailable_components; component absence is unknown.",
       ]
     : []),
-  "Bundle roles follow path conventions. Read each info_plist_path with inspect_plist for CFBundleExecutable, identifiers, and declared services.",
+  "Bundle roles follow path conventions. Read each info_plist_path with inspect_plist for CFBundleExecutable, identifiers, declared services and any CarPlay scene declaration; use inspect_signature for CarPlay entitlements.",
   "Bundle identifiers and signing claims require dedicated plist and CMS parsing; this projection reports only exact paths and hashes.",
   "Runtime families are inferred from inventory formats and bounded framework path conventions, not observed runtime loading.",
   "Generic framework and dylib paths do not establish Swift or Objective-C; this inventory projection does not decode language metadata.",
