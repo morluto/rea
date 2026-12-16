@@ -92,14 +92,14 @@ Otherwise coverage is `unknown` and a limitation names the problem:
   is still read up to that point, and `trailing_bytes` reports the remainder.
 - A source name longer than 512 bytes, or one that is not valid UTF-8. The
   length is reported and the text is `null`.
-- A constant tag the version does not write, or a declared size the reader
-  cannot honour.
 
 The reader retains the first 16 limitations of one chunk. A chunk that would
 produce more reports that the rest are not listed, so a crafted chunk cannot
 fill the report with repeated lines.
 
 A truncated chunk is refused with the field and offset that ran out. A
+constant tag the version does not write is refused as malformed, and a
+declared size the reader cannot honour is refused as unsupported. A
 `linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
 is refused as malformed. So is a
 prototype tree that exceeds the prototype, nesting or path ceilings below.
