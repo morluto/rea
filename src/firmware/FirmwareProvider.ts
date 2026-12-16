@@ -2,6 +2,7 @@ import { FIRMWARE_OPERATION_ENGINES } from "../contracts/firmware/firmwareToolRe
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
+import { addAbortListener } from "node:events";
 import { join } from "node:path";
 import type { FirmwareAnalysisPort } from "../ports/firmware/FirmwareAnalysisPort.js";
 import {
@@ -131,14 +132,21 @@ const waitForPredecessor = (
   signal?: AbortSignal,
 ): Promise<Result<void, AnalysisCancelledError>> => {
   if (signal === undefined) return predecessor.then(() => ok(undefined));
+  if (signal.aborted)
+    return Promise.resolve(err(cancelledBy(operation, signal)));
   return new Promise((resolve) => {
-    const abort = () => resolve(err(cancelledBy(operation, signal)));
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-    void predecessor.then(() => {
-      signal.removeEventListener("abort", abort);
-      resolve(ok(undefined));
-    });
+    let settled = false;
+    let abortListener: ReturnType<typeof addAbortListener> | undefined;
+    const finish = (outcome: Result<void, AnalysisCancelledError>): void => {
+      if (settled) return;
+      settled = true;
+      abortListener?.[Symbol.dispose]();
+      resolve(outcome);
+    };
+    abortListener = addAbortListener(signal, () =>
+      finish(err(cancelledBy(operation, signal))),
+    );
+    void predecessor.then(() => finish(ok(undefined)));
   });
 };
 const limitations = [
