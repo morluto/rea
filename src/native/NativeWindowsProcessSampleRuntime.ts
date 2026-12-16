@@ -2,7 +2,10 @@ import { addAbortListener } from "node:events";
 import type { NativeRuntimeCleanupFailure } from "./retryNativeRuntimeCleanup.js";
 import { fileURLToPath } from "node:url";
 
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import {
   WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
   type WindowsProcessSamplingResult,
@@ -332,8 +335,8 @@ export const createWindowsProcessSampleRuntime = (
     signal?: AbortSignal,
   ): Promise<unknown> =>
     operations.run(async () => {
-      const isAborted = (): boolean => signal?.aborted === true;
-      if (isAborted()) throw new ExecFileOutputCancelledError(signal?.reason);
+      if (isAborted(signal))
+        throw new ExecFileOutputCancelledError(signal?.reason);
       authority ??= resolveAuthority(getAuthority);
       let worker = activeWorker;
       if (worker === undefined) {
@@ -375,7 +378,7 @@ export const createWindowsProcessSampleRuntime = (
         }
         const parsed = safeParseJson(raced.line);
         if (!parsed.ok) {
-          if (isAborted())
+          if (isAborted(signal))
             throw new ExecFileOutputCancelledError(signal?.reason);
           throw malformedInput(
             "windows-process-sample-worker-output",
@@ -386,7 +389,10 @@ export const createWindowsProcessSampleRuntime = (
         return parsed.value;
       } catch (cause: unknown) {
         await (abortCleanup ?? cleanupWorker(worker)).catch(() => undefined);
-        if (isAborted() && !(cause instanceof ExecFileOutputCancelledError))
+        if (
+          isAborted(signal) &&
+          !(cause instanceof ExecFileOutputCancelledError)
+        )
           throw new ExecFileOutputCancelledError(signal?.reason);
         if (cause instanceof Error) throw cause;
         throw new WindowsProcessSampleWorkerError(errorMessage(cause), {
