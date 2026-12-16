@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { analysisDetailSchema } from "./analysisDetail.js";
+import { analysisDetailCompleteDefaultSchema } from "./analysisDetail.js";
 
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
@@ -68,7 +68,7 @@ export const importEvidenceBundleInputSchema = z.strictObject({
 
 export const bundleComparisonMcpInputSchema =
   bundleComparisonInputSchema.extend({
-    detail: analysisDetailSchema.describe(
+    detail: analysisDetailCompleteDefaultSchema.describe(
       "Omit or use complete for every recorded change. summary returns counts and bundle digests and retains the complete comparison.",
     ),
     left_bundle_path: absoluteLocalPathStringSchema.describe(
