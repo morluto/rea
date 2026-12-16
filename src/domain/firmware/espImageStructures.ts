@@ -48,11 +48,13 @@ export const firstUnerased = (
 const allZero = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0);
 
+/** The bytes of a NUL-terminated C string in a fixed array. */
 export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
   const end = bytes.indexOf(0);
   return end < 0 ? bytes : bytes.subarray(0, end);
 };
 
+/** A NUL-terminated C string in a fixed array, or null when not UTF-8. */
 export const cString = (bytes: Uint8Array): string | null => {
   try {
     return decodeStrictUtf8(cStringBytes(bytes), "preserve");

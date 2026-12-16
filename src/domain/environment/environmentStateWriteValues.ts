@@ -287,6 +287,7 @@ export const slugSpellings = (
 const isAlphanumeric = (character: string | undefined): boolean =>
   character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
+/** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {
   if (at === 0) return undefined;
   if (splitsSurrogatePair(text, at - 1)) return text.slice(at - 2, at);

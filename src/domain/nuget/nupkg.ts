@@ -67,9 +67,11 @@ const FOLDER_ROLES: ReadonlyMap<string, NugetNupkgEntryRole> = new Map(
   NUGET_NUPKG_FOLDER_ROLES.map((role) => [role.toLowerCase(), role] as const),
 );
 
+/** Logical ZIP path with unified separators and without a leading `./`. */
 export const nugetNupkgLogicalPath = (name: string): string =>
   name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
 
+/** Folder convention for one ZIP member name; unknown when no convention matches. */
 export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
   const logical = nugetNupkgLogicalPath(name);
   const lower = logical.toLowerCase();

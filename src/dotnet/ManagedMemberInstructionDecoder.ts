@@ -263,9 +263,15 @@ type OperandResult = {
 
 type OperandReader = (reader: BinaryReader, offset: number) => OperandResult;
 
+// String(-0) loses a CIL constant's sign in both anchors and normalized hashes.
 const floatingPointOperand = (value: number): string =>
   Object.is(value, -0) ? "-0" : String(value);
 
+/**
+ * A fixed-width operand declares its byte width next to its reader so the
+ * extent check can bound the read before any value is consumed. Keeping both
+ * facts in one entry is what stops the width and the reader from drifting.
+ */
 type FixedOperand = {
   readonly width: number;
   readonly read: OperandReader;

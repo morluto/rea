@@ -39,6 +39,7 @@ interface NamedRange {
   readonly name: string;
 }
 
+/** Printable ASCII and horizontal tab form one string run. */
 const printable = (byte: number): boolean =>
   (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 

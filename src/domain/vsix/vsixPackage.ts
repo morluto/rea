@@ -80,9 +80,11 @@ export const isVsixInterestingMemberKind = (
 ): kind is VsixInterestingMemberKind =>
   (VSIX_INTERESTING_MEMBER_KINDS as readonly string[]).includes(kind);
 
+/** Logical ZIP path with unified separators and without a leading `./`. */
 export const vsixPackageLogicalPath = (name: string): string =>
   name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
 
+/** True when a ZIP name leaves the package root or is an absolute path. */
 export const vsixPackagePathTraverses = (name: string): boolean => {
   const logical = vsixPackageLogicalPath(name);
   if (logical.startsWith("/") || /^[a-zA-Z]:(?:\/|$)/u.test(logical))
