@@ -276,6 +276,10 @@ cliTest(
       trailing: "archive ",
       trailingTab: "archive\t",
       trailingMixed: "archive \t ",
+      "\u7ae0\u3000": "\u3000\u7ae0\u3000",
+      "\u7ae0": "\u7ae0",
+      "\u00a0note\u202f": "\u00a0 \ttext\u202f\ufeff",
+      nextLine: "\u0085text\u0085",
       emoji: ":)",
       shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
       rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
@@ -302,9 +306,9 @@ cliTest(
         (node) =>
           "tagName" in node &&
           node.tagName === "h2" &&
+          // Remove only the permalink suffix. Edge whitespace belongs to the key.
           renderedText(node)
-            .replaceAll("\u200b", "")
-            .trim()
+            .replace(/ \u200b$/u, "")
             .endsWith(`.${key}`),
       );
       expect(index, key).toBeGreaterThanOrEqual(0);

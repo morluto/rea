@@ -321,14 +321,10 @@ const escapeTableCell = (value: string): string =>
 const encodeMarkdownWhitespace = (whitespace: string): string =>
   whitespace.replace(/\s/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const isAsciiInlineSpace = (character: string): boolean =>
-  character === " " || character === "\t";
-
-const encodeMarkdownEdges = (
-  value: string,
-  predicate: (character: string) => boolean,
-): string => {
-  const { start, end } = edgeSpan(value, predicate);
+const encodeMarkdownEdges = (value: string): string => {
+  const { start, end } = edgeSpan(value, (character) =>
+    markdownEdgeWhitespace.test(character),
+  );
   return start === 0 && end === value.length
     ? value
     : encodeMarkdownWhitespace(value.slice(0, start)) +
@@ -341,7 +337,6 @@ const escapeMarkdownText = (value: string): string =>
     escapeTableCell(value)
       .replace(/^(\s*)([-+=])/, "$1\\$2")
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
-    isAsciiInlineSpace,
   );
 
 const markdownHeading = (path: readonly string[]): string =>
@@ -350,9 +345,7 @@ const markdownHeading = (path: readonly string[]): string =>
 const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
-  encodeMarkdownEdges(escapeTableCell(value), (character) =>
-    markdownEdgeWhitespace.test(character),
-  );
+  encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;
 
