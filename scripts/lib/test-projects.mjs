@@ -1,6 +1,5 @@
 import { matchesGlob } from "node:path";
 
-// These files contain cases that require Linux x64. Keep those cases active in fast CI.
 export const LINUX_X64_BUILT_TEST_FILES = Object.freeze([
   "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
   "tests/boundary/binaryDiagnostics/pwntoolsInputBoundAdmission.test.ts",

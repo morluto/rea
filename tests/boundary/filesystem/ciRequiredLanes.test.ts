@@ -994,7 +994,11 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
   expect(ci.jobs.required?.if).toBe("${{ !cancelled() }}");
   const shards = ci.jobs["test-shard"]?.steps ?? [];
-  const fast = shards.find((step) => step.run?.includes("npm run test:built"));
+  const fast = shards.find((step) =>
+    step.run?.includes(
+      'node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"',
+    ),
+  );
   const full = shards.find((step) => step.run?.includes("test:ci:shard:run"));
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
