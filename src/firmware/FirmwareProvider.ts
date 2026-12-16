@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { FIRMWARE_OPERATION_ENGINES } from "../contracts/firmware/firmwareToolRequirements.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -133,10 +134,10 @@ const waitForPredecessor = (
   if (signal === undefined) return predecessor.then(() => ok(undefined));
   return new Promise((resolve) => {
     const abort = () => resolve(err(cancelledBy(operation, signal)));
-    signal.addEventListener("abort", abort, { once: true });
+    const subscription = addAbortListener(signal, abort);
     if (signal.aborted) abort();
     void predecessor.then(() => {
-      signal.removeEventListener("abort", abort);
+      subscription[Symbol.dispose]();
       resolve(ok(undefined));
     });
   });
