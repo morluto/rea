@@ -72,20 +72,21 @@ describe("Nintendo DS ROM reader", () => {
     ).toBe(true);
   });
 
-  it("reports an appended payload and the declared size mismatch as unknown coverage", async () => {
+  it("reports a payload appended past the cartridge capacity as unknown coverage", async () => {
     const base = ndsRomFixture();
+    const capacity = 128 * 1024;
+    const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
     const rom = Buffer.concat([
       base,
-      Buffer.alloc(4096, 0x5a),
-      Buffer.from("REA-APPENDED-PAYLOAD", "latin1"),
+      Buffer.alloc(capacity - base.length, 0xff),
+      payload,
     ]);
     const result = await read(rom);
     expect(result.coverage).toEqual([
       {
         status: "unknown",
         limitations: [
-          `${String(rom.length - base.length)} byte(s) after the last declared NDS region, starting at offset ${String(base.length)}, were not exposed as entries.`,
-          `DS header declares total_used_rom_size ${String(base.length)} but the file is ${String(rom.length)} bytes.`,
+          `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
         ],
       },
     ]);
@@ -100,6 +101,16 @@ describe("Nintendo DS ROM reader", () => {
     expect(
       result.contents.get("data/readme.txt")?.equals(NDS_FIXTURE_FILES.readme),
     ).toBe(true);
+  });
+
+  it("keeps an untrimmed dump padded to the cartridge capacity complete", async () => {
+    const base = ndsRomFixture();
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(128 * 1024 - base.length, 0xff),
+    ]);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
   it("reports incomplete name coverage when a declared directory is unreachable", async () => {

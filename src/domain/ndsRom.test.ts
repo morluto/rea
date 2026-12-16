@@ -195,18 +195,20 @@ describe("DS ROM layout", () => {
     );
   });
 
-  it("reports an appended payload after the last declared region and the size mismatch", () => {
+  it("reports a payload appended past the declared cartridge capacity", () => {
     const base = ndsRomFixture();
+    // The fixture declares device capacity 0: a 128 KiB chip.
+    const capacity = 128 * 1024;
+    const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
     const rom = Buffer.concat([
       base,
-      Buffer.alloc(4096, 0x5a),
-      Buffer.from("REA-APPENDED-PAYLOAD", "latin1"),
+      Buffer.alloc(capacity - base.length, 0xff),
+      payload,
     ]);
     const layout = layoutOf(rom);
     expect(layout.complete).toBe(false);
     expect(layout.limitations).toEqual([
-      `${String(rom.length - base.length)} byte(s) after the last declared NDS region, starting at offset ${String(base.length)}, were not exposed as entries.`,
-      `DS header declares total_used_rom_size ${String(base.length)} but the file is ${String(rom.length)} bytes.`,
+      `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
     ]);
     // The declared regions still list exactly as before the appended bytes.
     expect(layout.regions.map(({ path }) => path)).toEqual([
@@ -218,15 +220,17 @@ describe("DS ROM layout", () => {
     ]);
   });
 
-  it("reports a total_used_rom_size that disagrees with the file size", () => {
-    const rom = ndsRomFixture();
-    rom.writeUInt32LE(rom.length - 16, 0x80);
-    const layout = layoutOf(resealNdsHeader(rom));
-    expect(layout.complete).toBe(false);
-    // The regions still tile the file, so only the size field disagrees.
-    expect(layout.limitations).toEqual([
-      `DS header declares total_used_rom_size ${String(rom.length - 16)} but the file is ${String(rom.length)} bytes.`,
-    ]);
+  it.each([
+    // Untrimmed: 0xFF from the used size up to the 128 KiB chip.
+    ["an untrimmed dump padded to the cartridge capacity", 128 * 1024],
+    // Trimmed, keeping the 0x88-byte signature after the used size.
+    ["a trimmed dump that keeps the signature after the used area", null],
+  ])("keeps %s complete", (_name, size) => {
+    const base = ndsRomFixture();
+    const tail = size === null ? 0x88 : size - base.length;
+    const layout = layoutOf(Buffer.concat([base, Buffer.alloc(tail, 0xff)]));
+    expect(layout.limitations).toEqual([]);
+    expect(layout.complete).toBe(true);
   });
 
   it("omits a FAT entry that ends past the file and reports it", () => {
@@ -240,13 +244,7 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toContainEqual(
       expect.stringContaining("DS FAT entry 2 spans"),
     );
-    // With the file omitted, its 8 bytes follow the last declared region.
-    expect(layout.limitations).toContainEqual(
-      expect.stringContaining(
-        "byte(s) after the last declared NDS region, starting at offset",
-      ),
-    );
-    expect(layout.limitations).toHaveLength(2);
+    expect(layout.limitations).toHaveLength(1);
   });
 
   it("reports unknown coverage when the FNT main table is truncated", () => {
