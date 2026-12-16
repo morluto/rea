@@ -729,6 +729,31 @@ it("reads a legacy torch.save checkpoint and locates each storage in the file", 
   ]);
 });
 
+it("reads little-endian legacy storage counts when sys_info declares a big-endian host", async () => {
+  const { bytes, dataStart } = legacyCheckpointFixture();
+  const key = Buffer.from("little_endian");
+  const keyOffset = bytes.indexOf(key);
+  expect(keyOffset).toBeGreaterThanOrEqual(0);
+  const flagOffset = keyOffset + key.length;
+  expect(bytes[flagOffset]).toBe(0x88); // NEWTRUE
+  bytes[flagOffset] = 0x89; // NEWFALSE
+
+  const report = await inspected(bytes);
+  expect(report).toMatchObject({
+    byte_order: "big",
+    pytorch: {
+      storages: [
+        { key: "0", file_offset: dataStart + 8, validation: "consistent" },
+        {
+          key: "1",
+          file_offset: dataStart + 8 + 24 + 8,
+          validation: "consistent",
+        },
+      ],
+    },
+  });
+});
+
 // torch.save writes dtypes without a typed storage class through
 // UntypedStorage and _rebuild_tensor_v3: byte storages, a trailing dtype
 // global, and offset and stride in the tensor's own elements.

@@ -9,6 +9,7 @@ import type {
   WebSocket,
   Worker,
 } from "playwright-core";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 import type { SanitizedBrowserUrl } from "../domain/browserObservation.js";
 import { Budget } from "../domain/budget.js";
@@ -312,14 +313,14 @@ export class PlaywrightScenarioEvents {
       items: this.items,
       omissions: {
         by_kind: [...omittedKinds]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([kind, omission]) => ({
             kind,
             count: omission.count,
             reasons: [...omission.reasons].sort(),
           })),
         network_transactions: [...this.omittedNetwork]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([transaction_id, omission]) => ({
             transaction_id,
             omitted_kinds: [...omission.kinds].sort(),

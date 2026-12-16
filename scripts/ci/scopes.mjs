@@ -67,6 +67,8 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/selected-project-coverage.c",
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
+const PROVIDER_VERIFICATION_PREPARE_ACTION =
+  ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
 
@@ -532,6 +534,7 @@ const PATH_SCOPES = {
   ],
   browser: [
     ".github/workflows/real-browser.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -555,6 +558,7 @@ const PATH_SCOPES = {
     "src/domain/screenshotRegion*.ts",
     "src/domain/webScript*.ts",
     "src/domain/webModule*.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
     "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts",
@@ -585,6 +589,7 @@ const PATH_SCOPES = {
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",
     "bridge/pwntools/**",
@@ -643,6 +648,7 @@ const PATH_SCOPES = {
   ],
   apk_signature: [
     ".github/workflows/real-apk-signature.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "src/domain/apkSignature/**",
     "src/apkSignature/**",
     "src/application/apkSignature/**",
@@ -744,6 +750,7 @@ const PATH_SCOPES = {
   ],
   web_runtime: [
     ".github/workflows/real-web-runtime.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
@@ -773,6 +780,7 @@ const PATH_SCOPES = {
   ],
   web_source_map: [
     ".github/workflows/real-web-source-map.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",
@@ -805,6 +813,7 @@ const PATH_SCOPES = {
     "src/server/http/**",
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,recordedResponseBody,scenarioCaptureRecords,WebNetworkProjectionAccumulator,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",

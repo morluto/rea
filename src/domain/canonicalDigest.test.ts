@@ -98,10 +98,17 @@ describe("incremental canonical digest", () => {
     for (let i = 0; i < 2000; i += 1) manyKeys[`k${i}`] = i;
     const value = {
       keys: manyKeys,
+      rows: [
+        { 'escaped"key': 1 },
+        manyKeys,
+        { ["k".repeat(9000)]: 2 },
+        { 'escaped"key': 3 },
+      ],
       payload: Array.from({ length: 64 }, () => "x".repeat(16_384)),
       tail: ["€", "😀", "x".repeat(9000)],
     };
     expect(digestCanonicalValue(value)).toBe(strictDigest(value));
+    expect(serializeCanonicalValue(value)).toBe(canonicalize(value));
   });
 
   it("preserves canonicalize property access and toJSON cycle behavior", () => {

@@ -238,10 +238,17 @@ export const resolveBundleClientSdkFindings = <
       idsByUrl,
     );
     if (initialTarget === undefined) return undefined;
-    const queue: { readonly unitId: string; readonly name: string }[] = [
-      { unitId: initialTarget, name: importedName },
-    ];
-    const visited = new Set<string>();
+    // Map iteration visits appended entries in insertion order. Schedule each
+    // (unit, export) once even when wildcard diamonds converge before dequeue.
+    const pending = new Map<
+      string,
+      { readonly unitId: string; readonly name: string }
+    >();
+    const schedule = (unitId: string, name: string): void => {
+      const key = compositeKey([unitId, name]);
+      if (!pending.has(key)) pending.set(key, { unitId, name });
+    };
+    schedule(initialTarget, importedName);
     let markerUnitId: string | undefined;
     const bindings = new Map<
       string,
@@ -254,11 +261,7 @@ export const resolveBundleClientSdkFindings = <
       }
     >();
     let unresolved = false;
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      const visitKey = compositeKey([current.unitId, current.name]);
-      if (visited.has(visitKey)) continue;
-      visited.add(visitKey);
+    for (const [visitKey, current] of pending) {
       // A namespace object is not one of the client values it exports.
       if (current.name === "*") return { nonClient: true };
       const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
@@ -306,7 +309,7 @@ export const resolveBundleClientSdkFindings = <
           idsByUrl,
         );
         if (nextUnit !== undefined) {
-          queue.push({ unitId: nextUnit, name: forwarded.source_name });
+          schedule(nextUnit, forwarded.source_name);
         } else unresolved = true;
         continue;
       }
@@ -321,7 +324,7 @@ export const resolveBundleClientSdkFindings = <
           idsByUrl,
         );
         if (nextUnit !== undefined) {
-          queue.push({ unitId: nextUnit, name: current.name });
+          schedule(nextUnit, current.name);
         } else unresolved = true;
       }
     }

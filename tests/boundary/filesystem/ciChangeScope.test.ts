@@ -494,26 +494,33 @@ it.for([
   },
 );
 
-// Linux may skip every module of such a selection; the macOS lane runs them.
+const portableTest = 'it("runs everywhere", () => {});';
+const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
+
 it.for([
-  [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
-  [`it("runs everywhere", () => {});\n`, false],
+  [[macOSTest], true],
+  [[portableTest], false],
+  [[portableTest, macOSTest], true],
 ] as const)(
-  "selects the macOS lane when every affected test may be gated to it: %j",
-  async ([gate, apple]) => {
+  "checks for macOS coverage when a source change selects %j",
+  async ([tests, apple]) => {
     const { directory } = await fixture();
     const source = "src/example/Probe.ts";
-    const test = "tests/boundary/filesystem/probe.test.ts";
-    await change(
-      directory,
-      [test],
-      `import { value } from "../../../src/example/Probe.js";\nvoid value;\n${gate}`,
+    const files = tests.map(
+      (_, index) => `tests/boundary/filesystem/probe${index}.test.ts`,
     );
+    for (const [index, file] of files.entries())
+      await change(
+        directory,
+        [file],
+        `import "../../../src/example/Probe.js";\n${tests[index]}\n`,
+      );
     const base = await change(directory, [source]);
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      testSelection: { mode: "selected", files: [test] },
+      confirmAppleTests: apple,
+      testSelection: { mode: "selected", files },
     });
   },
 );
@@ -1880,6 +1887,106 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
+function workflowScriptNames(
+  runs: readonly string[],
+  scripts: Readonly<Record<string, string>>,
+) {
+  const commands = [...runs];
+  const names = new Set<string>();
+  // Follow explicit npm and REA Turbo-wrapper calls, not arbitrary shell code.
+  for (const command of commands) {
+    const npmNames = [
+      ...command.matchAll(
+        /\bnpm\s+run(?:-script)?\s+(?:--?[\w-]+\s+)*["']?([\w][\w:-]*)/gu,
+      ),
+    ].map((match) => match[1]);
+    const turboNames = [
+      ...command.matchAll(
+        /scripts\/run-turbo\.mjs\s+run\s+([\w][\w:-]*(?:[ \t]+[\w][\w:-]*)*)/gu,
+      ),
+    ].flatMap((match) => match[1]?.trim().split(/\s+/u) ?? []);
+    for (const name of [...npmNames, ...turboNames]) {
+      if (name === undefined || names.has(name)) continue;
+      const script = scripts[name];
+      if (script === undefined)
+        throw new Error(`Workflow uses missing package script: ${name}`);
+      names.add(name);
+      commands.push(
+        script,
+        scripts[`pre${name}`] ?? "",
+        scripts[`post${name}`] ?? "",
+      );
+    }
+  }
+  return [...names].sort();
+}
+
+async function expectJobScriptsSelected(job: string, scope: string) {
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const scripts = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../package.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    ).scripts;
+  // Readiness also runs the shared compiler, covered by the package lane.
+  const shared =
+    scope === "readiness"
+      ? workflowScriptNames(["npm run build:cached"], scripts)
+      : [];
+  const names = workflowScriptNames(
+    (workflow.jobs[job]?.steps ?? []).flatMap(({ run }) => run ?? []),
+    scripts,
+  ).filter((name) => !shared.includes(name));
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    for (const key of [name, `pre${name}`, `post${name}`]) {
+      expect(
+        await classifyPackage(
+          JSON.stringify({ scripts }),
+          JSON.stringify({
+            scripts: {
+              ...scripts,
+              [key]: `${scripts[key] ?? "true"} && true`,
+            },
+          }),
+        ),
+        key,
+      ).toMatchObject({ code: true, [scope]: true });
+    }
+  }
+}
+
+it.each([
+  ["docs", "docs"],
+  ["conformance-fixtures", "fixtures"],
+  ["reconstruction-readiness", "readiness"],
+] as const)(
+  "selects %s for its job-specific package scripts",
+  expectJobScriptsSelected,
+  30_000,
+);
+
+it.each([
+  ["docs:check", { docs: true }],
+  ["verify:fixtures", { fixtures: true, readiness: true }],
+  ["verify:readiness", { fixtures: false, readiness: true }],
+] as const)(
+  "keeps the owning jobs selected if a metadata edit also removes %s",
+  async (name, expected) => {
+    expect(
+      await classifyPackage(
+        JSON.stringify({ scripts: { [name]: "node check.mjs" } }),
+        JSON.stringify({ description: "Updated", scripts: {} }),
+      ),
+    ).toMatchObject({ code: true, runtime: true, ...expected });
+  },
+);
+
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
     await classifyPackage(
@@ -1890,8 +1997,25 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
     ),
   ).toMatchObject({
     code: true,
+    docs: false,
+    fixtures: false,
+    readiness: false,
     sqlite: false,
     evm: false,
+  });
+});
+
+it("selects all consumers when only provider preparation changes", async () => {
+  const plan = await classifyCommit([
+    ".github/actions/prepare-provider-verification/action.yml",
+  ]);
+  expect(plan).toMatchObject({
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    web_runtime: true,
+    web_source_map: true,
+    web_network: false,
   });
 });
 
@@ -2220,6 +2344,7 @@ it.each(["knip:production", "lint:typed"])(
     ).toMatchObject({
       code: true,
       runtime: false,
+      docs: false,
       package: false,
       evm: false,
       browser: false,

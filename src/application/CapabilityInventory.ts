@@ -69,6 +69,8 @@ const statusSchema = z.object({
   session_kind: z.literal("bundle_resources").optional(),
   kind: z.enum(["executable", "database", "archive", "artifact"]).optional(),
   format: z.string().optional(),
+  analysis_provider_binding: z.unknown().optional(),
+  analysis_provider_candidates: z.unknown().optional(),
   capabilities: z
     .array(providerCapabilitySet)
     .transform(expandProviderCapabilities),
@@ -91,6 +93,8 @@ export type AvailabilityPolicy = {
   /** Fresh owner observation of the selected required EVM limiter. */
   readonly evmLimiterAvailability?: ProviderAvailability;
   readonly processCaptureEnabled: boolean;
+  readonly processCaptureHostRemediation?: string;
+  readonly ownedProcessAvailability?: ProviderAvailability;
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
   readonly commandProviderFailures?: CommandProviderLaunchFailures;
   readonly binaryLayoutEnabled?: boolean;
@@ -140,6 +144,7 @@ type AvailabilityContext = {
     | "artifact"
     | undefined;
   readonly targetFormat: string | undefined;
+  readonly providerSelectionRecovery: string | undefined;
   readonly descriptors: ReadonlyMap<string, ProviderDescriptor>;
   readonly policy: AvailabilityPolicy;
   readonly isToolAdvertised: (name: string) => boolean;
@@ -327,6 +332,15 @@ export const buildCapabilityInventory = (
   isToolAdvertised: (name: string) => boolean = () => true,
 ): readonly ToolAvailability[] => {
   const status = statusSchema.parse(sessionStatus);
+  const lane = sessionLane(status);
+  const providerSelectionRecovery =
+    lane.kind === "analysis" &&
+    (status.kind === "executable" || status.kind === "database") &&
+    status.analysis_provider_binding === null &&
+    Array.isArray(status.analysis_provider_candidates) &&
+    status.analysis_provider_candidates.length > 0
+      ? "Check analysis_provider_candidates for provider readiness and target support. Use binary_session with refresh_candidates: true to check again after changes."
+      : undefined;
   const descriptors = new Map<string, ProviderDescriptor>(
     status.capabilities.map((descriptor) => [descriptor.operation, descriptor]),
   );
@@ -338,9 +352,10 @@ export const buildCapabilityInventory = (
       kind: contract.kind,
       declared: "availability" in contract ? contract.availability : undefined,
       targetOpen: status.open,
-      lane: sessionLane(status),
+      lane,
       targetKind: status.kind,
       targetFormat: status.format,
+      providerSelectionRecovery,
       descriptors,
       policy,
       isToolAdvertised,
@@ -510,6 +525,12 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
   const admission = sessionAdmission(context);
   if (admission?.stage === "lane")
     return { reason: admission.reason, remediation: admission.remediation };
+  // Static JavaScript analysis starts an owned parser even without an open target.
+  if (
+    context.name === "analyze_javascript_application" &&
+    context.policy.ownedProcessAvailability?.status === "unavailable"
+  )
+    return observedAvailability(context.policy.ownedProcessAvailability);
   // Standalone workflows take caller-selected input; they do not load an
   // optional provider, so its load failure does not apply to them.
   if (context.declared === "standalone")
@@ -532,6 +553,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
       NAVIGATION_CONTEXT_MODES,
       "current_selection",
       context.descriptors,
+      context.providerSelectionRecovery,
     );
     return modes;
   }
@@ -648,11 +670,17 @@ const workflowAvailabilityFor = (
   }
   const browser = browserProviderAvailability(name, kind, policy);
   if (browser !== null) return browser;
-  if (name === "capture_process_scenario" && !policy.processCaptureEnabled)
-    return {
-      reason: "unsupported_host",
-      remediation: "Run process capture on a supported Linux or macOS host.",
-    };
+  if (name === "capture_process_scenario") {
+    if (!policy.processCaptureEnabled)
+      return {
+        reason: "unsupported_host",
+        remediation:
+          policy.processCaptureHostRemediation ??
+          "Run process capture on a supported Linux or macOS host.",
+      };
+    if (policy.ownedProcessAvailability?.status === "unavailable")
+      return observedAvailability(policy.ownedProcessAvailability);
+  }
   if (kind === "application") return { reason: "available", remediation: null };
   if (kind === "pcap-provider" || kind === "flutter-provider")
     return { reason: "available", remediation: null };
@@ -839,6 +867,12 @@ const ownerProbeAvailability = (
 ): Availability => {
   if (observation === undefined)
     return { reason: "provider_missing", remediation: missingRemediation };
+  return observedAvailability(observation);
+};
+
+const observedAvailability = (
+  observation: ProviderAvailability,
+): Availability => {
   if (observation.status === "available")
     return { reason: "available", remediation: null };
   return {
@@ -984,9 +1018,11 @@ const providerAvailability = ({
   kind,
   name,
   policy,
+  providerSelectionRecovery,
   isToolAdvertised,
 }: AvailabilityContext): Availability => {
-  if (kind === "enhanced") return composedAvailability(name, descriptors);
+  if (kind === "enhanced")
+    return composedAvailability(name, descriptors, providerSelectionRecovery);
   const launchFailure =
     policy.commandProviderFailures?.[name as ReverseEngineeringOperation];
   if (launchFailure !== undefined)
@@ -1012,6 +1048,7 @@ const providerAvailability = ({
     return {
       reason: "provider_missing",
       remediation:
+        (kind === "official-proxy" ? providerSelectionRecovery : undefined) ??
         "Install or configure a provider that declares this operation.",
       ...(offered === undefined ? {} : { alternatives: offered.operations }),
     };
@@ -1036,6 +1073,7 @@ const descriptorRemediation = (descriptor: UnavailableDescriptor): string =>
 const composedAvailability = (
   name: string,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  providerSelectionRecovery: string | undefined,
 ): Availability => {
   if (
     name === "binary_overview" &&
@@ -1054,8 +1092,13 @@ const composedAvailability = (
           requirements.modes,
           requirements.defaultMode,
           descriptors,
+          providerSelectionRecovery,
         )
-      : composedAvailabilityFor(requirements, descriptors).availability;
+      : composedAvailabilityFor(
+          requirements,
+          descriptors,
+          providerSelectionRecovery,
+        ).availability;
   if (name !== "trace_native_values") return result;
   const source = descriptors.get("analyze_function");
   if (source?.available !== true) return result;
@@ -1086,6 +1129,7 @@ const composedAvailability = (
 const composedAvailabilityFor = (
   requirements: CompositionRequirements,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  providerSelectionRecovery: string | undefined,
 ): {
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
@@ -1113,9 +1157,10 @@ const composedAvailabilityFor = (
       availability: {
         reason: "provider_missing",
         remediation:
-          typeof undeclared.requirement === "string"
+          providerSelectionRecovery ??
+          (typeof undeclared.requirement === "string"
             ? `Configure a provider for required operation ${undeclared.requirement}.`
-            : `Configure a provider for one of: ${undeclared.operations.join(", ")}.`,
+            : `Configure a provider for one of: ${undeclared.operations.join(", ")}.`),
       },
     };
   const unavailable = unmet[0]?.unavailable;
@@ -1140,12 +1185,14 @@ const availabilityForModes = (
   declarations: readonly AvailabilityMode[],
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
+  providerSelectionRecovery: string | undefined,
 ): Availability => {
   const failures: Exclude<Availability, { reason: "available" }>[] = [];
   const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
+      providerSelectionRecovery,
     );
     const name = mode.name;
     const missing_operations = [...missingOperations];
@@ -1165,7 +1212,9 @@ const availabilityForModes = (
       availabilityFailurePriority(right.reason),
   )[0];
   const specificFailureRemediation =
-    failure?.reason === "provider_missing" ? undefined : failure?.remediation;
+    failure?.reason === "provider_missing"
+      ? providerSelectionRecovery
+      : failure?.remediation;
   const distinctModeRemediations =
     defaultMode === undefined &&
     failures.length > 1 &&

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -76,6 +77,14 @@ export class WindowsRuntimeWriteTransientUnavailableError extends RuntimeControl
   }
 }
 
+/** Check the control used by staged source writes before admitting a worker. */
+export const windowsRuntimeWriteTransientFailure = (
+  authority: WindowsNativeAuthority,
+): WindowsRuntimeWriteTransientUnavailableError | undefined =>
+  authority.inspection.runtimeWriteTransient === true
+    ? undefined
+    : new WindowsRuntimeWriteTransientUnavailableError();
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
@@ -146,8 +155,8 @@ export class WindowsPrivateRuntime {
    */
   writeTransientFile(relativePath: string, content: string): void {
     this.#assertOpen();
-    if (this.authority.inspection.runtimeWriteTransient !== true)
-      throw new WindowsRuntimeWriteTransientUnavailableError();
+    const failure = windowsRuntimeWriteTransientFailure(this.authority);
+    if (failure !== undefined) throw failure;
     this.authority.call("runtime_write_transient", [
       this.observation.handle,
       relativePath,
@@ -174,8 +183,10 @@ export class WindowsPrivateRuntime {
     const cancel = (): void => {
       this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
     };
-    signal?.addEventListener("abort", cancel, { once: true });
+    let subscription: Disposable | undefined;
     if (signal?.aborted === true) cancel();
+    else if (signal !== undefined)
+      subscription = addAbortListener(signal, cancel);
     try {
       return snapshotSchema.parse(await pending);
     } catch (cause: unknown) {
@@ -186,7 +197,7 @@ export class WindowsPrivateRuntime {
         throw new WindowsSnapshotCancelledError(signal.reason, cause);
       throw cause;
     } finally {
-      signal?.removeEventListener("abort", cancel);
+      subscription?.[Symbol.dispose]();
       if (this.#pending === pending) this.#pending = undefined;
     }
   }

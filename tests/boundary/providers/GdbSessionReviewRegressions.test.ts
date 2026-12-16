@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 
 import { delimiter, join } from "node:path";
 
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { GdbSessionManager } from "../../../src/gdb/GdbSessionManager.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
@@ -17,6 +17,7 @@ import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+import { OwnedDebuggerSessionRegistry } from "../../../src/process/OwnedDebuggerSessionRegistry.js";
 import { waitForTestPidFile } from "../../support/process/pidFile.js";
 import { waitForPosixProcessStopped } from "../../support/process/observePosixProcess.js";
 import { testWaitDeadline } from "../../support/testWait.js";
@@ -809,6 +810,9 @@ process.stdin.on("data", (chunk) => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const pending = manager.execute(
       started.value.session_id,
       "shell sleep 600",
@@ -1151,9 +1155,11 @@ process.stdin.on("data", (chunk) => {
   },
 );
 
-it.skipIf(process.platform === "win32")(
-  "preserves the GDB cleanup failure when a running command is cancelled",
-  async () => {
+it
+  .skipIf(process.platform === "win32")
+  .each(["running", "late-queued"] as const)(
+  "records the GDB cleanup failure once when a %s command is cancelled",
+  async (stage) => {
     directory = await mkdtemp(
       join(tmpdir(), "rea-gdb-cancel-cleanup-failure-"),
     );
@@ -1192,22 +1198,40 @@ setTimeout(() => process.exit(0), 250);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     const controller = new AbortController();
-    const execution = manager.execute(
-      started.value.session_id,
-      "shell sleep 600",
-      controller.signal,
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
+    const reason = { stage };
+    const retained = vi.spyOn(
+      OwnedDebuggerSessionRegistry.prototype,
+      "retainCleanupFailure",
     );
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 30));
-    controller.abort();
-
-    const cancelled = await execution;
-
-    expect(cancelled.ok).toBe(false);
-    if (!cancelled.ok) {
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-      expect(cancelled.error.cleanup?.reason).toContain(
-        "simulated debugger cleanup failure",
+    try {
+      const execution = manager.execute(
+        started.value.session_id,
+        "shell sleep 600",
+        controller.signal,
       );
+      if (stage === "running") {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 30));
+        controller.abort(reason);
+      } else {
+        // The prior turn resolves first, then cancellation lands before the request subscribes.
+        queueMicrotask(() => controller.abort(reason));
+      }
+
+      const cancelled = await execution;
+      expect(cancelled.ok).toBe(false);
+      if (!cancelled.ok) {
+        expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+        expect(cancelled.error.cause).toBe(reason);
+        expect(cancelled.error.cleanup?.reason).toContain(
+          "simulated debugger cleanup failure",
+        );
+      }
+      expect(retained).toHaveBeenCalledTimes(1);
+    } finally {
+      retained.mockRestore();
     }
   },
 );

@@ -377,7 +377,6 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
 
 type TarParse = {
   readonly entries: DebTarEntry[];
-  readonly files: ReadonlyMap<string, Uint8Array>;
   readonly error?: DebPackageReadFailure;
   /** Entry names or link targets that are not UTF-8. */
   readonly undecodableNames: number;
@@ -405,12 +404,11 @@ const parseTar = (
     readonly resource: "max_control_bytes" | "max_data_bytes";
     readonly maximum: number;
   },
+  fileBodies?: Map<string, Uint8Array>,
 ): TarParse => {
   const entries: DebTarEntry[] = [];
-  const files = new Map<string, Uint8Array>();
   const result = {
     entries,
-    files,
     undecodableNames: 0,
     trailingNonZeroBytes: 0,
   };
@@ -703,7 +701,8 @@ const parseTar = (
       group,
       link_target: type === "symlink" || type === "hardlink" ? link : null,
     });
-    if (type === "file") files.set(path.length === 0 ? "." : path, payload);
+    if (type === "file")
+      fileBodies?.set(path.length === 0 ? "." : path, payload);
     longname = undefined;
     longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
@@ -893,13 +892,13 @@ interface ParsedControl {
 }
 
 const parseControl = (
-  tar: TarParse,
+  files: ReadonlyMap<string, Uint8Array>,
   issues: DebPackageIssue[],
   limitations: string[],
 ): ParsedControl => {
   // Only the first paragraph describes the package; stop there so a control
   // file of many small paragraphs never builds one map for each of them.
-  const bytes = tar.files.get("control");
+  const bytes = files.get("control");
   const text =
     bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
   const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
@@ -918,12 +917,8 @@ const parseControl = (
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
-    if (parsed.upstream.length === 0 || parsed.revision === "")
-      addControlIssue(
-        "Version",
-        "Version has an empty upstream version or Debian revision.",
-      );
-    else version = parsed;
+    version = parsed.version;
+    if (parsed.issue !== null) addControlIssue("Version", parsed.issue);
   }
   const installedText = textField("installed-size");
   let installed_size: number | null = null;
@@ -992,10 +987,10 @@ const parseControl = (
       return [field, parsed.groups];
     }),
   ) as DebControl["relationships"];
-  const conffiles = listedFile(tar.files, "conffiles");
-  const md5sums = listedFile(tar.files, "md5sums");
+  const conffiles = listedFile(files, "conffiles");
+  const md5sums = listedFile(files, "md5sums");
   const scripts = DEB_MAINTAINER_SCRIPTS.flatMap((name) => {
-    const bytes = tar.files.get(name);
+    const bytes = files.get(name);
     return bytes === undefined
       ? []
       : [{ name, interpreter: interpreterLine(bytes), bytes: bytes.length }];
@@ -1221,15 +1216,17 @@ export const parseDebPackage = async (
         signal,
       );
       examined_control_bytes = expanded.length;
+      const controlFiles = new Map<string, Uint8Array>();
       controlTar = parseTar(
         expanded,
         input.max_control_entries,
         controlMember.name,
         { resource: "max_control_bytes", maximum: input.max_control_bytes },
+        controlFiles,
       );
       noteTrailingBytes(controlTar, controlMember.name);
-      if (controlTar.entries.length > 0 || controlTar.files.size > 0) {
-        const parsedControl = parseControl(controlTar, issues, limitations);
+      if (controlTar.entries.length > 0) {
+        const parsedControl = parseControl(controlFiles, issues, limitations);
         control = parsedControl.control;
         controlFilePresent = parsedControl.controlFilePresent;
         md5sumsText = parsedControl.md5sumsText;

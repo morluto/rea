@@ -27,8 +27,7 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/cache-retention.yml",
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs. The readiness journey
-// analyzes the built C fixture as well as its own applications.
+// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -96,6 +95,19 @@ const DOCS_AND_CODE_INPUTS = [
   "scripts/lib/catalog-core.*",
   "scripts/lib/catalog-cli.*",
 ];
+// Commands the documentation job runs directly or through its npm scripts.
+const DOCS_CHECK_SCRIPTS = [
+  "artifacts:error-schema",
+  "artifacts:managed-evidence",
+  "artifacts:product-catalog",
+  "docs:check",
+  "docs:check:built",
+  "docs:build",
+  "docs:generate",
+  "docs:prepare",
+  "test:local",
+  "verify:docs:routes",
+];
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
 
@@ -129,10 +141,15 @@ const changedTestMayGateDarwin = (repository, head, files) => {
   );
   if (changedTests.length === 0) return undefined;
   const present = new Set(repository.listFiles(head, []));
-  const sources = repository.readFiles(
+  return firstDarwinCandidate(
+    repository,
     head,
     changedTests.filter((file) => present.has(file)),
   );
+};
+
+const firstDarwinCandidate = (repository, revision, files) => {
+  const sources = repository.readFiles(revision, files);
   for (const [file, source] of sources)
     if (mayGateTestToDarwin(source)) return file;
   return undefined;
@@ -183,6 +200,10 @@ export function planChanges(request, repository) {
         tsrs: metadata.devDependencies?.tsrs,
       },
     });
+    const lifecycleChanged = (name) =>
+      [name, `pre${name}`, `post${name}`].some(
+        (key) => beforeScripts?.[key] !== afterScripts?.[key],
+      );
     const compilerScripts = [
       "compile",
       "typecheck",
@@ -191,13 +212,17 @@ export function planChanges(request, repository) {
       "test:prepare",
       "docs:prepare",
       "verify:frida:bindings",
-    ].flatMap((name) => [name, `pre${name}`, `post${name}`]);
+    ];
     selected.package ||=
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
-      compilerScripts.some(
-        (name) => beforeScripts?.[name] !== afterScripts?.[name],
-      );
+      compilerScripts.some(lifecycleChanged);
+    // The metadata fallback selects only code and runtime on fast PRs.
+    selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
+      lifecycleChanged,
+    );
+    selected.readiness ||= lifecycleChanged("verify:readiness");
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       full("Package metadata or dependencies changed");
       return;
@@ -391,10 +416,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) {
-      selected.fixtures = true;
-      selected.readiness = true;
-    }
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
     if (file.startsWith("tests/")) return;
     if (SHARED_BOUNDARY.test(file)) {
       full(`Shared boundary: ${file}`);
@@ -487,6 +509,8 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
+  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
+  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -518,22 +542,14 @@ export function planChanges(request, repository) {
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
-  // Linux may skip every module of a selection that may all be gated to
-  // macOS; the macOS lane runs each gated module, so the plan selects it.
-  if (
-    !selected.apple &&
-    testSelection.mode === "selected" &&
-    testSelection.files.length > 0
-  ) {
-    const sources = repository.readFiles("HEAD", testSelection.files);
-    if (
-      testSelection.files.every((file) =>
-        mayGateTestToDarwin(sources.get(file) ?? ""),
-      )
-    ) {
+  // A portable sibling can pass on Linux while a selected macOS test never
+  // runs. Let the build confirm any candidate in the selected snapshot.
+  if (!selected.apple && testSelection.mode === "selected") {
+    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
+    if (gated !== undefined) {
       selected.apple = true;
       appleFromTestGates = true;
-      reasons.push("Every selected test may be gated to macOS");
+      reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
   const typedLintFiles =

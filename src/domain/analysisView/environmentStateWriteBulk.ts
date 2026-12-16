@@ -33,7 +33,10 @@ import {
   type WriteDraft,
   type WriteStep,
 } from "./environmentStateWriteEffects.js";
-import { integerOf, someJsonScalar } from "./environmentStateWriteValues.js";
+import {
+  integerOf,
+  someJsonScalar,
+} from "../environment/environmentStateWriteValues.js";
 import type { WriteBody, WriteResponse } from "./environmentStateWriteRules.js";
 
 /**

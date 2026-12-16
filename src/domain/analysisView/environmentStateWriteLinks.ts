@@ -1,4 +1,7 @@
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   succeeded,
@@ -17,7 +20,6 @@ import {
   scalarText,
   segmentsOf,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";
@@ -158,37 +160,46 @@ interface ShownRead {
 }
 
 /**
- * The ids a POST at `post.at` made that a type's reads show only after it began, before `until`: a
+ * Whether any returned id appears only after a POST began and before `until`. A
  * read finished before the POST began shows what was there, and one still running may show its
  * effect. A short id may be any type's, so it counts only when the type was read before the POST
  * and an item read names it after.
  */
-const freshIds = (
+const hasFreshId = (
   ids: readonly string[],
   shown: readonly ShownRead[],
   post: { readonly at: number; readonly start: number | undefined },
   until: number,
-): string[] => {
+): boolean => {
   const before = (read: ShownRead): boolean =>
     read.at < post.at &&
     read.end !== undefined &&
     post.start !== undefined &&
     read.end <= post.start;
-  const seen = shown.some(before);
-  return ids.filter((id) => {
-    const short = id.length < MIN_ID_LENGTH;
-    return (
-      (!short || seen) &&
-      !shown.some((read) => before(read) && read.ids.has(id)) &&
-      shown.some(
-        (read) =>
-          !before(read) &&
-          read.at < until &&
-          (!short || read.item) &&
-          read.ids.has(id),
+  // A completed prior read rules out an id regardless of iteration order.
+  // Track only candidates from this response, never the entire read history.
+  if (shown.length === 0) return false;
+  const candidates = new Set(ids);
+  let seen = false;
+  for (const read of shown) {
+    if (!before(read)) continue;
+    seen = true;
+    const smaller = read.ids.size < candidates.size ? read.ids : candidates;
+    for (const id of smaller) if (read.ids.has(id)) candidates.delete(id);
+    if (candidates.size === 0) return false;
+  }
+  for (const read of shown) {
+    if (read.at >= until || before(read)) continue;
+    const smaller = read.ids.size < candidates.size ? read.ids : candidates;
+    for (const id of smaller)
+      if (
+        (id.length >= MIN_ID_LENGTH || (seen && read.item)) &&
+        candidates.has(id) &&
+        read.ids.has(id)
       )
-    );
-  });
+        return true;
+  }
+  return false;
 };
 
 /** A successful POST and the ids its response named. */
@@ -278,8 +289,7 @@ export const creationLimit = (
     const at = reads.position(creation.record);
     if (at >= end) break;
     const post = { at, start: reads.chronology.startMs(creation.record) };
-    if (freshIds(creation.ids, shown, post, end).length > 0)
-      return creation.record;
+    if (hasFreshId(creation.ids, shown, post, end)) return creation.record;
   }
   return undefined;
 };

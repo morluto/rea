@@ -146,3 +146,35 @@ it("reports the actual walk checkpoint cancellation with the exact caller reason
     throw new Error("expected actual checkpoint cancellation");
   expect(failure.cause).toBe(reason);
 });
+
+it("counts a selected subtree only once when the home root includes it", async () => {
+  const home = await createTestTempDirectory("desktop-overlap-");
+  const selected = join(home, "settings");
+  await mkdir(selected);
+  const file = join(selected, "prefs");
+  await writeFile(file, "state");
+  for (const roots of [
+    [home, selected],
+    [selected, home],
+    [home, selected, home],
+  ]) {
+    const walk = await walkHomeState(roots, [], 3);
+    expect(walk.truncated).toBe(false);
+    expect(walk.entries.size).toBe(3);
+    expect(walk.listed).toEqual(new Set(roots));
+    expect(walk.roots).toEqual(new Set(roots));
+  }
+});
+
+it("observes cancellation while reading a file-only root", async () => {
+  const path = join(await createTestTempDirectory("desktop-single-"), "state");
+  await writeFile(path, "value");
+  const caller = new AbortController();
+  const pending = walkHomeState([path], [], 1, caller.signal);
+  const reason = new Error("cancel file checkpoint");
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});

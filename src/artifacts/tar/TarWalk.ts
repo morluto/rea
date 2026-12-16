@@ -266,8 +266,8 @@ const countTrailingNonZero = async (
 };
 
 /**
- * Walk tar headers from the start of the stream. Member data is skipped, not
- * read. A header that fails after the first one, or data that ends early,
+ * Walk tar headers from the start of the stream. The walk advances past member
+ * data without decoding it. A later invalid header or data that ends early
  * stops the walk with partial members and an explicit end state rather than
  * a refusal; the first header must be valid.
  */

@@ -66,6 +66,20 @@ describe("streamed JSON representation", () => {
     );
   });
 
+  it("preserves repeated escaped keys around long and unique row keys", () => {
+    const key = '名"\n\\😀';
+    const rows = [
+      { [key]: 1 },
+      ...Array.from({ length: 1024 }, (_, index) => ({
+        ["field-" + String(index)]: index,
+      })),
+      { ["k".repeat(8191) + "😀"]: true },
+      { [key]: 2 },
+    ];
+    expectNativeJson(rows);
+    expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
+  });
+
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {
     const shared = { z: -0, a: [1e-7, 1e30, "雪😀"] };
     const ownKeys: unknown = JSON.parse(

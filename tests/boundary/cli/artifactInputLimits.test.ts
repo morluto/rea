@@ -96,7 +96,8 @@ exit 1
           );
           expect(refusal.remediation.action).not.toContain("Pass a larger");
         } else {
-          expect(refusal.remediation.action).not.toContain("--");
+          expect(refusal.remediation.action).toContain(cliFlag);
+          expect(refusal.remediation.action).toContain(`rea ${command}`);
         }
       }
       expect(refusal.remediation.action).not.toMatch(

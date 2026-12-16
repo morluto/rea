@@ -455,3 +455,32 @@ it("refuses an oversized LZMA2 dictionary in a later block of a multi-block xz s
   });
   expect(decodeCalls()).toBe(0);
 });
+
+it("cancels a stalled decoder even when an earlier listener stops propagation", async () => {
+  const compressed = compressXz(Buffer.from("hello"));
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  let cancelled = false;
+  replaceXzBindingForTests({
+    status: "ready",
+    api: {
+      compressSync: () => compressed,
+      decompressStream: () =>
+        new ReadableStream<Buffer>({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+    },
+  });
+  const reason = new Error("stop pending decode");
+  const pending = decodeXz(compressed, 4096, controller.signal);
+  controller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+  expect(cancelled).toBe(true);
+});

@@ -1307,24 +1307,6 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
   }
 });
 
-it("classifies a product archive as pkg and inventories it through the shared scan", async () => {
-  const bytes = buildProductArchive();
-  const path = await writePkg("scan.pkg", bytes);
-  const inventory = await scanCanonicalArtifactInventory(path);
-  expect(inventory.manifest.root_format).toBe("pkg");
-  expect(inventory.coverage.status).toBe("complete");
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({ kind: "macos-pkg", archive_kind: "product" });
-  expect(
-    inventory.occurrences.some(
-      (row) =>
-        row.logical_path === "Component.pkg/Payload/usr/local/rea/hello.txt",
-    ),
-  ).toBe(true);
-});
-
 it("keeps FIFO and device payload members as non-materializable declarations", async () => {
   const { reader, entries } = await entriesOf(
     buildSpecialMemberPayloadPackage(),
@@ -2838,5 +2820,112 @@ it("reads package metadata recorded before stapled tickets were recognized", asy
     expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
   } finally {
     await reader.close();
+  }
+});
+
+it("accounts for the XAR header and TOC extents before the heap", async () => {
+  const plain = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+  });
+  const header = parseXarHeader(plain);
+  if (!header.ok) throw header.error;
+  const { headerSize, tocCompressedLength, tocUncompressedLength } =
+    header.value;
+  const tocTrailing = Buffer.concat([
+    plain.subarray(0, headerSize + tocCompressedLength),
+    Buffer.alloc(64, 0x41),
+    plain.subarray(headerSize + tocCompressedLength),
+  ]);
+  tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const uncompressedMismatch = Buffer.from(plain);
+  uncompressedMismatch.writeBigUInt64BE(
+    BigInt(tocUncompressedLength + 999),
+    16,
+  );
+  const headerExtra = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  headerExtra.fill(0x42, 28, 256);
+  const headerPadding = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  const headerExtraBadToc = Buffer.from(headerExtra);
+  headerExtraBadToc.fill(0x03, 256, 256 + tocCompressedLength);
+  const cases: readonly (readonly [Buffer, readonly string[], unknown])[] = [
+    [
+      tocTrailing,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `64 byte(s) inside the declared compressed TOC extent, the first at file offset ${String(headerSize + tocCompressedLength)}, follow the TOC zlib stream and were not exposed as entries.`,
+          ],
+        },
+      ],
+    ],
+    [
+      uncompressedMismatch,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `XAR toc_length_uncompressed declares ${String(tocUncompressedLength + 999)} bytes but the inflated TOC is ${String(tocUncompressedLength)} bytes.`,
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+          ],
+        },
+      ],
+    ],
+    [headerPadding, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [plain, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [
+      headerExtraBadToc,
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            expect.stringContaining("XAR TOC zlib inflate failed"),
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra.subarray(0, 64),
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+          ],
+        },
+      ],
+    ],
+  ];
+  for (const [bytes, paths, coverage] of cases) {
+    const result = await entriesOf(bytes);
+    try {
+      expect(result.entries.map((entry) => entry.path)).toEqual(paths);
+      expect(result.coverage).toEqual(coverage);
+    } finally {
+      await result.reader.close();
+    }
   }
 });

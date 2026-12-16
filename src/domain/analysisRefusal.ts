@@ -22,6 +22,18 @@ export interface AmbiguousSelector {
   readonly candidates: readonly JsonValue[];
 }
 
+/** A launch-derived host allowance; not a REA setting or measured heap exhaustion. */
+export interface HostCapacityAdmission {
+  readonly effectiveBytes: number;
+  readonly requiredBytes: number;
+  readonly derivation: {
+    readonly source: string;
+    readonly observedBytes: number;
+    readonly simultaneousCopies: number;
+  };
+  readonly recovery: "node-heap-startup";
+}
+
 /**
  * A deliberate refusal the producer typed, attributed to the request's
  * operation. Each variant owns its recovery, so presentation needs no generic
@@ -33,6 +45,8 @@ export interface AmbiguousSelector {
  *   or per-call parameter (`AnalysisParameterLimit`) with its control, unit,
  *   range and, when the producer measured it, the minimum value
  *   (`required_value`) that admits the request.
+ * - `host_capacity`: an allowance derived from the host at launch, with its
+ *   observed capacity and launch recovery.
  * - `ambiguous_selector`: a selector that matched several candidates.
  */
 export type AnalysisRefusal =
@@ -45,6 +59,11 @@ export type AnalysisRefusal =
       readonly kind: "adjustable_budget";
       readonly operation: string;
       readonly budget: AdjustableBudget;
+    }
+  | {
+      readonly kind: "host_capacity";
+      readonly operation: string;
+      readonly capacity: HostCapacityAdmission;
     }
   | {
       readonly kind: "ambiguous_selector";
@@ -208,11 +227,25 @@ export const analysisRefusalRemediation = (
         ? `${base}${value}`
         : `${base}${value} ${ceiling.narrowing}`;
     }
-    case "adjustable_budget":
-      return adjustableBudgetRemediation(
-        adjustableBudgetFacts(refusal.operation, refusal.budget),
-        callerLifetime,
-      );
+    case "adjustable_budget": {
+      const facts = adjustableBudgetFacts(refusal.operation, refusal.budget);
+      const recovery = adjustableBudgetRemediation(facts, callerLifetime);
+      const context =
+        facts.setting === undefined
+          ? undefined
+          : analysisSettingDefinition(facts.setting).budgetRecoveryContext;
+      return context === undefined ? recovery : `${recovery} ${context}`;
+    }
+    case "host_capacity": {
+      const { capacity } = refusal;
+      const lifetime =
+        currentAnalysisRefusalSpelling().callerLifetime ?? callerLifetime;
+      const route =
+        lifetime === "invocation"
+          ? "Start the next REA invocation"
+          : "Restart REA";
+      return `${refusal.operation} needs ${String(capacity.requiredBytes)} wire bytes, above the host allowance of ${String(capacity.effectiveBytes)} bytes (source ${capacity.derivation.source}: ${String(capacity.derivation.observedBytes)} bytes divided among ${String(capacity.derivation.simultaneousCopies)} simultaneous copies). ${route} with a larger Node --max-old-space-size and retry when the resulting allowance covers the answer. ${UNCHANGED}`;
+    }
     case "ambiguous_selector": {
       const { field, candidates } = refusal.selector;
       return `Set ${fieldName(field)} to exactly one of the ${String(candidates.length)} candidates in details.refusal.candidates, then retry ${refusal.operation}. ${UNCHANGED}`;
@@ -249,6 +282,21 @@ export const analysisRefusalDetails = (
     }
     case "adjustable_budget":
       return adjustableBudgetFacts(refusal.operation, refusal.budget);
+    case "host_capacity":
+      return {
+        kind: refusal.kind,
+        operation: refusal.operation,
+        effective_value: refusal.capacity.effectiveBytes,
+        required_value: refusal.capacity.requiredBytes,
+        unit: "bytes",
+        derivation: {
+          source: refusal.capacity.derivation.source,
+          observed_bytes: refusal.capacity.derivation.observedBytes,
+          simultaneous_copies: refusal.capacity.derivation.simultaneousCopies,
+        },
+        recovery: refusal.capacity.recovery,
+        applies_at: "next_startup",
+      };
     case "ambiguous_selector":
       return {
         kind: refusal.kind,

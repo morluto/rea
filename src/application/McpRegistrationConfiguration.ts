@@ -191,6 +191,9 @@ export const prepareRegistration = async (
     [
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacy === undefined ? [] : [legacy]),
+      // Muse Code rejects a settings file without its required numeric version, so
+      // the registration writes it alongside the server row.
+      ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
     { removeShadowedMembersAt: legacy === undefined ? [] : [legacy] },
   );

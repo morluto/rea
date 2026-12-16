@@ -22,7 +22,7 @@ import type {
   WriteCall,
   WriteResponse,
 } from "./environmentStateWriteRules.js";
-import type { ClockFormat } from "./environmentStateWriteValues.js";
+import type { ClockFormat } from "../environment/environmentStateWriteValues.js";
 
 const SECONDS: ClockFormat = {
   kind: "iso",

@@ -29,6 +29,7 @@ import {
 export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
+  clientConfigurationHasRequiredVersion,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
@@ -79,7 +80,7 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationPolicy,
   clientRegistrationOwnershipRemediation,
-  setupPreservesDisabledActivation,
+  setupPreservedActivation,
   type ClientRegistration,
 } from "./ClientRegistration.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -643,15 +644,17 @@ export const readClientRegistrationInspections = async (
       const packageVersionDrift =
         packageVersion !== undefined &&
         packageVersion !== PRODUCT_IDENTITY.packageVersion;
-      // Only a target whose setup preserves the flag is a manual conflict; a
-      // native row (for example ZCode's own storage) is repaired by setup.
-      const sharedDisabledConflict =
-        activation === "disabled" &&
-        registration.enable === false &&
-        setupPreservesDisabledActivation(
-          effectiveClient,
-          effectiveClient.format,
-        );
+      const preservedActivation =
+        activation === "disabled"
+          ? setupPreservedActivation(
+              effectiveClient,
+              effectiveClient.format,
+              registration,
+            )
+          : undefined;
+      const sharedDisabledConflict = preservedActivation?.key === "enable";
+      const piDisabledConflict =
+        preservedActivation?.key === "enabled" && scope !== "project";
       const timeoutInputs =
         registrationEnvironment?.ok === true
           ? registrationEnvironment.value.timeoutInputs
@@ -701,6 +704,7 @@ export const readClientRegistrationInspections = async (
           ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
+                clientConfigurationHasRequiredVersion(parsed) &&
                 !packageVersionDrift &&
                 alignment === "aligned" &&
                 effectiveIdentity === "owned" &&
@@ -766,6 +770,9 @@ export const readClientRegistrationInspections = async (
           (duplicates.count > 0
             ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
             : undefined),
+        activationRemediation: piDisabledConflict
+          ? "Open /mcp in Pi and enable the REA server."
+          : undefined,
         approvalRemediation: ampApprovalUnknown
           ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
           : undefined,
@@ -1011,6 +1018,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly activationRemediation: string | undefined;
   readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
@@ -1026,6 +1034,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    activationRemediation,
     approvalRemediation,
     packageReference,
     advisory,
@@ -1079,7 +1088,8 @@ const configuredStatus = (input: {
         )
       : undefined);
   const activationRepair =
-    activation === "disabled" &&
+    activationRemediation ??
+    (activation === "disabled" &&
     (scope === "project" ||
       launcherScope === "project" ||
       activationScope === "project")
@@ -1088,7 +1098,7 @@ const configuredStatus = (input: {
           activationConfigPath ?? configPath,
           activationScope ?? scope,
         )
-      : undefined;
+      : undefined);
   const repairs = [
     ...new Set(
       [launcherRepair, activationRepair, approvalRemediation].filter(

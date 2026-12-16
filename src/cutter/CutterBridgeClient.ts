@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   analysisErrorWithCleanupDependencies,
@@ -1103,7 +1104,7 @@ export class CutterBridgeClient {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         connection.destroy();
         if (outcome.ok) resolve(outcome.live);
         else reject(outcome.cause);
@@ -1112,6 +1113,7 @@ export class CutterBridgeClient {
         () => settle({ ok: true, live: false }),
         REQUEST_TIMEOUT_MS,
       );
+      let subscription: Disposable | undefined;
       const onAbort = (): void => {
         settle({
           ok: false,
@@ -1121,7 +1123,7 @@ export class CutterBridgeClient {
           ),
         });
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      subscription = signal && addAbortListener(signal, onAbort);
       if (signal?.aborted) {
         onAbort();
         return;
@@ -1183,7 +1185,7 @@ export class CutterBridgeClient {
         if (completion !== undefined) return;
         completion = complete;
         clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         // Retain this request until its owned socket has actually closed.
         connection.destroy();
       };
@@ -1207,12 +1209,13 @@ export class CutterBridgeClient {
           `Cutter bridge request timed out after ${String(REQUEST_TIMEOUT_MS)} ms (deadlineExpired). This release has no runtime override`,
         );
       }, REQUEST_TIMEOUT_MS);
+      let subscription: Disposable | undefined;
       const onAbort = (): void => {
         rejectRequest("Cutter bridge request was cancelled", {
           reason: signal?.reason,
         });
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      subscription = signal && addAbortListener(signal, onAbort);
       if (signal?.aborted) onAbort();
       connection.once("connect", () => {
         if (completion !== undefined) return;

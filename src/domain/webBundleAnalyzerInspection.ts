@@ -2,6 +2,7 @@ import type { JavaScriptMemberMutationAllowance } from "./javascript/javascriptS
 import type { JavaScriptSemanticPrecisionInput } from "./javascript/javascriptSemanticPrecision.js";
 import {
   isBrowserNetworkRequest,
+  isNetworkRequestSpelling,
   createXhrOpenRequestQuery,
   literalFetchRequestConstructorUrl,
 } from "./javascript/javascriptNetworkRequests.js";
@@ -24,7 +25,7 @@ import {
 } from "./javascript/javascriptSemanticTraversal.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascript/javascriptSemanticAnalysis.js";
 import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticReceiverFacts.js";
-import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
 import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
   stringValue,
@@ -33,6 +34,7 @@ import {
   staticObjectProperty,
   staticObjectPropertyNames,
   unwrapJavaScriptExpression,
+  unwrapPureJavaScriptSequenceExpression,
 } from "./javascript/javascriptAstValues.js";
 import {
   STATIC_ROUTE_CALL_NAMES,
@@ -103,13 +105,15 @@ export const analyzeScript = (
   const isMapLookup = (
     node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   ): boolean => {
-    const proof = isIntrinsicMapLookup(node, index.bindings);
+    const proof = isIntrinsicKeyedCollectionLookup(node, index.bindings);
     if (proof !== undefined) return proof;
     if (!mutationFactsIndexed) {
       completeSemanticSteps(index.indexMemberMutationFactsSteps());
       mutationFactsIndexed = true;
     }
-    return isIntrinsicMapLookup(node, index.bindings, index) === true;
+    return (
+      isIntrinsicKeyedCollectionLookup(node, index.bindings, index) === true
+    );
   };
   const isXhrRequest = createXhrOpenRequestQuery(index);
   const rpc = createJavaScriptRpcScan(
@@ -319,8 +323,21 @@ const inspectNode = (
   const mapLookup = isMapLookup(node);
   const xhrRequest = isXhrRequest(node);
   const knownRequest = isBrowserNetworkRequest(node, bindings) || xhrRequest;
+  // A pure comma expression drops Navigator's receiver. Preserve the ambient
+  // method as a candidate while excluding a source-local Navigator.
+  const receiverlessBeacon =
+    name === "navigator.sendBeacon" &&
+    !t.isNewExpression(node) &&
+    t.isSequenceExpression(unwrapJavaScriptExpression(node.callee).node) &&
+    isUnmodifiedGlobalReference(
+      unwrapPureJavaScriptSequenceExpression(node.callee),
+      bindings,
+      ["navigator", "sendBeacon"],
+    );
   const networkEndpoint =
-    endpoint !== undefined && !mapLookup
+    endpoint !== undefined &&
+    !mapLookup &&
+    (knownRequest || !isNetworkRequestSpelling(name) || receiverlessBeacon)
       ? { ...endpoint, kind: knownRequest ? "endpoint" : endpoint.kind }
       : undefined;
   if (endpoint === undefined && knownRequest && !mapLookup)

@@ -3,14 +3,17 @@
 `match_native_functions` pairs two existing `list_procedures` Evidence inventories. Select `list_procedures` `detail: "summary"` to retain
 complete source rows without transferring the entire inventory. Its
 `parent_evidence_id` is the reference matching consumes.
-Targets may be opened sequentially; matching never opens a target, rereads its
-file, executes it or starts a provider. Preserve each inventory before closing its
-target, or import its Evidence bundle later. `close_binary` clears session
-records. Export each bundle before closing; after collecting both sides and
-closing the last target, import both bundles, then use their references. Keeping
-only an Evidence ID across close is insufficient. Complete inline Evidence and
-CLI `source_bundle` inputs are portable alternatives. Pass Evidence or exact
-session references as `left` and `right`:
+
+Open the two targets in sequence on one MCP connection. Keep the first
+inventory's parent ID when you call `close_binary`. It remains usable after
+you open the second target. Matching uses the inventories without opening,
+reading or executing either target or starting a provider.
+
+To [reuse the records](reference/mcp-contracts.md#retained-application-evidence-inputs)
+after a successful `reset_investigation` or on a new connection, save a bundle
+containing both inventories beforehand and import it there.
+Complete inline Evidence and CLI `source_bundle` inputs are portable alternatives.
+For retained records, replace the placeholders below with the two parent IDs.
 
 ```json
 {
