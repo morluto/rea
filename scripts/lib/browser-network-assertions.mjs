@@ -149,13 +149,16 @@ export function assertBrowserNetworkEvidence(
   // Every request is stamped when it was observed; finished ones carry the browser's duration.
   for (const request of requestEvents)
     assert.ok(
-      Number.isFinite(Date.parse(request.observed_at)),
+      typeof request.observed_at === "string" &&
+        Number.isFinite(Date.parse(request.observed_at)),
       `Request ${request.url.url} has no observation time`,
     );
   const timed = events.filter((event) => event.kind === "request-finished");
   for (const finished of timed)
     assert.ok(
-      typeof finished.elapsed_ms === "number" &&
+      Number.isFinite(finished.elapsed_ms) &&
+        finished.elapsed_ms >= 0 &&
+        typeof finished.started_at === "string" &&
         Number.isFinite(Date.parse(finished.started_at)),
       `Finished request ${finished.url.url} has no browser start or duration`,
     );
