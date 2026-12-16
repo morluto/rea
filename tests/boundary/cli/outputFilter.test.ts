@@ -76,3 +76,15 @@ it.each([
     error: { kind: "invalid_slice_bound" },
   });
 });
+
+it("parses generated key paths beyond the function argument limit", () => {
+  const count = 150_000;
+  const result = parseOutputFilter("a.".repeat(count) + "items[1].name");
+  if (!result.ok) throw new Error(result.error.kind);
+  expect(result.value[0]).toHaveLength(count + 3);
+  expect(result.value[0]?.slice(-3)).toEqual([
+    { key: "items" },
+    { index: 1 },
+    { key: "name" },
+  ]);
+});
