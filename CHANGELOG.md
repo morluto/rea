@@ -34,8 +34,6 @@
 
 - Inspect Python wheel metadata and compare members with the wheel's RECORD digests. [#19493](https://github.com/morluto/rea/pull/19493). Thanks @UzairKhalid-crypto.
 
-- Use less memory when validating large artifact inventories with distinct member paths.
-
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
 - Identify desktop crash reporting, analytics and update markers from shipped paths, with runtime presence kept unknown. [#16821](https://github.com/morluto/rea/pull/16821). Thanks @thehobbit85.

@@ -1,4 +1,5 @@
 import { isRecord } from "../kernel/isRecord.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import {
   canBorrowParsedJsonSnapshot,
@@ -683,55 +684,39 @@ const orderedInventory = (
 
 const orderOccurrences = (
   rootArtifactId: string,
-  occurrences: ArtifactOccurrence[],
+  occurrences: readonly ArtifactOccurrence[],
 ): ArtifactOccurrence[] => {
-  sortByStringKey(occurrences, "logical_path");
-  let start = 0;
-  while (start < occurrences.length) {
-    const path = occurrences[start]!.logical_path;
-    let end = start + 1;
-    while (occurrences[end]?.logical_path === path) end++;
-    if (end > start + 1) {
-      const group = orderDuplicateOccurrences(
-        rootArtifactId,
-        path,
-        occurrences.slice(start, end),
-      );
-      for (let index = start; index < end; index++)
-        occurrences[index] = group[index - start]!;
-    }
-    start = end;
+  const groups = new Map<string, ArtifactOccurrence[]>();
+  for (const occurrence of occurrences) {
+    appendToMapList(groups, occurrence.logical_path, occurrence);
   }
-  return occurrences;
-};
-
-const orderDuplicateOccurrences = (
-  rootArtifactId: string,
-  path: string,
-  group: ArtifactOccurrence[],
-): ArtifactOccurrence[] => {
-  const ordinalById = new Map<string, number>();
-  const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
-  for (let ordinal = 0; ordinal < group.length; ordinal++) {
-    // Entry kinds come from a fixed schema enum, so work stays linear in
-    // the group size without changing or guessing producer identities.
-    for (const entryKind of kinds)
-      ordinalById.set(
-        occurrenceIdForLocation({
-          rootArtifactId,
-          logicalPath: path,
-          entryKind,
-          ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
-        }),
-        ordinal,
+  return [...groups]
+    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
+    .flatMap(([path, group]) => {
+      if (group.length < 2) return group;
+      const ordinalById = new Map<string, number>();
+      const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
+      for (let ordinal = 0; ordinal < group.length; ordinal++) {
+        // Entry kinds come from a fixed schema enum, so work stays linear in
+        // the group size without changing or guessing producer identities.
+        for (const entryKind of kinds)
+          ordinalById.set(
+            occurrenceIdForLocation({
+              rootArtifactId,
+              logicalPath: path,
+              entryKind,
+              ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
+            }),
+            ordinal,
+          );
+      }
+      return group.sort(
+        (left, right) =>
+          (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
+            (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
+          compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
       );
-  }
-  return group.sort(
-    (left, right) =>
-      (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
-        (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
-      compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
-  );
+    });
 };
 
 const validateCompleteInventory = (
@@ -748,13 +733,11 @@ const validateCompleteInventory = (
     throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );
-  let previousPath: string | undefined;
-  let ordinal = 0;
+  const duplicateOrdinalByPath = new Map<string, number>();
   for (const occurrence of inventory.occurrences) {
-    const path = occurrence.logical_path;
-    ordinal = path === previousPath ? ordinal + 1 : 0;
+    const ordinal = duplicateOrdinalByPath.get(occurrence.logical_path) ?? 0;
+    duplicateOrdinalByPath.set(occurrence.logical_path, ordinal + 1);
     validateOccurrence(occurrence, inventory, nodes, occurrences, ordinal);
-    previousPath = path;
   }
   for (const edge of inventory.edges) validateEdge(edge, nodes, occurrences);
   for (const contradiction of inventory.integrityContradictions) {
