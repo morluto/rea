@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Retry recorded-crash qualification on the Ubuntu Azure archive when a package download fails after refreshing the indexes.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.

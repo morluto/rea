@@ -255,6 +255,29 @@ it.skipIf(process.platform === "win32").each([
     ],
   ],
   [
+    "noble-download-fallback",
+    "noble",
+    0,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      "install untimed",
+    ],
+  ],
+  [
+    "noble-download-fail",
+    "noble",
+    100,
+    [
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+      recordedCrashNobleRefresh,
+      recordedCrashDownload,
+    ],
+  ],
+  [
     "noble-refresh-fail",
     "noble",
     124,
@@ -334,6 +357,11 @@ it.skipIf(process.platform === "win32").each([
           *" --download-only "*)
             record_stage download
             if [[ $mode == download ]]; then return 124; fi
+            if [[ $mode == noble-download-fail ]]; then return 100; fi
+            if [[ $mode == noble-download-fallback ]] &&
+              ! grep -Fq azure.archive.ubuntu.com "$REA_APT_SOURCES_ROOT/sources.list.d/ubuntu.sources"; then
+              return 100
+            fi
             ;;
           *" --no-download "*) record_stage install ;;
           *) record_stage unexpected-install ;;
@@ -358,7 +386,7 @@ it.skipIf(process.platform === "win32").each([
     expect(lines.filter((line) => !line.startsWith("::error::"))).toEqual(
       expected,
     );
-    if (mode === "noble-fallback" || mode === "noble-refresh-fail") {
+    if (distro === "noble") {
       const rewritten = await readFile(ubuntuSources, "utf8");
       expect(rewritten).toContain(
         "URIs: http://azure.archive.ubuntu.com/ubuntu/",
