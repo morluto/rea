@@ -428,3 +428,20 @@ it.each([true, false])(
     ).toEqual({ "src/example.ts": equal });
   },
 );
+
+it.each([20, 100])(
+  "does not assign a shared artifact to ambiguous job names on run %i",
+  async (id) => {
+    const input = fixture([20], 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      return Number(args[1]) === id
+        ? [...jobs, ...jobs.map((job) => ({ ...job, conclusion: "success" }))]
+        : jobs;
+    };
+    const result = await report(input);
+    expect(result.counts.unknown).toBe(1);
+    expect(input.artifacts).not.toContain(id);
+  },
+);
