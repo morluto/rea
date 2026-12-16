@@ -1013,7 +1013,7 @@ unless `--no-include-env-values` is selected. Directory form only. See
 [OCI image layouts](../guides/artifacts/oci-image-layout.md).
 
 Scan a local file with YARA rule files you supply, using the installed `yara`
-command:
+command or YARA-X's `yr`:
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
@@ -1021,9 +1021,10 @@ rea inspect-yara-matches /absolute/path/to/sample.bin \
 ```
 
 The workflow reports matching rules with tags, metadata and string match
-offsets, bound to the SHA-256 of the file and of each rule file. Set
-`REA_YARA_COMMAND` when `yara` is not on `PATH`. A rule that does not compile
-is an input error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
+offsets, bound to the SHA-256 of the file and of each rule file. REA uses
+`REA_YARA_COMMAND` when set, else `yara` on `PATH`, else `yr` on `PATH`
+(`brew install yara-x` on macOS). A rule that does not compile is an input
+error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
 
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and

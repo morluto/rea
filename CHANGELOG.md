@@ -30,6 +30,8 @@
 
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
+- Use YARA-X for local artifact scans when classic YARA is unavailable, while honoring explicit command selection. [#19531](https://github.com/morluto/rea/pull/19531). Thanks @cameronaaron.
+
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Analyze MIPS32 Release 1 o32 relocatable objects in Ghidra when a GNU attribute declares soft-float and no ABI flags record is present. [#19544](https://github.com/morluto/rea/pull/19544). Thanks @EiNSTeiN-.
