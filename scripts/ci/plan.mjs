@@ -1,6 +1,7 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 
-import { gitRepository, planChanges } from "./change-plan.mjs";
+import { planChanges } from "./change-plan.mjs";
+import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
 
 const plan = planChanges(
@@ -12,6 +13,7 @@ const plan = planChanges(
     scheduleFast: process.env.CI_SCHEDULE_FAST === "true",
     base: process.env.BASE_SHA,
     head: process.env.HEAD_SHA,
+    commentMerge: process.env.CI_COMMENT_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
   gitRepository(),

@@ -8,8 +8,6 @@ import {
 import { parseTestSelection, testShards } from "./test-selection.mjs";
 
 const [group, ...arguments_] = process.argv.slice(2);
-// The group owns project and file selection; callers can request reporters
-// or (for project groups) shards.
 if (
   arguments_.some((argument) => /^--(?:project|exclude)(?:=|$)/u.test(argument))
 )
@@ -17,9 +15,6 @@ if (
 let runner;
 let environment = process.env;
 if (group === "selected") {
-  // `selected <k/n>` runs shard k of the plan's selected test files, by exact
-  // identity, in whichever projects own them. With REA_CI_TEST_HISTORY the CI
-  // sequencer balances the shards by main's recorded per-file durations.
   const [shard, ...rest] = arguments_;
   const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
   if (plan.mode !== "selected" || !testShards("fast", plan).includes(shard))
@@ -33,7 +28,6 @@ if (group === "selected") {
     ...rest,
     ...plan.files,
   ];
-  // Each shard writes its own blob report for the merge.
   environment = {
     ...process.env,
     VITEST_BLOB_LABEL: `selected-${shard.split("/")[0]}`,
@@ -51,11 +45,25 @@ if (group === "selected") {
     ...arguments_,
   ];
 }
+// Only the outer built runner owns the job deadline. A test can itself
+// launch another group, which must not install a competing deadline.
+const deadline =
+  group === "built" ? process.env.REA_SHARD_DEADLINE_SECONDS : undefined;
+delete process.env.REA_SHARD_DEADLINE_SECONDS;
+const remaining =
+  deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
+if (
+  remaining !== undefined &&
+  (!Number.isSafeInteger(remaining) ||
+    remaining <= 0 ||
+    remaining > 2 ** 31 - 1)
+)
+  throw new Error(
+    "Built shard deadline expired or outside the Node timer range",
+  );
 const child = spawn(
   process.execPath,
   [
-    // Reuse the development runner's POSIX process-group owner. Windows
-    // source tests must remain usable without the built native Job Object.
     ...(process.platform === "win32"
       ? []
       : [resolve("scripts/run-exclusive.mjs"), "--unlocked", process.execPath]),
@@ -64,16 +72,27 @@ const child = spawn(
   { stdio: "inherit", env: environment },
 );
 let shutdownSignal;
+const stop = (signal) => {
+  shutdownSignal ??= signal;
+  child.kill(signal);
+};
+const timer =
+  remaining === undefined
+    ? undefined
+    : setTimeout(() => {
+        console.error(
+          "[test-shard] Deadline reached, stopping built tests for cleanup",
+        );
+        stop("SIGTERM");
+      }, remaining);
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    shutdownSignal ??= signal;
-    child.kill(signal);
-  });
+  process.on(signal, () => stop(signal));
 child.once("error", (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
 child.once("close", (code) => {
+  clearTimeout(timer);
   process.exitCode =
     shutdownSignal === "SIGINT"
       ? 130

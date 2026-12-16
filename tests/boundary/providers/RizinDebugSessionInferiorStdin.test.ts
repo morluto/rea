@@ -30,13 +30,9 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 // tests prove what REA asks for and what a real child then inherits and reads.
 
 interface LauncherOptions {
-  /** Shell commands the target runs before it waits to be resumed. */
   readonly prelude?: string;
-  /** The real command the target becomes once resumed. */
   readonly target: string;
-  /** Report a ptrace row, which sends close through the Linux detach path. */
   readonly reportsInferior: boolean;
-  /** Keep the target on the debugger's own stdin despite `-R stdin=`. */
   readonly ignoresStdinProfile?: boolean;
 }
 
@@ -163,10 +159,8 @@ process.stdout.write("\\0");
 readCommands();
 `;
 
-/** Close reads target descriptors from Linux /proc. */
 const linuxIt = it.skipIf(process.platform !== "linux");
 
-/** Close inventories the target, detaches it, then reads the result back. */
 const DETACH_COMMANDS = [
   "olj",
   "e dbg.exitkills",
@@ -174,10 +168,8 @@ const DETACH_COMMANDS = [
   "olj",
   "e dbg.exitkills",
 ];
-/** A refused close stops after the inventory and exit policy, before `o-`. */
 const REFUSED_CLOSE_COMMANDS = ["olj", "e dbg.exitkills"];
 
-/** A negative PID also covers the gate reader a detached target may be waiting on. */
 const killIfRunning = (pid: number): void => {
   try {
     process.kill(pid, "SIGKILL");
@@ -191,7 +183,6 @@ const successValue = <Value>(result: Result<Value, AnalysisError>): Value => {
   return result.value;
 };
 
-/** Finish hooks run in reverse order: manager, processes, terminal, directory. */
 const createFixture = async (options: LauncherOptions): Promise<Fixture> => {
   const directory = await createTestTempDirectory("rea-rizin-stdin-");
   const paths = {
@@ -300,7 +291,6 @@ it.skipIf(process.platform === "win32")(
     const manager = createManager(
       current,
       {
-        // The launcher reports no inferior, so close needs no Linux /proc readback.
         platform: "linux",
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "3000" },
@@ -316,8 +306,6 @@ it.skipIf(process.platform === "win32")(
     });
     expect(current.terminal.output()).not.toContain("__REA_");
 
-    // Line-discipline echo shows the input once. A second copy needs `cat` to
-    // read it from the selected TTY, so the caller's input channel really works.
     current.terminal.write("rea-input-probe\n");
     await expect
       .poll(() => current.terminal.output().split("rea-input-probe").length - 1)
@@ -410,7 +398,7 @@ linuxIt("completes the one-shot CLI on a target that reads stdin", async () => {
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
-    const result = await rizinCommand(current.launcher).run({
+    const { value: result } = await rizinCommand(current.launcher).run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       args: { path: "/usr/bin/cat", command: "dr" },
@@ -461,7 +449,6 @@ linuxIt(
     await expect(manager.closeAll()).rejects.toThrow("did not stop cleanly");
     expect(manager.status(sessionId)).toBeDefined();
 
-    // The retained owner settles once the identified target and debugger end.
     const targetPid = await current.targetPid();
     killIfRunning(-targetPid);
     await expect
@@ -490,7 +477,7 @@ linuxIt(
     const previousExitCode = process.exitCode;
     process.exitCode = 0;
     try {
-      const result = await rizinCommand(current.launcher).run({
+      const { value: result } = await rizinCommand(current.launcher).run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         args: { path: "/usr/bin/cat", command: "dr" },

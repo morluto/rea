@@ -165,7 +165,6 @@ it("preserves the JEB discovery timeout when availability cleanup is incomplete"
       },
     },
   });
-  // The MCP response is a snapshot; retain the provider error to check recovery.
   const returned = await provider
     .inspectAvailability()
     .catch((cause: unknown) => cause);

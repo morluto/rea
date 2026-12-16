@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { zipEndOfCentralDirectoryCandidates } from "./zipEndOfCentralDirectory.js";
 
-// Wire sizes for the fixture and its expectations are independent of the reader.
 const CLASSIC_END_RECORD_BYTES = 22;
 const MAXIMUM_COMMENT_BYTES = 65_535;
 
@@ -59,7 +58,6 @@ it("preserves raw disk/count/Zip64 sentinel declarations from a nonzero byte win
 it("observes every exact-ending candidate latest first without resolving ambiguity", () => {
   const bytes = Buffer.alloc(CLASSIC_END_RECORD_BYTES * 3);
   record(bytes, 0, CLASSIC_END_RECORD_BYTES * 2);
-  // Decoy EOCD signature inside the outer comment whose declared comment does not end the archive.
   record(bytes, CLASSIC_END_RECORD_BYTES, 1);
   record(bytes, CLASSIC_END_RECORD_BYTES * 2, 0);
   expect(

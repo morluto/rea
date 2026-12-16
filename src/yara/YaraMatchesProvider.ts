@@ -7,7 +7,9 @@ import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 
 import {
   YARA_COMMAND_REMEDIATION,
+  YARA_IMPLEMENTATION_IDENTITIES,
   YARA_PROVIDER_IDENTITY,
+  yaraImplementationOf,
 } from "./YaraProviderIdentity.js";
 import {
   parseYaraDiagnostics,
@@ -15,8 +17,14 @@ import {
   YaraMatchOutputParser,
   type YaraCompileErrorKind,
   type YaraDiagnostics,
+  type YaraOutputParser,
   type YaraParsedMatches,
 } from "./YaraOutput.js";
+import {
+  parseYaraXDiagnostics,
+  YARA_X_PRINTED_MATCH_BYTES,
+  YaraXMatchOutputParser,
+} from "./YaraXOutput.js";
 import {
   createYaraIncludeScanner,
   type YaraIncludeScan,
@@ -91,6 +99,7 @@ import {
   YARA_FILE_BYTES,
   yaraFileBytesLimit,
   type InspectYaraMatchesInput,
+  type YaraImplementation,
   type YaraMatches,
   type YaraScanSettings,
 } from "../domain/yara/yaraMatches.js";
@@ -98,26 +107,20 @@ import type {
   YaraMatchesPort,
   YaraScanRequest,
 } from "../ports/yara/YaraMatchesPort.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import type {
+  ExecutionOptions,
+  ProviderIdentity,
+} from "../ports/AnalysisProvider.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 const OPERATION = INSPECT_YARA_MATCHES_OPERATION;
 const PROVIDER_ID = YARA_PROVIDER_IDENTITY.id;
-/** Names the admission whose byte limit refused a selected file. */
 const YARA_SCAN_FORMAT = "yara-scan";
 
-/**
- * yara options: print matching strings with their lengths, metadata and
- * tags, and suppress console-module output so stdout carries only matches.
- */
-const BASE_ARGUMENTS = ["-s", "-L", "-m", "-g", "-q"] as const;
-
-/** Starts the yara process under owned supervision; tests substitute one. */
 export type YaraLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** The executable to launch, or why the configured command cannot be used. */
 export type YaraCommandSelection = () => Result<string, AnalysisError>;
 
 export interface YaraMatchesProviderOptions {
@@ -131,27 +134,23 @@ export interface YaraMatchesProviderOptions {
   readonly openSnapshotFile?: (path: string) => Promise<FileHandle>;
 }
 
-/** The selected file a failed phase was reading. */
 interface ReadPhase {
   readonly path: string;
   readonly field: RequestField;
   readonly description: string;
 }
 
-/** One selected file's completed digest and byte count before later failures. */
 interface CompletedFileIdentity {
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
 }
 
-/** Completed admitted file identities accumulated during one scan call. */
 interface CompletedAdmittedFiles {
   readonly rules: Map<number, CompletedFileIdentity>;
   target: CompletedFileIdentity | undefined;
 }
 
-/** One selected file staged into the private snapshot with its hashed identity. */
 interface StagedSnapshotFile {
   readonly callerPath: string;
   readonly snapshotPath: string;
@@ -160,42 +159,97 @@ interface StagedSnapshotFile {
   readonly state: BigIntStats;
 }
 
-/** Owned snapshot inputs passed to yara and mapped back to caller paths. */
 interface StagedScanInputs {
   readonly target: StagedSnapshotFile;
   readonly rules: readonly StagedSnapshotFile[];
   readonly fastScan: boolean;
 }
 
-/**
- * The namespace every rule file is compiled into. yara 4 reads a rule
- * argument as a file path, relative to its working directory, when that
- * file exists, and otherwise splits it at the first `:` into NAMESPACE:FILE.
- * With this prefix and the working directory at the filesystem root, the whole
- * argument names no file, so yara takes the explicit namespace and reads the
- * rest of the argument verbatim as the snapshot path even if TMPDIR contains `:`.
- */
+interface DialectDiagnostics extends YaraDiagnostics {
+  readonly reportedErrors: readonly string[];
+}
+
+interface YaraDialect {
+  readonly implementation: YaraImplementation;
+  readonly label: string;
+  readonly outputUnit: string;
+  readonly arguments: (staged: StagedScanInputs) => readonly string[];
+  readonly parser: (scannedPath: string, maxListed: number) => YaraOutputParser;
+  readonly diagnostics: (
+    stderr: string,
+    staged: StagedScanInputs,
+  ) => DialectDiagnostics;
+  /** The limitation that names the implementation REA ran. */
+  readonly implementationLimitation: string;
+  /** The limitation that says how far `data` and `length` can be trusted. */
+  readonly dataLimitation: string;
+}
+
 const RULE_NAMESPACE = "rea";
 
-/** The argv yara receives; every snapshot path is absolute, so none parses as an option. */
-const yaraArguments = (staged: StagedScanInputs): readonly string[] => [
-  ...BASE_ARGUMENTS,
-  ...(staged.fastScan ? ["-f"] : []),
-  ...staged.rules.map((rule) => `${RULE_NAMESPACE}:${rule.snapshotPath}`),
-  staged.target.snapshotPath,
-];
+const ruleArguments = (staged: StagedScanInputs): readonly string[] =>
+  staged.rules.map((rule) => `${RULE_NAMESPACE}:${rule.snapshotPath}`);
 
-/**
- * yara 4.x `cli/yara.c` ends through `exit_with_code(EXIT_FAILURE)` for compile
- * errors, `--fail-on-warnings` and scan errors, and C's EXIT_FAILURE is 1.
- */
+const YARA_DIALECTS: Readonly<Record<YaraImplementation, YaraDialect>> = {
+  yara: {
+    implementation: "yara",
+    label: "yara",
+    outputUnit: "line",
+    arguments: (staged) => [
+      "-s",
+      "-L",
+      "-m",
+      "-g",
+      "-q",
+      ...(staged.fastScan ? ["-f"] : []),
+      ...ruleArguments(staged),
+      staged.target.snapshotPath,
+    ],
+    parser: (scannedPath, maxListed) =>
+      new YaraMatchOutputParser(scannedPath, maxListed),
+    diagnostics: (stderr, staged) => ({
+      ...parseYaraDiagnostics(
+        stderr,
+        staged.target.snapshotPath,
+        ruleSnapshotPaths(staged),
+      ),
+      reportedErrors: [],
+    }),
+    implementationLimitation:
+      "REA ran the selected command as YARA 4.x (yara), chosen by its file name; its version is not observed.",
+    dataLimitation:
+      "String data is yara's display text of at most the first 512 matched bytes, and yara 4.x reports a longer match's length as 512; read file_offset and length from the artifact for the bytes yara kept.",
+  },
+  "yara-x": {
+    implementation: "yara-x",
+    label: "yr",
+    outputUnit: "record",
+    arguments: (staged) => [
+      "scan",
+      "--output-format=ndjson",
+      `--print-strings=${String(YARA_X_PRINTED_MATCH_BYTES)}`,
+      "--print-meta",
+      "--print-tags",
+      "--disable-console-logs",
+      ...(staged.fastScan ? ["--fast-scan"] : []),
+      ...ruleArguments(staged),
+      staged.target.snapshotPath,
+    ],
+    parser: (scannedPath, maxListed) =>
+      new YaraXMatchOutputParser(scannedPath, maxListed),
+    diagnostics: (stderr, staged) =>
+      parseYaraXDiagnostics(stderr, staged.target.snapshotPath),
+    implementationLimitation:
+      "REA ran the selected command as YARA-X (yr), chosen by its file name; its version is not observed.",
+    dataLimitation: `String data is yr's display text of at most the first ${String(YARA_X_PRINTED_MATCH_BYTES)} matched bytes, followed by " ... N more bytes" when longer; length is the full match length, so read file_offset and length from the artifact for the exact bytes.`,
+  },
+};
+
 const YARA_EXIT_FAILURE = 1;
 
-/** The rule file paths yara was given, as it names them in diagnostics. */
 const ruleSnapshotPaths = (staged: StagedScanInputs): readonly string[] =>
   staged.rules.map((rule) => rule.snapshotPath);
 
-/** The selected rule file yara named in a compile error, if it is one. */
 const ruleFileIndex = (staged: StagedScanInputs, source: string): number => {
   const prefix = `${RULE_NAMESPACE}:`;
   const named = source.startsWith(prefix)
@@ -204,7 +258,6 @@ const ruleFileIndex = (staged: StagedScanInputs, source: string): number => {
   return staged.rules.findIndex((rule) => rule.snapshotPath === named);
 };
 
-/** Replace internal snapshot paths with the caller's selected paths in yara text. */
 const restoreCallerPaths = (text: string, staged: StagedScanInputs): string => {
   let restored = text;
   for (const rule of staged.rules) {
@@ -218,15 +271,6 @@ const restoreCallerPaths = (text: string, staged: StagedScanInputs): string => {
   );
 };
 
-/**
- * Pre-flight path checks that cannot be expressed in the portable schema:
- * - yara prints one match per line and names the scanned path on each rule
- *   line, so a line break in a selected path makes its output ambiguous.
- * - On Windows, the child runs from the scanned path's root (for example
- *   `D:\`). A drive-relative rooted path such as `\rules\packers.yar` would
- *   resolve against REA's current drive when hashing and against the child's
- *   drive when yara opens it, so Windows paths must be drive-qualified or UNC.
- */
 const pathInputRefusal = (
   input: InspectYaraMatchesInput,
   platform: NodeJS.Platform,
@@ -286,11 +330,6 @@ const pathInputRefusal = (
   );
 };
 
-/**
- * yara reads an included file while it compiles, outside the hashed snapshot,
- * so its rules would not be bound to this Evidence. A selected rule file with
- * an `include` directive is refused before yara starts.
- */
 const ruleIncludeRefusal = (
   input: InspectYaraMatchesInput,
   scans: readonly YaraIncludeScan[],
@@ -341,7 +380,6 @@ const ruleIncludeRefusal = (
   );
 };
 
-/** The repair each kind of compile error needs, in the order they are reported. */
 const COMPILE_ERROR_REMEDIATION: Readonly<
   Record<YaraCompileErrorKind, string>
 > = {
@@ -355,7 +393,6 @@ const COMPILE_ERROR_REMEDIATION: Readonly<
   other: "Fix the reported rule source, or remove that file from rule_paths.",
 };
 
-/** One repair sentence per kind present, then the retry. */
 const compileRemediation = (diagnostics: YaraDiagnostics): string =>
   [
     ...new Set(
@@ -366,7 +403,6 @@ const compileRemediation = (diagnostics: YaraDiagnostics): string =>
     "Then retry.",
   ].join(" ");
 
-/** Lines yara wrote that match no documented form, kept for the caller. */
 const unrecognizedDiagnostics = (
   diagnostics: YaraDiagnostics,
   staged: StagedScanInputs,
@@ -379,8 +415,8 @@ const unrecognizedDiagnostics = (
         ),
       };
 
-/** A rule source yara refused to compile is the caller's selection. */
 const ruleCompileError = (
+  dialect: YaraDialect,
   diagnostics: YaraDiagnostics,
   staged: StagedScanInputs,
   details: AnalysisErrorOptions,
@@ -413,7 +449,7 @@ const ruleCompileError = (
     {
       ...details,
       conformsToInputContract: true,
-      userMessage: `yara could not compile the selected rules: ${issues.map((issue) => issue.message).join("; ")}`,
+      userMessage: `${dialect.label} could not compile the selected rules: ${issues.map((issue) => issue.message).join("; ")}`,
       remediationAction: compileRemediation(diagnostics),
       diagnostics: {
         ...details.diagnostics,
@@ -425,8 +461,8 @@ const ruleCompileError = (
   );
 };
 
-/** What one yara outcome means; owner-observed facts are shared. */
 const yaraOutcomeContext = (
+  dialect: YaraDialect,
   staged: StagedScanInputs,
   settings: YaraScanSettings,
   command: string,
@@ -444,7 +480,7 @@ const yaraOutcomeContext = (
     ),
   },
   outputLimit: {
-    reason: `yara output exceeded max_output_bytes (${String(settings.max_output_bytes.value)} bytes on stdout or stderr).`,
+    reason: `${dialect.label} output exceeded max_output_bytes (${String(settings.max_output_bytes.value)} bytes on stdout or stderr).`,
     limits: { max_output_bytes: settings.max_output_bytes.value },
     recovery: { retryable: false },
     limit: analysisSettingLimit(
@@ -470,12 +506,10 @@ const yaraOutcomeContext = (
     );
   },
   dialect: (outcome, details, unclassified) => {
-    const diagnostics = parseYaraDiagnostics(
+    const diagnostics = dialect.diagnostics(
       outcome.output?.snapshot.stderr.text ?? "",
-      staged.target.snapshotPath,
-      ruleSnapshotPaths(staged),
+      staged,
     );
-    // yara exits EXIT_FAILURE after printing why it refused the rules or the file.
     const reported =
       outcome.kind === "exited" &&
       outcome.exitCode === YARA_EXIT_FAILURE &&
@@ -483,7 +517,7 @@ const yaraOutcomeContext = (
       !outcome.stopRequested &&
       outcome.output?.truncated === false;
     if (reported && diagnostics.compileErrors.length > 0)
-      return ruleCompileError(diagnostics, staged, details);
+      return ruleCompileError(dialect, diagnostics, staged, details);
     return unclassified({
       diagnostics: {
         ...(diagnostics.scanErrors.length === 0
@@ -499,11 +533,6 @@ const yaraOutcomeContext = (
   },
 });
 
-/**
- * Classify one yara run through the shared command outcome owner and move
- * any unresolved process cleanup to the provider scope, which retries it
- * before the next scan and on close.
- */
 const yaraCommandFailure = (
   cause: unknown,
   context: ProviderOutcomeContext,
@@ -522,6 +551,7 @@ interface CompletedScan {
 }
 
 const buildYaraMatchesReport = (
+  dialect: YaraDialect,
   input: InspectYaraMatchesInput,
   staged: StagedScanInputs,
   settings: YaraScanSettings,
@@ -538,6 +568,7 @@ const buildYaraMatchesReport = (
     sha256: rule.sha256,
     bytes: rule.bytes,
   })),
+  implementation: dialect.implementation,
   fast_scan: input.fast_scan === true,
   matches: [...scan.parsed.matches],
   coverage: {
@@ -551,18 +582,19 @@ const buildYaraMatchesReport = (
   },
   limits: { ...settings, max_file_bytes: maxFileBytes },
   warnings: [...scan.warnings],
-  limitations: limitations(input, scan.parsed, settings),
+  limitations: limitations(dialect, input, scan.parsed, settings),
 });
 
 const limitations = (
+  dialect: YaraDialect,
   input: InspectYaraMatchesInput,
   parsed: YaraParsedMatches,
   settings: YaraScanSettings,
 ): string[] => [
-  "REA ran the caller-selected yara command; its implementation and version are not observed.",
-  "The scanned file and rule files are copied into an owned snapshot while computing their SHA-256 digests, and yara reads only those snapshot files; rule files with include directives are refused, and module data that yara reads is not bound to this Evidence.",
+  dialect.implementationLimitation,
+  `The scanned file and rule files are copied into an owned snapshot while computing their SHA-256 digests, and ${dialect.label} reads only those snapshot files; rule files with include directives are refused, and module data that ${dialect.label} reads is not bound to this Evidence.`,
   "Only matching rules are reported; a rule that is absent did not match this file under these rules.",
-  "String data is yara's display text and may be shortened; read file_offset and length from the artifact for the exact bytes.",
+  dialect.dataLimitation,
   ...(parsed.listedStringMatches < parsed.stringMatches
     ? [
         `${String(parsed.stringMatches - parsed.listedStringMatches)} of ${String(parsed.stringMatches)} string matches are counted but not listed because max_matches is ${String(settings.max_matches.value)}.`,
@@ -575,10 +607,6 @@ const limitations = (
     : []),
 ];
 
-/**
- * Per-scan cleanup owner: closes child file handles and any retained command
- * before removing the private snapshot root, and retries in that order.
- */
 class YaraScanSnapshot {
   readonly files = new ArtifactResourceScope();
   #rootClosed = false;
@@ -611,14 +639,16 @@ class YaraScanSnapshot {
   }
 }
 
-/** Runs caller-supplied YARA rules against one stable local file. */
 export class YaraMatchesProvider implements YaraMatchesPort {
   readonly identity = YARA_PROVIDER_IDENTITY;
+
+  evidenceProvider(implementation: YaraImplementation): ProviderIdentity {
+    return YARA_IMPLEMENTATION_IDENTITIES[implementation];
+  }
   readonly #resources = new ArtifactResourceScope();
 
   constructor(readonly options: YaraMatchesProviderOptions) {}
 
-  /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
     return closeArtifactScope(
       this.#resources,
@@ -638,6 +668,8 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     if (refusal !== undefined) return err(refusal);
     const command = this.options.selectCommand();
     if (!command.ok) return err(command.error);
+    const dialect =
+      YARA_DIALECTS[yaraImplementationOf(command.value, platform)];
     let phase: ReadPhase | undefined;
     const completedFiles: CompletedAdmittedFiles = {
       rules: new Map(),
@@ -656,6 +688,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
             kind: "completed",
             value: await this.#inspectInSnapshot(
               snapshot,
+              dialect,
               command.value,
               input,
               settings,
@@ -811,7 +844,6 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     signal: AbortSignal | undefined,
     snapshot: YaraScanSnapshot,
     options?: {
-      /** Sees every byte staged, unchanged, in order. */
       readonly observe?: (chunk: Buffer) => void;
       readonly onIdentity?: (identity: {
         readonly path: string;
@@ -895,6 +927,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
 
   async #inspectInSnapshot(
     snapshot: YaraScanSnapshot,
+    dialect: YaraDialect,
     command: string,
     input: InspectYaraMatchesInput,
     settings: YaraScanSettings,
@@ -917,7 +950,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     const includeScans: YaraIncludeScan[] = [];
     for (const [index, path] of input.rule_paths.entries()) {
       setPhase(rulePhase(index, path));
-      const includes = createYaraIncludeScanner();
+      const includes = createYaraIncludeScanner(dialect.implementation);
       stagedRules.push(
         await this.#stageFile(
           path,
@@ -961,8 +994,6 @@ export class YaraMatchesProvider implements YaraMatchesPort {
       checkSignal: AbortSignal | undefined,
       trackPhase: boolean,
     ): Promise<void> => {
-      // Verify that neither the target snapshot nor any rule snapshot was
-      // modified while yara ran before attributing matches to their digests.
       if (trackPhase) setPhase(targetPhase);
       await assertStableArtifactState(
         stagedTarget.snapshotPath,
@@ -995,6 +1026,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         await verifySnapshots(undefined, false);
         cause.retainPartialObservation(
           buildYaraMatchesReport(
+            dialect,
             input,
             staged,
             settings,
@@ -1002,15 +1034,12 @@ export class YaraMatchesProvider implements YaraMatchesPort {
             completed,
           ),
         );
-      } catch {
-        // Keep file checks before presenting matches as a verified report:
-        // if a snapshot changed or could not be re-verified, leave only the
-        // scanned file's snapshot hash on the primary failure.
-      }
+      } catch {}
     };
     let observedScan: CompletedScan | undefined;
     try {
       const scan = await this.#scan(
+        dialect,
         command,
         staged,
         settings,
@@ -1024,6 +1053,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
       await verifySnapshots(signal, true);
       assertArtifactReadActive(signal);
       return buildYaraMatchesReport(
+        dialect,
         input,
         staged,
         settings,
@@ -1037,6 +1067,7 @@ export class YaraMatchesProvider implements YaraMatchesPort {
   }
 
   async #scan(
+    dialect: YaraDialect,
     command: string,
     staged: StagedScanInputs,
     settings: YaraScanSettings,
@@ -1044,32 +1075,52 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     signal: AbortSignal | undefined,
     onCompleted?: (scan: CompletedScan) => void,
   ): Promise<CompletedScan> {
-    const parser = new YaraMatchOutputParser(
+    const parser = dialect.parser(
       staged.target.snapshotPath,
       settings.max_matches.value,
     );
-    const context = yaraOutcomeContext(staged, settings, command);
+    const context = yaraOutcomeContext(dialect, staged, settings, command);
     const maxOutputBytes = settings.max_output_bytes.value;
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const pathApi = platform === "win32" ? win32 : posix;
-    let completed: Result<CompletedScan, AnalysisOutputError> | undefined;
+    let completed: Result<CompletedScan, AnalysisError> | undefined;
     const finalize = (
       observedSnapshot: ProviderProcessSnapshot,
-    ): Result<CompletedScan, AnalysisOutputError> => {
+    ): Result<CompletedScan, AnalysisError> => {
+      const diagnostics = dialect.diagnostics(
+        observedSnapshot.stderr.text,
+        staged,
+      );
+      if (diagnostics.reportedErrors.length > 0)
+        return err(
+          new ProviderAdapterError(PROVIDER_ID, OPERATION, {
+            userMessage: `${dialect.label} reported an error while scanning, so its matches are incomplete: ${restoreCallerPaths(diagnostics.reportedErrors[0]!, staged)}`,
+            capturedOutput: capturedProviderOutput(observedSnapshot),
+            diagnostics: {
+              command,
+              exit_code: observedSnapshot.exitCode ?? null,
+              reported_errors: diagnostics.reportedErrors.map((text) =>
+                restoreCallerPaths(text, staged),
+              ),
+              ...(diagnostics.scanErrors.length === 0
+                ? {}
+                : {
+                    scan_errors: diagnostics.scanErrors.map(({ reason }) =>
+                      restoreCallerPaths(reason, staged),
+                    ),
+                  }),
+            },
+          }),
+        );
       const parsed = parser.finish();
       if (!parsed.ok)
         return err(
           new AnalysisOutputError(
             OPERATION,
-            `yara stdout line ${String(parsed.error.line)} is not a documented match line: ${parsed.error.reason}.`,
+            `${dialect.label} stdout ${dialect.outputUnit} ${String(parsed.error.line)} is not a documented match ${dialect.outputUnit}: ${parsed.error.reason}.`,
             { capturedOutput: capturedProviderOutput(observedSnapshot) },
           ),
         );
-      const diagnostics = parseYaraDiagnostics(
-        observedSnapshot.stderr.text,
-        staged.target.snapshotPath,
-        ruleSnapshotPaths(staged),
-      );
       return ok({
         parsed: parsed.value,
         warnings: [...diagnostics.warnings, ...diagnostics.unrecognized].map(
@@ -1079,13 +1130,11 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     };
     let snapshot: ProviderProcessSnapshot;
     try {
-      // Ownership preparation has its own deadline; it does not spend yara's.
       await prepareOwnedCommand(signal);
       snapshot = await runOwnedCommand(
         {
           command,
-          arguments: yaraArguments(staged),
-          // See RULE_NAMESPACE: no relative path resolves to a rule file.
+          arguments: dialect.arguments(staged),
           cwd: pathApi.parse(staged.target.snapshotPath).root,
           runId: `rea-yara-${randomUUID()}`,
           hostEnvironment: {
@@ -1197,11 +1246,6 @@ export class YaraMatchesProvider implements YaraMatchesPort {
       cause.partialObservation !== undefined
     )
       primary.retainPartialObservation(cause.partialObservation);
-    // `primary` already names the failing `read.path`. Once the scanned target
-    // file is hashed, attribute `partialObservation` to it; if failure happened
-    // after hashing a rule file before target staging, attribute it only to
-    // that failing rule file. Keep all other completed admitted rule identities
-    // separately as `argumentObservations` so earlier rules survive later failures.
     const failingRuleIndex =
       Array.isArray(read.field) &&
       read.field[0] === "rule_paths" &&

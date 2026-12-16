@@ -15,7 +15,6 @@ const TLS = new Set([38, 39, 47]);
 const hex = (value) => `0x${value.toString(16)}`;
 const plain = (name) => name.replace(/@.*$/u, "");
 
-/** Parse GNU `readelf -l -d -r --dyn-syms -W` program, dynamic, REL and symbol facts. */
 export function parseMipsSharedReadelf(text) {
   const loads = [
     ...text.matchAll(
@@ -28,7 +27,6 @@ export function parseMipsSharedReadelf(text) {
     memorySize: Number.parseInt(match[4], 16),
   }));
   assert.ok(loads.length > 0, "Missing readelf PT_LOAD headers");
-  // readelf prints addresses as 0x-prefixed hex and counts as decimal.
   const dynamic = new Map();
   for (const match of text.matchAll(
     /^\s*0x[\da-f]+\s+\((\w+)\)\s+(0x[\da-f]+|\d+)\b/gmu,
@@ -92,7 +90,6 @@ export function parseMipsSharedReadelf(text) {
   return { loads, dynamic, symbols, relocations };
 }
 
-/** Independent reader is a bounded test prerequisite, never an REA provider. */
 export async function inspectMipsSharedReadelf(
   path,
   byteOrder,
@@ -129,10 +126,6 @@ export async function inspectMipsSharedReadelf(
   };
 }
 
-/**
- * Ghidra places the image at one constant delta from its link addresses;
- * every file-backed block inside a PT_LOAD must agree on it.
- */
 export function mipsSharedPlacementDelta(facts, mappings) {
   let delta;
   for (const block of mappings) {
@@ -157,16 +150,6 @@ export function mipsSharedPlacementDelta(facts, mappings) {
   return delta;
 }
 
-/**
- * Recompute every dynamic relocation and GOT entry from the source file and
- * GNU readelf, then require Ghidra's loaded words to match. REL32 encodes
- * A + S (S = delta for symbol zero, the symbol's placed address otherwise, or
- * its EXTERNAL block address when it is undefined). Global GOT entries hold
- * their symbol's placed address, except that an undefined function with a
- * nonzero value (its .MIPS.stubs lazy-binding stub) holds that value plus
- * delta, as glibc's elf_machine_got_rel sets it before the first call. Local
- * entries hold their original word plus delta. TLS slots stay unapplied.
- */
 export function assertMipsSharedLoad({
   facts,
   fileBytes,
@@ -189,7 +172,6 @@ export function assertMipsSharedLoad({
     return load.offset + address - load.address;
   };
   const delta = mipsSharedPlacementDelta(facts, mappings);
-  // Images without imports (the dynamic linker itself) have no EXTERNAL block.
   const external = mappings.filter((item) => item.block === "EXTERNAL");
   assert.ok(external.length <= 1, "At most one Ghidra EXTERNAL block");
   const symbolAddress = (index) => {
@@ -247,7 +229,6 @@ export function assertMipsSharedLoad({
     assert.ok(ghidra, `Ghidra relocation ${relocation.type} at ${hex(place)}`);
     const original = BigInt(read32(fileBytes, fileOffset(relocation.address)));
     if (TLS.has(relocation.type)) {
-      // Module index and TLS offsets exist only in a running process.
       assert.equal(ghidra.status, "UNSUPPORTED", `TLS status at ${hex(place)}`);
       assert.equal(
         loaded(place),
@@ -283,7 +264,6 @@ export function assertMipsSharedLoad({
   const localCount = facts.dynamic.get("MIPS_LOCAL_GOTNO");
   const firstGlobal = facts.dynamic.get("MIPS_GOTSYM");
   const globalCount = facts.dynamic.get("MIPS_SYMTABNO") - firstGlobal;
-  // Entry 0 is the lazy resolver; entry 1 is the GNU module pointer when its MSB is set.
   const reserved =
     localCount > 1 &&
     (read32(fileBytes, fileOffset(got + 4)) & 0x80000000) !== 0

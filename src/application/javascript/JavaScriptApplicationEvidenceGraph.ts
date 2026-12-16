@@ -46,7 +46,6 @@ const STATIC_APPLICATION_PRODUCERS = [
   "analyze_javascript_application",
 ] as const;
 
-/** A static application summary can stand for the graph in these fields. */
 export const applicationGraphSummaryProducers = (
   path: EvidenceInputPath,
 ): readonly string[] | undefined => {
@@ -62,7 +61,6 @@ export const applicationGraphSummaryProducers = (
   return graphInput || staticLayer ? STATIC_APPLICATION_PRODUCERS : undefined;
 };
 
-/** Supported immutable source for an application-level graph workflow. */
 export interface ApplicationGraphEvidenceSource {
   readonly evidence: Evidence;
   readonly graph: JavaScriptApplicationGraph;
@@ -74,7 +72,6 @@ export interface ApplicationGraphEvidenceSource {
   readonly semanticGraph: JavaScriptSemanticGraph | null;
 }
 
-/** Carry a subject only when it identifies the graph's root artifact. */
 export const applicationGraphSubjectTarget = (
   source: ApplicationGraphEvidenceSource,
 ): EvidenceSubjectTarget | undefined => {
@@ -99,12 +96,10 @@ export const applicationGraphSubjectTarget = (
     : undefined;
 };
 
-/** Caller-owned Evidence failed validation at the application graph boundary. */
 export interface ApplicationGraphEvidenceInputFailure {
   readonly issues: readonly AnalysisInputIssue[];
 }
 
-/** Convert typed parser issues into this workflow's caller-facing input error. */
 export const applicationGraphEvidenceInputError = (
   operation: string,
   failure: ApplicationGraphEvidenceInputFailure | EvidenceIntegrityError,
@@ -113,7 +108,6 @@ export const applicationGraphEvidenceInputError = (
     ? failure
     : new AnalysisInputError(operation, undefined, failure.issues);
 
-/** Authenticate a graph and project validation issues for the consuming workflow. */
 export const readApplicationGraph = (
   operation: string,
   input: unknown,
@@ -139,7 +133,6 @@ const ownedApplicationSources = new WeakMap<
   ApplicationGraphEvidenceSource
 >();
 
-/** Retain the producer-validated meaning of its exact immutable result snapshot. */
 export const rememberOwnedApplicationGraphEvidence = (
   evidence: Evidence,
   result: JavaScriptApplicationAnalysisResult,
@@ -160,7 +153,6 @@ export const rememberOwnedApplicationGraphEvidence = (
   return evidence;
 };
 
-/** Parse and authenticate one REA-produced JavaScript Application Graph Evidence. */
 export const parseApplicationGraphEvidence = (
   input: unknown,
   path: readonly (string | number)[] = [],
@@ -365,9 +357,14 @@ const assertResultEvidenceLinksInEnvelope = (
     | "Runtime reconciliation result"
     | "Managed application graph result",
 ): void => {
-  const unmatchedLink = resultEvidenceLinks.find(
-    (evidenceId) => !evidence.evidence_links.includes(evidenceId),
-  );
+  if (resultEvidenceLinks.length === 0) return;
+  const missing = new Set(resultEvidenceLinks);
+  for (const id of evidence.evidence_links) {
+    missing.delete(id);
+    if (missing.size === 0) return;
+  }
+  // Set iteration retains the first unmatched ID in result order.
+  const unmatchedLink = missing.values().next().value;
   if (unmatchedLink !== undefined)
     throw invalidEvidence(
       [...path, "normalized_result"],
@@ -421,7 +418,6 @@ const requireProvider = (
     );
 };
 
-/** Authenticate artifact-bound Evidence that may extend a native handoff. */
 export const parseNativeApplicationEvidence = (
   inputs: readonly unknown[],
   path: readonly (string | number)[] = [],

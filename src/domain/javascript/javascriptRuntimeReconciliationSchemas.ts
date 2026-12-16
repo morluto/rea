@@ -46,7 +46,6 @@ const normalizeRuntimeUrlPrefix = (value: string): string | null => {
   try {
     url = new URL(value);
   } catch (cause: unknown) {
-    // Invalid input is represented by the null return.
     void cause;
     return null;
   }
@@ -61,7 +60,6 @@ const normalizeRuntimeUrlPrefix = (value: string): string | null => {
   return url.href;
 };
 
-/** Caller-declared translation from an authorized runtime location to a layer. */
 const runtimeLocationMappingSchema = z.discriminatedUnion("kind", [
   runtimeFileMappingSchema,
   runtimeUrlMappingSchema,
@@ -122,7 +120,6 @@ const validateReconciliationIdentities = (
     });
 };
 
-/** Verify layer roles and source uniqueness without copying retained payloads. */
 export const runtimeReconciliationIdentitiesSchema = z
   .object({
     static_layers: z.array(
@@ -135,7 +132,6 @@ export const runtimeReconciliationIdentitiesSchema = z
   })
   .superRefine(validateReconciliationIdentities);
 
-/** Evidence-backed static layers and passive captures to reconcile. */
 export const reconcileJavaScriptRuntimeInputSchema = z
   .strictObject({
     static_layers: z.array(staticLayerSchema).min(1),
@@ -244,7 +240,6 @@ const staticLoadStateSchema = z.strictObject({
   ]),
 });
 
-/** Deterministic static/passive-runtime reconciliation with a combined JAG. */
 export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
   reconciliation_id: prefixedDigestSchema("jrr"),
   static_layers: z.array(layerSummarySchema).min(1),
@@ -273,10 +268,6 @@ export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
     limitation: nonEmptyTextSchema,
   }),
   coverage: z.strictObject({
-    /**
-     * `unknown` when a static graph's coverage is unknown or unavailable;
-     * `truncated` and `partial` are known gaps.
-     */
     status: z.enum([
       "complete-within-inputs",
       "partial",
@@ -296,7 +287,6 @@ export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
 export type ReconcileJavaScriptRuntimeInput = z.infer<
   typeof reconcileJavaScriptRuntimeInputSchema
 >;
-/** Admitted ordinary request facts; each source still needs owner authentication. */
 export type ReconcileJavaScriptRuntimeFrame =
   EvidenceRequestFrameInput<ReconcileJavaScriptRuntimeInput>;
 export type JavaScriptRuntimeReconciliationResult = z.infer<

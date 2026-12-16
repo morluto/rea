@@ -384,8 +384,6 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: { available: true },
       });
       expect(recovered.evidence_id).not.toBe(degraded.evidence_id);
-      // A successful observation remains live too. A later refusal must not
-      // be hidden by replaying the recovered dossier or its composed answer.
       failed = true;
       expect(await inspect()).toEqual(degraded);
       expect(harness.session.evidenceById(recovered.evidence_id)).toEqual(
@@ -449,7 +447,6 @@ describe("Ghidra MCP native API evidence", () => {
 
 it("retains unavailable Ghidra native API observations across live reobservation and provenance", async () => {
   const residual = "The controlled provider omitted native API boundary facts.";
-  // This wire fixture is controlled and never launches Ghidra.
   const harness = await connectGhidraMcp(
     "ghidra-native-api-unavailable-identity",
     async (operation, input) => {
@@ -593,7 +590,6 @@ describe("Ghidra parameter-list facts", () => {
         parameters: [],
         parameter_list: { basis: "signature", variadic: true },
       });
-      // No storage is claimed for the variable arguments; they stay unknown.
       expect(result.residual_unknowns).toContain(
         "Which arguments do callers pass after the 0 fixed parameter(s), and where are they stored?",
       );

@@ -30,7 +30,6 @@ export interface AndroidOtaPartitionFixture {
   readonly newHash?: Uint8Array;
   readonly oldSize?: number;
   readonly oldHash?: Uint8Array;
-  /** Exact occurrences of the singular message, for protobuf merge controls. */
   readonly oldInfoFragments?: readonly AndroidOtaPartitionInfoFixture[];
   readonly newInfoFragments?: readonly AndroidOtaPartitionInfoFixture[];
   readonly version?: string;
@@ -126,8 +125,6 @@ const partitionImage = (
       const extents =
         operation.dstExtents ??
         (dataLength === 0 ? [] : [extentForData(dataLength, blockSize)]);
-      // Size the image so the operation data covers every destination byte;
-      // only the final block may be partial.
       let remaining = operation.type === 6 ? Infinity : dataLength;
       let end = 0;
       for (const extent of extents) {
@@ -360,7 +357,6 @@ const encodeSignatures = (
   return writer.finish();
 };
 
-/** One Signatures protobuf with a single unsigned blob. */
 export const androidOtaSignatureBlob = (
   payload = Buffer.from("sig"),
 ): Uint8Array => encodeSignatures(1, payload);

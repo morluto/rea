@@ -7,7 +7,6 @@ import { createJavaScriptRecoveryProvider } from "../../../src/composition/javas
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-/** Inject a producer through the production factory and real owned processes. */
 export const recoveryFixture = async (
   mode = "normal",
   source = "module.exports = 42;",

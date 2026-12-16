@@ -15,7 +15,6 @@ const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["inspect_native_dispatch_metadata", 3],
 ]);
 
-/** Commit a workflow result to its upstream profile and applicable semantic revision. */
 export const workflowAnalysisProfile = (
   upstream: AnalysisProfileCommitment,
   operation?: AnalysisOperation,
@@ -25,7 +24,6 @@ export const workflowAnalysisProfile = (
     workflowAnalysisProfileParameters(upstream, operation),
   );
 
-/** The owned profile shape, with null allowed when estimating its envelope. */
 export const workflowAnalysisProfileParameters = (
   upstream: AnalysisProfileCommitment | null,
   operation?: AnalysisOperation,

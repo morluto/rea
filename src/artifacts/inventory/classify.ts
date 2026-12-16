@@ -111,12 +111,10 @@ const asRootNativeFormat = (
     ? format
     : null;
 
-/** The admitted descriptor and the single owner that can confirm its close. */
 export interface RootInventorySource extends StableRegularFileDescriptor {
   readonly owner: OwnedFileHandle;
 }
 
-/** Classify a root and retain its admitted source and format facts for child inventory. */
 export const classifyAndHashRootForInventory = async (
   path: string,
   directory: boolean,
@@ -191,7 +189,6 @@ export const classifyAndHashRootForInventory = async (
         `Selected artifact exceeds byte limit (${String(initial.size)} > ${String(options.maxRootFileBytes)} bytes): ${path}`,
         { boundary: "file-size", observedBytes: BigInt(initial.size) },
       );
-    // Prior probe state can prove replacement without interpreting any bytes.
     const probes = new ArtifactEmbeddedFormatProbes(
       path,
       source,
@@ -306,10 +303,6 @@ export type EmbeddedExecutablePackageProbe =
       readonly limitations: readonly string[];
     };
 
-/**
- * Executable-branch package order for a native image.
- * Root classification and release-exposure probing both use this decision.
- */
 export const classifyEmbeddedExecutablePackage = async (
   probes: ArtifactEmbeddedFormatProbes,
   nativeFormat: string,
@@ -354,10 +347,6 @@ export const classifyEmbeddedExecutablePackage = async (
   return { status: "absent" };
 };
 
-/**
- * Whether a PE's CLI header declares a Resources directory. A directory that
- * cannot be located is refused with its reason, so extraction explains it.
- */
 export const hasEmbeddedManagedResources = async (
   probes: ArtifactEmbeddedFormatProbes,
 ): Promise<boolean> => {
@@ -451,7 +440,6 @@ const classifyRootFormat = async (
       );
     throw artifactOperationCause(cause);
   }
-  // Fill each range: a short result is end of file, not a partial host read.
   const read = createCachedPrefixReader(
     handle,
     evidence.prefix,
@@ -463,7 +451,6 @@ const classifyRootFormat = async (
       explicit,
       ...(signal === undefined ? {} : { signal }),
     });
-  // The caller's format selection decides before any other signature.
   if (espFlashSelection !== undefined) {
     const selected = await locateFlash(espFlashSelection, true);
     if (!selected.ok)
@@ -532,8 +519,6 @@ const classifyRootFormat = async (
       },
     };
   }
-  // A C3 or S3 dump begins with its bootloader, so the layout is located
-  // before the bytes are read as one ESP image.
   const flash = await locateFlash({}, false);
   if (flash.ok)
     return {
@@ -546,8 +531,6 @@ const classifyRootFormat = async (
     archiveBytes,
     signal,
   );
-  // The probe stops at its bounded prefix, so a DfuSe trailer is read from
-  // the file's own end unless the probe already observed every byte.
   const suffix =
     headerEvidence.suffix === undefined &&
     archiveBytes >= DFUSE_SUFFIX_BYTES &&
@@ -575,8 +558,6 @@ const classifyRootFormat = async (
     nativeFormat: asRootNativeFormat(format),
     malformedPe: content.malformedPe === true,
   };
-  // Only bytes no other format claims may lead a located ZIP, so an
-  // executable with an appended archive keeps its executable classification.
   if (
     (format === "file" || format === "unknown") &&
     !claimsExecutableHeader(evidence.prefix, archiveBytes) &&
@@ -649,8 +630,6 @@ const classifyRootFormat = async (
         },
         rootNativeFacts,
       };
-    // A valid cookie also proves enough bytes for a thin Mach-O identity;
-    // PE and universal Mach-O classification already require stronger proof.
     if (embedded?.format === "pyinstaller")
       return {
         admission: {
@@ -667,11 +646,7 @@ const classifyRootFormat = async (
       (await locatesQualcommMbnHashSegment(read, archiveBytes))
     )
       return { admission: "qualcomm-mbn", rootNativeFacts };
-    // An assembly that embeds manifest resources lists them; a carried
-    // package or an unresolved recognition keeps its own classification.
     if (format === "pe" && embeddedProbe.status === "absent") {
-      // A damaged CLI directory leaves the PE root; managed inspection, which
-      // leads its probes, reports the CLI header.
       const managed = await embeddedProbes.managedImage();
       if (managed.state === "located" && managed.location.resources !== null)
         return {
@@ -706,7 +681,6 @@ const classifyRootFormat = async (
   return { admission: format, rootNativeFacts };
 };
 
-/** Read exact FAT header windows missed by the bounded prefix probe. */
 const readRootFatSliceHeaders = async (
   handle: FileHandle,
   evidence: ArtifactClassificationEvidence,
@@ -728,7 +702,6 @@ const readRootFatSliceHeaders = async (
   return { ...evidence, fatSliceHeadersByOffset: sliceHeadersByOffset };
 };
 
-/** Read the missing PE record bytes requested by bounded MZ classification. */
 const readRootMzWindowsHeaderRecord = async (
   handle: FileHandle,
   evidence: ArtifactClassificationEvidence,
@@ -800,7 +773,6 @@ const readRootMzWindowsHeaderRecord = async (
   return { offset, bytes: window.subarray(0, available) };
 };
 
-/** Compare physically completed bytes before interpreting an admitted file root. */
 export const assertAdmittedRootDigest = (
   path: string,
   expected: string | undefined,

@@ -63,7 +63,6 @@ export const verifyHopperFunctionBasics = async (
   };
 };
 
-/** Check native terminal call sites across instruction, reference and dossier projections. */
 export async function verifyHopperTerminalInstructions(call) {
   const procedures = await call("list_procedures");
   const selected = procedures.filter(

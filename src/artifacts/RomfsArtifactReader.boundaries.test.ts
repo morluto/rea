@@ -43,7 +43,6 @@ const readBoundary = async (
   }
 };
 
-/** Traverse to the end, keeping what was published before any failure. */
 const traverseBoundary = async (
   path: string,
   expandedBytes?: number,
@@ -216,8 +215,6 @@ describe("RomfsArtifactReader boundaries", () => {
     const cyclic = Buffer.from(built.bytes);
     cyclic.writeUInt32BE(((loopOffset & 0xfffffff0) | 0x02) >>> 0, loopOffset);
     const cyclicPath = await writeBoundaryImage(cyclic);
-    // The entry before the cycle stays listed; the cycle ends the walk with
-    // unknown coverage rather than discarding the inventory.
     const cyclicRead = await traverseBoundary(cyclicPath);
     expect(cyclicRead.failure).toBeUndefined();
     expect(cyclicRead.paths).toEqual(["loop.txt"]);
@@ -290,18 +287,14 @@ describe("RomfsArtifactReader partial inventories", () => {
     cyclic.writeUInt32BE(dirHeader, dirHeader + 4);
     const cyclicPath = await writeBoundaryImage(cyclic);
 
-    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved hardlink
-    // target would charge 2 more, past the 10-byte budget.
     const read = await traverseBoundary(cyclicPath, undefined, {
       maxPathBytes: 10,
     });
     expect(read.paths).toEqual(["aa", "b", "c", "d"]);
     expect(read.coverage?.status).toBe("unknown");
-    // The cyclic pointer stays a limitation instead of being relabelled.
     const joined = read.coverage?.limitations.join("\n") ?? "";
     expect(joined).toMatch(/walk stopped early: .*cycle/u);
     expect(joined).toMatch(/hardlink target resolution stopped early/u);
-    // The spent path budget is the reported limit, with its recovery facts.
     expect(read.failure).toMatchObject({
       reason: "limit",
       message: "romfs expanded paths exceed the 10-byte path budget",

@@ -211,8 +211,6 @@ sdkInfo:
 });
 
 describe("parseApktoolYml Apktool 2.9+ metadata dialect", () => {
-  // Source-derived from ApkInfo.write, VersionInfo.write and YamlWriter at
-  // Apktool v2.9.0 and v2.12.1, whose string escaping matches 3.0.3.
   const yml = (version: string, versionName: string) =>
     [
       `version: ${version}`,

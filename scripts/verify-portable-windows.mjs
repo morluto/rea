@@ -27,10 +27,6 @@ const { values } = parseArgs({
 if (process.platform !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
 const directory = resolve(values.directory);
-// The delivery budget both adapters are pinned to: the sample's retained
-// summary envelope is about 12 KB and its complete analysis Evidence about
-// 40 KB, so this pin exercises the summary path on either adapter without
-// depending on the default budget.
 const pinnedDeliveryBudgetBytes = 20_480;
 const reportStage = (stage) =>
   console.error(`[portable verification] ${stage}`);
@@ -48,24 +44,16 @@ for (const [packaged, template] of [
   );
 }
 
-// This root is the child's TEMP/TMP, not a private runtime. A private root
-// keeps a DELETE handle open and would block the analysis worker from creating
-// its own PrivateRuntimeRoot beneath it on Windows.
 const fixture = await VerifierFixture.open({
   prefix: "rea-portable-verification-",
   private: false,
 });
 const workspace = fixture.path;
 const node = join(directory, "runtime/node.exe");
-// Every verification command runs under this owner, so cleanup and deadlines
-// share one lifetime instead of a second runner.
-// The inventory above verified this exact node.exe. Launch it by application
-// path so literal percent signs in the portable directory never reach cmd.exe.
 const commands = await createVerifierCommands({
   windowsNativeExecutable: node,
 });
 const entry = join(directory, "app/scripts/rea.mjs");
-// Node derives the imported entrypoint from a file URL, which canonicalizes UNC hosts.
 const registeredEntry = fileURLToPath(pathToFileURL(entry));
 let complete = false;
 let nodeSocketConnectionsDenied = false;
@@ -80,8 +68,6 @@ try {
     'require("node:net").Socket.prototype.connect = function () { throw new Error("Portable verification forbids Node network connections"); };\n',
     "utf8",
   );
-  // Remove package managers and host Node from PATH. This guard covers direct
-  // Node children only; production analysis workers strip NODE_OPTIONS.
   const environment = {
     SystemRoot: process.env.SystemRoot,
     WINDIR: process.env.WINDIR,
@@ -96,15 +82,9 @@ try {
     NODE_OPTIONS: `--require "${guard.replaceAll("\\", "/")}"`,
     npm_command: "exec",
     REA_PORTABLE_PROBE: "expanded-probe",
-    // Pin the delivery budget so both adapters deterministically deliver the
-    // retained-summary view this verification reads. The pin must sit above
-    // the summary view and below the complete analysis Evidence; at the
-    // documented minimum the summary is withheld too, and the default leaves
-    // little margin on the complete side.
     REA_AGENT_RESULT_BUDGET_BYTES: String(pinnedDeliveryBudgetBytes),
     NO_COLOR: "1",
   };
-  // Prove the preload actually reaches a child before reporting its protection.
   reportStage("Node network guard negative control");
   await assert.rejects(
     execute(
@@ -125,8 +105,6 @@ try {
       ),
   );
   nodeSocketConnectionsDenied = true;
-  // Invoke the full script path through inbox Windows PowerShell (including 5.1).
-  // The artifact is local test output; bypass policy only in this child process.
   const powershellExecutable =
     values.powershell ??
     join(
@@ -170,7 +148,6 @@ try {
       assert.match(cause.stderr, /actual hostname or a local drive path/u);
       return true;
     };
-    // Keep the launcher restriction tied to the bundled runtime's behavior.
     await assert.rejects(
       execute(
         commands,
@@ -232,8 +209,6 @@ try {
         )
       ).stdout,
     );
-  // Use the shipped launcher unchanged with a controlled child to prove argv,
-  // cleared npm context and exit-code forwarding independently of REA.
   const createLauncherProbe = async (name, source) => {
     const probe = join(workspace, name);
     await mkdir(join(probe, "runtime"), { recursive: true });
@@ -455,8 +430,6 @@ try {
       ?.state,
     "aligned",
   );
-  // A registration that still names a previous bundle is the moved-directory
-  // failure: setup must repair it or refuse, never report ready against it.
   reportStage("moved registration detection");
   const configPath = join(workspace, ".codex/config.toml");
   const registeredConfig = await readFile(configPath, "utf8");
@@ -471,7 +444,6 @@ try {
   try {
     afterMove = JSON.parse((await launcher(setupArgs)).stdout);
   } catch (cause) {
-    // A refused setup reports its plan; keep the captured JSON, if any.
     const captured =
       typeof cause === "object" && cause !== null && "stdout" in cause
         ? String(cause.stdout)
@@ -502,18 +474,12 @@ try {
     (await launcher(["analyze-javascript-application", sample, "--json"]))
       .stdout,
   );
-  // The pinned budget makes the CLI deliver the analysis as a retained
-  // Evidence view; the view's own operation and the parent it names prove
-  // which analysis produced it, and the statistics prove it examined the
-  // sample rather than merely projecting an empty view.
   assert.ok(
     cli.summary,
     "The pinned delivery budget must yield the retained-summary envelope {summary, delivery}",
   );
   assert.equal(cli.summary.operation, "inspect_analysis_view");
   assert.equal(cli.delivery?.kind, "agent-budget-summary");
-  // Proves the pinned seed reached the child; without it the shape above is
-  // incidental to the default budget.
   assert.equal(cli.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
   assert.equal(
     cli.summary.normalized_result.parent_operation,
@@ -598,8 +564,6 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
   }
   reportStage("PowerShell session working directory and output capture");
   const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
-  // Both invocations deliver the analysis as an Evidence view; compare the
-  // view itself, not the envelope, so a missing field cannot pass vacuously.
   assert.ok(relative.summary?.normalized_result);
   assert.deepEqual(
     relative.summary.normalized_result,
@@ -629,9 +593,6 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     assert.ok(payload.summary);
     assert.equal(payload.summary.operation, "inspect_analysis_view");
     assert.equal(payload.delivery?.kind, "agent-budget-summary");
-    // The MCP child is spawned by a different path, so prove the seed
-    // reached it too; without this the summary shape would still pass on
-    // the default budget and hide a regression.
     assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
     assert.equal(
       payload.summary.normalized_result.parent_operation,
