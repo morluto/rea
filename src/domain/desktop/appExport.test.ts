@@ -134,6 +134,13 @@ describe("ownedPaths", () => {
     ).toEqual([".config/GIMPshop/2.10"]);
   });
 
+  it("keeps sibling paths when collapsing descendants", () => {
+    expect(
+      ownedPaths([], ["app/a.txt", "app-backup/b.txt", "app/sub/c.txt"], []),
+    ).toEqual(["app", "app-backup"]);
+    expect(ownedPaths([], ["app//a", "app/sub/c"], [])).toEqual(["app/"]);
+  });
+
   it("owns the folder a log sits in, and a lock in the home as itself", () => {
     expect(ownedPaths([".qet/20261106.log"], [], [])).toEqual([".qet"]);
     expect(ownedPaths(["poedit.lock"], [], [])).toEqual(["poedit.lock"]);
