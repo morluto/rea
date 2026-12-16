@@ -59,7 +59,6 @@ function hasRateLimitMessage(body) {
   }
 }
 
-/** The paginated CLI leaves stdout available for retained job page JSON. */
 export function isGhRateLimitError(cause) {
   const stderr = cause?.stderr;
   if (typeof stderr !== "string") return false;

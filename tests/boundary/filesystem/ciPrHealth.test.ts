@@ -506,19 +506,24 @@ process.exitCode = response.exitCode ?? 0;
   },
 );
 
-it("rejects non-GET methods before launching the GitHub client", async () => {
+it("enforces the GitHub transport method and rate-limit cooldown", async () => {
   const fixture = await createFixture();
-  const marker = join(fixture.directory, "gh-invoked");
   const preload = join(fixture.directory, "watch-gh.cjs");
   await writeFile(
     preload,
-    `const fs = require("node:fs");
-const util = require("node:util");
+    `const util = require("node:util");
 const child = require("node:child_process");
+globalThis.ghFixture = { requests: [], failure: null };
 child.execFile = () => { throw new Error("Unexpected callback invocation"); };
-child.execFile[util.promisify.custom] = async () => {
-  fs.appendFileSync(process.env.CI_GH_CALLS, "called\\n");
-  return { stdout: "HTTP/2.0 200 OK\\n\\n{}", stderr: "" };
+child.execFile[util.promisify.custom] = async (command, args) => {
+  const fixture = globalThis.ghFixture;
+  fixture.requests.push([command, ...args]);
+  if (fixture.failure) {
+    const error = new Error("GitHub fixture rejected the request");
+    error.stdout = fixture.failure;
+    throw error;
+  }
+  return { stdout: "HTTP/2.0 200 OK\\r\\n\\r\\n{\\"ok\\":true}", stderr: "" };
 };
 require("node:module").syncBuiltinESMExports();
 `,
@@ -537,15 +542,45 @@ require("node:module").syncBuiltinESMExports();
       `
       import assert from "node:assert/strict";
       import { createGhApiRequest } from ${JSON.stringify(transport)};
-      const request = createGhApiRequest();
-      const budget = { requests: 0, startedAt: Date.now(), limitMs: 10_000 };
-      await assert.rejects(request("POST", "repos/owner/rea/pulls", budget), /read-only GET/);
-      await request("GET", "repos/owner/rea/pulls", budget);
+      const start = 100_000;
+      const budget = { requests: 0, startedAt: start, limitMs: 120_000 };
+      const endpoint = "repos/owner/rea/pulls";
+      const gh = globalThis.ghFixture;
+      await assert.rejects(createGhApiRequest({ now: () => start })("POST", endpoint, budget), /read-only GET/);
+      assert.equal(gh.requests.length, 0);
+      const scenarios = [
+        ["secondary retry time", "429 Too Many Requests", ["Retry-After: 7"], "Slow down", 7_000],
+        ["primary reset", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105"], "API rate limit exceeded", 5_000],
+        ["later of reset and retry", "403 Forbidden", ["X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 105", "Retry-After: 3"], "API rate limit exceeded", 5_000],
+        ["invalid headers", "403 Forbidden", ["Retry-After: soon", "X-RateLimit-Remaining: 0", "X-RateLimit-Reset: 99"], "API rate limit exceeded", 60_000],
+        ["missing headers", "429 Too Many Requests", [], "Slow down", 60_000],
+        ["ordinary forbidden", "403 Forbidden", ["X-RateLimit-Remaining: 9"], "Resource not accessible", 0],
+      ];
+      for (const [name, status, headers, message, delay] of scenarios) {
+        let now = start;
+        const request = createGhApiRequest({ now: () => now });
+        gh.requests.length = 0;
+        gh.failure = ["HTTP/2.0 " + status, ...headers, "", JSON.stringify({ message })].join("\\r\\n");
+        await assert.rejects(
+          request("GET", endpoint, budget),
+          delay ? /github_api_rate_limited/ : /GitHub fixture rejected/,
+          name,
+        );
+        gh.failure = null;
+        if (delay) {
+          now += delay - 1;
+          await assert.rejects(request("GET", endpoint, budget), /github_api_rate_limited/, name);
+          assert.equal(gh.requests.length, 1, name);
+          now += 1;
+        }
+        assert.deepEqual(await request("GET", endpoint, budget), { ok: true }, name);
+        const command = ["gh", "api", "--method", "GET", "--include", endpoint];
+        assert.deepEqual(gh.requests, [command, command], name);
+      }
     `,
     ],
-    { cwd: fixture.directory, env: { ...process.env, CI_GH_CALLS: marker } },
+    { cwd: fixture.directory },
   );
-  expect(await readFile(marker, "utf8")).toBe("called\n");
 });
 
 function validPull(overrides: Partial<PrCiPullRequest> = {}): PrCiPullRequest {
