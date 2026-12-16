@@ -202,8 +202,6 @@ it.each(["returned", "thrown", "synchronous"] as const)(
       const composed = delivery.mock.calls.at(-1)?.[0];
       if (composed === undefined)
         throw new Error("Expected the composed lifecycle error at delivery");
-      // The session failure did not retire its target under a retained
-      // cleanup, so its own recovery applies before any close retry.
       expect(failed.error).not.toHaveProperty("recovery");
       expect(failed.error).toMatchObject({
         code: "cleanup_incomplete",

@@ -115,12 +115,10 @@ it("projects retained GPU source facts while delivering the caller's rebound sub
     });
   }
   expect(ledger.forAnalysis(original.evidence_id)).toBe(retained);
-  // Local path metadata may be rebound before first retention or bundle import.
   const aliasLedger = new EvidenceLedger();
   expect(aliasLedger.record(selected).ok).toBe(true);
   const imported = new EvidenceLedger();
   expect(imported.import(aliasLedger.export()).ok).toBe(true);
-  // Importing metadata into an existing ledger must preserve view validity too.
   expect(ledger.import(aliasLedger.export()).ok).toBe(true);
   for (const sourceLedger of [aliasLedger, imported, ledger]) {
     const result = projectRetainedAnalysis(
@@ -416,7 +414,6 @@ it("projects a small native view from an authenticated >10 MiB retained dossier"
     { kind: "artifact-path", path: "/fixtures/large.exe" },
     { kind: "address", address: "0x401000" },
   ]);
-  // The summary describes the same function, so its envelope keeps the address.
   const summary = await inspectAnalysisView(
     { source: input.source, view: { kind: "summary" } },
     (id) => (id === parent.evidence_id ? parent : undefined),
@@ -481,7 +478,6 @@ it("never seals a view as more certain than its parent Evidence", async () => {
         limitations: layout.limitations,
       },
     );
-    // Inline CLI/MCP views and retained summary delivery share one sealing owner.
     const views = [
       await inspectAnalysisView({
         source: { kind: "inline", evidence: parent },
@@ -497,7 +493,6 @@ it("never seals a view as more certain than its parent Evidence", async () => {
         { kind: "summary" },
       ),
     ];
-    // The item view returns one selected section, not the whole collection.
     expect(views[0]).toMatchObject({
       ok: true,
       value: {
@@ -737,7 +732,6 @@ it("seals inferred and literal HAR pages, including a null artifact digest", asy
   const capture = analysisViewCaptureFixture();
   capture.artifact.sha256 = null;
   const parent = analysisViewCaptureEvidence(capture);
-  // Any templated group in the full grouping makes every page inferred.
   for (const [offset, confidence] of [
     [0, "inferred"],
     [11, "inferred"],
@@ -976,7 +970,6 @@ it.each([
       { data: cyclic, path: ["self"] },
     ];
     for (const { data, path } of cases) {
-      // A complete envelope reaches payload parsing and Evidence authentication.
       const input = {
         source: {
           kind: "inline" as const,
@@ -1211,7 +1204,6 @@ it("keeps ignored array metadata inert through parsing and projection", async ()
 });
 
 it("keeps inline-envelope admission live alongside capture validation and grouping", async () => {
-  // Each clone alone fits; both graphs coexist while the view is projected.
   const capture = analysisViewObjectDenseCapture(40_000);
   const parent = analysisViewCaptureEvidence(capture);
   for (const kind of ["summary", "capture"] as const) {
@@ -1254,7 +1246,6 @@ it("admits raw_result and parameters before authenticating a portable capture", 
         source: { kind: "inline", evidence: { ...parent, [field]: dense } },
         view: { kind },
       });
-      // Refuse expansion before hashing can report the deliberately stale ID.
       expect(result).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
@@ -1298,7 +1289,6 @@ describe("inspectAnalysisView", () => {
     const reported = capture.records[0]!.reported as {
       response: { content: { text: string } };
     };
-    // Inline admission charges about 14 bytes per character; this body alone overruns it.
     reported.response.content.text = "a".repeat(
       Math.ceil(WEB_NETWORK_CAPTURE_LIMITS.outputBytes / 14) + 1024,
     );
@@ -1401,7 +1391,6 @@ describe("inspectAnalysisView", () => {
       undefined,
       { signal: controller.signal },
     );
-    // Queued before the request yields after its synchronous work, so it is seen even if the read already finished.
     setImmediate(() => controller.abort(reason));
     const result = await running;
     expect(result).toMatchObject({
@@ -1415,9 +1404,6 @@ describe("inspectAnalysisView", () => {
 it("prioritizes queued cancellation over a file authentication failure", async () => {
   const controller = new AbortController();
   const reason = Object.freeze({ requested: "cancel-after-authentication" });
-  // Model an event callback which queues the caller's cancellation notification
-  // as authentication finishes. The service must dispatch that notification
-  // before accepting the authentication failure.
   const read = vi
     .spyOn(evidenceFileSource, "readEvidenceFileSource")
     .mockImplementationOnce(async () => {

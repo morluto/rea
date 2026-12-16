@@ -8,18 +8,8 @@ const GPT_MIN_HEADER_BYTES = 92;
 const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");
 const GPT_REVISION_1_0 = 0x0001_0000;
 const HFS_PLUS_HEADER_END = 1028;
-/** Leading bytes covering every raw layout signature below. */
 const RAW_SIGNATURE_PREFIX_BYTES = HFS_PLUS_HEADER_END;
 
-/**
- * Recognize Apple disk images by structure, not by name or mountability.
- *
- * UDIF images carry a `koly` trailer. Raw images (UDRW, UDTO and other
- * `CRawDiskImage` formats) are plain device bytes, so they are recognized by
- * the partition map or the HFS+ volume header that `hdiutil` writes. This
- * establishes neither integrity nor that the image will mount. `read` must
- * fill each range; a short result means end of file.
- */
 export const hasDiskImageSignature = async (
   size: number,
   read: PositionalRead,
@@ -32,7 +22,6 @@ export const hasDiskImageSignature = async (
     );
     if (Buffer.from(trailer).equals(UDIF_TRAILER_SIGNATURE)) return true;
   }
-  // Read the exact window here so every caller observes the same bytes.
   return hasRawDiskImageSignature(
     Buffer.from(await read(0, Math.min(size, RAW_SIGNATURE_PREFIX_BYTES))),
   );
@@ -44,7 +33,6 @@ const hasRawDiskImageSignature = (prefix: Buffer): boolean =>
   hasMbrPartitionTable(prefix) ||
   hasHfsPlusVolumeHeader(prefix);
 
-/** GUID partition table header at LBA 1 of a 512-byte-sector device. */
 const hasGptHeader = (prefix: Buffer): boolean => {
   const header = prefix.subarray(GPT_BLOCK_BYTES);
   if (header.length < GPT_MIN_HEADER_BYTES) return false;
@@ -59,7 +47,6 @@ const hasGptHeader = (prefix: Buffer): boolean => {
   );
 };
 
-/** Driver descriptor block (`ER`) followed by a partition map entry (`PM`). */
 const hasApplePartitionMap = (prefix: Buffer): boolean =>
   prefix.length >= 514 &&
   prefix[0] === 0x45 &&
@@ -67,7 +54,6 @@ const hasApplePartitionMap = (prefix: Buffer): boolean =>
   prefix[512] === 0x50 &&
   prefix[513] === 0x4d;
 
-/** Boot signature plus a well-formed table with at least one used entry. */
 const hasMbrPartitionTable = (prefix: Buffer): boolean => {
   if (prefix.length < 512 || prefix[510] !== 0x55 || prefix[511] !== 0xaa)
     return false;
@@ -81,7 +67,6 @@ const hasMbrPartitionTable = (prefix: Buffer): boolean => {
   return used;
 };
 
-/** Unpartitioned HFS+ (`H+`, version 4) or HFSX (`HX`, version 5) volume. */
 const hasHfsPlusVolumeHeader = (prefix: Buffer): boolean => {
   if (prefix.length < HFS_PLUS_HEADER_END || prefix[1024] !== 0x48)
     return false;

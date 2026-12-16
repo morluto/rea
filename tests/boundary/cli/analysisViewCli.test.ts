@@ -311,8 +311,6 @@ cliTest(
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
-      // The service names the field it refuses; option spellings belong to
-      // the CLI layer.
       if (source.kind === "inline")
         expect(rejected.json).toMatchObject({
           details: {
@@ -350,8 +348,6 @@ cliTest(
           "--json",
         ],
       };
-      // Keep a fresh-process integrity check for the altered bundle while the
-      // worker must reread the same path for the other invalid inputs.
       const rejected = await cli.run({
         ...invocation,
         freshProcess: freshProcess,
@@ -631,8 +627,6 @@ cliTest(
         const invocation = {
           arguments: ["inspect-analysis-view", path, "--json"],
         };
-        // Exercise a valid and a malformed parent in fresh processes as well
-        // as the shared worker's repeated reads of the rewritten input path.
         const reply = await cli.run({
           ...invocation,
           freshProcess: group === "manifest" && variant !== "missing",
@@ -841,7 +835,6 @@ cliTest(
         page: { offset, limit: 1, next_offset: null },
       });
     }
-    // The same shared owner selects the complete record from the portable file.
     const records = await cli.run({
       arguments: [
         "inspect-evidence-bundle",
@@ -1470,7 +1463,6 @@ cliTest(
     expect(evidence.parameters).toMatchObject({
       parent_evidence_id: parent.evidence_id,
     });
-    // The file source projects exactly what the same Evidence projects inline.
     const inline = await inspectAnalysisView({
       source: { kind: "inline", evidence: parent },
       view,

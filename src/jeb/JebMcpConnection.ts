@@ -25,7 +25,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import { JebMcpDeadline, selectedJebMcpTimeout } from "./JebMcpDeadline.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Upstream protocol names for the operations REA exposes. */
 export const JEB_ENGINE_TOOLS = {
   inspect_jeb_client: "get_client_information",
   open_jeb_project: "open_project",
@@ -34,15 +33,10 @@ export const JEB_ENGINE_TOOLS = {
 } as const satisfies Readonly<Record<JebOperation, string>>;
 const RELEVANT_ENGINE_TOOLS = new Set<string>(Object.values(JEB_ENGINE_TOOLS));
 
-/** Injectable MCP boundary used by the provider and conformance tests. */
 export interface JebMcpConnection {
-  /** Monotone identity for successfully acquired sessions; zero before acquisition. */
   readonly sessionGeneration: number;
-  /** Connect lazily and return advertised names used by REA. */
   connect(signal?: AbortSignal): Promise<readonly string[]>;
-  /** Refresh support for REA operations from the live engine catalog. */
   listTools(signal?: AbortSignal): Promise<readonly string[]>;
-  /** Invoke one JEB MCP tool and decode its single structured result. */
   call(
     name: string,
     args: Readonly<Record<string, JsonValue>>,
@@ -55,11 +49,6 @@ const toolResultSchema = mcpToolResultSchema.extend({
   content: mcpToolResultSchema.shape.content.default([]),
 });
 
-/**
- * Decode a JEB MCP tool result without inventing an empty observation. Every
- * JEB tool replies with a JSON envelope; only an error-marked reply may carry
- * plain engine text, which is reported as the tool failure.
- */
 export const decodeJebToolResult = (input: unknown): JsonValue => {
   const result = toolResultSchema.parse(input);
   const blocks = mcpTextBlocks(result.content);
@@ -91,9 +80,7 @@ const isJebFailureEnvelope = (value: JsonValue): boolean =>
   isRecord(value) && value.success === false;
 
 export interface JebMcpConnectionTimeouts {
-  /** Absolute catalog connection and pagination deadline. */
   readonly discoveryTimeoutMs?: number;
-  /** Absolute timeout for each upstream tools/call request. */
   readonly requestTimeoutMs?: number;
 }
 
@@ -102,7 +89,6 @@ export type JebMcpConnectionFactory = (
   timeouts?: JebMcpConnectionTimeouts,
 ) => JebMcpConnection;
 
-/** Serve JEB requests from a running engine client over streamable HTTP. */
 export const createStreamableHttpJebMcpConnection: JebMcpConnectionFactory = (
   endpoint,
   timeouts,
@@ -122,8 +108,6 @@ export const createStreamableHttpJebMcpConnection: JebMcpConnectionFactory = (
     signal?: AbortSignal,
   ): Promise<readonly string[]> => {
     const waited = await attempt.wait(signal);
-    // Once acquisition failed, its final cleanup belongs to every attached
-    // caller. A later abort cannot replace that already captured outcome.
     const outcome =
       waited.status === "cancelled"
         ? owner.acquisitionFailure === undefined
@@ -180,8 +164,6 @@ export const createStreamableHttpJebMcpConnection: JebMcpConnectionFactory = (
   ): Promise<never> => {
     const interruption =
       cause instanceof SdkError ? deadline.interruption(cause) : undefined;
-    // A cancellation by the caller, or by closing, leaves the connection to
-    // its owner; any other failure invalidates it.
     if (
       interruption instanceof AnalysisCancelledError &&
       (closed || deadline.cancelledBy === "caller")
@@ -208,8 +190,6 @@ export const createStreamableHttpJebMcpConnection: JebMcpConnectionFactory = (
       return waitForAcquisition(state, state.acquisition, signal);
     if (state !== undefined) {
       await dispose(state);
-      // Disposal awaited: a close or the caller's cancellation may have
-      // arrived meanwhile, so admit this connection from the start again.
       return connect(signal);
     }
     const owner = new JebMcpConnectionOwner(endpoint);
@@ -271,8 +251,6 @@ export const createStreamableHttpJebMcpConnection: JebMcpConnectionFactory = (
     connect,
     async listTools(signal) {
       const existing = state?.tools !== undefined;
-      // Initial acquisition owns its deadline and cleanup. A second timer
-      // could detach this waiter before that owner has disposed a failed client.
       const tools = await connect(signal);
       if (!existing) return tools;
       const owner = state;
@@ -348,9 +326,6 @@ const readToolNames = async (
   let cursor: string | undefined;
   do {
     deadline.signal.throwIfAborted();
-    // listTools without a cursor aggregates and caches every page in SDK v2.
-    // This owner needs single pages to bound retained names and the whole walk.
-    // Each page gets the discovery budget still remaining, not the SDK default.
     const page = await client.request(
       {
         method: "tools/list",

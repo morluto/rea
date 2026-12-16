@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Verify native cursor readback and reject unrepresentable text before mutations. */
 export async function verifyHopperNavigationAndText(call, invalid, address) {
   const cursor = await call("current_address");
   const procedures = await call("list_procedures");
@@ -94,10 +93,6 @@ async function verifyNavigation(
   );
   assert.equal(coordinates[0], address);
   assert.ok(coordinates[1], "fixture omitted a second instruction");
-  // The host toolchain controls the prologue encoding: without endbr64-style
-  // padding the first instruction is one byte, so address + 1 is itself an
-  // instruction boundary. Probe from inside the first multi-byte instruction
-  // so the interior coordinate is never an analyzed-object boundary.
   let anchor = 0;
   while (anchor + 1 < coordinates.length) {
     if (BigInt(coordinates[anchor + 1]) - BigInt(coordinates[anchor]) > 1n)

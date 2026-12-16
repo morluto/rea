@@ -23,11 +23,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Lua precompiled chunk (`.luac`): the header facts each Lua version writes
- * and every function prototype's instruction array as a stored byte range.
- * Nothing is decompiled or executed.
- */
 export class LuaBytecodeArtifactReader extends PositionalArtifactReader<LuaBytecodeMetadata> {
   override readonly format = "lua-bytecode" as const;
 
@@ -117,8 +112,6 @@ export class LuaBytecodeArtifactReader extends PositionalArtifactReader<LuaBytec
       throw cause;
     }
     this.assertOpen(signal);
-    // Every prototype's code is a distinct extractable range; admit the
-    // aggregate readable bytes before building entries.
     return budgetedPositionalEntries(
       layout,
       this.format,

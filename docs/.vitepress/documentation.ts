@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -34,6 +33,11 @@ export const documentationSections = [
       guideAtRoute(
         "Guided MCP prompts and completion",
         "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
         "getting-started/",
       ),
     ],
@@ -457,6 +461,11 @@ export const documentationSections = [
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",
@@ -628,6 +637,8 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("REA guide", "/rea-guide"),
+      guideAtRoute("Architecture patterns", "/architecture-patterns"),
     ],
   },
   {

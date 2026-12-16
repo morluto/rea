@@ -28,7 +28,6 @@ it("reports startup stderr drained after the handshake write fails", async () =>
     new PassThrough({
       write(_chunk, _encoding, done) {
         done(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
-        // Closing the protocol input and draining stderr are separate events.
         setImmediate(() => {
           child.emit("exit", 2, null);
           child.stderr.write(diagnostic);
@@ -74,13 +73,10 @@ it("keeps a failed handshake's incomplete cleanup observable with the redacted s
   const credential = "cleanup-fixture-credential";
   let cleanupFails = true;
   let cleanupAttempts = 0;
-  // A launcher can finish while its process-family cleanup is still unverified.
   child.stdin.once("finish", () => {
     child.emit("exit", 0, null);
     child.emit("close", 0, null);
   });
-  // The server answers initialize with an unsupported protocol version, so the
-  // SDK starts close without awaiting it while owned cleanup stays incomplete.
   createInterface({ input: child.stdin }).on("line", (line) => {
     const request = JSON.parse(line) as { id?: number; method?: string };
     if (request.method !== "initialize") return;

@@ -812,7 +812,6 @@ it("uses shared endpoint identity for selected calls and references claims", asy
   for (const scenario of cases) {
     const comparison = await compare(client, baseline, scenario.right);
     for (const dimension of ["calls", "references"] as const) {
-      // The duplicate-name reference also adds an edge, a known multiplicity change.
       const expected =
         scenario.name === "duplicate-name" && dimension === "references"
           ? "fail"

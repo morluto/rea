@@ -6,7 +6,6 @@ const MAX_BUFFER = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
-/** Validate the repository identifier used in a CI API path. */
 export function validateRepository(repository) {
   if (typeof repository !== "string" || !REPOSITORY_NAME.test(repository))
     throw new Error(
@@ -15,7 +14,6 @@ export function validateRepository(repository) {
   return repository;
 }
 
-/** GitHub compares repository names case-insensitively. */
 export function sameGitHubRepository(left, right) {
   return (
     typeof left === "string" &&
@@ -25,7 +23,6 @@ export function sameGitHubRepository(left, right) {
   );
 }
 
-/** Create a bounded GitHub CLI JSON transport with GET-only authority. */
 export function createGhApiRequest({ env = process.env, now = Date.now } = {}) {
   return async (method, endpoint, budget) => {
     if (method !== "GET")
@@ -50,4 +47,20 @@ export function createGhApiRequest({ env = process.env, now = Date.now } = {}) {
       throw new Error("github_api_malformed_json", { cause });
     }
   };
+}
+
+const GITHUB_TIMESTAMP =
+  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+
+export function parseGitHubTimestamp(value) {
+  if (typeof value !== "string") return NaN;
+  const date = GITHUB_TIMESTAMP.exec(value)?.groups?.date;
+  if (date === undefined) return NaN;
+  const midnight = new Date(`${date}T00:00:00Z`);
+  if (
+    !Number.isFinite(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== date
+  )
+    return NaN;
+  return Date.parse(value);
 }

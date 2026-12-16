@@ -46,7 +46,7 @@ def markdown_ids(path):
         if token.type != "heading_open":
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
-        slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LN").replace(" ", "-")
+        slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
         identifier = slug
         while identifier in next_suffix:
             identifier = f"{slug}-{next_suffix[slug]}"
