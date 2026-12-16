@@ -1,3 +1,4 @@
+import { stringOrNull } from "../domain/stringOrNull.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import {
@@ -56,7 +57,6 @@ import {
   AmdMetadataValueBudget,
   amdCount,
   amdRecord,
-  amdString,
   readAmdMetadata,
 } from "./AmdGpuMetadata.js";
 const sectionBytes = (
@@ -444,7 +444,7 @@ export interface AmdElfMetadata {
 }
 /** HSA notes declare an optional target and the kernel declaration array. */
 const readHsaNote = (metadata: Record<string, unknown>) => {
-  const target = amdString(metadata["amdhsa.target"]);
+  const target = stringOrNull(metadata["amdhsa.target"]);
   const kernels = metadata["amdhsa.kernels"];
   return {
     target,
@@ -691,7 +691,7 @@ const amdKernels = (
   } of prepared.notes) {
     for (let index = 0; index < rows.length; index++) {
       const value = amdRecord(rows[index]);
-      const name = value === null ? null : amdString(value[".name"]);
+      const name = value === null ? null : stringOrNull(value[".name"]);
       if (value === null || name === null)
         rejectGpu("AMDGPU kernel metadata has no name");
       const kernel = blankKernel(
@@ -707,7 +707,7 @@ const amdKernels = (
         shared: kernel.location,
         private: kernel.location,
       };
-      kernel.symbol = amdString(value![".symbol"]);
+      kernel.symbol = stringOrNull(value![".symbol"]);
       kernel.parameter_bytes = amdCount(value![".kernarg_segment_size"]);
       kernel.shared_bytes = amdCount(value![".group_segment_fixed_size"]);
       kernel.private_bytes = amdCount(value![".private_segment_fixed_size"]);
@@ -720,13 +720,13 @@ const amdKernels = (
         kernel.parameters = args.map((argument, ordinal) => {
           const row = amdRecord(argument);
           if (row === null) rejectGpu("Malformed AMDGPU argument metadata");
-          const kind = amdString(row![".value_kind"]);
+          const kind = stringOrNull(row![".value_kind"]);
           return {
             ordinal,
-            name: amdString(row![".name"]),
+            name: stringOrNull(row![".name"]),
             offset: amdCount(row![".offset"]),
             size: amdCount(row![".size"]),
-            type: amdString(row![".type_name"]),
+            type: stringOrNull(row![".type_name"]),
             hidden: kind === null ? null : kind.startsWith("hidden_"),
           };
         });

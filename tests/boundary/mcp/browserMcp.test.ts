@@ -463,8 +463,6 @@ it("exposes CLI-equivalent Evidence results and session tools", async () => {
       observations: { source_maps: { status: "not_requested" } },
     },
   });
-  // A page observation names the page URL the inspection reported; a target
-  // list names no single document.
   const page = {
     kind: "url",
     url: webPageInspectionSchema.parse(

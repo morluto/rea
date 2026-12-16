@@ -28,14 +28,19 @@ function initializeGuideSearch() {
     return response.json();
   }
 
-  async function update() {
-    const current = ++revision;
-    const query = input.value.trim();
+  function clearResults() {
+    revision++;
     results.replaceChildren();
     status.className = "";
     status.textContent = "";
+  }
+
+  async function update() {
+    clearResults();
+    const query = input.value.trim();
     if (!query) return;
 
+    const current = revision;
     try {
       request ??= loadGuides();
       const guides = await request;
@@ -80,7 +85,7 @@ function initializeGuideSearch() {
     if (event.key !== "Escape") return;
     event.preventDefault();
     input.value = "";
-    update();
+    clearResults();
     input.focus();
   });
 }

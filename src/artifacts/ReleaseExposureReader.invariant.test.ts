@@ -12,10 +12,6 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
-/**
- * No input reaches an invariant site today, so the binary plist text decoder
- * is replaced with one that reports a broken internal assumption.
- */
 const decoder = vi.hoisted(() => ({ broken: false }));
 
 vi.mock(
@@ -66,7 +62,6 @@ it("rethrows an invariant violation instead of scanning the plist's raw bytes", 
   decoder.broken = true;
   const rejected = await scan(root).catch((cause: unknown) => cause);
 
-  // The workflow reports the defect as an adapter failure, not a scanned member.
   expect(rejected).toBeInstanceOf(ProviderAdapterError);
   expect((rejected as ProviderAdapterError).cause).toBeInstanceOf(
     InternalInvariantError,

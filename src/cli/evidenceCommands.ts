@@ -26,7 +26,6 @@ import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 
-/** Register caller-path Evidence commands. */
 export const registerEvidenceCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -44,8 +44,6 @@ const expectIndependentResourceWorkflows = async (
     const parsed = toolContract("binary_session").outputSchema.parse(
       status.structuredContent,
     );
-    // inspect_artifact inventories a caller-selected path without the open
-    // target, so a resource-only session still admits it.
     for (const name of ["inspect_desktop_application", "inspect_artifact"])
       expect(
         parsed.result.tool_availability.groups.find((group) =>

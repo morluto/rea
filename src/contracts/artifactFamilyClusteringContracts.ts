@@ -5,7 +5,6 @@ import { analysisDetailSchema } from "./analysisDetail.js";
 
 const MINIMUM_SHARED_MEMBERS = 2;
 
-/** One labelled inventory observation, inline or retained in this session. */
 export const artifactFamilyMemberSchema = z.strictObject({
   label: z
     .string()
@@ -16,7 +15,6 @@ export const artifactFamilyMemberSchema = z.strictObject({
   evidence: evidenceInputSchema,
 });
 
-/** Strict input boundary for deterministic artifact family clustering. */
 export const artifactFamilyClusteringInputSchema = z.strictObject({
   ...artifactFamilyBudgetShape,
   detail: analysisDetailSchema,

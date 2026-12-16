@@ -368,7 +368,6 @@ describe("SQLite snapshot streaming copy and destination isolation", () => {
     db.exec("BEGIN;");
     for (let i = 0; i < 650; i += 1) insert.run(bigRow);
     db.exec("COMMIT;");
-    // Force a checkpoint so the DB file exceeds 1 MiB, then grow the WAL > 1.2 MiB too.
     db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     db.exec("BEGIN;");
     for (let i = 0; i < 400; i += 1) insert.run(bigRow);

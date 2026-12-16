@@ -154,12 +154,12 @@ export const roleFacts = (
   const { application, session, state, host } = capture;
   const named = application.state_directories.map((entry) => entry.path);
   // A symlinked state directory is walked, and its files recorded, under its physical spelling.
-  const stateDirectories = [
-    ...new Set([...named, ...(state.state_directories ?? [])]),
-  ];
+  const directories = new Set([...named, ...(state.state_directories ?? [])]);
+  const stateDirectories = [...directories];
   const stateTails = named
     .map(hiddenTail)
     .filter((tail): tail is string => tail !== null);
+  const tails = new Set(stateTails);
   const selections = [...(state.selected_paths ?? [])].sort(
     (left, right) => right.physical.length - left.physical.length,
   );
@@ -177,8 +177,8 @@ export const roleFacts = (
       return (
         !sqliteSidecars.has(root) &&
         (selected.has(root) ||
-          (!stateDirectories.includes(root) &&
-            (relative === null || !stateTails.includes(relative))))
+          (!directories.has(root) &&
+            (relative === null || !tails.has(relative))))
       );
     }),
     selections,

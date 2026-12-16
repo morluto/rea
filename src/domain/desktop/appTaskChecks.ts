@@ -154,6 +154,27 @@ const compared = (check: CountCheck, n: number, what: string): Verdict => {
   return met ? pass(description) : fail(description);
 };
 
+const firstLineMismatch = (
+  lines: readonly string[],
+  requested: readonly string[],
+  expectedPresent: boolean,
+): string | undefined => {
+  const mismatch = (line: string) => lines.includes(line) !== expectedPresent;
+  if (requested.length <= 16) return requested.find(mismatch);
+
+  // Check the first few requests directly so common early failures stay cheap.
+  const probeCount = 4;
+  const early = requested.slice(0, probeCount).find(mismatch);
+  if (early !== undefined) return early;
+  const remaining = requested.slice(probeCount);
+  const unmatched = new Set(remaining);
+  for (const line of lines) {
+    unmatched.delete(line);
+    if (unmatched.size === 0) break;
+  }
+  return remaining.find((line) => unmatched.has(line) === expectedPresent);
+};
+
 const lineVerdict = (
   check: Check<"lines_present" | "lines_absent" | "line_count">,
   entry: TaskFileView | undefined,
@@ -164,14 +185,14 @@ const lineVerdict = (
   const lines = textViewLines(read.view);
   const file = check.file;
   if (check.kind === "lines_present") {
-    const missing = check.lines.find((line) => !lines.includes(line));
+    const missing = firstLineMismatch(lines, check.lines, true);
     return missing === undefined
       ? pass(`${file} has the line(s) ${shown(check.lines)}`)
       : notFound(`${file} has no line ${shown(missing)}`, read.truncated);
   }
   if (read.truncated) return undecided(file);
   if (check.kind === "lines_absent") {
-    const found = check.lines.find((line) => lines.includes(line));
+    const found = firstLineMismatch(lines, check.lines, false);
     return found === undefined
       ? pass(`${file} has none of the lines ${shown(check.lines)}`)
       : fail(`${file} still has the line ${shown(found)}`);

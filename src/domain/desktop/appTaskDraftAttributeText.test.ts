@@ -1,8 +1,32 @@
 import { describe, expect, it } from "vitest";
 
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import { readsText } from "./appTaskDraftAttributeText.js";
 
 const FILE = "Documents/doc.xml";
+
+it("checks only covered XML runs and uses the view supplied for each query", () => {
+  const frame = "/root/children/[name=frame][@id=headline]";
+  const run = frame + "/children/[name=run]";
+  const check = readsText([
+    { element: frame, key: "caption" },
+    { element: frame, key: "CH" },
+  ]);
+  const before = xml(
+    '<doc><frame id="headline"><run CH="old" FONT="Regular"/></frame></doc>',
+  );
+  const after = xml(
+    '<doc><frame id="headline"><run FONT="Italic"/></frame></doc>',
+  );
+
+  expect(check(run, before)).toBe(true);
+  expect(check(run, after)).toBe(false);
+  expect(check(run + "/attributes/CH", null)).toBe(true);
+  expect(check(run + "/attributes/FONT", after)).toBe(false);
+  expect(
+    check("/root/children/[name=frame][@id=other]/attributes/CH", before),
+  ).toBe(false);
+});
 
 describe("draftTaskFiles for text an app keeps in an attribute", () => {
   const FRAME =

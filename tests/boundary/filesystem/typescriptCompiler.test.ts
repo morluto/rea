@@ -171,7 +171,6 @@ it.skipIf(process.platform === "win32")(
     expect(result.status, result.stdout + result.stderr).toBe(42);
     expect(result.stderr).toContain("supported compiler failed");
     expect(result.stdout).not.toContain("unexpected fallback");
-    // The same selection must expose a missing installed launcher as a failure.
     await writeFile(
       join(root, "node_modules/tsrs/package.json"),
       JSON.stringify({

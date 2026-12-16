@@ -81,7 +81,6 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
     inventory.manifest.manifest_id,
   );
 
-  // The current copy of LEB 0 follows LEB 1 on disk. Ignore the stale copy.
   const rootfs = Buffer.concat([
     ubiLebData(0x72, "ROOTFS-0"),
     ubiLebData(0x52, "ROOTFS-1"),

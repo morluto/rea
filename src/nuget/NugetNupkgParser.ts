@@ -36,11 +36,11 @@ import {
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
-  nugetNupkgLogicalPath,
   type InspectNugetNupkgInput,
   type NugetNupkg,
 } from "../domain/nuget/nupkg.js";
@@ -522,7 +522,7 @@ export const parseNugetNupkg = async (
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const name = nugetNupkgLogicalPath(sourceName);
+      const name = zipLogicalPath(sourceName);
       if (name === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(

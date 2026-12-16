@@ -46,7 +46,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Every exact module path or original source-map reference retained by a node. */
 const javascriptModulePaths = (node: ApplicationNode): readonly string[] => {
   if (node.identity.strategy === "canonical-path") return [node.identity.path];
   if (node.identity.strategy === "source-map-original")
@@ -80,7 +79,6 @@ const moduleEntry = (node: ModuleEntry["node"]): ModuleEntry => {
   return { node, path: paths[0] ?? null, paths };
 };
 
-/** One owner for the module kinds and path semantics of every module view. */
 function* moduleEntries(
   nodes: readonly ApplicationNode[],
 ): Generator<ModuleEntry> {
@@ -214,7 +212,6 @@ const paginateModuleEntries = (
   return { entries, total };
 };
 
-/** Scan retained order once (or slice pre-built immutable index in O(page)). */
 const modulePage = (
   analysis: JavaScriptApplicationAnalysisResult,
   view: ModulePageRequest,
@@ -468,7 +465,6 @@ const selectBoundedRows = <Source, Row>(
   return rows;
 };
 
-/** Project one JavaScript application view without re-running reconstruction. */
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
@@ -564,8 +560,6 @@ export const projectJavaScriptApplicationView = (
     });
   }
   if (view.kind === "summary") {
-    // Summary coverage counts modules. Graph nodes that are not modules stay
-    // in summary.coverage.application rather than inflating this total.
     const cachedIndex = isImmutableJsonSnapshot(analysis)
       ? moduleIndexes.get(analysis)
       : undefined;

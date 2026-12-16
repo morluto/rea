@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
@@ -16,7 +17,6 @@ import {
   PYTHON_WHEEL_FORMAT,
   PYTHON_WHEEL_RECORD_ALGORITHMS,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
   type InspectPythonWheelInput,
   type PythonWheel,
   type PythonWheelRecordAlgorithm,
@@ -32,6 +32,7 @@ import {
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -217,8 +218,7 @@ export const parsePythonWheel = async (
         cause: signal?.reason,
       }),
     );
-  if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
     // Count while enumerating so an oversized directory stops at the budget
@@ -268,7 +268,7 @@ export const parsePythonWheel = async (
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const path = pythonWheelLogicalPath(sourceName);
+      const path = zipLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(
@@ -627,7 +627,7 @@ export const parsePythonWheel = async (
       limitations,
     };
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };

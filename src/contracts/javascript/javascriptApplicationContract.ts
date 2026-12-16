@@ -22,7 +22,6 @@ const javascriptApplicationMcpInputSchema =
       "Absolute path to the JavaScript application on the machine running REA.",
     ),
   });
-/** Caller-selected delivery of a completed JavaScript application analysis. */
 const analyzeJavaScriptApplicationRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     javascriptApplicationMcpInputSchema.extend(

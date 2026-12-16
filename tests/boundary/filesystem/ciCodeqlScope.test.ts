@@ -146,15 +146,12 @@ it("retains all packaged entrypoints and the existing local-input threat model",
       ),
     );
   expect(manifest.files.filter(excluded)).toEqual([]);
-  // Non-prose packaged files remain active triggers on main and pull requests.
   expect(
     manifest.files
       .filter((path) => !path.endsWith(".md"))
       .filter(triggerIgnored),
   ).toEqual([]);
   expect(configuration["threat-models"]).toEqual(["local"]);
-  // A narrow allowlist would silently drop new production roots. Explicitly
-  // traverse the hidden configuration directory without excluding the root.
   expect(configuration.paths).toContain(".");
   expect(configuration.paths).toContain("docs/.vitepress");
 });
@@ -172,7 +169,6 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
   const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  // Numeric 0 is falsy in Actions expressions; keep the nonzero branch first.
   expect(scopeCheckout?.with?.["fetch-depth"]).toBe(
     "${{ github.event_name != 'pull_request' && 1 || 0 }}",
   );

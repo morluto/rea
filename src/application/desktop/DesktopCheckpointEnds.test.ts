@@ -27,7 +27,6 @@ const folder = () =>
 const STATE = `${HOME}/.config/notes/state.json`;
 const UNSET = '{"eggs": false}';
 const SET = '{"eggs": true}';
-/** The state file's versions after the baseline, where it is empty, which reads as text. */
 const STATE_VERSIONS: Readonly<
   Record<string, { readonly before: string; readonly after: string }>
 > = {
@@ -36,7 +35,6 @@ const STATE_VERSIONS: Readonly<
   exit: { before: SET, after: "" },
 };
 
-/** The capture with a JSON state file that is empty before `seed` and again after `end`. */
 const emptiedStateFolder = () => {
   const base = seedEndCapture();
   const emptied: DesktopApplicationCapture = {
@@ -75,7 +73,6 @@ const wrapped = {
   value: "true",
 };
 
-/** Export the capture between the named checkpoints, with a task holding these checks when any are given. */
 const exportBetween = async (
   ends: { seedCheckpoint?: string; endCheckpoint?: string },
   checks: readonly unknown[] = [],

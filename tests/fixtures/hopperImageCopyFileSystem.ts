@@ -1,6 +1,5 @@
 import { open } from "node:fs/promises";
 
-/** Observe completed writes to a real prepared-image file. */
 export const hopperImageCopyFileSystem = (
   destination: string,
   afterWrite: (bytes: number) => Promise<void>,

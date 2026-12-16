@@ -1,10 +1,5 @@
 import { z } from "zod";
 
-/**
- * Whole-path glob over recorded inventory logical paths. `*` and `?` stay
- * within one segment; a `**` segment spans zero or more segments, or at the
- * end every path below. Other characters are literal and case-sensitive.
- */
 export const inventoryPathGlobSchema = z
   .string()
   .min(1)
@@ -19,10 +14,6 @@ export const inventoryPathGlobSchema = z
     "Expected a relative glob without empty segments; ** must be a whole segment",
   );
 
-/**
- * Match one segment with `*` and `?` over code points. The single retry
- * point bounds work to pattern length times segment length.
- */
 const matchSegment = (
   pattern: readonly string[],
   text: readonly string[],
@@ -51,7 +42,6 @@ const matchSegment = (
   return at === pattern.length;
 };
 
-/** Compile a parsed glob to a matcher whose work is polynomial in its inputs. */
 export const compileInventoryPathGlob = (
   glob: string,
 ): ((path: string) => boolean) => {
@@ -65,8 +55,6 @@ export const compileInventoryPathGlob = (
     const pattern = Array.from(segment);
     return (part: string) => matchSegment(pattern, Array.from(part));
   });
-  // After one leading **, a single remaining segment can match only the
-  // final name. Keep root entries eligible without splitting every path.
   const name = segments[1];
   if (
     segments.length === 2 &&
@@ -84,7 +72,6 @@ export const compileInventoryPathGlob = (
       const segment = segments[patternIndex];
       if (segment === "**") {
         if (patternIndex === segments.length - 1) return true;
-        // Try zero segments first. Only the most recent ** needs to grow.
         globstar = patternIndex++;
         resume = pathIndex;
       } else if (segment?.(parts[pathIndex]!) === true) {
@@ -95,7 +82,6 @@ export const compileInventoryPathGlob = (
         pathIndex = ++resume;
       } else return false;
     }
-    // A trailing ** requires at least one descendant segment.
     return patternIndex === segments.length;
   };
 };

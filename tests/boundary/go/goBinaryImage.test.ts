@@ -316,7 +316,6 @@ it.each(["inline", "pointer"] as const)(
     if (encoding === "pointer") {
       fixture.bytes.writeBigUInt64LE(0xffffffffffffffffn, 1544);
     } else {
-      // Maximum ULEB64: valid length encoding, impossible physical extent.
       const at = fixture.headerOffset + 32;
       fixture.bytes.fill(0xff, at, at + 9);
       fixture.bytes[at + 9] = 1;
@@ -380,7 +379,6 @@ it("refuses overlong or truncated varints before decoding or allocating strings"
   const { bytes, headerOffset } = createGoBinaryFixture();
   bytes.writeBigUInt64LE(33n, 256 + 64 * 2 + 32);
   bytes[headerOffset + 32] = 0x80;
-  // The owning PT_LOAD still exposes the next byte and terminates the varint.
   await expect(readGoFixture(bytes)).rejects.toThrowError(
     "Go build-info string range is truncated",
   );
@@ -779,7 +777,6 @@ it("rejects oversized Mach-O file contents when initial protection is set", asyn
   );
 });
 
-/** A Mach-O fixture with a second `__go_buildinfo` in an unmapped segment. */
 const unmappedBuildInfoFixture = (keepMapped: boolean) => {
   const fixture = createGoBinaryFixture({ format: "macho" });
   const command = 32 + 72 + 80;
@@ -796,7 +793,6 @@ const unmappedBuildInfoFixture = (keepMapped: boolean) => {
   fixture.bytes.writeUInt32LE(3, command + 56);
   fixture.bytes.writeUInt32LE(0, command + 60);
   fixture.bytes.writeUInt32LE(1, command + 64);
-  // Without the mapped declaration, the unmapped one is the only one.
   if (!keepMapped) fixture.bytes.write("__go_buildinfx", 32 + 72);
   const section = command + size;
   fixture.bytes.write("__go_buildinfo", section);
@@ -814,8 +810,6 @@ it("rejects build-info declared inside an unmapped Mach-O segment", async () => 
 });
 
 it("rejects a repeated Mach-O build-info section before reading either", async () => {
-  // Previously the first declaration was read before the repeat was noticed,
-  // so the unmapped second one decided the failure.
   await expect(
     readGoFixture(unmappedBuildInfoFixture(true)),
   ).rejects.toThrowError("Mach-O has ambiguous build-info sections");

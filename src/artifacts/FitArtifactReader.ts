@@ -32,16 +32,11 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/** An open carrier and the check that keeps a read bound to an active reader. */
 interface FitCarrierRead {
   readonly handle: Pick<FileHandle, "read">;
   readonly assertActive: () => void;
 }
 
-/**
- * Describe the bytes after the FIT that no entry exposes. Only mkimage's zero
- * padding after external image data is accounted for.
- */
 const unexposedTrailingBytes = async (
   { handle, assertActive }: FitCarrierRead,
   {
@@ -130,7 +125,6 @@ const fitCoverage = async (
   };
 };
 
-/** Inventory U-Boot FIT /images nodes as stored byte ranges without loading them. */
 export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   override readonly format = "fit" as const;
   protected override readonly malformedEntryLabel = "FIT image";
@@ -138,7 +132,6 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   readonly #integrity: ArtifactIntegrityPolicyName;
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -194,14 +187,11 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
         `FIT devicetree is ${String(totalsize)} bytes, above the fixed 16 MiB devicetree allowance; embedded image data this large is not supported (mkimage -E stores data externally). No runtime override.`,
         { boundary: "memory" },
       );
-    // Only the devicetree is read; external image data stays on disk.
     const structure = readFitStructure(
       await readFileHandleRange(handle, 0, totalsize, assertActive),
       this.#path,
       initial.size,
     );
-    // image-data links repeat one range; every image is hashed and extracted,
-    // so charge each one against the expansion budget before hashing.
     const sizes = structure.images.map(({ size }) => size);
     admitRepeatedStoredRanges(sizes, initial.size, this.#expandedBytes);
     const entries: PositionalArtifactEntry[] = [];
@@ -250,7 +240,6 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     };
   }
 
-  /** One streamed pass per image feeds every supported digest. */
   async #verifyHashes(
     image: FitImageDeclaration,
     signal?: AbortSignal,

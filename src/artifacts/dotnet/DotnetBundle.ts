@@ -18,7 +18,6 @@ import {
 } from "../../resources/index.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** SHA-256 marker embedded by Microsoft's apphost; the preceding UInt64 is the header offset. */
 export const DOTNET_BUNDLE_SIGNATURE = Buffer.from(
   "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae",
   "hex",
@@ -37,12 +36,10 @@ export interface DotnetBundle {
   readonly majorVersion: number;
   readonly minorVersion: number;
   readonly headerOffset: number;
-  /** Offset just past the last manifest row; bytes from here are unexamined. */
   readonly manifestEnd: number;
   readonly files: readonly DotnetBundleFile[];
 }
 
-/** Scan [0, markerSearchEnd) for the first marker; header offsets use whole-file coordinates. */
 export const findDotnetBundleHeader = async (
   handle: FileHandle,
   size: number,
@@ -51,8 +48,6 @@ export const findDotnetBundleHeader = async (
 ): Promise<number | undefined> => {
   abortIfNeeded(signal);
   if (markerSearchEnd === 0) return undefined;
-  // A 32-byte signature preceded by an 8-byte offset spans 40 bytes, so a
-  // boundary-straddling match needs at most 39 tail bytes + 39 head bytes.
   const SEAM_CARRY = 39;
   const seam = Buffer.allocUnsafe(SEAM_CARRY * 2);
   const seamReader = new BinaryReader(seam, true, "dotnet-bundle");
@@ -70,11 +65,6 @@ export const findDotnetBundleHeader = async (
       const offset = (
         reader ?? new BinaryReader(bytes, true, "dotnet-bundle")
       ).word(index - 8, 64);
-      // HostWriter.IsBundle uses the first apphost marker. Later markers may
-      // belong to embedded native apphosts, whose coordinates are not this host's.
-      // An offset outside the host file cannot name a bundle header here, so treat
-      // the carrier as not holding a .NET bundle rather than aborting outer native
-      // classification.
       if (offset === 0n || size < 12 || offset > BigInt(size - 12)) return null;
       return Number(offset);
     }
@@ -120,7 +110,6 @@ export const findDotnetBundleHeader = async (
   return undefined;
 };
 
-/** Read Microsoft's v1/v2/v6 manifest without loading an assembly or executing the host. */
 export const readDotnetBundle = async (
   handle: FileHandle,
   size: number,
@@ -138,8 +127,6 @@ export const readDotnetBundle = async (
     );
   const count = await cursor.readNumber("i32");
   if (count < 0) fail(".NET bundle entry count is negative");
-  // Include the bundle ID length prefix and, starting at v2, the two
-  // configuration ranges and flags. Each row has a type and a path prefix.
   const minimumEntry = majorVersion === 6 ? 26 : 18;
   const afterBundleId = (majorVersion >= 2 ? 40 : 0) + count * minimumEntry;
   if (1 + afterBundleId > cursor.remainingBytes)
@@ -252,7 +239,6 @@ export const readDotnetBundle = async (
   };
 };
 
-/** Cached positional reads bound allocation and correctly handle short reads. */
 class BundleCursor {
   #position: number;
   #cache = new BinaryReader(Buffer.alloc(0), true, "dotnet-bundle");
@@ -322,8 +308,6 @@ class BundleCursor {
           cacheOffset + read,
         );
         abortIfNeeded(this.signal);
-        // The read stays inside the measured remainder, so a short read
-        // means the file changed underneath it.
         if (reply.bytesRead === 0)
           throw new ArtifactReaderFailure(
             "integrity",
@@ -361,7 +345,6 @@ class BundleCursor {
     let length = 0;
     for (let shift = 0; shift <= 28; shift += 7) {
       const byte = await this.readNumber("u8");
-      // BinaryReader.ReadString uses a nonnegative signed Int32 length.
       if (shift === 28 && byte > 7) fail("Invalid .NET bundle string length");
       length += (byte & 127) * 2 ** shift;
       if ((byte & 128) !== 0) continue;
@@ -373,8 +356,6 @@ class BundleCursor {
           "bytes",
           length,
         );
-      // Source failures are not encoding failures. Acquire bytes outside the
-      // decoder boundary so I/O and cancellation retain their original cause.
       const at = await this.#advance(length);
       const bytes = this.#cache.range(at, length, "manifest string");
       try {

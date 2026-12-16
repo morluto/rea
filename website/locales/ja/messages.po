@@ -9008,127 +9008,127 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "ページ上部へ"
 
-#: website/public/assets/main.js:206
+#: website/public/assets/main.js:204
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "セクションを Markdown としてコピー"
 
-#: website/public/assets/main.js:227
+#: website/public/assets/main.js:225
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "手動でコピー"
 
-#: website/public/assets/main.js:73 website/public/assets/main.js:215
+#: website/public/assets/main.js:71 website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copied"
 msgstr "コピーしました"
 
-#: website/public/assets/main.js:84
+#: website/public/assets/main.js:82
 msgctxt "runtime"
 msgid "Selected"
 msgstr "選択しました"
 
-#: website/public/assets/main.js:75
+#: website/public/assets/main.js:73
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr "コードをクリップボードにコピーしました。"
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:84
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr "コードを選択しました。キーボードでコピーしてください。"
 
-#: website/public/assets/main.js:12
+#: website/public/assets/main.js:10
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "GitHubのREA（{count}）"
 
-#: website/public/assets/dino-demo.js:77
+#: website/public/assets/dino-demo.js:75
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "距離 {distance}"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "サボテンにぶつかりました。別の速度で試してみましょう。"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Spaceキーまたはジャンプ ↑"
 
-#: website/public/assets/dino-demo.js:97
+#: website/public/assets/dino-demo.js:95
 msgctxt "runtime"
 msgid "Play again"
 msgstr "もう一度プレイ"
 
-#: website/public/assets/dino-demo.js:97
-#: website/public/assets/dino-demo.js:111
+#: website/public/assets/dino-demo.js:95
+#: website/public/assets/dino-demo.js:109
 msgctxt "runtime"
 msgid "Play"
 msgstr "スタート"
 
-#: website/public/assets/dino-demo.js:172
+#: website/public/assets/dino-demo.js:169
 msgctxt "runtime"
 msgid "Pause"
 msgstr "一時停止"
 
-#: website/public/assets/dino-demo.js:112
+#: website/public/assets/dino-demo.js:110
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "スタートを押して、サボテンを飛び越えましょう。"
 
-#: website/public/assets/dino-demo.js:147
+#: website/public/assets/dino-demo.js:145
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr "サボテンにぶつかりました。もう一度スタートを押すか、速度を変えてやり直してください。"
 
-#: website/public/assets/dino-demo.js:173
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "プレイ中。Spaceキーかジャンプボタンでサボテンを飛び越えます。"
 
-#: website/public/assets/dino-demo.js:184
-#: website/public/assets/dino-demo.js:220
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:181
+#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:222
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "一時停止中。スタートを押すと再開します。"
 
-#: website/public/assets/dino-demo.js:204
+#: website/public/assets/dino-demo.js:201
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "固定速度：{speed}。Spaceキーかジャンプボタンでサボテンを飛び越えます。"
 
-#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:204
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "固定速度：{speed}。スタートを押して試してみましょう。"
 
-#: website/public/assets/dino-demo.js:216
+#: website/public/assets/dino-demo.js:213
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "復元したルール：6から始まり、13に向かって速くなります。"
 
-#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:214
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "固定速度：{speed}。"
 
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
 "game check when rounded to three decimals."
 msgstr "復元したルールを再実行しました。小数第3位に丸めると、4つの値すべてが、条件を管理した元のゲームでの確認結果と一致します。"
 
-#: website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:250
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -10352,12 +10352,12 @@ msgctxt "page:showcase/notion/index.html"
 msgid "main/{ph0} · clipboard receiver"
 msgstr "main/{ph0} · クリップボードの受信側"
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:44
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr "ライトモードに切り替える"
 
-#: website/public/assets/theme.js:48
+#: website/public/assets/theme.js:45
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr "ダークモードに切り替える"
@@ -16827,17 +16827,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "ガイドを検索"
 
-#: website/public/assets/guide-search.js:69
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "一致するガイドはありません"
 
-#: website/public/assets/guide-search.js:74
+#: website/public/assets/guide-search.js:79
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "ガイドを検索できません"
 
-#: website/public/assets/guide-search.js:65
+#: website/public/assets/guide-search.js:70
+#, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr "検索結果 ({count})"
