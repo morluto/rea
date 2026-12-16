@@ -185,8 +185,7 @@ const hasFreshId = (
     if (!before(read)) continue;
     seen = true;
     const smaller = read.ids.size < candidates.size ? read.ids : candidates;
-    for (const id of smaller)
-      if (read.ids.has(id)) candidates.delete(id);
+    for (const id of smaller) if (read.ids.has(id)) candidates.delete(id);
     if (candidates.size === 0) return false;
   }
   for (const read of shown) {
@@ -290,8 +289,7 @@ export const creationLimit = (
     const at = reads.position(creation.record);
     if (at >= end) break;
     const post = { at, start: reads.chronology.startMs(creation.record) };
-    if (hasFreshId(creation.ids, shown, post, end))
-      return creation.record;
+    if (hasFreshId(creation.ids, shown, post, end)) return creation.record;
   }
   return undefined;
 };
