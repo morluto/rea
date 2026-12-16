@@ -69,6 +69,41 @@ class TriageLabelsTest < Minitest::Test
     end
   end
 
+  def test_apply_retries_default_reads_without_replaying_label_posts
+    original_capture3 = Open3.method(:capture3)
+    original_sleep = Kernel.method(:sleep)
+    calls = []
+    waits = []
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    passed = Struct.new(:success?, :exitstatus).new(true, 0)
+    connection_error = "error connecting to api.github.com\n"
+    issue = JSON.generate(state: "open", title: "[Bug] parser fails", body: nil, labels: [])
+    Open3.define_singleton_method(:capture3) do |*args|
+      calls << args
+      calls.length == 2 ? [issue, "", passed] : ["", connection_error, failed]
+    end
+    Kernel.define_singleton_method(:sleep) { |seconds| waits << seconds }
+
+    stdout, stderr = capture_io do
+      error = assert_raises(RuntimeError) do
+        TriageLabels.apply(repo: "example/rea", number: 12, is_pr: false)
+      end
+      assert_equal "GitHub API request failed (exit 1)", error.message
+    end
+
+    assert_equal [
+      ["gh", "api", "repos/example/rea/issues/12"],
+      ["gh", "api", "repos/example/rea/issues/12"],
+      ["gh", "api", "repos/example/rea/issues/12/labels", "--method", "POST", "-f", "labels[]=bug"]
+    ], calls
+    assert_equal [1], waits
+    assert_equal 1, stderr.lines.count { |line| line.include?("Retrying GitHub API read") }
+    assert_empty stdout
+  ensure
+    Open3.define_singleton_method(:capture3, original_capture3)
+    Kernel.define_singleton_method(:sleep, original_sleep)
+  end
+
   def test_issue_areas_cover_each_routable_form_option
     %w[bug_report feature_request].each do |form|
       template = YAML.safe_load_file(File.expand_path("../../ISSUE_TEMPLATE/#{form}.yml", __dir__))
