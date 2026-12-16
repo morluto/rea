@@ -47,14 +47,16 @@ export const disagreesWithCall = (
     readonly after: JsonObject;
     readonly kept: readonly string[];
   },
-): boolean =>
-  rules.some(
+): boolean => {
+  let kept: Set<string> | undefined;
+  return rules.some(
     (rule) =>
       (unsentChange(rule) &&
         Object.hasOwn(call.after, rule.field) &&
         !same(ownMember(call.written, rule.field), call.after[rule.field])) ||
-      (regenerates(rule) && call.kept.includes(rule.field)),
+      (regenerates(rule) && (kept ??= new Set(call.kept)).has(rule.field)),
   );
+};
 
 export const toggledRules = (
   rules: readonly FieldRule[],
