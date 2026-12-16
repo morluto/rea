@@ -19,7 +19,6 @@ import type { ApplicationWorkflowExecution } from "./JavaScriptApplicationWorkfl
 
 const OPERATION = "trace_javascript_semantics" as const;
 
-/** Resolve and authenticate one application source before tracing semantic relations. */
 export const traceJavaScriptSemanticsEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,

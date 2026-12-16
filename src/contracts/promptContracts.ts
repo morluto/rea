@@ -9,7 +9,6 @@ import {
 
 type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
 
-/** Session-owned identifier family available to MCP prompt completion. */
 export type PromptCompletionKind =
   | "document"
   | "procedure"
@@ -20,7 +19,6 @@ export type PromptCompletionKind =
   | "occurrence"
   | "unknown";
 
-/** Caller-visible argument for one guided MCP workflow. */
 export interface PromptArgumentContract {
   readonly description: string;
   readonly required: boolean;
@@ -29,12 +27,10 @@ export interface PromptArgumentContract {
 
 interface PromptWorkflowStep {
   readonly tools: readonly ToolName[];
-  /** Omit this route, rather than the workflow, when its tools are disabled. */
   readonly availability?: "optional";
   readonly instruction: string;
 }
 
-/** Stable public contract for one guided MCP workflow. */
 export interface PromptContract {
   readonly name: string;
   readonly title: string;
@@ -58,7 +54,6 @@ const required = (description: string): PromptArgumentContract => ({
   required: true,
 });
 
-/** Build the shared non-completion validator for one prompt argument. */
 export const guidedPromptArgumentSchema = (
   argument: PromptArgumentContract,
 ) => {
@@ -69,7 +64,6 @@ export const guidedPromptArgumentSchema = (
   return argument.required ? value : value.optional();
 };
 
-/** Validate caller-supplied values with the same requirements as prompts. */
 export const guidedPromptArgumentsSchema = (
   contract: Pick<PromptContract, "arguments">,
 ) =>
@@ -82,7 +76,6 @@ export const guidedPromptArgumentsSchema = (
     ),
   );
 
-/** Parse valid prompt fields and omit optional values that were not supplied. */
 export const guidedPromptArgumentValues = (
   contract: Pick<PromptContract, "arguments">,
   input: unknown,
@@ -93,7 +86,6 @@ export const guidedPromptArgumentValues = (
     ),
   );
 
-/** Public workflow inventory details for non-prompt access paths. */
 export const guidedPromptInventory = (
   contracts: readonly PromptContract[] = PROMPT_CONTRACTS,
 ) =>
@@ -114,7 +106,6 @@ const COMMON_DISCIPLINE = [
   "Never turn absence from incomplete evidence into behavioral absence or equivalence.",
 ] as const;
 
-/** Render one prompt contract without executing any analysis operation. */
 export const renderGuidedPrompt = (
   contract: PromptContract,
   arguments_: Readonly<Record<string, string>>,
@@ -148,7 +139,6 @@ ${workflow}
 ${discipline}`;
 };
 
-/** Complete guided workflow inventory advertised through MCP prompts. */
 export const PROMPT_CONTRACTS = [
   {
     name: "investigate_feature",

@@ -19,7 +19,6 @@ const selection = {
   resources,
 } as const;
 
-/** A real owned process standing in for adb, running `script` under Node. */
 const scripted = (
   script: string,
   observe?: (stream: "stdout" | "stderr", text: string) => void,
@@ -40,7 +39,6 @@ const scripted = (
   },
 });
 
-/** adb exits on its own with this output and status. */
 const exits = (
   code: number,
   output: { readonly stdout?: string; readonly stderr?: string } = {},
@@ -51,7 +49,6 @@ const exits = (
       `process.exitCode = ${String(code)};`,
   );
 
-/** The host refuses to start adb with this launcher error. */
 const refused = (failure: unknown): AdbCommandHost => ({
   ...selection,
   launcher: async () => {
@@ -363,7 +360,6 @@ it("reports an adb that never started without claiming an exit code", async () =
 
 it.each([
   ["EAGAIN", "capacity", true, { boundary: "host-capacity" }],
-  // Device commands carry request operands, so the request may shrink too.
   [
     "E2BIG",
     "transport",

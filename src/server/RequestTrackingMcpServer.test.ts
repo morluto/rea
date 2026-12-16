@@ -156,7 +156,6 @@ it("retires timed-out drains without releasing the active request", async () => 
   const created = new WeakSet<Promise<unknown>>();
   try {
     for (let retry = 0; retry < 8; retry++) {
-      // Track only promises allocated synchronously by this drain attempt.
       const stop = promiseHooks.onInit((promise) => {
         created.add(promise);
       });

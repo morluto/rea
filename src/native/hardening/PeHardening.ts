@@ -41,10 +41,6 @@ const IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000;
 const CERTIFICATE_DIRECTORY = 4;
 const DEBUG_DIRECTORY = 6;
 
-/**
- * Read PE hardening from DllCharacteristics, data directories, and the load
- * configuration GuardFlags word owned by the load-config parser.
- */
 export const readPeHardening = async (
   bytes: Buffer,
   artifact: PeLoadConfig["artifact"],
@@ -60,7 +56,6 @@ export const readPeHardening = async (
   );
 };
 
-/** Same PE hardening read over a random-access handle without buffering the full image. */
 export const readPeHardeningFromHandle = async (
   source: ByteSource,
   artifact: PeLoadConfig["artifact"],

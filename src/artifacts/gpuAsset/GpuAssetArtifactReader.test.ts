@@ -164,7 +164,6 @@ describe("DDS headers", () => {
   );
 
   it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
-    // Four texels have two four-byte RGB pairs in each of three rows.
     const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
     const header = bytes.subarray(0, 128);
     header.write(fourCc, 84, "latin1");
@@ -302,7 +301,6 @@ describe("GLB headers", () => {
 });
 
 describe("declared-extent edge cases", () => {
-  /** A legacy uncompressed DDS: 24-bit RGB, 1x2, rows padded to `pitch`. */
   const rgbDds = (pitch: number, mips = 1): Buffer => {
     const bytes = ddsBc7Fixture(0).subarray(0, 128);
     bytes.writeUInt32LE(0x1 | 0x2 | 0x4 | 0x8 | 0x1000, 8);
@@ -392,7 +390,6 @@ describe("declared-extent edge cases", () => {
     "keeps coverage unknown for %s instead of counting it external",
     async (_case, from, to) => {
       const text = glbFixture({ external: true }).toString("latin1");
-      // Pad the replacement so chunk lengths and alignment are unchanged.
       const edited = Buffer.from(
         text.replace(from, to.padEnd(from.length, " ")),
         "latin1",

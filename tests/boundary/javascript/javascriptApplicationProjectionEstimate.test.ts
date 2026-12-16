@@ -12,9 +12,6 @@ import {
 
 const BACKSLASH = String.fromCharCode(92);
 
-// A bundle chunk made of many small functions, each with storage and request
-// findings, as minified application chunks commonly are. The key suffix lets
-// a case use literals that expand when serialized as JSON.
 const chunk = (functions: number, keySuffix = ""): string =>
   Array.from(
     { length: functions },
@@ -28,9 +25,6 @@ const chunk = (functions: number, keySuffix = ""): string =>
 it.each([
   { name: "short path, plain literals", directory: "", keySuffix: "" },
   {
-    // Quotes, backslashes and a control character escape in JSON; the
-    // non-ASCII text takes several UTF-8 bytes; the nested path repeats in
-    // every projected record.
     name: "nested path, escaped and multibyte literals",
     directory: "nested-directory/".repeat(8),
     keySuffix: `.${BACKSLASH}"q${BACKSLASH}"${BACKSLASH}${BACKSLASH}${BACKSLASH}t.é中😀`,
@@ -53,8 +47,6 @@ it.each([
     const serialized = Buffer.byteLength(JSON.stringify(result.graph));
 
     expect(facts.storage.length).toBeGreaterThanOrEqual(800);
-    // Parsed JSON retains a few times its bytes. A charge far above that makes
-    // the shared parent budget refuse later sources that would fit.
     expect(estimate).toBeGreaterThanOrEqual(3 * serialized);
     expect(estimate).toBeLessThanOrEqual(8 * serialized);
   },

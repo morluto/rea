@@ -20,7 +20,6 @@ import {
   webEventListenersSchema,
 } from "../domain/webEventListeners.js";
 
-/** Native website runtime primitives distinguish instrumentation from listener inspection. */
 export const WEB_RUNTIME_TOOL_CONTRACTS = [
   {
     name: "observe_web_execution",

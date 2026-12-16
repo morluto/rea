@@ -11,7 +11,6 @@ const markerSchema = z.object({
   ready: z.boolean(),
 });
 
-/** Bound the observation, clearing its timer on both settlement paths. */
 export const awaitApktoolOperation = async <T>(
   pending: Promise<T>,
   timeoutMs: number,
@@ -37,7 +36,6 @@ export const awaitApktoolOperation = async <T>(
   }
 };
 
-/** One public-command fixture, its published identity, and token-verified teardown. */
 export const createApktoolProcessFixture = async (
   root: string,
   mode: "probe" | "decode",

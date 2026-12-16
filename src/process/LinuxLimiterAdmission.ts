@@ -24,9 +24,7 @@ import {
 } from "./LinuxResourceLimits.js";
 
 export const PRLIMIT_COMMAND_ENV = "REA_TSHARK_PRLIMIT_COMMAND";
-/** Repair for an unusable selected capture limiter; readiness and admission share it. */
 export const PCAP_LIMITER_REMEDIATION = `Check that ${PRLIMIT_COMMAND_ENV} (default /usr/bin/prlimit) names an absolute, executable util-linux prlimit.`;
-/** Answers one limiter probe (`--version` or `--help`) through the caller's owned runner. */
 export type LimiterProbe = (
   selected: ArtifactCommandPath,
   arguments_: string[],
@@ -35,10 +33,6 @@ export type LimiterProbe = (
   readonly capturedOutput: AnalysisCapturedOutput;
 }>;
 
-/**
- * Admit the selected util-linux prlimit and pin the caller's ceilings.
- * Both TShark families share this; callers check the host first.
- */
 export const prepareLinuxLimiter = async (admission: {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly resources: ArtifactAnalysisResources;
@@ -109,7 +103,6 @@ export const prepareLinuxLimiter = async (admission: {
       arguments: prlimitCeilingArguments(limits),
     };
   } catch (cause) {
-    // An unclosed descriptor is a cleanup fact the caller retains, not a limiter fault.
     if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
       throw cause;
     if (signal?.aborted === true && !(cause instanceof AnalysisError))

@@ -41,7 +41,6 @@ const MAXIMUM_TABLE_ENTRIES = 65_536;
 const OPERATION = "inspect_android_jni_bindings";
 const hex = hexLiteral;
 
-/** Strict Modified UTF-8: no four-byte UTF-8, overlong forms or replacements. */
 const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
   const chunks: string[] = [];
   let units: number[] = [];
@@ -97,7 +96,6 @@ const methodDescriptor = (descriptor: string): boolean => {
   return true;
 };
 
-/** Parse borrowed immutable ELF bytes; no filesystem, process or target execution. */
 export const inspectAndroidJniLibrary = async (
   bytes: Buffer,
   options: {
@@ -343,7 +341,6 @@ export const inspectAndroidJniLibrary = async (
             `Some JNI candidate strings exceeded the ${String(cause.failure.limit.maximum)}-byte NUL-termination read allowance; omitted entries remain unknown`,
           );
         } else if (cause instanceof BinaryFormatFailure) {
-          // Unterminated source bytes also consume their actual scan allowance.
           stringWork += allowance + 1;
         } else throw cause;
       }
@@ -403,7 +400,6 @@ export const inspectAndroidJniLibrary = async (
         examinedSections++;
         let table: AndroidJniLibraryFacts["tables"][number] | undefined;
         let previousEntry: bigint | undefined;
-        // C pointers have word alignment in virtual memory, including unnamed sections.
         const padding =
           (BigInt(word) - (section.address % BigInt(word))) % BigInt(word);
         for (

@@ -99,8 +99,6 @@ describe("parseLabviewRsrc", () => {
       const fixture = peResourceFixture(true, [
         { type, name: 1, language: 1033, payload: labviewContainer() },
       ]);
-      // Point the root type entry straight at the data entry, skipping the
-      // name and language directories (a noncanonical leaf target).
       const rootEntry = fixture.entryOffsets[0]!;
       const root = fixture.directoryOffsets[0]!;
       fixture.bytes.writeUInt32LE(
@@ -125,8 +123,6 @@ describe("parseLabviewRsrc", () => {
     const result = await provider.inspect({ path });
     await provider.close();
     if (!result.ok) throw result.error;
-    // The parser owns which allowance stopped the section; the delivered
-    // guidance is the provider formatter's output for exactly that fact.
     const parsed = parseLabviewRsrc(await readFile(path));
     if (!parsed.ok) throw parsed.failure;
     expect(parsed.value.decodeOmissions).toEqual({ decoded_allowance: 1 });
@@ -141,7 +137,6 @@ describe("parseLabviewRsrc", () => {
     const fixture = peResourceFixture(true, [
       { type: 10, name: 1, language: 1033, payload: labviewContainer() },
     ]);
-    // The RCDATA type entry now names a subdirectory far outside the span.
     fixture.bytes.writeUInt32LE(0xfffffff0, fixture.entryOffsets[0]! + 4);
     const scan = findEmbeddedRsrcContainers(fixture.bytes);
     if (!scan.ok) throw scan.failure;
@@ -163,7 +158,6 @@ describe("parseLabviewRsrc", () => {
     const fixture = peResourceFixture(true, [
       { type: 10, name: 1, language: 1033, payload: labviewContainer() },
     ]);
-    // Move the resource RVA to 8 bytes before the section's mapped end.
     const rva = fixture.bytes.readUInt32LE(fixture.directoryAt);
     const virtualSize = fixture.bytes.readUInt32LE(fixture.sectionAt + 8);
     fixture.bytes.writeUInt32LE(rva + virtualSize - 8, fixture.directoryAt);
@@ -176,8 +170,6 @@ describe("parseLabviewRsrc", () => {
     const fixture = peResourceFixture(true, [
       { type: 10, name: 1, language: 1033, payload: labviewContainer() },
     ]);
-    // The root directory's ID-entry count (+14) now declares 5000 rows that
-    // the resource span cannot hold: an unreadable tree, not capacity.
     fixture.bytes.writeUInt16LE(5000, fixture.directoryOffsets[0]! + 14);
     const scan = findEmbeddedRsrcContainers(fixture.bytes);
     if (!scan.ok) throw scan.failure;
@@ -215,10 +207,8 @@ describe("parseLabviewRsrc", () => {
     if (!result.ok) throw result.error;
     expect(result.value.container.kind).toBe("pe-rcdata-rsrc");
     expect(result.value.container.file_offset).toBeGreaterThan(0);
-    // The embedded application container is fully examined.
     expect(result.value.block_diagram).toBe("absent");
     expect(result.value.front_panel).toBe("absent");
-    // The reported offset is where the container's own header starts.
     expect(
       bytes
         .subarray(
@@ -231,9 +221,6 @@ describe("parseLabviewRsrc", () => {
   });
 
   it("keeps each block's interpretation of shared stored bytes", () => {
-    // Point the second block's section start at the first block's stored data.
-    // The two blocks must keep their own coding: LVzp is XOR even when the
-    // bytes it shares were classified for a DFDS block first.
     const container = buildLabviewRsrc([
       { ident: "DFDS", sections: [labviewZlibSection("hello")] },
       { ident: "LVzp", sections: [Buffer.from("ignored")] },
@@ -258,7 +245,6 @@ describe("parseLabviewRsrc", () => {
     container.writeInt32BE(-1, blockInfo + starts0);
     const parsed = parseLabviewRsrc(container);
     if (!parsed.ok) throw new Error(parsed.failure.message);
-    // The stored value is the fact; renumbering it would invent an index.
     expect(parsed.value.blocks[0]?.sections[0]?.index).toBe(-1);
   });
 
@@ -273,15 +259,12 @@ describe("parseLabviewRsrc", () => {
       ),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
-    // Both blocks read the one name list after every start table.
     expect(parsed.value.blocks.map((block) => block.sections[0]?.name)).toEqual(
       ["shared", "shared"],
     );
   });
 
   it("reads a name list that follows LabVIEW's declared list extent", () => {
-    // LabVIEW counts the extent from the info header, so it ends where the
-    // name list begins and the names run to the end of the info section.
     const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
     const container = singleBlockRsrc("LVSR", [Buffer.from("x")], [name]);
     const infoOffset = container.readUInt32BE(16);
@@ -293,8 +276,6 @@ describe("parseLabviewRsrc", () => {
   });
 
   it("rejects a block-info extent that ends before the section-start tables", () => {
-    // The declared extent stops one byte before the start tables end, while
-    // the trailing name keeps the info section past that table.
     const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
     const container = singleBlockRsrc("LVSR", [Buffer.from("x")], [name]);
     const infoOffset = container.readUInt32BE(16);
@@ -319,8 +300,6 @@ describe("parseLabviewRsrc", () => {
   });
 
   it("accepts a list extent that runs past the resource payload", () => {
-    // A real LabVIEW-built PE declares more list bytes than its resource
-    // payload holds; the records it actually uses still fit.
     const container = Buffer.from(labviewContainer());
     const infoOffset = container.readUInt32BE(16);
     container.writeUInt32BE(
@@ -353,9 +332,6 @@ describe("parseLabviewRsrc", () => {
   });
 
   it("reads plain blocks whose first bytes happen to form a zlib header as stored", () => {
-    // From LabVIEW 2026 vi.lib: a LIBN name count of 2, then a 24-character
-    // name starting with "W" (18 57 is a valid zlib header), an RTSG GUID,
-    // and a PICC section.
     const libraries = Buffer.concat([
       Buffer.from([0, 0, 0, 2, 24]),
       Buffer.from("WebServiceImporter.lvlib"),
@@ -380,7 +356,6 @@ describe("parseLabviewRsrc", () => {
 
   it("reports an undecodable vers record as unknown rather than absent", () => {
     const corrupted = labviewZlibSection(labviewVersionSection("11.0"));
-    // Inflating to one byte less than declared fails the classification.
     corrupted.writeUInt32BE(corrupted.readUInt32BE(0) + 1, 0);
     const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [corrupted]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
@@ -396,14 +371,11 @@ describe("parseLabviewRsrc", () => {
       singleBlockRsrc("vers", [damaged, valid, labviewVersionSection("12.3")]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
-    // The damaged record is skipped and the later valid record does not replace the first.
     expect(parsed.value.labviewVersion).toBe("11.0");
     expect(parsed.value.versionCoverage).toBe("observed");
   });
 
   it("reads major.minor without validating the build field", () => {
-    // LabVIEW 11.0, release stage (4), build 10 written as a binary count:
-    // 0x11 major digits, minor 0, bugfix 0, 0x800a stage and build bits.
     const record = Buffer.from([0x11, 0x00, 0x80, 0x0a, 0, 0, 0, 0]);
     const parsed = parseLabviewRsrc(singleBlockRsrc("vers", [record]));
     if (!parsed.ok) throw new Error(parsed.failure.message);
@@ -434,8 +406,6 @@ describe("parseLabviewRsrc", () => {
   });
 
   it("names the decode allowance that stopped a section", () => {
-    // A valid zlib header whose declared output exceeds the 64 MiB decoded
-    // allowance is refused before any allocation.
     const stored = Buffer.concat([
       Buffer.from([0x04, 0x00, 0x00, 0x01]),
       deflateSync(Buffer.from("x")),
@@ -500,14 +470,11 @@ describe("LabviewArtifactProvider", () => {
     const controller = new AbortController();
     const reason = { request: "cancel LabVIEW inspection" };
     const provider = new LabviewArtifactProvider();
-    // Start the inspection, then cancel while its stable read is in flight.
     const pending = provider.inspect({ path }, { signal: controller.signal });
     controller.abort(reason);
     const result = await pending;
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      // The read records the cancellation at its own owner; the public
-      // projection is what callers act on.
       expect(projectAnalysisError(result.error).code).toBe("cancelled");
       expect(result.error.cause).toBe(reason);
     }
@@ -516,8 +483,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("keeps heap presence unknown for a direct RSRC container", async () => {
     const root = await createTestTempDirectory("rea-labview-direct-");
-    // The name does not establish the format: a renamed archive must not
-    // become a proven absence.
     const path = join(root, "fixture.vi");
     await writeFile(path, labviewContainer());
     const provider = new LabviewArtifactProvider();
@@ -531,7 +496,6 @@ describe("LabviewArtifactProvider", () => {
     await provider.close();
   });
 
-  /** Inspect bytes and return the input refusal message, failing on any other outcome. */
   const refusalMessage = async (name: string, bytes: Buffer) => {
     const root = await createTestTempDirectory("rea-labview-refusal-");
     const path = join(root, name);
@@ -547,7 +511,6 @@ describe("LabviewArtifactProvider", () => {
     }
   };
 
-  /** A 64-byte DOS header whose e_lfanew points at `signature`. */
   const mzWith = (signature: string, trailing = 0): Buffer => {
     const header = Buffer.alloc(64);
     header.write("MZ", 0, "latin1");
@@ -569,7 +532,6 @@ describe("LabviewArtifactProvider", () => {
     ],
   ])("refuses %s as not LabVIEW, not as an unreadable PE", async (_, bytes) => {
     const refusal = await refusalMessage("input.bin", bytes);
-    // The file's format, not the request: the schema cannot correct it.
     expect(refusal.recovery).toBeUndefined();
     expect(refusal).toMatchObject({
       code: "unsupported_target",
@@ -579,9 +541,7 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("reports a declared PE that cannot be admitted as unexamined", async () => {
-    // "PE\0\0" at e_lfanew followed by a truncated COFF header.
     const refusal = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
-    // An unread resource tree may still hold a container: the PE is malformed.
     expect(refusal).toMatchObject({
       details: { failure_kind: "malformed", format: "pe" },
     });
@@ -589,8 +549,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("rejects a section-start table that overlaps the block headers", () => {
     const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    // RSRC header +16 locates the info section; info +44 holds the
-    // block-info offset, and its first block header's +8 the table offset.
     const info = container.readUInt32BE(16);
     const blockInfo = info + container.readUInt32BE(info + 44);
     container.writeUInt32BE(0, blockInfo + 4 + 8);
@@ -602,8 +560,6 @@ describe("LabviewArtifactProvider", () => {
   });
 
   it("reports an embedded container's parse failure in file coordinates", async () => {
-    // Point the first block's section-start table at the count word, a
-    // malformed table reported at that block header's table-offset field.
     const container = labviewContainer();
     const info = container.readUInt32BE(16);
     const blockInfo = info + container.readUInt32BE(info + 44);
@@ -638,7 +594,6 @@ describe("LabviewArtifactProvider", () => {
     }
   });
 
-  /** The container's block-info list offset, from its info section. */
   const blockInfoOf = (container: Buffer): number => {
     const info = container.readUInt32BE(16);
     return info + container.readUInt32BE(info + 44);
@@ -646,7 +601,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("reports an impossible block count as truncated, not as capacity", () => {
     const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    // 5000 declared blocks need 60,000 header bytes the list cannot hold.
     container.writeUInt32BE(4999, blockInfoOf(container));
     const parsed = parseLabviewRsrc(container);
     expect(parsed.ok).toBe(false);
@@ -673,7 +627,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("reports an impossible section count as truncated, not as capacity", () => {
     const container = singleBlockRsrc("vers", [labviewVersionSection()]);
-    // The first block header's +4 holds its section count minus one.
     container.writeUInt32BE(4999, blockInfoOf(container) + 4 + 4);
     const parsed = parseLabviewRsrc(container);
     expect(parsed.ok).toBe(false);
@@ -702,7 +655,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("rejects a data section that starts inside the fixed header", () => {
     const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
-    // Header +24 is the data offset, +28 the data length.
     container.writeUInt32BE(0, 24);
     container.writeUInt32BE(32 + container.readUInt32BE(28), 28);
     const parsed = parseLabviewRsrc(container);
@@ -716,7 +668,6 @@ describe("LabviewArtifactProvider", () => {
 
   it("rejects data and info sections that overlap", () => {
     const container = singleBlockRsrc("DFDS", [Buffer.from("123456789")]);
-    // Point the data range at the info range, as the review probe did.
     container.writeUInt32BE(container.readUInt32BE(16), 24);
     container.writeUInt32BE(container.readUInt32BE(20), 28);
     const parsed = parseLabviewRsrc(container);
@@ -796,8 +747,6 @@ describe("LabviewArtifactProvider", () => {
     const provider = new LabviewArtifactProvider();
     const result = await provider.inspect({ path });
     if (!result.ok) throw result.error;
-    // The embedded program tree was inventoried but not decoded, so neither
-    // heap can be called absent from the artifact.
     expect(result.value.block_diagram).toBe("unknown");
     expect(result.value.front_panel).toBe("unknown");
     expect(result.value.limitations.join(" ")).toContain(

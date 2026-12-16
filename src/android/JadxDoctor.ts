@@ -16,7 +16,6 @@ import {
 } from "./JadxConfiguration.js";
 import { JADX_JAR_CONFIGURATION_REMEDIATION } from "./JadxRelease.js";
 
-/** Client settings consulted by this readiness probe. */
 export const JADX_DOCTOR_SETTINGS = [
   "REA_JADX_MCP_JAR",
   "JAVA_HOME",
@@ -26,7 +25,6 @@ export const JADX_DOCTOR_SETTINGS = [
   "REA_JADX_OPERATION_TIMEOUT_MS",
 ] as const;
 
-/** Project the validated JADX configuration into the doctor contract. */
 export const inspectJadxProvider = async (
   environment: Readonly<Record<string, string | undefined>>,
   resourceOwner: RetainedResourceScope,
@@ -39,8 +37,6 @@ export const inspectJadxProvider = async (
     resourceOwner,
     signal,
   });
-  // diagnostics is a loosely-typed JsonValue map; guard the published path
-  // even though the success path always sets jar_path today.
   const jarPath =
     availability.status === "available" &&
     typeof availability.diagnostics["jar_path"] === "string"
@@ -48,9 +44,6 @@ export const inspectJadxProvider = async (
       : undefined;
   const available =
     availability.status === "available" && jarPath !== undefined;
-  // Preserve the caller-selected JAR path (it may be a stable symlink) and
-  // the validated JAVA_HOME selection; the resolved jarPath stays in
-  // diagnostics as inspection evidence.
   const configuredJar = environment.REA_JADX_MCP_JAR;
   return {
     id: "jadx",
@@ -80,10 +73,6 @@ export const inspectJadxProvider = async (
   };
 };
 
-/**
- * Publish a caller-selected variable only when explicitly set; never persist
- * ambient inheritance. Values are validated before this point.
- */
 const optionalEntry = (
   name: string,
   value: string | undefined,
@@ -109,10 +98,6 @@ const configurationCheck = (
         : {}),
     };
   }
-  // Availability carries the configuration boundary's remediation and tags
-  // the failure kind; project its classification here instead of
-  // reinterpreting the phase/setting evidence. Every failed check keeps a
-  // remediation.
   const kind =
     availability.status === "unavailable"
       ? asFailureKind(availability.diagnostics["failure_kind"])
@@ -151,19 +136,12 @@ const windowsNativeFailureDetails = (
   return details;
 };
 
-/** Validate the loose diagnostics tag against the boundary's failure kinds. */
 const asFailureKind = (value: JsonValue | undefined): JadxFailureKind | null =>
   typeof value === "string" &&
   (JADX_FAILURE_KINDS as readonly string[]).includes(value)
     ? (value as JadxFailureKind)
     : null;
 
-/**
- * Project bounded Java probe metadata for the doctor report. The full
- * stdout/stderr can reach the 1 MiB probe budget, so only the bounded
- * outcome metadata is carried; the message already references the retained
- * output.
- */
 const probeDetails = (
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): Record<string, JsonValue> => {

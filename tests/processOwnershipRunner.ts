@@ -2,10 +2,6 @@ import { TestRunner } from "vitest";
 
 import type { ProcessOwnershipHost } from "../src/process/ProcessOwnership.js";
 
-/**
- * Retire each isolated graph's native cache and shell stub dispatcher when its
- * test worker stops. Forked workers do not run `process.on("exit")` hooks.
- */
 export default class ProcessOwnershipRunner extends TestRunner {
   readonly #registeredHosts = new WeakSet<ProcessOwnershipHost>();
   readonly #registeredStubOwners = new WeakSet<() => Promise<void>>();

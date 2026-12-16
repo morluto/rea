@@ -1,9 +1,3 @@
-/**
- * Read each v1 (JAR) signer's PKCS#7 block from the archive and materialise
- * its declared facts. The domain owns the ZIP and DER structure; this adapter
- * owns inflation (bounded by the inflater itself, not the declared size) and
- * hands every certificate to the shared certificate owner.
- */
 import { createInflateRaw } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { err, ok, type Result } from "../domain/result.js";
@@ -32,23 +26,16 @@ import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
 
 type V1Signer = ApkSignatureResult["schemes"]["v1"]["signers"][number];
 
-/** One v1 signer: its decoded SignedData, or why it could not be read. */
 export interface DecodedV1Signer {
   readonly entry: ApkV1SignerEntry;
-  /** The block's local or central header sets the encryption flag (bit 0). */
   readonly declaresEncryption: boolean;
   readonly decoded:
     | { readonly ok: true; readonly value: ApkV1SignedData }
     | { readonly ok: false; readonly error: string };
 }
 
-/**
- * One serialized SignerInfo: two OIDs of at most 64 content bytes, each at
- * most 4 dotted-text bytes per content byte, plus a fingerprint and keys.
- */
 const SIGNER_INFO_BYTES = 768;
 
-/** Upper bound on one v1 signer's serialized size, before it is materialised. */
 export const projectedV1SignerBytes = ({
   entry,
   decoded,
@@ -59,8 +46,6 @@ export const projectedV1SignerBytes = ({
     jsonStringBytes(entry.block.name);
   if (!decoded.ok) return total + jsonStringBytes(decoded.error);
   const { certificates, signerInfos } = decoded.value;
-  // Every certificate is summarised in `certificates`; at most one, the
-  // named signer, also appears in full as `certificate`.
   let largest = 0;
   let summaries = 0;
   for (const der of certificates) {
@@ -127,9 +112,6 @@ const inflateSignerBlock = async (
       );
     const code =
       cause instanceof Error && "code" in cause ? cause.code : undefined;
-    // With trailing bytes, zlib can emit EOF before pipeline finishes feeding
-    // the range. Retain the decoded stream only when zlib confirmed EOF and
-    // left input unused. Physical failures above still take precedence.
     const reachedDeflateEnd =
       (code === "ERR_STREAM_PREMATURE_CLOSE" ||
         (cause instanceof Error && isAbortWithReason(cause, undefined))) &&
@@ -148,10 +130,6 @@ const inflateSignerBlock = async (
   return ok(Buffer.concat(output, outputBytes));
 };
 
-/**
- * Read one v1 signature block's header and payload via random-access range
- * reads without buffering the whole archive.
- */
 export const decodeV1SignerFromReader = async (
   reader: {
     readonly size: number;
@@ -230,7 +208,6 @@ export const decodeV1SignerFromReader = async (
   );
 };
 
-/** Facts about v1 blocks that the report has no field for. */
 export const v1SignerNotes = (signers: readonly DecodedV1Signer[]): string[] =>
   signers.flatMap(({ entry, declaresEncryption, decoded }) => [
     ...(declaresEncryption
@@ -261,11 +238,6 @@ export const v1SignerNotes = (signers: readonly DecodedV1Signer[]): string[] =>
       : []),
   ]);
 
-/**
- * The certificate the posture compares for one v1 signer: null (unknown) when
- * a SignerInfo is identified by subjectKeyIdentifier, which apksig cannot
- * resolve, so no match is claimed that apksig would reject.
- */
 export const v1PostureFingerprint = (signer: V1Signer): string | null =>
   signer.signer_infos.some(
     (info) => info.identified_by === "subject-key-identifier",
@@ -273,7 +245,6 @@ export const v1PostureFingerprint = (signer: V1Signer): string | null =>
     ? null
     : (signer.certificate?.sha256_fingerprint ?? null);
 
-/** Materialise one v1 signer's declared facts through the shared certificate owner. */
 export const v1SignerFacts = ({
   entry,
   decoded,
@@ -296,7 +267,6 @@ export const v1SignerFacts = ({
     index === null ? null : (facts[index] ?? null);
   return {
     ...base,
-    // Without verification, a block with several SignerInfos has no one signer.
     certificate:
       infos.length === 1 ? named(infos[0]?.certificateIndex ?? null) : null,
     certificates: facts.map(({ sha256_fingerprint, subject }) => ({

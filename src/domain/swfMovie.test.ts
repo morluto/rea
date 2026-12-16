@@ -13,11 +13,6 @@ import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
 import type { Result } from "./result.js";
 import { createSwfDecoder } from "./swfMovie.js";
 
-// The public SWF acceptance test covers decoded metadata, embedded data and
-// most admission limits. These cases pin what it cannot reach: exact framing
-// refusals, stage widths and limits at their edges, and how the decoder handles
-// bytes that arrive in pieces.
-
 const END = 0;
 const SHOW_FRAME = 1;
 const FILE_ATTRIBUTES = 69;
@@ -26,7 +21,6 @@ const DEFINE_BINARY_DATA = 87;
 
 const FWS = swfMovie([]);
 const CWS = swfMovie([], "CWS");
-/** Header plus the fixture's 4-byte RECT, frame rate and frame count. */
 const TAGS_OFFSET = 8 + 4 + 2 + 2;
 
 const decode = (
@@ -45,10 +39,6 @@ const decode = (
   return decoder.value.finish();
 };
 
-/**
- * A result's structured outcome without its explanatory message, so refusal
- * checks pin the failure facts and leave the wording free to change.
- */
 const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
   if (result.ok) return { ok: true };
   const { message, ...facts } = result.error;
@@ -56,7 +46,6 @@ const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
   return { ok: false, error: facts };
 };
 
-/** A copy of `bytes` with `edit` applied, leaving the shared fixture alone. */
 const patched = (bytes: Buffer, edit: (copy: Buffer) => void): Buffer => {
   const copy = Buffer.from(bytes);
   edit(copy);
@@ -66,13 +55,11 @@ const patched = (bytes: Buffer, edit: (copy: Buffer) => void): Buffer => {
 const declaring = (bytes: Buffer, declaredBytes: number): Buffer =>
   patched(bytes, (copy) => copy.writeUInt32LE(declaredBytes, 4));
 
-/** An FWS movie holding `tags` with its closing End tag removed. */
 const unterminated = (tags: readonly Buffer[]): Buffer => {
   const bytes = swfMovie(tags).subarray(0, -2);
   return declaring(bytes, bytes.length);
 };
 
-/** RECT: UB[5] Nbits, then Xmin, Xmax, Ymin, Ymax as SB[Nbits], MSB first. */
 const rect = (bits: number, twips: readonly number[]): Buffer => {
   const stream = [
     bits.toString(2).padStart(5, "0"),
@@ -92,7 +79,6 @@ const rect = (bits: number, twips: readonly number[]): Buffer => {
   );
 };
 
-/** The shared FWS movie with its 4-byte stage RECT replaced. */
 const withStage = (bits: number, twips: readonly number[]): Buffer => {
   const bytes = Buffer.concat([
     FWS.subarray(0, 8),
@@ -124,14 +110,11 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // Compressed movies first appeared in SWF 6.
     name: "a compressed movie below version 6",
     bytes: patched(CWS, (copy) => (copy[3] = 5)),
     expected: malformed,
   },
   {
-    // Fourteen bytes leave six for a body that needs at least seven; read
-    // anyway, the body would fail later as a truncation instead.
     name: "a declared length too small for the movie header",
     bytes: Buffer.concat([declaring(FWS.subarray(0, 8), 14), Buffer.alloc(6)]),
     expected: malformed,
@@ -142,8 +125,6 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: truncated(FWS.length, FWS.length + 3),
   },
   {
-    // The declared length stops before End, so the movie is complete only if
-    // the bytes past that length are read.
     name: "an End tag past the declared length",
     bytes: declaring(FWS, FWS.length - 2),
     expected: malformed,
@@ -164,7 +145,6 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // Thirty-one-bit coordinates need 17 RECT bytes; the body has 7.
     name: "a stage rectangle that runs past the body",
     bytes: Buffer.concat([
       declaring(FWS.subarray(0, 8), 15),
@@ -201,8 +181,6 @@ const TAG_REFUSALS: readonly RefusalCase[] = [
     expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 6),
   },
   {
-    // Taken as a length, -1 would step back one byte and read the rest as an
-    // empty long tag before End, so only the sign check refuses this movie.
     name: "a negative long tag length",
     bytes: swfMovie([
       Buffer.of(0x7f, 0x00, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0),
@@ -210,7 +188,6 @@ const TAG_REFUSALS: readonly RefusalCase[] = [
     expected: malformed,
   },
   {
-    // A short ShowFrame header that declares five payload bytes.
     name: "a tag payload that runs past the movie",
     bytes: unterminated([Buffer.of((SHOW_FRAME << 6) | 5, 0, 1, 2)]),
     expected: truncated(TAGS_OFFSET + 4, TAGS_OFFSET + 7),
@@ -297,7 +274,6 @@ describe("SWF tag stream", () => {
 describe("SWF decoding at the edges", () => {
   it.for([
     { bits: 0, twips: [0, 0, 0, 0] },
-    // SB[1] holds only 0 and -1.
     { bits: 1, twips: [-1, 0, 0, -1] },
     { bits: 16, twips: [-32_768, 32_767, -1, 1] },
     { bits: 31, twips: [-(2 ** 30), 2 ** 30 - 1, -123_456_789, 987_654_321] },
@@ -309,7 +285,6 @@ describe("SWF decoding at the edges", () => {
       const [x_min, x_max, y_min, y_max] = twips;
       expect(result.value.metadata).toMatchObject({
         stage_twips: { x_min, x_max, y_min, y_max },
-        // The frame fields follow the RECT's whole bytes, whatever its width.
         frame_rate: 24.5,
         frame_count: 1,
       });

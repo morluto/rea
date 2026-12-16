@@ -29,7 +29,6 @@ import { metadataCodedIndexCoordinate } from "../domain/managed/managedMetadataH
 import { managedTypeReferences } from "../domain/managed/managedTypeReferences.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
 
-// A top-level type's name digest, as ManagedSignatureTypeNames forms it.
 const nameDigest = (name: string): Buffer => {
   const dot = name.lastIndexOf(".");
   return createHash("sha256")
@@ -59,7 +58,6 @@ it.each([0, 0x25, 0x07])(
 
 describe("resolved member signature digests", () => {
   it("names modifier, class, and generic type operands instead of their rows", () => {
-    // modreq(M) G<P> on the left and the same types at other rows on the right.
     const left = signature(
       Buffer.from([0x06, 0x1f, 0x05, 0x15, 0x12, 0x09, 0x01, 0x11, 0x0d]),
       undefined,
@@ -90,10 +88,6 @@ describe("resolved member signature digests", () => {
   });
 
   it("leaves a blob forged from a resolved preimage undecoded", () => {
-    // The resolved preimage of class "A": 0xff, then the name digest. 0xff
-    // never starts a compressed coded index, so the forged blob does not
-    // decode and has only a raw digest, equal to the resolved one; comparison
-    // tags the two kinds apart.
     const forged = signature(
       Buffer.concat([Buffer.from([0x06, 0x12, 0xff]), nameDigest("A")]),
     );
@@ -292,7 +286,6 @@ describe("type operand names", () => {
       methodSignature: Buffer.from([0x00, 0x00, 0x12, uri]),
     });
     const layout = readManagedFixtureMetadataLayout(bytes);
-    // An out-of-range name index makes TypeRef row 2 unreadable.
     bytes.writeUInt16LE(
       0xffff,
       metadataRowOffset(layout, 1, 2) +
@@ -710,8 +703,6 @@ describe("signature display property regressions", () => {
 });
 
 describe("comparison of edges to a TypeSpec-owned member", () => {
-  // call MemberRef(0x0a000001), whose parent is TypeSpec 0x1b000001; a
-  // non-generic TypeSpec has no nominal name, so the edge target has no identity.
   const body = (token: number) =>
     Buffer.concat([
       Buffer.from([(6 << 2) | 2, 0x28]),

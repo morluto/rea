@@ -1,4 +1,3 @@
-/** The packaged addon must match the OS and architecture of the running Node process. */
 export const WINDOWS_NATIVE_HOST = {
   platform: "win32",
   architecture: "x64",

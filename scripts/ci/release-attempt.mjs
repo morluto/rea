@@ -20,7 +20,6 @@ function commit(value) {
   return value;
 }
 
-/** Both decisions create the same Git ref. Its target identifies the winner. */
 export async function recordReleaseAttempt(api, source, parent, decision) {
   commit(source);
   commit(parent);
@@ -116,7 +115,6 @@ async function requireUnpublished(api, source, version) {
     throw new Error(`Cannot confirm MCP Registry absence for ${version}`);
 }
 
-/** Inspect the final GitHub release without starting a fresh release attempt. */
 export async function inspectGithubRelease(api, tag, source) {
   const release = await api(`releases/tags/${tag}`);
   if (release.status !== 404) {
@@ -195,7 +193,6 @@ export async function requireCurrentMainCheckpoint(run, api, source) {
     );
 }
 
-/** Retire publication authority, including when the label was already removed. */
 export async function retireAbandonedRelease(run, api, repository, source, pr) {
   const pending = "autorelease: pending";
   if (pr.labels.some(({ name }) => name === pending)) {
@@ -269,7 +266,6 @@ async function main() {
   }
   if (GITHUB_REF !== "refs/heads/main")
     throw new Error("Run release abandonment from main");
-  // Only revisions with this protocol can be safely fenced from an original rerun.
   await command("git", [
     "cat-file",
     "-e",

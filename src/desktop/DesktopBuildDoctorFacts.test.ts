@@ -593,7 +593,6 @@ it.skipIf(process.platform === "win32")(
       const stdout = path === runner ? "agent-env 0.9.1485" : root;
       return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
     });
-    // Project registrations are read only for the platform REA runs on.
     const host = systemDoctorHost({
       environment: { HOME: home, USERPROFILE: home, PATH: "" },
       platform: process.platform,
@@ -992,11 +991,8 @@ it.skipIf(process.platform === "win32")(
       );
       for (let turn = 0; turn < 5; turn += 1)
         await new Promise((resolve) => setImmediate(resolve));
-      // The failed close must not report while client b is still inspecting.
       expect(settled).toBe(false);
       releaseSlow();
-      // The doctor reports a typed cleanup failure naming the retained runner
-      // file, so the CLI and MCP error documents keep it and its recovery.
       const failure = await outcome;
       expect(failure).toBeInstanceOf(ProviderCleanupError);
       const cleanup = failure as ProviderCleanupError;
@@ -1006,7 +1002,6 @@ it.skipIf(process.platform === "win32")(
       expect(cleanup.cleanupResources).toEqual(resources.cleanupResources);
     } finally {
       releaseSlow();
-      // Join the inspection before restoring the close it observes.
       await outcome;
       close.mockRestore();
       await resources.retryCleanup();
