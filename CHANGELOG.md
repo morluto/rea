@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Speed up inventory and extraction views that filter paths with a single `*` in a segment.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
