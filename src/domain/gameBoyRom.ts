@@ -31,7 +31,6 @@ const MAPPERS = new Map<number, string>([
   [0x1e, "MBC5+RUMBLE+RAM+BATTERY"],
 ]);
 
-/** Header declarations, not observed mapper state or proof of bootability. */
 export interface GameBoyHeader {
   readonly title: string;
   readonly titleAreaHex: string;
@@ -46,7 +45,6 @@ export interface GameBoyHeader {
   readonly limitations: readonly string[];
 }
 
-/** Parse the fixed cartridge header without trusting a filename or executing the ROM. */
 export const parseGameBoyHeader = (
   bytes: Buffer,
   fileSize: number,
@@ -119,7 +117,6 @@ export const parseGameBoyHeader = (
   });
 };
 
-/** Physical file banks: 0 and 1 form the initial analysis window; later banks use named overlays. */
 export const gameBoyRomBanks = (header: GameBoyHeader) =>
   Array.from({ length: header.romBanks }, (_, bank) => ({
     bank,

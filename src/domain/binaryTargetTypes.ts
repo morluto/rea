@@ -22,7 +22,6 @@ import {
   EF_MIPS_NAN2008,
 } from "./mipsElfFlags.js";
 
-/** Provider-neutral CPU families established by headers or explicit format/load selection. */
 export const BINARY_ARCHITECTURES = [
   "x86",
   "x86_64",

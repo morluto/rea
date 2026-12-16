@@ -13,7 +13,6 @@ import {
   GHIDRA_GAME_BOY_LANGUAGE,
 } from "./GhidraGameBoyProfile.js";
 
-/** Independent physical-bank byte comparison against the immutable input snapshot. */
 export const attestGhidraGameBoyLoadImage = (
   snapshot: {
     readonly sha256: string;

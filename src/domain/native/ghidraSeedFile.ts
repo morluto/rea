@@ -39,10 +39,6 @@ const decodedAddressSpace = (space: string | null): string => {
   return Buffer.from(bytes).toString("utf8");
 };
 
-/**
- * Parse `address<TAB>kind[<TAB>name]` lines. Blank lines and `#` comments are
- * ignored. Addresses are hexadecimal offsets with an optional encoded address space.
- */
 export const parseGhidraSeeds = (
   text: string,
 ): Result<readonly GhidraSeedEntry[], ConfigurationError> => {

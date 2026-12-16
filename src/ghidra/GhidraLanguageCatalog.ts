@@ -250,7 +250,6 @@ export const readGhidraLanguageCatalog = (
     };
   });
 
-/** Hash the installed processor inputs that can change a language's decoding. */
 export const readGhidraLanguageFingerprint = async (
   installDir: string,
   languageId: string,

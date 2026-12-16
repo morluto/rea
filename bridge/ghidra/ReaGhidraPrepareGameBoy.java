@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.LinkOption;
 
-/** Static cartridge mapping only; no mapper execution or inferred bank-switch edges. */
 public final class ReaGhidraPrepareGameBoy extends GhidraScript {
     @Override
     public void run() throws Exception {
@@ -27,7 +26,6 @@ public final class ReaGhidraPrepareGameBoy extends GhidraScript {
         long expectedSize = banks * 0x4000L;
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != expectedSize)
             throw new IllegalArgumentException("Game Boy snapshot size differs from the committed ROM");
-        // Remove BinaryLoader's initial window; every bank retains its physical file offset.
         for (MemoryBlock block : memory.getBlocks()) memory.removeBlock(block, monitor);
         if (!memory.deleteFileBytes(initial))
             throw new IllegalStateException("Cannot release BinaryLoader's initial bank FileBytes");
@@ -44,7 +42,6 @@ public final class ReaGhidraPrepareGameBoy extends GhidraScript {
             block.setWrite(false);
             block.setExecute(true);
         }
-        // Working address ranges, without claiming power-on contents or active RAM banks.
         int[][] ranges = {{0x8000,0x2000},{0xa000,0x2000},{0xc000,0x2000},{0xe000,0x1e00},
             {0xfe00,0xa0},{0xff00,0x80},{0xff80,0x7f},{0xffff,1}};
         String[] names = {"VRAM","CART_RAM_WINDOW","WRAM","ECHO_UNMODELED","OAM","IO","HRAM","IE"};

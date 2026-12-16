@@ -1,4 +1,3 @@
-/** Self-owned synthetic cartridge; no game bytes or emulator execution. */
 export const buildGameBoyRom = ({ banks = 4, cgb = false } = {}) => {
   const sizeCodes = new Map([
     [72, 0x52],
@@ -23,7 +22,6 @@ export const buildGameBoyRom = ({ banks = 4, cgb = false } = {}) => {
   rom[0x143] = cgb ? 0xc0 : 0;
   rom[0x147] = banks === 2 ? 0 : 0x19;
   rom[0x148] = sizeCodes.get(banks) ?? Math.log2(banks / 2);
-  // LDH, LD (HL+), and SWAP distinguish SM83 from ordinary Z80 decoding.
   rom.set(
     [
       0x3e, 0x12, 0xe0, 0x80, 0x21, 0, 0xc0, 0x22, 0xcb, 0x37, 0xcd, 0x80, 1,

@@ -9,7 +9,6 @@ import type {
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 
-/** CPU families an ELF e_machine can name; exclude Mach-O and cartridge-only cores. */
 type ElfArchitecture = Exclude<
   BinaryArchitecture,
   RawOnlyArchitecture | "arm64_32" | "sm83"

@@ -248,9 +248,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
-  /** Physical Game Boy cartridge banks, using the installed SM83 language. */
   readonly gameBoy?: { readonly romBanks: number };
-  /** GameCube DOL import: committed language and the canonical section table text. */
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -853,7 +851,6 @@ export interface GhidraHeadlessArgumentOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
-  /** Physical Game Boy cartridge banks, using the installed SM83 language. */
   readonly gameBoy?: { readonly romBanks: number };
   readonly gamecubeDol?: {
     readonly languageId: string;
@@ -1073,7 +1070,6 @@ export const ghidraHeadlessArguments = (
               ]
             : gamecubeDol !== undefined
               ? [
-                  // One BinaryLoader block at file offset 0; the pre-script rebuilds the DOL section map.
                   "-loader",
                   "BinaryLoader",
                   "-loader-baseAddr",
@@ -1097,8 +1093,6 @@ export const ghidraHeadlessArguments = (
                   ? [
                       "-loader",
                       options.dosCom.loader,
-                      // ComLoader owns 0000:0100. BinaryLoader is the explicit
-                      // fallback and still needs the real-mode segment base.
                       ...(options.dosCom.loader === "BinaryLoader"
                         ? ["-loader-baseAddr", "1000:0100"]
                         : []),
@@ -1200,7 +1194,6 @@ export const ghidraHeadlessArguments = (
           String(gameBoy.romBanks),
           options.targetPath,
         ]),
-    // The memory map is final before seeds name addresses and analysis starts.
     ...(options.riscvLoadPreparation === undefined
       ? []
       : [

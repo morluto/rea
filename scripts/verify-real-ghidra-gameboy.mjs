@@ -59,7 +59,6 @@ const cases = [];
 let completed;
 try {
   await withVerifierCleanup(async () => {
-    // CLI covers the unbanked DMG route; MCP covers banking, CGB, instructions and decompilation.
     const dmgPath = join(workspace, "dmg.gb");
     const dmg = buildGameBoyRom({ banks: 2 });
     await writeFile(dmgPath, dmg);
@@ -127,7 +126,6 @@ try {
       assert.equal(opened.entry_point, "0x100");
       const image = await call("inspect_native_load_image");
       assertImage(image, rom, 4);
-      // Check actual SM83-specific decoding, not a matching processor label alone.
       const ldh = await call("inspect_native_instruction", {
         address: "0x152",
       });
