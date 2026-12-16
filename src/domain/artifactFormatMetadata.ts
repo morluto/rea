@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
-  cpioEntryMetadataSchema,
-  cpioMetadataSchema,
-} from "./formatMetadata/cpioMetadata.js";
-import {
   dotnetAssemblyMetadataSchema,
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
+import {
+  cpioEntryMetadataSchema,
+  cpioMetadataSchema,
+} from "./formatMetadata/cpioMetadata.js";
 import {
   dotnetResourcesEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
