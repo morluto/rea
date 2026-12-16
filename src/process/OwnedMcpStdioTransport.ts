@@ -69,6 +69,8 @@ export class OwnedMcpStdioTransport implements Transport {
   readonly #bytes: Budget | undefined;
   #started = false;
   #closed = false;
+  readonly #pendingWrites = new Set<(error: Error) => void>();
+  #writesEnded = false;
   #inputEnded = false;
   #onCloseNotified = false;
   readonly #cleanup = new AnalysisCleanupLease(
@@ -173,13 +175,15 @@ export class OwnedMcpStdioTransport implements Transport {
   /** Writes SDK-serialized messages and observes stream backpressure. */
   async send(message: JSONRPCMessage): Promise<void> {
     const input = this.#spawned?.process.stdin;
-    if (this.#closed || input === undefined || input === null)
+    if (this.#writesEnded || input === undefined || input === null)
       throw new Error(
         `${this.settings.label} protocol process is not writable`,
       );
     await new Promise<void>((resolve, reject) => {
+      this.#pendingWrites.add(reject);
       try {
         input.write(serializeMessage(message), (cause) => {
+          if (!this.#pendingWrites.delete(reject)) return;
           if (cause === null || cause === undefined) resolve();
           else {
             this.#failure ??= { kind: "process", cause };
@@ -187,6 +191,7 @@ export class OwnedMcpStdioTransport implements Transport {
           }
         });
       } catch (cause) {
+        this.#pendingWrites.delete(reject);
         this.#failure ??= { kind: "process", cause };
         reject(cause);
       }
@@ -196,6 +201,7 @@ export class OwnedMcpStdioTransport implements Transport {
   /** Verifies owned process exit before declaring the transport closed. */
   close(): Promise<void> {
     this.#closed = true;
+    this.#endWrites();
     return this.#cleanup.release();
   }
 
@@ -379,8 +385,17 @@ export class OwnedMcpStdioTransport implements Transport {
     this.#onCloseNotified = true;
     this.onclose?.();
   }
+  #endWrites(): void {
+    this.#writesEnded = true;
+    for (const reject of this.#pendingWrites)
+      reject(
+        new Error(`${this.settings.label} protocol process is not writable`),
+      );
+    this.#pendingWrites.clear();
+  }
   readonly #exit = (): void => {
     this.#failure ??= { kind: "exit" };
+    this.#endWrites();
     if (this.settings.notifyOnExit === true) this.#notifyClosed();
   };
   readonly #outputClosed = (): void => {
