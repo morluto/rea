@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { disagreesWithCall } from "./environmentStateWriteCalls.js";
 
 it("detects a retained generated field late in a wide update", () => {
@@ -14,4 +14,17 @@ it("detects a retained generated field late in a wide update", () => {
   expect(disagreesWithCall([{ field: "fresh5999", rule: "echo" }], call)).toBe(
     false,
   );
+});
+
+it("checks the first generated field before indexing retained fields", () => {
+  const kept = ["fresh", "held"];
+  const iterateKept = vi.spyOn(kept, Symbol.iterator);
+  expect(
+    disagreesWithCall([{ field: "fresh", rule: "unique" }], {
+      written: {},
+      after: {},
+      kept,
+    }),
+  ).toBe(true);
+  expect(iterateKept).not.toHaveBeenCalled();
 });
