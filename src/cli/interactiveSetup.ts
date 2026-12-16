@@ -13,7 +13,6 @@ import type {
   SetupConfirmationDecision,
   SetupConfirmationContext,
   SetupClientState,
-  SetupHopperInstallUnavailable,
   SetupProgressEvent,
   SetupResult,
 } from "../application/SetupTypes.js";
@@ -114,17 +113,11 @@ export const renderSetupPlan = (
   actions: readonly SetupAction[],
   remediation: string | undefined,
   closing: string,
-  hopper?: SetupHopperInstallUnavailable,
 ): void => {
   intro("REA setup plan", promptStreams);
   renderPreflight(actions);
-  // Hopper's host diagnosis and any other manual step are both part of the plan.
-  if (hopper !== undefined) {
-    writeLine("│");
-    for (const line of hopperInstallUnavailableLines(hopper))
-      writeLine(`│  ${line}`);
-  }
-  if (remediation !== undefined && remediation !== hopper?.remediation) {
+  // A known manual step belongs to the plan, as it does at approval.
+  if (remediation !== undefined) {
     writeLine("│");
     writeLine(`│  ${remediation}`);
   }
@@ -142,7 +135,6 @@ export const renderInteractiveSetupResult = (
     journey.introduced = true;
     intro("REA setup", promptStreams);
   }
-  renderHopperInstallUnavailable(result);
   if (result.status === "ready") {
     const changedClients = Object.entries(result.clients)
       .filter(([, client]) => client.status === "configured")
@@ -164,31 +156,6 @@ export const renderInteractiveSetupResult = (
     `Run \`${cliInvocation(environment)} doctor\` for the remaining checks.`,
     promptStreams,
   );
-};
-
-const hopperInstallUnavailableLines = (
-  unavailable: SetupHopperInstallUnavailable,
-): readonly [string, string] => {
-  const { architecture, distribution, remediation } = unavailable;
-  const host =
-    distribution === null
-      ? "an unidentified Linux distribution"
-      : JSON.stringify(
-          [distribution.id, distribution.version].filter(Boolean).join(" "),
-        );
-  return [
-    `Automatic Hopper installation is unavailable on ${host} (${architecture}).`,
-    remediation,
-  ];
-};
-
-const renderHopperInstallUnavailable = (result: SetupResult): void => {
-  const unavailable = result.hopperInstallUnavailable;
-  if (unavailable === undefined) return;
-  const [diagnosis, remediation] = hopperInstallUnavailableLines(unavailable);
-  writeLine(`!  ${diagnosis}`);
-  if (result.remediation?.includes(remediation) !== true)
-    writeLine(`   ${remediation}`);
 };
 
 const selectSetupActions = async (
