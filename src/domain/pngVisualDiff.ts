@@ -575,14 +575,17 @@ const expandRgba = (
     source < decoded.length;
     source += 3, target += 4
   ) {
-    rgba[target] = decoded[source] ?? 0;
-    rgba[target + 1] = decoded[source + 1] ?? 0;
-    rgba[target + 2] = decoded[source + 2] ?? 0;
+    const red = decoded[source]!;
+    const green = decoded[source + 1]!;
+    const blue = decoded[source + 2]!;
+    rgba[target] = red;
+    rgba[target + 1] = green;
+    rgba[target + 2] = blue;
     rgba[target + 3] =
       transparentColor !== undefined &&
-      transparentColor.every(
-        (value, channel) => decoded[source + channel] === value,
-      )
+      red === transparentColor[0] &&
+      green === transparentColor[1] &&
+      blue === transparentColor[2]
         ? 0
         : 255;
   }

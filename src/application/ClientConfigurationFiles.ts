@@ -6,6 +6,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
 import {
+  MUSE_SETTINGS_SCHEMA_VERSION,
   clientServerRowsReplace,
   effectiveClientServer,
   parseClientConfiguration,
@@ -471,6 +472,21 @@ export const clientConfigurationForWrite = (
   parsed: ClientConfigurationDocument,
   sources: readonly ClientConfigurationDocument[],
 ): Result<ClientConfigurationDocument, ConfigurationError> => {
+  // Muse Code reads `settings.json` with a required `schema_version: 1`, so
+  // a document that does not carry one yet is written with the version this
+  // reader admits instead of producing a file the client cannot load.
+  if (
+    parsed.dialect === "muse" &&
+    !Object.hasOwn(parsed.document, "schema_version")
+  )
+    return ok({
+      ...parsed,
+      requiresRewrite: true,
+      document: {
+        ...parsed.document,
+        schema_version: MUSE_SETTINGS_SCHEMA_VERSION,
+      },
+    });
   if (
     parsed.dialect !== "opencode" ||
     clientWriteDialect(parsed.dialect, sources) !== "opencode_v2"
@@ -488,6 +504,7 @@ export const clientConfigurationForWrite = (
     serversPath: ["mcp", "servers"],
     servers: {},
     legacyServers: parsed.servers,
+    legacyServersKey: "mcp",
   });
 };
 

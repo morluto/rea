@@ -250,6 +250,7 @@ const viewResultBase = {
     "inspect_deb_package",
     "inspect_sqlite_database",
     "inspect_nuget_nupkg",
+    "inspect_python_wheel",
     "inspect_vsix_package",
     "inspect_baml",
     "inspect_uniffi_library",

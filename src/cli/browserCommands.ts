@@ -3,7 +3,6 @@ import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import type { CliInstance } from "./types.js";
 
 import { browserCliError } from "./browserCliError.js";
-import { createBrowserObservationProvider } from "../composition/browserObservation.js";
 import {
   analyzeWebBundle,
   inspectWebPage,
@@ -22,6 +21,7 @@ import { registerContractCommand } from "./contractCommand.js";
 import { BROWSER_TOOL_CONTRACTS } from "../contracts/browserToolContracts.js";
 import {
   browserTargetProjection,
+  createCliBrowserProvider,
   observeThroughBrowser,
 } from "./browserContractCommands.js";
 
@@ -99,7 +99,7 @@ export const registerBrowserCommands = (
             input,
           ),
         );
-      const provider = createBrowserObservationProvider();
+      const provider = await createCliBrowserProvider();
       return deliverCliAnalysisEvidence({
         ...delivery!,
         run: () => inspectWebPage(provider, parsed.data, { signal }),
@@ -218,7 +218,7 @@ const registerBundleAnalysis = (
             input,
           ),
         );
-      const provider = createBrowserObservationProvider(undefined, environment);
+      const provider = await createCliBrowserProvider(environment);
       return deliverCliAnalysisEvidence({
         ...delivery!,
         run: () => analyzeWebBundle(provider, parsed.data, { signal }),

@@ -28,6 +28,7 @@ import {
 } from "../domain/xmlDocument.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import {
@@ -452,9 +453,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#expansionBudgetBytes =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const metadata = emptyMetadata();
+    const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
       this.#metadata = metadata;
-      this.#coverage = { status: "unknown", limitations: [message] };
+      this.#coverage = {
+        status: "unknown",
+        limitations: [...extentLimitations, message],
+      };
     };
     const prefix = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
@@ -503,6 +508,22 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header version ${String(header.version)} is not ${String(XAR_VERSION)}; remaining fields were still read`,
         path: null,
       });
+    const headerEnd = Math.min(header.headerSize, initial.size);
+    if (headerEnd > XAR_HEADER_MIN_BYTES) {
+      const extra = await readArtifactFileBytes(
+        MACOS_PKG_FORMAT,
+        handle,
+        XAR_HEADER_MIN_BYTES,
+        headerEnd - XAR_HEADER_MIN_BYTES,
+        initial.size,
+        signal,
+      );
+      const nonzero = extra.findIndex((byte) => byte !== 0);
+      if (nonzero !== -1)
+        extentLimitations.push(
+          `${String(extra.length)} XAR header byte(s) past the ${String(XAR_HEADER_MIN_BYTES)}-byte header contain nonzero data, the first at file offset ${String(XAR_HEADER_MIN_BYTES + nonzero)}, and were not interpreted or exposed as entries.`,
+        );
+    }
     if (header.heapOffset > initial.size) {
       metadata.refusals.push({
         code: "toc-past-eof",
@@ -520,10 +541,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     let tocXml: Buffer;
+    let consumedBytes: number;
     try {
-      tocXml = inflateSync(compressedToc, {
-        maxOutputLength: MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
-      });
+      ({ buffer: tocXml, consumedBytes } = nodeCodecResult(
+        inflateSync(compressedToc, {
+          info: true,
+          maxOutputLength: MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
+        }),
+      ));
     } catch (cause: unknown) {
       if (isZlibOutputLimitError(cause))
         throw readerFailure(
@@ -546,6 +571,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       });
       return finishUnknown(metadata.refusals.at(-1)!.message);
     }
+    if (consumedBytes < compressedToc.length)
+      extentLimitations.push(
+        `${String(compressedToc.length - consumedBytes)} byte(s) inside the declared compressed TOC extent, the first at file offset ${String(header.headerSize + consumedBytes)}, follow the TOC zlib stream and were not exposed as entries.`,
+      );
+    if (tocXml.length !== header.tocUncompressedLength)
+      extentLimitations.push(
+        `XAR toc_length_uncompressed declares ${String(header.tocUncompressedLength)} bytes but the inflated TOC is ${String(tocXml.length)} bytes.`,
+      );
     const toc = parseXarTocXml(tocXml);
     if (!toc.ok) {
       if (toc.error.kind === "limit") throw readerFailure(toc.error);
@@ -571,7 +604,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       })),
       verification: "not_verified",
     };
-    const limitations: string[] = [];
+    const limitations: string[] = [...extentLimitations];
     const unexposedExtents: string[] = [];
     if (metadata.signature.present)
       limitations.push(
@@ -649,11 +682,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip, heap bytes no
-    // TOC range declares, a non-file record's unexposed heap extent, or any
-    // refusal that left content unread (heap range, encoding, decode, cpio,
-    // pbzx) keeps coverage unknown. A version notice still reads every field.
+    // Completeness comes from examined coverage: a budget skip, unaccounted
+    // header, TOC or heap bytes, a non-file record's unexposed heap extent,
+    // or any refusal that left content unread keeps coverage unknown.
     const unexamined =
+      extentLimitations.length > 0 ||
       unexposedExtents.length > 0 ||
       heap.limitations.length > 0 ||
       this.#refusedContent.size > 0 ||

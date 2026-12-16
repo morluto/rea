@@ -9859,7 +9859,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Do góry"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "Kopiuj sekcję jako Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "Kopiuj ręcznie"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Skopiowano"
@@ -18485,6 +18495,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "Szukaj w przewodnikach"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "Brak pasujących przewodników"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "Wyszukiwanie w przewodnikach jest niedostępne"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Wyniki ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

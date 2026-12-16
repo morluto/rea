@@ -32,7 +32,8 @@ export class DesktopBuildOwnedWork {
     if (this.#closed)
       return err(cancelledBy(operation, OwnerCancellation.ownerClosed));
     const stop = new AbortController();
-    const settled = work(AbortSignal.any([signal, stop.signal]));
+    const stopping = AbortSignal.any([signal, stop.signal]);
+    const settled = Promise.resolve().then(() => work(stopping));
     const pending = { settled, stop };
     this.#pending.add(pending);
     try {
@@ -60,13 +61,19 @@ export class DesktopBuildOwnedWork {
       failures.push(cause instanceof Error ? cause : new Error(String(cause)));
     }
     for (const owner of this.#retained) {
-      const stopped = await owner.stop();
-      if (stopped.status === "incomplete") {
-        failures.push(new Error(stopped.reason));
-        continue;
+      try {
+        const stopped = await owner.stop();
+        if (stopped.status === "incomplete") {
+          failures.push(new Error(stopped.reason));
+          continue;
+        }
+        owner.dispose();
+        this.#retained.delete(owner);
+      } catch (cause: unknown) {
+        failures.push(
+          cause instanceof Error ? cause : new Error(String(cause)),
+        );
       }
-      owner.dispose();
-      this.#retained.delete(owner);
     }
     return failures;
   }

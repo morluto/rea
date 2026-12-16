@@ -563,6 +563,31 @@ it("reads a summary's parent views through the summary's own evidence_id", async
     expect(view.evidence_links).toEqual([parent.evidence_id]);
     expect(view.normalized_result).toEqual(direct.normalized_result);
   }
+  const { toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_analysis_view",
+    schemaValidation.assertions,
+  );
+  const imports = evidence(
+    await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: retained(summary.evidence_id),
+          view: {
+            ...modules,
+            where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+          },
+        },
+      },
+      { toolDefinition },
+    ),
+  );
+  expect(imports.normalized_result).toMatchObject({
+    kind: "javascript",
+    rows: [],
+    coverage: { total: 0, exhausted: true },
+  });
   // The exact record page still reads the summary itself.
   const page = evidence(
     await read(retained(summary.evidence_id), { kind: "evidence-json" }),

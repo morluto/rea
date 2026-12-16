@@ -65,9 +65,43 @@ const unexposedTrailingBytes = async (
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
+/** Whether every byte in `[start, start + bytes)` is zero. */
+const zeroFilled = async (
+  { handle, assertActive }: FitCarrierRead,
+  start: number,
+  bytes: number,
+): Promise<boolean> => {
+  const chunks = readFileHandleChunks(handle, {
+    start,
+    end: start + bytes - 1,
+  });
+  for await (const chunk of chunks as AsyncIterable<Buffer>) {
+    assertActive();
+    if (!chunk.every((byte) => byte === 0)) return false;
+  }
+  return chunks.readCoverage().bytes === BigInt(bytes);
+};
+
 /**
- * Unreadable image fields and unexplained bytes after the FIT both leave
- * coverage unknown. Keep each reason beside the status.
+ * Name every unexamined gap the covered extent jumped over, in file order.
+ * Only zero bytes where mkimage writes padding or fill are accounted for.
+ */
+const unexposedInteriorGaps = async (
+  carrier: FitCarrierRead,
+  { interiorGaps }: Pick<FitStructure, "interiorGaps">,
+): Promise<readonly string[]> => {
+  const unexposed: string[] = [];
+  for (const { start, bytes, mkimageFill } of interiorGaps)
+    if (!mkimageFill || !(await zeroFilled(carrier, start, bytes)))
+      unexposed.push(
+        `${String(bytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+      );
+  return unexposed;
+};
+
+/**
+ * Unreadable image fields and unexplained bytes inside or after the FIT both
+ * leave coverage unknown. Keep each reason beside the status.
  */
 const fitCoverage = async (
   carrier: FitCarrierRead,
@@ -81,11 +115,15 @@ const fitCoverage = async (
   for (const image of undecodable)
     for (const limitation of image.limitations)
       if (!limitations.includes(limitation)) limitations.push(limitation);
+  const interiorGaps = await unexposedInteriorGaps(carrier, structure);
+  limitations.push(...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);
   return {
     status:
-      undecodable.length === 0 && trailing === undefined
+      undecodable.length === 0 &&
+      interiorGaps.length === 0 &&
+      trailing === undefined
         ? "complete"
         : "unknown",
     limitations,

@@ -1,7 +1,6 @@
 import type { z } from "zod";
 
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
-import { createBrowserObservationProvider } from "../composition/browserObservation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { Result } from "../domain/result.js";
@@ -27,6 +26,15 @@ export const browserTargetProjection = {
   },
 } as const;
 
+/** Load the live browser only after admission. Offline comparisons share this registrar. */
+export const createCliBrowserProvider = async (
+  environment?: Readonly<Record<string, string | undefined>>,
+): Promise<BrowserObservationPort> => {
+  const { createBrowserObservationProvider } =
+    await import("../composition/browserObservation.js");
+  return createBrowserObservationProvider(undefined, environment);
+};
+
 /**
  * Admit the contract input, then run one browser observation with a
  * disposable provider whose close the command awaits.
@@ -45,7 +53,7 @@ export const observeThroughBrowser =
     if (!admitted.ok) return browserCliError(admitted.error);
     const input = admitted.value as z.output<Schema>;
     const { signal } = context;
-    const provider = createBrowserObservationProvider();
+    const provider = await createCliBrowserProvider();
     return finishAnalysisCommand(
       () => run(provider, input, { signal }),
       {

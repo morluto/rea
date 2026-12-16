@@ -216,7 +216,7 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   const [root, child] = inventory.occurrences;
   if (root === undefined || child === undefined)
     throw new Error("Expected root and child occurrences");
-  const source = parent(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
   const selection = {
     kind: "inventory",
     collection: "occurrences",
@@ -266,6 +266,23 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
       logical_paths: [child.logical_path],
     }).items,
   ).toEqual([]);
+
+  // Switch selectors on the same sealed inventory, then revisit the first page.
+  const request = { kind: "inventory", collection: "occurrences" };
+  expect(
+    page(source, {
+      ...request,
+      logical_paths: [child.logical_path, child.logical_path],
+    }).items,
+  ).toEqual([child]);
+  expect(
+    page(source, {
+      ...request,
+      entry_kinds: [child.entry_kind],
+      offset: 1,
+    }).items,
+  ).toEqual([child]);
+  expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
 it("keeps an explicitly empty occurrence ID selection empty", () => {

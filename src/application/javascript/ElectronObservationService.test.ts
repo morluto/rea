@@ -12,6 +12,7 @@ import {
   electronPageInspectionSchema,
   electronTargetListSchema,
   inspectElectronPageInputSchema,
+  listElectronTargetsInputSchema,
 } from "../../domain/javascript/electronObservation.js";
 import { emptyElectronPageCoverage } from "../../domain/javascript/electronPageInspection.fixture.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -141,9 +142,9 @@ it("returns a typed output error for malformed Electron target output after abor
   };
   const result = await listElectronTargets(
     provider,
-    {
+    listElectronTargetsInputSchema.parse({
       cdp_endpoint: "http://127.0.0.1:9222",
-    },
+    }),
     { signal: controller.signal },
   );
   expect(result.ok).toBe(false);
@@ -180,7 +181,7 @@ it("retains completed target facts when cancellation arrives before Evidence pub
     expect(parseEvidence(result.error.partialObservation)).toMatchObject({
       operation: "list_electron_targets",
       provider: identity,
-      parameters: { cdp_endpoint: input.cdp_endpoint },
+      parameters: { cdp_endpoint: input.cdp_endpoint.recorded },
       confidence: "observed",
       authority: "external-service",
       environment: {

@@ -55,6 +55,7 @@ import { createProtobufDescriptorsService } from "./protobufDescriptors.js";
 import { createManagedFeatureInventoryService } from "./managedFeatureInventory.js";
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
+import { createPythonWheelService } from "./pythonWheel.js";
 import { createVsixPackageService } from "./vsixPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
@@ -135,6 +136,7 @@ import type { ProtobufDescriptorsService } from "../application/managed/Protobuf
 import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
@@ -179,6 +181,7 @@ export interface CapabilityServiceOptions {
   readonly managedFeatureInventory?: ManagedFeatureInventoryService;
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
+  readonly pythonWheel?: PythonWheelService;
   readonly vsixPackage?: VsixPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
@@ -481,6 +484,9 @@ const modules = {
   ),
   nugetNupkg: service(
     ({ options }) => options.nugetNupkg ?? createNugetNupkgService(),
+  ),
+  pythonWheel: service(
+    ({ options }) => options.pythonWheel ?? createPythonWheelService(),
   ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),

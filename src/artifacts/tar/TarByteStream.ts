@@ -6,8 +6,9 @@ import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { waitForAbortable } from "../../process/AbortablePromise.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
-import { hasGzipMagic } from "../../domain/tarFormat.js";
+import { hasGzipMagic, TAR_BLOCK_BYTES } from "../../domain/tarFormat.js";
 import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   ParseFailureError,
   type ParseFailure,
@@ -61,6 +62,8 @@ export interface TarByteStream {
 /** Positional reads of an uncompressed tar carrier. */
 export class PlainTarStream implements TarByteStream {
   #position = 0;
+  #readEnd = 0;
+  #headers: Buffer | undefined;
 
   constructor(
     private readonly handle: Pick<FileHandle, "read">,
@@ -73,16 +76,47 @@ export class PlainTarStream implements TarByteStream {
 
   async read(length: number, signal?: AbortSignal): Promise<Buffer> {
     const available = Math.min(length, this.size - this.#position);
+    const buffered = this.#readEnd - this.#position;
+    if (
+      this.#headers !== undefined &&
+      buffered <= this.#headers.length &&
+      available > 0 &&
+      available <= buffered &&
+      isSafeByteRange(this.#position, available)
+    ) {
+      assertArtifactReadActive(signal);
+      const start = this.#headers.length - buffered;
+      this.#position += available;
+      return this.#headers.subarray(start, start + available);
+    }
+    // Probe the first header and large jumps individually. Double the window
+    // for adjacent blocks up to one scan chunk.
+    const adjacent =
+      this.#position > 0 &&
+      buffered >= -TAR_BLOCK_BYTES &&
+      length === TAR_BLOCK_BYTES;
     const bytes = await readArtifactFileBytes(
       "tar",
       this.handle,
       this.#position,
-      available,
+      adjacent
+        ? Math.min(
+            (this.#headers?.length ?? TAR_BLOCK_BYTES) * 2,
+            SCAN_CHUNK_BYTES,
+            this.size - this.#position,
+          )
+        : available,
       this.size,
       signal,
     );
-    this.#position += bytes.length;
-    return bytes;
+    this.#readEnd = this.#position + bytes.length;
+    this.#position += available;
+    if (bytes.length === available) {
+      this.#headers = undefined;
+      return bytes;
+    }
+    this.#headers = bytes;
+    return bytes.subarray(0, available);
   }
 
   async skip(length: number, signal?: AbortSignal): Promise<number> {
@@ -98,6 +132,7 @@ export class PlainTarStream implements TarByteStream {
 
   close(): void {
     this.#position = this.size;
+    this.#headers = undefined;
   }
 }
 

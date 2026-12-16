@@ -193,6 +193,7 @@ it("reaches the newest records of a log larger than one page through total and o
     next_offset: 20_000,
   });
   expect(first.archive.source_coverage.status).toBe("complete-within-scope");
+  expect(first.archive.summary.events).toBe(25_000);
   expect(
     first.archive.diagnostics.map(({ code, message }) => ({ code, message })),
   ).toEqual([

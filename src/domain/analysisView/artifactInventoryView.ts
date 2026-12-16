@@ -272,11 +272,9 @@ interface InventorySource {
   readonly inspection: ArtifactInspectionResult | null;
   readonly rootMetadata: ArtifactFormatMetadata | null;
   nodeIndex?: ReadonlyMap<string, number>;
-  index?: {
-    byId: ReadonlyMap<string, number>;
-    byPath: ReadonlyMap<string, readonly number[]>;
-    byKind: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
-  };
+  byId?: ReadonlyMap<string, number>;
+  byPath?: ReadonlyMap<string, readonly number[]>;
+  byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
   counts?: InventoryCounts;
 }
 
@@ -663,35 +661,45 @@ const indicesForValues = <Value>(
   index: ReadonlyMap<Value, number | readonly number[]>,
 ): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
 
-/** Narrow by the most selective exact index; remaining selectors filter. */
+const identityIndex = <Row>(
+  rows: readonly Row[],
+  identity: (row: Row) => string,
+): ReadonlyMap<string, number> => {
+  const lookup = new Map<string, number>();
+  for (let index = 0; index < rows.length; index++)
+    lookup.set(identity(rows[index]!), index);
+  return lookup;
+};
+
+const occurrenceGroups = <Key extends "logical_path" | "entry_kind">(
+  rows: readonly ArtifactOccurrence[],
+  key: Key,
+): ReadonlyMap<ArtifactOccurrence[Key], readonly number[]> => {
+  const lookup = new Map<ArtifactOccurrence[Key], number[]>();
+  for (let index = 0; index < rows.length; index++)
+    appendToMapList(lookup, rows[index]![key], index);
+  return lookup;
+};
+
+/** Build just the index selected by the most specific exact selector. */
 const exactCandidates = (
   source: InventorySource,
   view: OccurrenceView,
 ): number[] => {
   const rows = source.inventory.occurrences;
-  if (
-    view.occurrence_ids === undefined &&
-    view.logical_paths === undefined &&
-    view.entry_kinds === undefined
-  )
-    return rows.map((_, index) => index);
-  if (source.index === undefined) {
-    const byId = new Map<string, number>();
-    const byPath = new Map<string, number[]>();
-    const byKind = new Map<ArtifactOccurrence["entry_kind"], number[]>();
-    for (const [index, row] of rows.entries()) {
-      byId.set(row.occurrence_id, index);
-      appendToMapList(byPath, row.logical_path, index);
-      appendToMapList(byKind, row.entry_kind, index);
-    }
-    source.index = { byId, byPath, byKind };
+  if (view.occurrence_ids !== undefined) {
+    source.byId ??= identityIndex(rows, (row) => row.occurrence_id);
+    return indicesForValues(view.occurrence_ids, source.byId);
   }
-  const lookup = source.index;
-  if (view.occurrence_ids !== undefined)
-    return indicesForValues(view.occurrence_ids, lookup.byId);
-  if (view.logical_paths !== undefined)
-    return indicesForValues(view.logical_paths, lookup.byPath);
-  return indicesForValues(view.entry_kinds, lookup.byKind);
+  if (view.logical_paths !== undefined) {
+    source.byPath ??= occurrenceGroups(rows, "logical_path");
+    return indicesForValues(view.logical_paths, source.byPath);
+  }
+  if (view.entry_kinds !== undefined) {
+    source.byKind ??= occurrenceGroups(rows, "entry_kind");
+    return indicesForValues(view.entry_kinds, source.byKind);
+  }
+  return rows.map((_, index) => index);
 };
 
 const nodeIndices = (
@@ -700,8 +708,9 @@ const nodeIndices = (
 ): number[] | undefined => {
   if (ids === undefined) return undefined;
   if (ids.length === 0) return [];
-  const byId = (source.nodeIndex ??= new Map(
-    source.inventory.nodes.map((row, index) => [row.artifact_id, index]),
+  const byId = (source.nodeIndex ??= identityIndex(
+    source.inventory.nodes,
+    (row) => row.artifact_id,
   ));
   return indicesForValues(ids, byId).sort((left, right) => left - right);
 };

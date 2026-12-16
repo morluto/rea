@@ -4,6 +4,7 @@ import {
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
 import {
@@ -93,7 +94,7 @@ interface CliOutputControls {
 /** Parsed output controls and the decisions shared by every executable consumer. */
 export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly validation: CliOutputArgumentValidation;
-  readonly versionReportFormat: CliOutputFormat | undefined;
+  readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
 
 /** Read effective output controls from the caller's argv. */
@@ -144,7 +145,7 @@ export const readCliOutputArguments = (
     const argument = tokens[index]!;
     // The global split has already consumed output values and timing flags.
     if (values.has(index) || timing.has(index)) continue;
-    // Only these flags can accompany a formatted root version request.
+    // Only these flags can accompany a standalone version request.
     if (
       argument !== "--version" &&
       argument !== "--json" &&
@@ -214,12 +215,13 @@ export const readCliOutputArguments = (
     versionReportFormat:
       rootVersion &&
       versionEligible &&
-      formatExplicit &&
       !parseError &&
       missingValue === undefined &&
       format !== "csv" &&
       format !== "tsv"
-        ? format
+        ? formatExplicit
+          ? format
+          : "bare"
         : undefined,
   };
 };
@@ -375,15 +377,15 @@ export const renderCliOutputArgumentError = (
 };
 
 /**
- * Render the version report for a formatted root `--version` request, or
- * return undefined so Incur prints the bare version or handles the request.
+ * Answer standalone version requests before loading the command runtime.
+ * Keep the bare version on the same package identity as discovery.
  */
 export const renderVersionReport = (
   { versionReportFormat: format }: ParsedCliOutputArguments,
   host: VersionReportHost,
   stdoutIsTerminal: boolean,
 ): string | undefined => {
-  return format === undefined
-    ? undefined
-    : renderCliDocument(versionReport(host), format, stdoutIsTerminal);
+  if (format === undefined) return undefined;
+  if (format === "bare") return `${PRODUCT_IDENTITY.packageVersion}\n`;
+  return renderCliDocument(versionReport(host), format, stdoutIsTerminal);
 };

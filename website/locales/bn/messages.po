@@ -16707,7 +16707,17 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "গুণের ক্ষেত্রে 10 হয়ে যায় 0.1। গুণ করতে = চাপুন।"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "বিভাগটি Markdown হিসেবে কপি করুন"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "নিজে কপি করুন"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "কপি হয়েছে"
@@ -18286,6 +18296,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "গাইডে খুঁজুন"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "কোনো গাইড পাওয়া যায়নি"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "গাইডে অনুসন্ধান করা যাচ্ছে না"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "ফলাফল ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

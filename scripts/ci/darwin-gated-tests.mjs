@@ -153,8 +153,7 @@ export const isDarwinGatedTestSource = (source) => {
     }
     if ((method === "for" || method === "each") && node.arguments[0])
       traverseFast(node.arguments[0], (child) => {
-        // `...(process.platform === "darwin" ? [cases] : [])`. The candidate
-        // filter admits only a conditional that names the platform literal.
+        // A spread such as `...(onDarwin ? [test] : [])` adds no cases on Linux.
         if (gated || child.type !== "ConditionalExpression") return;
         const linux = evaluate(child.test, "linux", constants);
         const darwin = evaluate(child.test, "darwin", constants);

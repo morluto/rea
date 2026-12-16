@@ -1974,6 +1974,30 @@ describe("ReleaseExposureService scanners and selected archives", () => {
 });
 
 describe("ReleaseExposureService cleanup", () => {
+  it("shares a failed close with concurrent and reentrant callers, then allows retry", async () => {
+    const { service, desktop, goBinaries } = owners(scan());
+    const failure = new Error("desktop cleanup interrupted");
+    let nested: Promise<void> | undefined;
+    desktop.close.mockImplementationOnce(() => {
+      nested = service.close();
+      throw failure;
+    });
+    const results = await Promise.allSettled([
+      service.close(),
+      service.close(),
+    ]);
+    expect(results).toEqual([
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ]);
+    await expect(nested).rejects.toBe(failure);
+    expect(desktop.close).toHaveBeenCalledTimes(1);
+    expect(goBinaries.close).toHaveBeenCalledTimes(1);
+
+    await service.close();
+    expect(desktop.close).toHaveBeenCalledTimes(2);
+  });
+
   it("returns one typed owner close failure unchanged", async () => {
     const { service, desktop } = owners(scan());
     const denied = new ProviderCleanupError(
