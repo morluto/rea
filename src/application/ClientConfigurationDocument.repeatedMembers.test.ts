@@ -9,8 +9,8 @@ import {
   serializeClientConfiguration,
   withClientServers,
   type ClientConfigurationEditOptions,
-  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
+import type { ClientConfigurationFormat } from "./ClientConfigurationDialect.js";
 
 const owned = { command: "rea", args: ["mcp"] };
 const foreign = { command: "/usr/bin/false" };

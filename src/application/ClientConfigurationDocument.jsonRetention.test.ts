@@ -7,8 +7,8 @@ import {
   parseClientConfiguration,
   serializeClientConfiguration,
   withClientServers,
-  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
+import type { ClientConfigurationFormat } from "./ClientConfigurationDialect.js";
 
 const replaceLauncher = (source: string, format: ClientConfigurationFormat) => {
   const parsed = expectResultValue(parseClientConfiguration(source, format));

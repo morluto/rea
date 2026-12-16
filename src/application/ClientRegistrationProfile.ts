@@ -1,4 +1,4 @@
-import type { ClientRegistrationDialect } from "./ClientConfigurationDocument.js";
+import type { ClientRegistrationDialect } from "./ClientConfigurationDialect.js";
 
 /** Proven native conditions incompatible with selecting the retained stdio launcher. */
 export type NativeStdioIncompatibility =
