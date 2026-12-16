@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { lowerBoundNumber } from "../kernel/lowerBoundNumber.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
   ArtifactReaderFailure,
@@ -17,11 +18,12 @@ import {
 
 const DECODED_TAR_MEMORY_BYTES = 64 * 1024 * 1024;
 
-class BufferTarStream implements TarByteStream {
+class MemoryTarStream implements TarByteStream {
   #position = 0;
 
   constructor(
-    private readonly buffer: Uint8Array,
+    private readonly size: number,
+    private readonly readRange: DebTarView["read"],
     private readonly gzipTail?: TrailingCarrierBytes,
   ) {}
 
@@ -29,15 +31,15 @@ class BufferTarStream implements TarByteStream {
     return this.#position;
   }
 
-  read(length: number): Promise<Buffer> {
-    const end = Math.min(this.#position + length, this.buffer.length);
-    const chunk = Buffer.from(this.buffer.subarray(this.#position, end));
-    this.#position = end;
-    return Promise.resolve(chunk);
+  async read(length: number, signal?: AbortSignal): Promise<Buffer> {
+    const count = Math.min(length, this.size - this.#position);
+    const chunk = await this.readRange(this.#position, count, signal);
+    this.#position += count;
+    return chunk;
   }
 
   skip(length: number): Promise<number> {
-    const skipped = Math.min(length, this.buffer.length - this.#position);
+    const skipped = Math.min(length, this.size - this.#position);
     this.#position += skipped;
     return Promise.resolve(skipped);
   }
@@ -49,7 +51,7 @@ class BufferTarStream implements TarByteStream {
   }
 
   close(): void {
-    this.#position = this.buffer.length;
+    this.#position = this.size;
   }
 }
 
@@ -127,16 +129,32 @@ export class DebTarStorage {
           ),
       };
     }
-    const bytes =
-      this.#chunks.length === 1
-        ? this.#chunks[0]!
-        : Buffer.concat(this.#chunks, size);
-    this.#chunks.length = 0;
-    return {
-      stream: new BufferTarStream(bytes, gzipTail),
-      read: (offset, length) =>
-        Promise.resolve(Buffer.from(bytes.subarray(offset, offset + length))),
+    const chunks = this.#chunks.splice(0);
+    const ends: number[] = [];
+    let end = 0;
+    for (const chunk of chunks) {
+      end += chunk.length;
+      ends.push(end);
+    }
+    const read = async (
+      offset: number,
+      length: number,
+      signal?: AbortSignal,
+    ): Promise<Buffer> => {
+      assertArtifactReadActive(signal);
+      const bytes = Buffer.alloc(length);
+      let index = lowerBoundNumber(ends, offset + 1);
+      for (let copied = 0; copied < length; index++) {
+        const chunk = chunks[index]!;
+        const chunkEnd = ends[index]!;
+        const start = offset + copied - (chunkEnd - chunk.length);
+        const source = chunk.subarray(start, start + length - copied);
+        bytes.set(source, copied);
+        copied += source.length;
+      }
+      return bytes;
     };
+    return { stream: new MemoryTarStream(size, read, gzipTail), read };
   }
 
   async close(): Promise<void> {

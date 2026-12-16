@@ -5,6 +5,24 @@ import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { DebTarStorage } from "./debTarStorage.js";
 
+it("reads across retained decoded chunks by position", async () => {
+  const storage = new DebTarStorage(12);
+  try {
+    await storage.append(Buffer.from("doc"));
+    await storage.append(Buffer.from("umen"));
+    await storage.append(Buffer.from("t"));
+    const { stream, read } = storage.view();
+    expect(await stream.read(4)).toEqual(Buffer.from("docu"));
+    expect(await stream.read(4)).toEqual(Buffer.from("ment"));
+    expect(await stream.read(1)).toEqual(Buffer.alloc(0));
+    stream.close();
+    expect(await read(2, 5)).toEqual(Buffer.from("cumen"));
+    expect(await read(3, 4)).toEqual(Buffer.from("umen"));
+  } finally {
+    await storage.close();
+  }
+});
+
 it("keeps spilled bytes readable and retries removal of the same storage", async () => {
   const root = await PrivateRuntimeRoot.create({ prefix: "rea-test-deb-tar-" });
   const create = vi.spyOn(PrivateRuntimeRoot, "create").mockResolvedValue(root);
