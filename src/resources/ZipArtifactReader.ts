@@ -528,6 +528,9 @@ export const zipReaderListingCoverage = async (
   prefixedMembers = 0,
 ): Promise<ArtifactReaderTraversal> => {
   const { directoryOffset, directoryLength, comment } = reader;
+  const firstLocalOffset = records[0]?.offset;
+  const signatureLength = reader.digitalSignature?.length;
+  const appendedLength = reader.appendedData?.length;
   if (directoryOffset === undefined)
     return zipListingCoverage(undefined, undefined, prefixedMembers);
   const account = await accountZipMemberRegion(records, directoryOffset, read);
@@ -541,9 +544,9 @@ export const zipReaderListingCoverage = async (
             recordCount: records.length,
             commentLength: comment.length,
             fileSize,
-            firstLocalOffset: records[0]?.offset,
-            signatureLength: reader.digitalSignature?.length,
-            appendedLength: reader.appendedData?.length,
+            ...(firstLocalOffset === undefined ? {} : { firstLocalOffset }),
+            ...(signatureLength === undefined ? {} : { signatureLength }),
+            ...(appendedLength === undefined ? {} : { appendedLength }),
           },
           read,
         );
