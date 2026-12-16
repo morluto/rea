@@ -23,7 +23,6 @@ import {
 const NOTE = "Documents/today.txt";
 const DATABASE = ".local/share/notes/notes.db";
 
-/** Export the notes capture with task files written from these values. */
 const exportWithTasks = async (...tasks: unknown[]) => {
   const scratch = await createTestTempDirectory("desktop-task-");
   const paths = await Promise.all(
@@ -65,7 +64,6 @@ const captureWithNoteCheckpoints = (
   };
 };
 
-/** The capture with the note present before the edit but its bytes not retained. */
 const unretainedNoteCapture = () =>
   captureWithNoteCheckpoints((checkpoint) => ({
     ...checkpoint,
@@ -86,14 +84,12 @@ const unretainedNoteCapture = () =>
     ),
   }));
 
-/** A note of 6,000 lines, more than the 5,000 a text view keeps, and the edit that adds `milk` at its top. */
 const LONG_NOTE = `${Array.from(
   { length: 6000 },
   (_, index) => `note ${String(index + 1)}`,
 ).join("\n")}\n`;
 const MILK_NOTE = `milk\n${LONG_NOTE}`;
 
-/** The capture with the long note at the seed and `milk` added to it by the edit. */
 const longNoteCapture = () =>
   captureWithNoteCheckpoints((checkpoint) =>
     checkpoint.trigger === "baseline"
@@ -114,7 +110,6 @@ const longNoteCapture = () =>
         },
   );
 
-/** The seed-and-end capture with the app's log, which the seed leaves out, holding `error A` at the seed and not at the end. */
 const LOG = `${HOME}/.config/notes/notes.log`;
 const loggedCapture = () => {
   const base = seedEndCapture();
@@ -230,12 +225,10 @@ describe("exportDesktopApplication with a task's seed", () => {
     expect(result).toBeInstanceOf(AnalysisInputError);
     const { issues, userMessage } = result as AnalysisInputError;
     expect(issues.map(({ path }) => path)).toEqual([["task"]]);
-    // The undecided check by id, with its file and line, in any wording.
     for (const fact of [JSON.stringify("has-milk"), NOTE, '"milk"'])
       expect(userMessage).toContain(fact);
     expect(await exists(directory)).toBe(false);
 
-    // A failure on what the seed's view shows still keeps it, and only that one counts.
     await writeFile(
       path,
       JSON.stringify(
@@ -462,7 +455,6 @@ describe("exportDesktopApplication with a task", () => {
   });
 });
 
-/** A reader of the notes database's last field, which the edit changes from v1 to v2, as an app's headless mode would print it. */
 const VERSION_READER = {
   id: "version",
   file: DATABASE,
@@ -652,7 +644,6 @@ describe("exportDesktopApplication taskReader port", () => {
   });
 });
 
-/** The notes capture with nothing changed between its checkpoints, as an app that keeps its state on screen leaves it. */
 const screenOnlyCapture = () => {
   const base = capture();
   return {
@@ -680,7 +671,6 @@ const SCREEN_TASK = {
   ],
 };
 
-/** Export `task` from a capture with a screenshot of each named checkpoint, as a build computer keeps them. */
 const exportScreenTask = async (
   task: unknown,
   base = screenOnlyCapture(),
@@ -710,7 +700,6 @@ const exportScreenTask = async (
   return { result, directory };
 };
 
-/** The screen-only capture where a file outside the app's owned paths, a desktop's recent-files list, changed. */
 const unownedChangeCapture = () => {
   const base = screenOnlyCapture();
   const recent = NOTE_PATH.replace(

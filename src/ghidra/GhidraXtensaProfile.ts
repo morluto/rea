@@ -5,7 +5,6 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Ends every refusal, so agents know which declarations open an image and that no setting changes it. */
 const ADMITTED =
   "REA opens an Xtensa ELF in Ghidra only when its .xtensa.info section declares PC-relative literals (USE_ABSOLUTE_LITERALS=0) and the windowed (ABI=0) or call0 (ABI=1) ABI. No setting changes this check.";
 
@@ -14,10 +13,6 @@ const refusal = (reason: string): string => `${reason} ${ADMITTED}`;
 const NO_SECTION =
   "This Xtensa ELF has no .xtensa.info section, so it does not declare its literal addressing or ABI. GNU as writes this section and GNU ld keeps it in the linked file; another toolchain or a later edit can leave it out. REA does not assume PC-relative literals without it.";
 
-/**
- * Ghidra's `xtensaMain.sinc` computes every L32R address from the
- * instruction's own address (`srel_oex_sh2`) and never reads `LITBASE`.
- */
 const literalsUnsupportedReason = (
   literals: XtensaLiteralDeclaration | undefined,
 ): string | null => {
@@ -68,10 +63,6 @@ const abiUnsupportedReason = (
   }
 };
 
-/**
- * Admit what Ghidra's generic Xtensa language decodes as declared: PC-relative
- * L32R literals, checked first, under either ABI.
- */
 export const ghidraXtensaUnsupportedReason = (
   target: BinaryTarget,
 ): string | null =>
@@ -80,10 +71,8 @@ export const ghidraXtensaUnsupportedReason = (
     : (literalsUnsupportedReason(target.xtensa.literals) ??
       abiUnsupportedReason(target.xtensa.abi));
 
-/** Prototype policy `ReaGhidraXtensaCall0.java` applies after analysis. */
 export const GHIDRA_XTENSA_CALL0_PROTOTYPE = "call0-prototype-v1";
 
-/** Whether Ghidra admits the target and its `.xtensa.info` declares call0. */
 export const isGhidraXtensaCall0Target = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
   target.architecture === "xtensa" &&
@@ -91,11 +80,6 @@ export const isGhidraXtensaCall0Target = (target: BinaryTarget): boolean =>
   target.xtensa.abi?.status === "declared" &&
   target.xtensa.abi.abi === "call0";
 
-/**
- * Commit the call0 prototype policy to a fresh import's profile, so the
- * declared ABI is part of the profile and its digest. Windowed targets keep
- * the header-selected profile; an existing project commits no policy.
- */
 export const ghidraXtensaProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> =>
@@ -103,14 +87,12 @@ export const ghidraXtensaProfileParameters = (
     ? { xtensa_calling_convention: GHIDRA_XTENSA_CALL0_PROTOTYPE }
     : {};
 
-/** Prototype outcome the post-analysis script records for the bridge handshake. */
 export interface GhidraXtensaCall0Report {
   readonly policy: typeof GHIDRA_XTENSA_CALL0_PROTOTYPE;
   readonly functions: number;
   readonly definitions: number;
 }
 
-/** Fail closed unless the call0 prototype ran exactly for call0 targets. */
 export const ghidraXtensaCall0Failure = (
   expected: boolean,
   report: GhidraXtensaCall0Report | undefined,
@@ -121,12 +103,6 @@ export const ghidraXtensaCall0Failure = (
       ? `The Ghidra session did not report the committed Xtensa calling-convention policy ${GHIDRA_XTENSA_CALL0_PROTOTYPE}.`
       : "The Ghidra session reported an Xtensa calling-convention policy that the profile did not commit.";
 
-/**
- * Ghidra's default Xtensa prototype treats a8-a11 as kept across a call and
- * does not assume it for a12-a15; its `__call0` prototype keeps a12-a15, as
- * the call0 ABI does. The policy, the calls it cannot reach, then the outcome
- * the session reports.
- */
 export const ghidraXtensaCall0Limitations = (
   expected: boolean,
   report?: GhidraXtensaCall0Report,
@@ -143,10 +119,6 @@ export const ghidraXtensaCall0Limitations = (
       ]
     : [];
 
-/**
- * REA reads an existing project as the caller left it and runs no
- * post-analysis script there, so it neither assigns nor checks `__call0`.
- */
 export const ghidraXtensaExistingProjectLimitations = (
   target: BinaryTarget,
 ): readonly string[] =>

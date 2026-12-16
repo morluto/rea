@@ -137,7 +137,6 @@ cliTest(
       records: { "0": { normalized_result: result } },
     });
     expect(await readFile(path, "utf8")).toBe(saved);
-    // Intraword underscores cannot form emphasis, so identifiers stay readable.
     expect(markdown.stdout).toContain(" source_index ");
     expect(markdown.stdout).toContain(
       " x__y__z \\_a_b\\_ 中_文 snake_case\\_ ",
@@ -166,7 +165,6 @@ cliTest(
     expect(html).toContain("left|right\\path<br>next");
     expect(html).not.toMatch(/<(?:em|strong|s|code|img)(?:\s|>)/u);
 
-    // Standalone reports share the same table owner as command output.
     expect(
       renderedCells(renderer.render(renderCliDocument(result, "md", false))),
     ).toEqual(expectedCells);
@@ -225,7 +223,6 @@ cliTest(
     const saved = await writeLiteralBundle(path, {
       rows: [{ [literal]: literal }],
     });
-    // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
         ...literalBundleArgs(path),
@@ -236,7 +233,6 @@ cliTest(
     });
     expect(markdown.exitCode, markdown.stderr).toBe(0);
     const renderer = await createMarkdownRenderer(root, { linkify: false });
-    // Full output also includes metadata tables; check the Evidence column.
     const column = tableColumnByHeader(
       renderer.render(markdown.stdout),
       literal,
@@ -455,7 +451,6 @@ cliTest(
     await runMd(warmupPath);
     const smallMs = await medianMs(smallPath, 40_000);
     const largeMs = await medianMs(largePath, 120_000);
-    // 3x input size grows ~9x under quadratic `$` regex backtracking vs ~1-3x linearly.
     expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(5);
   },
 );

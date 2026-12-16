@@ -73,11 +73,6 @@ export const registerUtilityCommands = (
   registerReferenceSourceCommand(cli, logger, environment);
 };
 
-/**
- * Passive observation and active scenarios have different input contracts.
- * Only the scenario command accepts steps, so passive observation rejects
- * them as an unknown flag instead of silently dropping them.
- */
 const registerNativeUiCommands = (register: NativeRegistrar): void => {
   const sessionTarget = { description: "Local native executable or app path" };
   const fields = {
@@ -201,7 +196,6 @@ const invalidReferenceSourceExcludePaths = (
   ),
 });
 
-/** Parse caller exclusions before the import opens the selected tree. */
 const parseReferenceSourceExcludePaths = (
   encoded: string | undefined,
 ):

@@ -122,6 +122,21 @@ describe("merging a later create into a plan", () => {
     ...overrides,
   });
 
+  it("preserves earlier defaults and member order across a wide repeated create", () => {
+    const names = Array.from({ length: 2048 }, (_, i) => "field" + i);
+    const defaults = names.map((member) => ({ member, value: "initial" }));
+    const fields = Object.fromEntries(names.map((name) => [name, "initial"]));
+    const rules = names.map((field) => ({ field, rule: "echo" as const }));
+    const contract = { ...body(names, []), defaults };
+    const result = mergedCreatePlan({ rules, body: contract }, fields, {
+      entity: fields,
+      body: fields,
+      rules,
+      contract,
+    });
+    expect(result?.body.accepted).toEqual(names);
+    expect(result?.body.defaults).toEqual(defaults);
+  });
   it("refuses a field neither call rules that holds another value, or a member one fixes and the other accepts", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later({ rules: plan.rules })),
@@ -179,7 +194,6 @@ describe("merging a later create into a plan", () => {
     expect(merge(omitted!, shelved(6, "Sixth"))).toMatchObject({
       rules: expect.arrayContaining([reference]),
     });
-    // A call that sends the member yet stores no shelf contradicts the reference.
     expect(
       merge(added, unshelved(7, "Seventh", { shelf_id: 1 })),
     ).toBeUndefined();
@@ -263,7 +277,6 @@ describe("merging a later create's made object", () => {
   });
 
   it("makes no count of a member creates past the exemplar held alike", () => {
-    // Creates of 31 and 31 then 32 are no count: serving would make 31, 32, 33.
     expect(mergedCreatePlan(plan, exemplar, later, earlier(2))).toBeUndefined();
   });
 });

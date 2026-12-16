@@ -21,7 +21,6 @@ const imports = PYTHON_IMPORTS.split("\n")
   .filter((line) => !line.includes("agentenv_protocol"))
   .join("\n");
 
-/** Execute emitted helpers or an independent oracle using only Python's standard library. */
 const python = async (
   scratch: string,
   program: string,
@@ -36,7 +35,6 @@ const python = async (
   );
 };
 
-/** One real DB and owned worker, read independently through both production readers. */
 const sqliteReaders = async (populate: (db: DatabaseSync) => void) => {
   const scratch = await createTestTempDirectory("desktop-sqlite-view-budget-");
   const path = join(scratch, "state.db");
@@ -97,7 +95,6 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
     insert.run("\u0000é😀");
     insert.run(Buffer.from([0, 255]));
   });
-  // Independent expected JSON includes UTF-8, escaping and blob expansion.
   const expected = {
     columns: ["value"],
     primary_key: [],
@@ -134,9 +131,6 @@ it("counts numeric facts using each reader's native compact JSON spelling", asyn
       "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
     ),
   );
-  // Each reader evaluates these columns with its own SQLite library. Whether a
-  // generated -0.0 keeps its sign depends on that library's version, so
-  // signed-zero cell sizing is checked below on an explicit value instead.
   const expected = {
     columns: ["id", "whole", "fraction", "small", "large"],
     primary_key: [],
@@ -175,7 +169,6 @@ print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode
 });
 
 it("keeps SQLite record and worker limits independent of a larger view allowance", async () => {
-  // A tiny stored declaration expands beyond the native hex/record allowance.
   const fixture = await sqliteReaders((db) =>
     db.exec(
       "CREATE TABLE native_limit(id, payload BLOB GENERATED ALWAYS AS (zeroblob(9 * 1024 * 1024)) VIRTUAL); INSERT INTO native_limit(id) VALUES(1)",
@@ -238,7 +231,5 @@ print(json.dumps({"size": size, "peak": peak, "negative_zero": negative_zero}))
   expect(result.negative_zero).toBe(
     Buffer.byteLength(JSON.stringify({ real: "-0" })),
   );
-  // Input exists before tracing. Whole-cell quoting previously made a six-MiB
-  // string merely to reject this one-KiB allowance.
   expect(result.peak).toBeLessThan(1024 * 1024);
 });

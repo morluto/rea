@@ -2,8 +2,6 @@ import { z } from "zod";
 import type { createCatalogIdentity } from "./catalogIdentity.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-// Retained views are loaded like producers: their full cross-domain output
-// contract is unnecessary until a task actually queries retained analysis.
 export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "binary_session",
   "open_binary",
@@ -11,8 +9,6 @@ export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "get_evidence_bundle",
 ]);
 
-// One page activates at most 20 schemas: callers can page a broad search instead
-// of inadvertently expanding the entire catalog into their client's context.
 const MAX_DISCOVERY_TOOLS = 20;
 const DEFAULT_DISCOVERY_PAGE_SIZE = 3;
 const pageSize = z
@@ -92,7 +88,6 @@ export const DISCOVER_TOOLS = {
 export type CatalogIdentity = ReturnType<typeof createCatalogIdentity>;
 const digest = (value: unknown): string => sha256Hex(JSON.stringify(value));
 
-/** Identity covers the discoverable inventory and policy, not mutable visibility. */
 export const progressiveCatalogIdentity = (
   base: CatalogIdentity,
 ): CatalogIdentity => {

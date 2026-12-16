@@ -61,7 +61,7 @@ const fixtureElement = () => ({
 });
 
 for (const [name, preferences, expected] of cases) {
-  test(name, async (t) => {
+  await test(name, async (t) => {
     const links = editions.map((code) => ({
       ...fixtureElement(),
       dataset: { language: code },

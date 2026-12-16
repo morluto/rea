@@ -123,8 +123,6 @@ it.each([
         ),
       ),
     );
-    // The reason stays the one the active failure published, so its repair must
-    // stay with it instead of being replaced by the incoming sibling report.
     expect(availability.entries.get("list_strings")).toEqual({
       reason: "Provider kuna cannot execute list_strings: first refusal",
       ...(activeRepair === undefined ? {} : { remediation: activeRepair }),
@@ -145,8 +143,6 @@ it("keeps the repair out of the recorded reason", () => {
         "list_strings",
         "the selected provider is unavailable",
         {
-          // A provider may fold the repair into the friendly message; the
-          // recorded reason must still not contain it.
           userMessage: `The selected provider is unavailable. ${remediation}`,
           remediationAction: remediation,
         },

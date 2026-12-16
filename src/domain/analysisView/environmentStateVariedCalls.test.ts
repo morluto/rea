@@ -76,7 +76,6 @@ describe("writes whose calls send different members", () => {
   });
 
   it("serves no update whose clock the read after it spells in another zone, which serving cannot store", () => {
-    // The read spells the answer's instant at the second, but as +00:00: serving would keep the answer's spelling.
     expect(planOf(DONE_ZONE_ROWS, "patch_tasks_by_id")).toMatchObject({
       served: false,
     });
@@ -163,14 +162,12 @@ describe("writes whose calls send different members", () => {
 
 describe("writes replay holds as serving does", () => {
   it("serves no create numbered below a sent value it deleted, as serving counts past it", () => {
-    // Serving keeps the largest order sent, 9, and would number the last create 10.
     expect(planOf(SENT_THEN_DELETED_ROWS, "post_bundles")).toMatchObject({
       served: false,
     });
   });
 
   it("serves no update whose read spells its clock otherwise than the read the plan keeps", () => {
-    // Serving stores every update's clock as the first read spells it, to the millisecond.
     expect(planOf(DONE_MIXED_ROWS, "patch_tasks_by_id")).toMatchObject({
       served: false,
     });

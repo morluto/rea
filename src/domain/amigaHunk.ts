@@ -1,3 +1,4 @@
+import { nulTerminatedBytes } from "./nulTerminatedBytes.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import type {
@@ -318,11 +319,8 @@ const objectUnitDecision = (
     : undefined;
 };
 
-const latin1Name = (bytes: Uint8Array): string => {
-  const end = bytes.indexOf(0);
-  const body = end < 0 ? bytes : bytes.subarray(0, end);
-  return Buffer.from(body).toString("latin1");
-};
+const latin1Name = (bytes: Uint8Array): string =>
+  Buffer.from(nulTerminatedBytes(bytes)).toString("latin1");
 
 interface ResolvedLimits {
   readonly maxHunks: number;

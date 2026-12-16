@@ -204,8 +204,6 @@ mcpTest(
           },
         },
       });
-      // The walk stops at the first excess entry and the layout declares no
-      // total, so no requirement is advised: one more entry is not enough.
       expect(error).not.toHaveProperty("details.limit.required_value");
       expect(error).not.toHaveProperty("details.refusal.required_value");
       expect(error).not.toHaveProperty("details.reported_limits.required");

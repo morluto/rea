@@ -104,7 +104,6 @@ export type ParsedRuntimeCapture =
       };
     });
 
-/** Authenticate one source before interpreting its runtime capture. */
 export const parseRuntimeCapture = (
   input: unknown,
   evidencePath: readonly (string | number)[],
@@ -326,8 +325,6 @@ const normalizeV8Inspection = (
     })),
   },
   workers: [],
-  // Route exclusions as CdpCaptureCompleteness does: denied locations are
-  // policy filtered, while invalid protocol values leave scripts unavailable.
   completeness: classifyBrowserCompleteness({
     policyFilteredSections: new Set(
       result.scripts.excluded.unsupported_location > 0 ? ["scripts"] : [],
@@ -466,8 +463,6 @@ const scriptsComplete = (completeness: {
   !completeness.unavailable_sections.includes("scripts") &&
   completeness.dropped_events.scripts === 0;
 
-// Missing worker inventory cannot establish absence of a worker code asset,
-// even when the selected page's own script inventory is complete.
 const codeInventoryComplete = (completeness: BrowserCompleteness): boolean =>
   scriptsComplete(completeness) &&
   !completeness.unavailable_sections.includes("workers") &&

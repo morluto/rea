@@ -338,8 +338,6 @@ it("refuses mapping index expansion with structured fixed-allowance facts", asyn
 });
 
 it("refuses expanded shared-name claims from a small mapping with auditable nonretryable capacity facts", async () => {
-  // One source name expands into every mapped field claim. Eight fields are
-  // enough to cross the projection bound without a large record inventory.
   const owner = `example.${"X".repeat(1024 * 1024)}`;
   const text = [
     `${owner} -> a:`,

@@ -49,7 +49,6 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-/** Keep Goose's system layer inside the temporary home. */
 const isolated = () => ({
   platform: HOST_PLATFORM.platform,
   systemPaths: { gooseSystemConfig: join(home, "goose-system.yaml") },
@@ -113,7 +112,6 @@ describe("caller-selected maintenance platform", () => {
       if (client === undefined) throw new Error("Missing Claude Desktop");
       return client.configPath;
     };
-    // Each platform keeps Claude Desktop's file in its own location.
     expect(desktop(other)).not.toBe(desktop(HOST_PLATFORM.platform));
     const path = desktop(other);
     await mkdir(dirname(path), { recursive: true });
@@ -203,7 +201,6 @@ describe("maintenance activation and layered configuration", () => {
       return ok(
         JSON.stringify({
           status: "planned",
-          // An action for the unresolved client is outside the scope.
           plannedActions: [{ ...action, id: "configure_client:cursor" }],
         }),
       );
@@ -280,8 +277,6 @@ describe("maintenance activation and layered configuration", () => {
       }),
     );
 
-    // The fallback row is also FreeBuff's registration, and FreeBuff is the
-    // setup action that rewrites it, so both views stay in maintenance scope.
     await expect(
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toMatchObject({ clients: ["freebuff", "zcode"] });
@@ -375,7 +370,6 @@ describe("unknown client locations in maintenance", () => {
     const current = await plan(async () =>
       ok(JSON.stringify({ status: "planned", plannedActions: [] })),
     );
-    // Nothing else needs maintenance, yet the unknown client is not hidden.
     expect(current).toMatchObject({
       status: "current",
       unresolved: [{ client: "mcporter", state: "unknown" }],
@@ -575,9 +569,6 @@ describe("existing REA integration maintenance", () => {
 
 describe("shared registration maintenance", () => {
   it("refreshes an owned shared registration without its product profile", async () => {
-    // FreeBuff's registration lives in the shared user agents file. The row is
-    // owned, so maintenance must refresh it even though no FreeBuff profile
-    // exists to establish product applicability.
     await writeClient(
       "freebuff",
       JSON.stringify({
@@ -597,11 +588,6 @@ describe("shared registration maintenance", () => {
   });
 
   it("retains FreeBuff when ZCode reads the shared fallback", async () => {
-    // Both products load the one shared row, but their setup actions write
-    // different files: ZCode writes ~/.zcode/cli/config.json and deliberately
-    // leaves ~/.agents/mcp.json untouched (docs/getting-started/client-configuration.md), so
-    // its fallback view cannot cover FreeBuff's registration. The shared row
-    // would stay pinned to the old version without FreeBuff's own action.
     await writeClient("zcode", JSON.stringify({ mcp: { servers: {} } }));
     await mkdir(join(home, ".config", "freebuff-desktop"), {
       recursive: true,
@@ -675,8 +661,6 @@ describe("updated executable maintenance planning", () => {
     const codexPath = await writeClient("codex", staleCodex);
     vi.stubEnv("npm_command", "exec");
     const result = await plan(async (command) => {
-      // The released updater sends this exact client ID and validates the
-      // resulting action ID against the same string.
       expect(command.slice(2)).toEqual([
         "setup",
         "--client",
@@ -1007,7 +991,6 @@ describe("Bun global installation update", () => {
       installOutputBytes,
       installExitCode,
     ) => {
-      // A recording `bun` on PATH crosses the real subprocess boundary without registry access.
       const root = await createTestTempDirectory("rea-update-bun-");
       const {
         globalDirectory,

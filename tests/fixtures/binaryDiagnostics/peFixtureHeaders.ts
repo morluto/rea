@@ -2,12 +2,10 @@ export interface PeFixtureLayout {
   readonly sectionRva: number;
   readonly sectionOffset: number;
   readonly headerBytes: number;
-  /** Written only when supplied; the default fixtures leave both fields zero. */
   readonly sectionAlignment?: number | undefined;
   readonly fileAlignment?: number | undefined;
 }
 
-/** Write the common headers for a synthetic PE with one initialized-data section. */
 export const writePeFixtureHeaders = (
   bytes: Buffer,
   wide: boolean,

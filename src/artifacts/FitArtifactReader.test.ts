@@ -285,7 +285,6 @@ it.each([
           .map((row) => [row.logical_path, row.artifact_format])
           .sort(),
       ).toEqual([
-        // The stored flat_dt image is a devicetree in its own right.
         ["images/fdt-1.bin", "devicetree"],
         ["images/kernel.bin", "file"],
       ]);
@@ -718,17 +717,12 @@ artifactPreparationRecoveryCases({
   createReader: (path, admitted) => new FitArtifactReader(path, admitted),
 });
 
-/**
- * An image field the structure reader could not decode leaves the inventory
- * unknown, the same way `NtfsMftArtifactReader` reports a recorded limitation.
- */
 it("reports unknown coverage when an image field could not be decoded", async () => {
   const file = fitFixture({
     images: [
       {
         name: "kernel",
         data: FIT_KERNEL,
-        // Three cells is not a 1- or 2-cell address, so `load` stays undecoded.
         properties: {
           description: dtString("Linux kernel"),
           type: dtString("kernel"),
@@ -750,7 +744,6 @@ it("reports unknown coverage when an image field could not be decoded", async ()
   ).toContain("load");
   expect(root).toBeDefined();
   expect(snapshot.coverage).toMatchObject({ status: "unknown" });
-  // The reason travels with the status, so a coverage consumer can name the field.
   expect(
     snapshot.limitations.some(
       (line) => line.includes("kernel") && line.includes("load"),
@@ -759,7 +752,6 @@ it("reports unknown coverage when an image field could not be decoded", async ()
 });
 
 it("charges every image linked to one range against expanded_bytes", async () => {
-  // A kernel and two image-data links declare three copies of its bytes.
   const linked = (name: string) => ({
     name,
     data: Buffer.alloc(0),
@@ -815,7 +807,6 @@ const legacyExternalDevicetree = fitFixture({
   images: [
     {
       name: "fdt",
-      // A 113-byte blob needs three bytes in mkimage 2023.01.
       data: devicetreeFixture({
         name: "",
         properties: { abcdefgh: cells(0) },
@@ -825,7 +816,6 @@ const legacyExternalDevicetree = fitFixture({
   ],
   mode: "offset",
 });
-// A 108-byte blob distinguishes four- from eight-byte alignment.
 const devicetreeForAlignment = devicetreeFixture({
   name: "",
   properties: { xyz: cells(0) },
@@ -858,7 +848,6 @@ const unaccountedZeroPadding = (name: string, fit: Buffer, length: number) => ({
   complete: false,
 });
 
-/** Only exact mkimage padding of the last external image accounts for trailing bytes. */
 it.each([
   unaccountedZeroPadding("embedded with trailing bytes", FIT_EMBEDDED, 16),
   unaccountedZeroPadding("embedded with short zero bytes", FIT_EMBEDDED, 4),
@@ -946,7 +935,6 @@ it.each([
     });
     if (complete) expect(snapshot.limitations).not.toContain(message);
     else expect(snapshot.limitations).toContain(message);
-    // Image entries stay available either way.
     expect(
       snapshot.occurrences.some((row) =>
         row.logical_path.startsWith("images/"),

@@ -8,11 +8,9 @@ const offsetSchema = z
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
 
-/** Encodings a printable-string scan can decode. */
 export const FILE_STRING_ENCODINGS = ["utf-8", "utf-16le", "utf-16be"] as const;
 export type FileStringEncoding = (typeof FILE_STRING_ENCODINGS)[number];
 
-/** `min_length` bounds, counted in characters. */
 export const FILE_STRING_MIN_LENGTH = {
   minimum: 1,
   maximum: 4096,
@@ -20,18 +18,12 @@ export const FILE_STRING_MIN_LENGTH = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/** Strings one inspection retains in its Evidence. */
 export const MAX_FILE_STRINGS = 32_768;
 
-/**
- * Characters of one string retained in its `value`. Longer strings keep their
- * exact offset and byte length; a later window starting inside one reads on.
- */
 export const MAX_FILE_STRING_VALUE_CHARACTERS = 256;
 
 const encodingSchema = z.enum(FILE_STRING_ENCODINGS);
 
-/** Select printable strings inside an explicit byte window; identity remains file-wide. */
 export const inspectFileStringsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to the file",
@@ -113,7 +105,6 @@ const printableCodePoint = (codePoint: number): boolean =>
     codePoint !== 0xffff &&
     codePoint <= 0x10ffff);
 
-/** UTF-16 units are admitted only in printable Latin-1, as strings(1) does. */
 const printableUtf16Unit = (unit: number): boolean =>
   unit < 0x100 && printableCodePoint(unit);
 
@@ -122,22 +113,13 @@ interface Run {
   bytes: number;
   characters: number;
   value: string;
-  /** The window start cut a character just before this run. */
   cutAtStart: boolean;
 }
 
-/** Where the scan stopped because the retained string count reached its cap. */
 export interface FileStringOverflow {
-  /** Exclusive end of a fitting prefix; an open run may meet its window edge. */
   readonly completeBefore: number;
 }
 
-/**
- * Stream printable strings from consecutive bytes of one window. Each
- * encoding lane keeps its own state across `push` calls, so a string or a
- * multi-byte sequence that spans a read boundary is decoded once. An
- * ill-formed sequence ends the current string; nothing is replaced.
- */
 export const createFileStringScanner = (options: {
   readonly minLength: number;
   readonly encodings: readonly FileStringEncoding[];
@@ -192,8 +174,6 @@ export const createFileStringScanner = (options: {
       return undefined;
     }
     const end = run.start + run.bytes;
-    // A window edge inside the file may cut a string, either exactly at the
-    // edge or inside a character the edge splits.
     const atStart =
       (run.start === windowStart || run.cutAtStart) && windowStart > 0;
     const atEnd =
@@ -225,15 +205,11 @@ export const createFileStringScanner = (options: {
   const lanes: { push(byte: number, offset: number): void; end(): void }[] = [];
   if (options.encodings.includes("utf-8")) {
     let run: Run | undefined;
-    // A pending multi-byte sequence: its first byte offset, decoded bits,
-    // continuation bytes still expected and the bounds of the next one.
     let sequenceStart = 0;
     let codePoint = 0;
     let needed = 0;
     let lower = 0x80;
     let upper = 0xbf;
-    // Continuation bytes at the window start finish a character that began
-    // before the window; a run right after them may continue outside it.
     let leadingContinuations = 0;
     let atWindowStart = true;
     const lead = (byte: number, offset: number) => {
@@ -299,7 +275,6 @@ export const createFileStringScanner = (options: {
         else run = close(run, "utf-8");
       },
       end() {
-        // A well-formed prefix of a character the window end splits.
         const split =
           needed > 0 &&
           run !== undefined &&
@@ -324,7 +299,6 @@ export const createFileStringScanner = (options: {
           const unit =
             encoding === "utf-16le" ? first | (byte << 8) : (first << 8) | byte;
           first = undefined;
-          // In this alignment the window start splits a code unit.
           const cut =
             offset - 1 === windowStart + 1 && windowStart % 2 !== parity;
           if (printableUtf16Unit(unit))
@@ -332,7 +306,6 @@ export const createFileStringScanner = (options: {
           else run = close(run, encoding);
         },
         end() {
-          // The window end splits the code unit after the run.
           const split =
             first !== undefined &&
             run !== undefined &&
@@ -345,24 +318,18 @@ export const createFileStringScanner = (options: {
   }
 
   return {
-    /** True once a string beyond the cap was found; later bytes change nothing. */
     get overflowed(): boolean {
       return overflow !== undefined;
     },
-    /** Scan `bytes`, which start at file offset `offset` inside the window. */
     push(bytes: Uint8Array, offset: number): void {
-      // Advance every encoding together, so strings close in byte order and
-      // the cap's fitting window counts each encoding's strings up to there.
       if (overflow !== undefined) return;
       for (let index = 0; index < bytes.length; index += 1) {
         for (const lane of lanes) lane.push(bytes[index]!, offset + index);
         if (overflow !== undefined) return;
-        // Ending this prefix would emit each qualifying open run once.
         if (strings.length + qualifyingOpenRuns <= maxStrings)
           lastFittingEnd = offset + index + 1;
       }
     },
-    /** Close every lane at the window end. */
     finish():
       | {
           readonly strings: FileString[];

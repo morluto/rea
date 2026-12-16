@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import type { BigIntStats, Dir, Dirent } from "node:fs";
@@ -31,7 +32,6 @@ import { pathFromRoot } from "./ReferenceSourceReaderPaths.js";
 import { readStableFile } from "./ReferenceSourceReaderFile.js";
 import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
 import {
-  isAborted,
   validateDirectory,
   bigLstat,
 } from "./ReferenceSourceReaderValidate.js";

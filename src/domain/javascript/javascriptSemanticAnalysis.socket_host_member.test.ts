@@ -23,8 +23,6 @@ import { socketResourceOperations } from "./javascriptSocketResource.fixture.js"
 const acquisitionsFor = (body: string) => socketResourceOperations(body, "");
 
 it("keeps the socket acquisition when a later argument mutates the prototype", () => {
-  // JavaScript evaluates the second argument before invoking, so the assignment lands
-  // before Node reads the options. Measured on Node 24.22.1, this returns a Unix socket.
   const operations = analyzeJavaScriptSemantics(`
     const net = require("node:net");
     function seed() {}
@@ -156,10 +154,7 @@ it.each([
 });
 
 it.each([
-  // `tls` merges a later non-null object over this one, and that object can write `host`.
-  // Measured on Node 24.22.1.
   [`tls.connect({ port: 0, host: 1 }, { host: "localhost" })`],
-  // Global code the analysis cannot see may have patched the intrinsic the value folds through.
   [
     `globalThis.eval("Number = String"); net.connect({ port: 0, host: Number(1) })`,
   ],

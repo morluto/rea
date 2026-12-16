@@ -215,7 +215,6 @@ it("aborts a running tool with a caller abort that keeps the client's reason", a
       { name: "held", arguments: {} },
       { signal: controller.signal },
     );
-    // The SDK reports a caller abort as REQUEST_TIMEOUT carrying the reason.
     const rejected = expect(pending).rejects.toMatchObject({
       code: SdkErrorCode.RequestTimeout,
       message: "user stopped",
@@ -440,8 +439,6 @@ describe("SDK validation error delivery", () => {
           receive?.(message);
         };
 
-        // The normal reply and SDK validation error already negotiate and decode
-        // correctly before oversized recovery replaces an SDK-encoded envelope.
         const valid = await client.callTool({
           name: "procedure_pseudo_code",
           arguments: { required: "present" },
@@ -802,7 +799,6 @@ it("skips object-root output schema projection on output=off while keeping runti
     });
     expect(invalidOutput.isError).toBe(true);
 
-    // Non-object union root keeps 2025 legacy `{ result }` wrapping.
     const wrapped = await client.callTool({
       name: "union_tool",
       arguments: {},
@@ -870,7 +866,6 @@ describe("unknown MCP tool remediation", () => {
       const hyphenMessage = await callUnknownMessage(client, "open-binary");
       expect(hyphenMessage).toContain("open_binary");
 
-      // Multi-word unknown name falls back to any-word ranking when no tool matches every word.
       const fallbackMessage = await callUnknownMessage(
         client,
         "decompile_nonexistent_variant",
@@ -887,7 +882,6 @@ describe("unknown MCP tool remediation", () => {
       expect(oversizedMessage).not.toContain("Closest advertised");
       expect(oversizedMessage).not.toContain("untrusted_probe_");
 
-      // Session survives unknown tool calls and continues serving valid tools.
       const followUp = await client.callTool({
         name: "open_binary",
         arguments: {},
@@ -957,7 +951,6 @@ describe("unknown MCP tool remediation", () => {
       expect(message).toContain(
         "Call tools/list, select an advertised tool, and retry",
       );
-      // In-scope session tools are still suggested on the same scoped server.
       const inScopeMessage = await callUnknownMessage(client, "open-binary");
       expect(inScopeMessage).toContain("Closest advertised tools: open_binary");
       expect(inScopeMessage).not.toContain("decompile_all");
@@ -1104,7 +1097,6 @@ describe("duplicate in-flight request IDs", () => {
       });
       await handler.reached(testLifetime.promise, "first admitted_tool call");
 
-      // Duplicate in-flight id:42 must be rejected directly without overwriting callA.
       await clientTransport.send({
         jsonrpc: "2.0",
         id: 42,
@@ -1133,7 +1125,6 @@ describe("duplicate in-flight request IDs", () => {
           ),
         )
         .toBe(true);
-      // Admission settled cleanly (no orphaned McpToolRequest).
       await Promise.all(calls);
       expect(calls.size).toBe(0);
     } finally {

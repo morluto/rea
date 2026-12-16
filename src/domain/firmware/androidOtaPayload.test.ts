@@ -921,8 +921,6 @@ it("keeps duplicate partition naming linear at the partition count limit", () =>
   });
   const started = performance.now();
   const parsed = parse(bytes);
-  // This parse takes tens of milliseconds; restarting the suffix search at 1
-  // for every collision took over 4 seconds.
   expect(performance.now() - started).toBeLessThan(1000);
   if (!parsed.ok) throw parsed.error;
   const paths = parsed.value.partitions.map((partition) => partition.path);

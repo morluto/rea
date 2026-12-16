@@ -293,7 +293,6 @@ goMcpTest(
         },
       });
     }
-    // A declared directory count below 16 is admitted, as the loader admits it.
     const path = join(root, "one-directory.exe");
     await writeFile(path, createGoBinaryOneDirectoryFixture().bytes);
     const admitted = await client.callTool({

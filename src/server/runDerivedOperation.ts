@@ -16,7 +16,6 @@ export interface DerivedOperationContext extends McpProgressContext {
     Pick<ServerContext["mcpReq"], "signal">;
 }
 
-/** Run synchronous derived work with transport yields and a publication guard. */
 export const runDerivedOperation = async <Value>(
   context: DerivedOperationContext,
   operation: string,
@@ -37,7 +36,6 @@ export const runDerivedOperation = async <Value>(
   try {
     value = compute();
   } catch (cause: unknown) {
-    // Typed causes already name the failed constraint; keep their issues.
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }

@@ -15,7 +15,6 @@ interface SetupCleanupTask {
   close(): Promise<string | AnalysisCleanupObservation | AnalysisError | void>;
 }
 
-/** Construct a report from facts already parsed by its owning boundary. */
 const setupCleanupReport = (
   cause: unknown,
   observation: AnalysisCleanupObservation,
@@ -27,7 +26,6 @@ const setupCleanupReport = (
     { cause, cleanup: observation, operation: "setup" },
   );
 
-/** Preserve explicit cleanup capabilities when a host rejects instead of reporting. */
 export const setupCleanupError = (
   cause: unknown,
   observation = ArtifactReaderFailure.cleanupObservation(cause, []),
@@ -44,7 +42,6 @@ export const setupCleanupReason = (error: AnalysisError): string =>
     ? error.diagnostics.reason
     : error.message);
 
-/** One child callback, its conjunctive completion owner, and latest failure provenance. */
 class SetupCleanupChild {
   #generation = {};
   #attempted: object | undefined;
@@ -84,7 +81,6 @@ class SetupCleanupChild {
   }
 
   close(): Promise<void> {
-    // A source owner may have completed between rejection and this retry.
     void this.failure;
     if (this.#completed === this.#generation) return Promise.resolve();
     if (this.#lease.released || this.#completed !== undefined) {
@@ -94,7 +90,6 @@ class SetupCleanupChild {
     }
     const generation = this.#generation;
     this.#attempted = generation;
-    // Seal terminal child scopes before returning from close.
     try {
       this.#attempt = this.task.close();
     } catch (cause: unknown) {
@@ -135,22 +130,17 @@ class SetupCleanupChild {
           ? ""
           : this.task.rejectedPrefix + ": ") + setupCleanupReason(failure);
     }
-    // Keep this attempt's diagnostics separate from the owner followed by
-    // every earlier report from this generation.
     if (this.#failure !== undefined) this.#failure.cause = failure;
     let dependency = failure;
     if (failure.cleanupIncomplete && !failure.hasCleanupOwner) {
       this.#resources = [...failure.cleanupResources];
       if (this.#delegated === undefined) {
-        // Ownerless source errors remain evidence snapshots. A private report
-        // binds this callback without changing shared or immutable input.
         this.#delegated = setupCleanupReport(failure, {
           reason: this.#reason,
           resources: this.#resources,
         });
         new AnalysisCleanupLeaseGroup(this.#delegated, [this.#lease]);
       }
-      // Every attempt shares this exact callback lease and one dependency.
       dependency = this.#delegated;
     }
     if (dependency !== undefined && dependency.cleanupIncomplete) {
@@ -175,14 +165,11 @@ class SetupCleanupChild {
         this.#reportedErrors.add(dependency);
       }
     }
-    // A source's release cannot confirm an earlier delegated callback, and a
-    // successful callback cannot release an independently owned source.
     if (failure.cleanupIncomplete) throw failure;
     if (this.#delegated?.cleanupIncomplete) throw this.#delegated;
   }
 }
 
-/** Preserve completed peers and follow live source errors through exact retries. */
 export class SetupCleanupOwner {
   readonly #children: ReadonlyMap<SetupCleanupTask, SetupCleanupChild>;
   #closing: Promise<AnalysisError | undefined> | undefined;
@@ -193,7 +180,6 @@ export class SetupCleanupOwner {
     );
   }
 
-  /** Admit actual new cleanup work, never merely another retry of a failed peer. */
   admit(task: SetupCleanupTask): void {
     const child = this.#children.get(task);
     if (child === undefined)
@@ -218,7 +204,6 @@ export class SetupCleanupOwner {
 
   async #attempt(): Promise<AnalysisError | undefined> {
     const children = [...this.#children.values()];
-    // An active producer can admit its final cleanup outcome while draining.
     do {
       await Promise.allSettled(children.map((child) => child.close()));
     } while (children.some((child) => child.hasNewGeneration));

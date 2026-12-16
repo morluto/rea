@@ -1,37 +1,16 @@
-/**
- * ZIP entry names as apksig reads them: `new String(raw, UTF_8)`, compared as
- * Java strings. Java replaces malformed UTF-8 with U+FFFD like WHATWG's
- * TextDecoder (one replacement per maximal subpart) except for encoded
- * surrogates: Java replaces `ED A0..BF` with its continuation byte (or ending
- * the name) as one unit, where WHATWG replaces `ED` and each following byte
- * separately. Checked against OpenJDK 25's `String(byte[], UTF_8)`.
- *
- * A name's canonical bytes are the UTF-8 encoding of that decoded string; a
- * well-formed name is its own canonical form. Hashing and comparison walk the
- * stored bytes in place, one unit at a time; only decoding a malformed name
- * for display builds its canonical bytes.
- */
-
 // Java keeps a leading U+FEFF, so the decoder must not strip a BOM.
 const NAME_DECODER = new TextDecoder("utf-8", {
   fatal: false,
   ignoreBOM: true,
 });
 
-/** U+FFFD encoded as UTF-8. */
 const REPLACEMENT = [0xef, 0xbf, 0xbd] as const;
 
 const isContinuation = (b: number): boolean => (b & 0xc0) === 0x80;
 
-/** A continuation, C0/C1 or F5..FF byte where a sequence starts: replaced alone. */
 const isLoneInvalid = (b: number): boolean =>
   b >= 0x80 && (b < 0xc2 || b > 0xf4);
 
-/**
- * The byte length of the unit at `i`: positive for a well-formed sequence,
- * negative for the bytes Java replaces with one U+FFFD (as JDK
- * `String.decodeUTF8_UTF16` advances).
- */
 const nextUnit = (bytes: Uint8Array, i: number, stop: number): number => {
   const b1 = bytes[i] ?? 0;
   if (b1 < 0x80) return 1;
@@ -47,10 +26,8 @@ const nextUnit = (bytes: Uint8Array, i: number, stop: number): number => {
     if (remaining > 2) {
       if (badSecond) return -1;
       if (!isContinuation(b3)) return -2;
-      // An encoded surrogate decodes, then is replaced as a whole.
       return b1 === 0xed && b2 >= 0xa0 ? -3 : 3;
     }
-    // Truncated at the end: a bad second byte alone, else the whole tail.
     return remaining === 2 && badSecond ? -1 : -remaining;
   }
   if (b1 >= 0xf0 && b1 <= 0xf7) {
@@ -65,13 +42,11 @@ const nextUnit = (bytes: Uint8Array, i: number, stop: number): number => {
       if (!isContinuation(b3)) return -2;
       return isContinuation(bytes[i + 3] ?? 0) ? 4 : -3;
     }
-    // Truncated at the end: up to a bad third byte, else the whole tail.
     return remaining === 3 && !isContinuation(b3) ? -2 : -remaining;
   }
   return -1;
 };
 
-/** True when the stored name is well-formed UTF-8 (its own canonical form). */
 export const isCanonicalZipName = (
   bytes: Uint8Array,
   start: number,
@@ -88,7 +63,6 @@ export const isCanonicalZipName = (
 const FNV_OFFSET = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
 
-/** 32-bit FNV-1a over a name's canonical bytes, read in place. */
 export const canonicalNameHash = (
   bytes: Uint8Array,
   start: number,
@@ -116,14 +90,12 @@ export const canonicalNameHash = (
   return hash;
 };
 
-/** A stored name: its bytes within a buffer. */
 export interface StoredZipName {
   readonly bytes: Uint8Array;
   readonly start: number;
   readonly stop: number;
 }
 
-/** Canonical byte `k` of the unit at `i` (U+FFFD for a replaced one), or -1 past it. */
 const unitByte = (
   bytes: Uint8Array,
   i: number,
@@ -134,12 +106,6 @@ const unitByte = (
   return k < unit ? (bytes[i + k] ?? 0) : -1;
 };
 
-/**
- * Byte order of two stored names' canonical forms, compared one unit at a
- * time in place: work is linear in the stored bytes and nothing is copied.
- * UTF-8 sequences are prefix-free, so two units differ within their bytes or
- * not at all.
- */
 export const compareCanonicalNames = (
   a: StoredZipName,
   b: StoredZipName,
@@ -149,7 +115,6 @@ export const compareCanonicalNames = (
   while (i < a.stop && j < b.stop) {
     const x = a.bytes[i] ?? 0;
     const y = b.bytes[j] ?? 0;
-    // Equal ASCII, or two bytes each replaced alone: the same canonical bytes.
     if ((x === y && x < 0x80) || (isLoneInvalid(x) && isLoneInvalid(y))) {
       i += 1;
       j += 1;
@@ -170,10 +135,8 @@ export const compareCanonicalNames = (
   return (i < a.stop ? 1 : 0) - (j < b.stop ? 1 : 0);
 };
 
-/** The name as apksig's `new String(raw, UTF_8)` decodes it. */
 export const decodeZipName = (raw: Uint8Array): string => {
   if (isCanonicalZipName(raw, 0, raw.length)) return NAME_DECODER.decode(raw);
-  // Re-encode the replacements once, then decode the well-formed result.
   let length = 0;
   for (let i = 0; i < raw.length;) {
     const unit = nextUnit(raw, i, raw.length);
@@ -198,6 +161,5 @@ const whole = (bytes: Uint8Array): StoredZipName => ({
   stop: bytes.length,
 });
 
-/** The two stored names decode to the same Java string, as apksig compares them. */
 export const sameZipName = (a: Uint8Array, b: Uint8Array): boolean =>
   compareCanonicalNames(whole(a), whole(b)) === 0;
