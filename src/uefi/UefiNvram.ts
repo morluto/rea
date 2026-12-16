@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte } from "../domain/printableAscii.js";
 import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { formatGuidLittleEndian, GUID_LENGTH } from "./UefiGuid.js";
@@ -14,9 +15,6 @@ const NVAR_ATTRIBUTES = {
   asciiName: 0x02,
 } as const;
 const NVAR_BYTES = Buffer.from("NVAR", "ascii");
-
-const isPrintableAscii = (byte: number): boolean =>
-  byte >= 0x20 && byte <= 0x7e;
 
 interface ParsedNvramEntry {
   readonly offset: number;
@@ -67,7 +65,7 @@ const readNvarName = (
     }
     if (
       ascii
-        ? !isPrintableAscii(unit)
+        ? !isPrintableAsciiByte(unit)
         : unit < 0x20 || (unit >= 0xd800 && unit <= 0xdfff)
     )
       return null;
