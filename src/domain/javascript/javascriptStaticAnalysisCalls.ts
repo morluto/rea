@@ -175,7 +175,14 @@ export const inspectCall = (
         ? worker
         : undefined;
     const moduleUrl =
-      script === undefined ? undefined : moduleUrlSpecifier(script, bindings);
+      script === undefined
+        ? undefined
+        : moduleUrlSpecifier(
+            script,
+            workerConstructor === "node"
+              ? (url) => context.pathIntrinsics?.(url, "source-url") === true
+              : globalSourceUrl(bindings),
+          );
     const anchoredPath =
       workerConstructor === "node" &&
       script !== undefined &&
@@ -200,7 +207,7 @@ export const inspectCall = (
     addReference(context, {
       node,
       kind: "service-worker",
-      specifier: moduleUrlSpecifier(node, bindings),
+      specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
     });
   inspectEndpointCall(node, name, first, context, bindings);
   inspectStorageCall(node, name, first, context, bindings);
@@ -266,20 +273,23 @@ export const inspectCall = (
   }
 };
 
+const globalSourceUrl =
+  (bindings: JavaScriptSemanticAnalysisState) =>
+  (url: t.NewExpression): boolean =>
+    isUnmodifiedGlobalReference(
+      unwrapJavaScriptExpression(url.callee).node,
+      bindings,
+      "URL",
+    ) && isUnmodifiedImportMetaUrl(argumentNode(url.arguments[1]), bindings);
+
 const moduleUrlSpecifier = (
   call: JavaScriptCallLike,
-  bindings: JavaScriptSemanticAnalysisState,
+  isSourceUrl: (url: t.NewExpression) => boolean,
 ): string | undefined => {
   const argumentExpression = argumentNode(call.arguments[0]);
   if (argumentExpression === undefined) return undefined;
   const node = unwrapJavaScriptExpression(argumentExpression).node;
-  if (!t.isNewExpression(node)) return undefined;
-  const callee = unwrapJavaScriptExpression(node.callee).node;
-  if (
-    !isUnmodifiedGlobalReference(callee, bindings, "URL") ||
-    !isUnmodifiedImportMetaUrl(argumentNode(node.arguments[1]), bindings)
-  )
-    return undefined;
+  if (!t.isNewExpression(node) || !isSourceUrl(node)) return undefined;
   const specifier = stringValue(node.arguments[0]);
   if (specifier === undefined) return undefined;
   const pathname = stripQueryAndFragment(specifier);

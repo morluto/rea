@@ -472,7 +472,8 @@ Selected bounded text is then parsed as inert data to recover:
   replacing a parameter does not give the replacement object that role;
 - static imports, dynamic imports, CommonJS `require` calls, workers, and
   service workers (only `new Worker(new URL(path, import.meta.url))` resolves
-  relative to the calling module; string worker and service-worker paths use
+  relative to the calling module, and a Node `worker_threads` Worker also
+  accepts a proven Node `url.URL`; string worker and service-worker paths use
   the document base URL or Node's working directory, which static analysis
   does not establish, so they keep their expression and stay unresolved. A
   proven Node `worker_threads` Worker filename built from the module's own
