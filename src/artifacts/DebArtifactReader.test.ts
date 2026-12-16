@@ -296,6 +296,7 @@ it("reports expanded_bytes and fixed window limits cleanly for Zstandard data.ta
       effective_value: 256,
     },
   });
+  expect(tooLargeError).not.toHaveProperty("readerLimit.required_value");
 
   const zstdWindowTooLarge = Buffer.from([
     0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x90, 0x01, 0x00, 0x00,
@@ -314,6 +315,28 @@ it("reports expanded_bytes and fixed window limits cleanly for Zstandard data.ta
       kind: "parser",
       limit: 128 * 1024 * 1024,
       unit: "bytes",
+    },
+  });
+});
+
+it("reports the exact expanded byte requirement for an uncompressed archive", async () => {
+  const tar = Buffer.concat([
+    tarHeader("usr/share/doc/example.txt", 0),
+    Buffer.alloc(1024),
+  ]);
+  const path = await createTestTempFile(
+    "rea-deb-raw-limit-",
+    "limit.deb",
+    buildDebArchive("data.tar", tar),
+  );
+  const failure = await readDebFailure(path, tar.length - 1);
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: tar.length - 1,
+      required_value: tar.length,
     },
   });
 });

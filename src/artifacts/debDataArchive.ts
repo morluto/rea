@@ -42,7 +42,7 @@ const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean =>
 
 export const debExpandedBytesLimitFailure = (
   maxBytes: number,
-  requiredBytes: number,
+  requiredBytes?: number,
 ): ArtifactReaderFailure =>
   artifactReaderLimitFailure(
     "artifact_limits.expanded_bytes",
@@ -57,7 +57,7 @@ const mapXzFailure = (
   maxBytes: number,
 ): ArtifactReaderFailure => {
   if (failure.kind === "too_large")
-    return debExpandedBytesLimitFailure(maxBytes, maxBytes + 1);
+    return debExpandedBytesLimitFailure(maxBytes);
   if (failure.kind === "dictionary_too_large")
     return artifactFixedLimitFailure(
       debXzDictionaryCeiling(failure.maximum),
@@ -94,7 +94,7 @@ const expandZstdData = (
     if (cause instanceof ArtifactReaderFailure) throw cause;
     const code = (cause as { readonly code?: unknown }).code;
     if (code === "ERR_BUFFER_TOO_LARGE")
-      throw debExpandedBytesLimitFailure(maxBytes, maxBytes + 1);
+      throw debExpandedBytesLimitFailure(maxBytes);
     if (code === "ZSTD_error_frameParameter_windowTooLarge")
       throw artifactFixedLimitFailure(
         DEB_ZSTD_WINDOW_CEILING,
@@ -154,7 +154,7 @@ export const expandDebDataArchive = (
     const out = gunzip(bytes, maxBytes);
     if (!out.ok) {
       if (out.error === "too_large")
-        throw debExpandedBytesLimitFailure(maxBytes, maxBytes + 1);
+        throw debExpandedBytesLimitFailure(maxBytes);
       throw malformedArtifact("deb", `${name} is not a readable gzip stream.`);
     }
     return out.value;
