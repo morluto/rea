@@ -11,7 +11,7 @@ export default targetFailureReaders([
     cases: [
       {
         name: "not-a-database",
-        kind: "malformed",
+        kind: "unrecognized",
         bytes: () => Buffer.from("selected non-SQLite bytes"),
         facts: { format: "sqlite" },
         identity: false,

@@ -201,13 +201,12 @@ const rejectedReply = (
         ),
       },
     );
-  // SQLite established that the selected snapshot's bytes are not a valid
-  // database: a target refusal at the caller's path, not a bad argument.
-  if (reply.reason === "malformed")
+  // Project the worker's byte classification at the original path.
+  if (reply.reason === "malformed" || reply.reason === "unrecognized")
     return new AnalysisTargetFailureError(
       operation,
       selectedPath,
-      { kind: "malformed", format: "sqlite", detail: reply.message },
+      { kind: reply.reason, format: "sqlite", detail: reply.message },
       { capturedOutput },
     );
   const argument = rejectedArgument[reply.reason];
