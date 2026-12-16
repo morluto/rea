@@ -184,6 +184,8 @@
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
+- Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
+
 - Cancel superseded native MCP registration runs for the same pull request.
 
 - Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
