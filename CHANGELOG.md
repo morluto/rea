@@ -117,7 +117,7 @@
 
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
 
-- Dispatch complete-file and selected-member JSON tokens in decoded batches while preserving memory admission, cancellation, and end-of-file validation.
+- Dispatch streamed JSON tokens in decoded batches and assemble selected snapshot members directly, preserving memory admission, cancellation, and end-of-file validation.
 
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 

@@ -9,7 +9,6 @@ import { pipeline } from "node:stream/promises";
 import { getHeapStatistics } from "node:v8";
 
 import { asStream, flushable, getManyValues, none } from "stream-chain";
-import fun from "stream-chain/fun.js";
 import {
   jsonParser,
   type Token,
@@ -370,32 +369,26 @@ const memberConsumer = (
   let admit = admitJsonAssembly(operation, size, path);
   const streamer: TokenConsumer<{ readonly value: unknown }> =
     member.mode === "array" ? streamArray() : streamValues();
-  const consume = fun(
-    (token: Token) => admit(token),
-    streamer,
-    (row: unknown): typeof none | Promise<typeof none> => {
-      if (typeof row !== "object" || row === null || !("value" in row))
-        throw new Error("Unexpected JSON member parser result");
-      admit = admitJsonAssembly(operation, size, path);
-      try {
-        const accepted = member.accept(row.value);
-        if (accepted instanceof Promise)
-          return accepted.then(
-            () => none,
-            (cause: unknown) => {
-              member.reject(cause);
-              return none;
-            },
-          );
-      } catch (cause: unknown) {
-        member.reject(cause);
-      }
-      return none;
-    },
-  );
   return (token: Token): typeof none | Promise<typeof none> => {
-    const consumed = consume(token);
-    return consumed instanceof Promise ? consumed.then(() => none) : none;
+    const row = streamer(admit(token));
+    if (row === none) return none;
+    if (typeof row !== "object" || row === null || !("value" in row))
+      throw new Error("Unexpected JSON member parser result");
+    admit = admitJsonAssembly(operation, size, path);
+    try {
+      const accepted = member.accept(row.value);
+      if (accepted instanceof Promise)
+        return accepted.then(
+          () => none,
+          (cause: unknown) => {
+            member.reject(cause);
+            return none;
+          },
+        );
+    } catch (cause: unknown) {
+      member.reject(cause);
+    }
+    return none;
   };
 };
 
