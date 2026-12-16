@@ -385,6 +385,8 @@
 
 - Avoid keeping an index of file bodies during Debian package data inventory. [#19868](https://github.com/morluto/rea/pull/19868). Thanks @ShuaixinHuang01.
 
+- Index only referenced source-map target paths when constructing artifact inventory edges.
+
 - Share one shutdown attempt during release audits so overlapping cleanup calls see the same outcome and a later call can retry after failure. [#19828](https://github.com/morluto/rea/pull/19828). Thanks @ShuaixinHuang01.
 
 - Preserve build paths from large Go linker argument lists in release-exposure audits. [#19805](https://github.com/morluto/rea/pull/19805). Thanks @ShuaixinHuang01.

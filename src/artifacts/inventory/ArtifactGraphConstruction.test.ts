@@ -356,10 +356,16 @@ describe("source-map artifact relationships", () => {
         directory.occurrence_id,
       );
       sourceMap.artifact_id = contentId("3");
+      const metadata = createOccurrence(
+        entry("app/main.js", "metadata"),
+        "app/main.js",
+        directory.occurrence_id,
+      );
+      metadata.artifact_id = contentId("5");
 
       const result = createArtifactEdges(
         contentId("4"),
-        [directory, ...targets, sourceMap],
+        [directory, sourceMap, metadata, ...targets],
         "complete",
       );
       const edge = result.edges.find(

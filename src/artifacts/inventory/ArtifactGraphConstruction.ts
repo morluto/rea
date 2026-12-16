@@ -48,10 +48,16 @@ import {
 
 export const indexDestinationOccurrencesByPath = (
   occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
-  groupByNonNullKey(occurrences, (occurrence) =>
-    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
+  selectedPaths?: ReadonlySet<string>,
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
+  if (selectedPaths?.size === 0) return new Map();
+  return groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) &&
+    (selectedPaths === undefined || selectedPaths.has(occurrence.logical_path))
+      ? occurrence.logical_path
+      : null,
   );
+};
 
 export const createOccurrence = (
   entry: ArtifactEntry,
@@ -310,14 +316,30 @@ export const rekeyOccurrences = (
   }
 };
 
+const sourceMapTargetPath = (
+  occurrence: ArtifactOccurrence,
+): string | undefined =>
+  occurrence.artifact_kind === "source-map" && occurrence.logical_path !== "."
+    ? occurrence.logical_path.slice(0, -".map".length)
+    : undefined;
+
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  const byId = new Map(occurrences.map((item) => [item.occurrence_id, item]));
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
+  const byId = new Map<string, ArtifactOccurrence>();
+  const sourceMapTargets = new Set<string>();
+  for (const occurrence of occurrences) {
+    byId.set(occurrence.occurrence_id, occurrence);
+    const path = sourceMapTargetPath(occurrence);
+    if (path !== undefined) sourceMapTargets.add(path);
+  }
+  const byPath = indexDestinationOccurrencesByPath(
+    occurrences,
+    sourceMapTargets,
+  );
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -326,10 +348,7 @@ export const createArtifactEdges = (
       (occurrence.parent_occurrence_id !== null &&
         occurrence.artifact_id !== null);
     const isSourceMap = occurrence.artifact_kind === "source-map";
-    const sourcePath =
-      isSourceMap && occurrence.logical_path !== "."
-        ? occurrence.logical_path.slice(0, -".map".length)
-        : undefined;
+    const sourcePath = sourceMapTargetPath(occurrence);
     const sourceCandidates =
       sourcePath === undefined ? [] : (byPath.get(sourcePath) ?? []);
     const mappedSource =
