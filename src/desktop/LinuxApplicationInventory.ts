@@ -423,6 +423,20 @@ const launchCommand = async (
   const tokens = tokenizeDesktopExec(entry.exec);
   if (!tokens.ok)
     return err({ reason: "desktop_entry_invalid", detail: tokens.error });
+  const expanded = expandDesktopExec(
+    tokens.value,
+    {
+      icon: entry.icon,
+      name: entry.name,
+      location: located.value.path,
+    },
+    request.arguments,
+  );
+  if (!expanded.ok)
+    return err({
+      reason: "desktop_entry_invalid",
+      detail: `unknown field code ${expanded.error.code} in Exec ${JSON.stringify(entry.exec)}`,
+    });
   const {
     type: _type,
     try_exec: _tryExec,
@@ -432,15 +446,7 @@ const launchCommand = async (
     ...fields
   } = entry;
   return ok({
-    argv: expandDesktopExec(
-      tokens.value,
-      {
-        icon: entry.icon,
-        name: entry.name,
-        location: located.value.path,
-      },
-      request.arguments,
-    ),
+    argv: expanded.value,
     workingDirectory: workingDirectory || request.home,
     entry: {
       id: located.value.id,

@@ -74,15 +74,17 @@ describe("openSeedDocument", () => {
     ]);
   });
 
-  it.each(["mousepad %U", "app %f", "env A=1 app %u", "app %U --new-window"])(
-    "opens the document for Exec %j",
-    (exec) => {
-      expect(
-        openSeedDocument(["app"], { ...AT_HOME, exec, documents: poster })
-          .opens,
-      ).toEqual({ kind: "seed", document: "Documents/poster.svg" });
-    },
-  );
+  it.each([
+    "mousepad %U",
+    "app %f",
+    "env A=1 app %u",
+    "app %U --new-window",
+    "app --file=%u",
+  ])("opens the document for Exec %j", (exec) => {
+    expect(
+      openSeedDocument(["app"], { ...AT_HOME, exec, documents: poster }).opens,
+    ).toEqual({ kind: "seed", document: "Documents/poster.svg" });
+  });
 
   it("keeps the launch and says why when the seed holds several documents, and opens none when it holds none", () => {
     const documents = ["Documents/a.svg", "Documents/b.svg"];

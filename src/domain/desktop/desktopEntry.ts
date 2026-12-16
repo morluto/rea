@@ -256,22 +256,80 @@ export interface DesktopExecContext {
 }
 
 const FILE_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
+const FILE_FIELD_CODE = new Set(["f", "F", "u", "U"]);
+const DEPRECATED_FIELD_CODE = new Set(["d", "D", "n", "N", "v", "m"]);
+// The file and deprecated codes plus the codes expanded from entry facts.
+const KNOWN_FIELD_CODE = new Set([
+  ...FILE_FIELD_CODE,
+  ...DEPRECATED_FIELD_CODE,
+  "i",
+  "c",
+  "k",
+]);
 
-/** Whether an `Exec` value takes files: it holds a `%f`, `%F`, `%u` or `%U` field code. */
+/**
+ * A field code is the percent sign followed by an alpha character, and `%%`
+ * escapes a literal percent, which never starts a code. The scan yields the
+ * character of each code, so `%q` yields `q`.
+ */
+const EXEC_FIELD_CODE = /%([A-Za-z%])/gu;
+
+/** The first field code the specification does not list, or null when all are. */
+const invalidDesktopExecFieldCode = (
+  tokens: readonly string[],
+): string | null => {
+  for (const token of tokens) {
+    for (const match of token.matchAll(EXEC_FIELD_CODE)) {
+      const code = match[1]!;
+      if (code !== "%" && !KNOWN_FIELD_CODE.has(code)) return match[0];
+    }
+  }
+  return null;
+};
+
+/** Whether one tokenized `Exec` argument holds a file or URL field code. */
+const holdsFileFieldCode = (token: string): boolean => {
+  for (const match of token.matchAll(EXEC_FIELD_CODE))
+    if (FILE_FIELD_CODE.has(match[1]!)) return true;
+  return false;
+};
+
+/**
+ * Whether an `Exec` value takes files: it holds a `%f`, `%F`, `%u` or `%U`
+ * field code. Only `%F`, `%U` and `%i` must be arguments on their own, so the
+ * single-file and single-URL codes may also sit inside a longer argument, as
+ * in `Exec=app --file=%u`.
+ */
 export const execTakesFiles = (exec: string): boolean => {
   const tokens = tokenizeDesktopExec(exec);
-  return tokens.ok && tokens.value.some((token) => FILE_FIELD_CODES.has(token));
+  return tokens.ok && tokens.value.some(holdsFileFieldCode);
+};
+
+/** Why an `Exec` command line must not be expanded into a launch. */
+export type DesktopExecInvalidFieldCode = {
+  readonly reason: "unknown_field_code";
+  /** The unlisted field code, with its leading percent, as `%q`. */
+  readonly code: string;
 };
 
 /**
  * Expand field codes for a launch with no files, then append caller arguments.
- * File and URL codes are dropped, so the caller's arguments take their place.
+ * Standalone file and URL codes are dropped, so the caller's arguments take
+ * their place; a code inside a longer argument is substituted in place with
+ * the first caller argument, keeping that argument single. Deprecated codes
+ * are removed, dropping arguments they leave empty. A command line holding a
+ * field code the specification does not list is invalid and must not be
+ * processed, so expansion refuses it.
  */
 export const expandDesktopExec = (
   tokens: readonly string[],
   context: DesktopExecContext,
   arguments_: readonly string[],
-): readonly string[] => {
+): Result<readonly string[], DesktopExecInvalidFieldCode> => {
+  const invalid = invalidDesktopExecFieldCode(tokens);
+  if (invalid !== null)
+    return err({ reason: "unknown_field_code", code: invalid });
+  const files = [...arguments_];
   const expanded: string[] = [];
   for (const token of tokens) {
     if (FILE_FIELD_CODES.has(token)) continue;
@@ -279,16 +337,32 @@ export const expandDesktopExec = (
       if (context.icon !== null) expanded.push("--icon", context.icon);
       continue;
     }
-    expanded.push(
-      token.replace(/%(.)/gu, (match, code: string) => {
-        if (code === "%") return "%";
-        if (code === "c") return context.name ?? "";
-        if (code === "k") return context.location ?? "";
-        return /[fFuUidDnNvm]/u.test(code) ? "" : match;
-      }),
-    );
+    if (!token.includes("%")) {
+      expanded.push(token);
+      continue;
+    }
+    // Nothing is quoted around a substitution: tokenization undid the Exec
+    // quoting, so the value stays part of this one argument, the way the
+    // standalone codes pass their value as one argument.
+    let removedCode = false;
+    const argument = token.replace(EXEC_FIELD_CODE, (match, code: string) => {
+      if (code === "%") return "%";
+      if (code === "c") return context.name ?? "";
+      if (code === "k") return context.location ?? "";
+      if (FILE_FIELD_CODE.has(code)) {
+        removedCode = true;
+        return files.shift() ?? "";
+      }
+      if (DEPRECATED_FIELD_CODE.has(code)) {
+        removedCode = true;
+        return "";
+      }
+      return match;
+    });
+    // An argument the removed codes empty out is dropped from the command line.
+    if (argument.length > 0 || !removedCode) expanded.push(argument);
   }
-  return [...expanded, ...arguments_];
+  return ok([...expanded, ...files]);
 };
 
 /** How an expanded command reaches the application binary. */
