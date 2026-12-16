@@ -9,7 +9,10 @@ import {
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import { requireElfMagic, type ElfFixedHeader } from "../../domain/elfFixedHeader.js";
+import {
+  requireElfMagic,
+  type ElfFixedHeader,
+} from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
   elfNoteAlignment as noteAlignment,
