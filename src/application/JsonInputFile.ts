@@ -12,12 +12,13 @@ import {
   asStream,
   flushable,
   getFunctionList,
+  getManyValues,
   isFlushable,
   isFunctionList,
   none,
 } from "stream-chain";
 import fun from "stream-chain/fun.js";
-import parser from "stream-json/parser.js";
+import parser, { jsonParser } from "stream-json/parser.js";
 import streamValues from "stream-json/streamers/stream-values.js";
 import streamArray from "stream-json/streamers/stream-array.js";
 
@@ -429,6 +430,21 @@ export const readJsonInputFile = (
         return native.ok && snapshot
           ? await sealOwnedJsonInput(native.value, operation, signal)
           : native;
+      const tokenize = jsonParser(JSON_TOKENIZER_OPTIONS) as (
+        chunk: string | typeof none,
+      ) => ReturnType<parser.TokenSource>;
+      const pack = packJsonScalars(operation, stats.size, path, {
+        readHeap,
+        maxStringCodeUnits,
+      });
+      const admit = admitJsonAssembly(
+        operation,
+        stats.size,
+        path,
+        snapshot ? 2 : 1,
+        readHeap,
+      );
+      const assemble = streamValues();
       await withJsonInputPipeline(signal, (pipelineSignal) =>
         pipeline(
           decodedChunks(
@@ -441,21 +457,19 @@ export const readJsonInputFile = (
             physicalRead,
           ),
           asStream(
-            fun(
-              jsonTokenizers(operation, stats.size, path),
-              packJsonScalars(operation, stats.size, path, {
-                readHeap,
-                maxStringCodeUnits,
-              }),
-              admitJsonAssembly(
+            flushable((chunk: string | typeof none): typeof none => {
+              const batch = classifyJsonTokens(
+                () => tokenize(chunk),
                 operation,
                 stats.size,
                 path,
-                snapshot ? 2 : 1,
-                readHeap,
-              ),
-              streamValues(),
-              (row: unknown): typeof none => {
+              );
+              if (batch === none) return none;
+              for (const fragment of getManyValues(batch)) {
+                const token = pack(fragment);
+                if (token === none) continue;
+                const row = assemble(admit(token));
+                if (row === none) continue;
                 if (
                   found ||
                   typeof row !== "object" ||
@@ -467,9 +481,9 @@ export const readJsonInputFile = (
                   throw new Error("Unexpected JSON parser result");
                 found = true;
                 value = row.value;
-                return none;
-              },
-            ),
+              }
+              return none;
+            }),
           ),
           pipelineSignal === undefined ? {} : { signal: pipelineSignal },
         ),
@@ -487,33 +501,43 @@ export const readJsonInputFile = (
   );
 };
 
+const JSON_TOKENIZER_OPTIONS = {
+  jsonStreaming: false,
+  streamValues: false,
+  packKeys: false,
+  packStrings: false,
+  packNumbers: false,
+};
+
+const classifyJsonTokens = <Value>(
+  tokenize: () => Value,
+  operation: string,
+  size: number,
+  path: string,
+): Value => {
+  try {
+    return tokenize();
+  } catch (cause: unknown) {
+    const failure = jsonReadFailure(cause, operation, size, path);
+    if (failure !== undefined) throw failure;
+    if (cause instanceof Error && cause.constructor === Error)
+      throw invalidJson(operation, cause.message, { cause });
+    throw cause;
+  }
+};
+
 const jsonTokenizers = (
   operation: string,
   size: number,
   path: string,
 ): parser.TokenSource => {
-  const tokenizer = parser({
-    jsonStreaming: false,
-    streamValues: false,
-    packKeys: false,
-    packStrings: false,
-    packNumbers: false,
-  });
+  const tokenizer = parser(JSON_TOKENIZER_OPTIONS);
   if (!isFunctionList(tokenizer))
     throw new Error("JSON tokenizer does not expose its processor stages");
   return fun(
     ...getFunctionList(tokenizer).map((processor) => {
-      const tokenize = (value: unknown): unknown => {
-        try {
-          return processor(value);
-        } catch (cause: unknown) {
-          const failure = jsonReadFailure(cause, operation, size, path);
-          if (failure !== undefined) throw failure;
-          if (cause instanceof Error && cause.constructor === Error)
-            throw invalidJson(operation, cause.message, { cause });
-          throw cause;
-        }
-      };
+      const tokenize = (value: unknown): unknown =>
+        classifyJsonTokens(() => processor(value), operation, size, path);
       return isFlushable(processor) ? flushable(tokenize) : tokenize;
     }),
   ) as parser.TokenSource;

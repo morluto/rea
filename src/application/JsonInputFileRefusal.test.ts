@@ -135,3 +135,40 @@ describe("JsonInputFile resource constraint classification", () => {
     });
   });
 });
+
+describe("streamed JSON completion", () => {
+  it.each([
+    ["flushes the final number", "1.25e+9", { ok: true, value: 1_250_000_000 }],
+    [
+      "rejects an incomplete exponent at EOF",
+      "1.25e+",
+      {
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          issues: [{ reason: "invalid_format" }],
+        },
+      },
+    ],
+  ])("%s across file chunks", async (_label, ending, expected) => {
+    const directory = await createTestTempDirectory("rea-json-finish-");
+    const path = join(directory, "value.json");
+    await writeFile(path, " ".repeat(64 * 1024 - 3) + ending);
+    let sample = 0;
+    const result = await readJsonInputFile(
+      path,
+      "read_evidence_file",
+      undefined,
+      undefined,
+      false,
+      {
+        getHeapStatistics: () => {
+          sample += 1;
+          const actual = getHeapStatistics();
+          return sample === 1 ? { ...actual, total_available_size: 0 } : actual;
+        },
+      },
+    );
+    expect(result).toMatchObject(expected);
+  });
+});
