@@ -551,7 +551,11 @@ export const nativePlistObservation = (input: {
     carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
-    interpretation: interpretInfoPlist(path, parsed.value as JsonValue),
+    interpretation: interpretInfoPlist(
+      path,
+      parsed.value as JsonValue,
+      parsed.wrappedScalars,
+    ),
     ...(resourceRoot === undefined
       ? {}
       : {
