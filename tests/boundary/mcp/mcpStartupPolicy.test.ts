@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { readFile, watch } from "node:fs/promises";
-import { performance } from "node:perf_hooks";
 import { join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
+import { PassThrough } from "node:stream";
+
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -110,6 +113,41 @@ const probePolicy = (
     REA_MCP_DOCTOR_DEADLINE_MS: String(overrides.doctorDeadlineMs ?? generous),
   });
 };
+
+it("profiles one module when a stderr chunk splits a UTF-8 character", async () => {
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  const start = StdioClientTransport.prototype.start;
+  const transportStart = vi
+    .spyOn(StdioClientTransport.prototype, "start")
+    .mockImplementationOnce(function (this: StdioClientTransport) {
+      const stderr = this.stderr;
+      if (!(stderr instanceof PassThrough)) {
+        throw new Error("Expected the startup probe's piped stderr");
+      }
+      // Supply two distinct data events before the real MCP child starts.
+      stderr.write(diagnostic.subarray(0, split));
+      stderr.write(diagnostic.subarray(split));
+      stderr.write(diagnostic);
+      return start.call(this);
+    });
+
+  try {
+    const profile = await profileMcpModuleLoading({
+      command: process.execPath,
+      args: [probeChild],
+      environment: { ...process.env, REA_MCP_PROBE_MODE: "serve" },
+      policy: probePolicy(),
+      packageName: "fixture-package",
+    });
+    expect(profile.unique_package_modules).toBe(1);
+    expect(profile.truncated).toBe(false);
+  } finally {
+    transportStart.mockRestore();
+  }
+});
 
 describe("packaged MCP startup probe failures", () => {
   it("names the initialize budget when that phase times out", async () => {
@@ -311,7 +349,7 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
   });
 });
 
-it("keeps complete diagnostic lines when a later line crosses the profile budget", () => {
+it("keeps complete diagnostic lines in a chunk larger than the line budget", () => {
   const collector = createEsmModuleProfileCollector();
   collector.append(
     "ESM 1: Storing file:///opt/node_modules/rea-agents/main.js\n" +

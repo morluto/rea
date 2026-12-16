@@ -98,7 +98,9 @@ export async function profileMcpModuleLoading({
     env: { ...environment, NODE_DEBUG: "esm" },
     stderr: "pipe",
   });
-  transport.stderr?.on("data", (chunk) => profile.append(chunk.toString()));
+  transport.stderr
+    ?.setEncoding("utf8")
+    .on("data", (chunk) => profile.append(chunk));
   const client = completeEvidenceClient(
     new Client({
       name: "package-module-profile",
