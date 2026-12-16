@@ -234,6 +234,10 @@ export const bindSessionDerivedTools = ({
   },
   compare_artifacts: {
     admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
     session,
     resources,
     acquire: async (input, { evidenceForAnalysis, signal, resources }) => {

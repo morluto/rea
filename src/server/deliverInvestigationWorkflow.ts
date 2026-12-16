@@ -6,7 +6,9 @@ import {
 } from "../application/investigation/recordEvidenceSources.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
+import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { ok } from "../domain/result.js";
+import { deliverApplicationExecution } from "./deliverApplicationExecution.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 
 export const deliverInvestigationWorkflow = (
@@ -14,6 +16,8 @@ export const deliverInvestigationWorkflow = (
   session: BinarySessionPort,
   contract: ToolContract,
   computed: AnalysisResultWithSources<InvestigationWorkflowExecution>,
+  view: AnalysisViewRequest | undefined,
+  signal: AbortSignal,
 ) => {
   const record = session.recordEvidence.bind(session);
   const completed = retainAnalysisResultSources(
@@ -26,6 +30,20 @@ export const deliverInvestigationWorkflow = (
       completed.error,
       contract.returnsTargetContent,
       record,
+    );
+  if (view !== undefined)
+    return deliverApplicationExecution(
+      server.delivery,
+      {
+        evidenceById: session.evidenceForAnalysis.bind(session),
+        recordEvidence: record,
+        recordEvidenceWithUnknown:
+          session.recordEvidenceWithUnknown.bind(session),
+      },
+      contract,
+      completed.value,
+      view,
+      signal,
     );
   const { evidence, sources, unknown } = completed.value;
   const retained = recordEvidenceSources(record, sources, {
