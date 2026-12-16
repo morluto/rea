@@ -119,7 +119,7 @@ export const vsixPackageFixture = async (
   if (options.includeSignature === true) {
     await addBytes(
       writer,
-      "extension.signature.p7s",
+      ".signature.p7s",
       Uint8Array.from([0x30, 0x80, 0x06, 0x09]),
     );
     await addText(writer, ".signature.manifest", '{"package":"unsigned"}');

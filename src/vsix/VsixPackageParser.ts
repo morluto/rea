@@ -1255,7 +1255,7 @@ export const parseVsixPackage = async (
           ? { path: browserDeclared.path, present: false }
           : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {
-      p7s: foldedMemberPaths.has("extension.signature.p7s"),
+      p7s: foldedMemberPaths.has(".signature.p7s"),
       manifest: foldedMemberPaths.has(".signature.manifest"),
     };
     return {

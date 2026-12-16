@@ -113,9 +113,9 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
   if (lower === "extension.vsixmanifest") return "vsixmanifest";
   if (lower === "extension/package.json") return "package_json";
   if (
-    lower === "extension.signature.p7s" ||
+    lower === ".signature.p7s" ||
     lower === ".signature.manifest" ||
-    lower.endsWith("/extension.signature.p7s") ||
+    lower.endsWith("/.signature.p7s") ||
     lower.endsWith("/.signature.manifest")
   )
     return "signature";
