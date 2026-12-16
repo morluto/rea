@@ -208,9 +208,9 @@
 
 - Honor cancellation of queued and active UEFI analysis when another listener stops abort propagation.
 
-- Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
-
 - Give unreadable results and cancelled analysis a separate recovery action. [#4815](https://github.com/morluto/rea/issues/4815), [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
+
+- Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
 - **Evidence publication:** Preserve hard-link publication refusals and their system codes, with destination-specific recovery and overwrite guidance only for operations that support it. ([#19508](https://github.com/morluto/rea/pull/19508)) Keep refusal recovery and retry policy with the publishing writer through cleanup and redaction.
 

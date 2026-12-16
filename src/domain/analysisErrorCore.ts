@@ -188,6 +188,21 @@ export const measuredHeapConstraint = (
     },
   );
 
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
@@ -445,15 +460,6 @@ export type ResourceConstraintRecovery =
       readonly retryable?: false;
     };
 
-export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
-  code: "unreadable_output",
-  category: "execution_failure",
-  retry: "never",
-} as const;
-
-const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
-  "Review the reported details and any captured provider output. Correct the cause before retrying.";
-
 /** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
@@ -646,12 +652,6 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }
-
-export const ANALYSIS_CANCELLED_CLASSIFICATION = {
-  code: "cancelled",
-  category: "cancelled",
-  retry: "same_call",
-} as const;
 
 /**
  * Cancellation, by the caller or by REA closing the work's owner, won before
