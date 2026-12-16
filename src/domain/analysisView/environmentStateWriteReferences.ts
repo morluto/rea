@@ -105,19 +105,17 @@ const listReferenceRule = (
   }
   if (types.size !== 1) return undefined;
   // Every recorded element must list the same fields. A union would add a key one element omitted, and an empty object lists none.
-  const [recorded, ...rest] = value.map((element) =>
-    Object.keys(element as JsonObject),
-  );
-  if (
-    recorded === undefined ||
-    recorded.length === 0 ||
-    rest.some(
-      (fields) =>
-        fields.length !== recorded.length ||
-        fields.some((field) => !recorded.includes(field)),
+  const recorded = Object.keys(value[0] as JsonObject);
+  if (recorded.length === 0) return undefined;
+  const expected = new Set(recorded);
+  for (let index = 1; index < value.length; index++) {
+    const fields = Object.keys(value[index] as JsonObject);
+    if (
+      fields.length !== recorded.length ||
+      fields.some((name) => !expected.has(name))
     )
-  )
-    return undefined;
+      return undefined;
+  }
   return {
     field,
     rule: "reference",
