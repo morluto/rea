@@ -284,6 +284,51 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
+it("finds duplicate Unicode paths in canonical order for exact and bulk lookups", () => {
+  const inventory = freshInventory();
+  const child = inventory.occurrences[1]!;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const bmp = "\uE000.txt";
+  const supplementary = "\u{10000}.txt";
+  const aliases = [bmp, supplementary, supplementary].map(
+    (logicalPath, index) => ({
+      ...child,
+      logical_path: logicalPath,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId,
+        logicalPath,
+        entryKind: "file",
+        ...(index === 2 ? { duplicateOrdinal: 1 } : {}),
+      }),
+    }),
+  );
+  inventory.occurrences.push(...aliases);
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+  const request = { kind: "inventory", collection: "occurrences" };
+  const ids = aliases.map(({ occurrence_id }) => ({ occurrence_id }));
+  const first = page(source, {
+    ...request,
+    logical_paths: [supplementary],
+    limit: 1,
+  });
+  expect(first.items).toMatchObject(ids.slice(1, 2));
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  expect(
+    page(source, { ...request, logical_paths: [supplementary], offset: 1 })
+      .items,
+  ).toMatchObject(ids.slice(2));
+  expect(
+    page(source, { ...request, logical_paths: [bmp] }).items,
+  ).toMatchObject(ids.slice(0, 1));
+  expect(
+    page(source, {
+      ...request,
+      logical_paths: [supplementary, "absent", bmp, bmp],
+    }).items,
+  ).toMatchObject(ids);
+});
+
 it("keeps an explicitly empty occurrence ID selection empty", () => {
   expect(
     page(parent(freshInventory()), {

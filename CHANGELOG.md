@@ -76,6 +76,8 @@
 
 ### Fixes
 
+- Reuse canonical inventory order for exact path and content lookups without building extra indexes.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
