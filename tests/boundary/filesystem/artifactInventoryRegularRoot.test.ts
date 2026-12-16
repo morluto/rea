@@ -89,7 +89,7 @@ it("shares the examined-entry allowance across directory and embedded archive tr
     scope: "container-entries",
     status: "unknown",
   });
-  expect(bounded.occurrences).toHaveLength(3); // The root does not consume a member slot.
+  expect(bounded.occurrences).toHaveLength(3);
   expect(bounded.limitations).toEqual(
     expect.arrayContaining([
       expect.stringContaining("acquisition allowance exhausted"),
@@ -130,8 +130,6 @@ it.skipIf(process.platform === "win32")(
     const sawPipe = bounded.limitations.some((message) =>
       message.includes('omitted fifo at "pipe"'),
     );
-    // Native listings can put either child first. Only one can use the budget
-    // slot that remains after admitting the archive itself.
     expect(Number(sawMember) + Number(sawPipe)).toBe(1);
     expect(bounded.limitations).toEqual(
       expect.arrayContaining([
@@ -162,8 +160,6 @@ it("rejects a root path replaced between its initial stat and open", async () =>
 it("keeps unavailable container traversal distinct from observed root bytes", async () => {
   const root = await createTestTempDirectory("rea-artifact-root-scope-");
   const path = join(root, "fixture.pkg");
-  // A recognized XAR prefix that cannot be decoded still inventories the root
-  // hash and records a truncated-header refusal instead of inventing children.
   await writeFile(path, Buffer.from("xar!fixture"));
   const inventory = await inventoryArtifact(path);
   expect(inventory.manifest).toMatchObject({

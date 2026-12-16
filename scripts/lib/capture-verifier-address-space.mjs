@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-/** Check the reported ceiling against the host limit independently of REA. */
 export async function captureAddressSpaceVerifier(toolPath, limiterPath) {
   const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
     .split("\n")

@@ -221,8 +221,6 @@ it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () 
     { ...linked, name: "original", data: Buffer.from("hello") },
     { ...linked, name: "._alias" },
   ]);
-  // Drop the trailer record: the alias record itself is complete, but its
-  // data sibling was never read.
   const parsed = parseCpioOdcPrefix(
     archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
   );

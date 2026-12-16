@@ -847,8 +847,6 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // No grace wait: the helper was already gone, so cleanup must not sit
-      // out the 10 s orderly shutdown window.
       expect(Date.now() - started).toBeLessThan(5_000);
       expect(launched.value.process.signalCode).toBe("SIGKILL");
     } finally {
