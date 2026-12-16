@@ -313,12 +313,13 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
       older.members[match] ?? null,
     );
     if (attribute === undefined) return;
+    const shared = new Set(theirs.ids);
     const at = candidates.ids.findIndex(
       (id, position) =>
         position >= candidates.choosable &&
         newer.counts.get(id) === 1 &&
         older.counts.get(id) === 1 &&
-        theirs.ids.includes(id),
+        shared.has(id),
     );
     if (at < 0) return;
     const keys = renameKeys(
