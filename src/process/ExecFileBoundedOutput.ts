@@ -851,7 +851,7 @@ const runStty = (
       return;
     }
     const out: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       out.push(chunk);
     });
     child.on("error", () => resolve({ code: null, stdout: "" }));
