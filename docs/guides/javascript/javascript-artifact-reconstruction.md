@@ -1291,9 +1291,10 @@ For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
 `createRequire(filename)` contract; the path is a loader-resolution fact and
-does not change the source file or call-site Evidence identity. If the filename
-cannot be proven, REA keeps the require target unresolved rather than silently
-resolving it from the caller's directory.
+does not change the source file or call-site Evidence identity. An unmodified
+`import.meta.url` or CommonJS `__filename` base is the source file itself. If
+the filename cannot be proven, REA keeps the require target unresolved rather
+than silently resolving it from the caller's directory.
 
 Module-reference graph edges, including native-addon `loads` edges, retain
 `properties.operation`: `load` identifies

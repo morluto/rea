@@ -339,7 +339,13 @@ const sourceRelativeCreateRequireBaseAt = (
   state: JavaScriptSemanticAnalysisState,
 ): SourceRelativeCreateRequireBase | undefined => {
   if (value === undefined) return undefined;
-  if (isUnmodifiedImportMetaUrl(value, state)) return { kind: "source-file" };
+  const base = unwrapJavaScriptExpression(value).node;
+  if (
+    isUnmodifiedImportMetaUrl(base, state) ||
+    (t.isIdentifier(base, { name: "__filename" }) &&
+      isUnmodifiedGlobalReference(base, state, "__filename"))
+  )
+    return { kind: "source-file" };
   if (!t.isNewExpression(value) || value.arguments.length !== 2)
     return undefined;
   const callee = unwrapJavaScriptExpression(value.callee).node;
