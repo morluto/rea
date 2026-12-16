@@ -610,7 +610,9 @@ it("runs architecture guards for fast code feedback before installing dependenci
   expect(setup).toBeGreaterThanOrEqual(0);
   expect(install).toBeGreaterThan(guard);
   expect(guard).toBeGreaterThan(setup);
-  expect(steps[guard]?.if).toBe("needs.changes.outputs.code == 'true'");
+  expect(steps[guard]?.if).toBe(
+    "needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''",
+  );
   expect(steps[guard]?.["continue-on-error"]).toBeUndefined();
 });
 
