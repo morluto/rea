@@ -109,6 +109,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## .NET assemblies
 
 - [Managed-code analysis](guides/managed/managed-code-analysis.md)
+- [.NET static-analysis walkthrough](guides/managed/managed-code-static-walkthrough.md)
 - [NuGet packages](guides/managed/nuget-nupkg.md)
 - [VS Code extension packages](guides/managed/vsix-package.md)
 - [.NET resource sets](guides/managed/dotnet-resources.md)
