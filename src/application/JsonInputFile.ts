@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { constants } from "node:buffer";
 import { isAbortWithReason } from "../process/SignalAbort.js";
@@ -133,8 +134,9 @@ const withJsonInputPipeline = async <Value>(
   const cancel = (): void => {
     controller.abort(new JsonInputCancellationFailure(signal.reason));
   };
+  let subscription: Disposable | undefined;
   if (signal.aborted) cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
+  else subscription = addAbortListener(signal, cancel);
   try {
     return await run(controller.signal);
   } catch (cause: unknown) {
@@ -146,7 +148,7 @@ const withJsonInputPipeline = async <Value>(
       throw controller.signal.reason;
     throw cause;
   } finally {
-    signal.removeEventListener("abort", cancel);
+    subscription?.[Symbol.dispose]();
   }
 };
 
