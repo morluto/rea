@@ -3,7 +3,7 @@ import { utcDateTimeSchema } from "../offsetDateTime.js";
 
 import { webRuntimeCommandTimeoutSchema } from "../browserDeadline.js";
 import { browserCompletenessSchema } from "../browserCompleteness.js";
-import { browserEndpointSchema } from "../browserObservation.js";
+import { browserObservationEndpointSchema } from "../browserObservation.js";
 import { browserVersionSchema } from "../browserObservationSchemas.js";
 import {
   cdpDomSnapshotSchema,
@@ -13,7 +13,7 @@ import {
 import { prefixedDigestSchema } from "../digests.js";
 
 const approvedElectronInput = {
-  cdp_endpoint: browserEndpointSchema,
+  cdp_endpoint: browserObservationEndpointSchema,
 };
 
 /** Input for listing local file:// page targets from an explicit Electron CDP endpoint. */

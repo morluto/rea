@@ -24,14 +24,16 @@ import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
-  discoverCdpEndpoint,
   hasCdpTargetWebSocket,
   type CdpEndpointDiscovery,
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
+  attachCdpTargetSession,
   closeCdpTargetSession,
+  openCdpEndpoint,
   openCdpTargetSession,
+  type CdpOpenedEndpoint,
   type CdpTargetSession,
 } from "./CdpTargetSession.js";
 import { inspectCdpElectronPage } from "./CdpElectronInspection.js";
@@ -141,11 +143,15 @@ export class CdpElectronProvider implements ElectronObservationPort {
     let unconnectable = 0;
     let examined = 0;
     try {
-      discovery = await discoverCdpEndpoint(
+      const endpoint = await openCdpEndpoint(
         input.cdp_endpoint,
         "list_electron_targets",
-        options.signal,
+        { signal: options.signal, owner: this.#owner },
       );
+      // Listing needs only discovery, so a browser socket closes here.
+      if (endpoint.connection !== undefined)
+        await this.#owner.finish(endpoint.connection);
+      discovery = endpoint.discovery;
       throwIfElectronOperationCancelled(
         options.signal,
         "list_electron_targets",
@@ -266,17 +272,22 @@ export class CdpElectronProvider implements ElectronObservationPort {
     input: InspectElectronPageInput,
     options: ExecutionOptions,
   ): Promise<Result<ElectronPageInspection, AnalysisError>> {
+    let endpoint: CdpOpenedEndpoint | undefined;
     let targetSession: CdpTargetSession | undefined;
     const operation = "inspect_electron_page";
     let cleanupIncomplete = false;
     const result = await runOwned<ElectronPageInspection>(
       async () => {
         try {
-          const discovery = await discoverCdpEndpoint(
-            input.cdp_endpoint,
-            operation,
-            options.signal,
+          const commandTimeoutMs = selectedCdpCommandTimeoutMs(
+            input.command_timeout_ms,
           );
+          endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+            signal: options.signal,
+            owner: this.#owner,
+            commandTimeoutMs,
+          });
+          const { discovery } = endpoint;
           const target = await authorizeTarget(
             discovery,
             input.target_id,
@@ -284,18 +295,25 @@ export class CdpElectronProvider implements ElectronObservationPort {
             this.#files,
             options.signal,
           );
-          targetSession = await openCdpTargetSession(
-            discovery,
-            target,
-            operation,
-            options.signal,
-            {
-              commandTimeoutMs: selectedCdpCommandTimeoutMs(
-                input.command_timeout_ms,
-              ),
-            },
-            this.#owner,
-          );
+          // A browser socket attaches the target through itself; HTTP
+          // discovery opens the target's own socket.
+          targetSession =
+            endpoint.connection === undefined
+              ? await openCdpTargetSession(
+                  discovery,
+                  target,
+                  operation,
+                  options.signal,
+                  { commandTimeoutMs },
+                  this.#owner,
+                )
+              : await attachCdpTargetSession(
+                  endpoint.connection,
+                  target,
+                  operation,
+                  options.signal,
+                  this.#owner,
+                );
           return ok(
             electronPageInspectionSchema.parse(
               await inspectCdpElectronPage({
@@ -330,13 +348,20 @@ export class CdpElectronProvider implements ElectronObservationPort {
             cleanup: cleanupIncomplete ? "incomplete" : "transport-closed",
           }) satisfies ElectronPagePartialObservation,
         close: async () => {
-          if (targetSession === undefined) return;
+          // An unattached browser socket still belongs to this operation.
+          const unattached =
+            endpoint?.connection !== targetSession?.connection
+              ? endpoint?.connection
+              : undefined;
+          if (targetSession === undefined && unattached === undefined) return;
           try {
-            await closeCdpTargetSession(
-              targetSession,
-              options.signal,
-              this.#owner,
-            );
+            if (targetSession !== undefined)
+              await closeCdpTargetSession(
+                targetSession,
+                options.signal,
+                this.#owner,
+              );
+            if (unattached !== undefined) await this.#owner.finish(unattached);
           } catch (cause: unknown) {
             cleanupIncomplete = true;
             const cleanupFailure =
