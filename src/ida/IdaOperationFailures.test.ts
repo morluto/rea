@@ -67,8 +67,12 @@ it("preserves a rejected headless decompile diagnostic with completed lookup evi
     if (result.ok) throw new Error("Expected the upstream rejection");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "unreadable_output",
+      message: "The headless IDA supervisor rejected decompile pagination.",
+      remediation: {
+        action: expect.stringContaining("Upgrade the upstream ida-pro-mcp"),
+      },
       details: {
-        diagnostics: { reason: safeReason },
+        diagnostics: { reason: safeReason, endpoint: config.url },
         partial_observation: {
           provider: { id: "ida" },
           operation: "procedure_pseudo_code",
@@ -519,8 +523,12 @@ describe("headless IDA procedure lookup failures", () => {
 
         const projected = projectAnalysisError(caller.error);
         expect(projected).not.toHaveProperty("recovery");
+        // Recovery names contract operations only; each adapter renders its spelling.
         expect(projected.remediation.action).toContain(
-          "--kind procedures --mode regex --provider ida",
+          "search_procedures or list_procedures",
+        );
+        expect(projected.remediation.action).not.toMatch(
+          /\bCLI\b|\brea \b|MCP/u,
         );
         expect(projected).toMatchObject({
           code: "invalid_request",

@@ -8,7 +8,7 @@ import { metroContext } from "../fixtures/javascriptMetroContext.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { javaScriptRoutesViewResultSchema } from "../../src/domain/analysisView/summarySchemas/javascriptRoutesSummarySchema.js";
 
 const routeViewFromEvidence = (evidence: unknown) =>
   javaScriptRoutesViewResultSchema.parse(
@@ -646,7 +646,8 @@ cliTest(
           .sort(),
       ).toEqual(expectedPaths);
       expect(selected.artifact).toBeNull();
-      const { call } = await connectLocalToolsMcp();
+      const call = await cli.sharedMcpCall?.();
+      if (call === undefined) throw new Error("Expected a stdio MCP session");
       const observed = await call("analyze_web_bundle", {
         cdp_endpoint: browser.endpoint,
         target_id: "allowed-page",
@@ -701,7 +702,7 @@ it("keeps a large source's partial route facts queryable through SDK delivery", 
       limit: 2,
     },
   });
-  expect(response.isError).not.toBe(true);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
   const selected = routeViewFromEvidence(response.structuredContent);
   expect(selected.items).toHaveLength(2);
   expect(selected.source_coverage.candidate_enumeration).toBe("partial");

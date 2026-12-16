@@ -24,15 +24,14 @@ const expectPeInputFailureAcrossAdapters = async (input: {
   readonly cli: TestCli;
   readonly call: PeResourceCall;
   readonly path: string;
-  readonly reason: "invalid_format" | "invalid_value";
+  readonly reason: "invalid_format" | "invalid_value" | "unrecognized";
 }) => {
   const { cli, call, path, reason } = input;
   const result = await cli.run({
     arguments: ["inspect-pe-resources", path, "--json"],
   });
   expect(result.exitCode).toBe(1);
-  // A missing file is a request-field error; malformed bytes are a target
-  // refusal.
+  // A missing file is a request error. The reader owns refusals of the bytes.
   expect(result.json).toMatchObject(
     reason === "invalid_value"
       ? {
@@ -49,7 +48,10 @@ const expectPeInputFailureAcrossAdapters = async (input: {
           details: {
             operation: "inspect_pe_resources",
             path,
-            failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
+            failure_kind:
+              reason === "unrecognized"
+                ? reason
+                : expect.stringMatching(/^(?:malformed|truncated)$/u),
           },
         },
   );
@@ -69,8 +71,8 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
   readonly root: string;
 }) => {
   const { cli, call, root } = input;
-  const malformedPath = join(root, "malformed.exe");
-  await writeFile(malformedPath, Buffer.from("not a PE image"));
+  const foreignPath = join(root, "foreign.exe");
+  await writeFile(foreignPath, Buffer.from("not a PE image"));
   const truncatedPath = join(root, "truncated-resource-table.exe");
   const truncated = peResourceFixture();
   const directory = truncated.directoryOffsets[0];
@@ -92,7 +94,7 @@ const expectPeInputFailuresAcrossAdapters = async (input: {
 
   for (const [path, reason] of [
     [join(root, "missing.exe"), "invalid_value"],
-    [malformedPath, "invalid_format"],
+    [foreignPath, "unrecognized"],
     [truncatedPath, "invalid_format"],
     [paddingPath, "invalid_format"],
   ] as const)
@@ -170,7 +172,25 @@ const expectPeResourceNameExtentsAcrossAdapters = async (
     });
     const response = await call({ path });
     expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response)).toEqual({ error: result.json });
+    // Each adapter names the control in its own spelling: the CLI adds the
+    // flag to details.limit and to the generated recovery.
+    const { error } = parseMcpToolError(response);
+    const cliJson = result.json as {
+      readonly remediation: { readonly action: string };
+      readonly details: { readonly limit: { readonly cli_flag?: string } };
+    };
+    expect(cliJson.details.limit.cli_flag).toBe("--max-metadata-bytes");
+    expect(cliJson.remediation.action).toContain("--max-metadata-bytes");
+    expect(error.remediation.action).toContain(
+      "Pass a larger max_metadata_bytes on the next inspect_pe_resources call",
+    );
+    const { cli_flag: _flag, ...cliLimit } = cliJson.details.limit;
+    const { remediation: _mcpRemediation, ...mcpFacts } = error;
+    const { remediation: _cliRemediation, ...cliFacts } = cliJson;
+    expect(mcpFacts).toEqual({
+      ...cliFacts,
+      details: { ...cliJson.details, limit: cliLimit },
+    });
   }
 };
 

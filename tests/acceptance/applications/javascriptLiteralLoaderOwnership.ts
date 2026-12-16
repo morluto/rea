@@ -253,6 +253,7 @@ export const competingLoaderNames = [
  */
 export const cliParityLoaders = [
   "module.require",
+  "pattern alias",
   "earlier reassigned module alias",
   "single percent main",
 ] as const;
@@ -378,13 +379,32 @@ const expectCompetingLoaderGraph = (
         }),
       ]),
     );
-  if (loader.endsWith("alias") && !inert && !loader.includes("module alias"))
+  // Module resolution does not choose which entry owns the shared renderer.
+  if (loader === "pattern alias")
     expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           relation: "imports",
           properties: expect.objectContaining({
-            specifier: loader === "pattern alias" ? "#window/window" : "#entry",
+            kind: "require",
+            specifier: "#window/window",
+            resolution_status: "resolved",
+            resolved_path: "b/proxy/window.cjs",
+          }),
+        }),
+      ]),
+    );
+  else if (
+    loader.endsWith("alias") &&
+    !inert &&
+    !loader.includes("module alias")
+  )
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            specifier: "#entry",
             resolution_status: "unavailable",
           }),
         }),

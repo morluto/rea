@@ -1,3 +1,4 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import {
   isProcessInspectionFailure,
   processInspectionCancellations,
@@ -136,8 +137,8 @@ export const readSamplingSource = async <T>(
     if (
       signal.aborted &&
       isProcessOwnershipInspectionCancellation(cancellation) &&
-      processInspectionCancellations(cancellation).every(
-        (fact) => fact.reason === signal.reason,
+      processInspectionCancellations(cancellation).every((fact) =>
+        Object.is(fact.reason, signal.reason),
       )
     )
       return err({ kind: "cancelled", reason: signal.reason });
@@ -152,12 +153,7 @@ export const readSamplingSource = async <T>(
       cause.availability === "absent"
     )
       return err({ kind: "process-exited" });
-    const systemCode =
-      cause instanceof Error &&
-      "code" in cause &&
-      typeof cause.code === "string"
-        ? cause.code
-        : undefined;
+    const systemCode = systemCodeFromError(cause);
     const reason =
       cause instanceof Error
         ? `${cause.name}: ${cause.message}`

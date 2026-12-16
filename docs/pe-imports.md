@@ -21,9 +21,24 @@ preserve that exact selection:
 }
 ```
 
+## Delivery
+
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+A larger import table, such as a stock `kernel32.dll` or `shell32.dll`, returns
+the retained summary instead: artifact identity, format, machine, bits,
+architecture, `imphash`, `coverage` with its DLL and function counts, issue and
+limitation counts, and `dlls`, one row per DLL in table order with its `name`,
+`function_count` and `delay_load` flag. `dlls` keeps at most 16,384 serialized
+bytes of rows; `dlls.omitted` counts the rest. `detail: "complete"` always
+returns everything. The CLI accepts
+`--detail summary --evidence_output /absolute/path/imports.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without reopening the image.
+
 ## Observations
 
-The inline Evidence result contains the artifact path, SHA-256, byte length and
+The complete Evidence contains the artifact path, SHA-256, byte length and
 the optional-header `image_base`. Each function row gives its import address
 table slot as `iat_rva` and as `iat_va` (`image_base` plus `iat_rva`). `iat_va`
 is relative to the `ImageBase` the file declares, which is where a provider
@@ -82,10 +97,14 @@ see [read allowance](reference/limits-and-recovery.md#static-reader-read-allowan
 256 import and delay-load descriptors are examined by default (4096 maximum),
 and at most 8192 functions across every table (262144 maximum). Malformed PE
 headers and exhausted DLL or function budgets fail without partial success.
-Decoded DLL and function names are limited to a fixed 16 MiB of retained text
-with no runtime override; `max_file_bytes`, `max_dlls` and `max_functions` do
-not raise it. Resource failures report the exhausted allowance as `limit`
-(`dlls`, `functions` or `retained_text`) with matching recovery.
+Decoded DLL and function names share 16 MiB of retained text by default
+(`max_text_bytes`, 256 MiB maximum; CLI `--max-text-bytes`); exhausting it also
+fails without partial success, and `max_file_bytes`, `max_dlls` and
+`max_functions` do not raise it. A refusal for the DLL, function or name text
+budget reports `details.limit` for its control (`max_dlls`, `max_functions` or
+`max_text_bytes`), and `details.reported_limits.boundary` names the exhausted
+allowance (`dlls`, `functions` or `retained_text`). See
+[adjustable budget recovery](reference/limits-and-recovery.md#adjustable-budget-recovery).
 
 Unreadable DLL names, hint/name entries, thunks, or descriptors are reported as
 partial coverage with `issues`. A

@@ -21,11 +21,11 @@ const mocks = vi.hoisted(() => ({
     | {
         initialize: Mock<PlaywrightScenarioStorage["initialize"]>;
         settle: Mock<PlaywrightScenarioStorage["settle"]>;
-        limitations: Mock<PlaywrightScenarioStorage["limitations"]>;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
   finishEvents: vi.fn(),
+  hasDiscoveredPopup: vi.fn<() => boolean>(),
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
   policyBeginCleanupGrace: vi.fn(),
@@ -40,9 +40,9 @@ vi.mock("./CdpTargetSession.js", () => ({
     operation: Parameters<
       import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
     >[1],
-    _signal: unknown,
-    _limits: unknown,
-    owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
+    {
+      owner,
+    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
   ) => {
     // Admit fake events as CdpConnection does: subscribers read `registered`.
     const { fakeCdpEvents } =
@@ -84,6 +84,15 @@ vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
     finish() {
       return mocks.finishEvents();
+    }
+
+    hasDiscoveredPopup() {
+      return mocks.hasDiscoveredPopup();
+    }
+
+    // This stub does not prove selected event content and privacy have settled.
+    captureFinalized() {
+      return false;
     }
 
     result() {
@@ -230,7 +239,6 @@ const fixture = () => {
       async () => undefined,
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
-    limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -371,6 +379,34 @@ it.each(["abort signal", "explicit stop"])(
     ).toHaveLength(request === "abort signal" ? 1 : 2);
     expect(page.evaluate).not.toHaveBeenCalledWith("globalThis.stop()");
     expect(cleanup.close).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([true, false])(
+  "assesses late popup storage coverage with seeds configured: %s",
+  async (seeded) => {
+    const { storage } = fixture();
+    if (!seeded) mocks.storage = undefined;
+    mocks.hasDiscoveredPopup.mockReturnValue(false);
+    mocks.finishEvents.mockImplementationOnce(async () => {
+      if (seeded) expect(storage?.close).toHaveBeenCalledTimes(1);
+      mocks.hasDiscoveredPopup.mockReturnValue(true);
+    });
+    const input = seeded
+      ? scenario
+      : browserScenarioSchema.parse({ ...scenario, storage: {} });
+    const session = await PlaywrightScenarioSession.open(input, {}, {});
+    expect(session.storageLimitations()).toEqual([]);
+    await session.close();
+    expect(session.storageLimitations()).toEqual(
+      seeded
+        ? [
+            expect.stringContaining(
+              "unknown for discovered popup top-level contexts",
+            ),
+          ]
+        : [],
+    );
   },
 );
 
@@ -604,6 +640,9 @@ it.each([false, true])(
     if (!failFirst) mocks.storage = undefined;
     storage.close.mockResolvedValue({ loadingStopped: false });
     const cancellation = new AbortController();
+    cancellation.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const session = await PlaywrightScenarioSession.open(
       connectedScenario("allow"),
       {},
@@ -894,6 +933,72 @@ it.each(["unprotected live realm", "failed auto-attach"])(
     expect(cleanup.close).toHaveBeenCalledOnce();
   },
 );
+
+it("stops navigation through the page when a cancelled capture's main session is gone", async () => {
+  const { cleanup, page } = fixture();
+  mocks.storage = undefined;
+  const cancellation = new AbortController();
+  const session = await PlaywrightScenarioSession.open(
+    browserScenarioSchema.parse({
+      ...connectedScenario("block"),
+      storage: {},
+    }),
+    {},
+    { signal: cancellation.signal },
+  );
+  // Every command on the main session reports it missing, including the
+  // navigation stop that cancellation requests before restoration.
+  mocks.policySend.mockImplementation(
+    async (method: string, _params: unknown, target: string) => {
+      if (target === "policy-session" && method !== "Target.detachFromTarget")
+        throw new CdpCommandRejection(
+          "capture_browser_scenario",
+          method,
+          -32_001,
+          "Session with given id not found.",
+        );
+      return policyResponse(method);
+    },
+  );
+  cancellation.abort();
+  await expect(session.close()).resolves.toBe("disconnected-external");
+  expect(page.evaluate).toHaveBeenCalledWith("globalThis.stop()");
+  expect(mocks.policyTransportClose).toHaveBeenCalledOnce();
+  expect(cleanup.close).toHaveBeenCalledOnce();
+});
+
+it("retires the main policy session when CDP reports it gone during cleanup", async () => {
+  const { cleanup } = fixture();
+  const session = await PlaywrightScenarioSession.open(
+    connectedScenario("block"),
+    {},
+    {},
+  );
+  // The main session detached while event delivery was stopped, so its
+  // detach notice never arrived; CDP now reports the session missing.
+  mocks.policySend.mockImplementation(
+    async (method: string, _params: unknown, target: string) => {
+      if (
+        target === "policy-session" &&
+        method === "Page.removeScriptToEvaluateOnNewDocument"
+      )
+        throw new CdpCommandRejection(
+          "capture_browser_scenario",
+          method,
+          -32_001,
+          "Session with given id not found.",
+        );
+      return policyResponse(method);
+    },
+  );
+  await expect(session.close()).resolves.toBe("disconnected-external");
+  expect(mocks.policySend).not.toHaveBeenCalledWith(
+    "Target.detachFromTarget",
+    expect.anything(),
+  );
+  expect(mocks.policyTransportClose).toHaveBeenCalledOnce();
+  expect(cleanup.close).toHaveBeenCalledOnce();
+});
 
 it.each(["detach notice", "missing-session rejection"])(
   "releases the parent policy when the child is retired by %s",
@@ -1457,9 +1562,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (
-        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
-      )
+      if (!(
+        rejected instanceof Error && rejected.cause instanceof AggregateError
+      ))
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);

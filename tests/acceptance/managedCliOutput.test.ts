@@ -106,9 +106,13 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea inspect-managed-artifact run",
+        ),
+      },
+    });
     const admitted = ["--max-snapshot-bytes", String(bytes.length)];
     const partial = await cli.run({
       arguments: [
@@ -751,7 +755,7 @@ cliTest(
           code: "unsupported_target",
           category: "unsupported_target",
           retryable: false,
-          retry: "none",
+          retry_class: "never",
           remediation: {
             action: expect.stringContaining(
               "Choose another operation or provider for this target.",

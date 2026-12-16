@@ -1,4 +1,4 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import { StateRecordChronology } from "../environment/StateRecordChronology.js";
 import { OmittedFields } from "./environmentStateWriteOmitted.js";
 import { checkedLines, servedLine } from "./environmentStateCheckedLines.js";
 import { describe, expect, it, vi } from "vitest";
@@ -405,14 +405,15 @@ describe("slug rules learned from a later call", () => {
 });
 
 describe("clock rules learned across calls", () => {
+  const oldFirst = "2026-10-01T09:00:00Z";
+  const oldSecond = "2026-10-01T10:00:00Z";
+  const described = (
+    entry: Book,
+    description: string,
+    publishedAt: string,
+  ): Book => ({ ...entry, description, published_at: publishedAt });
+
   it("serves a clock only when every recorded call changed that field", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const published = described(
@@ -460,13 +461,6 @@ describe("clock rules learned across calls", () => {
   });
 
   it("leaves a clock unserved when an earlier call kept the field a later call stamped", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const edited = described(
@@ -3116,7 +3110,7 @@ it("learns omitted fields using the raw ID resolved by the item owner", () => {
   expect(outcome).toMatchObject({ pass: true, omitted: ["detail"] });
   if (outcome === undefined) throw new Error("Expected a counted read");
   omitted.keep(view, outcome);
-  expect(omitted.views([view])[0]).toMatchObject({
+  expect(omitted.view(view)).toMatchObject({
     required_fields: ["id", "name"],
   });
 });
@@ -3215,3 +3209,24 @@ it.each([
     });
   },
 );
+
+it("keeps interleaved evidence order before inserting into a seeded collection", () => {
+  const entity = (id: string, collection: string) => ({
+    id,
+    type: "books",
+    collection,
+    fields: { id },
+    view_fields: [],
+    record_ordinals: [],
+  });
+  const first = entity("1", "a"),
+    second = entity("2", "b"),
+    third = entity("3", "a");
+  const state = new SimulatedState([first, second, third], []);
+  expect(state.ofType("books")).toEqual([first, second, third]);
+  const inserted = entity("4", "a");
+  state.put(inserted, 1);
+  expect(state.members("books", "a")).toEqual([first, inserted, third]);
+  expect(state.ofType("books")).toEqual([first, second, inserted, third]);
+  expect(state.knownCollections("books")).toEqual(["a", "b"]);
+});

@@ -1,4 +1,7 @@
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { jsonTextCodeUnits } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -11,7 +14,6 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -61,7 +63,7 @@ import {
   readSpelledClocks,
   restampedFields,
 } from "./environmentStateWriteStamps.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 import type { CreateEvidence } from "./environmentStateWriteExplain.js";
 import {
   noteAmpersands,
@@ -72,7 +74,7 @@ import {
   fittedClockFormat,
   matchesClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   actionItemPath,
   observationNeeds,
@@ -327,16 +329,12 @@ export const searchFrom = (context: EffectContext, step: WriteStep) => ({
   queryOf: context.io.queryOf,
 });
 
+interface ItemReadTarget extends WrittenEntity {
+  readonly idField: string;
+}
+
 /** The later item reads of the entity a write resolved, as a forward search finds them. */
-export const itemReads = (
-  context: EffectContext,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
-) => ({
+export const itemReads = (context: EffectContext, entity: ItemReadTarget) => ({
   ...entity,
   held: () => true,
   isWrite: context.isWrite,
@@ -350,12 +348,7 @@ export const itemReads = (
 const updatedObservation = (
   context: EffectContext,
   step: WriteStep,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  entity: ItemReadTarget,
   observing: {
     readonly required: readonly string[];
     readonly borrow: boolean;
@@ -510,12 +503,7 @@ const outcomes = (
 const spelledReadBack = (
   context: EffectContext,
   step: WriteStep,
-  target: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  target: ItemReadTarget,
   call: { readonly rules: readonly FieldRule[]; readonly after: JsonObject },
 ): ObservedRead | undefined => {
   const read = laterObservation(
