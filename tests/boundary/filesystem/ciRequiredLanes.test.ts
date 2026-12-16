@@ -1574,6 +1574,7 @@ it.skipIf(process.platform === "win32").each([
   "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j and install exit %i",
   async (recommends, seconds, downloads, installExit) => {
     const step = z.object({
+      shell: z.literal("bash"),
       run: z.string(),
       env: z.record(z.string(), z.string()),
     });
