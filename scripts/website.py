@@ -417,13 +417,15 @@ def preview_handler(site, prefix):
     """Serve one static directory at root or a Pages prefix, preserving redirects."""
     class Handler(SimpleHTTPRequestHandler):
         def send_head(self):
-            if not urlsplit(self.path).path.startswith(prefix):
+            route = urlsplit(self.path).path
+            if route != prefix.rstrip("/") and not route.startswith(prefix):
                 self.send_error(404)
                 return None
             return super().send_head()
 
         def translate_path(self, path):
-            return super().translate_path("/" + path[len(prefix):])
+            route = urlsplit(path).path
+            return super().translate_path("/" + route[len(prefix):])
 
     return partial(Handler, directory=str(site))
 
@@ -474,7 +476,11 @@ def main():
             sync_pages(root, check=True)
             for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py"):
                 run_script(root, name)
-            subprocess.run(["node", "--test", "website/worker.test.mjs"], cwd=root, check=True)
+            subprocess.run(
+                ["node", "--test", "website/worker.test.mjs", "website/language-suggestion.test.mjs"],
+                cwd=root,
+                check=True,
+            )
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:

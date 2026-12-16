@@ -50,7 +50,6 @@ describe("build computer action log", () => {
   });
 
   it("keeps a secret's handle and never a known secret's value in any argument", () => {
-    // A made-up value, as a secret the server has typed.
     const value = "e-Plum7-Kite-Throwaway-42";
     const log = new BuildComputerActionLog((text) =>
       text.replaceAll(value, "<secret:master>"),

@@ -112,7 +112,6 @@ it("stages without publishing, discards unpublished bytes, and reports a staging
   const lease = { release: vi.fn(async () => undefined) };
   const identity = await lstat(root, { bigint: true });
   const resources = new ExportResources(root, identity, lease, undefined);
-  // A staging directory cannot be created inside a missing root.
   const missing = new ExportResources(
     join(root, "absent"),
     identity,
@@ -124,7 +123,6 @@ it("stages without publishing, discards unpublished bytes, and reports a staging
       resources.stage("kept"),
       resources.stage("dropped"),
     ]);
-    // Staged bytes have no final name yet.
     const staged = await readdir(root);
     expect(staged).toHaveLength(2);
     expect(staged.every((name) => name.startsWith(".decompile-stage-"))).toBe(

@@ -118,7 +118,6 @@ if (mode === "closed-stderr") closeSync(2);
   },
 );
 
-// Readiness files are polled by another process; expose only complete JSON.
 const publishFixtureStateSource = `
 const publishFixtureState = (file, value) => {
   const pending = file + "." + process.pid + ".pending";
@@ -513,7 +512,6 @@ it.skipIf(process.platform === "win32").each(["token", "identity"] as const)(
     const first = row(71, "first");
     const second = row(84, "second");
     try {
-      // Use the real helper launcher with a controlled reply from the fixture.
       const helper = await reader.prepare();
       await writeFile(
         helper,
@@ -927,10 +925,6 @@ const temporaryStateSchema = z.object({
   temporary: z.string(),
 });
 
-/**
- * A compiler whose detached job closes standard streams but retains fd 3,
- * writes an object after the SIGINT-stopped driver exits, then closes fd 3.
- */
 const writeTemporaryObjectCompiler = async (directory: string) => {
   const executable = join(directory, "fake-temporary-xcrun");
   const statePath = join(directory, "temporary-state.json");
@@ -1001,7 +995,6 @@ it.skipIf(process.platform === "win32")(
         throw new Error("Expected producer-owned inspection cancellation");
       expect(cancelled.reason).toBe(controller.signal.reason);
       await reader.close();
-      // A job that outlived the compiler would recreate the root by now.
       await new Promise((resolve) => setTimeout(resolve, 600));
       await expect(access(state.root)).rejects.toMatchObject({
         code: "ENOENT",
@@ -1137,7 +1130,6 @@ it
         await chmod(state.root, 0o700);
         await failure.cleanupOwner?.close();
         expect(failure.cleanupFailure?.cleanupIncomplete).toBe(false);
-        // Releasing the failed root does not close the shared reader itself.
         const stopped = new AbortController();
         const reason = { request: "probe reader remains open" };
         stopped.abort(reason);
@@ -1188,7 +1180,6 @@ it.skipIf(process.platform === "win32")(
       );
       if (!isProcessOwnershipInspectionCancellation(outcome.cause))
         throw new Error("Expected producer-owned inspection cancellation");
-      // Closing the reader is owner-initiated, so it carries the typed reason.
       expect(outcome.cause.reason).toBe(OwnerCancellation.ownerClosed);
       await expect(access(state.root)).rejects.toMatchObject({
         code: "ENOENT",
@@ -1815,7 +1806,6 @@ it("stops a child that never acknowledges readiness", async () => {
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   try {
-    // The gate deadline is the behavior under test.
     await expect(waitForChildReadiness(child, 2_000)).rejects.toThrow(
       "title-mutating child readiness was not acknowledged before the gate deadline",
     );
@@ -1868,7 +1858,6 @@ it.skipIf(process.platform === "win32").each([
         truncated,
         exit_code: 7,
         signal: null,
-        // The replaced byte is marked where it was decoded.
         ...(stderrInvalidUtf8 ? { stderr_invalid_utf8: true } : {}),
       });
       const normalized = normalizeCaptureFailure(failure);

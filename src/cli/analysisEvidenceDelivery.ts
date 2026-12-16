@@ -46,8 +46,7 @@ import {
   boundedFailureSummary,
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
-import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
-import { splitCliErrorEnvelope } from "../contracts/errorSchemas.js";
+import { readCliErrorDocument } from "../contracts/errorSchemas.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
@@ -727,16 +726,14 @@ const retainOverBudgetFailure = async (
   // Provider-backed commands wrap the canonical failure in their CLI error
   // envelope (a label and input diagnostics). Its owner splits it, and the
   // envelope fields stay on the delivered failure, inside the budget.
-  const split = splitCliErrorEnvelope(failure);
-  const projection = analysisErrorProjectionSchema.safeParse(
-    split?.projection ?? failure,
-  );
-  if (!projection.success || projection.data.code === "cancelled")
+  const document = readCliErrorDocument(failure);
+  if (document === undefined || document.projection.code === "cancelled")
     return failure;
+  const { projection, envelope } = document;
   const enveloped = (delivered: JsonValue): JsonValue =>
-    split === undefined || !isRecord(delivered)
+    envelope === undefined || !isRecord(delivered)
       ? delivered
-      : { ...split.envelope, ...delivered };
+      : { ...envelope, ...delivered };
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
   if (
     budget === undefined ||
@@ -770,8 +767,8 @@ const retainOverBudgetFailure = async (
   if (retained?.ok === false && retained.error.reportError !== undefined)
     return enveloped(
       refusedPartialPublication(
-        projection.data as unknown as JsonObject,
-        (projection.data.details ?? {}) as JsonObject,
+        projection as unknown as JsonObject,
+        (projection.details ?? {}) as JsonObject,
         { error: retained.error.reportError },
         input,
         undefined,
@@ -782,11 +779,11 @@ const retainOverBudgetFailure = async (
     return failure;
   // Merging the envelope adds its members and one comma to the summary.
   const envelopeBytes =
-    split === undefined
+    envelope === undefined
       ? 0
-      : jsonValueByteLength(split.envelope as unknown as JsonValue) - 1;
+      : jsonValueByteLength(envelope as unknown as JsonValue) - 1;
   const summary = boundedFailureSummary(
-    projection.data,
+    projection,
     budget.bytes - envelopeBytes,
     agentBudgetDelivery({
       operation: evidence.operation,

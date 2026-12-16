@@ -37,7 +37,6 @@ type BinaryDiagnosticsOperation =
 const contract = <Name extends BinaryDiagnosticsOperation>(name: Name) =>
   contractNamed(BINARY_DIAGNOSTICS_TOOL_CONTRACTS, name);
 
-/** Inspect operator-selected files through the same shared workflow as MCP. */
 export const registerBinaryDiagnosticsCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -625,8 +624,6 @@ export const registerBinaryDiagnosticsCommands = (
             { signal: context.signal },
             retention,
           );
-          // Summary delivery returns no inline entries; project the summary and
-          // publish its bundle from the uncapped parent Evidence.
           if (
             result.ok &&
             context.delivery?.detail === "summary" &&

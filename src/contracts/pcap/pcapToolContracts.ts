@@ -11,7 +11,6 @@ import {
 } from "../analysisDetail.js";
 import { pcapCaptureSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/pcapCaptureSummarySchema.js";
 
-/** Packet-capture analysis served by caller-supplied tshark and capinfos. */
 export const PCAP_TOOL_CONTRACTS = [
   {
     name: "inspect_pcap_client",

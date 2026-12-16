@@ -17,21 +17,23 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { stepConditionValue } from "../../support/workflowSteps.js";
 
-// These policy expressions use only JS-compatible boolean operators, property
-// access, literals and format; exercise the parsed workflow rather than copies.
+const policyExpression = (expression: string) =>
+  expression
+    .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
+    .replace(
+      /\b(steps|outputs)\.([a-z][a-z0-9]*(?:-[a-z0-9]+)+)/gu,
+      (_reference, parent: string, key: string) =>
+        `${parent}[${JSON.stringify(key)}]`,
+    );
+
 const evaluatePolicy = (
   expression: string,
   context: Record<string, unknown>,
 ): unknown =>
   runInNewContext(
-    expression
-      .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
-      .replace(
-        /\b(steps|outputs)\.([a-z][a-z0-9]*(?:-[a-z0-9]+)+)/gu,
-        (_reference, parent: string, key: string) =>
-          `${parent}[${JSON.stringify(key)}]`,
-      ),
+    policyExpression(expression),
     {
       ...context,
       format: (template: string, value: string) =>
@@ -257,8 +259,6 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   ).rejects.toMatchObject({ code: "ENOENT" });
   await expect(access(trustedHelperPath)).resolves.toBeUndefined();
 
-  // Actions hashFiles hashes file bytes, then the ordered per-file digests.
-  // A common checkout-directory prefix preserves both file contents and order.
   const targetHash = await verifyPrefixedHashFiles(
     retentionEnv,
     runnerWorkspace,
@@ -268,6 +268,7 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   const prefix = "rea-static-v1-Linux-X64-";
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
+    total_count: 4,
     actions_caches: [
       {
         id: 1,
@@ -362,6 +363,51 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   expect(deletion).toBe("DELETE repos/morluto/rea/actions/caches/1");
 }
 
+function expectNpmCacheRouting(action: Awaited<ReturnType<typeof readAction>>) {
+  const { steps } = action.runs;
+  const policy = steps.find((step) => step.id === "context");
+  if (!policy) throw new Error("Missing npm cache context");
+  expect(stepConditionValue(policy.if ?? "true", {})).toBe(true);
+  const caches = steps.filter(
+    ({ uses }) =>
+      uses?.startsWith("actions/cache@") || uses?.startsWith("actions/cache/"),
+  );
+  expect(caches).toHaveLength(2);
+  for (const cache of caches) {
+    expect(steps.indexOf(cache)).toBeGreaterThan(steps.indexOf(policy));
+    expect(cache.with).toMatchObject({
+      path: "${{ steps.context.outputs.path }}",
+      key: "${{ steps.context.outputs.key }}",
+      "restore-keys": "${{ steps.context.outputs.restore-key }}",
+    });
+  }
+  const writer = caches.find(({ uses }) => uses?.startsWith("actions/cache@"));
+  const revision = writer?.uses?.split("@")[1];
+  expect(revision).toMatch(/^[0-9a-f]{40}$/u);
+
+  for (const allowed of ["true", "false", ""]) {
+    for (const save of ["true", "false", "", "yes"]) {
+      const selected = (success: boolean) =>
+        caches
+          .filter((step) =>
+            stepConditionValue(policyExpression(step.if ?? "true"), {
+              steps: { context: { outputs: { "can-save": allowed } } },
+              inputs: { save },
+              success: () => success,
+              always: () => true,
+            }),
+          )
+          .map((step) => step.uses);
+      const write = allowed === "true" && save === "true";
+      const expected = write ? "actions/cache" : "actions/cache/restore";
+      const label = `can-save=${allowed}, save=${save}`;
+      expect(selected(true), label).toEqual([`${expected}@${revision}`]);
+      expect(selected(false), label).toEqual([]);
+    }
+  }
+  return policy;
+}
+
 describe("hosted npm download-cache policy", () => {
   it("only allows shared writes for trusted original default-branch events", async () => {
     const action = await readAction();
@@ -408,30 +454,23 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
           RUNNER_OS: "Windows",
         },
       });
-      const output = await readFile(outputPath, "utf8");
-      expect(output).toContain(`can-save=${expected}\n`);
-      expect(output).toContain(
-        `path=${String.raw`C:\Users\runner with spaces\AppData\Local\npm-cache`}\n`,
-      );
-      expect(output).toContain(
-        `key=npm-download-Windows-${process.arch}-lock-hash\n`,
-      );
-      expect(output).toContain(
-        `restore-key=npm-download-Windows-${process.arch}-\n`,
-      );
+      const lines = (await readFile(outputPath, "utf8")).split(/\r?\n/u);
+      for (const [name, value] of Object.entries({
+        "can-save": expected,
+        path: String.raw`C:\Users\runner with spaces\AppData\Local\npm-cache`,
+        key: `npm-download-Windows-${process.arch}-lock-hash`,
+        "restore-key": `npm-download-Windows-${process.arch}-`,
+      })) {
+        expect(lines.filter((line) => line.startsWith(`${name}=`))).toEqual([
+          `${name}=${value}`,
+        ]);
+      }
     }
   });
 
   it("uses a lockfile-, npmrc-, OS-, and runtime-architecture-scoped download cache", async () => {
     const action = await readAction();
-    const policy = action.runs.steps.find((step) => step.id === "context");
-    const restoreAndSave = action.runs.steps.find((step) =>
-      step.uses?.startsWith("actions/cache@"),
-    );
-    const restoreOnly = action.runs.steps.find((step) =>
-      step.uses?.startsWith("actions/cache/restore@"),
-    );
-
+    const policy = expectNpmCacheRouting(action);
     expect(action.inputs?.save?.default).toBe("false");
     expect(action.outputs["can-save"]?.value).toBe(
       "${{ steps.context.outputs.can-save }}",
@@ -439,32 +478,11 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
     expect(action.outputs.path?.value).toBe(
       "${{ steps.context.outputs.path }}",
     );
-    expect(policy?.env?.DEFAULT_BRANCH).toBe(
+    expect(policy.env?.DEFAULT_BRANCH).toBe(
       "${{ github.event.repository.default_branch }}",
     );
-    expect(policy?.env?.LOCKFILES_HASH).toBe(
+    expect(policy.env?.LOCKFILES_HASH).toBe(
       "${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json', '.npmrc') }}",
-    );
-    const revision = restoreAndSave?.uses?.split("@")[1];
-    expect(revision).toMatch(/^[0-9a-f]{40}$/u);
-    expect(restoreAndSave?.if).toBe(
-      "steps.context.outputs.can-save == 'true' && inputs.save == 'true'",
-    );
-    expect(restoreOnly?.uses).toBe(`actions/cache/restore@${revision}`);
-    expect(restoreOnly?.if).toBe(
-      "steps.context.outputs.can-save != 'true' || inputs.save != 'true'",
-    );
-    expect(restoreAndSave?.with?.path).toBe(
-      "${{ steps.context.outputs.path }}",
-    );
-    expect(restoreOnly?.with?.path).toBe(restoreAndSave?.with?.path);
-    expect(restoreAndSave?.with?.key).toBe("${{ steps.context.outputs.key }}");
-    expect(restoreOnly?.with?.key).toBe(restoreAndSave?.with?.key);
-    expect(restoreAndSave?.with?.["restore-keys"]).toBe(
-      "${{ steps.context.outputs.restore-key }}",
-    );
-    expect(restoreOnly?.with?.["restore-keys"]).toBe(
-      restoreAndSave?.with?.["restore-keys"],
     );
   });
 
@@ -529,7 +547,6 @@ const expectSnapshotPolicy = (
     ["fast", false],
     ["warm", true],
   ] as const) {
-    // The deep job itself requires full qualification on a code change.
     if (job === "static-deep" && tier !== "full") continue;
     const needs = { changes: { outputs: { tier, code: String(code) } } };
     for (const step of ["restore", "check"] as const) {
@@ -698,7 +715,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.DEDUPE_NPM_DOWNLOADS).toBe("true");
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
-  // Exercise the selected trusted helper against a legacy target tree.
   const trustedInputs = z
     .object({ "sparse-checkout": z.string() })
     .parse(trustedCheckout?.with);
@@ -780,63 +796,60 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
 });
 
-it("replaces Windows cross-build artifacts on retries under their consumer names", async () => {
+it("publishes verified Windows artifacts under unique names used by downstream jobs", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const jobs = ci?.workflow.jobs;
   const producer = jobs?.["windows-native-build"]?.steps ?? [];
   const verifiedAt = producer.findIndex(
     (step) => step.name === "Verify cross-built Windows test fixtures",
   );
-  const uploadPositions = producer.flatMap((step, index) =>
-    step.uses?.startsWith("actions/upload-artifact@") ? [index] : [],
-  );
   expect(verifiedAt).toBeGreaterThanOrEqual(0);
-  expect(uploadPositions).toHaveLength(3);
-  for (const index of uploadPositions)
+
+  const uploads = producer.flatMap((step, index) =>
+    step.uses?.startsWith("actions/upload-artifact@") ? [{ step, index }] : [],
+  );
+  const fixtures = new Set<string>();
+  for (const { step, index } of uploads) {
     expect(index).toBeGreaterThan(verifiedAt);
-  const uploads = uploadPositions.map((index) => producer[index]?.with);
-  expect(uploads).toMatchObject([
-    {
-      name: "windows-native-inspection-fixture",
+    expect(step.with).toMatchObject({
       overwrite: true,
       "if-no-files-found": "error",
-    },
-    {
-      name: "windows-process-boundary-fixture",
-      overwrite: true,
-      "if-no-files-found": "error",
-    },
-    {
-      name: "windows-native-controls",
-      overwrite: true,
-      "if-no-files-found": "error",
-    },
-  ]);
-  const names = new Set(uploads.map((upload) => upload?.name));
-  for (const packageScope of ["false", "true"]) {
+    });
+    fixtures.add(z.string().min(1).parse(step.with?.name));
+  }
+  expect(fixtures.size).toBe(uploads.length);
+  expect(fixtures).toEqual(
+    new Set([
+      "windows-native-inspection-fixture",
+      "windows-process-boundary-fixture",
+      "windows-native-controls",
+    ]),
+  );
+
+  for (const [job, packageScope] of [
+    ["package-e2e", "false"],
+    ["windows-curated", "true"],
+  ] as const) {
     const context = {
       needs: {
         changes: { outputs: { runtime: "true", package: packageScope } },
       },
     };
-    const published = uploadPositions
-      .filter((index) =>
-        evaluatePolicy(String(producer[index]?.if ?? "true"), context),
-      )
-      .map((index) => producer[index]?.with?.name);
-    expect(published).toEqual(
-      packageScope === "true" ? [...names] : ["windows-native-controls"],
-    );
-  }
-  for (const job of ["package-e2e", "windows-curated"]) {
-    const downloads = jobs?.[job]?.steps?.filter(
-      (step) =>
-        step.uses?.startsWith("actions/download-artifact@") &&
-        names.has(step.with?.name),
-    );
-    expect(downloads?.map((step) => step.with?.name).sort()).toEqual(
-      job === "package-e2e" ? ["windows-native-controls"] : [...names].sort(),
-    );
+    const published = uploads
+      .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
+      .map(({ step }) => step.with?.name);
+    const expected =
+      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+    expect(published.sort()).toEqual(expected.sort());
+    const downloads = jobs?.[job]?.steps?.flatMap((step) => {
+      const name = step.with?.name;
+      return step.uses?.startsWith("actions/download-artifact@") &&
+        typeof name === "string" &&
+        fixtures.has(name)
+        ? [name]
+        : [];
+    });
+    expect(downloads?.sort()).toEqual(expected);
   }
 });
 
@@ -890,7 +903,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   ).toBe("${{ steps.npm-cache.outputs.path }}");
 });
 
-it("exports turbo remote-cache credentials wherever a workflow runs turbo", async () => {
+it("requires an explicit cache policy wherever a workflow runs Turbo", async () => {
   const packageScripts = z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
@@ -941,6 +954,7 @@ it("exports turbo remote-cache credentials wherever a workflow runs turbo", asyn
       const env = { ...workflow.env, ...job.env };
       const token = z.string().parse(env.TURBO_TOKEN);
       const cache = z.string().parse(env.TURBO_CACHE);
+      if (token === "" && cache === "local:rw" && !grantsReleaseWrite) continue;
       expect(env.TURBO_TEAM, `${file}:${name}`).toBe("${{ vars.TURBO_TEAM }}");
       const policy = JSON.stringify([token, cache, grantsReleaseWrite]);
       if (checkedPolicies.has(policy)) continue;
@@ -999,10 +1013,6 @@ it("bounds the rolling static snapshot with Turbo age and size eviction", async 
       cacheMaxSize: z.string(),
     })
     .parse(JSON.parse(await readFile(join(repository, "turbo.json"), "utf8")));
-  // The static job restores the previous snapshot by prefix and saves the
-  // whole .turbo/cache directory again. Without local eviction every main
-  // commit carries all historical entries into a new immutable GitHub cache,
-  // growing transfers toward the 10 GB repository limit.
   expect(turbo.cacheMaxAge).toMatch(/^[1-9]\d*(s|m|h|d|w)$/u);
   const size = /^(\d+(?:\.\d+)?)(MB|GB|TB)$/iu.exec(turbo.cacheMaxSize);
   expect(size, "cacheMaxSize must use an explicit MB/GB/TB budget").not.toBe(

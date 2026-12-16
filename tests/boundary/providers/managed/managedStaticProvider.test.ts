@@ -81,7 +81,6 @@ it.each([
           ],
         },
       });
-      // The issue names the contract field; adapters render their option.
       expect(JSON.stringify(partial.value.result)).not.toContain(
         "--max-metadata",
       );
@@ -261,7 +260,6 @@ it("classifies a source changed during managed snapshot acquisition as artifact_
     .spyOn(boundedFileBytes, "readBoundedFileBytes")
     .mockImplementation(async (...args) => {
       const observed = await original(...args);
-      // A size change is observable even when both writes share a filesystem timestamp.
       await truncate(path, bytes.length + 1);
       return observed;
     });

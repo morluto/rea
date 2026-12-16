@@ -6,7 +6,6 @@ import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProces
 
 export type JadxLauncher = OwnedMcpLauncher;
 
-/** The JADX provider's bounded stdio protocol transport. */
 export class JadxMcpTransport extends OwnedMcpStdioTransport {
   constructor(
     options: Omit<OwnedProviderProcessSpawnOptions, "runId" | "stdin">,

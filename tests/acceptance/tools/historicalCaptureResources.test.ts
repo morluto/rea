@@ -158,7 +158,9 @@ it.skipIf(
         },
       },
       remediation: {
-        action: expect.stringContaining(captureDecoderHeapRecovery(testHeap)),
+        action: expect.stringContaining(
+          "Set REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
+        ),
       },
     });
     const small = join(root, "small.har");

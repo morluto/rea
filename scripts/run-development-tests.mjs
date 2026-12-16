@@ -50,11 +50,23 @@ try {
   let baseCommit;
   if (request.mode === "changed") {
     const base = await run("git", ["merge-base", "HEAD", request.base], true);
+    // Exit 1 means Git resolved both refs but found no common ancestor.
+    if (base.code === 1) {
+      const shallow = await run(
+        "git",
+        ["rev-parse", "--is-shallow-repository"],
+        true,
+      );
+      if (shallow.code === 0 && shallow.stdout.trim() === "true")
+        throw new Error(
+          `No merge base found for HEAD and ${request.base} in this shallow checkout. Deepen the history for both refs (for example, with git fetch --unshallow), then retry.`,
+        );
+    }
     if (base.code !== 0)
       throw new Error(
-        `Cannot resolve test base ${request.base}. Fetch origin/main or pass --base REVISION.\n${base.output.trim()}`,
+        `Cannot resolve test base ${request.base}. Fetch origin/main or pass --base REVISION.\n${base.stdout.trim()}`,
       );
-    baseCommit = base.output.trim();
+    baseCommit = base.stdout.trim();
   }
   const plan = developmentTestPlan(request, baseCommit, resolvedPaths);
   if (request.dryRun) {
@@ -114,11 +126,11 @@ try {
 }
 if (shutdownSignal) process.exitCode = signalExitCodes[shutdownSignal];
 
-function run(executable, arguments_, capture = false, supervision) {
+function run(executable, arguments_, captureStdout = false, supervision) {
   if (shutdownSignal)
     return Promise.resolve({
       code: signalExitCodes[shutdownSignal],
-      output: "",
+      stdout: "",
     });
   // Source-only tests do not require the built Windows Job Object artifact.
   const wrap = supervision === "test" && process.platform !== "win32";
@@ -133,18 +145,16 @@ function run(executable, arguments_, capture = false, supervision) {
           ...arguments_,
         ]
       : arguments_,
-    { stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit" },
+    { stdio: captureStdout ? ["ignore", "pipe", "inherit"] : "inherit" },
   );
-  let output = "";
-  if (capture) {
-    child.stdout.on("data", (data) => (output += data.toString()));
-    child.stderr.on("data", (data) => (output += data.toString()));
-  }
+  let stdout = "";
+  if (captureStdout)
+    child.stdout.on("data", (data) => (stdout += data.toString()));
   return new Promise((resolveResult, reject) => {
     child.once("error", reject);
     child.once("close", (code) => {
       clearTimeout(forceTimer);
-      resolveResult({ code: code ?? 1, output });
+      resolveResult({ code: code ?? 1, stdout });
     });
   });
 }

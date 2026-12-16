@@ -6,6 +6,7 @@ import { readHomeFiles } from "./ComputerHomeFiles.js";
 import {
   AgentEnvComputer,
   guestFileAnswerBytes,
+  guestFileAnswerCeiling,
   guestFileAnswerRefusal,
   guestFileAnswerWorkingBytes,
 } from "./AgentEnvComputer.js";
@@ -137,7 +138,12 @@ describe("guest file answers", () => {
       answer_copies: 3,
       ceiling_source: "v8.heap_size_limit/4",
     });
+    expect(refusal.remediationAction).toBeUndefined();
+    expect(refusal.retryable).toBe(false);
+    expect(refusal.fixedAllowance).toBeUndefined();
     const projected = projectAnalysisError(refusal);
+    expect(projected.remediation.action).toContain("333 bytes");
+    expect(projected.remediation.action).toContain("135072 wire bytes");
     expect(projected.remediation.action).toContain("v8.heap_size_limit/4");
     expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(projected.remediation.action).toContain("Restart REA");
@@ -148,9 +154,23 @@ describe("guest file answers", () => {
       details: {
         operation: "data/get",
         reported_limits: { answer_working_bytes: 333 },
+        refusal: {
+          kind: "host_capacity",
+          operation: "data/get",
+          effective_value: 333,
+          required_value: 135_072,
+          unit: "bytes",
+          derivation: {
+            source: "v8.heap_size_limit/4",
+            observed_bytes: ceiling,
+            simultaneous_copies: 3,
+          },
+          recovery: "node-heap-startup",
+          applies_at: "next_startup",
+        },
       },
     });
-    expect(projected.details).not.toHaveProperty("refusal");
+    expect(guestFileAnswerRefusal(reported, 2, 135_072 * 3)).toBeUndefined();
     expect(guestFileAnswerBytes(reported, 2)).toBeGreaterThan(
       guestFileAnswerWorkingBytes(ceiling),
     );
@@ -161,5 +181,21 @@ describe("guest file answers", () => {
       .call({}, ["out.json"], Number.MAX_SAFE_INTEGER)
       .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(failure instanceof AnalysisResourceConstraintError)) return;
+    const expectedLimit = guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
+    expect(projectAnalysisError(failure)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      retry_class: "change_first",
+      details: {
+        operation: "data/get",
+        refusal: {
+          kind: "host_capacity",
+          operation: "data/get",
+          effective_value: expectedLimit,
+          unit: "bytes",
+        },
+      },
+    });
   });
 });

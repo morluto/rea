@@ -34,7 +34,6 @@ import { readPeHardeningFromHandle } from "./PeHardening.js";
 const OPERATION = "inspect_binary_hardening";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Portable ELF, PE, and Mach-O hardening reader over one stable regular file. */
 export class BinaryHardeningProvider implements BinaryHardeningPort {
   readonly identity = BINARY_HARDENING_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

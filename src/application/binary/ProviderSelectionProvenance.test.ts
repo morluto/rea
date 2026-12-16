@@ -92,7 +92,6 @@ it("projects only the stable selection facts onto Evidence provenance", () => {
       },
     ],
   });
-  // Sealed session content is not copied: no reason, diagnostics or capabilities.
   expect(JSON.stringify(provenance)).not.toContain("/Applications/IDA");
 });
 

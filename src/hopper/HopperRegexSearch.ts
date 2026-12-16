@@ -28,8 +28,6 @@ const inputSchema = z.strictObject({
   ...nativeSearchInput,
   mode: z.literal("regex"),
 });
-/** Match collected native facts off Hopper's API thread, with cancellable lifetime. */
-/** The client capability regex search needs: one validated inventory or literal candidate read. */
 export interface HopperInventoryReader {
   callTool(
     method:
@@ -84,7 +82,6 @@ export class HopperRegexSearch {
     return pending;
   }
 
-  /** Abort matching workers before their provider session closes. */
   async close(): Promise<void> {
     for (const controller of this.#active.keys())
       controller.abort(OwnerCancellation.ownerClosed);

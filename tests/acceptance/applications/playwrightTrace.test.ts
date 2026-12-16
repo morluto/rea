@@ -18,10 +18,6 @@ import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { lifecycleResultOf } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 
-/**
- * One stdio MCP session for the file. Each test passes its own trace path or
- * retained source; no browser is installed or launched.
- */
 const traceMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
   PLAYWRIGHT_BROWSERS_PATH: "/rea-no-browser-required",
@@ -94,7 +90,6 @@ cliTest(
       trace_limits: { nesting_depth: 66 },
     });
     expect(raised.isError, JSON.stringify(raised)).not.toBe(true);
-    // The caller's selection is recorded as given, without filled defaults.
     expect(parseEvidence(raised.structuredContent).parameters).toEqual({
       path: fixture.path,
       decoder_profile: "playwright-trace-v10",
@@ -135,7 +130,6 @@ cliTest(
         },
       ],
       coverage: { total: 1, exhausted: true },
-      // A normalized member name keeps its recorded path and is fully read.
       source_coverage: { interpretation: "scoped" },
     });
     const { members, streams, events, summary } = playwrightTraceSchema.parse(
@@ -608,7 +602,6 @@ cliTest(
       snapshot: "x".repeat(8192),
     });
     const tail = "trace-crc-tail";
-    // Send the network event before the stored member's late CRC failure.
     const fixture = await playwrightTraceFixture({
       level: 0,
       network: `${event}\n${`${padding}\n`.repeat(80)}{"type":"${tail}"}\n`,
@@ -669,8 +662,6 @@ cliTest(
       kind: "playwright-trace",
       collection: "streams",
     });
-    // An omitted --detail with a view selects summary delivery, which still
-    // needs a bundle; --detail complete cannot page a view at all.
     for (const [delivery, path] of [
       [[], "evidence_output"],
       [["--detail", "complete"], "view"],

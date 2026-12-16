@@ -22,10 +22,8 @@ import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { admitWabtVersion, wabtReleaseLimitation } from "./WabtRelease.js";
 
-/** The `--version` banner of the release REA verified its parsing against. */
 const VERIFIED_BANNER = `${WABT_VERSION}\n`;
 
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
 const wabtFailure = (
   cause: unknown,
   ...dialect: Parameters<typeof wabtFailureDialect>
@@ -46,8 +44,6 @@ const nodeHostEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,
 ): NodeJS.ProcessEnv => ({
   ...environment,
-  // Node's Windows CSPRNG initialization requires SystemRoot; the captured
-  // provider environment intentionally omits unrelated host variables.
   ...(process.env.SystemRoot === undefined
     ? {}
     : { SystemRoot: process.env.SystemRoot }),
@@ -75,7 +71,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
       const [, , options] = args;
       const abort = fileCloseFailure.abortSnapshotWrite;
-      // The provider's private snapshot is the only exclusive (wx) write.
       if (
         abort !== undefined &&
         typeof options === "object" &&
@@ -524,7 +519,6 @@ it.each([
     );
     const wat =
       parameter === "max_output_bytes" ? decodedWat.padEnd(2048) : decodedWat;
-    // Admit the version probes and section inventory, then overflow in wasm2wat.
     const limitedBudget = parameter === "max_output_bytes" ? 1024 : 1;
     const provider = new WabtArtifactProvider(
       { REA_WABT_BIN_DIRECTORY: fixture.selectedRoot },
@@ -1134,7 +1128,6 @@ it("rejects configured WABT tools whose admitted releases disagree", async () =>
     });
     if (result.ok) throw new Error("Expected mixed-release rejection");
     const projected = projectAnalysisError(result.error);
-    // The first tool fixed the release; the disagreeing tool is the refusal.
     expect(projected).toMatchObject({
       code: "capability_unavailable",
       details: {
@@ -1145,7 +1138,6 @@ it("rejects configured WABT tools whose admitted releases disagree", async () =>
         },
       },
     });
-    // The rejected banner keeps what the process wrote, not only its text.
     expect(result.error.capturedOutput).toEqual({
       stdout: "1.0.44\n",
       stderr: "",
@@ -1744,8 +1736,6 @@ it.each([
 ] as const)(
   "retains acquired file facts after $stage without claiming more module coverage",
   async ({ stage, mode, validation }) => {
-    // Owned Node commands supply WABT-shaped responses; this checks provider
-    // Evidence retention, not real WABT acceptance of the fixture bytes.
     const fixture = await createWabtArtifactFixture();
     const candidate = join(fixture.selectedRoot, "candidate.wasm");
     const gluePath = join(fixture.selectedRoot, "glue.js");
@@ -1904,7 +1894,6 @@ const outputLimitFailure = ({
     "Command diagnostic output exceeded its complete-output budget.",
     {
       diagnosticTruncated: true,
-      // Observed sizes differ from retained sizes, as after a real overflow.
       stdout: {
         text: stdout,
         bytes: Buffer.byteLength(stdout),
@@ -2008,8 +1997,6 @@ it("bounds the excerpt when cleanup also fails after the output budget", () => {
   ).toMatchObject({
     code: "cleanup_incomplete",
     details: {
-      // The typed output refusal stays the primary: its control is the
-      // composite's limit, and its bounded excerpt is retained once.
       limit: {
         control_kind: "parameter",
         parameter: "max_output_bytes",

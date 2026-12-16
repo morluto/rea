@@ -14,11 +14,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * PlayStation executable. Header facts come from the domain parser;
- * `header.bin` and `text.bin` are stored ranges. Nothing is executed or
- * patched, and a size disagreement stays a limitation.
- */
 export class PsxExeArtifactReader extends PositionalArtifactReader<PsxExeMetadata> {
   override readonly format = PSX_EXE_FORMAT;
 

@@ -40,7 +40,6 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
 registerIdaFixtureCleanup(roots);
-/** A failed close whose diagnostic names exactly these unverified sessions. */
 const reportsSessions = (...sessions: readonly object[]) => ({
   error: {
     diagnostics: { upstream_sessions: { state: "unverified", sessions } },
@@ -1400,7 +1399,6 @@ describe("headless IDA reaped worker cleanup", () => {
       (await readdir(root)).some((name) => name.startsWith("rea-ida-")),
     ).toBe(true);
 
-    // A retry whose inventory is unavailable keeps the observed blocker.
     producer.beforeCall = async (name) => {
       if (name === "idb_list") throw new Error("inventory unavailable");
     };
@@ -1432,7 +1430,6 @@ describe("headless IDA reaped worker cleanup", () => {
   });
 });
 
-/** A rejected open response, with helpers for separately inventoried workers. */
 const rejectedOpenFixture = async () => {
   const { producer, client } = await fixture("headless");
   producer.overrideCall = (name) =>
@@ -1588,7 +1585,6 @@ describe("headless IDA cleanup diagnostics for observed peers", () => {
   });
 });
 
-/** A completed open response is not proof that its private Worker was ever released. */
 describe("headless IDA unresolved successful-open ownership", () => {
   it.each(["matching", "foreign-input", "malformed"] as const)(
     "retains the private input after %s success with incomplete initial discovery",
@@ -1640,8 +1636,6 @@ describe("headless IDA unresolved successful-open ownership", () => {
         false,
       );
 
-      // A later positive private ownership record permits ordinary save=false
-      // cleanup, without ever adopting the foreign open-response identity.
       hidden = false;
       expect((await client.close()).ok).toBe(true);
       expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
@@ -2258,7 +2252,6 @@ describe("headless IDA literal string predicate pushdown", () => {
 describe("headless IDA open rejection", () => {
   it("reports the supervisor's open deadline as a provider timeout", async () => {
     const { producer, client } = await fixture("headless");
-    // ida-pro-mcp c133c385 idalib_supervisor.py reports a reaped open this way.
     producer.overrideCall = (name) =>
       name === "idb_open"
         ? {

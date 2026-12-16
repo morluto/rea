@@ -25,7 +25,6 @@ const OFFSET_OPTIONS = {
 } as const;
 const targetOffset = cliDecimalField(z.number().int().nonnegative().optional());
 
-/** One-shot UEFI firmware CLI commands backed by the same workflows as MCP. */
 export const registerUefiCommands = (
   cli: CliInstance,
   logger: Logger,

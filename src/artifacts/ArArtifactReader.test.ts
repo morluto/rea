@@ -84,8 +84,6 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
 });
 
 it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
-  // lib.exe writes two "/" linker members, then a "//" longnames member
-  // whose entries are NUL-terminated (PE/COFF specification, section 7).
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),
@@ -109,8 +107,6 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
 });
 
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
-  // llvm-lib /def and lld-link /implib keep NUL-terminated names and pad the
-  // odd-length table to an even size with "\n" inside its declared size.
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),
@@ -188,8 +184,6 @@ it.for([
     ),
   );
   expect(result.entries.at(-1)?.path).toBe("next.obj");
-  // Outside its COFF slot the index is an ordinary member whose name has no
-  // safe path.
   expect(result.coverage).toEqual([
     symbolIndex
       ? { status: "complete", limitations: [] }
@@ -217,8 +211,6 @@ it("lists an EC index in a thin archive as an external member", async () => {
 });
 
 it("lists absolute member names under their last component", async () => {
-  // lib.exe records the absolute object path it was given; `llvm-ar t`
-  // lists the recorded name and `llvm-ar x` writes its last component.
   const result = await inspect(
     arFile(
       arMember("/", "first-linker"),

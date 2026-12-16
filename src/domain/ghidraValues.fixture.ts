@@ -5,7 +5,6 @@ export const ghidraFunctionClassification = () => ({
   provenance: "ghidra-function-manager" as const,
 });
 
-/** Wire-boundary fixture, not evidence that a real Ghidra run was performed. */
 const ghidraFunctionBody = () => ({
   available: true as const,
   provenance: "ghidra-function-body-address-set",

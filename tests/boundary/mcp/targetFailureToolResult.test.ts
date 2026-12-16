@@ -10,9 +10,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 
-// The SDK flattens anything a handler throws into one text block, and JSON-RPC
-// errors are for protocol faults. A target failure a provider throws must
-// still reach the client as an `isError` tool result carrying the projection.
 mcpTest(
   "returns a thrown target failure as a tool result, not a JSON-RPC error",
   async ({ mcp }) => {
@@ -34,7 +31,6 @@ mcpTest(
       const client = await mcp.connect(
         createServer({ kind: "session", session }),
       );
-      // A JSON-RPC error would reject this call.
       const response = await client.callTool({
         name: "open_binary",
         arguments: { path },
@@ -49,7 +45,6 @@ mcpTest(
           offset: 32,
         },
       });
-      // The session survives the refusal and keeps answering requests.
       await expect(client.ping()).resolves.toBeDefined();
     } finally {
       await session.close();

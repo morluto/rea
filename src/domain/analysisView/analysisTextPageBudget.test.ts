@@ -265,7 +265,6 @@ it("accounts for JSON escapes, surrogate pairs, and unpaired surrogates at the b
     }),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 
-  // Lone surrogates escape to 6 JSON bytes each (step 1) and never hang at the boundary.
   const lonePrefix =
     "\u0001".repeat(Math.floor((available - 6) / 6)) +
     "a".repeat(available % 6);

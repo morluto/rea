@@ -14,7 +14,6 @@ const resolvedPatterns = [
   ["#internal/util", "src/util.mjs"],
   ["#exact", "exact.cjs"],
   ["fixture/other", "node_modules/fixture/dist/other.js"],
-  // The exact key wins even though the pattern target also exists on disk.
   ["fixture/feature", "node_modules/fixture/exact-feature.js"],
   ["#leading/ ../safe.js", " ../safe.js"],
   ["app/leading/ ../safe.js", " ../safe.js"],
@@ -116,8 +115,6 @@ const createPatternFixture = async () => {
   return root;
 };
 
-// Windows needs the bundled native controls for JavaScript analysis, and that
-// artifact is cross-built on Linux; CI runs the full lane there.
 cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
   "resolves package wildcard pattern keys through %s",
   async (surface, { cli, processes }) => {
