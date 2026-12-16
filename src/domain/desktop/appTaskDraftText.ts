@@ -686,9 +686,9 @@ export const wholeTextSuggestions = (
     }
     return climbs.get(holder);
   };
-  const placed: Placed[] = [];
+  const placed = new Set<Placed>();
   const keep = (found: Placed | undefined) => {
-    if (found !== undefined && !placed.includes(found)) placed.push(found);
+    if (found !== undefined) placed.add(found);
   };
   for (const holder of holders) keep(climb(holder));
   for (const item of items)
@@ -701,7 +701,7 @@ export const wholeTextSuggestions = (
   for (const [element, holder] of added)
     if (holder === undefined || climb(holder) === undefined)
       keep(textCheck(context, directCandidate(element), true));
-  const suggested = outermostBy(placed, ({ element }) => element).slice(
+  const suggested = outermostBy([...placed], ({ element }) => element).slice(
     0,
     place.limit.suggestions,
   );
