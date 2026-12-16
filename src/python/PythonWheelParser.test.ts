@@ -152,6 +152,27 @@ it("verifies deflated members against RECORD with each supported algorithm", asy
   expect(report.record_states.verified).toBe(8);
 });
 
+it("checks long decimal RECORD sizes even when the member hash agrees", async () => {
+  const sizes = new Map([
+    ["padded.py", "0000000000000002"],
+    ["large.py", "9007199254740991"],
+    ["overflow.py", "9007199254740992"],
+    ["match.py", "0000000000000001"],
+  ]);
+  const report = await parse(
+    await pythonWheelFixture({
+      members: Object.fromEntries([...sizes.keys()].map((name) => [name, "x"])),
+      editRecord: (rows) =>
+        rows.map(([path, hash, size]) => [path, hash, sizes.get(path) ?? size]),
+    }),
+  );
+  expect(stateOf(report, "padded.py")).toBe("size-mismatch");
+  expect(stateOf(report, "large.py")).toBe("size-mismatch");
+  expect(stateOf(report, "overflow.py")).toBe("size-mismatch");
+  expect(stateOf(report, "match.py")).toBe("verified");
+  expect(report.record_states.size_mismatch).toBe(3);
+});
+
 it("reports each way a member can disagree with RECORD", async () => {
   const report = await parse(
     await pythonWheelFixture({
