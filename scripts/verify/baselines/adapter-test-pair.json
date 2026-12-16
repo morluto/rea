@@ -20,7 +20,6 @@
   "tests/acceptance/firmwareContainersCli.test.ts + tests/boundary/mcp/firmwareContainersMcp.test.ts": 1,
   "tests/acceptance/fitImageCli.test.ts + tests/boundary/mcp/fitImageMcp.test.ts": 1,
   "tests/acceptance/goBinaryCli.test.ts + tests/boundary/mcp/goBinaryMcp.test.ts": 1,
-  "tests/acceptance/gpuAssetHeadersCli.test.ts + tests/boundary/mcp/gpuAssetHeadersMcp.test.ts": 1,
   "tests/acceptance/hexRecordsCli.test.ts + tests/boundary/mcp/hexRecordsMcp.test.ts": 1,
   "tests/acceptance/iso9660Cli.test.ts + tests/boundary/mcp/iso9660Mcp.test.ts": 1,
   "tests/acceptance/kernelModuleCli.test.ts + tests/boundary/mcp/kernelModuleMcp.test.ts": 1,
