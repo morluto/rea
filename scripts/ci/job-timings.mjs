@@ -230,7 +230,6 @@ function normalizeReport({ identity, jobs, observedAt }) {
 function normalizeJob(job) {
   const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   const startedStatus = ["in_progress", "completed"].includes(job.status);
-  // GitHub can complete an unassigned job with created_at as its started_at.
   const unassigned =
     startedStatus &&
     job.runner_id === 0 &&
