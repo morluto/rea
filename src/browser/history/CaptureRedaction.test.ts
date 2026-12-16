@@ -158,8 +158,6 @@ it("does not match a credential header name by prefix or inside another name", (
 });
 
 it("interprets a relative redirect against the recorded request URL's scheme", () => {
-  // A backslash ends the authority only for special schemes, so this userinfo
-  // exists only when the redirect resolves against the non-special request URL.
   const location = "//user\\:password@example.test/next";
   const redactor = new CaptureRedaction([], {
     request: { url: "ssh://host.example.test/start" },

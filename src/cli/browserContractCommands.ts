@@ -12,11 +12,6 @@ import {
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
-/**
- * The CLI spelling shared by browser commands that select one CDP page
- * target: `<endpoint> <targetId>`, then the contract's scope and deadline
- * options.
- */
 export const browserTargetProjection = {
   positionals: ["cdp_endpoint", "target_id"],
   fields: {
@@ -26,7 +21,6 @@ export const browserTargetProjection = {
   },
 } as const;
 
-/** Load the live browser only after admission. Offline comparisons share this registrar. */
 export const createCliBrowserProvider = async (
   environment?: Readonly<Record<string, string | undefined>>,
 ): Promise<BrowserObservationPort> => {
@@ -35,10 +29,6 @@ export const createCliBrowserProvider = async (
   return createBrowserObservationProvider(undefined, environment);
 };
 
-/**
- * Admit the contract input, then run one browser observation with a
- * disposable provider whose close the command awaits.
- */
 export const observeThroughBrowser =
   <Schema extends z.ZodType>(
     contract: { readonly name: string; readonly inputSchema: Schema },

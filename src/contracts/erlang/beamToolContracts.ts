@@ -16,7 +16,6 @@ import {
 } from "../../domain/analysisView/erlangBeamView.js";
 import { presentRootDiscriminator } from "../../domain/schemaAnnotations.js";
 
-/** Delivery selection does not change provider inputs or complete Evidence identity. */
 export const inspectErlangBeamRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     inspectErlangBeamInputSchema.extend(erlangBeamCompleteDeliveryShape),
@@ -25,7 +24,6 @@ export const inspectErlangBeamRequestSchema = presentRootDiscriminator(
   "detail",
 );
 
-/** Static BEAM inspection is independent of active native-analysis providers. */
 export const ERLANG_BEAM_TOOL_CONTRACTS = [
   {
     name: "inspect_erlang_beam",

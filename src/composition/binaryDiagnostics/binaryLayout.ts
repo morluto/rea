@@ -5,7 +5,6 @@ import {
   type HostPlatform,
 } from "../../platform/HostPlatform.js";
 
-/** Compose the offline adapter without import-time I/O or dependency acquisition. */
 export const createBinaryLayoutService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   host: HostPlatform = HOST_PLATFORM,

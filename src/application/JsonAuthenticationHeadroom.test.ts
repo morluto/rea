@@ -160,8 +160,6 @@ describe("JSON authentication headroom", () => {
           return true;
         },
       };
-      // Observe reading a row separately from examining its scalar. A width
-      // queue reads every row first; an iterator finishes each row before advancing.
       Object.defineProperty(rows, index, {
         enumerable: true,
         get: () => {

@@ -26,13 +26,11 @@ interface Call {
   readonly end?: number | null;
 }
 
-/** How the read-only pass parses response bodies and charges what it keeps of them, when a test watches either. */
 interface Bodies {
   readonly withBody?: QueryCallIo["withBody"];
   readonly retain?: (bytes: number) => void;
 }
 
-/** The read-only tools of a timeline of calls, ordinals in order; a call spans its index unless it gives its times. */
 const readOnlyOf = (
   calls: readonly Call[],
   bodies: Bodies = {},
@@ -133,7 +131,6 @@ describe("POSTs that read state", () => {
     expect(
       readOnlyOf([tunnel(["tableList"]), tunnel(["tableCreate"])]),
     ).toEqual([]);
-    // A container operation names no operation of its own.
     expect(readOnlyOf([{ ...tunnel([]), request: {} }])).toEqual([]);
     const queried = {
       method: "POST",
@@ -259,7 +256,6 @@ describe("POSTs that read state but stay writes", () => {
     expect(readOnlyOf([readMembers(["a"]), post, readMembers(["a"])])).toEqual([
       "post_ids",
     ]);
-    // Another write between explains the change, so the POST stays read-only.
     const other: Call = {
       method: "PUT",
       path: "/api/members/b",
@@ -297,7 +293,6 @@ describe("POSTs that read state but stay writes", () => {
     });
     expect(readOnlyOf([post(200), post(302)])).toEqual([]);
     expect(readOnlyOf([post(200), post(null)])).toEqual([]);
-    // A refused call changed nothing, so it does not hold the tool.
     expect(readOnlyOf([post(200), post(400)])).toEqual(["post_ids"]);
   });
 
@@ -388,11 +383,9 @@ describe("the reads either side of a POST", () => {
     expect(readOnlyOf([at(renamed, 0, 5), post, at(renamed, 40, 41)])).toEqual([
       "post_note",
     ]);
-    // A read still running when the POST began may already show its change.
     expect(readOnlyOf([at(renamed, 0, 30), post, at(renamed, 40, 41)])).toEqual(
       [],
     );
-    // A read begun before the POST ended may not show it yet, so the later read decides.
     expect(
       readOnlyOf([
         at(original, 0, 5),
@@ -401,7 +394,6 @@ describe("the reads either side of a POST", () => {
         at(renamed, 40, 41),
       ]),
     ).toEqual([]);
-    // Of the reads finished before the POST began, the one that finished last decides, not the one begun last.
     expect(
       readOnlyOf([
         at(original, 0, 9),
@@ -651,7 +643,6 @@ describe("the bodies read-only decisions compare", () => {
     tool: "post_auth_refresh",
     response: { token: "x" },
   };
-  // The change across the lookup's calls drops it on the first pass, so the refresh is checked again.
   const calls = [read(["a"]), lookup, lookup, refresh, read(["a", "b"])];
 
   it("parses each read once across a tool's calls and the passes that drop vetoed tools", () => {
@@ -698,7 +689,6 @@ describe("the bodies read-only decisions compare", () => {
       }),
     ).toEqual(["post_auth_refresh"]);
     expect([...outside]).toEqual([]);
-    // Each body is kept as its digest's hex text, charged before it is.
     expect(retained).toBeGreaterThanOrEqual(parsed.size * 64);
   });
 });

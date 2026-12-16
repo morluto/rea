@@ -60,20 +60,17 @@ const TRACE_SEED = {
   match: "exact" as const,
   case_sensitive: false,
 };
-/** Natural trace request with the producer's complete Evidence inline. */
 export const JAVASCRIPT_FEATURE_TRACE_EXAMPLE = {
   application: JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE,
   seed: TRACE_SEED,
   direction: "both" as const,
 };
 
-/** Natural version comparison with both Evidence records inline. */
 export const JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE = {
   left: JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE,
   right: reconciliationEvidence,
 };
 
-/** Historical source inventory compared with inline application Evidence. */
 export const SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE = {
   reference: createHistoricalSourceGraph({
     schema: "HistoricalSourceGraph",

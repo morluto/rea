@@ -11,27 +11,18 @@ import {
 import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
 import type { UnaccountedBytes } from "../../domain/unaccountedBytes.js";
 
-/** Magic at the start of a CArchive cookie. */
 const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
 
-/** PyInstaller 2.1+ cookie size, including the 64-byte library name. */
 export const PYINSTALLER_COOKIE_V21_BYTES = 88;
 
-/** PyInstaller 2.0 cookie size, without the library name. */
 export const PYINSTALLER_COOKIE_V20_BYTES = 24;
 
-/**
- * How far before EOF the cookie may sit. macOS code signatures are appended
- * after the cookie, and a large binary's signature hashes are larger than the
- * bootloader's own 8 KiB scan chunk, so detection uses one bounded tail.
- */
 export const PYINSTALLER_COOKIE_SEARCH_BYTES = 16 * 1024 * 1024;
 
 const MAX_TOC_BYTES = 32 * 1024 * 1024;
 const MAX_TOC_ENTRIES = 100_000;
 const TOC_HEADER_BYTES = 18;
 
-/** Observed CArchive cookie. Offsets are relative to the archive start. */
 export interface PyInstallerCookie {
   readonly layout: "2.0" | "2.1";
   readonly archiveStart: number;
@@ -65,7 +56,6 @@ const CARCHIVE_ENTRY_ROLES: ReadonlyMap<string, CArchiveEntryRole> = new Map([
   ["z", "pyz"],
 ]);
 
-/** One CArchive table entry, retaining its source code separately from the parsed role. */
 export interface CArchiveEntry {
   readonly index: number;
   readonly tocRecordOffset: number;
@@ -84,15 +74,12 @@ export interface CArchiveToc {
   readonly gaps: UnaccountedBytes;
 }
 
-/** Role-defined declarations never own local payload bytes. */
 export const isCArchiveDeclaration = (entry: CArchiveEntry): boolean =>
   entry.role === "runtime-option" || entry.role === "dependency";
 
-/** Importable Python modules and packages share headerless-code and marker semantics. */
 export const isCArchivePythonModule = (entry: CArchiveEntry): boolean =>
   entry.role === "module" || entry.role === "package";
 
-/** Completed search facts; a rejected magic copy does not establish an archive. */
 export type PyInstallerCookieObservation =
   | { readonly state: "absent" }
   | {
@@ -101,7 +88,6 @@ export type PyInstallerCookieObservation =
     }
   | { readonly state: "located"; readonly cookie: PyInstallerCookie };
 
-/** Search the bounded tail completely; acquisition failures are not negative observations. */
 export const observePyInstallerCookie = async (
   handle: FileHandle,
   fileSize: number,
@@ -142,7 +128,6 @@ export const observePyInstallerCookie = async (
   );
 };
 
-/** Read and parse the TOC that a validated cookie names. */
 export const readCArchiveToc = async (
   handle: FileHandle,
   cookie: PyInstallerCookie,
@@ -171,7 +156,6 @@ export const readCArchiveToc = async (
   return gaps.ok ? ok({ entries: parsed.value, gaps: gaps.value }) : gaps;
 };
 
-/** Parse TOC bytes. Each entry is a big-endian header plus a NUL-padded name. */
 export const parseCArchiveToc = (
   bytes: Buffer,
 ): Result<readonly CArchiveEntry[], PyInstallerFailure> => {
@@ -193,7 +177,6 @@ export const parseCArchiveToc = (
       return malformedEntry(
         "CArchive table of contents entry extends outside the table",
       );
-    // Only a framed record can exceed the retained entry allowance.
     if (entries.length >= MAX_TOC_ENTRIES)
       return err(
         pyInstallerFailure(
@@ -222,7 +205,6 @@ export const parseCArchiveToc = (
       tocRecordLength: entryLength,
       name: name.value,
       typeCode: sourceTypeCode,
-      // Other printable codes keep generic-file behavior; compression is independent.
       role: CARCHIVE_ENTRY_ROLES.get(sourceTypeCode) ?? "other",
       offset: reader.u32(offset + 4),
       compressedSize: reader.u32(offset + 8),
@@ -327,7 +309,6 @@ const decodeCArchiveName = (
     : ok(decoded);
 };
 
-/** Validate member extents and account for bytes outside them before the TOC. */
 const measureCArchiveMembers = (
   entries: readonly CArchiveEntry[],
   tocOffset: number,

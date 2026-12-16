@@ -1,6 +1,4 @@
 import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
-// Fixture-backed action coverage; real Electron verification lives in
-// `npm run verify:electron`.
 import { afterEach, expect, it, vi } from "vitest";
 import type { ElectronApplication } from "playwright-core";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -521,7 +519,6 @@ const finalState = {
   },
 };
 
-/** An application whose state read settles only when `release` runs. */
 const gatedStateApplication = () => {
   let release = (): void => undefined;
   const gate = new Promise<void>((resolve) => {

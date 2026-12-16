@@ -73,7 +73,6 @@ type IsoEntry = PositionalArtifactEntry & {
   readonly formatMetadata: Iso9660EntryMetadata;
 };
 
-// Only the stored entry can address its read plan. Inventory copies never carry it.
 const separatedExtents = new WeakMap<IsoEntry, readonly Iso9660Extent[]>();
 
 interface PendingDirectory {
@@ -86,7 +85,6 @@ interface PendingDirectory {
     | "fileUnitSize"
     | "interleaveGapSize"
   >;
-  /** The record that admitted the parent, which `..` must describe. */
   readonly parent: Iso9660DirectoryLink;
   readonly path: string;
   readonly sourcePath: string;
@@ -120,7 +118,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     super(path, "ISO 9660 image", admitted);
   }
 
-  /** Interleaved file units require a different walk from ordered extents. */
   protected override contentRefusal(
     entry: IsoEntry,
   ): ArtifactReaderFailure | undefined {
@@ -242,7 +239,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
           this.limits.record_count,
         );
     };
-    // Each step examines one record or one sector of padding, listed or not.
     let steps = 0;
     const stack: PendingDirectory[] = [
       {
@@ -300,14 +296,12 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         const child = tree.add(member, directory, used);
         if (child !== undefined) children.push(child);
       }
-      // Depth-first, with each directory's children in record order.
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
     }
     return tree;
   }
 }
 
-/** Entries and the bounds one traversal has spent. */
 class IsoTree {
   readonly entries: IsoEntry[] = [];
   readonly limitations: string[] = [];
@@ -319,10 +313,6 @@ class IsoTree {
   readonly #limits: Iso9660ReaderLimits;
   readonly #directoryBytes: Budget;
   readonly #pathBytes: Budget;
-  /**
-   * Extents may be shared; every readable file is hashed separately.
-   * Interleaved files are refused before any byte is read, so they are not charged.
-   */
   readonly #declaredBytes: Budget;
 
   constructor(
@@ -344,7 +334,6 @@ class IsoTree {
     );
   }
 
-  /** Admit a directory's extent before its bytes are read. */
   directoryExtent(directory: PendingDirectory): Iso9660Extent {
     const { record } = directory;
     if (iso9660DirectoryIsInterleaved(record))
@@ -359,7 +348,6 @@ class IsoTree {
           },
         ),
       );
-    // The bytes must be able to exist before they are charged as work.
     const extent = extentOf(record);
     this.admitExtent(extent);
     this.#directoryBytes.charge(record.dataLength, () =>
@@ -378,7 +366,6 @@ class IsoTree {
     unwrap(admitIso9660Extent(extent, this.#fileSize, this.#volumeBytes));
   }
 
-  /** List one member; a subdirectory is returned for traversal. */
   add(
     member: Iso9660Member,
     directory: PendingDirectory,
@@ -397,7 +384,6 @@ class IsoTree {
       directory.sourcePath === ""
         ? member.identifier
         : `${directory.sourcePath}/${member.identifier}`;
-    // Charge the expanded spellings before the entry retains them.
     const pathBytes =
       Buffer.byteLength(path, "utf8") + Buffer.byteLength(sourcePath, "utf8");
     this.#pathBytes.charge(pathBytes, () =>

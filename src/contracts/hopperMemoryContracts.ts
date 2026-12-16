@@ -12,7 +12,6 @@ import {
   validateBytePattern,
 } from "../domain/native/bytePattern.js";
 
-/** Hopper memory and file-mapping contracts. */
 export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
   {
     name: "search_bytes",
