@@ -10,6 +10,7 @@ interface TaskOptions {
   readonly sentId?: boolean;
   /** A third create, whose subscription names this task rather than its own. */
   readonly thirdSubscribes?: number;
+  readonly thirdCreate?: boolean;
   /** The first create's `identifier`, when not `#` and its index. */
   readonly firstIdentifier?: string;
   /** Whether lists show each task's subscription, as item reads do. */
@@ -89,7 +90,9 @@ const taskRows = (options: TaskOptions = {}): TimedCaptureRow[] => {
     ["POST", "/api/projects/5/tasks", second, 201, sent(second)],
     ["GET", "/api/tasks/21", secondRead],
     ["GET", "/api/tasks", [...seeds, firstRead, secondRead].map(listed)],
-    ...(options.thirdSubscribes === undefined && options.staleThird !== true
+    ...(options.thirdCreate !== true &&
+    options.thirdSubscribes === undefined &&
+    options.staleThird !== true
       ? []
       : thirdRows(
           made(22, 17, "Paint the gallery rail", 8),
@@ -121,6 +124,10 @@ const thirdRows = (
 
 /** Vikunja's two task creates, each read back with a made subscription, then the list. */
 export const COUNTED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows();
+
+export const THREE_COUNTED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
+  thirdCreate: true,
+});
 
 /** As COUNTED_TASK_ROWS, through a bulk path whose body and answer wrap the one task in `tasks`. */
 export const BULK_TASK_ROWS: readonly TimedCaptureRow[] = COUNTED_TASK_ROWS.map(
