@@ -257,6 +257,42 @@ cliTest(
         inventory.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,
       );
+      // Compare every occurrence fact (ramdisk compression, child source
+      // locations, per-entry metadata) and the node digests.
+      const occurrenceFacts = (graph: typeof cliGraph | typeof inventory) =>
+        graph.occurrences
+          .map(
+            ({
+              logical_path,
+              artifact_format,
+              hash_status,
+              source_location,
+              format_metadata,
+            }) => ({
+              logical_path,
+              artifact_format,
+              hash_status,
+              source_location,
+              format_metadata,
+            }),
+          )
+          .toSorted((left, right) =>
+            left.logical_path.localeCompare(right.logical_path),
+          );
+      expect(occurrenceFacts(cliGraph)).toEqual(occurrenceFacts(inventory));
+      expect(
+        cliGraph.occurrences.find((row) => row.logical_path === "ramdisk")
+          ?.format_metadata,
+      ).toMatchObject({ compression: "gzip" });
+      expect(
+        cliGraph.occurrences.find((row) => row.logical_path === "signature")
+          ?.source_location,
+      ).toEqual({ offset: 12288, length: signature.length });
+      expect(cliGraph.nodes).toContainEqual(
+        expect.objectContaining({
+          sha256: createHash("sha256").update(ramdisk).digest("hex"),
+        }),
+      );
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
