@@ -198,20 +198,22 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   }
 
   /** Close only the underlying MCP protocol/transport without running registered hooks. */
-  protected closeProtocol(): Promise<void> {
+  protected async closeProtocol(): Promise<void> {
     return super.close();
   }
 
   /** Settle all registered close hooks without closing the underlying transport. */
   protected async closeRegisteredHooks(): Promise<void> {
     if (this.closeHooks.length === 0) return;
-    await this.settleCloseTasks(this.closeHooks.map((hook) => hook.close()));
+    await this.settleCloseTasks(
+      this.closeHooks.map(async (hook) => hook.close()),
+    );
   }
 
   override async close(): Promise<void> {
     await this.settleCloseTasks([
-      super.close(),
-      ...this.closeHooks.map((hook) => hook.close()),
+      this.closeProtocol(),
+      ...this.closeHooks.map(async (hook) => hook.close()),
     ]);
   }
 
