@@ -155,7 +155,20 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         : [
             `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
           ]),
-      ...godotPckByteAccountLimitations(header, directoryEnd, entries),
+      ...(await godotPckByteAccountLimitations(
+        header,
+        directoryEnd,
+        entries,
+        (length) =>
+          readArtifactFileBytes(
+            "godot-pck",
+            handle,
+            directoryEnd,
+            length,
+            header.pack_end,
+            signal,
+          ),
+      )),
     ];
     await this.verifyCarrier(signal);
     return {
