@@ -39,6 +39,8 @@ const METADATA_FIELDS: Readonly<
 };
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
+/** UniFFI 0.25 changed the UDL scaffold prefix from the namespace to the crate. */
+const FIRST_CRATE_SCOPED_CONTRACT_VERSION = 24;
 
 // The shared native readers name 32-bit x86 `386`.
 const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
@@ -249,9 +251,18 @@ export const decodeUniffiLibrary = (
     names.add(name);
     namespaceIndex.add(name);
   };
-  for (const { name } of exports) {
-    const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
-    if (contract?.[1] !== undefined) addNamespace(contract[1]);
+  const contracts = new Map<string, number | null>();
+  let unreadableConstants = 0;
+  for (const { name, address } of exports) {
+    const namespace = /^ffi_(.+)_uniffi_contract_version$/u.exec(name)?.[1];
+    if (namespace === undefined) continue;
+    addNamespace(namespace);
+    const version = constantReturn(
+      bytesAt(address, BODY_WINDOW_BYTES),
+      architecture,
+    );
+    if (version === null) unreadableConstants += 1;
+    contracts.set(namespace, version);
   }
   /**
    * The known namespace `name` starts with after `prefix`: the longest one
@@ -292,7 +303,7 @@ export const decodeUniffiLibrary = (
   const upperNamespaces = new PrefixIndex(upperNames.keys());
 
   interface Draft {
-    contract: number | null;
+    readonly contract: number | null;
     metadata: UniffiNamespace["metadata"];
     callables: {
       kind: string;
@@ -308,7 +319,7 @@ export const decodeUniffiLibrary = (
     ordered.map((name) => [
       name,
       {
-        contract: null,
+        contract: contracts.get(name) ?? null,
         metadata: [],
         callables: [],
         checksums: new Map(),
@@ -338,7 +349,6 @@ export const decodeUniffiLibrary = (
   let unreadableMetadata = 0;
   let unsupportedMetadata = 0;
   let unassignedMetadata = 0;
-  let unreadableConstants = 0;
   let ambiguousOwners = 0;
 
   for (const { name, address } of exports) {
@@ -349,12 +359,20 @@ export const decodeUniffiLibrary = (
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
-      // Scaffolding symbols, and so the namespaces above, carry the crate
-      // name, which can differ from the UDL namespace these buffers also hold.
+      const crate = decoded.fields.crate_name ?? decoded.fields.module_path;
+      const udlNamespace =
+        decoded.kind === "namespace" ? decoded.fields.name : undefined;
+      const legacyVersion =
+        udlNamespace === undefined ? null : contracts.get(udlNamespace);
+      const crateVersion = crate === undefined ? null : contracts.get(crate);
+      // A legacy UDL contract uses the older namespace-scoped
+      // spelling. A verified modern crate takes precedence in mixed libraries.
       const owner =
-        decoded.fields.crate_name ??
-        decoded.fields.module_path ??
-        metadataOwner(name);
+        legacyVersion != null &&
+        legacyVersion < FIRST_CRATE_SCOPED_CONTRACT_VERSION &&
+        (crateVersion ?? legacyVersion) < FIRST_CRATE_SCOPED_CONTRACT_VERSION
+          ? udlNamespace
+          : (crate ?? metadataOwner(name));
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
@@ -369,14 +387,7 @@ export const decodeUniffiLibrary = (
     if (namespace === undefined) continue;
     const draft = drafts.get(namespace)!;
     uniffiExports += 1;
-    if (name === `ffi_${namespace}_uniffi_contract_version`) {
-      draft.contract = constantReturn(
-        bytesAt(address, BODY_WINDOW_BYTES),
-        architecture,
-      );
-      if (draft.contract === null) unreadableConstants += 1;
-      continue;
-    }
+    if (name === `ffi_${namespace}_uniffi_contract_version`) continue;
     if (name.startsWith(`ffi_${namespace}_`)) {
       draft.runtime += 1;
       continue;

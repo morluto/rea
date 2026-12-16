@@ -241,6 +241,44 @@ it("files NAMESPACE and UDL_FILE buffers under their crate when the UDL namespac
   expect(decoded.limitations).toEqual([]);
 });
 
+it.each([
+  [22, false, "arithmetic"],
+  [22, true, "arithmetic"],
+  [24, true, "arithmetical"],
+] as const)(
+  "resolves a legacy UDL name with crate contract %i and scaffold present %s",
+  (crateContract, hasCrate, expectedOwner) => {
+    const { exports, read } = library([
+      {
+        name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+        bytes: metadata(6, "arithmetical", "arithmetic"),
+      },
+      {
+        name: "ffi_arithmetic_uniffi_contract_version",
+        bytes: x86Return32(22),
+      },
+      ...(hasCrate
+        ? [
+            {
+              name: "ffi_arithmetical_uniffi_contract_version",
+              bytes: x86Return32(crateContract),
+            },
+          ]
+        : []),
+    ]);
+    const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+    const owners = decoded.namespaces.filter(
+      (namespace) => namespace.metadata.length > 0,
+    );
+    expect(owners.map(({ name }) => name)).toEqual([expectedOwner]);
+    expect(owners[0]?.metadata[0]?.fields).toEqual({
+      crate_name: "arithmetical",
+      name: "arithmetic",
+    });
+    expect(decoded.coverage.status).toBe("complete");
+  },
+);
+
 it("lists unknown shapes and other metadata kinds without guessing", () => {
   const { exports, read } = library([
     { name: "ffi_tool_uniffi_contract_version", bytes: x86Return32(29) },
