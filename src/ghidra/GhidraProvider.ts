@@ -613,8 +613,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         baseProfile.parameters.elf_image_base !== undefined ||
         baseProfile.parameters.psp_extension !== undefined ||
         seeds.value !== undefined ||
-        this.config.ghidraLanguageOverride !== undefined ||
-        this.config.ghidraDisabledAnalyzers !== undefined)
+        this.config.ghidraLanguageOverride !== undefined)
     )
       return err(
         new ConfigurationError(
