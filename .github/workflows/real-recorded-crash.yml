@@ -50,6 +50,11 @@ jobs:
         shell: bash
         run: |
           packages=(--yes --no-install-recommends ca-certificates git python3-venv gcc libc6-dev strace gdb)
+          # The container clears the default archive when APT refreshes its indexes.
+          apt_archives=$(mktemp -d "${TMPDIR:-/tmp}/rea-crash-apt.XXXXXXXXXX")
+          trap 'rm -rf -- "$apt_archives"' EXIT
+          chmod 0755 "$apt_archives"
+          archive_options=(-o "Dir::Cache::archives=$apt_archives")
           os_release="${REA_OS_RELEASE:-/etc/os-release}"
           is_ubuntu_noble=false
           if [ -r "$os_release" ]; then
@@ -77,7 +82,7 @@ jobs:
             stage="index refresh"
             bounded_apt "$refresh_timeout" -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update || return "$?"
             stage="package download"
-            bounded_apt 180 -o Acquire::Retries=2 --download-only install "${packages[@]}"
+            bounded_apt 180 "${archive_options[@]}" -o Acquire::Retries=2 --download-only install "${packages[@]}"
           }
           fail_acquisition() {
             echo "::error::Recorded-crash APT ${stage} failed (exit $1)"
@@ -97,7 +102,7 @@ jobs:
             done
             acquire_packages || fail_acquisition "$?"
           }
-          apt-get --no-download install "${packages[@]}"
+          apt-get "${archive_options[@]}" --no-download install "${packages[@]}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

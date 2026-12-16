@@ -298,7 +298,7 @@
 
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
 
-- Retry recorded-crash qualification on the Ubuntu Azure archive when a package download fails after refreshing the indexes.
+- Retry failed recorded-crash APT acquisition on the Ubuntu Azure archive and reuse packages already downloaded.
 
 - Report AgentEnv guest-file admission as launch-derived host capacity, preserving heap restart recovery and change-first retry semantics. [#19497](https://github.com/morluto/rea/pull/19497). Thanks @mertkayacs.
 

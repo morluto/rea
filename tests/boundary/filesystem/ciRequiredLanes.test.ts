@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -301,7 +301,11 @@ it.skipIf(process.platform === "win32").each([
     const aptRoot = join(root, "apt");
     const sourcesDir = join(aptRoot, "sources.list.d");
     const ubuntuSources = join(sourcesDir, "ubuntu.sources");
+    const defaultArchive = join(aptRoot, "archives");
+    const privateArchiveParent = join(root, "apt archives");
     await mkdir(sourcesDir, { recursive: true });
+    await mkdir(defaultArchive);
+    await mkdir(privateArchiveParent);
     await writeFile(
       osRelease,
       distro === "noble"
@@ -340,6 +344,8 @@ it.skipIf(process.platform === "win32").each([
       mode=$1
       REA_OS_RELEASE=$2
       REA_APT_SOURCES_ROOT=$3
+      default_archive=$4
+      export TMPDIR="$5"
       refresh_calls=0
       unset SECONDS
       SECONDS=0
@@ -350,8 +356,15 @@ it.skipIf(process.platform === "win32").each([
       }
       record_stage() { printf '%s %s\\n' "$1" "\${apt_timeout:-untimed}"; }
       apt-get() {
+        local archives="$default_archive" option
+        for option in "$@"; do
+          if [[ "$option" == Dir::Cache::archives=* ]]; then
+            archives=\${option#Dir::Cache::archives=}
+          fi
+        done
         case " $* " in
           *" update "*)
+            rm -f -- "$default_archive/dependency.deb"
             refresh_calls=$((refresh_calls + 1))
             record_stage refresh
             case "$mode" in
@@ -376,15 +389,24 @@ it.skipIf(process.platform === "win32").each([
             if [[ $mode == noble-download-fail ]]; then return 100; fi
             if [[ $mode == noble-download-fallback ]] &&
               ! grep -Fq azure.archive.ubuntu.com "$REA_APT_SOURCES_ROOT/sources.list.d/ubuntu.sources"; then
+              printf "verified package" > "$archives/dependency.deb" || return 96
               SECONDS=$((SECONDS + 100))
               return 100
+            fi
+            if [[ $mode == noble-download-fallback && ! -f "$archives/dependency.deb" ]]; then
+              return 96
             fi
             if [[ $mode == noble-budget-exhausted ]]; then
               SECONDS=$((SECONDS + 180))
               return 100
             fi
             ;;
-          *" --no-download "*) record_stage install ;;
+          *" --no-download "*)
+            if [[ $mode == noble-download-fallback && ! -f "$archives/dependency.deb" ]]; then
+              return 96
+            fi
+            record_stage install
+            ;;
           *) record_stage unexpected-install ;;
         esac
       }
@@ -397,12 +419,15 @@ it.skipIf(process.platform === "win32").each([
       mode,
       osRelease,
       aptRoot,
+      defaultArchive,
+      privateArchiveParent,
     ])
       .then(({ stdout }) => ({ code: 0, stdout }))
       .catch((cause: unknown) =>
         z.object({ code: z.number(), stdout: z.string() }).parse(cause),
       );
     expect(outcome.code).toBe(code);
+    expect(await readdir(privateArchiveParent)).toEqual([]);
     const lines = outcome.stdout.trim().split("\n");
     expect(lines.filter((line) => !line.startsWith("::error::"))).toEqual(
       expected,
