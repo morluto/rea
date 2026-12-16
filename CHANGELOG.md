@@ -171,8 +171,6 @@
 
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
-- Exclude jobs with no observed runner start from CI queue and execution timing aggregates, while retaining their original timestamps.
-
 - Require complete qualification job history and known rerun attempts before resuming release recovery. [#19927](https://github.com/morluto/rea/pull/19927). Thanks @ShuaixinHuang01.
 
 - Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
@@ -329,6 +327,8 @@
 - Report storage seeding coverage as unknown when browser scenario capture discovers a popup during final cleanup. [#5421](https://github.com/morluto/rea/issues/5421).
 
 - Keep caller cancellation from being lost during a capture delay or replaced by a late Playwright result. [#19650](https://github.com/morluto/rea/pull/19650). Thanks @ShuaixinHuang01.
+
+- Exclude jobs with no observed runner start from CI queue and execution timing aggregates, while retaining their original timestamps.
 
 - Preserve browser network completions and reported durations when the request start is outside the supported timestamp range.
 
