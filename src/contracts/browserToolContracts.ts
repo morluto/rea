@@ -337,6 +337,7 @@ export const BROWSER_TOOL_CONTRACTS = [
         writesFilesystem: true,
         launchesProcess: true,
         executesForeignCode: true,
+        idempotent: false,
       }),
     ),
     description:
