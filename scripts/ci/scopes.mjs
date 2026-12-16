@@ -220,6 +220,7 @@ const PATH_SCOPES = {
     "docs/guides/apple/image4-containers.md",
     "src/artifacts/ApplePefArtifactReader*.ts",
     "src/domain/apple/pef*.ts",
+    "src/domain/formatMetadata/applePefMetadata.ts",
     "docs/guides/apple/pef-containers.md",
     "src/artifacts/MqlProgramArtifactReader*.ts",
     "src/domain/mqlProgram*.ts",

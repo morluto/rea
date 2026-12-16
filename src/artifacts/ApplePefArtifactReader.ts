@@ -1,9 +1,9 @@
 import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
-import type {
-  ApplePefEntryMetadata,
-  ApplePefMetadata,
-} from "../domain/formatMetadata/firmwareMetadata.js";
-import { applePefMetadataSchema } from "../domain/formatMetadata/firmwareMetadata.js";
+import {
+  applePefMetadataSchema,
+  type ApplePefEntryMetadata,
+  type ApplePefMetadata,
+} from "../domain/formatMetadata/applePefMetadata.js";
 import {
   PEF_LOADER_BYTES_LIMIT,
   PEF_SECTION_COUNT_LIMIT,

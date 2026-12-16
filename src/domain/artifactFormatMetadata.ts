@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
+} from "./formatMetadata/applePefMetadata.js";
+import {
   dotnetAssemblyMetadataSchema,
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
@@ -70,8 +74,6 @@ import {
   hexRecordsMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
-  applePefEntryMetadataSchema,
-  applePefMetadataSchema,
   mcubootEntryMetadataSchema,
   mcubootMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -604,10 +606,6 @@ const declarationsByKind: {
   },
   "apple-img4-entry":
     "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
-  "apple-pef":
-    "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
-  "apple-pef-entry":
-    "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
   /**
    * Payload interpretation and sharing declarations, independent of FIT
    * placement: the image's name, index and data position are layout.
@@ -626,6 +624,10 @@ const declarationsByKind: {
     ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
+  "apple-pef":
+    "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
+  "apple-pef-entry":
+    "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
 };
 
 /** Kinds whose declarations artifact comparison compares, in table order. */
