@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isSubpathExportsObject,
-  isWildcardPackageTarget,
+  packageExportMembers,
   resolveEntryPoint,
   resolveNodeFileEntry,
-  selectableConditionKeys,
   NODE_FILE_CANDIDATES,
   NODE_INDEX_CANDIDATES,
 } from "./nodePackageEntry.js";
@@ -57,48 +55,109 @@ describe("resolveNodeFileEntry", () => {
   });
 });
 
-describe("isSubpathExportsObject", () => {
-  it("classifies a leading subpath key as a subpath map", () => {
-    expect(isSubpathExportsObject(["."])).toBe(true);
-    expect(isSubpathExportsObject(["./feature", "./other"])).toBe(true);
+describe("packageExportMembers", () => {
+  const read = (value: unknown, limits = { maxMembers: 64, maxDepth: 8 }) =>
+    packageExportMembers(value, limits);
+  const members = (value: unknown) => [...read(value).members];
+
+  // Each outcome was observed from Node 24.22.1 resolving the same manifest.
+  it.each([
+    ["an empty default", { default: {}, node: "./z.js" }, ["z.js"]],
+    [
+      "an unmatched default",
+      { default: { browser: "./a.js" }, node: "./z.js" },
+      ["a.js", "z.js"],
+    ],
+    [
+      "an array of unmatched defaults",
+      { default: [{}], node: "./z.js" },
+      ["z.js"],
+    ],
+  ])("keeps the branch after %s, which Node moves past", (_, value, expected) =>
+    expect(members(value)).toEqual(expected),
+  );
+
+  it.each([
+    ["a path", { default: "./a.js", node: "./z.js" }, ["a.js"]],
+    [
+      "a nested default path",
+      { default: { default: "./a.js" }, node: "./z.js" },
+      ["a.js"],
+    ],
+    ["null", { default: null, node: "./z.js" }, []],
+    ["an empty array", { default: [], node: "./z.js" }, []],
+    ["an invalid target", { default: "a.js", node: "./z.js" }, []],
+  ])("drops the branch after a default of %s", (_, value, expected) =>
+    expect(members(value)).toEqual(expected),
+  );
+
+  it.each([
+    ["a path", ["./a.js", "./z.js"], ["a.js"]],
+    ["null", [null, "./z.js"], ["z.js"]],
+    ["a target without ./", ["a.js", "./z.js"], ["z.js"]],
+    ["a node_modules target", ["./node_modules/a.js", "./z.js"], ["z.js"]],
+    ["an escaping target", ["./../a.js", "./z.js"], ["z.js"]],
+    ["an encoded escape", ["./%2e%2e/a.js", "./z.js"], ["z.js"]],
+    [
+      "a condition that may not match",
+      [{ browser: "./a.js" }, "./z.js"],
+      ["a.js", "z.js"],
+    ],
+  ])("reads an array that starts with %s", (_, value, expected) =>
+    expect(members(value)).toEqual(expected),
+  );
+
+  it("exposes every subpath and names members as Node's URL does", () => {
+    expect(
+      members({
+        ".": "./index.js",
+        "./spaced": "./lib%20x.js",
+        "./query": "./q.js?v=1",
+        "./hidden": null,
+      }),
+    ).toEqual(["index.js", "lib x.js", "q.js"]);
   });
 
-  it("classifies a leading condition name as a conditions object", () => {
-    expect(isSubpathExportsObject(["import", "require"])).toBe(false);
-    expect(isSubpathExportsObject(["default", "node"])).toBe(false);
+  it("leaves a pattern target unresolved instead of naming a literal *", () => {
+    expect(read({ "./*": "./dist/*.js" })).toMatchObject({
+      members: new Set(),
+      unresolvedPattern: true,
+    });
   });
 
-  it("treats an empty object as a subpath map that exposes nothing", () => {
-    expect(isSubpathExportsObject([])).toBe(true);
-  });
-});
+  it.each([
+    ["mixed subpath and condition keys", { ".": "./a.js", node: "./b.js" }],
+    ["a numeric condition key", { 0: "./a.js", node: "./b.js" }],
+  ])("exposes nothing from %s", (_, value) =>
+    expect(read(value)).toMatchObject({
+      members: new Set(),
+      invalidConfiguration: true,
+    }),
+  );
 
-describe("selectableConditionKeys", () => {
-  it("stops at the first default, since no later branch can be selected", () => {
-    expect(selectableConditionKeys(["import", "default", "node"])).toEqual([
-      "import",
-      "default",
-    ]);
-  });
-
-  it("keeps every key when there is no default", () => {
-    expect(selectableConditionKeys(["import", "require"])).toEqual([
-      "import",
-      "require",
-    ]);
-  });
-
-  it("drops conditions that follow a leading default", () => {
-    expect(selectableConditionKeys(["default", "node"])).toEqual(["default"]);
-  });
-});
-
-describe("isWildcardPackageTarget", () => {
-  it("marks a subpath pattern target as a wildcard", () => {
-    expect(isWildcardPackageTarget("./dist/*.js")).toBe(true);
+  it("reports the limit that stopped the walk", () => {
+    const value = { a: "./a.js", b: { c: "./c.js" } };
+    expect(read(value, { maxMembers: 1, maxDepth: 8 })).toMatchObject({
+      members: new Set(["a.js"]),
+      memberLimitReached: true,
+      depthLimitReached: false,
+    });
+    expect(read(value, { maxMembers: 64, maxDepth: 1 })).toMatchObject({
+      members: new Set(["a.js"]),
+      memberLimitReached: false,
+      depthLimitReached: true,
+    });
   });
 
-  it("treats a fully specified target as concrete", () => {
-    expect(isWildcardPackageTarget("./dist/index.js")).toBe(false);
+  it("keeps a branch whose earlier default is too deep to read", () => {
+    expect(
+      members({ default: { default: { default: "./a.js" } }, node: "./z.js" }),
+    ).toEqual(["a.js"]);
+    expect([
+      ...read(
+        { default: { default: { default: "./a.js" } }, node: "./z.js" },
+        { maxMembers: 64, maxDepth: 2 },
+      ).members,
+    ]).toEqual(["z.js"]);
   });
 });

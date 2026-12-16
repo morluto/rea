@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,11 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { canonicalizeArtifactSchema } from "../domain/canonicalize/canonicalizeArtifact.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  canonicalizeArtifactSchema,
+  MAX_CANONICALIZE_FILE_BYTES,
+} from "../domain/canonicalize/canonicalizeArtifact.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { CanonicalizeProvider } from "./CanonicalizeProvider.js";
 
@@ -149,13 +153,49 @@ describe("canonicalize provider over real files", () => {
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
   });
 
-  it("refuses an input beyond the caller-selected read budget", async () => {
+  const refusal = async (path: string, max_file_bytes?: number) => {
+    const result = await run(
+      path,
+      max_file_bytes === undefined ? {} : { max_file_bytes },
+    );
+    if (result.ok) throw new Error("Expected a file-size refusal");
+    if (!(result.error instanceof AnalysisResourceConstraintError))
+      throw result.error;
+    return result.error;
+  };
+
+  it("reports the measured size against the read budget that refused it", async () => {
     const root = await createTestTempDirectory("rea-canonicalize-oversize-");
     const path = join(root, "big.bin");
     await writeFile(path, Buffer.alloc(512, 0x00));
-    const result = await run(path, { max_file_bytes: 64 });
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    const error = await refusal(path, 64);
+    expect(error.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: 64,
+      required_value: 512,
+      minimum: 64,
+      maximum: MAX_CANONICALIZE_FILE_BYTES,
+    });
+    expect(error.retryable).toBe(false);
+    // The reported requirement is a budget the next call accepts.
+    expect((await run(path, { max_file_bytes: 512 })).ok).toBe(true);
+  });
+
+  it("names the ceiling, not the budget, for a file no budget admits", async () => {
+    const root = await createTestTempDirectory("rea-canonicalize-ceiling-");
+    const path = join(root, "huge.bin");
+    await writeFile(path, "");
+    await truncate(path, MAX_CANONICALIZE_FILE_BYTES + 1);
+    const error = await refusal(path);
+    expect(error.limit).toBeUndefined();
+    expect(error.fixedAllowance).toMatchObject({
+      kind: "input",
+      limit: MAX_CANONICALIZE_FILE_BYTES,
+      unit: "bytes",
+    });
+    expect(projectAnalysisError(error).remediation.action).not.toMatch(
+      /raise|increase/iu,
+    );
   });
 });

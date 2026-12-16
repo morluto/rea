@@ -1,10 +1,13 @@
+import { isRecord } from "../kernel/isRecord.js";
+import { percentDecodeUrlPath } from "./artifactPathSyntax.js";
+
 /**
- * The one owner of Node's CommonJS entry-point resolution: given a declared
- * package.json `main`-style specifier and a package's member paths, the member
- * Node would load. VSIX extensions and ASAR archives both resolve their `main`
- * through this, so a declared entry resolves identically wherever a package's
- * members are modeled as a path set; each format only normalizes its specifier
- * into that member namespace first.
+ * Owner of how Node reads a package's declared entries, over member paths alone:
+ * the CommonJS lookup a `main`-style specifier gets, the targets Node refuses,
+ * and the members an `exports` value can load. VSIX extensions and ASAR archives
+ * share the lookup, and the JavaScript path resolver shares the target rules, so
+ * a declared entry reads the same wherever it is found. Each format normalizes
+ * its specifier into its own member namespace first.
  */
 
 /**
@@ -62,36 +65,196 @@ export const resolveNodeFileEntry = (
 };
 
 /**
- * Whether a package.json `exports`/`imports` object is a subpath map rather than
- * a conditions object. Node never mixes the two in one object: a subpath map's
- * keys are subpaths beginning with `.` (`"."`, `"./feature"`, `"./*"`), while a
- * conditions object's keys are condition names (`import`, `node`, `default`).
- * The first key settles it. An empty object is neither; it exposes nothing, so
- * treating it as a subpath map (visit its — no — keys) is correct.
+ * Whether a raw `exports`/`imports` segment is one Node refuses. Node checks
+ * the declared segments before URL normalization, so encoded names are compared
+ * decoded; full URL decoding follows target selection.
  */
-export const isSubpathExportsObject = (keys: readonly string[]): boolean =>
-  keys[0]?.startsWith(".") ?? true;
+export const isForbiddenPackageSegment = (raw: string): boolean => {
+  const segment = raw.replace(/%[0-9a-f]{2}/giu, (encoded) =>
+    String.fromCharCode(Number.parseInt(encoded.slice(1), 16)),
+  );
+  return (
+    segment === "." ||
+    segment === ".." ||
+    segment.toLowerCase() === "node_modules"
+  );
+};
 
-/**
- * The condition branches that may still be selected from a conditions object,
- * in declared order. Node resolves a conditions object to the FIRST matching
- * condition in order, and the `default` condition always matches — so no branch
- * after the first `default` can ever be selected. Returns every key through the
- * first `default` (all of them when there is none), so a consumer enumerating
- * reachable targets does not count a branch Node can never reach.
- */
-export const selectableConditionKeys = (
-  keys: readonly string[],
-): readonly string[] => {
-  const terminal = keys.indexOf("default");
-  return terminal === -1 ? keys : keys.slice(0, terminal + 1);
+/** The first segment Node refuses in a `./`-relative package target. */
+export const forbiddenPackageTargetSegment = (
+  target: string,
+): string | undefined =>
+  target
+    .slice(2)
+    .split(/[\\/]/u)
+    .find((raw) => isForbiddenPackageSegment(raw));
+
+/** Node refuses a conditions object holding an array-index key. */
+export const isNumericConditionKey = (key: string): boolean => {
+  const numeric = Number(key);
+  return String(numeric) === key && numeric >= 0 && numeric < 0xffff_ffff;
+};
+
+/** A private base that only decides whether a target stays inside its package. */
+const PACKAGE_ROOT_URL = new URL("file:///package/");
+
+/** The URL an `exports` string target names, or null when Node refuses it. */
+const exportTargetUrl = (target: string): URL | null => {
+  if (
+    !target.startsWith("./") ||
+    forbiddenPackageTargetSegment(target) !== undefined
+  )
+    return null;
+  const url = new URL(target, PACKAGE_ROOT_URL);
+  return url.pathname.startsWith(PACKAGE_ROOT_URL.pathname) ? url : null;
+};
+
+/** The package member a target URL loads, or null when it can load no file. */
+const exportTargetMember = (url: URL): string | null => {
+  const path = url.pathname.slice(PACKAGE_ROOT_URL.pathname.length);
+  return path === "" || path.endsWith("/") || /%(?:2f|5c)/iu.test(path)
+    ? null
+    : percentDecodeUrlPath(path);
 };
 
 /**
- * Whether a package target is a subpath pattern. Node expands a `*` in an
- * `exports`/`imports` target only against a concrete request, so static
- * analysis cannot resolve it to one member and must leave it unresolved rather
- * than record a literal `*` path that names no file.
+ * Whether Node can move past a target when the active conditions are unknown.
+ * It moves past an unmatched target in both objects and arrays, but past a
+ * refused one (null, an invalid target, an empty array) only in arrays. It never
+ * moves past a selected path or an object it refuses to read.
  */
-export const isWildcardPackageTarget = (target: string): boolean =>
-  target.includes("*");
+interface TargetOutcome {
+  readonly canMiss: boolean;
+  readonly canRefuse: boolean;
+}
+const SETTLED: TargetOutcome = { canMiss: false, canRefuse: false };
+const REFUSED: TargetOutcome = { canMiss: false, canRefuse: true };
+const UNEXAMINED: TargetOutcome = { canMiss: true, canRefuse: true };
+
+export interface PackageExportLimits {
+  readonly maxMembers: number;
+  /** Maximum nested objects and arrays walked. */
+  readonly maxDepth: number;
+}
+
+export interface PackageExportMembers {
+  /** Members some request can load under some set of active conditions. */
+  readonly members: ReadonlySet<string>;
+  /** A `*` target was selectable; it names members only for a concrete request. */
+  readonly unresolvedPattern: boolean;
+  /** Node refuses an object here that mixes key kinds or has a numeric key. */
+  readonly invalidConfiguration: boolean;
+  readonly memberLimitReached: boolean;
+  readonly depthLimitReached: boolean;
+}
+
+/**
+ * Every member a package.json `exports` value can load, whatever the request
+ * and active conditions. Resolving one request to one target belongs to the
+ * JavaScript path resolver; this answers which members are loadable at all, so
+ * it never drops a member Node could load. A branch is dropped only when no
+ * choice of conditions reaches it:
+ *
+ * - An object takes its first active condition that matches. `default` is always
+ *   active, so later keys are dead once its target always settles. A `default`
+ *   that can go unmatched, such as `{}`, leaves them live.
+ * - An array takes its first entry that yields a path, so later entries are dead
+ *   once one always does.
+ *
+ * Conditions are read independently, so a name tested twice on one path can keep
+ * a branch that no single set of conditions selects.
+ */
+export const packageExportMembers = (
+  exportsValue: unknown,
+  limits: PackageExportLimits,
+): PackageExportMembers => {
+  const members = new Set<string>();
+  let unresolvedPattern = false;
+  let invalidConfiguration = false;
+  let memberLimitReached = false;
+  let depthLimitReached = false;
+
+  const visitString = (target: string): TargetOutcome => {
+    const url = exportTargetUrl(target);
+    if (url === null) return REFUSED;
+    if (target.includes("*")) {
+      unresolvedPattern = true;
+      return SETTLED;
+    }
+    const member = exportTargetMember(url);
+    if (member === null || members.has(member)) return SETTLED;
+    if (members.size >= limits.maxMembers) memberLimitReached = true;
+    else members.add(member);
+    return SETTLED;
+  };
+
+  const visitArray = (
+    entries: readonly unknown[],
+    depth: number,
+  ): TargetOutcome => {
+    if (entries.length === 0) return REFUSED;
+    let canMiss = true;
+    let canRefuse = false;
+    for (const entry of entries) {
+      if (memberLimitReached) return UNEXAMINED;
+      const outcome = visit(entry, depth);
+      if (!outcome.canMiss && !outcome.canRefuse) return SETTLED;
+      canMiss &&= outcome.canMiss;
+      canRefuse ||= outcome.canRefuse;
+    }
+    return { canMiss, canRefuse };
+  };
+
+  const visitConditions = (
+    conditions: Readonly<Record<string, unknown>>,
+    depth: number,
+  ): TargetOutcome => {
+    const keys = Object.keys(conditions);
+    if (keys.some(isNumericConditionKey)) {
+      invalidConfiguration = true;
+      return SETTLED;
+    }
+    let canRefuse = false;
+    for (const key of keys) {
+      if (memberLimitReached) return UNEXAMINED;
+      // A condition name cannot start with `.`; only the root maps subpaths.
+      if (key.startsWith(".")) continue;
+      const outcome = visit(conditions[key], depth);
+      canRefuse ||= outcome.canRefuse;
+      if (key === "default" && !outcome.canMiss)
+        return { canMiss: false, canRefuse };
+    }
+    return { canMiss: true, canRefuse };
+  };
+
+  const visit = (target: unknown, depth: number): TargetOutcome => {
+    if (typeof target === "string") return visitString(target);
+    if (!isRecord(target) && !Array.isArray(target)) return REFUSED;
+    if (depth >= limits.maxDepth) {
+      depthLimitReached = true;
+      return UNEXAMINED;
+    }
+    return Array.isArray(target)
+      ? visitArray(target, depth + 1)
+      : visitConditions(target, depth + 1);
+  };
+
+  const rootKeys = isRecord(exportsValue) ? Object.keys(exportsValue) : [];
+  const subpaths = rootKeys.filter((key) => key.startsWith("."));
+  if (isRecord(exportsValue) && subpaths.length > 0) {
+    if (subpaths.length < rootKeys.length) invalidConfiguration = true;
+    else
+      for (const key of subpaths) {
+        if (memberLimitReached) break;
+        visit(exportsValue[key], 1);
+      }
+  } else if (exportsValue !== undefined) visit(exportsValue, 0);
+
+  return {
+    members,
+    unresolvedPattern,
+    invalidConfiguration,
+    memberLimitReached,
+    depthLimitReached,
+  };
+};

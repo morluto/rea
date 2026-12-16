@@ -12,11 +12,10 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import type { CanonicalizePort } from "../ports/canonicalize/CanonicalizePort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
+  canonicalizeBudgetLimit,
   CANONICALIZE_SAMPLE_UNITS,
-  MAX_CANONICALIZE_FILE_BYTES,
   type CanonicalizeArtifactInput,
 } from "../domain/canonicalize/canonicalizeArtifact.js";
 import { canonicalizeArtifactFacts } from "../domain/canonicalize/engine.js";
@@ -121,11 +120,6 @@ export class CanonicalizeProvider implements CanonicalizePort {
   }
 }
 
-const inputBudgetRemediation = (input: CanonicalizeArtifactInput): string =>
-  input.max_file_bytes >= MAX_CANONICALIZE_FILE_BYTES
-    ? `The artifact exceeds the ${String(MAX_CANONICALIZE_FILE_BYTES)}-byte input ceiling this operation accepts; select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes or select a smaller artifact; the limit is the caller-selected input read budget.`;
-
 /**
  * Supply what only this pass owns, so the shared classifier makes every
  * read decision once: integrity, cancellation and path/format failures go
@@ -140,23 +134,13 @@ const canonicalizeFailureDialect = (
   file: {
     path: input.path,
     description: "artifact",
-    fileSize: (failure, { cause: _cause, limit: _limit, ...details }) =>
-      // Build the refusal through the shared parse-limit path so the limit key
-      // and reason are spelled once, as the offline-artifact providers do.
-      parseLimitConstraint(
+    fileSize: (failure, details) =>
+      parameterFileSizeConstraint(
         OPERATION,
-        "file-size",
-        decodeLimit(
-          "canonicalize",
-          failure.message,
-          { name: "max_file_bytes", maximum: input.max_file_bytes },
-          { cause: failure },
-        ),
-        {
-          ...details,
-          retryable: false,
-          remediationAction: inputBudgetRemediation(input),
-        },
+        failure.message,
+        canonicalizeBudgetLimit("max_file_bytes", input.max_file_bytes),
+        failure.observedBytes,
+        details,
       ),
     retainCompletedIdentity: true,
   },

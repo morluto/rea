@@ -324,12 +324,14 @@ describe("reachableAsarPaths", () => {
   it("resolves entrypoints from nested conditional and array exports", () => {
     // Node's conditional and subpath exports nest objects and arrays; an
     // entrypoint named only in an import/require pair must still be reachable.
+    // An array stops at its first usable path, so an entry after it is a decoy.
     const { reachable } = reachableAsarPaths(
       Buffer.from(
         JSON.stringify({
           exports: {
             ".": { import: "./index.mjs", require: "./index.cjs" },
-            "./feature": ["./feature.mjs", { default: "./feature.js" }],
+            "./feature": [{ import: "./feature.mjs" }, "./feature.js"],
+            "./fixed": ["./fixed.js", "./a-decoy.js"],
           },
         }),
         "utf8",
@@ -339,6 +341,29 @@ describe("reachableAsarPaths", () => {
     expect(reachable.has("index.cjs")).toBe(true);
     expect(reachable.has("feature.mjs")).toBe(true);
     expect(reachable.has("feature.js")).toBe(true);
+    expect(reachable.has("fixed.js")).toBe(true);
+    expect(reachable.has("a-decoy.js")).toBe(false);
+  });
+
+  it("keeps the branch Node falls through to after an empty default", () => {
+    const { reachable } = reachableAsarPaths(
+      Buffer.from(
+        JSON.stringify({ exports: { default: {}, node: "./z-real.js" } }),
+        "utf8",
+      ),
+    );
+    expect(reachable.has("z-real.js")).toBe(true);
+  });
+
+  it("discloses exports that Node refuses to read", () => {
+    const { reachable, limitation } = reachableAsarPaths(
+      Buffer.from(
+        JSON.stringify({ exports: { ".": "./a.js", node: "./b.js" } }),
+        "utf8",
+      ),
+    );
+    expect([...reachable]).toEqual(["package.json"]);
+    expect(limitation).toMatch(/Node refuses/u);
   });
 
   it("walks nested exports to the fixed depth and stops just beyond it", () => {

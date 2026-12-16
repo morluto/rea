@@ -13,10 +13,8 @@ import {
 import { knownCoverage } from "../coverageAccumulator.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import {
-  isSubpathExportsObject,
-  isWildcardPackageTarget,
+  packageExportMembers,
   resolveNodeFileEntry,
-  selectableConditionKeys,
 } from "../nodePackageEntry.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -195,84 +193,33 @@ export const reachableAsarPaths = (
   }
   if (parsed === null || typeof parsed !== "object") return { reachable };
   const record = parsed as Record<string, unknown>;
-  let capped = false;
-  let depthTruncated = false;
-  let sawUnresolvedPattern = false;
-  const add = (path: string): void => {
-    if (reachable.size >= MAX_REACHABLE_PATHS) {
-      capped = true;
-      return;
-    }
-    reachable.add(path);
-  };
-  // An `exports` target is an exact, fully specified path — Node applies no
-  // extension or directory-index fallback to it — so a concrete target is added
-  // verbatim. A subpath *pattern* target, which the Node entry owner identifies,
-  // only resolves against a concrete request, so it is left unresolved and
-  // disclosed rather than added as a literal `*` path that names no member.
-  const normalize = (value: unknown): void => {
-    if (typeof value !== "string") return;
-    if (isWildcardPackageTarget(value)) {
-      sawUnresolvedPattern = true;
-      return;
-    }
-    add(value.replace(/^\.?\//u, ""));
-  };
-  // Walk `exports` by the Node entry owner's rules, so a decoy is not counted
-  // reachable alongside the file Node actually loads: a subpath map exposes
-  // every subpath, a conditions object yields only the branches selectable
-  // through its first `default` (later ones are dead), and an array is an
-  // ordered fallback whose elements may each resolve. The owner classifies the
-  // node and names the selectable keys; this walk enumerates the reachable
-  // superset for triage — resolving one request to a target stays owned by the
-  // application path resolver across the layer boundary. The walk is bounded by
-  // the reachable-path count and a fixed nesting depth; a container dropped at
-  // either bound is disclosed rather than silently narrowing reported coverage.
-  const addExportPaths = (value: unknown, depth: number): void => {
-    if (typeof value === "string") {
-      normalize(value);
-      return;
-    }
-    if (capped) return;
-    if (value === null || typeof value !== "object") return;
-    if (depth >= MAX_EXPORTS_DEPTH) {
-      depthTruncated = true;
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (capped) return;
-        addExportPaths(item, depth + 1);
-      }
-      return;
-    }
-    const exportsRecord = value as Record<string, unknown>;
-    const keys = Object.keys(exportsRecord);
-    const selectable = isSubpathExportsObject(keys)
-      ? keys
-      : selectableConditionKeys(keys);
-    for (const key of selectable) {
-      if (capped) return;
-      addExportPaths(exportsRecord[key], depth + 1);
-    }
-  };
   // `main`, unlike `exports`, resolves against the validated inventory with
   // Node's CommonJS extension and directory-index fallback, so a `main` of
   // "./lib" proves the real startup file (`lib/index.js`) reachable rather than
   // the bare `lib` directory an earlier filler entry could outrank.
   const main = record["main"];
-  if (typeof main === "string") add(resolveMainEntry(main, files));
-  addExportPaths(record["exports"], 0);
+  if (typeof main === "string") reachable.add(resolveMainEntry(main, files));
+  // An `exports` target is exact: Node gives it no extension or directory-index
+  // fallback, so the Node entry owner names each member from the manifest alone.
+  const exported = packageExportMembers(record["exports"], {
+    maxMembers: MAX_REACHABLE_PATHS - reachable.size,
+    maxDepth: MAX_EXPORTS_DEPTH,
+  });
+  for (const member of exported.members) reachable.add(member);
   const limitations: string[] = [];
-  if (capped)
+  if (exported.invalidConfiguration)
+    limitations.push(
+      "The package.json exports mix subpath and condition keys, or use a numeric condition key, which Node refuses; entrypoints declared there are unverified.",
+    );
+  if (exported.memberLimitReached)
     limitations.push(
       `Reachable module paths beyond ${String(MAX_REACHABLE_PATHS)} were not retained; reachability is partial and the remaining entries are reported unverified rather than reachable.`,
     );
-  if (depthTruncated)
+  if (exported.depthLimitReached)
     limitations.push(
       `The package.json exports nest beyond this pass's fixed ${String(MAX_EXPORTS_DEPTH)}-level walk; entrypoints declared deeper are unverified rather than unreachable.`,
     );
-  if (sawUnresolvedPattern)
+  if (exported.unresolvedPattern)
     limitations.push(
       `The package.json exports declare one or more wildcard ("*") subpath patterns whose concrete targets are unresolved here; they are reported unverified rather than reachable.`,
     );

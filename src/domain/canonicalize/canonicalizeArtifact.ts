@@ -3,6 +3,11 @@ import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 /** A 32-bit file offset or extent, bounded by the pass's own read budget. */
 const uint = z.number().int().min(0).max(0xffffffff);
@@ -18,6 +23,17 @@ const rangeSchema = z.strictObject({ offset: uint, bytes: uint });
 export const MAX_CANONICALIZE_FILE_BYTES = 536870912;
 /** Default stable read budget (64 MiB), matching the native readers. */
 export const DEFAULT_CANONICALIZE_FILE_BYTES = 67108864;
+/** Per-call budgets whose refusal reports the range the next call accepts. */
+const CANONICALIZE_BUDGETS = {
+  max_file_bytes: {
+    minimum: 64,
+    maximum: MAX_CANONICALIZE_FILE_BYTES,
+    default_value: DEFAULT_CANONICALIZE_FILE_BYTES,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+export const canonicalizeBudgetLimit =
+  parameterBudgetLimitFor(CANONICALIZE_BUDGETS);
 /** Hard ceiling on retained exemplar facts per collection. */
 export const MAX_CANONICALIZE_FACTS = 4096;
 /** Default retained exemplar facts per collection before collapse. */
@@ -131,15 +147,11 @@ export const canonicalizeArtifactInputSchema = z.strictObject({
     .describe(
       "Normalizer selection; auto recognizes WASM, Electron .asar or structured JSON from the bytes",
     ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_CANONICALIZE_FILE_BYTES)
-    .default(DEFAULT_CANONICALIZE_FILE_BYTES)
-    .describe(
-      "Maximum stable artifact bytes to read (default 64 MiB); bounds the pass's own memory against inflated inputs",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    CANONICALIZE_BUDGETS.max_file_bytes,
+  ).describe(
+    "Maximum stable artifact bytes to read (default 64 MiB); bounds the pass's own memory against inflated inputs",
+  ),
   max_facts: z
     .number()
     .int()
