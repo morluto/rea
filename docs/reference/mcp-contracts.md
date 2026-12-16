@@ -117,6 +117,13 @@ Likewise, a returned text page does not establish the whole parent's length
 unless the result reports that extent or exhaustion. Paging reuses completed
 Evidence and does not establish current live state.
 
+When you need the complete JSON of one retained record and the MCP client can
+read resources, use `resources/read` with its `complete-evidence` link or
+`rea://evidence/<evidence_id>`. One read returns the same JSON as joining
+every `evidence-json` page. If the connection budget prevents a complete
+read, follow the cursor in `error.data.next`. For selected facts, use the
+producer’s views.
+
 Saved records from the pre-6.6 identity projection that omitted
 `relationship_coverage: null` from its digest remain incompatible, even when
 the serialized field is present. REA recognizes that exact previous commitment

@@ -11,8 +11,7 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
-import { jsonParts, jsonStringCodeUnits } from "../domain/jsonSerialization.js";
-import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import { jsonParts } from "../domain/jsonSerialization.js";
 import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
 import {
   MCP_RESULT_STRING_LIMIT,
@@ -47,8 +46,10 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
-    codeUnits += jsonStringCodeUnits(part) - 2;
+    // One native escape of a bounded part supplies both frame sizes.
+    const escaped = JSON.stringify(part);
+    bytes += Buffer.byteLength(escaped, "utf8") - 2;
+    codeUnits += escaped.length - 2;
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
