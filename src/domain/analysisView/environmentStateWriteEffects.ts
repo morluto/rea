@@ -816,8 +816,11 @@ const fitUpdateClocks = (
   readonly rules: FieldRule[];
 } => {
   if (!built(draft)) return { explained, rules: draft.plan.rules };
+  const byField = new Map<string, FieldRule>();
+  for (const rule of explained.rules)
+    if (!byField.has(rule.field)) byField.set(rule.field, rule);
   const rules = draft.plan.rules.map((rule) => {
-    const later = explained.rules.find((other) => other.field === rule.field);
+    const later = byField.get(rule.field);
     if (
       rule.rule !== "clock" ||
       later?.rule !== "clock" ||
