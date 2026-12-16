@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
@@ -96,7 +97,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   readonly cleanupLease: AnalysisCleanupLease;
   #navigationStopConfirmed = false;
   readonly #browserReleaseGate: PlaywrightScenarioBrowserReleaseGate;
-  readonly #onAbort = (): void => this.#recordStopRequest();
+  readonly #subscription: Disposable | undefined;
 
   private constructor(
     private readonly opened: OpenedScenarioBrowser,
@@ -127,7 +128,10 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
       run: () => this.#fulfillNavigationStopRequest(),
     };
     if (this.signal?.aborted === true) this.#recordStopRequest();
-    else this.signal?.addEventListener("abort", this.#onAbort, { once: true });
+    else if (this.signal)
+      this.#subscription = addAbortListener(this.signal, () =>
+        this.#recordStopRequest(),
+      );
     this.version = opened.browser.version();
     this.initialUrl = opened.page.url();
     this.cleanupLease = new AnalysisCleanupLease(
@@ -666,7 +670,7 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
     }
     if (this.opened.cleanup.browserClosed) {
       this.#storageReleased = true;
-      this.signal?.removeEventListener("abort", this.#onAbort);
+      this.#subscription?.[Symbol.dispose]();
     }
     throwCleanupFailures([
       ...(policyFailure === undefined ? [] : [policyFailure.cause]),
