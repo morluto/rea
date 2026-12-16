@@ -265,7 +265,6 @@ it.each([
       class Inner { ${fields} }
       const external = new Inner();
       const container = { external };
-      consume(external);
       class Outer {
         get result() { ${body} }
         get grow() { return this.grow.more; }
