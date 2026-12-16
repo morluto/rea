@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import { isTermuxHost } from "../process/LinuxCompatibleHost.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -376,6 +377,20 @@ export const parseLinuxDistribution = (
     : { ...identity, packageFamily, hopperSetupSupported: false };
 };
 
+export const termuxDistribution = (
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+): LinuxDistribution | undefined => {
+  const version = environment.TERMUX_VERSION;
+  if (!isTermuxHost(platform, environment)) return undefined;
+  return {
+    id: "termux",
+    ...(version === undefined || version === "" ? {} : { versionId: version }),
+    packageFamily: "deb",
+    hopperSetupSupported: false,
+  };
+};
+
 export const readLinuxDistribution = async (
   architecture: NodeJS.Architecture,
 ): Promise<LinuxDistribution | undefined> => {
@@ -386,7 +401,7 @@ export const readLinuxDistribution = async (
     );
   } catch (cause: unknown) {
     void cause;
-    return undefined;
+    return termuxDistribution();
   }
 };
 

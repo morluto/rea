@@ -499,6 +499,8 @@
 
 - Use registered CLI commands in selector-recovery guidance while preserving MCP tool names, provider context, and explicitly excluded values. [#14162](https://github.com/morluto/rea/issues/14162).
 
+- Recognize Termux for Linux process-ownership checks while preserving its PATH-based executable selection. [#18577](https://github.com/morluto/rea/pull/18577). Thanks @sx4im and @opassoca.
+
 - Preserve matching dSYM symbols when Ghidra stages a universal Mach-O slice, including big-endian companion headers and larger FAT tables. [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992.
 
 - Preserve the artifact type and classifier selected by Gradle dependencies, including multiple classifiers of the same module. [#19054](https://github.com/morluto/rea/pull/19054). Thanks @Lew1sWong and @rekcilyssup.

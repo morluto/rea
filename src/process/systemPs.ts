@@ -14,12 +14,18 @@ export const PROCESS_INVENTORY_PS_ARGUMENTS = [
 
 export type SystemPs =
   | { readonly command: string; readonly source: "system" }
-  | { readonly command: "ps"; readonly source: "path" };
+  | {
+      readonly command: "ps";
+      readonly source: "path";
+      readonly checkedLocations: readonly string[];
+    };
 
-export const describeSystemPs = (ps: SystemPs): string =>
-  ps.source === "system"
-    ? `ps at ${ps.command}`
-    : `ps from REA's PATH (none of ${LINUX_SYSTEM_PS_LOCATIONS.join(", ")} is executable)`;
+export const describeSystemPs = (ps: SystemPs): string => {
+  if (ps.source === "system") return `ps at ${ps.command}`;
+  return ps.checkedLocations.length === 0
+    ? "ps from REA's PATH"
+    : `ps from REA's PATH (none of ${ps.checkedLocations.join(", ")} is executable)`;
+};
 
 const executableFile = async (path: string): Promise<boolean> => {
   try {
@@ -41,8 +47,8 @@ export const resolveSystemPs = async (
   } = {},
 ): Promise<SystemPs> => {
   if (platform === "darwin") return { command: "/bin/ps", source: "system" };
-  if (platform === "linux")
-    for (const command of linuxLocations)
-      if (await isExecutable(command)) return { command, source: "system" };
-  return { command: "ps", source: "path" };
+  const checkedLocations = platform === "linux" ? [...linuxLocations] : [];
+  for (const command of checkedLocations)
+    if (await isExecutable(command)) return { command, source: "system" };
+  return { command: "ps", source: "path", checkedLocations };
 };
