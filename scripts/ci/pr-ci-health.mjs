@@ -541,6 +541,7 @@ function listOpenPullRequests({ requestGet, identity }) {
 
 async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
   let expected;
+  let countError;
   const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
@@ -550,14 +551,19 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
-      if (response.total_count !== undefined) {
-        expected ??= response.total_count;
+      const count = response.total_count;
+      if (count !== undefined) {
         if (
-          !Number.isSafeInteger(expected) ||
-          expected < 0 ||
-          expected !== response.total_count
-        )
-          throw new Error("workflow_run_page_malformed");
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        ) {
+          countError ??= "workflow_run_page_malformed";
+        } else {
+          expected ??= count;
+          if (expected !== count)
+            countError ??= "workflow_run_inventory_incomplete";
+        }
       }
       return response.workflow_runs;
     },
@@ -566,17 +572,21 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       return rows;
     },
   );
-  if (
-    inventory.complete &&
-    expected !== undefined &&
-    new Set(inventory.items.map((run) => run.id)).size !== expected
-  )
+  if (countError !== undefined)
     return {
       ...inventory,
       complete: false,
-      error: "workflow_run_inventory_incomplete",
+      error: inventory.error ?? countError,
     };
-  return inventory;
+  if (!inventory.complete || expected === undefined) return inventory;
+  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  return ids.has(null) || ids.size !== expected
+    ? {
+        ...inventory,
+        complete: false,
+        error: "workflow_run_inventory_incomplete",
+      }
+    : inventory;
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
