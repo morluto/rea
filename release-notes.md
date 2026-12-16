@@ -3417,6 +3417,7 @@
 * **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
 * **javascript:** align package import rejection evidence ([#18575](https://github.com/morluto/rea/issues/18575)) ([c41fdd5](https://github.com/morluto/rea/commit/c41fdd54e397f2efa2261baddf34389990f9ce11))
 * **javascript:** align pattern alias ownership expectations ([#18578](https://github.com/morluto/rea/issues/18578)) ([25a35da](https://github.com/morluto/rea/commit/25a35dafe9bb072935da39bf387733b40dbd24ee))
+* **javascript:** cover getter expansion and reference budgets ([#3848](https://github.com/morluto/rea/issues/3848)) ([b32be92](https://github.com/morluto/rea/commit/b32be92b79d8a34ddfa935d2dba9998c34f1378a))
 * **javascript:** fix the deadline phase in the oversized bundle test ([#15703](https://github.com/morluto/rea/issues/15703)) ([941af21](https://github.com/morluto/rea/commit/941af21c7330743a21526a83f720690ec1fe83e9))
 * **javascript:** match Node trailing-slash exports ([#18580](https://github.com/morluto/rea/issues/18580)) ([e13547d](https://github.com/morluto/rea/commit/e13547de9144ac8ca28ed183e914334ad0069bb3))
 * **javascript:** move the last two socket-acquisition cases onto the shared fixture ([e4898d6](https://github.com/morluto/rea/commit/e4898d6da131fc2b327e9d1632026b4d0f8ed456))
