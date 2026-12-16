@@ -12,6 +12,9 @@ on:
       - "scripts/verify-*-client.mjs"
       - "scripts/verify/clients/**"
       - "scripts/lib/**"
+      # The portable test jobs own changes to the Vitest project inventory.
+      - "!scripts/lib/test-projects.mjs"
+      - "!scripts/lib/test-projects.d.mts"
       - "src/application/*Client*.ts"
       - "src/application/Setup*.ts"
       - "src/cli/**"
