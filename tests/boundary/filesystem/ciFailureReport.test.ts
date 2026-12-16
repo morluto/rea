@@ -821,7 +821,7 @@ it("does not fetch a different run or attempt by coercing malformed IDs", async 
     },
   });
   for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
-    await expect(api.getRun("owner/rea", invalid)).rejects.toThrow(
+    await expect(api.getRun("owner/rea", invalid, 1)).rejects.toThrow(
       /positive safe integers/u,
     );
     await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
