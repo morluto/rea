@@ -280,6 +280,61 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
     ]);
   });
 
+  it("inspects numbering once per sibling attribute list rather than once per sibling attribute", () => {
+    const members = 60;
+    const attributes = 12;
+    const sheet = (changed: boolean) =>
+      `<sheet>${Array.from(
+        { length: members },
+        (_, index) =>
+          `<row seq="S${String(index)}" ${Array.from(
+            { length: attributes },
+            (__, field) =>
+              `a${String(field)}="${index === 0 && field === 0 && changed ? "New" : `v${String(field)}-${String(index)}`}"`,
+          ).join(" ")}/>`,
+      ).join("")}</sheet>`;
+    const baseline = xml(sheet(false));
+    const final = xml(sheet(true));
+    const trailingDigits = /(?<n>\d+)\D*$/u;
+    let inspected = 0;
+    const { exec } = RegExp.prototype;
+    const counted = function (this: RegExp, text: string) {
+      if (
+        this.source === trailingDigits.source &&
+        this.flags === trailingDigits.flags
+      )
+        inspected += 1;
+      return exec.call(this, text);
+    };
+    const spy = vi
+      .spyOn(RegExp.prototype, "exec")
+      .mockImplementation(counted as typeof exec);
+    let guards: ReturnType<typeof draftGuards>;
+    try {
+      guards = draftGuards(
+        {
+          file: FILE,
+          ends: { baseline, final },
+          named: () => true,
+          noisy: () => false,
+          chars: 2000,
+        },
+        [
+          {
+            kind: "value_equals",
+            file: FILE,
+            pointer: "/root/children/[name=row][@seq=S0]",
+            value: "New",
+          },
+        ],
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(guards).toEqual([]);
+    expect(inspected).toBe(members * (attributes + 1));
+  });
+
   it("guards another field of a sibling no other attribute names alone", () => {
     const list = (first: string) =>
       `<list><item name="${first}" qty="3"/><item name="Lantern" qty="1"/><item name="Rope" qty="2"/></list>`;
