@@ -1,10 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import * as appTask from "../../domain/desktop/appTask.js";
+import * as jsonFiles from "../JsonFiles.js";
 import type { DesktopCheckpoint } from "../../domain/desktop/desktopCapture.js";
 import { exportDesktopApplication } from "./DesktopApplicationExport.js";
 import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
@@ -319,6 +321,52 @@ describe("exportDesktopApplication with a task's seed", () => {
 });
 
 describe("exportDesktopApplication with a task", () => {
+  it("checks each task name without rescanning earlier tasks and stops at a duplicate", async () => {
+    const tasks = Array.from({ length: 16 }, (_, index) => ({
+      ...task([{ kind: "lines_present", file: NOTE, lines: ["milk"] }]),
+      name: `note-${String(index)}`,
+    }));
+    let reads = 0;
+    const parse = appTask.parseDesktopTask;
+    const parsed = vi
+      .spyOn(appTask, "parseDesktopTask")
+      .mockImplementation((input) => {
+        const result = parse(input);
+        if (result.ok) {
+          const name = result.value.name;
+          Object.defineProperty(result.value, "name", {
+            get() {
+              reads += 1;
+              return name;
+            },
+          });
+        }
+        return result;
+      });
+    const files = vi.spyOn(jsonFiles, "readJsonFile");
+    try {
+      const { result, directory } = await exportWithTasks(
+        ...tasks,
+        tasks[3],
+        "{",
+      );
+      expect(result).toBeInstanceOf(AnalysisInputError);
+      expect(result).toMatchObject({
+        userMessage: expect.stringContaining('Two tasks are named "note-3"'),
+        issues: [{ path: ["task"], reason: "invalid_value" }],
+      });
+      const opened = files.mock.calls.map(([path]) => basename(path));
+      expect(opened).toContain("task-16.json");
+      expect(opened).not.toContain("task-17.json");
+      expect(await exists(directory)).toBe(false);
+      expect(reads).toBeGreaterThanOrEqual(tasks.length + 1);
+      expect(reads).toBeLessThanOrEqual(2 * (tasks.length + 1));
+    } finally {
+      files.mockRestore();
+      parsed.mockRestore();
+    }
+  });
+
   it("adds the task, its verifier and the eval once the seed fails and the end passes", async () => {
     const { result, directory } = await exportWithTasks(
       task([

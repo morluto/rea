@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
@@ -128,7 +129,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     let decoded: Buffer | undefined;
     onStateChange("pending");
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       const stored = entry.formatMetadata.file_size;
       const refused = this.#admitStoredInput(
         entry.adapterKey,
@@ -168,13 +169,13 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       );
     }
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       for (
         let offset = 0;
         offset < decoded.length;
         offset += READ_CHUNK_BYTES
       ) {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         yield decoded.subarray(offset, offset + READ_CHUNK_BYTES);
       }
     } finally {
@@ -279,6 +280,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       };
       entries.push(entry);
     }
+    const imageEnd = Math.max(
+      NSO_HEADER_SIZE,
+      ...header.segments
+        .filter((segment) => segment.fileSize > 0)
+        .map((segment) => segment.fileOffset + segment.fileSize),
+    );
+    if (fileSize > imageEnd)
+      limitations.push(
+        `${String(fileSize - imageEnd)} byte(s) starting at offset ${String(imageEnd)} after the NSO stored segments were not explained or exposed as entries.`,
+      );
     if (header.unknownFlags !== 0)
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
