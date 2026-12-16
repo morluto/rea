@@ -12,7 +12,6 @@ import { semanticCallLiteralValues } from "./javascriptSemanticCallLiterals.js";
 
 export type SemanticLiteralPrimitive = string | number | boolean | null;
 
-/** Directed relation lists grouped by endpoint node ID. */
 export interface SemanticAdjacency {
   readonly outgoingByNode: ReadonlyMap<
     string,
@@ -24,7 +23,6 @@ export interface SemanticAdjacency {
   >;
 }
 
-/** Unknown frontiers split into node-bound and graph-wide records. */
 export interface SemanticUnknownIndex {
   readonly byNodeId: ReadonlyMap<
     string,
@@ -33,7 +31,6 @@ export interface SemanticUnknownIndex {
   readonly global: readonly JavaScriptSemanticGraphUnknown[];
 }
 
-/** Pre-indexed seed candidate node IDs (sorted by Unicode code point). */
 export interface SemanticSeedIndex {
   readonly byApplicationNodeId: ReadonlyMap<string, readonly string[]>;
   readonly byFingerprint: ReadonlyMap<string, readonly string[]>;
@@ -44,7 +41,6 @@ export interface SemanticSeedIndex {
   readonly byBoundaryField: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Lazily populated lookup indexes for an immutable JavaScriptSemanticGraph. */
 export interface SemanticGraphIndex {
   getNodesById(): ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   getContextsById(): ReadonlyMap<string, JavaScriptSemanticEvidenceContext>;
@@ -54,13 +50,11 @@ export interface SemanticGraphIndex {
   getSeedIndex(): SemanticSeedIndex;
 }
 
-/** Return a cached structural index when `graph` is an authenticated immutable snapshot. */
 export const getSemanticGraphIndex = cachedImmutableJsonIndex(
   (graph: JavaScriptSemanticGraph): SemanticGraphIndex =>
     createSemanticGraphIndex(graph),
 );
 
-/** Build outgoing and incoming relation adjacency lists in a single pass. */
 export const buildSemanticAdjacency = (
   relations: readonly JavaScriptSemanticGraphRelation[],
 ): SemanticAdjacency => {

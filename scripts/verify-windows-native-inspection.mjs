@@ -24,7 +24,6 @@ const root = resolve(process.argv[2] ?? ".");
 const artifact = resolve(
   process.argv[3] ?? ".cache/windows-native-inspection-fixture",
 );
-// Windows children write beneath the root; a private root's DELETE handle would block them.
 const fixture = await VerifierFixture.open({
   prefix: "rea-inspection-conformance-",
   private: false,

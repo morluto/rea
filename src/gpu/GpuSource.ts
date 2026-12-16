@@ -24,12 +24,7 @@ import {
   GPU_RETAINED_REPORT_BYTES_LIMIT,
 } from "../domain/gpu/gpuCodeObjectsBudgets.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
-/** A retained-facts refusal aborts discovery; it is never downgraded to one opaque payload. */
 export class GpuReportCapacityFailure extends BinaryResourceFailure {
-  /**
-   * Lower bound measured up to the stopped step. Kept out of `limit.required`
-   * because later facts may require more bytes to admit the complete request.
-   */
   readonly minimumReportBytes?: number;
 
   constructor(
@@ -137,7 +132,6 @@ export class GpuFileSource implements GpuSource {
     return bytes;
   }
   async digest(): Promise<string> {
-    // Full-file SHA-256 streams in fixed 1 MiB chunks independent of per-object maxObjectBytes.
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, this.size));
     for (let position = 0; position < this.size;) {

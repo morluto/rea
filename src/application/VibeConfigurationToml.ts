@@ -1,7 +1,6 @@
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 
-/** Refusal when a surgical Vibe TOML edit cannot preserve unrelated text. */
 export class VibeConfigurationEditError extends ConfigurationError {}
 import {
   clientConfigurationRecordSchema,
@@ -93,13 +92,11 @@ const stringifyVibeSection = (
   return sections.join("\n");
 };
 
-/** Serialize a Vibe TOML document with `[[table]]` array-of-tables sections. */
 export const stringifyVibeToml = (
   table: Record<string, unknown>,
   path = "",
 ): string => stringifyVibeSection(Object.entries(table), path);
 
-/** All `[[mcp_servers]]` table entries in `document` whose `name` matches `serverKey`. */
 export const vibeServerEntries = (
   document: Record<string, unknown>,
   serverKey: string,
@@ -125,7 +122,6 @@ const vibeServerSection = ({
   return array ? "entry" : undefined;
 };
 
-/** End line (exclusive) of one TOML table section up to the next header. */
 const vibeSectionRange = (
   lines: readonly string[],
   startIndex: number,
@@ -143,7 +139,6 @@ const vibeSectionRange = (
     mode = tomlStringModeAfter(line, "none");
     index += 1;
   }
-  // Keep trailing comments and blank lines attached to the following section.
   let end = index;
   while (
     end > startIndex + 1 &&
@@ -248,7 +243,6 @@ interface VibeEditState {
   readonly pending: string[];
   replaced: boolean;
   inlineArray: boolean;
-  /** Whether the most recent `[[mcp_servers]]` header belongs to `serverKey`. */
   currentServerIsTarget: boolean;
 }
 
@@ -458,11 +452,6 @@ const withoutEmptyVibeServerArray = (
   return rest;
 };
 
-/**
- * Keep an existing Mistral Vibe `config.toml` intact aside from REA's
- * `[[mcp_servers]]` entry. Refuses the edit instead of silently rewriting
- * unrelated text if the surgical result would alter any other parsed value.
- */
 export const serializeVibeConfiguration = (
   document: Record<string, unknown>,
   originalText: string | undefined,

@@ -4,7 +4,6 @@ import { PRODUCT_IDENTITY } from "../../src/identity.js";
 import { npmCmdShim } from "./npmCmdShim.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** Create a package and its platform launcher for tests that resolve REA through PATH. */
 export const createOwnedPackageBin = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   const packageRoot = join(root, "node_modules", PRODUCT_IDENTITY.packageName);

@@ -47,8 +47,6 @@ const fixture = async (scenario: (typeof scenarios)[number]) => {
       $objects: ["$null", { real: 9007199254740992 }],
     });
     const trailer = bytes.length - 32;
-    // Add one unreachable offset entry backed by the first trailer byte. The
-    // reachable object graph is unchanged, but the supplemental table no longer fits.
     bytes.writeBigUInt64BE(
       bytes.readBigUInt64BE(trailer + 8) + 1n,
       trailer + 8,
@@ -104,7 +102,6 @@ const verify = (
       /precision|exact range|rounded/iu.test(note),
   );
   if (scenario === "integer-collision") {
-    // Neither colliding decoded slot may be assigned one arbitrary exact literal.
     expect(fields.first).toBe(9007199254740992);
     expect(fields.second).toBe(9007199254740992);
     expect(precisionNote).toBe(true);
@@ -119,7 +116,6 @@ const verify = (
       $plist_type: "integer",
       decimal: "9007199254740993",
     });
-    // If a literal count is reported, opaque content must not inflate it.
     const countNote = result.limitations.find((note) =>
       /integer literal\(s\)/u.test(note),
     );

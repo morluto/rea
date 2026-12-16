@@ -48,11 +48,6 @@ const withoutLayout = (rom: MegaDriveRom) => {
 it("reports the same header facts for a plain image and its SMD dump", () => {
   const plain = megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES });
   const smd = interleaveMegaDriveSmd(plain);
-  // Pin the fixture to the published layout rather than to this decoder:
-  // each 16 KiB block stores the odd image bytes in its first 8 KiB and the
-  // even ones in its second (Genesis Plus GX deinterleave_block). "SEGA" at
-  // image 0x100 is therefore E, A at file 512 + 0x80 and S, G at
-  // 512 + 0x2000 + 0x80.
   expect([...smd.subarray(512 + 0x80, 512 + 0x82)]).toEqual([0x45, 0x41]);
   expect([...smd.subarray(512 + 0x2080, 512 + 0x2082)]).toEqual([0x53, 0x47]);
   const plainRom = decodeBytes(plain);
@@ -145,14 +140,12 @@ it("names Genesis, 32X and Sega CD from the system string", () => {
 it("sums big-endian words through the inclusive ROM end with 16-bit wraparound", () => {
   const image = new Uint8Array(0x208);
   image.set([0x12, 0x34, 0x00, 0x01, 0xff, 0xff, 0xab, 0xcd], 0x200);
-  // 0x1234 + 0x0001 + 0xffff wraps mod 2^16 back to 0x1234.
   expect(megaDriveWordSum(image, 0x205)).toEqual({
     computed: 0x1234,
     summedBytes: 6,
     empty: false,
     bounded: false,
   });
-  // Half word at the end is skipped.
   expect(megaDriveWordSum(image, 0x206).computed).toBe(0x1234);
   expect(megaDriveWordSum(image, 0x207).computed).toBe(0xbe01);
   expect(megaDriveWordSum(image, 0x2ff)).toEqual({
@@ -199,8 +192,6 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(ram.limitations.join("\n")).toContain("before RAM start");
   expect(ram.limitations.join("\n")).not.toContain("64 KiB work RAM");
 
-  // RAM endpoints with different top-byte aliases order on the bus: this is
-  // the 0xFF0000-0xFFFFFF work RAM. The declared values are kept.
   const aliasedRam = decodedRom({ ramStart: 0xe0ff_0000, ramEnd: 0x00ff_ffff });
   expect(aliasedRam.limitations.join("\n")).not.toContain("before RAM start");
   expect(aliasedRam.limitations.join("\n")).not.toContain("64 KiB work RAM");
@@ -217,17 +208,12 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
     end: 0xffff_ffff,
   });
 
-  // SGDK declares work RAM with a nonzero top byte, which the 68000's 24-bit
-  // bus ignores; the declared values are kept as written.
   const sgdkRam = decodedRom({ ramStart: 0xe0ff_0000, ramEnd: 0xe0ff_ffff });
   expect(sgdkRam.limitations.join("\n")).not.toContain("64 KiB work RAM");
   expect(sgdkRam.metadata.ram).toMatchObject({
     start: 0xe0ff_0000,
     end: 0xe0ff_ffff,
   });
-  // Work RAM is mirrored every 64 KiB through 0xE00000-0xFFFFFF (Genesis
-  // Plus GX gen_init), so a lower mirror is the same RAM; a range larger
-  // than the 64 KiB RAM still is not.
   const mirroredRam = decodedRom({
     ramStart: 0x00e0_0000,
     ramEnd: 0x00e0_ffff,
@@ -244,7 +230,6 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(wholeMirror.limitations.join("\n")).toContain("64 KiB work RAM");
 
   const wrappedRam = decodedRom({ ramStart: 0x00ff_0000, ramEnd: 0x0100_0000 });
-  // 0x01000000 drives bus address 0x000000, below the start.
   expect(wrappedRam.limitations.join("\n")).toContain("before RAM start");
 
   const wrongRam = decodedRom({ ramStart: 0, ramEnd: 0xffff });
@@ -309,8 +294,6 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   });
   expect(backwards.limitations.join("\n")).toContain("External RAM end");
 
-  // Endpoints that alias through different top bytes are ordered on the
-  // 68000's 24-bit bus, as the cartridge sees them.
   const aliased = decodedRom({
     externalRam: megaDriveExternalRam(0xf8, 0xff20_0000, 0x0020_ffff),
   });
@@ -327,9 +310,6 @@ it("classifies region letters, one hex digit and other text", () => {
     region_mask: null,
     region_characters: ["J", "A"],
   });
-  // A, B and E are both a classic letter and a one-digit mask (Genesis Plus
-  // GX reads a lone E as Europe and a lone A or B as a mask), so a lone one
-  // keeps both readings and is not reported as decoded.
   for (const [letter, mask] of [
     ["A", 0xa],
     ["B", 0xb],
@@ -360,8 +340,6 @@ it("classifies region letters, one hex digit and other text", () => {
 });
 
 it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
-  // The top byte is not driven, so 0xFF000200 fetches from 0x200, inside
-  // the default 0x0-0x3FF ROM range. The declared vector is kept as written.
   const highByte = decodedRom({ resetPc: 0xff00_0200 });
   expect(highByte.limitations.join("\n")).not.toContain(
     "outside the declared ROM range",
@@ -369,8 +347,6 @@ it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
   expect(highByte.complete).toBe(true);
   expect(highByte.metadata.reset_pc).toBe(0xff00_0200);
   expect(highByte.metadata.reset_pc_bus).toBe(0x200);
-  // An aliased ROM start: the bus start is where a raw m68k load maps
-  // file offset 0, and the reset PC lands inside that loaded range.
   const aliasedRom = decodedRom({ romStart: 0xff00_0000, romEnd: 0xff00_03ff });
   expect(aliasedRom.metadata.rom).toEqual({
     start: 0xff00_0000,
@@ -385,8 +361,6 @@ it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
 });
 
 it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
-  // 0xFF000000-0xFF0002FF is bus 0x0-0x2FF, so the checksum stops at image
-  // offset 0x2FF, exactly as with the zero-top-byte form.
   const highEnd = decodedRom({
     romStart: 0xff00_0000,
     romEnd: 0xff00_02ff,
@@ -575,8 +549,6 @@ it("keeps an SMD-sized file once the header is an SMD dump", () => {
   const written = decoder.value.write(prefix);
   expect(written.ok).toBe(true);
   if (!written.ok) return;
-  // The prefix is a real SMD header, so the plain ceiling does not apply.
-  // The rest of the image is absent, which is a malformed ROM, not a limit.
   const finished = decoder.value.finish();
   expect(finished.ok).toBe(false);
   if (finished.ok) return;

@@ -13,18 +13,12 @@ import type { InvestigationWorkflowExecution } from "./InvestigationWorkflows.js
 
 const OPERATION = "compare_bundles";
 
-/** Both bundles a session comparison reads, and the pairs the caller declared. */
 export interface BundleComparisonSources {
   readonly left: EvidenceBundle;
   readonly right: EvidenceBundle;
   readonly recordPairs: Parameters<typeof compareBundles>[2];
 }
 
-/**
- * Read both caller-named bundles under the resource scope. The bundle reader
- * opens and releases each file in that scope, which keeps a handle whose
- * release failed for a later cleanup retry.
- */
 export const readBundleComparisonSources = async (
   input: unknown,
   options: {
@@ -50,10 +44,6 @@ export const readBundleComparisonSources = async (
   return ok({ ...loaded.value, recordPairs: request.value.record_pairs });
 };
 
-/**
- * Compare two bundles for a session. Every record of either bundle is a
- * source the session retains, and the derived Evidence links each one.
- */
 export const bundleComparisonExecution = ({
   left,
   right,
@@ -66,7 +56,6 @@ export const bundleComparisonExecution = ({
   try {
     comparison = compareBundles(left, right, recordPairs);
   } catch (cause: unknown) {
-    // Missing or repeated record pairs are typed input failures.
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }

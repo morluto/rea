@@ -35,7 +35,6 @@ const admittedSlice = (
 import { parsePointerFixups } from "./AppleMachoFixups.fixture.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 
-/** macOS 27 system binaries ship CPU_SUBTYPE_ARM64E_X1 (12) with the PAC ABI bit. */
 const ARM64E_X1 = { type: 0x0100000c, subtype: 0x8000000c } as const;
 const X86_64H = { type: 0x01000007, subtype: 8 } as const;
 
@@ -129,8 +128,6 @@ const registerThinCpuFamilyControls = (): void => {
           message: `Mach-O CPU type does not match requested architecture ${architecture}`,
         },
       });
-      // Admission bound the architecture to these bytes; disagreement is
-      // REA's inconsistency, not a malformed target.
       expect(() =>
         decodeAppleDispatchMetadata(
           bytes,
@@ -236,7 +233,6 @@ it.each([
   },
 );
 
-/** File ranges remain inside the padded source while VM ranges may alias. */
 const mappingSegment = (
   address: bigint,
   fileOffset: number,
@@ -340,7 +336,6 @@ describe("Mach-O metadata span mapping", () => {
       } else segment.write("__PAGEZERO", 8, "ascii");
       const bytes = mappingImage([segment]);
       const layout = layoutFor(bytes, "arm64");
-      // Dyld fixup segment ordinals retain the original command order.
       expect(layout.segments).toHaveLength(1);
       expect(layout.baseAddress).toBe(0n);
       expect(() => layout.offset(0x1000n)).toThrow(ParseFailureError);
@@ -497,8 +492,6 @@ describe("native Mach-O slice selection", () => {
     segment.writeUInt32LE(0x19, 0);
     segment.writeUInt32LE(segment.length, 4);
     segment.writeUInt32LE(1, 64);
-    // `0xdf` becomes `_` under Buffer's ASCII decoder, falsely producing
-    // the known `__objc_classlist` name from a malformed high-bit byte.
     Buffer.from("__objc_classlist", "ascii").copy(segment, 72);
     segment[72] = 0xdf;
     const layout = layoutFor(
@@ -591,7 +584,6 @@ describe("native Mach-O slice selection", () => {
       layoutFor(Buffer.from(mismatched), "arm64", fatSliceRange(mismatched, 0)),
     ).toThrow(/disagrees/u);
 
-    // One spare byte keeps the shifted slice inside the file.
     const unaligned = new Uint8Array(original.length + 1);
     unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
@@ -803,7 +795,6 @@ describe("native Mach-O fixup load command boundaries", () => {
         const command = Buffer.alloc(kind === LC.DYLD_CHAINED_FIXUPS ? 16 : 48);
         command.writeUInt32LE(kind, 0);
         command.writeUInt32LE(command.length, 4);
-        // Distinct empty ranges, so neither repeat is a byte-identical copy.
         command.writeUInt32LE(index * 8, 8);
         return command;
       });
@@ -841,7 +832,6 @@ describe("native Mach-O fixup load command boundaries", () => {
     unterminated.writeUInt32LE(LC.LOAD_DYLIB, 0);
     unterminated.writeUInt32LE(unterminated.length, 4);
     unterminated.writeUInt32LE(24, 8);
-    // machoImage includes zero padding after sizeofcmds; it is outside this command.
     expect(() => decode(unterminated)).toThrow(/Unterminated dylib/u);
   });
 
@@ -920,8 +910,6 @@ it.each([0, 129])(
         ? { state: "malformed", reason: "FAT header declares no architectures" }
         : { state: "not-fat" },
     );
-    // A table generic admission rejects as not FAT is not selected from;
-    // the image is then read whole and its header refused by the layout.
     expect(admittedSlice(bytes, "arm64")).toMatchObject(
       count === 0
         ? {

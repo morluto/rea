@@ -20,7 +20,6 @@ const setBitmapWritten = (page: Buffer, slot: number, span = 1): void => {
     const idx = slot + i;
     const byteIdx = 32 + (idx >>> 2);
     const shift = (idx & 3) * 2;
-    // Clear bit 0 so 0b11 -> 0b10 (WRITTEN)
     page[byteIdx] = page[byteIdx]! & ~(1 << shift);
   }
 };
@@ -136,7 +135,6 @@ describe("parseEspNvsPartition", () => {
       key: "cert_der",
       payload: chunk1,
     });
-    // Write BLOB_IDX (0x48)
     const idxOff = 64 + c1Span * 32;
     const idxSlot = p1.subarray(idxOff, idxOff + 32);
     idxSlot.fill(0xff);
@@ -146,8 +144,8 @@ describe("parseEspNvsPartition", () => {
     idxSlot[3] = 0xff;
     writeKey(idxSlot, "cert_der");
     idxSlot.writeUInt32LE(chunk0.length + chunk1.length, 24);
-    idxSlot[28] = 2; // chunkCount
-    idxSlot[29] = 0; // chunkStart
+    idxSlot[28] = 2;
+    idxSlot[29] = 0;
     idxSlot.writeUInt32LE(computeNvsItemHeaderCrc(idxSlot), 4);
     setBitmapWritten(p1, c1Span, 1);
 
@@ -224,7 +222,6 @@ describe("parseEspNvsPartition", () => {
   it("recovers intact keys following an item header whose span byte was corrupted", async () => {
     const page = initActivePage(1, 0xfe);
     writeNamespaceSlot(page, 0, "wifi", 1);
-    // Slot 1..2: 2-slot string "ssid" ("Hello\0", where 'H' = 0x48 at payload[0]!)
     const used = writeVarSlot({
       page,
       slotIdx: 1,
@@ -235,11 +232,8 @@ describe("parseEspNvsPartition", () => {
       payload: Buffer.from("HelloWorld\0", "utf8"),
     });
     expect(used).toBe(2);
-    // Slot 3: intact primitive key after the string
     writeU32Slot({ page, slotIdx: 3, nsId: 1, key: "channel", val: 11 });
 
-    // Flip bit 6 of the string header's span byte (2 -> 66) without updating item CRC;
-    // page-header CRC covers only [4..28), so the page header stays valid.
     const damagedHeaderOffset = 64 + 1 * 32;
     page[damagedHeaderOffset + 2] = 66;
 
@@ -255,8 +249,6 @@ describe("parseEspNvsPartition", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(espNvsReportSchema.safeParse(res.value).success).toBe(true);
-    // Both slot 1 (corrupted header) and slot 2 (unauthenticated string payload) fail header CRC,
-    // while slot 3 ("channel" = 11) is still recovered intact without bogus entries.
     expect(res.value.entries).toEqual([
       expect.objectContaining({
         namespace: "wifi",
@@ -276,7 +268,6 @@ describe("parseEspNvsPartition", () => {
     const pages: Buffer[] = [];
     const p0 = initActivePage(1, 0xfe);
     writeNamespaceSlot(p0, 0, "blobns", 1);
-    // Populate 40 BLOB_DATA chunks on p0..p1 so chunk lookups exercise non-empty series too.
     let slotCursor = 1;
     let currentPage = p0;
     let seq = 1;
@@ -299,7 +290,6 @@ describe("parseEspNvsPartition", () => {
     }
     pages.push(currentPage);
 
-    // Fill 62 additional pages (62 * 126 = 7,812 slots) with BLOB_IDX entries requesting 255 chunks each.
     for (let p = 0; p < 62; p += 1) {
       seq += 1;
       const idxPage = initActivePage(seq, 0xfe);
@@ -313,8 +303,8 @@ describe("parseEspNvsPartition", () => {
         s[3] = 0xff;
         writeKey(s, `k${String(slot % 8)}`);
         s.writeUInt32LE(4080, 24);
-        s[28] = 255; // chunkCount
-        s[29] = 0; // chunkStart
+        s[28] = 255;
+        s[29] = 0;
         s.writeUInt32LE(computeNvsItemHeaderCrc(s), 4);
       }
       setBitmapWritten(idxPage, 0, 126);
@@ -336,7 +326,6 @@ describe("parseEspNvsPartition", () => {
 
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    // All 7,812 BLOB_IDX entries are retained without an 8,192 or 1,024 parser truncation, in linear time.
     expect(res.value.entries).toHaveLength(62 * 126);
     expect(res.value.coverage.status).toBe("partial");
     expect(elapsedMs).toBeLessThan(2000);
@@ -450,7 +439,7 @@ describe("parseEspNvsPartition", () => {
   it("distinguishes ESP-IDF page states and does not decode a page firmware marked CORRUPT", async () => {
     const corrupt = initActivePage(3);
     writeNamespaceSlot(corrupt, 0, "wifi", 1);
-    corrupt.writeUInt32LE(0xffff_fff0, 0); // CORRUPT; the header CRC excludes the state
+    corrupt.writeUInt32LE(0xffff_fff0, 0);
     const freeing = initActivePage(4);
     freeing.writeUInt32LE(0xffff_fff8, 0);
     const report = await parse(Buffer.concat([corrupt, freeing]));
@@ -467,7 +456,6 @@ describe("parseEspNvsPartition", () => {
 
   it("reports a valid page whose every item header is unreadable as consistent with NVS encryption", async () => {
     const page = initActivePage(1);
-    // NVS encryption keeps the header and bitmap in plaintext and encrypts entries.
     for (let i = 64; i < 64 + 3 * 32; i += 1) page[i] = (i * 151 + 7) & 0xff;
     setBitmapWritten(page, 0, 3);
     const report = await parse(page);
@@ -487,7 +475,6 @@ describe("parseEspNvsPartition", () => {
   it("does not trust a CRC-valid header that breaks ESP-IDF's consistency rules", async () => {
     const page = initActivePage(1);
     writeNamespaceSlot(page, 0, "app", 1);
-    // A string whose span (5) disagrees with its 10 data bytes (expected 2).
     const data = Buffer.alloc(8, 0xff);
     data.writeUInt16LE(10, 0);
     writeRawSlot(page, 1, {
@@ -498,7 +485,6 @@ describe("parseEspNvsPartition", () => {
       data,
     });
     writeU32Slot({ page, slotIdx: 2, nsId: 1, key: "after", val: 7 });
-    // An unrecognized type is invalid, not an entry with an unknown value.
     writeRawSlot(page, 6, {
       nsId: 1,
       typeCode: 0x99,
@@ -507,8 +493,6 @@ describe("parseEspNvsPartition", () => {
     });
     const report = await parse(page);
     expect(report.entries.map((entry) => entry.key)).toEqual(["after"]);
-    // Slot 1, its three unwritten "payload" slots 3..5 marked written by the
-    // bitmap, and slot 6 are all untrusted; slot 2 is still recovered.
     expect(report.pages[0]?.inconsistent_item_count).toBe(5);
     expect(report.anomalies.join("\n")).toMatch(
       /declares span 5 for 10 data bytes \(expected 2\)/u,
@@ -520,7 +504,7 @@ describe("parseEspNvsPartition", () => {
 
   it("marks older copies of a key superseded by a newer page or a later slot", async () => {
     const older = initActivePage(7);
-    older.writeUInt32LE(0xffff_fff8, 0); // FREEING: its items were copied forward
+    older.writeUInt32LE(0xffff_fff8, 0);
     writeNamespaceSlot(older, 0, "wifi", 1);
     writeU32Slot({ page: older, slotIdx: 1, nsId: 1, key: "channel", val: 1 });
     const newer = initActivePage(8);
@@ -603,7 +587,6 @@ describe("parseEspNvsPartition", () => {
       setBitmapWritten(page, slotIdx, fields.span);
     };
 
-    // Stored key bytes [0xc3, 0xa9, 0x00] (UTF-8 "é") vs [0xe9, 0x00] (Latin-1 "é").
     const utf8Key = [0xc3, 0xa9, 0x00];
     const latin1Key = [0xe9, 0x00];
 
@@ -626,7 +609,6 @@ describe("parseEspNvsPartition", () => {
       data8: u32B,
     });
 
-    // Two distinct v2 blobs in the same namespace with chunkIndex 0 under the two byte keys.
     const utf8Chunk = Buffer.from("utf8-blob", "utf8");
     const utf8ChunkData8 = Buffer.alloc(8, 0xff);
     utf8ChunkData8.writeUInt16LE(utf8Chunk.length, 0);
@@ -715,7 +697,6 @@ describe("parseEspNvsPartition", () => {
   it("rejects a multi-slot item whose continuation slot is not marked written and recovers later slots", async () => {
     const page = initActivePage(1);
     writeNamespaceSlot(page, 0, "wifi", 1);
-    // 3-slot string at slots 1..3 (>32 payload bytes) whose payload CRC32 is valid.
     const payload = Buffer.from(`${"A".repeat(40)}\0`, "utf8");
     const span = writeVarSlot({
       page,
@@ -728,7 +709,6 @@ describe("parseEspNvsPartition", () => {
     });
     expect(span).toBe(3);
 
-    // Leave continuation slot 2 in EMPTY (0b11) state while placing a valid u32 item at slot 3.
     const slot2Byte = 32 + (2 >>> 2);
     const slot2Shift = (2 & 3) * 2;
     page[slot2Byte] = page[slot2Byte]! | (3 << slot2Shift);
@@ -756,7 +736,7 @@ describe("parseEspNvsPartition", () => {
     writeNamespaceSlot(missingBlobPage, 0, "cfg", 1);
     const idxData = Buffer.alloc(8, 0xff);
     idxData.writeUInt32LE(16, 0);
-    idxData[4] = 1; // chunkCount = 1, with no BLOB_DATA present
+    idxData[4] = 1;
     idxData[5] = 0;
     writeRawSlot(missingBlobPage, 1, {
       nsId: 1,
@@ -777,7 +757,6 @@ describe("parseEspNvsPartition", () => {
       key: "ok",
       val: 1,
     });
-    // Set slot 2 bitmap bits to 0b01 (ILLEGAL): clear bit 1 from 0b11.
     const shift = (2 & 3) * 2;
     illegalSlotPage[32] = illegalSlotPage[32]! & ~(2 << shift);
     const illegalReport = await parse(illegalSlotPage);
@@ -827,7 +806,6 @@ describe("parseEspNvsPartition", () => {
   });
 
   it("keeps intact earlier settings active when a newer rewrite is damaged, skips unsupported page versions, handles copied BLOB_DATA chunks, and preserves -0 floats", async () => {
-    // Page 0 (seq 1): namespace "cfg"=1, intact string "host"="good", float "-0" and "+0", and BLOB_DATA chunk 0 copy
     const p0 = initActivePage(1, 0xfe);
     writeNamespaceSlot(p0, 0, "cfg", 1);
     const spanGood = writeVarSlot({
@@ -839,7 +817,6 @@ describe("parseEspNvsPartition", () => {
       key: "host",
       payload: Buffer.from("good\0", "utf8"),
     });
-    // Float -0.0 (0x80000000) and Double -0.0
     const fNegSlotOff = 64 + (1 + spanGood) * 32;
     const fNeg = p0.subarray(fNegSlotOff, fNegSlotOff + 32);
     fNeg.fill(0xff);
@@ -875,7 +852,6 @@ describe("parseEspNvsPartition", () => {
       payload: blobChunkPayload,
     });
 
-    // Page 1 (seq 2): copied BLOB_DATA chunk 0 + matching BLOB_IDX (complete page move before freeing p0)
     const p1 = initActivePage(2, 0xfe);
     const cSpan = writeVarSlot({
       page: p1,
@@ -895,12 +871,11 @@ describe("parseEspNvsPartition", () => {
     idxSlot[3] = 0xff;
     writeKey(idxSlot, "moved_blob");
     idxSlot.writeUInt32LE(blobChunkPayload.length, 24);
-    idxSlot[28] = 1; // chunkCount
-    idxSlot[29] = 0; // chunkStart
+    idxSlot[28] = 1;
+    idxSlot[29] = 0;
     idxSlot.writeUInt32LE(computeNvsItemHeaderCrc(idxSlot), 4);
     setBitmapWritten(p1, cSpan, 1);
 
-    // Check 1: [p0, p1] alone has complete coverage and zero orphan chunks despite duplicate BLOB_DATA
     const cleanMove = await parseEspNvsPartition({
       artifact: { path: "/tmp/move.bin", sha256: "a".repeat(64), bytes: 8192 },
       partitionOffset: 0,
@@ -919,7 +894,6 @@ describe("parseEspNvsPartition", () => {
       cleanMove.value.entries.find((e) => e.key === "d_neg_zero")?.value_float,
     ).toBe("-0");
 
-    // Page 2 (seq 3): damaged string rewrite of "host" (corrupted payload byte -> crc_mismatch)
     const p2 = initActivePage(3, 0xfe);
     writeVarSlot({
       page: p2,
@@ -930,9 +904,8 @@ describe("parseEspNvsPartition", () => {
       key: "host",
       payload: Buffer.from("corrupt\0", "utf8"),
     });
-    p2[64 + 32] = p2[64 + 32]! ^ 0xff; // corrupt string payload byte
+    p2[64 + 32] = p2[64 + 32]! ^ 0xff;
 
-    // Page 3 (seq 4): unsupported formatVersion 0xfd with valid header CRC
     const p3 = initActivePage(4, 0xfd);
 
     const full = await parseEspNvsPartition({
@@ -978,7 +951,7 @@ describe("parseEspNvsPartition", () => {
         payload: chunk,
       });
     const older = initActivePage(5);
-    older.writeUInt32LE(0xffff_fff8, 0); // FREEING: being copied forward
+    older.writeUInt32LE(0xffff_fff8, 0);
     writeNamespaceSlot(older, 0, "tls", 1);
     writeChunk(older, 1);
     const newer = initActivePage(6);
@@ -1027,7 +1000,7 @@ describe("parseEspNvsPartition", () => {
       key: "cert",
       payload: chunk,
     });
-    newer[64 + 32] = newer[64 + 32]! ^ 0xff; // corrupt newer chunk payload
+    newer[64 + 32] = newer[64 + 32]! ^ 0xff;
     const idx = Buffer.alloc(8, 0xff);
     idx.writeUInt32LE(chunk.length, 0);
     idx[4] = 1;

@@ -4,13 +4,11 @@ import { expect } from "vitest";
 
 const execFileAsync = promisify(execFile);
 
-/** Observable POSIX process state; unknown states remain rejected by the caller. */
 export type PosixProcessObservation =
   | { readonly kind: "absent" }
   | { readonly kind: "zombie"; readonly state: string }
   | { readonly kind: "running"; readonly state: string };
 
-/** Observe one PID with ps without signaling it or treating checker faults as absence. */
 export const observePosixProcess = async (
   pid: number,
 ): Promise<PosixProcessObservation> => {
@@ -74,11 +72,6 @@ export const processHasStopped = async (pid: number): Promise<boolean> => {
   return observation.kind !== "running";
 };
 
-/**
- * Expect a recorded process to still be running. Use this instead of
- * `process.kill(pid, 0)`: a test-owned child that REA wrongly signalled stays
- * a zombie until it is reaped, and signal 0 still reaches it.
- */
 export const expectProcessRunning = async (
   pid: number | undefined,
 ): Promise<void> => {
@@ -87,12 +80,6 @@ export const expectProcessRunning = async (
   expect(await processHasStopped(pid), `process ${pid} is running`).toBe(false);
 };
 
-/**
- * True when no member of the process group is still running. Lists all
- * processes with `ps -A -o pgid= -o stat=`; the output carries no command
- * name, so process names with spaces cannot break the parse. Falls back
- * to the signal-0 group probe only when `ps` itself is unavailable.
- */
 export const processGroupHasStopped = async (
   pgid: number,
 ): Promise<boolean> => {
@@ -124,11 +111,6 @@ export const processGroupHasStopped = async (
   return true;
 };
 
-/**
- * Poll until `check()` returns a defined value, aborting immediately on
- * terminal inspection errors (such as sandboxed `/bin/ps` `EPERM`) instead of
- * letting Vitest's `expect.poll` spin-retry thrown errors for the full deadline.
- */
 export const waitForPosixObservation = async <Value>(
   check: () => Promise<Value | undefined>,
   options?: { readonly interval?: number },
@@ -159,7 +141,6 @@ export const waitForPosixObservation = async <Value>(
   return outcome.value;
 };
 
-/** Poll until `pid` is absent or zombie, failing fast on checker errors. */
 export const waitForPosixProcessStopped = async (
   pid: number,
   options?: { readonly interval?: number },

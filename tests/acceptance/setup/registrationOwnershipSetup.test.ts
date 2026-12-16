@@ -145,7 +145,6 @@ cliTest(
   },
 );
 
-/** Lay out a package with REA's CLI script shape and the given manifest. */
 const installPackage = async (
   root: string,
   manifest: Readonly<Record<string, unknown>> | string,
@@ -170,7 +169,6 @@ cliTest(
     const runtime = join(home, "old-runtime", "node");
     await mkdir(dirname(runtime), { recursive: true });
     await writeFile(runtime, "");
-    // The CLI fixture runs this checkout's script, outside any node_modules.
     const original = JSON.stringify({
       mcpServers: {
         rea: { command: runtime, args: [resolve("scripts/rea.mjs"), "mcp"] },
@@ -335,7 +333,6 @@ for (const [runtime, launcher] of [
     `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-setup-removed-npx-");
-      // npm deletes the whole cache entry, and a version manager may remove the runtime.
       const command =
         runtime === "current"
           ? process.execPath
@@ -357,7 +354,6 @@ for (const [runtime, launcher] of [
     },
   );
 
-// Only setup's own npx cache layout is accepted without a manifest.
 for (const [label, segments] of [
   [
     "a removed global install",
@@ -412,8 +408,6 @@ cliTest.skipIf(process.platform === "win32")(
     const root = join(home, "pkg", "node_modules", "rea-agents");
     await installPackage(root, reaManifest);
     await mkdir(join(root, "lib"));
-    // Native traversal follows the link before `..` into the REA package;
-    // Node removes `..` first and runs the unrelated sibling script.
     await installPackage(join(home, "foreign"), { name: "foreign" });
     await symlink(join(root, "lib"), join(home, "foreign", "link"), "dir");
     const runtime = join(home, "old-runtime", "node");

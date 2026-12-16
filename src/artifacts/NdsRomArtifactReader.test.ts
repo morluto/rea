@@ -72,10 +72,49 @@ describe("Nintendo DS ROM reader", () => {
     ).toBe(true);
   });
 
+  it("reports a payload appended past the cartridge capacity as unknown coverage", async () => {
+    const base = ndsRomFixture();
+    const capacity = 128 * 1024;
+    const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(capacity - base.length, 0xff),
+      payload,
+    ]);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+    expect(
+      result.contents.get("data/readme.txt")?.equals(NDS_FIXTURE_FILES.readme),
+    ).toBe(true);
+  });
+
+  it("keeps an untrimmed dump padded to the cartridge capacity complete", async () => {
+    const base = ndsRomFixture();
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(128 * 1024 - base.length, 0xff),
+    ]);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("reports incomplete name coverage when a declared directory is unreachable", async () => {
     const rom = ndsRomFixture();
     const root = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
-    // Keep the first root file and terminate before the subdirectory link.
     rom[root + 11] = 0;
 
     const result = await read(rom);
@@ -93,7 +132,6 @@ describe("Nintendo DS ROM reader", () => {
   });
 
   it("classifies a DS ROM as an archive target by its header", async () => {
-    // An unrelated extension: detection reads the header, not the name.
     const path = await write(ndsRomFixture(), "rom.bin");
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
@@ -153,13 +191,10 @@ describe("Nintendo DS ROM reader", () => {
   it("compares ARM9/overlay load declarations while ignoring layout-only FAT file IDs", async () => {
     const leftRom = ndsRomFixture();
     const rightRom = ndsRomFixture();
-    // Change ARM9 entry_address and overlay RAM address without changing member bytes.
     rightRom.writeUInt32LE(NDS_FIXTURE.arm9.entry + 0x10, 0x24);
     rightRom.writeUInt32LE(0x0210_1000, NDS_FIXTURE.arm9OverlayTable + 4);
     resealNdsHeader(rightRom);
 
-    // Swap FAT IDs 1 (readme.txt) and 2 (data/a.bin) in a third ROM while keeping
-    // the same logical paths and bytes.
     const repackedRom = ndsRomFixture();
     const fat1Start = repackedRom.readUInt32LE(NDS_FIXTURE.fat + 8);
     const fat1End = repackedRom.readUInt32LE(NDS_FIXTURE.fat + 12);
@@ -169,7 +204,6 @@ describe("Nintendo DS ROM reader", () => {
     repackedRom.writeUInt32LE(fat2End, NDS_FIXTURE.fat + 12);
     repackedRom.writeUInt32LE(fat1Start, NDS_FIXTURE.fat + 16);
     repackedRom.writeUInt32LE(fat1End, NDS_FIXTURE.fat + 20);
-    // Root first-file ID -> 2 (readme.txt), data subdir first-file ID -> 1 (data/a.bin).
     repackedRom.writeUInt16LE(2, NDS_FIXTURE.fnt + 4);
     repackedRom.writeUInt16LE(1, NDS_FIXTURE.fnt + 12);
 

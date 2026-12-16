@@ -374,8 +374,6 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
       return onEvent.call(this, (event) => {
         listener(event);
         if (cdpFrameEvent(event)?.facts.loaderId === "oversized-before-clock")
-          // All subscribers finish synchronously before this microtask, including
-          // the timeline owner that admits or rejects the received payload.
           queueMicrotask(() => received.arrive());
       });
     });
@@ -429,4 +427,35 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
     () => browser.activeConnectionCount() === 0,
     "the cancelled observation did not release its CDP connection",
   );
+});
+
+it("ends an armed observation on cancellation despite stopped event propagation", async () => {
+  const browser = await startFakeCdpBrowser({});
+  trackBrowser(browser);
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const reason = new Error("cancel armed observation");
+  const result = await new CdpBrowserProvider().observeSession(
+    observeWebSessionInputSchema.parse({
+      cdp_endpoint: browser.endpoint,
+      allowed_origins: [browser.allowedOrigin],
+      target_id: "allowed-page",
+      observation_ms: 60_000,
+    }),
+    {
+      signal: controller.signal,
+      progress: {
+        async report(update) {
+          if (update.completed === 1)
+            setImmediate(() => controller.abort(reason));
+        },
+      },
+    },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cause: reason },
+  });
 });

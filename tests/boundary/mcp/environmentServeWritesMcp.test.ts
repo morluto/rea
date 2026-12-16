@@ -38,7 +38,6 @@ import {
 } from "../../../src/domain/jsonValue.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-/** The book the first served create of "Boundary Book" makes: one second past the served clock's start. */
 const BOUNDARY_BOOK = book(3, "Boundary Book", bookClock(13));
 
 processTest(
@@ -288,7 +287,6 @@ processTest(
       }
       const update = tools.find((tool) => tool.name === "patch_books_by_id")!;
       const create = tools.find((tool) => tool.name === "post_books")!;
-      // The advertised dialect omits an empty `required` list.
       expect(update.inputSchema.required ?? []).not.toContain("notify");
       expect(create.inputSchema.required ?? []).not.toContain("notify");
       expect(update.inputSchema.properties?.["notify"]).not.toHaveProperty(
@@ -393,7 +391,6 @@ describe("rea environment-serve write tools", () => {
         expect(names).toEqual(
           expect.arrayContaining(["post_books", "patch_books_by_id"]),
         );
-        // The capture's export write targets no state type, so only confirmed writes are listed.
         expect(names).not.toContain("post_exports");
         expect(
           tools.find(({ name }) => name === "post_books")?.annotations,
@@ -427,7 +424,6 @@ describe("rea environment-serve write tools", () => {
           }),
         });
         await expect(reset.json()).resolves.toMatchObject({ result: {} });
-        // The initial state holds no third book, so the read answers the recorded absence.
         expect((await read()).structuredContent).toMatchObject({
           status: 404,
           body: BOOK_NOT_FOUND,

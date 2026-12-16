@@ -47,16 +47,9 @@ import {
   type WindowSample,
 } from "../ports/DesktopApplicationSession.js";
 
-/** The most of the launched process's stderr a session keeps: its latest bytes, where a failing app's last words are. */
 const STDERR_BYTES = 8 * 1024;
 const TERMINATION_GRACE_MS = 5_000;
 
-/**
- * Windows that already match the application by name before it is launched,
- * or why the window list cannot be read. A capture refuses to start beside
- * such windows: the launch could hand off to that instance, and its unsaved
- * state would sit outside the baseline.
- */
 export const runningApplicationWindows = async (
   windows: DesktopWindowObserver,
   names: ReadonlySet<string>,
@@ -73,10 +66,6 @@ export const runningApplicationWindows = async (
     : sample;
 };
 
-/**
- * Sample processes, windows and open files. Returns the application's window
- * count, or undefined when the window list could not be read.
- */
 const sampleSession = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -120,7 +109,6 @@ const checkpointNow = (
       .flatMap((window) => window.titles),
   });
 
-/** Record a requested checkpoint, or report why its name was refused and carry on. */
 const requestCheckpoint = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -148,11 +136,6 @@ const requestCheckpoint = async (
   await checkpointNow(plan, observations, chosen, "request", atMs);
 };
 
-/**
- * Whether no process the capture started is left. Run-token carriers no
- * parent link reached are looked for first, since a launcher can exit before
- * its worker is sampled; an unreadable process table leaves this unknown.
- */
 const noStartedProcessLeft = async (
   observations: SessionObservations,
   signal: AbortSignal,
@@ -161,12 +144,6 @@ const noStartedProcessLeft = async (
   (await sampleTokenCarriers(observations, signal)) &&
   observations.liveProcessIds(true).length === 0;
 
-/**
- * Watch until the application exits, a stop is requested or time runs out.
- * The application has exited after two consecutive samples in which the
- * launched process is gone, no started process is left and the window list
- * was read and holds none of its windows; an unread list counts as unknown.
- */
 const watch = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -178,7 +155,6 @@ const watch = async (
   for (;;) {
     assertProcessOwnershipInspectionActive(signal);
     if (observations.now() >= plan.maxDurationMs) return "time_limit";
-    // One request per sample, so queued lines cannot starve observation.
     const request = plan.nextRequest();
     if (request?.kind === "stop") return "stop_requested";
     if (request !== undefined)
@@ -199,18 +175,11 @@ interface SessionRelease {
   readonly inspectionCleanup?: ProviderProcessInspectionCleanup;
 }
 
-/**
- * Ask the launched process, its process group and every process carrying the
- * run token to exit, wait up to the grace period, then remove whatever still
- * carries the token. Processes that only own a matching window, such as an
- * instance started outside the capture, are never signalled.
- */
 const release = async (
   spawned: SpawnedOwnedProviderProcess,
   supervisor: ProviderProcessSupervisor,
 ): Promise<SessionRelease> => {
   const inspected = await supervisor.retryInspectionCleanup();
-  // One SIGTERM each, since some applications treat a second one as a forced exit.
   let launchGroupSignalled = false;
   if (inspected.ok) {
     const termination = await terminateTokenOwnedProcesses(
@@ -233,7 +202,6 @@ const release = async (
       ? stopped.inspectionCleanup
       : undefined
     : inspected.error;
-  // An incomplete stop leaves the supervisor owning the processes; try once more.
   if (stopped.status === "incomplete") {
     stopped = await supervisor.stop();
     if (inspectionCleanup === undefined && stopped.status === "incomplete")
@@ -248,10 +216,6 @@ const release = async (
   };
 };
 
-/**
- * Keep the supervisor owning processes whose release was not verified; its
- * lease stops them again and is labelled with the run token, pid and group.
- */
 const unreleased = (
   spawned: SpawnedOwnedProviderProcess,
   supervisor: ProviderProcessSupervisor,
@@ -296,9 +260,6 @@ const launch = async (
   runId: string,
   signal: AbortSignal,
 ) => {
-  // An env wrapper can clear or overwrite the token supplied to its own
-  // process. Give the application the supervisor's token as the last
-  // assignment, without changing the recorded argv or the wrapper's options.
   const argv =
     plan.envProgramIndex === undefined
       ? plan.argv
@@ -312,7 +273,6 @@ const launch = async (
     command: command ?? "",
     arguments: arguments_,
     runId,
-    // Desktop launchers often exec through env, a shell or a wrapper script.
     expectedCommand: null,
     cwd: plan.workingDirectory,
     hostEnvironment: applicationEnvironment(plan.environment),
@@ -334,12 +294,6 @@ const launch = async (
   return { spawned, supervisor };
 };
 
-/**
- * Launch the application with a run token in its own process group and watch
- * it. Checkpoints run between samples. Cancellation ends the session without
- * further checkpoints and still releases the application; any other failure
- * releases it the same way before it is rethrown.
- */
 export const runDesktopSession = async (
   plan: DesktopSessionPlan,
 ): Promise<DesktopSessionOutcome> => {
@@ -355,7 +309,6 @@ export const runDesktopSession = async (
   );
   let endReason: DesktopSession["end_reason"];
   let releaseResult: SessionRelease;
-  // Released at most once: a second release would signal the processes again.
   let released: Promise<SessionRelease> | undefined;
   const releaseOnce = () => (released ??= release(spawned, supervisor));
   try {

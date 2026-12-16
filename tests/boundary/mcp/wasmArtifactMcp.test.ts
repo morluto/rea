@@ -349,7 +349,6 @@ it.each([undefined, "summary"] as const)(
       });
       await harness.client.ping();
       await waitFor(() => {
-        // Failed summary delivery retains the complete producer, without a derived view.
         expect(session.exportEvidenceBundle().records).toEqual([partial]);
       });
       expect(session.evidenceById(partial.evidence_id)).toEqual(partial);

@@ -188,7 +188,6 @@ cliTest(
           ],
         },
       };
-      // The CLI names the capture by its argument, otherwise as MCP does.
       expect(
         issuesByContractField(output.json, { capturePath: "capture_path" }),
       ).toMatchObject(expected);
@@ -219,7 +218,6 @@ cliTest(
         text: Buffer.from('{"theme":"dark"}').toString("base64"),
         encoding: "base64",
       },
-      // Unknown encodings remain opaque even if their representation looks like JSON.
       {
         path: "opaque",
         text: '{"theme":"opaque-marker"}',

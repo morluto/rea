@@ -28,12 +28,12 @@ const thin32MachOHeader = (cpuType: number): Buffer => {
   bytes.writeUInt32LE(1, 28); // LC_SEGMENT
   bytes.writeUInt32LE(56, 32);
   bytes.write("__TEXT", 36);
-  bytes.writeUInt32LE(0x1000, 52); // vmaddr
-  bytes.writeUInt32LE(0x1000, 56); // vmsize
-  bytes.writeUInt32LE(0, 60); // fileoff
-  bytes.writeUInt32LE(bytes.length, 64); // filesize
-  bytes.writeUInt32LE(7, 68); // maxprot
-  bytes.writeUInt32LE(5, 72); // initprot
+  bytes.writeUInt32LE(0x1000, 52);
+  bytes.writeUInt32LE(0x1000, 56);
+  bytes.writeUInt32LE(0, 60);
+  bytes.writeUInt32LE(bytes.length, 64);
+  bytes.writeUInt32LE(7, 68);
+  bytes.writeUInt32LE(5, 72);
   return bytes;
 };
 

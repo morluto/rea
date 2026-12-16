@@ -7,7 +7,6 @@ import {
 
 const LIMIT = 64;
 
-/** Read an SSE body through the validator, one chunk per byte when split. */
 const readThrough = async (
   text: string,
   split: boolean,
@@ -34,7 +33,6 @@ const readThrough = async (
   return rejected;
 };
 
-/** One LF-terminated event of exactly `bytes` bytes, separator included. */
 const eventOf = (bytes: number): string => {
   const frame = "data: \n\n";
   return `data: ${"x".repeat(bytes - frame.length)}\n\n`;

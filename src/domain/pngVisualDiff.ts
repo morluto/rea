@@ -46,17 +46,15 @@ interface ParsedPng {
   readonly width: number;
   readonly height: number;
   readonly channels: number;
-  readonly compressed: readonly Buffer[];
+  readonly compressed: Buffer | readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
   readonly rgbaBytes: bigint;
 }
 
-/** Conservative allowance for the simultaneously live PNG comparison buffers. */
 const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
-/** Compare two validated screenshots using deterministic RGBA metrics. */
 export const comparePngScreenshots = ({
   region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
   max_regions = DEFAULT_MAX_REGIONS,
@@ -94,7 +92,9 @@ export const comparePngScreenshots = ({
         SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
     );
   const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
+  const after = beforePlan.bytes.equals(afterPlan.bytes)
+    ? before
+    : decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
@@ -115,18 +115,22 @@ export const comparePngScreenshots = ({
     before.height,
     outputs.region_cell_pixels,
   );
-  const diffImage = outputs.include_diff_image
-    ? new DiffImageWriter(before.width, before.height)
-    : undefined;
+  const sharedPixels = before.rgba === after.rgba;
+  const diffImage =
+    outputs.include_diff_image && !sharedPixels
+      ? new DiffImageWriter(before.width, before.height)
+      : undefined;
   const metrics = compareScreenshotRegions(
     before,
     after,
     input.channel_threshold,
     input.regions,
-    (x, y, changed, offset) => {
-      if (changed) grid.record(x, y);
-      diffImage?.pixel(x, y, changed, after.rgba, offset);
-    },
+    sharedPixels
+      ? undefined
+      : (x, y, changed, offset) => {
+          if (changed) grid.record(x, y);
+          diffImage?.pixel(x, y, changed, after.rgba, offset);
+        },
   );
   const context = {
     before: dimensions(before),
@@ -158,11 +162,6 @@ export const comparePngScreenshots = ({
   };
 };
 
-/**
- * Whether every pixel of a PNG has one RGBA value, decoded with the
- * comparison's checks and encodings within the working-memory budget it
- * keeps for a pair; undefined when the PNG cannot be decoded so.
- */
 export const isOneColourPng = (dataBase64: string): boolean | undefined => {
   let rgba: Buffer;
   try {
@@ -172,7 +171,6 @@ export const isOneColourPng = (dataBase64: string): boolean | undefined => {
   } catch {
     return undefined;
   }
-  // A uniform frame matches itself shifted by one RGBA pixel.
   return rgba.subarray(4).equals(rgba.subarray(0, -4));
 };
 
@@ -292,7 +290,7 @@ const parsePng = (
     width: header.width,
     height: header.height,
     channels,
-    compressed,
+    compressed: compressed.length === 1 ? compressed[0]! : compressed,
     transparentColor,
     expectedRawBytes,
     rgbaBytes: pixels * 4n,
@@ -304,10 +302,11 @@ const decodePng = (
   lifetime: "retained" | "temporary",
 ): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
-  const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
+  const compressed = Buffer.isBuffer(plan.compressed)
+    ? plan.compressed
+    : Buffer.concat(plan.compressed);
+  const raw = inflatePng(compressed, expected + 1);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
-  // Keep the first RGBA frame in exactly sized storage while the second
-  // inflates. RGB already gets a separate RGBA buffer during expansion.
   const samples =
     plan.channels === 4 && lifetime === "retained"
       ? Buffer.alloc(Number(plan.rgbaBytes))
@@ -340,18 +339,16 @@ const admitPngPair = (
     "region_cell_pixels" | "max_regions" | "include_diff_image"
   >,
 ): void => {
-  // Input buffers remain live for both plans. For each decode, count the
-  // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
-  // result and any separate RGBA allocation. The first frame has exactly sized
-  // pixels; the temporary RGBA frame reuses its inflated rows.
   const inputBytes =
     BigInt(before.bytes.byteLength + after.bytes.byteLength) +
     regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
-    const compressedBytes = current.compressed.reduce(
-      (total, chunk) => total + BigInt(chunk.byteLength),
-      0n,
-    );
+    const compressedBytes = Buffer.isBuffer(current.compressed)
+      ? 0n
+      : current.compressed.reduce(
+          (total, chunk) => total + BigInt(chunk.byteLength),
+          0n,
+        );
     const separateRgba =
       current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
     return (
@@ -373,7 +370,6 @@ const admitPngPair = (
           outputs.region_cell_pixels,
         ) +
         BigInt(outputs.max_regions) * 256n +
-        // Reserve raw rows, deflate/chunk/PNG copies, base64 text and zlib scratch.
         (outputs.include_diff_image
           ? 8n * BigInt(diffImageRawBytes(before.width, before.height)) + 65536n
           : 0n);
@@ -403,14 +399,10 @@ const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
   const roundUpToChunk = (bytes: bigint): bigint =>
     ((bytes + chunkBytes - 1n) / chunkBytes) * chunkBytes;
 
-  // Node checks maxOutputLength after writing a chunk, so a rejected stream can
-  // retain one chunk's worth of output past the limit before it throws.
   const rejectedOutputChunks = roundUpToChunk(
     maximumOutputBytes + chunkBytes - 1n,
   );
 
-  // Sync zlib retains each output chunk while Buffer.concat creates the final
-  // result. A full final chunk also allocates the next scratch chunk first.
   const returnedOutputChunks = roundUpToChunk(maximumOutputBytes);
   const scratchChunk =
     expectedRawBytes % chunkBytes === 0n ||
@@ -491,8 +483,6 @@ const unfilter = (
   channels: number,
 ): void => {
   const rowBytes = width * channels;
-  // In-place output trails unread input by one filter byte per row. Forward
-  // reconstruction preserves both the unread samples and the previous row.
   for (let row = 0; row < height; row += 1) {
     const rawOffset = row * (rowBytes + 1);
     const sourceOffset = rawOffset + 1;
@@ -570,14 +560,17 @@ const expandRgba = (
     source < decoded.length;
     source += 3, target += 4
   ) {
-    rgba[target] = decoded[source] ?? 0;
-    rgba[target + 1] = decoded[source + 1] ?? 0;
-    rgba[target + 2] = decoded[source + 2] ?? 0;
+    const red = decoded[source]!;
+    const green = decoded[source + 1]!;
+    const blue = decoded[source + 2]!;
+    rgba[target] = red;
+    rgba[target + 1] = green;
+    rgba[target + 2] = blue;
     rgba[target + 3] =
       transparentColor !== undefined &&
-      transparentColor.every(
-        (value, channel) => decoded[source + channel] === value,
-      )
+      red === transparentColor[0] &&
+      green === transparentColor[1] &&
+      blue === transparentColor[2]
         ? 0
         : 255;
   }

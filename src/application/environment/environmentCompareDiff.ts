@@ -4,7 +4,7 @@ import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
 import { identifierCharacterClasses } from "../../domain/analysisView/environmentManifestSpelling.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
-import { matchesClockFormat } from "../../domain/analysisView/environmentStateWriteClockFormats.js";
+import { matchesClockFormat } from "../../domain/environment/environmentStateWriteClockFormats.js";
 import {
   composedPartText,
   composedValue,
@@ -15,7 +15,7 @@ import {
   readClock,
   type ClockFormat,
   type ClockReading,
-} from "../../domain/analysisView/environmentStateWriteValues.js";
+} from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayedBody } from "./environmentSource.js";
 import {
@@ -43,7 +43,6 @@ export const DIFFERENCE_CATEGORIES = [
 ] as const;
 export type DifferenceCategory = (typeof DIFFERENCE_CATEGORIES)[number];
 
-/** One way an environment answer differs from the live one: where, and both values cut short. */
 export interface Difference {
   readonly category: DifferenceCategory;
   readonly pointer: string;
@@ -51,18 +50,14 @@ export interface Difference {
   readonly env?: string;
 }
 
-/** Values the comparison treated as equal although they differ: mapped ids, clocks of one format, generated values. */
 export interface Normalised {
   ids: number;
   clocks: number;
   generated: number;
-  /** Live bodies over the replay limit, compared by status only. */
   large_bodies: number;
-  /** Live bodies the probe did not record, compared by status only. */
   unobserved_bodies: number;
 }
 
-/** At most this many differences are kept per step. */
 export const STEP_DIFFERENCE_LIMIT = 20;
 const VALUE_CHARS = 120;
 const TIME_FIELD =
@@ -80,7 +75,6 @@ const formatKey = (format: ClockFormat): string =>
     ? `epoch-${format.unit}`
     : `iso${format.separator}${String(format.fraction)}${format.zone === "" ? "" : format.zone === "Z" ? "Z" : "offset"}`;
 
-/** ISO text has its own clock syntax; numeric epochs require a time-named field. */
 const clockReading = (
   value: JsonValue,
   key: string | undefined,
@@ -97,13 +91,11 @@ const clockReading = (
 const characterClasses = (text: string): string =>
   [...identifierCharacterClasses(text)].sort().join("");
 
-/** A confirmed response field's rule, and the pointer within that field (`*` marks actual array traversal). */
 interface Generation {
   readonly rule: FieldRule;
   readonly pointer: string;
 }
 
-/** Whether a confirmed generation rule applies here and both values retain its generated format. */
 const generatedPair = (
   live: string | number,
   env: string | number,
@@ -156,14 +148,12 @@ class Differ {
     unobserved_bodies: 0,
   };
 
-  /** The answer's own entities: where they sit (the object, or the array of them, at `at`) and the collection the call names, whose own mapping their identities compare by. `identity` marks a write that answers with only the new id, at `at`. */
   constructor(
     readonly map: IdMap,
     readonly entity: {
       readonly scope: string | undefined;
       readonly at: string;
       readonly identity: boolean;
-      /** Parsed rules of the confirmed write whose entity response is being compared. */
       readonly rules: readonly FieldRule[];
     },
   ) {
@@ -186,7 +176,6 @@ class Differ {
     this.add({ category, pointer, live: shown(live), env: shown(env) });
   }
 
-  /** One answer's generated identities must rename consistently in both directions. */
   #pairGenerated(
     live: string | number,
     env: string | number,
@@ -216,7 +205,6 @@ class Differ {
     return true;
   }
 
-  /** Whether a value compares within the call's collection, as an entity's own identity or a create's bare id does; other ids compare by the probe's mapping. */
   #inCollection(
     pointer: string,
     at: Pick<ComparisonPosition, "key" | "own">,
@@ -227,7 +215,6 @@ class Differ {
     );
   }
 
-  /** Whether an identity both sides hold verbatim is one its collection's mapping gives to another environment entity; a reference's collection is unknown, so it is not judged. */
   #reassigned(
     value: JsonValue,
     pointer: string,
@@ -326,8 +313,6 @@ class Differ {
       own || at.own === true ? this.entity.scope : undefined,
     );
     if (ids === undefined && this.sameItems(live, env, pointer)) {
-      // Equal/reordered scalar sets still establish unchanged generated pairs;
-      // otherwise another field could split an alias hidden by this fast path.
       if (generation !== undefined)
         for (const [index, item] of live.entries())
           this.scalar(
@@ -387,7 +372,6 @@ class Differ {
     }
   }
 
-  /** Arrays of scalars holding the same items in another order differ only in order, as sets an application returns unordered do. */
   sameItems(live: JsonValue[], env: JsonValue[], pointer: string): boolean {
     if (live.length !== env.length) return false;
     let sameOrder = true;
@@ -416,7 +400,6 @@ class Differ {
     generation?: Generation,
   ): void {
     const self = own || pointer === this.entity.at;
-    // An object keyed by ids compares each member under the environment's key; any other compares field by field.
     const keyed = keyedByLearnedIds(live, env, this.map);
     const envKey = (key: string): string => {
       const mapped = keyed
@@ -434,8 +417,6 @@ class Differ {
     for (const [key, value] of Object.entries(live)) {
       const child = `${pointer}/${escapeJsonPointerToken(key)}`;
       const other = envKey(key);
-      // A translated key and a verbatim key may name the same entry; an
-      // environment member can account for only one live member.
       if (!Object.hasOwn(env, other) || matched.has(other))
         this.add({
           category: "missing-field",
@@ -471,8 +452,6 @@ class Differ {
         if (this.differences.length === before) composed?.agreed.add(key);
       }
     }
-    // Compare source fields once, then reuse their clock/identity decisions.
-    // Validate each response's spelling before normalizing its composition.
     if (composed !== undefined) {
       for (const rule of this.#composedRules) {
         const other = composed.fields.get(rule.field);
@@ -508,7 +487,6 @@ class Differ {
         });
   }
 
-  /** `own` marks an item of the entity array, or with `key` a field of an own entity; a field's own children are not. */
   value(
     live: JsonValue,
     env: JsonValue,
@@ -537,15 +515,12 @@ class Differ {
   }
 }
 
-/** One answer: its status, and its JSON body, its text, or null without one. */
 export interface Answer {
   readonly status: number | null;
   readonly body: ReplayedBody;
-  /** Set when the probe did not record the body, so only the status is known. */
   readonly unobserved?: boolean;
 }
 
-/** Compare a live answer with the environment's after normalisation. */
 export const compareAnswers = (
   live: Answer,
   env: Answer,

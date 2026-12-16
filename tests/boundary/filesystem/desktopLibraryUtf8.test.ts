@@ -7,7 +7,6 @@ import { inspectLibraryPackages } from "../../../src/desktop/LibraryPackageInven
 import { elfImage } from "../../../src/domain/desktop/elfImage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** A real filesystem walk, with only the host package database replaced. */
 const inventory = async (executable: string, selected: string) => {
   const queried: string[] = [];
   const result = await inspectLibraryPackages(

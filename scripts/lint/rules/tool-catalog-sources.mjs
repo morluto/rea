@@ -9,7 +9,6 @@ const arrayExpression = createExpressionUnwrapper(
   "TSSatisfiesExpression",
 );
 
-/** The object of `Object.values(object).flat()`, a static grouping of arrays. */
 const flattenedObjectValues = (node) => {
   if (
     node?.type !== "CallExpression" ||
@@ -31,7 +30,6 @@ const flattenedObjectValues = (node) => {
     : undefined;
 };
 
-/** Read only source composition, never execute the runtime contract catalog. */
 export const collectToolCatalogSources = (
   entryPath,
   readSource = (path) => readFileSync(path, "utf8"),
@@ -43,8 +41,6 @@ export const collectToolCatalogSources = (
   const moduleFacts = (path) => {
     let facts = modules.get(path);
     if (facts) return facts;
-    // Read/parse errors intentionally escape: a broken inventory cannot disable
-    // the rule by presenting an empty set of catalog bindings.
     const ast = parse(readSource(path), {
       sourceType: "module",
       plugins: ["typescript"],
@@ -103,7 +99,6 @@ export const collectToolCatalogSources = (
             composition(element.argument, localPath);
         return;
       }
-      // A static object of groups contributes each property value.
       if (expression?.type === "ObjectExpression") {
         for (const property of expression.properties) {
           if (property.type === "SpreadElement")
@@ -132,9 +127,6 @@ export const collectToolCatalogSources = (
         composition(object, localPath);
         return;
       }
-      // Calls such as HOPPER_MEMORY_TOOL_DEFINITIONS.map(official) construct
-      // entries locally; they are not imported catalog arrays. Do not execute
-      // or infer catalog ownership from arbitrary computed expressions.
       if (expression?.type !== "Identifier") return;
       const binding = facts.imports.get(expression.name);
       if (binding) {

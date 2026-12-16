@@ -258,7 +258,6 @@ vi.mock("node:fs/promises", async () => {
 const PLANTED_SOURCE = "release-exposure-planted-secret-7c2e9a";
 const PLANTED_KEY = "AKIAPLANT9EXPOSUREXX";
 const ignoreText = (): void => undefined;
-// Keep the marker separate so Vite does not treat fixture text as this file's source map.
 const INLINE_MAP_PREFIX = "# sourceMappingURL=data:application/json;base64,";
 
 it.each([80, 200])(
@@ -691,8 +690,6 @@ describe("ReleaseExposureReader member reads", () => {
     const root = await createTestTempDirectory("rea-release-exposure-class-");
     await writeFile(join(root, "Main.class"), javaClassFile());
     const scanned = await inspect(root);
-    // The class file is examined and classified as no native image at all;
-    // the scan has no Java class category to report it under.
     expect(scanned).toMatchObject({
       coverage: "complete",
       native_images: [],
@@ -802,7 +799,6 @@ describe("ReleaseExposureReader limits", () => {
     try {
       const scanned = await inspect(root);
       expect(scanned.limitations).toHaveLength(8);
-      // The reports past the cap are counted, not dropped silently.
       expect(scanned.omitted).toContainEqual(
         expect.objectContaining({ subject: "limitations", count: 4 }),
       );
@@ -941,8 +937,6 @@ describe("ReleaseExposureReader unpacked ASAR members", () => {
     await mkdir(dirname(companion), { recursive: true });
     await writeFile(companion, Buffer.alloc(size));
 
-    // Count the bytes each scan read pulls once inventory has hashed the
-    // companion, by handing the reader a stream that tallies what it consumes.
     const actual = await vi.importActual<
       typeof import("./inventory/ArtifactInventory.js")
     >("./inventory/ArtifactInventory.js");
@@ -1107,7 +1101,6 @@ it("names the path to correct for a missing artifact", async () => {
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
     const projected = projectAnalysisError(result.error);
-    // The path is well formed, so the schema cannot correct it.
     expect(projected.recovery).toBeUndefined();
     expect(projected.remediation.action).toBe(
       "Select an existing, readable regular file as path, then retry.",
@@ -1248,8 +1241,6 @@ describe("ReleaseExposureReader package cleanup", () => {
         AnalysisCancelledError,
       );
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
-      // Dir.close has no validity signal after a rejection. The confirmed
-      // package release and its retry count must stay settled independently.
       directoryReads.failClose = false;
       await expect(reader.close()).rejects.toMatchObject({
         cleanupResources: [directory],
@@ -1289,8 +1280,6 @@ describe("ReleaseExposureReader replaced native images", () => {
     >("./inventory/ArtifactInventory.js");
     inventoryRead.impl = async (...args) => {
       const inventory = await actual.inventoryArtifactInScope(...args);
-      // The same ELF header with no appended archive: a probe of it alone
-      // finds no package.
       await writeFile(image, executable.subarray(0, 64));
       return inventory;
     };
@@ -1593,7 +1582,6 @@ describe("ReleaseExposureReader sibling map identity", () => {
 
   it("keeps a large PE beside a selected file with a late header unknown", async () => {
     const root = await createTestTempDirectory("rea-release-sibling-pe-");
-    // The PE signature sits past the 4 KiB probe of a map past its allowance.
     const image = Buffer.alloc(2 * 1024 * 1024);
     image.write("MZ", 0, "latin1");
     image.writeUInt32LE(8192, 60);
@@ -1670,8 +1658,6 @@ describe("ReleaseExposureReader acquisition and sibling review regressions", () 
     const actual = await vi.importActual<
       typeof import("./inventory/ArtifactInventory.js")
     >("./inventory/ArtifactInventory.js");
-    // Exercise real acquisition with a small cap instead of hashing 65,536
-    // members; verify the production allowance is forwarded separately.
     const acquire = vi.fn<typeof actual.inventoryArtifactInScope>(
       (path, options) =>
         actual.inventoryArtifactInScope(path, {
@@ -1978,7 +1964,6 @@ describe("ReleaseExposureReader nested packages in a host", () => {
       const executable = python310Archive("pe", [
         { name: "payload.json", typeCode: "x", compress: true, payload },
       ]);
-      // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       const stream = executable.indexOf(deflateSync(payload));
       if (corrupt) executable[stream + 2] = 0xff;
       await writeFile(join(root, "app.exe"), executable);
@@ -2214,7 +2199,6 @@ describe("ReleaseExposureReader unread packaged maps", () => {
       const executable = python310Archive("elf", [
         { name, typeCode: "x", compress: true, payload },
       ]);
-      // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       executable[executable.indexOf(deflateSync(payload)) + 2] = 0xff;
       await writeFile(join(root, "app"), executable);
       const scanned = await inspect(root);
@@ -2231,7 +2215,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
     const root = await createTestTempDirectory("rea-release-exposure-pe-");
     const bytes = pe(0x8664, 64, 0x0002, false, { pdbPath: "app.pdb" });
     const image = Buffer.concat([bytes, Buffer.alloc(2 * 1024 * 1024)]);
-    // The complete optional header lies in the probe, but its magic is invalid.
     image.writeUInt16LE(0, 64 + 24);
     await writeFile(
       join(root, "app.exe"),
@@ -2258,7 +2241,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
     "keeps a large PE member named %s with a late header undecided",
     async (name) => {
       const root = await createTestTempDirectory("rea-release-exposure-pe-");
-      // The PE signature sits past the retained prefix of an oversized member.
       const image = Buffer.alloc(2 * 1024 * 1024);
       image.write("MZ", 0, "latin1");
       image.writeUInt32LE(8192, 60);
@@ -2281,7 +2263,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
 describe("ReleaseExposureReader undecided PE text", () => {
   it("still scans the text of a small undecided PE map member", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-pe-");
-    // `MZ`, then ASCII whose bytes 60-63 point past the end of the member.
     const payload = Buffer.from(
       `MZ${"a".repeat(80)}\n-----BEGIN PRIVATE KEY-----\n${PLANTED_KEY}\n-----END PRIVATE KEY-----\n`,
       "latin1",
@@ -2520,14 +2501,12 @@ const bundled = async (
   return root;
 };
 
-/** One dictionary whose value objects are the given encoded objects. */
 const binaryPlist = (key: string, value: Buffer): Buffer =>
   binaryPlistFromObjects([
     Buffer.from([0xd1, 1, 2]),
     Buffer.concat([Buffer.from([0x50 | key.length]), Buffer.from(key)]),
     value,
   ]);
-/** Length-prefixed object body; every test value here exceeds the short form. */
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
 
@@ -3479,7 +3458,6 @@ describe("ReleaseExposureReader source spellings", () => {
     expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
   });
 
-  // POSIX resolves the parent after following the link. Win32 resolves it lexically.
   it.skipIf(process.platform === "win32")(
     "preserves POSIX symlink parent traversal in a selected directory path",
     async () => {
@@ -3515,7 +3493,6 @@ describe("ReleaseExposureReader package traversal coverage", () => {
     createdReaders.wrap = (source) => {
       const entries = source.entries.bind(source);
       source.entries = (signal, options) => {
-        // Inventory finished, so only this audit's own listing sees the gap.
         if (inventoried) {
           reported += 1;
           options?.onCoverage?.({ status: "unknown", limitations: [opaque] });
@@ -3926,7 +3903,6 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       const scanned = await inspect(root);
       expect(scanned.coverage).toBe("unknown");
       expect(scanned.limitations).toContain(
-        // A packaged member is named by its host file, then its "/" member path.
         `Could not read ${join(root, "app.dll")}/payload.bin to rule out a native image or package.`,
       );
     } finally {
@@ -4054,7 +4030,6 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
       await expect(reader.close()).rejects.toMatchObject({
         cleanupIncomplete: true,
       });
-      // A failed Dir.close has no validity signal authorizing another native close.
       expect(directoryReads.closeHandles).toEqual([handle]);
       expect(result.error.cleanupIncomplete).toBe(true);
     } finally {
@@ -4695,9 +4670,6 @@ describe("ReleaseExposureReader HTML base href script order", () => {
     const map = emptyModuleSourceMap().toString("base64");
     const dataUrl = `data:application/json;base64,${map}`;
     const script = `run();\n//# sourceMappingURL=${dataUrl}\n`;
-    // The reader records a page's script targets when it examines the page,
-    // so the page must precede its scripts in listing order for the targets
-    // to be examined as scripts.
     await writeFile(
       join(root, "a.html"),
       '<script src="before"></script><base href="./assets/"><script src="after"></script>',
@@ -4837,6 +4809,11 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env node"],
     ["#!/usr/bin/env node\r"],
     ["#!/usr/bin/env -S node --no-warnings"],
+    ["#!/usr/bin/env -S -S 'node --no-warnings'"],
+    ["#!/usr/bin/env -S --split-string 'node --no-warnings'"],
+    ["#!/usr/bin/env -S -S '-u NODE_OPTIONS' node"],
+    ["#!/usr/bin/env -S -S 'MODE=production' node"],
+    ["#!/usr/bin/env -S -S 'LABEL=${REA_AUDIT_LABEL} node --version'"],
     ["#!/usr/bin/env -S -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -C /srv/app node"],
@@ -4969,6 +4946,8 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env nodemon"],
     ["#!/opt/node/bin/python3 node"],
     ["#!/usr/bin/env -S LABEL='a node b' deno"],
+    ["#!/usr/bin/env -S -S 'deno run' node"],
+    ["#!/usr/bin/env -S --split-string= 'node --version'"],
     ["#!/usr/bin/env -S MODE=a\\_deno node"],
     ["#!/usr/bin/env -S MODE='unterminated node"],
   ])("does not read %j as JavaScript", async (shebang) => {
@@ -5012,7 +4991,7 @@ it.each([
   },
 );
 
-describe("ReleaseExposureReader env -S programs named by a variable", () => {
+describe("ReleaseExposureReader env -S interpreter expansion", () => {
   const script = (shebang: string): string =>
     `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${embeddedSourceMap().toString("base64")}\n`;
 
@@ -5022,6 +5001,11 @@ describe("ReleaseExposureReader env -S programs named by a variable", () => {
   it.each([
     ["#!/usr/bin/env -S ${NODE_BIN}"],
     ['#!/usr/bin/env -S "${NODE_BIN}" --no-warnings'],
+    ['#!/usr/bin/env -S -S "LABEL=${REA_AUDIT_LABEL} node --version"'],
+    [
+      '#!/usr/bin/env -S --split-string="LABEL=${REA_AUDIT_LABEL} node --version"',
+    ],
+    ["#!/usr/bin/env -S -S \"'${NODE_BIN}'\""],
     ["#!/usr/bin/env -S MODE=production /opt/${RUNTIME}"],
   ])("leaves the maps of %j unassessed", async (shebang) => {
     const root = await shebangRoot();
@@ -5480,7 +5464,6 @@ describe("ReleaseExposureReader cumulative text allowance", () => {
   const MEMBERS_IN_ALLOWANCE =
     MAX_RELEASE_EXPOSURE_TEXT_BYTES / MAX_RELEASE_EXPOSURE_TEXT_MEMBER_BYTES;
 
-  /** Compressed text members, then one small member the allowance decides. */
   const packageRoot = async (bytes: Buffer): Promise<string> => {
     const root = await createTestTempDirectory("rea-release-exposure-text-");
     await writeFile(
@@ -5861,8 +5844,6 @@ it.for([false, true])(
       join(root, "b.js"),
       `//# ${"sourceMappingURL"}=${otherTarget}\n`,
     );
-    // The other spelling's map declaration routes both candidates through the
-    // map reader. That can create an exact guess after the HTML was admitted.
     await writeFile(
       join(root, "z.js"),
       `//# ${"sourceMappingURL"}=${scriptTarget}\n`,
@@ -5912,7 +5893,6 @@ it("keeps a distinct normalized sibling linker map beside a declared one", async
 });
 
 describe("ReleaseExposureReader expanded package member identity", () => {
-  // Split so the test file does not end with a map directive of its own.
   const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${emptyModuleSourceMap().toString("base64")}\n`;
 
   it("matches an on-disk page's script target inside an expanded ASAR", async () => {
