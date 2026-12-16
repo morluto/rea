@@ -4,6 +4,7 @@ import {
   CPU,
   arArchive,
   fatImage,
+  fatSliceRange,
   machoImage,
 } from "../apple/MachoImage.fixture.js";
 import {
@@ -749,6 +750,29 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
 });
 
 describe("FAT prefix observation coverage", () => {
+  it("observes a FAT table and thin header split across successive chunks", () => {
+    const bytes = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
+    const { offset } = fatSliceRange(bytes, 0);
+    const probe = createArtifactClassificationProbe();
+    let previous = 0;
+    for (const end of [4, 12, offset + 2, offset + 7, bytes.length]) {
+      probe.write(bytes.subarray(previous, end));
+      previous = end;
+    }
+
+    const evidence = probe.finish(bytes.length);
+    expect(evidence.fatHeader.state).toBe("parsed");
+    expect(evidence.fatSliceHeadersByOffset.get(offset)?.magic).toBe(
+      0xcffaedfe,
+    );
+    expect(
+      classifyArtifactContent("native", evidence, bytes.length),
+    ).toMatchObject({
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+    });
+  });
+
   it("does not invent an observation for a header beyond the retained prefix", () => {
     const bytes = Buffer.alloc(8_224);
     bytes.writeUInt32BE(0xcafebabe, 0);

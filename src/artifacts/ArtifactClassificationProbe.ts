@@ -57,7 +57,7 @@ export interface ArtifactClassificationEvidence {
 }
 
 const observeFatSliceHeaders = (input: {
-  readonly table: FatContainerTable | undefined;
+  readonly table: Extract<FatContainerTable, { state: "parsed" }>;
   readonly observedHeaders: Map<number, MachoHeaderPrefixFacts>;
   readonly partialHeaders: Map<
     number,
@@ -67,7 +67,6 @@ const observeFatSliceHeaders = (input: {
   readonly bytes: Uint8Array;
 }): void => {
   const { table, observedHeaders, partialHeaders, streamOffset, bytes } = input;
-  if (table?.state !== "parsed") return;
   for (const slice of table.slices) {
     if (observedHeaders.has(slice.offset) && !partialHeaders.has(slice.offset))
       continue;
@@ -102,56 +101,6 @@ const observeFatSliceHeaders = (input: {
 const NO_FAT_SLICE_HEADERS: ReadonlyMap<number, MachoHeaderPrefixFacts> =
   new Map();
 
-const finishClassificationEvidence = (
-  prefix: Buffer,
-  suffix: Buffer | undefined,
-  iso9660Descriptor: Buffer | undefined,
-  xmlPlistSignature: boolean,
-  archiveBytes: number,
-  finishAsar: (archiveBytes: number) => FinalAsarHeaderProbeObservation,
-  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
-  mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
-  mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
-  kubernetesAuditEvent: boolean | undefined,
-): ArtifactClassificationEvidence => {
-  const finalHeader = readFatContainerHeader(prefix, archiveBytes);
-  if (finalHeader.state === "parsed") {
-    for (let index = 0; index < finalHeader.slices.length; index += 1) {
-      const slice = finalHeader.slices[index];
-      if (slice === undefined || sliceHeadersByOffset.has(slice.offset))
-        continue;
-      const available = Math.max(
-        0,
-        Math.min(slice.size, prefix.length - slice.offset),
-      );
-      if (available === 0) continue;
-      sliceHeadersByOffset.set(
-        slice.offset,
-        readMachoHeaderPrefixFacts(
-          prefix.subarray(slice.offset, slice.offset + available),
-        ),
-      );
-    }
-  }
-  return {
-    prefix,
-    ...(suffix === undefined ? {} : { suffix }),
-    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
-    xmlPlistSignature,
-    ...(kubernetesAuditEvent === undefined ? {} : { kubernetesAuditEvent }),
-    asarHeader: finishAsar(archiveBytes),
-    fatHeader: finalHeader,
-    fatSliceHeadersByOffset:
-      finalHeader.state === "parsed"
-        ? sliceHeadersByOffset
-        : NO_FAT_SLICE_HEADERS,
-    ...(mzWindowsHeaderSignature === undefined
-      ? {}
-      : { mzWindowsHeaderSignature }),
-    ...(mzWindowsHeaderRecord === undefined ? {} : { mzWindowsHeaderRecord }),
-  };
-};
-
 export const createArtifactClassificationProbe = (
   asarHeaderAdmission?: AsarHeaderAdmission,
 ) => {
@@ -163,11 +112,10 @@ export const createArtifactClassificationProbe = (
   let observedBytes = 0;
   let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
   let fatTable: FatContainerTable | undefined;
-  const fatSliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
-  const partialFatHeaders = new Map<
-    number,
-    { readonly bytes: Buffer; count: number }
-  >();
+  let fatSliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined;
+  let partialFatHeaders:
+    | Map<number, { readonly bytes: Buffer; count: number }>
+    | undefined;
   let mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined;
   let mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined;
   let mzWindowsHeaderOffset: number | undefined;
@@ -358,13 +306,14 @@ export const createArtifactClassificationProbe = (
         retainedBytes >= 8
       )
         fatTable = readFatContainerTable(retainedPrefix());
-      observeFatSliceHeaders({
-        table: fatTable,
-        observedHeaders: fatSliceHeadersByOffset,
-        partialHeaders: partialFatHeaders,
-        streamOffset,
-        bytes,
-      });
+      if (fatTable?.state === "parsed")
+        observeFatSliceHeaders({
+          table: fatTable,
+          observedHeaders: (fatSliceHeadersByOffset ??= new Map()),
+          partialHeaders: (partialFatHeaders ??= new Map()),
+          streamOffset,
+          bytes,
+        });
       if (!mzHeaderChecked && retainedBytes >= 64) {
         mzHeaderChecked = true;
         const prefix = retainedPrefix();
@@ -401,22 +350,55 @@ export const createArtifactClassificationProbe = (
       observedBytes += bytes.length;
     },
     finish(archiveBytes: number): ArtifactClassificationEvidence {
-      return finishClassificationEvidence(
-        retainedPrefix(),
+      const prefix = retainedPrefix();
+      const suffix =
         observedBytes === archiveBytes
           ? suffixBuffer.subarray(0, suffixLength)
-          : undefined,
+          : undefined;
+      const iso9660Descriptor =
         isoDescriptorBytes === ISO9660_SIGNATURE_BYTES
           ? Buffer.from(isoDescriptor)
-          : undefined,
-        xml.state === "matched",
-        archiveBytes,
-        (bytes) => asar.finish(bytes),
-        fatSliceHeadersByOffset,
-        mzWindowsHeaderSignature,
-        mzWindowsHeaderRecord,
-        kubernetesAudit.finish(archiveBytes),
-      );
+          : undefined;
+      const kubernetesAuditEvent = kubernetesAudit.finish(archiveBytes);
+      const fatHeader =
+        fatTable?.state === "not-fat"
+          ? fatTable
+          : readFatContainerHeader(prefix, archiveBytes);
+      let sliceHeadersByOffset = NO_FAT_SLICE_HEADERS;
+      if (fatHeader.state === "parsed") {
+        const observed = (fatSliceHeadersByOffset ??= new Map());
+        for (const slice of fatHeader.slices) {
+          if (observed.has(slice.offset)) continue;
+          const available = Math.max(
+            0,
+            Math.min(slice.size, prefix.length - slice.offset),
+          );
+          if (available === 0) continue;
+          observed.set(
+            slice.offset,
+            readMachoHeaderPrefixFacts(
+              prefix.subarray(slice.offset, slice.offset + available),
+            ),
+          );
+        }
+        sliceHeadersByOffset = observed;
+      }
+      return {
+        prefix,
+        ...(suffix === undefined ? {} : { suffix }),
+        ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
+        xmlPlistSignature: xml.state === "matched",
+        ...(kubernetesAuditEvent === undefined ? {} : { kubernetesAuditEvent }),
+        asarHeader: asar.finish(archiveBytes),
+        fatHeader,
+        fatSliceHeadersByOffset: sliceHeadersByOffset,
+        ...(mzWindowsHeaderSignature === undefined
+          ? {}
+          : { mzWindowsHeaderSignature }),
+        ...(mzWindowsHeaderRecord === undefined
+          ? {}
+          : { mzWindowsHeaderRecord }),
+      };
     },
   };
 };
