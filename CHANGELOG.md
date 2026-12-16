@@ -192,6 +192,8 @@
 
 - Keep MCP stdin detached when the transport closes during startup. [#19665](https://github.com/morluto/rea/pull/19665). Thanks @ShuaixinHuang.
 
+- Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
+
 - Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
 
 - Honor outer owner cancellation during MCP startup and close a transport handle that arrives after cancellation.
