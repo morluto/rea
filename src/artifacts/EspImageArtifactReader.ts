@@ -24,7 +24,6 @@ import {
 import {
   ArtifactReaderFailure,
   readArtifactFileChunks,
-  malformedArtifact,
   malformedArtifactFor,
 } from "../resources/index.js";
 import { readEspFlashRange } from "./EspFlashRegionReads.js";

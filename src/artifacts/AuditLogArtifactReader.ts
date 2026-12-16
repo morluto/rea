@@ -10,7 +10,6 @@ import {
   readArtifactFileChunks,
   artifactFixedLimitFailure,
   type ArtifactFixedLimit,
-  malformedArtifact,
   malformedArtifactFor,
   type ArtifactEntry,
   type ArtifactTraversalOptions,
