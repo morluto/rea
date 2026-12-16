@@ -331,7 +331,11 @@ const withBlanks = (
   if (!body.blank?.length) return call;
   const excluded = new Set(body.defaults?.map(({ member }) => member));
   const left = body.blank.filter(({ member }) => {
-    if (Object.hasOwn(given, member) || unheld.has(member) || excluded.has(member))
+    if (
+      Object.hasOwn(given, member) ||
+      unheld.has(member) ||
+      excluded.has(member)
+    )
       return false;
     excluded.add(member);
     return true;
