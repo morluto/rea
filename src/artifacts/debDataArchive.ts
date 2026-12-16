@@ -2,6 +2,7 @@ import { constants, zstdDecompressSync } from "node:zlib";
 
 import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
 import { debArchiveCompressionFromName } from "../domain/deb/debPackage.js";
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -17,8 +18,7 @@ import {
 
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-const ZSTD_WINDOW_LOG_MAX = 27;
-const ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTD_WINDOW_LOG_MAX;
+const ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTANDARD_WINDOW_LOG_MAX;
 
 const DEB_ZSTD_WINDOW_CEILING: ArtifactFixedLimit = {
   name: "The Debian Zstandard decoder window allowance",
@@ -85,7 +85,7 @@ const expandZstdData = (
   try {
     const decoded = zstdDecompressSync(bytes, {
       maxOutputLength: Math.max(1, maxBytes),
-      params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
+      params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
     });
     if (decoded.length > maxBytes)
       throw debExpandedBytesLimitFailure(maxBytes, decoded.length);

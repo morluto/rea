@@ -233,6 +233,16 @@
       "reason": "Four times the admitted member count plus 64 KiB chunks of declared member bytes, which artifact_limits.expanded_bytes bounds; it grows with that admission."
     }
   },
+  "src/artifacts/debDataArchive.ts": {
+    "DEB_ZSTD_WINDOW_CEILING": {
+      "class": "forwarding",
+      "reason": "Reports the shared Zstandard decoder's default 128 MiB window used by the Debian data reader."
+    },
+    "debXzDictionaryCeiling(failure.maximum)": {
+      "class": "forwarding",
+      "reason": "Reports the LZMA2 dictionary allocation limit from the shared XZ decoder's refusal."
+    }
+  },
   "src/artifacts/deno/DenoStandaloneLocation.ts": {
     "parserLimit.name": {
       "class": "forwarding",
