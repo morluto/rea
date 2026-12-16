@@ -1,4 +1,5 @@
 import { desktopPathConventions } from "../domain/nativeConvention.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { basename, isAbsolute } from "node:path";
 import {
   ArtifactReaderFailure,
@@ -401,7 +402,7 @@ const scanDirectory = async (
       );
     }
   }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => compareUtf16Strings(a.path, b.path));
   omissions.sort((a, b) =>
     a.path < b.path
       ? -1
