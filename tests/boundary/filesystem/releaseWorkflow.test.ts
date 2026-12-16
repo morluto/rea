@@ -99,7 +99,15 @@ it("validates the proposed PR head before generating and checking release docs",
   );
   const generate = named("Regenerate release documentation");
   const check = named("Validate generated release documentation");
-  const sequence = [source, proposal, checkout, candidate, generate, check];
+  const preparation = [
+    checkout,
+    named("Set up Node.js for generated documentation"),
+    named("Install dependencies"),
+    candidate,
+    generate,
+    check,
+  ];
+  const sequence = [source, proposal, ...preparation];
   expect(steps.filter((step) => sequence.includes(step))).toEqual(sequence);
   expect(source.run).toContain("--source-sha");
   expect(candidate.run).toContain("--stage candidate");
@@ -123,15 +131,7 @@ it("validates the proposed PR head before generating and checking release docs",
     }),
   ).toBe(headBranchName);
 
-  const preparation = [
-    checkout,
-    named("Set up Node.js for generated documentation"),
-    named("Install dependencies"),
-    candidate,
-    generate,
-    check,
-  ];
-  for (const step of [source, proposal, ...preparation])
+  for (const step of sequence)
     expect(step["continue-on-error"] ?? false, step.name).toBe(false);
 
   // Also isolate the phase guard with a PR output that publish normally lacks.
