@@ -66,6 +66,7 @@ export interface ElfUnwindFixtureOptions {
   readonly zeroLsda?: boolean;
   readonly discardedFde?: boolean;
   readonly unknownAugmentation?: boolean;
+  readonly mteTaggedFrame?: boolean;
   readonly unsignedPcrel?: { readonly size?: number };
   readonly extraCies?: number;
   readonly indirectStart?: boolean;
@@ -202,6 +203,7 @@ const buildUnwindFrame = (
     readonly zeroLsda?: boolean;
     readonly discardedFde?: boolean;
     readonly unknownAugmentation?: boolean;
+    readonly mteTaggedFrame?: boolean;
     readonly extraCies?: number;
     readonly unsignedPcrel?: {
       readonly bits: 32 | 64;
@@ -240,7 +242,7 @@ const buildUnwindFrame = (
   w.u32(0);
   w.u8(options.version3 ? 3 : 1);
   w.bytes(
-    `${unknown ? "zXR" : "zR"}${options.signalFrame ? "S" : ""}${"S".repeat(options.longAugmentation ?? 0)}\0`,
+    `${unknown ? "zXR" : "zR"}${options.signalFrame ? "S" : ""}${options.mteTaggedFrame === true ? "G" : ""}${"S".repeat(options.longAugmentation ?? 0)}\0`,
   );
   w.uleb(1);
   if (options.leb128?.dataAlignment === undefined) w.sleb(-4);
@@ -702,6 +704,7 @@ export const elfUnwindFixture = (
         zeroLsda: options.zeroLsda ?? false,
         discardedFde: options.discardedFde ?? false,
         unknownAugmentation: options.unknownAugmentation ?? false,
+        mteTaggedFrame: options.mteTaggedFrame ?? false,
         extraCies: options.extraCies ?? 0,
         indirectStart: options.indirectStart ?? false,
         nullPersonality: options.nullPersonality ?? false,
