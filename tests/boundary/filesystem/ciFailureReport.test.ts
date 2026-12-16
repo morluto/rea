@@ -529,7 +529,7 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     };
     return selectStaticCheckArtifact(
       { total_count: 1, artifacts: [candidate] },
-      { ...runRecord, id: runId as CiRun["id"] },
+      { ...runRecord, id: runId as NonNullable<CiRun["id"]> },
       1,
     );
   };
