@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,4 +87,16 @@ const main = async () => {
   }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return process.argv[1] === fileURLToPath(import.meta.url);
+  }
+};
+
+if (isMain()) await main();
