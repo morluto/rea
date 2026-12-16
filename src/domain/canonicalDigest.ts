@@ -121,7 +121,7 @@ const emitCanonical = (
           item !== null &&
           typeof item === "object"
         )
-          keys = new JsonKeyEncoder();
+          keys = new JsonKeyEncoder(":");
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
@@ -152,8 +152,11 @@ const emitCanonical = (
         const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(rowKeys?.encode(key) ?? JSON.stringify(key));
-        emit(":");
+        const prefix = rowKeys?.encode(key);
+        if (prefix === undefined) {
+          emit(JSON.stringify(key));
+          emit(":");
+        } else emit(prefix);
         if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");

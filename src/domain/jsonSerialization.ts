@@ -189,11 +189,13 @@ export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();
   readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
 
+  constructor(private readonly suffix = "") {}
+
   encode(key: string): string | undefined {
     if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
     const saved = this.#keys.get(key);
     if (saved !== undefined) return saved;
-    const text = JSON.stringify(key);
+    const text = JSON.stringify(key) + this.suffix;
     if (this.#budget.tryCharge(text.length)) this.#keys.set(key, text);
     return text;
   }
