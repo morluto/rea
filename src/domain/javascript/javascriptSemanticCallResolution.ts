@@ -1,19 +1,19 @@
+import { javascriptSourceRangeContains } from "./javascriptSourceCoordinates.js";
 import * as t from "@babel/types";
+import { bindingAssignmentMayPrecede } from "./javascriptSemanticEffectLog.js";
 
 import type {
   JavaScriptSemanticArgumentFlow,
   JavaScriptSemanticCallable,
 } from "./javascriptSemanticIr.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import {
-  unwrapJavaScriptExpression,
-  runtimeFunctionParameters,
-} from "./javascriptAstValues.js";
+import { runtimeFunctionParameters } from "./javascriptAstValues.js";
+import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticGlobalReference.js";
 import {
   resolveSemanticBindingState,
-  semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
   type JavaScriptSemanticInitializer,
@@ -59,13 +59,15 @@ export const resolveLocalCallables = (
     bindingCache: input.bindingCache,
   });
 
+export { unwrapPureSemanticSequenceExpression };
+
 const resolveCallables = (
   node: t.Node,
   context: CallResolutionContext,
 ): LocalCallableResolution => {
-  // `unwrapJavaScriptExpression` strips all transparent layers iteratively,
-  // so a single recursion step suffices (no per-layer stack growth).
-  const unwrapped = unwrapJavaScriptExpression(node).node;
+  // `unwrapPureSemanticSequenceExpression` strips all transparent layers and
+  // pure-leading sequences iteratively, so a single recursion step suffices.
+  const unwrapped = unwrapPureSemanticSequenceExpression(node, context.state);
   if (unwrapped !== node) return resolveCallables(unwrapped, context);
   const direct = semanticCallableIdForNode(node);
   if (direct !== null && context.callableById.has(direct))
@@ -101,11 +103,7 @@ const resolveIdentifier = (
       complete: false,
       reason: `Unresolved call target ${node.name}.`,
     };
-  const read = semanticBindingAtRead(
-    binding,
-    node,
-    context.state.parentsByNode,
-  );
+  const read = semanticBindingAtRead(binding, node, context.state);
   // A full read re-enters the same candidate set wherever the chain returns
   // to this binding. Close that cycle at the binding; position-narrowed reads
   // keep their per-initializer cycle handling.
@@ -119,6 +117,7 @@ const resolveIdentifier = (
     };
   const candidates = resolveBindingCallables(
     read.binding,
+    node,
     selectsAll
       ? {
           ...context,
@@ -128,9 +127,7 @@ const resolveIdentifier = (
   );
   // Knowing every local candidate does not prove that any write replaced the
   // incoming value, or that a write in another activation precedes this read.
-  const covered =
-    read.hasDefiniteInitializer ||
-    semanticStableInitializer(binding, context.state) !== undefined;
+  const covered = read.hasDefiniteInitializer;
   const resolution =
     candidates.complete && !covered
       ? {
@@ -155,7 +152,7 @@ const resolveAlternatives = (
     resolveCallables(candidate, context),
   );
   return {
-    callableIds: uniqueCallableIds(
+    callableIds: uniqueSorted(
       candidates.flatMap(({ callableIds }) => callableIds),
     ),
     complete: candidates.every(({ complete }) => complete),
@@ -168,6 +165,7 @@ const resolveAlternatives = (
 
 const resolveBindingCallables = (
   binding: JavaScriptSemanticBindingState,
+  site: t.Identifier,
   context: CallResolutionContext,
 ): LocalCallableResolution => {
   if (binding.initializers.length === 0)
@@ -196,14 +194,21 @@ const resolveBindingCallables = (
           };
     },
   );
-  const callableIds = uniqueCallableIds(
+  const callableIds = uniqueSorted(
     candidates.flatMap((candidate) => candidate.callableIds),
   );
+  // Pattern writes are owned reference facts, not ordinary initializers. A
+  // read may retain both an earlier callable and a conditional projected
+  // replacement. Until projected callable resolution is supported here,
+  // preserve known candidates without claiming they cover every target.
+  const complete =
+    !bindingAssignmentMayPrecede(context.state, binding, site) &&
+    candidates.every(({ complete }) => complete);
   const resolution = {
     callableIds,
-    complete: candidates.every(({ complete }) => complete),
+    complete,
     reason:
-      callableIds.length === 1 && candidates.every(({ complete }) => complete)
+      callableIds.length === 1 && complete
         ? "Unique local callable target."
         : `Call target ${binding.name} has ambiguous or unsupported assignments.`,
     ...(candidates.some((candidate) => candidate.cycleDependent)
@@ -258,7 +263,7 @@ const parameterAcceptsArgument = (
   if (!t.isFunction(node)) return false;
   const parameters = runtimeFunctionParameters(node);
   const parameterIndex = parameters.findIndex((parameter) =>
-    rangeContains(range(parameter), location),
+    javascriptSourceRangeContains(range(parameter), location),
   );
   if (parameterIndex === argumentIndex) return true;
   return (
@@ -267,17 +272,3 @@ const parameterAcceptsArgument = (
     t.isRestElement(parameters[parameterIndex])
   );
 };
-
-const rangeContains = (
-  outer: JavaScriptSemanticArgumentFlow["parameterLocation"],
-  inner: JavaScriptSemanticArgumentFlow["parameterLocation"],
-): boolean =>
-  (outer.start.line < inner.start.line ||
-    (outer.start.line === inner.start.line &&
-      outer.start.column <= inner.start.column)) &&
-  (outer.end.line > inner.end.line ||
-    (outer.end.line === inner.end.line &&
-      outer.end.column >= inner.end.column));
-
-const uniqueCallableIds = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);

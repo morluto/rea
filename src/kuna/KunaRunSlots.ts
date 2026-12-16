@@ -1,4 +1,7 @@
+import { addAbortListener } from "node:events";
 import { availableParallelism } from "node:os";
+
+import { Budget } from "../domain/budget.js";
 
 /** Releases one admitted run's slot; later calls do nothing. */
 export type KunaRunRelease = () => void;
@@ -13,12 +16,11 @@ export type KunaRunRelease = () => void;
  * keeps its slot while it cannot prove that the process stopped.
  */
 export class KunaRunSlots {
-  readonly #capacity: number;
-  #active = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #slots: Budget;
+  readonly #waiting: (() => boolean)[] = [];
 
   constructor(capacity: number) {
-    this.#capacity = Math.max(1, capacity);
+    this.#slots = new Budget(Math.max(1, capacity));
   }
 
   /** Slots for the cores an export with `jobs` workers leaves on this host. */
@@ -29,22 +31,23 @@ export class KunaRunSlots {
   /** Wait for a slot; undefined when the signal aborts first. */
   acquire(signal: AbortSignal): Promise<KunaRunRelease | undefined> {
     if (signal.aborted) return Promise.resolve(undefined);
-    if (this.#active < this.#capacity) {
-      this.#active += 1;
-      return Promise.resolve(this.#release());
-    }
+    if (this.#slots.tryCharge(1)) return Promise.resolve(this.#release());
     return new Promise((resolve) => {
       const grant = () => {
-        signal.removeEventListener("abort", onAbort);
-        this.#active += 1;
+        listener[Symbol.dispose]();
+        if (signal.aborted) {
+          resolve(undefined);
+          return false;
+        }
         resolve(this.#release());
+        return true;
       };
       const onAbort = () => {
         const index = this.#waiting.indexOf(grant);
         if (index !== -1) this.#waiting.splice(index, 1);
         resolve(undefined);
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const listener = addAbortListener(signal, onAbort);
       this.#waiting.push(grant);
     });
   }
@@ -54,8 +57,11 @@ export class KunaRunSlots {
     return () => {
       if (released) return;
       released = true;
-      this.#active -= 1;
-      this.#waiting.shift()?.();
+      // A waiter takes the released slot over; otherwise it is returned.
+      while (this.#waiting.length > 0) {
+        if (this.#waiting.shift()!()) return;
+      }
+      this.#slots.refund(1);
     };
   }
 }

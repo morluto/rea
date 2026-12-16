@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { build, buildBinary } from "plist";
 import { expect } from "vitest";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const unknownMixedInteger = {
   $plist_type: "unknown",
@@ -30,39 +30,42 @@ const scenarios = [
   "segmented keys",
 ] as const;
 
+const inspectArchive = (cli: TestCli, app: string, fresh: boolean) => {
+  const invocation = {
+    arguments: ["decode-interface-builder", app, "--json"],
+    environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
+  };
+  return cli.run({ ...invocation, freshProcess: fresh });
+};
+
 cliTest.for(scenarios)(
   "preserves numeric meaning and graph identity for %s Interface Builder attributes",
   async (scenario, { cli }) => {
     const root = await createTestTempDirectory("rea-ib-plist-numbers-");
     const app = join(root, "Numbers.app");
-    const contents = join(app, "Contents");
-    const resources = join(contents, "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"));
-    await writeFile(
-      join(contents, "MacOS", "Fixture"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "Fixture",
       scenario === "segmented keys"
         ? "<plist><dict><key>CFBundle<![CDATA[Executable]]></key><string>Fixture</string></dict></plist>"
         : build({ CFBundleExecutable: "Fixture" }),
     );
+    const uid = (value: number) =>
+      scenario === "binary" ? { UID: value } : { CF$UID: value };
     const source = {
       $archiver: "NSKeyedArchiver",
       $version: 100000,
-      $top: { root: { CF$UID: 1 } },
+      $top: { root: uid(1) },
       $objects: [
         "$null",
         {
-          $class: { CF$UID: 3 },
+          $class: uid(3),
           large: scenario === "binary" ? 9007199254740992 : "__INTEGER__",
           safe: 42,
-          children: [{ CF$UID: 2 }],
+          children: [uid(2)],
           ...(scenario.includes("collision") ? { other: "__OTHER__" } : {}),
         },
-        { $class: { CF$UID: 3 }, label: "Child" },
+        { $class: uid(3), label: "Child" },
         { $classname: "UIView", $classes: ["UIView", "NSObject"] },
       ],
     };
@@ -111,10 +114,11 @@ cliTest.for(scenarios)(
           .replaceAll("<key>safe</key>", "<key>sa<![CDATA[fe]]></key>"),
       );
     await writeFile(join(resources, "Main.nib"), bytes);
-    const output = await cli.run({
-      arguments: ["decode-interface-builder", app, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
+    const output = await inspectArchive(
+      cli,
+      app,
+      scenario === "XML" || scenario === "binary",
+    );
     expect(output.exitCode, output.stderr).toBe(0);
     const result = interfaceBuilderAnalysisSchema.parse(
       parseEvidence(output.json).normalized_result,
@@ -170,9 +174,7 @@ cliTest.for(scenarios)(
       );
     else if (scenario === "mixed XML")
       expect(result.limitations).toContainEqual(
-        expect.stringContaining(
-          "1 XML scalar value(s) could not be established",
-        ),
+        expect.stringMatching(/1 XML scalar.*could not be established/iu),
       );
     else
       expect(
