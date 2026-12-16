@@ -306,6 +306,8 @@
 
 - Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
 
+- Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers or a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
+
 - Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
 
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.

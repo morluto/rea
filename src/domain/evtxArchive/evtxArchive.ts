@@ -63,6 +63,10 @@ export const evtxDiagnosticSchema = z.strictObject({
   code: z.enum([
     "not-an-evtx-file",
     "invalid-header",
+    "file-header-checksum-mismatch",
+    "file-header-dirty",
+    "chunk-number-mismatch",
+    "next-record-id-mismatch",
     "invalid-chunk",
     "chunk-checksum-mismatch",
     "first-record-id-mismatch",

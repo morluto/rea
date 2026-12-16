@@ -66,6 +66,16 @@ record makes it `partial`, and each cause appears in `diagnostics`. Records
 left out by `offset` or `max_records` were examined and do not make it
 `partial`.
 
+File and chunk header checksums are checked when enabled. A stored file-header
+checksum that does not match its first 120 bytes, a dirty flag (the log was not
+cleanly closed, so its chunk count and tail records may be stale), first and last
+chunk numbers that do not span the declared chunk count, and, on a clean walk
+that observed records, a next record identifier that is not one past the
+highest observed record identifier are each diagnostics and make coverage
+`partial`; the readable records are still listed. A full flag is named in
+`limitations` instead: if the log wrapped, earlier records may have been
+overwritten and file order may not be oldest first.
+
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
 record identifier at `0x18` are distinct fields. A disagreement between the
