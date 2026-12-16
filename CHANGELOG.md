@@ -104,8 +104,6 @@
 
 - Report KTX2 gaps and overlapping regions as unknown coverage while preserving the listed regions and recognizing verified alignment padding. [#19867](https://github.com/morluto/rea/pull/19867). Thanks @PCTEJA.
 
-- Report unexplained NSO bytes after all stored segments as unknown coverage, preserving segment bytes and digests. Thanks @Plastic-time.
-
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
@@ -131,6 +129,8 @@
 - Keep Supabase endpoint findings and payload field names when analyzing large generated bulk inserts. [#19789](https://github.com/morluto/rea/pull/19789). Thanks @ShuaixinHuang01.
 
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
+
+- Report unexplained NSO bytes after all stored segments as unknown coverage, preserving segment bytes and digests. [#20061](https://github.com/morluto/rea/pull/20061) Thanks @Plastic-time.
 
 - Resolve SDK endpoints faster in bundles with many wildcard re-exports. [#19875](https://github.com/morluto/rea/pull/19875). Thanks @ShuaixinHuang.
 
