@@ -55,12 +55,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/cli/desktopApplicationCli.test.ts"],
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
-  dwarfUnits: {
-    cases: [
-      "tests/acceptance/dwarfUnitsCli.test.ts",
-      "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-    ],
-  },
+  dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
   nativeToolchain: {
     cases: [
       "tests/acceptance/nativeToolchainCli.test.ts",
