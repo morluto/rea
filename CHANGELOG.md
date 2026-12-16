@@ -700,6 +700,8 @@
 
 - Wake idle file reads when another listener stops propagation on the shared cancellation signal. [#19601](https://github.com/morluto/rea/pull/19601). Thanks @ShuaixinHuang01.
 
+- Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights

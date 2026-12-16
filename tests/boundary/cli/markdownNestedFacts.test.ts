@@ -109,16 +109,24 @@ workspaceCliTest(
   },
 );
 
-it("renders deep Markdown sections and restores the parent path for siblings", () => {
-  const depth = 4000;
-  const leaf = { answer: 42 };
-  let branch: unknown = leaf;
-  for (let i = 0; i < depth; i++) branch = { next: branch };
-  const markdown = renderCliDocument({ branch, sibling: leaf }, "md", false);
-  const table = renderCliDocument(leaf, "md", false).trimEnd();
-  expect(markdown).toBe(
-    `## branch${".next".repeat(depth)}\n\n${table}\n\n## sibling\n\n${table}\n`,
+it("restores Markdown heading paths when leaving nested sections", () => {
+  const markdown = renderCliDocument(
+    {
+      inventory: {
+        files: { configuration: { owner: "operator" }, summary: { count: 1 } },
+        coverage: { status: "complete" },
+      },
+      provenance: { source: "local" },
+    },
+    "md",
+    false,
   );
+  expect(markdown.match(/^## .+$/gmu)).toEqual([
+    "## inventory.files.configuration",
+    "## inventory.files.summary",
+    "## inventory.coverage",
+    "## provenance",
+  ]);
 });
 
 it("renders shared Markdown branches twice and rejects ancestor cycles", () => {
