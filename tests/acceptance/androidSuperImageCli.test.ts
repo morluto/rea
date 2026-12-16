@@ -151,7 +151,6 @@ cliTest(
     );
     const path = join(root, "super.img");
     const bytes = androidSuperFixture("raw").subarray(0, 36864);
-    // Slot zero's alternate mapping and slot one's primary fit in the capture.
     for (const copy of [20480, 16384]) {
       bytes.writeBigUInt64LE(8n, copy + 128 + 104);
       rehashSuperMetadata(bytes, copy);

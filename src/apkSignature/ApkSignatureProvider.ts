@@ -86,14 +86,11 @@ const OPERATION = "inspect_apk_signature";
 type Signer = ApkSignatureResult["schemes"]["v2"]["signers"][number];
 type SignerV3 = ApkSignatureResult["schemes"]["v3"]["signers"][number];
 
-/** Compares a signed digest with the recomputed content digest; null when not computable. */
 interface DigestMatcher {
   readonly match: (algorithmId: number, signed: Uint8Array) => boolean | null;
-  /** True once a SHA-256/512 digest was requested but the layout prevented recomputing it. */
   readonly layoutPreventedRecompute: () => boolean;
 }
 
-/** Recompute each referenced SHA-256/512 content digest at most once, streaming in 1 MiB chunks. */
 const buildDigestMatcher = async (
   handle: StableArtifactHandle,
   tail: ZipTail,
@@ -130,7 +127,6 @@ const buildDigestMatcher = async (
   return {
     match: (algorithmId, signed) => {
       const algorithm = contentDigestAlgorithm(algorithmId);
-      // verity (fs-verity Merkle) digests and unknown algorithms are not recomputed.
       if (
         blockStart === null ||
         (algorithm !== "sha256" && algorithm !== "sha512")
@@ -144,7 +140,6 @@ const buildDigestMatcher = async (
   };
 };
 
-/** Proof-of-rotation capability bits (apksig SigningCertificateLineage). */
 const capabilities = (
   flags: number,
 ): SignerV3["rotation"]["lineage"][number]["capabilities"] => ({
@@ -155,7 +150,6 @@ const capabilities = (
   auth: (flags & 0x10) !== 0,
 });
 
-/** A decoded signer plus its decoded (or failed) declared lineage. */
 interface DecodedSigner {
   readonly signer: ApkSigner;
   readonly rotation:
@@ -180,16 +174,11 @@ const lineageOf = (
   if (attribute === undefined) return ok({ present: false });
   const nodes = decodeRotationLineage(attribute.value, version);
   if (nodes.ok) return ok({ present: true, nodes: nodes.value });
-  // A malformed lineage is reported, not dropped; an over-cap lineage is refused.
   return nodes.error.kind === "malformed-signer"
     ? ok({ present: true, decodeError: nodes.error.detail })
     : nodes;
 };
 
-/**
- * Upper bound on the result size from decoded counts, before materialising
- * any of it. The stamp certificate is no larger than its block value.
- */
 const projectedOutputBytes = (
   schemes: readonly DecodedScheme[],
   v1: ApkV1Signature,
@@ -275,7 +264,6 @@ const v3Signer = (
   rotation: rotationFacts(decoded.rotation),
 });
 
-/** All recomputed digests agree → true; any mismatch → false; none computed → null. */
 const selfConsistency = (
   signers: readonly { readonly digests: Signer["digests"] }[],
 ): boolean | null => {
@@ -286,7 +274,6 @@ const selfConsistency = (
   return results.every(Boolean);
 };
 
-/** A reported block-scheme signer as the posture derivation reads it. */
 const postureSigner = (signer: Signer | SignerV3): ApkPostureSigner => {
   const fingerprint = signer.certificate?.sha256_fingerprint ?? null;
   if (!("rotation" in signer) || !signer.rotation.present)
@@ -304,13 +291,8 @@ const postureSigner = (signer: Signer | SignerV3): ApkPostureSigner => {
   };
 };
 
-/** Longest name prefix a limitation quotes; the stored length is stated past it. */
 const NAME_DISPLAY_BYTES = 256;
 
-/**
- * A duplicated name as a limitation shows it: JSON-quoted, and cut at a
- * UTF-8 boundary within NAME_DISPLAY_BYTES with its stored length.
- */
 const displayName = ({ name, storedBytes }: ApkDuplicateName): string => {
   const encoded = Buffer.from(name, "utf8");
   if (encoded.length <= NAME_DISPLAY_BYTES) return JSON.stringify(name);
@@ -328,7 +310,6 @@ const listed = ({ count, sample }: ApkDuplicateNameSample): string => {
 const plural = (count: number): string =>
   `${String(count)} ${count === 1 ? "name" : "names"}`;
 
-/** What apksig can read and which duplicate names affect its v1 inspection. */
 const v1DirectoryLimitation = (
   duplicates: ApkDuplicateNames,
 ): string | null => {
@@ -352,9 +333,7 @@ const v1DirectoryLimitation = (
 const LAYOUT_LIMITATION =
   "The content digest was not recomputed because the central directory is not immediately followed by the end-of-central-directory record (declared size mismatch or an intervening Zip64 record); matches_apk is null for those digests.";
 
-/** Read exactly the selected APK bytes and report its signature schemes. */
 export class ApkSignatureProvider implements ApkSignaturePort {
-  /** Owns the selected file's descriptor, retaining it when closing fails. */
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
@@ -457,7 +436,6 @@ export class ApkSignatureProvider implements ApkSignaturePort {
     );
     if (!v31.ok) return v31;
 
-    // Account for representation expansion before allocating the report.
     const projected = projectedOutputBytes(
       [v2.value, v3.value, v31.value],
       v1,
@@ -548,7 +526,6 @@ export class ApkSignatureProvider implements ApkSignaturePort {
       ...v1SignerNotes(v1Decoded),
       ...derived.notes,
     ];
-    // The budget covers everything emitted: limitations repeat archive names.
     const serialized = Buffer.byteLength(
       JSON.stringify({ result, limitations }),
     );
@@ -569,10 +546,6 @@ export class ApkSignatureProvider implements ApkSignaturePort {
   }
 }
 
-/**
- * v1 signing from the central directory, with each paired block decoded. A
- * directory that cannot be walked leaves v1 unknown and is refused.
- */
 const readV1 = async (
   handle: StableArtifactHandle,
   centralDirectory: Uint8Array,
@@ -601,7 +574,6 @@ const readV1 = async (
   const v1 = detectV1Signature(entries.value.entries);
   if (v1.signers.length > MAX_V1_SIGNERS)
     return err(v1SignerCapacityError(MAX_V1_SIGNERS));
-  // Entry data lies before the signing block, or the directory without one.
   const entriesEnd = block?.blockStart ?? tail.centralDirectoryOffset;
   const decoded: DecodedV1Signer[] = [];
   for (const signer of v1.signers)
@@ -613,7 +585,6 @@ const readV1 = async (
   });
 };
 
-/** The declared stamp certificate, preferring the V2 stamp block as apksig does. */
 const sourceStampPair = (block: ApkSigningBlock | null) =>
   block?.pairs.find((p) => p.id === APK_BLOCK_ID.sourceStampV2) ??
   block?.pairs.find((p) => p.id === APK_BLOCK_ID.sourceStampV1);
@@ -638,7 +609,6 @@ const sourceStampFacts = (
       };
 };
 
-/** Decode one scheme's signers and their declared lineages, mapping failures by scheme. */
 const decodeScheme = (
   block: ApkSigningBlock | null,
   id: number,

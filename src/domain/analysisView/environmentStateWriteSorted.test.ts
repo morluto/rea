@@ -6,7 +6,6 @@ import { sortableFields } from "./environmentStateWriteSorted.js";
 
 const VIEW = { tool: "get_books", fields: ["id", "tags"] };
 
-/** Books whose `tags` hold these values, as the initial state does. */
 const books = (...values: JsonValue[]): StateEntity[] =>
   values.map((tags, index) => ({
     type: "/api/books",

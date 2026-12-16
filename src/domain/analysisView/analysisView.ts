@@ -138,7 +138,6 @@ import {
   type UnsignedAnalysisView,
 } from "./analysisViewResult.js";
 
-/** Attach the content digest that must change when projected bytes change. */
 export const sealAnalysisView = (
   projection: UnsignedAnalysisView,
 ): AnalysisViewResult =>
@@ -153,8 +152,6 @@ const safeParseJavaScriptParent = (
   input: unknown,
 ): z.ZodSafeParseResult<JavaScriptApplicationAnalysisResult> => {
   try {
-    // The format owner authenticates imported results completely before reuse;
-    // mutable or merely frozen inputs still receive canonical validation.
     const steps = parseOwnedJavaScriptApplicationAnalysisSteps(input);
     let step = steps.next();
     while (!step.done) step = steps.next();
@@ -168,10 +165,6 @@ const safeParseJavaScriptParent = (
   }
 };
 
-/**
- * Every parent reads as an exact Evidence JSON page, so a parent without a
- * projector for the requested view refuses the view kind, not the record.
- */
 const unsupportedParent = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -187,7 +180,6 @@ const unsupportedParent = (
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
-/** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
@@ -208,10 +200,6 @@ const parsed = <Value>(
   };
 };
 
-/**
- * One projector for each operation in RETAINED_VIEW_OPERATIONS: a missing or
- * unregistered operation fails typecheck.
- */
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
@@ -308,22 +296,16 @@ const parentEvidencePredicates = {
   any: undefined,
 } as const satisfies Record<RetainedViewParentEvidence, string | undefined>;
 
-/** Budgets retained across source admission and the selected grouping projection. */
 export interface AnalysisViewAccumulators {
   readonly apiSurface?: WebNetworkApiSurfaceAccumulator | undefined;
   readonly manifest?: EnvironmentManifestAccumulator | undefined;
   readonly state?: EnvironmentStateAccumulator | undefined;
 }
 
-/** Prepare one view's source admission and projection under the same owned budget. */
 export const prepareAnalysisViewProjection = (
   view: AnalysisViewRequest,
 ): {
   admitInlineEvidence(value: unknown): Result<void, AnalysisError>;
-  /**
-   * `evidenceJsonPageBytes` bounds an evidence-json page whose `limit` is
-   * omitted, in escaped UTF-8 bytes of its text; other views ignore it.
-   */
   project(
     parent: AnalysisViewParent,
     evidenceJsonPageBytes: number,
@@ -355,16 +337,10 @@ export const prepareAnalysisViewProjection = (
   };
 };
 
-/** Project one selected view from authenticated parent analysis Evidence. */
 export const projectAnalysisView = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
   accumulators: AnalysisViewAccumulators = {},
-  /**
-   * Text bytes of an evidence-json page with `limit` omitted. The delivering
-   * application sizes it to the agent result budget beside the page's view
-   * Evidence; without it, a page holds one character.
-   */
   evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
   if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)

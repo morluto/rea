@@ -6,7 +6,6 @@ import {
 } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 
-/** The real command dispatcher with fixture-owned command definitions and output. */
 export const createCommandCli = (resultOutput?: CliResultOutput) =>
   createCliShell({
     selectedEnvironment: { NO_UPDATE_NOTIFIER: "1" },
@@ -14,7 +13,6 @@ export const createCommandCli = (resultOutput?: CliResultOutput) =>
     resultOutput,
   });
 
-/** List ordinary commands before routed ones so parity prefers their direct projections. */
 export const registeredContractDescriptions = (cli: CliInstance) => {
   const entries = cliCommands(cli);
   return {
@@ -32,7 +30,6 @@ export const registeredContractDescriptions = (cli: CliInstance) => {
   };
 };
 
-/** Exercise an already parsed command and inspect the payload before formatting. */
 export const commandPayload =
   (definition: CliCommandEntry["definition"]) =>
   async ({

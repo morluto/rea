@@ -25,7 +25,6 @@ interface Page {
   coverage: { total: number; next_offset: number | null };
 }
 
-/** Inspect one archive through the CLI and page its retained inventory. */
 const inventoryOf = async (
   cli: TestCli,
   prefix: string,
@@ -104,7 +103,6 @@ cliTest(
       addons.items.every((item) => item.artifact_kind === "native-addon"),
     ).toBe(true);
 
-    // Selectors intersect; an empty kind list selects nothing.
     const intersected = await view({
       fields,
       artifact_kinds: ["native-addon", "dynamic-library"],
@@ -117,7 +115,6 @@ cliTest(
   },
 );
 
-/** Libraries one and two ABI levels deep, sibling assets and one directory entry. */
 const layeredInventory = (cli: TestCli, prefix: string) => {
   const text = (bytes: number) => new TextReader("x".repeat(bytes));
   return inventoryOf(cli, prefix, async (writer) => {
@@ -140,7 +137,6 @@ cliTest("selects inventory occurrences by path glob", async ({ cli }) => {
   );
   const fields = sizeFields;
 
-  // One ABI directory deep; ** spans the deeper library.
   expect(paths(await view({ fields, path_globs: ["lib/*/*.so"] }))).toEqual([
     "lib/arm64/libsmall.so",
     "lib/x86_64/libbig.so",
@@ -148,13 +144,10 @@ cliTest("selects inventory occurrences by path glob", async ({ cli }) => {
   expect(
     paths(await view({ fields, path_globs: ["lib/**/lib?ee?.so"] })),
   ).toEqual(["lib/x86_64/deep/libdeep.so"]);
-  // A trailing ** selects everything below, not the sibling file.
   expect(paths(await view({ fields, path_globs: ["assets/**"] }))).toEqual([
     "assets/a/b.txt",
     "assets/c.txt",
   ]);
-  // Root entries exclude the container's own "." row; globs union, then
-  // intersect with entry kinds.
   expect(
     paths(
       await view({
@@ -166,7 +159,6 @@ cliTest("selects inventory occurrences by path glob", async ({ cli }) => {
   ).toEqual(["README", "assets.txt", "assets/c.txt"]);
   expect((await view({ fields, path_globs: [] })).coverage.total).toBe(0);
 
-  // A ** fused into a segment is refused at its exact field.
   const refused = await request({ path_globs: ["lib/a**b"] });
   expect(refused.exitCode).not.toBe(0);
   expect(JSON.stringify(refused.json)).toContain('"path_globs",0');
@@ -187,8 +179,6 @@ cliTest(
         ...page,
       });
 
-    // Ties keep inventory order and the directory's unknown size comes last in
-    // either direction.
     const largest = await ordered("descending", { offset: 0, limit: 3 });
     expect(largest.items).toEqual([
       expect.objectContaining({
@@ -214,8 +204,6 @@ cliTest(
     expect(ascending[0]).toBe("assets.txt");
     expect(ascending.at(-1)).toBe("lib");
 
-    // Compressed size ranks repetitive text below incompressible bytes even
-    // though its declared size is larger.
     let state = 0x2545f491;
     const noise = Uint8Array.from({ length: 1024 }, () => {
       state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;

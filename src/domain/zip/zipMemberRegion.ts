@@ -9,49 +9,31 @@ import {
   APK_SIGNING_BLOCK_MAX_PAIRS,
 } from "../apkSignature/apkSigningBlock.js";
 
-/** One central-directory record's claim on the member region before the directory. */
 export interface ZipLocalRecord {
-  /** Offset of the record's local file header. */
   readonly offset: number;
   readonly compressedSize: number;
   readonly uncompressedSize: number;
-  /** Undefined when the directory reader reports none, as for AES entries. */
   readonly crc32: number | undefined;
   readonly zip64: boolean;
-  /** The general-purpose flag that places a data descriptor after the data. */
   readonly dataDescriptor: boolean;
 }
 
-/** What the central directory's records leave unexplained before the directory. */
 export interface ZipMemberRegionAccount {
   readonly unaccountedBytes: number;
   readonly unaccountedRanges: number;
   readonly firstUnaccountedOffset: number | undefined;
-  /** Records whose local file header could not be located. */
   readonly unlocatedHeaders: number;
-  /** Extents not corroborated by their local header or required descriptor. */
   readonly unverifiedExtents: number;
 }
 
 const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
 const DATA_DESCRIPTOR_FLAG = 0x8;
 const ZIP64_SIZE_SENTINEL = 0xffffffff;
-/** The APK Signature Scheme v2+ block sits between the last member and the directory. */
 const APK_SIGNING_BLOCK_MAGIC = "APK Sig Block 42";
 const APK_SIGNING_BLOCK_FOOTER_BYTES = 24;
-/**
- * apksigner zero-pads the member region so the signing block starts on a
- * 4 KiB boundary (Android source, ApkSigningBlockUtils `ANDROID_COMMON_PAGE_ALIGNMENT_BYTES`).
- */
 const APK_SIGNING_BLOCK_ALIGNMENT_BYTES = 4096;
-/** Adjacent small members share one read; a large member costs one read. */
 const READ_WINDOW_BYTES = 64 * 1024;
 
-/**
- * Account for every byte before the central directory with the local records
- * the directory lists. Unaccounted bytes may hold local entries the central
- * directory omits, so a listing built from it cannot claim them.
- */
 export const accountZipMemberRegion = async (
   records: readonly ZipLocalRecord[],
   directoryOffset: number,
@@ -90,16 +72,12 @@ export const accountZipMemberRegion = async (
   let unverifiedExtents = 0;
   let localSizeOffset: number | undefined;
   let localSize: bigint | undefined;
-  // Distinct well-formed local headers have disjoint extra fields. Bound the
-  // field-walk work even when malformed references overlap those source bytes.
   let localExtraBytesRemaining = directoryOffset;
   const localExtra = async (offset: number, length: number) => {
     if (length > localExtraBytesRemaining) return undefined;
     localExtraBytesRemaining -= length;
     return view(offset, length);
   };
-  // Contained payloads can end far from their headers. Exact descriptor reads
-  // leave the header window intact instead of reloading it for every alias.
   const descriptorView = async (offset: number, length: number) =>
     new BinaryReader(Buffer.from(await read(offset, length)), true, "zip");
   let cursor = 0;
@@ -113,7 +91,6 @@ export const accountZipMemberRegion = async (
         at,
         end,
         view,
-        // A layout followed only by signing-block padding also ends the gap.
         signingBlockPadding
           ? (bytes) => isSigningBlockPadding(at + bytes, end, view)
           : undefined,
@@ -143,8 +120,6 @@ export const accountZipMemberRegion = async (
     }
     const end = dataOffset + record.compressedSize;
     const deferred = (header.u16(6) & DATA_DESCRIPTOR_FLAG) !== 0;
-    // A directory/encrypted entry may never be opened. Do not let an unchecked
-    // central size cover other local records or bytes beyond the member region.
     if (end > directoryOffset || deferred !== record.dataDescriptor) {
       unverifiedExtents += 1;
       continue;
@@ -162,7 +137,6 @@ export const accountZipMemberRegion = async (
       }
     }
     await gap(record.offset);
-    // Overlapping records are refused when their data is read.
     if (end > cursor) {
       if (descriptor !== undefined) unverifiedExtents += 1;
       cursor = end;
@@ -193,7 +167,6 @@ export const accountZipMemberRegion = async (
   };
 };
 
-/** The local compressed size, including its conditional Zip64 extra-field slot. */
 const localCompressedSize = async (
   header: BinaryReader,
   dataOffset: number,
@@ -210,7 +183,6 @@ const localCompressedSize = async (
     const bytes = extra.u16(at + 2);
     const next = at + 4 + bytes;
     if (extra.u16(at) === ZIP_EXTRA_FIELD.zip64) {
-      // Fields are present only for their corresponding 32-bit sentinel.
       const compressedAt =
         at + 4 + (header.u32(22) === ZIP64_SIZE_SENTINEL ? 8 : 0);
       size64 =
@@ -223,18 +195,6 @@ const localCompressedSize = async (
   return size64;
 };
 
-/**
- * The bytes of the record's data descriptor at `at`, or 0 when none matches.
- * The descriptor signature is optional and an unsigned descriptor's CRC may
- * equal it, so both layouts are tried against the recorded CRC and sizes.
- * An entry whose directory reports no CRC (zip.js omits it for AES entries,
- * whose AE-2 CRC is zero) is matched on its sizes alone.
- * Both size widths are tried, the record's own first: MSIX and APPX packages
- * write 8-byte descriptor sizes without a ZIP64 extra field. Zero sizes match
- * a narrow prefix of a wide descriptor too, so a layout that ends exactly at
- * `end`, the next accounted byte, or that `accounts` for the rest of the
- * range, wins over the first match.
- */
 const dataDescriptorBytes = async (
   record: ZipLocalRecord,
   at: number,
@@ -271,11 +231,6 @@ const dataDescriptorBytes = async (
 
 const LATIN1_DECODER = new TextDecoder("latin1");
 
-/**
- * Whether `start..end` is apksigner's alignment pad before a signing block at
- * `end`. A local file header needs its signature, so all-zero bytes cannot
- * hold an unlisted entry.
- */
 const isSigningBlockPadding = async (
   start: number,
   end: number,
@@ -287,7 +242,6 @@ const isSigningBlockPadding = async (
     .range(0, end - start, "APK signing block padding")
     .every((byte) => byte === 0);
 
-/** Where a well-formed APK signing block ending at the directory starts, else the directory. */
 const apkSigningBlockStart = async (
   cursor: number,
   directoryOffset: number,

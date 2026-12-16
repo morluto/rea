@@ -8,11 +8,9 @@ import {
   xmlParentPointer,
 } from "./viewPointer.js";
 
-/** The fewest characters of an item's text a check looks for, and the kept items a draft guards. */
 const MIN_TEXT = 3;
 const MAX_KEPT = 4;
 
-/** Whether a whole-text selector is stable and fits the draft's text limit. */
 const checkable = (text: string, chars: number): boolean =>
   text.length >= MIN_TEXT &&
   text.length <= chars &&
@@ -21,20 +19,12 @@ const checkable = (text: string, chars: number): boolean =>
 
 const NUMBER = /^-?\d+(?:\.\d+)?$/u;
 
-/** Whether an element holds a position of its own, numeric `x` and `y`. */
 const placed = (element: JsonValue | undefined) =>
   isXmlElement(element) &&
   ["x", "y"].every((key) => NUMBER.test(String(element.attributes[key] ?? "")));
 
-/** A run of a text element. Its `x` and `y` place that run; they do not make it a note of its own. */
 const TEXT_RUN = /^(?:tspan|span)$/iu;
 
-/**
- * Whether the element at a pointer is an item placed by its own position, as
- * Xournal++ places each `<text x="88.3" y="156.5">` note on a layer: it and a
- * like sibling hold numeric `x` and `y`. Each is then an item of its own,
- * however its tag names text, and never a run of the others' text.
- */
 export const isPlacedItem = (
   view: JsonValue | null,
   pointer: string,
@@ -63,7 +53,6 @@ export const isPlacedItem = (
   );
 };
 
-/** What an item's check reads: a file's two ends, the pointer a check names an element by, and the longest text it compares. */
 export interface ItemContext {
   readonly file: string;
   readonly ends: {
@@ -74,7 +63,6 @@ export interface ItemContext {
   readonly chars: number;
 }
 
-/** The texts of the other members of a tag in a list, in a view, with their places. */
 const siblingTexts = (
   list: JsonValue | undefined,
   item: JsonValue & { readonly name: string },
@@ -85,13 +73,6 @@ const siblingTexts = (
       : [],
   );
 
-/**
- * The check of an item placed by its own position and added whole: a
- * count of items with its whole text on the element holding them, which holds
- * wherever the user places it, and guards of the text of up to four items
- * both ends hold, nearest first; undefined when that element is no check's,
- * or the text is short, a time, past the limit, or there at the seed.
- */
 export const placedItemCheck = (
   context: ItemContext,
   pointer: string,

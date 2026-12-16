@@ -4,12 +4,6 @@ import {
   readDevicetreeHeader,
 } from "./devicetreeHeader.js";
 
-/**
- * Whether a flattened devicetree prefix declares a top-level /images node, the
- * U-Boot FIT marker. Only the first 4 KiB is walked, so a FIT whose /images
- * node starts later stays a plain devicetree; the FIT reader's full parse
- * remains the authority for everything this probe accepts.
- */
 export const hasFitImagesNode = (prefix: Buffer): boolean => {
   if (!hasDevicetreeMagic(prefix)) return false;
   const bytes = prefix.subarray(0, 4096);

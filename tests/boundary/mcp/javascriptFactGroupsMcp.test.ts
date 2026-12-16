@@ -85,8 +85,6 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
   });
   if (groups.kind !== "javascript-fact-groups")
     throw new Error("Expected fact groups");
-  // The repeated send is one group with two observations; the dynamic channel
-  // keeps its retained null rather than disappearing or merging.
   expect(groups.rows).toEqual([
     {
       properties: { operation: "invoke", channel: "get-info" },
@@ -175,7 +173,6 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     next_offset: 2,
   });
 
-  // The same selector reads the grouped observations with provenance.
   const ready = await view({
     kind: "javascript-facts",
     where: {
@@ -197,7 +194,6 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     });
   }
 
-  // A missing key never matches, and empty values select nothing.
   for (const properties of [
     [{ key: "not_retained", values: [null] }],
     [{ key: "operation", values: [] }],

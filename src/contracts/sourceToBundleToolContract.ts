@@ -18,7 +18,6 @@ const sourceToBundleOutputSchema = evidenceResultOf(
   ]),
 );
 
-/** Standalone contract for lazy CLI registration of `compare-source-to-bundle`. */
 export const COMPARE_SOURCE_TO_BUNDLE_TOOL_CONTRACT = {
   name: "compare_source_to_bundle",
   cli: true,

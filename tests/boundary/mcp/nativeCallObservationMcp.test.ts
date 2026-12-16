@@ -20,7 +20,6 @@ import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-/** A thin little-endian arm64 MH_EXECUTE header with no load commands. */
 const machoHeader = (): Buffer => {
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0);

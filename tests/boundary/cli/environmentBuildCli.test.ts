@@ -177,7 +177,6 @@ cliTest(
     expect(projected.exitCode, projected.stderr).toBe(0);
     const manifest = join(root, "manifest.json");
     await writeFile(manifest, projected.stdout);
-    // POSIX resolves the final dot-dot only after traversing the preceding components.
     if (process.platform !== "win32") {
       for (const command of [
         "environment-build",
@@ -311,8 +310,6 @@ cliTest(
     expect(conflicting.exitCode).toBe(1);
     expect(conflicting.json).toMatchObject({ code: "invalid_request" });
 
-    // Both capture readers share the field. Numeric coercion would read
-    // "0x1" as a 1 ms capture deadline.
     for (const command of [
       ["environment-build", har, "--dry-run"],
       ["inspect-web-network-capture", har, "har"],
@@ -397,7 +394,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-environment-build-logs-");
     const har = join(root, "grafana.har");
     await writeFile(har, JSON.stringify(environmentManifestHar()));
-    // Without REA_LOG_LEVEL the build logs its stages at info on stderr.
     const invocation = {
       arguments: ["environment-build", har, "--dry-run", "--json"],
     };

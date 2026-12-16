@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { matchesGlob } from "node:path";
+import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
 import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
 import {
@@ -492,12 +493,24 @@ export function planChanges(request, repository) {
     if (base) {
       // Disable rename detection so both the removed and added paths participate.
       files = repository.changedFiles(base, head);
-      for (const file of files) classifyFile(file, base, head);
+      const commentsOnly =
+        event === "pull_request" &&
+        request.commentMerge &&
+        verifiedCommentRemovals(
+          repository,
+          request.base,
+          request.commentMerge,
+          files,
+        );
+      if (commentsOnly)
+        reasons.push("Verified standalone TypeScript comment removals");
+      else for (const file of files) classifyFile(file, base, head);
       // Linux lanes skip a test gated to macOS, so a change to one runs the
       // macOS lane that does.
-      const gated = selected.apple
-        ? undefined
-        : changedTestMayGateDarwin(repository, head, files);
+      const gated =
+        commentsOnly || selected.apple
+          ? undefined
+          : changedTestMayGateDarwin(repository, head, files);
       if (gated !== undefined) {
         selected.apple = true;
         appleFromTestGates = true;

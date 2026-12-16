@@ -10,7 +10,6 @@ export const PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS = 5_000;
 
 const OPERATION = "capture_browser_scenario" as const;
 
-// Chrome shutdown can take several seconds; expiry bounds the response, not ownership.
 export const PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS = 30_000;
 
 export const withPlaywrightExecutionBoundary = <Value>(
@@ -50,7 +49,6 @@ export const withPlaywrightExecutionBoundary = <Value>(
     };
     const succeed = (value: Value): void => {
       if (settled) return;
-      // A promise continuation can run before an overdue timer callback.
       if (deadline !== undefined && performance.now() >= deadline) {
         fail(timeoutError());
         return;

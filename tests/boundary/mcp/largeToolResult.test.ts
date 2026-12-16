@@ -221,7 +221,6 @@ describe("MCP response budget recovery", () => {
           NODE_MAX_STRING_LENGTH,
         ),
       );
-      // A session's records do not exist in a new CLI process.
       expect(records.remediation.action).not.toContain("CLI");
     } finally {
       await Promise.all([client.close(), server.close(), session.close()]);
@@ -270,8 +269,6 @@ describe("large complete Evidence MCP delivery", () => {
         evidence,
       }),
     ).toBe(false);
-    // Pseudocode is target content, so the delivered result carries the
-    // untrusted provenance marker that the encoder must account for.
     expect(result._meta).toEqual({
       provenance: { untrusted_content: true, source: "analysis_target" },
     });
@@ -290,7 +287,6 @@ describe("large complete Evidence MCP delivery", () => {
 
 describe("oversized Evidence MCP retention", () => {
   it("reports a true escaped-wire overrun and keeps acknowledged evidence recoverable", async () => {
-    // Control characters expand once in structured JSON and again in the text mirror.
     const payload = "\u0000".repeat(
       Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 20),
     );

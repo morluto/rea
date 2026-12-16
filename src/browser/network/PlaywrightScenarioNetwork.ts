@@ -24,7 +24,6 @@ import {
   type NetworkReadOptions,
 } from "./PlaywrightNetworkContent.js";
 
-/** Request object identity is the association key, never URL or receipt adjacency. */
 export interface ScenarioNetworkRequest extends NetworkHeadersSource {
   method(): string;
   url(): string;
@@ -32,12 +31,10 @@ export interface ScenarioNetworkRequest extends NetworkHeadersSource {
   postDataBuffer(): Buffer | null;
   redirectedFrom(): ScenarioNetworkRequest | null;
   failure(): { errorText: string } | null;
-  /** Browser resource timing: `startTime` in epoch milliseconds (0 until known), `responseEnd` after it (-1 when unknown). */
   timing?(): { readonly startTime: number; readonly responseEnd: number };
   sizes?(): Promise<{ readonly responseBodySize: number }>;
 }
 
-/** The browser's own start and duration for a finished or failed request, as far as it reported them. */
 const browserTiming = (
   request: ScenarioNetworkRequest,
 ): { readonly started_at?: string; readonly elapsed_ms?: number } => {
@@ -58,7 +55,6 @@ const browserTiming = (
   };
 };
 
-/** A response's body becomes eligible for reading only after requestfinished. */
 export interface ScenarioNetworkResponse extends NetworkHeadersSource {
   request(): ScenarioNetworkRequest;
   url(): string;
@@ -107,7 +103,6 @@ interface NetworkCaptureOptions {
     event: UnindexedNetworkEvent,
     bodyRedaction?: NetworkBodyRedaction,
   ) => BrowserScenarioEventAdmission;
-  /** Check aggregate event capacity before redacting producer-owned metadata. */
   readonly admitText: (
     kind: UnindexedNetworkEvent["kind"],
     values: Iterable<string>,
@@ -133,7 +128,6 @@ interface NetworkCaptureOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Captures correlated network phases and drains selected content before browser cleanup. */
 export class PlaywrightScenarioNetwork {
   private readonly transactions = new Map<
     ScenarioNetworkRequest,
@@ -148,7 +142,6 @@ export class PlaywrightScenarioNetwork {
   private omittedTransactionCount = 0;
   private firstOmittedTransaction = 0;
   private lastOmittedTransaction = 0;
-  /** One request and one response-content job at most per admitted transaction. */
   private readonly pending: Promise<void>[] = [];
   private readonly queuedReads: QueuedContentRead[] = [];
   private queuedReadsHead = 0;
@@ -171,7 +164,6 @@ export class PlaywrightScenarioNetwork {
     };
   }
 
-  /** Observe a request start, retaining the producer's redirect relationship when known. */
   request(request: ScenarioNetworkRequest): void {
     if (!this.accepting) return;
     const transaction = this.transaction(request);
@@ -217,15 +209,12 @@ export class PlaywrightScenarioNetwork {
       });
   }
 
-  /** Observe response metadata without starting a potentially unfinished body read. */
   response(response: ScenarioNetworkResponse): void {
     if (!this.accepting) return;
     const request = response.request();
     const transaction = this.transaction(request);
     if (transaction === undefined) {
       this.omitOmittedTransactionPhase(request, "response");
-      // Selection follows the observed response, independently of its eventual
-      // terminal state. No omitted response body is acquired.
       if (
         this.options.selection.response_body ||
         this.options.selection.header_values
@@ -260,7 +249,6 @@ export class PlaywrightScenarioNetwork {
     transaction.response = { source: response, sequence };
   }
 
-  /** Record completion and read selected content through the response API. */
   finished(request: ScenarioNetworkRequest): void {
     if (!this.accepting) return;
     const transaction = this.transaction(request);
@@ -299,7 +287,6 @@ export class PlaywrightScenarioNetwork {
     this.responseContent(transaction);
   }
 
-  /** Preserve request failure separately from missing or unreadable response content. */
   failed(request: ScenarioNetworkRequest): void {
     if (!this.accepting) return;
     const transaction = this.transaction(request);
@@ -341,7 +328,6 @@ export class PlaywrightScenarioNetwork {
     });
   }
 
-  /** Stop observing, mark unfinished transactions, and drain admitted content reads. */
   async finish(): Promise<void> {
     if (!this.accepting) {
       await this.settlePendingReads();
@@ -396,12 +382,10 @@ export class PlaywrightScenarioNetwork {
     if (failed !== undefined) throw failed.reason;
   }
 
-  /** Missing selected content contributes to aggregate completeness. */
   limitations(): readonly string[] {
     return [...this.gaps];
   }
 
-  /** Source identity and readiness for the retained-event owner's final privacy pass. */
   sourcePrivacy(): ReadonlyMap<string, boolean> {
     return new Map(
       [...this.transactions].flatMap(([request, transaction]) =>
@@ -558,8 +542,6 @@ export class PlaywrightScenarioNetwork {
     for (const name in headers) {
       if (!Object.hasOwn(headers, name)) continue;
       yield name;
-      // Names are always retained in metadata. Values are retained only in
-      // selected header-value content; do not charge discarded values.
       if (this.options.selection.header_values) yield headers[name]!;
     }
     if ("method" in source) {
@@ -654,8 +636,6 @@ export class PlaywrightScenarioNetwork {
           this.options.secrets,
           readOptions,
         ));
-      // Existing reads keep their order. Marked responses establish secret
-      // spellings before either their headers or their body can be retained.
       if (!protectedResponse && includeHeaders) await getHeaders();
       const unavailable =
         input.phase === "response" ? input.unavailable : undefined;
@@ -716,8 +696,6 @@ export class PlaywrightScenarioNetwork {
       const retainedBody = includeBody
         ? observedBody
         : { state: "not_requested" as const };
-      // A recorded request failure is a terminal observation, not a missed
-      // body read. Keep the unavailable body without invalidating event coverage.
       if (
         retainedHeaders.state === "unavailable" ||
         (retainedBody.state === "unavailable" &&

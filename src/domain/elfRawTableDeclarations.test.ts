@@ -52,7 +52,6 @@ it.each(formats)(
         },
       },
     });
-    // Format identity and whether these unresolved declarations are admissible belong to callers.
   },
 );
 

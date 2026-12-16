@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import {
   DEVICETREE_PROPERTY_PREVIEW_BYTES,
   type Devicetree,
@@ -11,7 +12,6 @@ import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 
-/** The ParseFailure format of flattened devicetree blobs. */
 export const DEVICETREE_FORMAT = "devicetree";
 
 export type DevicetreeLimit = keyof Omit<InspectDevicetreeInput, "path">;
@@ -22,13 +22,11 @@ export const devicetreeLimitFailure = (
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     DEVICETREE_FORMAT,
-    // The shared limit projection owns recovery, including whether this limit can still be raised.
     `Devicetree exceeds ${limit} (${String(maximum)}).`,
     { name: limit, maximum },
   );
 
 const align = (n: number) => Math.ceil(n / 4) * 4;
-const hex = (n: bigint) => `0x${n.toString(16)}`;
 
 const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "compatible",
@@ -56,7 +54,6 @@ const FDT_PHANDLE_REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
   "msi-parent",
 ]);
 
-/** Decode one DTB snapshot. Flat nodes retain explicit parent identity without recursive output. */
 export const parseDevicetree = (
   bytes: Buffer,
   artifact: Devicetree["artifact"],
@@ -97,8 +94,8 @@ export const parseDevicetree = (
     admit(128);
     reservations.push({
       offset: cursor - 16,
-      address: hex(address),
-      size: hex(size),
+      address: hexLiteral(address),
+      size: hexLiteral(size),
     });
   }
   const text = (
@@ -129,7 +126,6 @@ export const parseDevicetree = (
   let nonzeroPaddingBytes = 0;
   let firstNonzeroPadding: number | undefined;
   const observePadding = (start: number, end: number) => {
-    // Callers admit the aligned extent before observing its padding.
     for (let offset = start; offset < end; offset++) {
       if (bytes[offset] === 0) continue;
       nonzeroPaddingBytes += 1;
@@ -185,7 +181,6 @@ export const parseDevicetree = (
       cursor += 8;
       const end = cursor + length;
       const next = align(end);
-      // Every open node needs an END_NODE token, followed by FDT_END.
       need(next - cursor + (stack.length + 1) * 4);
       observePadding(end, next);
       if (++properties > input.max_properties)
@@ -209,7 +204,6 @@ export const parseDevicetree = (
           256,
       );
       const raw = bytes.subarray(cursor, cursor + length);
-      // Only binding-independent standard strings and single-cell declarations are decoded.
       const stringProperty =
         FDT_STRING_PROPERTIES.has(name) || owner.node.path === "/aliases";
       if (stringProperty) admit(raw.length * 4);
@@ -220,7 +214,6 @@ export const parseDevicetree = (
         raw.at(-1) === 0 &&
         raw.subarray(0, -1).every((c) => c === 0 || (c >= 0x20 && c <= 0x7e))
       ) {
-        // Count entries before split allocates its array and individual strings.
         let entries = 0;
         for (const byte of raw) if (byte === 0) entries++;
         admit(entries * 32);
@@ -231,7 +224,6 @@ export const parseDevicetree = (
               (owner.node.path === "/chosen" &&
                 FDT_CHOSEN_SUMMARY_PROPERTIES.has(name)) ||
               owner.node.path === "/aliases"));
-        // Summary values serialize again, including quotes, commas and escapes.
         if (repeatedInSummary) admit(raw.length * 2 + entries * 3 + 2);
         strings = raw.subarray(0, -1).toString("ascii").split("\0");
       }
@@ -266,16 +258,12 @@ export const parseDevicetree = (
     return s?.length === 1 ? (s[0] ?? null) : null;
   };
   const handles = new Map<number, string | null>();
-  // An editor can leave nonzero padding without changing the parsed fields.
   const structureLimitations =
     firstNonzeroPadding === undefined
       ? []
       : [
           `FDT structure padding contains ${String(nonzeroPaddingBytes)} nonzero ${nonzeroPaddingBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(firstNonzeroPadding)}.`,
         ];
-  // A conformant FDT sizes itself to its declared totalsize; any surplus bytes
-  // trail an unexamined region. Disclose them instead of reporting complete
-  // coverage (the BEAM form precedent).
   const trailingBytes = bytes.length - header.totalsize;
   const trailingLimitations =
     trailingBytes > 0
@@ -283,10 +271,6 @@ export const parseDevicetree = (
           `The FDT header declares totalsize ${String(header.totalsize)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
         ]
       : [];
-  // Padding and the capability notes describe examined bytes, so they do not
-  // change coverage. An undecoded property records its limitation and the gap
-  // together. Trailing bytes change coverage: the scan walks the declared
-  // extent only.
   const limitations = [
     ...structureLimitations,
     ...trailingLimitations,
@@ -311,7 +295,6 @@ export const parseDevicetree = (
         `${name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
       );
     }
-    // Disagreeing declarations leave both values ambiguous rather than choosing one.
     const conflict = declared.length === 2 && declared[0] !== declared[1];
     if (conflict) {
       admit(node.path.length * 2 + 256);
@@ -323,15 +306,12 @@ export const parseDevicetree = (
     for (const handle of declared)
       if (handle !== 0 && handle !== 0xffffffff) {
         const existing = handles.get(handle);
-        // A handle claimed by another node leaves both declarations unresolved, and the
-        // reader says which pair it refused rather than dropping the reference silently.
         if (
           unambiguous &&
           existing !== undefined &&
           existing !== null &&
           existing !== node.path
         ) {
-          // Both paths appear in the sentence, so both are charged.
           admit((existing.length + node.path.length) * 2 + 256);
           limitations.push(
             `phandle 0x${handle.toString(16)} is declared by both ${existing} and ${node.path}; references to it are unresolved.`,
@@ -371,7 +351,7 @@ export const parseDevicetree = (
       let value = 0n;
       for (let i = 0; i < n; i++)
         value = (value << 32n) | BigInt(u32(start + i * 4));
-      return hex(value);
+      return hexLiteral(value);
     };
     admit((reg.bytes / ((addresses + sizes) * 4)) * 160);
     reg.derived.reg = [];
@@ -394,7 +374,6 @@ export const parseDevicetree = (
         phandle !== undefined
       ) {
         const target = handles.get(phandle) ?? null;
-        // Shared path strings expand again in serialized Evidence for every edge.
         admit(
           256 +
             (node.path.length + property.name.length + (target?.length ?? 0)) *

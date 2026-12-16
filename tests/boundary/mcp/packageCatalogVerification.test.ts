@@ -82,7 +82,6 @@ it("verifies canonical names, converted schemas and session metadata together", 
         callTool: async () => disagreeingOmission,
       }),
     ).rejects.toThrow("binary_session text and structured results disagree");
-    // Equal inventories are insufficient when both omit the same canonical tool.
     await expect(
       verifyCompleteToolCatalog({
         listTools: async () => reduced,
@@ -123,7 +122,6 @@ it("verifies canonical names, converted schemas and session metadata together", 
         callTool: async () => matchingOmission,
       }),
     ).rejects.toThrow("tool inventory diverged from session metadata");
-    // Optional output schemas remain valid for clients using that output profile.
     await expect(
       verifyWithToolRows(() =>
         tools.tools.map(({ outputSchema: _output, ...tool }) => tool),
@@ -140,8 +138,6 @@ it("refuses a packaged catalog with a pattern outside the portable dialect", asy
     const listed = await harness.client.listTools();
     const [first, ...rest] = listed.tools;
     if (first === undefined) throw new Error("Expected canonical tools");
-    // RE2 and Rust refuse look-around, and one refused pattern makes some
-    // clients reject every tool. The check runs before any tool call.
     for (const kind of ["inputSchema", "outputSchema"] as const) {
       const lookAround = {
         ...first,

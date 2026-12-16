@@ -3,10 +3,8 @@ import type { JsonValue } from "../jsonValue.js";
 import { isIdentifyingAttribute } from "./attributeRank.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** An identifier of the members with one tag, as `tag` NUL `key`. */
 const tagKey = (tag: string, key: string) => `${tag}\u0000${key}`;
 
-/** Members of an array by tag, each with its string attributes, in document order. */
 const attributesByTag = (items: readonly JsonValue[]) => {
   const byTag = new Map<string, Record<string, string>[]>();
   for (const item of items) {
@@ -36,9 +34,7 @@ const sequenceStarts = (members: readonly Record<string, string>[]) => {
   return starts;
 };
 
-/** Each member another attribute's value names alone among `members`, by that attribute and value. */
 const aloneBy = (members: readonly Record<string, string>[], other: string) => {
-  // A negative index marks a value that occurs more than once.
   const indexes = new Map<string, number>();
   for (const [index, member] of members.entries()) {
     const value = member[other];
@@ -49,15 +45,6 @@ const aloneBy = (members: readonly Record<string, string>[], other: string) => {
   return indexes;
 };
 
-/**
- * Whether `key` shifted as inserting or removing members shifts a numbering
- * by position: the count of members changed, and every member an attribute
- * other than `key` names alone at both ends kept its number or moved it the
- * way the count did, by no more than the count did and no less than a member
- * before it moved; and one moved. A value that only moved between members,
- * as two items swapping colours, is an edit, not a shift; so is one that
- * pairs a member with two others.
- */
 const shifted = (
   newer: readonly Record<string, string>[],
   older: readonly Record<string, string>[],
@@ -76,7 +63,6 @@ const shifted = (
       const old = before.get(value);
       if (old === undefined) continue;
       const move = Number(newer[index]?.[key]) - Number(older[old]?.[key]);
-      // Two attributes pairing one member with two others is no shift.
       if ((moves.get(old) ?? move) !== move) return false;
       moves.set(old, move);
     }
@@ -92,11 +78,6 @@ const shifted = (
   return reached > 0;
 };
 
-/**
- * Classify consecutive identifiers once for a pair of member lists.
- * Positional identifiers must shift when members are added or removed.
- * Saved positions require zero-based numbering in both versions.
- */
 export const memberPositionKeys = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
@@ -118,19 +99,12 @@ export const memberPositionKeys = (
   return { positional, saved };
 };
 
-/** Whether the set holds an identifier of members with a tag. */
 export const isPositionalKey = (
   keys: ReadonlySet<string>,
   tag: string,
   key: string,
 ) => keys.has(tagKey(tag, key));
 
-/**
- * Whether an attribute's values on the members with a tag end in numbers that
- * count up or down by one in document order, as MyPaint names each layer's
- * `src` `data/layer-00.png`, `data/layer-01.png` and on along the stack on
- * every save: they say where a member sits, not which it is.
- */
 export const numberedInOrder = (
   members: readonly JsonValue[],
   tag: string,

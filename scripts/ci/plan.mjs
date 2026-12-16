@@ -12,6 +12,7 @@ const plan = planChanges(
     scheduleFast: process.env.CI_SCHEDULE_FAST === "true",
     base: process.env.BASE_SHA,
     head: process.env.HEAD_SHA,
+    commentMerge: process.env.CI_COMMENT_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
   gitRepository(),

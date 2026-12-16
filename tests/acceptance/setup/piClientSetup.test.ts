@@ -319,7 +319,6 @@ cliTest(
     expect(await readFile(config, "utf8")).toBe(configured);
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
 
-    // Uninstall is global; there is no --client or --yes on this CLI surface.
     const help = await run(["uninstall", "--help"]);
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("--purge-data");

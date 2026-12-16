@@ -11,7 +11,6 @@ const parseName = optionalSettingParser(
   ENVIRONMENT_NAME_CONSTRAINT,
 );
 
-/** The served environment name override, or undefined when the manifest name applies. */
 export const parseEnvironmentName = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ) => parseName(environment.ENVIRONMENT_NAME);

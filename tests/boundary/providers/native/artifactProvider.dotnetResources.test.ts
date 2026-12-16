@@ -99,7 +99,6 @@ it("retains Local DateTime boundary instants in public inspection Evidence", asy
   await writeFile(
     path,
     dotnetResourcesFile({
-      // ResourceWriter on UTC-05:00 stores Local DateTime.MaxValue with these ticks.
       LocalMax: resourceDateTime(3_155_379_155_999_999_999n, 2),
       LocalBeforeEpoch: resourceDateTime((1n << 62n) - 1n, 2),
       UtcMax: resourceDateTime(3_155_378_975_999_999_999n, 1),

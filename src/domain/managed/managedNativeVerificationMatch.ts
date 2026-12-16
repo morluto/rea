@@ -77,13 +77,11 @@ export const collectNativeSymbols = (
   };
 };
 
-/** P/Invoke resolves a Mach-O export through dlsym, which names it without the symbol-table prefix. */
 const lookupSymbolName = (native: NativeSymbol): string | null =>
   native.source === "macho-export"
     ? machoRuntimeSymbolName(native.name)
     : native.name;
 
-/** Both export inventories (Mach-O dlsym view, PE/ELF export tables) establish a verified name match. */
 const isExportInventory = (native: NativeSymbol): boolean =>
   native.source === "macho-export" || native.source === "native-export";
 
@@ -143,7 +141,6 @@ const unixModuleCandidates = (
   ];
 };
 
-/** Candidate module names documented for each native loader platform. */
 const moduleCandidates = (
   value: string,
   platform: ManagedNativePlatform,
@@ -275,9 +272,6 @@ const candidateNames = (
 ): readonly string[] => {
   if (managed.import_name.length === 0) return [];
   const names = new Set<string>([managed.import_name]);
-  // Unix P/Invoke lookup uses the declared entry point directly, regardless of
-  // marshalling charset or calling convention. Keep Windows decorations local
-  // to PE or an unresolved native platform; metadata flags remain unchanged.
   if (!managed.no_mangle && (platform === "pe" || platform === null)) {
     if (
       managed.char_set === "unicode" ||
@@ -547,9 +541,6 @@ export const buildVerificationResult = ({
     ({ boundary_kind: kind }) =>
       kind !== "pinvoke" && kind !== "runtime-provided",
   ).length;
-  // An unavailable boundary inspection read no P/Invoke declarations, so the
-  // verification cannot tell what it would cover: unknown wins beside the
-  // known gaps of skipped native Evidence or non-exhaustive exports.
   const status = joinCoverageStatus([
     managedInspectionCoverage(managed.coverage.state),
     ...(native.unsupported !== 0 ? ["partial" as const] : []),

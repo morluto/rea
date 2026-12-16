@@ -19,7 +19,6 @@ import { ownCliProcessResource } from "./cliResources.js";
 
 let retainedResources: ArtifactResourceScope | undefined;
 
-/** Release CLI-owned guidance descriptors, retaining failed cleanup for retry. */
 ownCliProcessResource("guidance", async () => {
   const resources = retainedResources;
   if (resources === undefined) return;
@@ -27,7 +26,6 @@ ownCliProcessResource("guidance", async () => {
   if (retainedResources === resources) retainedResources = undefined;
 });
 
-/** Register offline search and retrieval for the installed REA guide bundle. */
 export const registerGuidanceCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -54,7 +52,6 @@ export const registerGuidanceCommands = (
             .describe(
               "Required with --action read; locator returned by search",
             ),
-          // Decimal tokens only: numeric coercion would read "0x2" as 2.
           limit: cliDecimalField(searchGuidanceLimitSchema.optional()).describe(
             "Maximum search matches; search only, defaults to 8",
           ),
