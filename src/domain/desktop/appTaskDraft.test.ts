@@ -12,10 +12,33 @@ import {
   statePath,
   xml,
 } from "./appTaskDraft.fixture.js";
+import { innermost } from "./appTaskDraftNamed.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
 import { locatePointer } from "./viewPointer.js";
+
+describe("innermost draft pointers", () => {
+  it("keeps empty and single-pointer inputs", () => {
+    expect(innermost([])).toEqual([]);
+    expect(innermost([""])).toEqual([""]);
+  });
+
+  it("drops listed containers and keeps duplicate leaves in input order", () => {
+    expect(
+      innermost(["/ab", "/a/x", "/a", "", "/a/x/deep", "/a/z", "/a/x/deep"]),
+    ).toEqual(["/ab", "/a/x/deep", "/a/z", "/a/x/deep"]);
+  });
+
+  it("uses slash boundaries while preserving escaped separators", () => {
+    expect(innermost(["/a~1b", "/a", "/a/b", "/a~0b", "/ab"])).toEqual([
+      "/a~1b",
+      "/a/b",
+      "/a~0b",
+      "/ab",
+    ]);
+  });
+});
 
 type Format = DesktopStatePath["format"];
 
