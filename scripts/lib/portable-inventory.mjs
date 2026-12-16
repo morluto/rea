@@ -3,52 +3,38 @@ import { createHash } from "node:crypto";
 import { open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 
-const MAX_PORTABLE_MANIFEST_BYTES = 8 * 1024 * 1024;
-const MAX_PORTABLE_MANIFEST_FILES = 50_000;
+import { importVerifierSource } from "./verifier-source-loader.mjs";
 
-/** Read and bound an untrusted portable inventory before using its entries. */
+const loadManifestReader = () =>
+  importVerifierSource("./portable-manifest.mts", import.meta.url);
+
+/** Load the shared error and Result types from this checkout before any build. */
 export async function readPortableManifest(path) {
-  const file = await open(path, "r");
-  let chunks;
-  let size = 0;
-  try {
-    const metadata = await file.stat();
-    if (!metadata.isFile())
-      throw new Error("Portable manifest must be a regular file.");
-    if (metadata.size > MAX_PORTABLE_MANIFEST_BYTES)
-      throw new Error("Portable manifest exceeds the 8 MiB limit.");
-    chunks = [];
-    const buffer = Buffer.alloc(64 * 1024);
-    while (size <= MAX_PORTABLE_MANIFEST_BYTES) {
-      const { bytesRead } = await file.read(
-        buffer,
-        0,
-        Math.min(buffer.length, MAX_PORTABLE_MANIFEST_BYTES + 1 - size),
-        size,
-      );
-      if (bytesRead === 0) break;
-      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
-      size += bytesRead;
-    }
-    if (size > MAX_PORTABLE_MANIFEST_BYTES)
-      throw new Error("Portable manifest exceeds the 8 MiB limit.");
-  } finally {
-    await file.close();
-  }
+  return (await loadManifestReader()).readPortableManifest(path);
+}
 
-  const manifest = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks, size),
-    ),
+/** Keep arbitrary manifest values, causes and stack traces out of command output. */
+export function formatPortableManifestFailure(error) {
+  return JSON.stringify({
+    ok: false,
+    error: {
+      _tag: error._tag,
+      message: error.userMessage ?? error.reason,
+      diagnostics: error.diagnostics,
+    },
+  });
+}
+
+/** Read and check the declared contents without invoking a bundled executable. */
+export async function verifyPortableDirectory(directory) {
+  const manifest = await readPortableManifest(join(directory, "portable.json"));
+  if (!manifest.ok) return manifest;
+  const { files } = manifest.value;
+  await verifyListedPaths(
+    directory,
+    files.map(({ path }) => path),
   );
-  if (
-    typeof manifest !== "object" ||
-    manifest === null ||
-    !Array.isArray(manifest.files)
-  )
-    throw new Error("Portable manifest must contain a files array.");
-  if (manifest.files.length > MAX_PORTABLE_MANIFEST_FILES)
-    throw new Error("Portable manifest exceeds the 50,000-file limit.");
+  await verifyPortableHashes(directory, files);
   return manifest;
 }
 
@@ -86,40 +72,20 @@ export async function hashPortableFile(path, expectedSize) {
 
 /** Require exact files and their parent directories before running the artifact. */
 export async function verifyPortableInventory(directory, files) {
-  const expected = files.map(({ path }) => {
-    if (
-      typeof path !== "string" ||
-      path.length === 0 ||
-      path.startsWith("/") ||
-      path.includes("\\") ||
-      path.includes("//") ||
-      path.endsWith("/") ||
-      path === "." ||
-      path === ".." ||
-      path.startsWith("./") ||
-      path.startsWith("../") ||
-      path.includes("/./") ||
-      path.includes("/../") ||
-      path.endsWith("/.") ||
-      path.endsWith("/..") ||
-      (process.platform === "win32" && path.includes(":"))
-    )
-      throw new Error("Portable inventory contains an invalid relative path.");
-    const fullPath = join(directory, path);
-    const pathLength =
-      process.platform === "win32"
-        ? fullPath.length
-        : Buffer.byteLength(fullPath);
-    const pathLimit = process.platform === "win32" ? 32_767 : 4_096;
-    if (pathLength >= pathLimit)
-      throw new Error(
-        `Portable inventory path exceeds the host path limit: ${path}`,
-      );
-    return path;
-  });
+  const reader = await loadManifestReader();
+  const paths = reader.validatePortableManifestPaths(directory, files);
+  if (!paths.ok)
+    throw new Error(paths.error.userMessage ?? paths.error.reason, {
+      cause: paths.error,
+    });
+  await verifyListedPaths(
+    directory,
+    files.map(({ path }) => path),
+  );
+}
+
+async function verifyListedPaths(directory, expected) {
   const expectedSet = new Set(expected);
-  if (expectedSet.size !== expected.length)
-    throw new Error("Portable inventory contains duplicate file paths.");
   const sortedExpected = [...expectedSet].sort();
   const missing = new Set(expectedSet);
   const hasExpectedDescendant = (prefix) => {
@@ -168,6 +134,10 @@ export async function verifyPortableInventory(directory, files) {
 /** Require the exact file set and every declared size and SHA-256. */
 export async function verifyPortableContents(directory, files) {
   await verifyPortableInventory(directory, files);
+  await verifyPortableHashes(directory, files);
+}
+
+async function verifyPortableHashes(directory, files) {
   for (const file of files) {
     const observed = await hashPortableFile(
       join(directory, file.path),

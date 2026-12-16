@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
+import { writeSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import {
-  readPortableManifest,
-  verifyPortableContents,
+  formatPortableManifestFailure,
+  verifyPortableDirectory,
 } from "./lib/portable-inventory.mjs";
 import {
   executePortableBatchHelp,
@@ -35,8 +36,15 @@ const pinnedDeliveryBudgetBytes = 20_480;
 const reportStage = (stage) =>
   console.error(`[portable verification] ${stage}`);
 reportStage("inventory and SHA-256");
-const manifest = await readPortableManifest(join(directory, "portable.json"));
-await verifyPortableContents(directory, manifest.files);
+const checked = await verifyPortableDirectory(directory);
+if (!checked.ok) {
+  writeSync(
+    process.stderr.fd,
+    `${formatPortableManifestFailure(checked.error)}\n`,
+  );
+  process.exit(1);
+}
+const manifest = checked.value;
 for (const [packaged, template] of [
   ["rea.ps1", "portable-launcher.ps1"],
   ["runtime/launch.mjs", "portable-node-bootstrap.mjs"],
