@@ -169,6 +169,8 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       await assertRestored();
     };
 
+    // A fresh attached origin blocks registration, then restores both the
+    // current document and future documents when its transport disconnects.
     const clean = scenarioFor(`${first.origin}/register`, [
       {
         step_id: "registration-rejected",
@@ -181,6 +183,8 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     try {
       cleanCapture = (await runScenarioCli(clean)).normalized_result;
     } catch (cause) {
+      // Retain the original failure. One bounded replay navigates only this
+      // verifier-owned target and exposes causes the CLI does not serialize.
       const state = await page
         .locator("#state")
         .evaluate(

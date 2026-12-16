@@ -48,6 +48,7 @@ const duplicateOriginStorage = (origin) => ({
   ],
 });
 
+/** Build the source-owned full-capture browser scenario. */
 export function browserScenario(browser, origin) {
   return browserScenarioSchema.parse({
     browser,

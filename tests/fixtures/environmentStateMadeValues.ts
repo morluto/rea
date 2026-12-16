@@ -5,7 +5,9 @@ import { bookClock } from "./environmentStateWrites.js";
 interface TaskOptions {
   readonly clocked?: boolean;
   readonly sentId?: boolean;
+  /** A third create, whose subscription names this task rather than its own. */
   readonly thirdSubscribes?: number;
+  /** The first create's `identifier`, when not `#` and its index. */
   readonly firstIdentifier?: string;
   readonly listsSubscriptions?: boolean;
   readonly staleThird?: boolean;
@@ -112,6 +114,7 @@ const thirdRows = (
 
 export const COUNTED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows();
 
+/** As COUNTED_TASK_ROWS, through a bulk path whose body and answer wrap the one task in `tasks`. */
 export const BULK_TASK_ROWS: readonly TimedCaptureRow[] = COUNTED_TASK_ROWS.map(
   (row) =>
     row[0] === "POST"

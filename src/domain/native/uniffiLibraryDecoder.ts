@@ -37,6 +37,7 @@ const METADATA_FIELDS: Readonly<
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
 
+// The shared native readers name 32-bit x86 `386`.
 const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
 const ARM64 = new Set(["arm64", "aarch64"]);
 const ENDBR = [0xfa, 0xfb];
@@ -83,12 +84,14 @@ const constantReturn = (
   return null;
 };
 
+/** A uniffi_meta buffer's kind and, for the kinds decoded, its string fields. */
 const metadataBuffer = (
   bytes: Buffer | null,
 ): Pick<
   UniffiNamespace["metadata"][number],
   "kind_code" | "kind" | "fields"
 > & {
+  /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
   readonly failed: boolean;
 } => {
   if (bytes === null || bytes.length === 0)
@@ -101,6 +104,7 @@ const metadataBuffer = (
   const fields: Record<string, string> = {};
   let at = 1;
   for (const field of known.fields) {
+    // Metadata strings are a one-byte length and UTF-8.
     if (at >= bytes.length)
       return { kind_code: code, kind: null, fields: {}, failed: true };
     const length = reader.u8(at);
@@ -216,6 +220,11 @@ export const decodeUniffiLibrary = (
     const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
     if (contract?.[1] !== undefined) addNamespace(contract[1]);
   }
+  /**
+   * The known namespace `name` starts with after `prefix`: the longest one
+   * whose remainder has a scaffolding shape, so a namespace ending in `_fn`
+   * cannot take another namespace's `fn_` symbols.
+   */
   const namespaceAfter = (name: string, prefix: string): string | undefined => {
     if (!name.startsWith(prefix)) return undefined;
     const shaped =
@@ -243,6 +252,7 @@ export const decodeUniffiLibrary = (
       addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
+  /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
   const upperNamespaces = new PrefixIndex(upperNames.keys());
 

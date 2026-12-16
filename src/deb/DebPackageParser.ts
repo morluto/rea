@@ -94,6 +94,10 @@ const OPERATION = "inspect_deb_package";
 const ascii = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("ascii");
 
+/**
+ * A fixed-width ar or tar header field: text up to the first NUL, trimmed.
+ * A single `indexOf` keeps this linear for any input.
+ */
 const trimField = (value: string): string => {
   const nul = value.indexOf("\0");
   return (nul === -1 ? value : value.slice(0, nul)).trim();

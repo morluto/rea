@@ -419,6 +419,8 @@ export class RizinDebugSessionManager {
       if (error !== cleanup) ttyLease?.bindCleanupError(error);
       return err(error);
     }
+    // TTY identity validation is asynchronous. Cancellation may arrive while
+    // realpath/open/stat are pending, and must prevent the debugger spawn.
     if (signal?.aborted)
       return err(cancelledBy("start_rizin_debug_session", signal));
     const id = randomUUID();
@@ -561,6 +563,8 @@ export class RizinDebugSessionManager {
     });
     try {
       await waitForFrame(session, this.#startupTimeoutMs, signal);
+      // Let process and stream lifecycle notifications queued alongside the
+      // initial frame run before publishing the session as ready.
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (signal?.aborted)
         throw cancelledBy("start_rizin_debug_session", signal);
@@ -812,6 +816,7 @@ export class RizinDebugSessionManager {
       }
       const captured = received.value;
       if (signal?.aborted) throw cancelledBy("rizin_debug_command", signal);
+      // Only a truncated capture stops the session here.
       let stopped: OwnedDebuggerStopResult | undefined;
       let cleanupFailure: string | undefined;
       if (captured.outputTruncated) {
