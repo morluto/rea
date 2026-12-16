@@ -76,11 +76,36 @@ export class CanonicalDigestError extends Error {
   }
 }
 
+const MAX_CACHED_ROW_KEYS = 64;
+
+class CanonicalRowKeys extends JsonKeyEncoder {
+  readonly #orders: Array<
+    | {
+        readonly observed: readonly string[];
+        readonly sorted: readonly string[];
+      }
+    | undefined
+  > = [];
+
+  order(keys: string[]): readonly string[] {
+    if (keys.length > MAX_CACHED_ROW_KEYS) return keys.sort();
+    const known = this.#orders[keys.length];
+    if (known !== undefined) {
+      return keys.every((key, index) => key === known.observed[index])
+        ? known.sorted
+        : keys.sort();
+    }
+    const sorted = keys.toSorted();
+    this.#orders[keys.length] = { observed: keys, sorted };
+    return sorted;
+  }
+}
+
 const emitCanonical = (
   value: unknown,
   emit: Emit,
   ancestors: Set<object>,
-  rowKeys?: JsonKeyEncoder,
+  rowKeys?: CanonicalRowKeys,
 ): boolean => {
   if (typeof value === "number" && !Number.isFinite(value))
     throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
@@ -111,7 +136,7 @@ const emitCanonical = (
           item !== null &&
           typeof item === "object"
         )
-          keys = new JsonKeyEncoder();
+          keys = new CanonicalRowKeys();
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
@@ -131,12 +156,11 @@ const emitCanonical = (
           keys[0] = keys[1]!;
           keys[1] = firstKey;
         }
-      } else if (keys.length > 2) {
-        // Match canonicalize/RFC 8785, including supplementary-plane keys.
-        keys.sort();
       }
-      for (let index = 0; index < keys.length; index += 1) {
-        const key = keys[index]!;
+      const ordered =
+        keys.length > 2 ? (rowKeys?.order(keys) ?? keys.sort()) : keys;
+      for (let index = 0; index < ordered.length; index += 1) {
+        const key = ordered[index]!;
         if (record[key] === undefined || typeof record[key] === "symbol")
           continue;
         const item: unknown = record[key];
