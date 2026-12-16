@@ -2,6 +2,8 @@ import { open, readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { inspectSqliteDatabaseInputSchema } from "../domain/sqlite/sqliteDatabase.js";
 import { hasSqliteHeader, SQLITE_HEADER } from "../domain/sqliteFormat.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { withOwnedFileHandle } from "../filesystem/OwnedRegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { inspectSqliteDatabaseSnapshot } from "./SqliteDatabaseInspection.js";
 import {
@@ -17,13 +19,11 @@ import { errorMessage } from "../kernel/errorMessage.js";
 const SQLITE_NOTADB = 26;
 
 const snapshotHasForeignHeader = async (path: string): Promise<boolean> => {
-  const file = await open(path, "r");
-  try {
-    const prefix = await readFileHandleRange(file, 0, SQLITE_HEADER.length);
+  const owner = new OwnedFileHandle(await open(path, "r"));
+  return withOwnedFileHandle(path, owner, {}, async (handle) => {
+    const prefix = await readFileHandleRange(handle, 0, SQLITE_HEADER.length);
     return prefix.length === SQLITE_HEADER.length && !hasSqliteHeader(prefix);
-  } finally {
-    await file.close();
-  }
+  });
 };
 
 const requestSchema = z.strictObject({
