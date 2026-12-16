@@ -121,8 +121,8 @@ export class DesktopContentStore implements DesktopCaptureStore {
   /**
    * Copy one regular file if it is still the version the walk recorded and it
    * holds still while read. Content already stored costs no budget; a file
-   * larger than the remaining budget is read only when stored content of the
-   * same size could make it a duplicate.
+   * larger than the remaining budget is read only when stored content or an
+   * ongoing publication of the same size could make it a duplicate.
    */
   async retain(
     path: string,
@@ -204,7 +204,6 @@ export class DesktopContentStore implements DesktopCaptureStore {
       return { kind: "omitted", reason: "unreadable" };
     if (expected.size > this.#maxFileBytes)
       return { kind: "omitted", reason: "too_large" };
-    // Over budget, only a size some stored content has can still be a duplicate.
     if (
       expected.size > this.#bytes.remaining &&
       !this.#storedSizes.has(expected.size) &&
