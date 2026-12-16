@@ -461,7 +461,11 @@ Selected bounded text is then parsed as inert data to recover:
   AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
-  tables; standalone bootstrap tables are recovered only in object form.
+  tables; standalone bootstrap tables are recovered only in object form, and
+  only when a parameterless function called with no arguments declares the
+  table in its own body, as webpack 5 emits. A webpack 4 bootstrap receives its
+  table as the argument, `!function(modules){...}({...})`, so its table is not
+  recovered.
   Array offsets require unchanged native `Array` intrinsics and prototype
   chains; unknown bindings, visible hook changes and invalid array lengths
   remain unresolved.
