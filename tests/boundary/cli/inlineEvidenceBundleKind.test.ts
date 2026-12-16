@@ -97,8 +97,6 @@ cliTest(
     };
     expect(result.json).toMatchObject(integrityError);
     expect(response.isError).toBe(true);
-    // Portable MCP presentation may admit this shape; authentication remains
-    // the shared reader's responsibility, with the same error as the CLI.
     expect(parseMcpToolError(response).error).toMatchObject(integrityError);
   },
 );

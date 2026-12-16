@@ -39,7 +39,6 @@ import { parseLoaderArgs, parseStringArray } from "./parsers.js";
 import { processStartConfigurationSchema } from "./processStart.js";
 import { parseJebMcpEndpoint } from "./jebMcpEndpoint.js";
 
-/** One owner for fields participating in Ghidra's cross-field selection rules. */
 export const ghidraSelectionEnvironmentShape = {
   REA_GHIDRA_NATIVEAOT_JAR: z
     .string()

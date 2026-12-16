@@ -503,9 +503,6 @@ const optionalIlspyCheck = async (
   host: DoctorProviderProbeHost,
 ): Promise<DoctorCheck | undefined> => {
   if (host.configuredIlspyCmdPath === undefined) return undefined;
-  // The runtime environment requires an absolute executable path; a selected
-  // client's registration may still carry the invalid literal for diagnosis,
-  // but it must not authorize running the version probe.
   const selected = parseEnvironmentValues({
     REA_ILSPY_CMD_PATH: host.configuredIlspyCmdPath,
   });

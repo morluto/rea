@@ -169,8 +169,6 @@ export const readIdaConfiguration = (
   },
 ): Promise<Result<IdaConfiguration, ConfigurationError>> =>
   options.resourceScope.run(async () => {
-    // Diagnostic callers may carry invalid literal settings. Apply the runtime
-    // owner's path admission before either reading or sharing a parsed result.
     const selected = parseEnvironmentValues({ REA_IDA_MCP_CONFIG: path });
     if (!selected.ok) return selected;
     let closeLease: AnalysisCleanupLease | undefined;

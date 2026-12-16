@@ -305,7 +305,6 @@ const renderReadyCapabilities = (
     writeLine(line);
 };
 
-/** Ready capabilities, configured JEB diagnostics, and next-step guidance. */
 export const describeReadyCapabilities = (
   result: SetupResult,
   readyClients: readonly string[],

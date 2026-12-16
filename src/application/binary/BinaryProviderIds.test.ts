@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { assertBinaryLaneProviderIds } from "./BinaryProviderIds.js";
 
-/** The published lane must match the providers wired in `createBinarySession`. */
 it("accepts the wired binary providers", () => {
   expect(() =>
     assertBinaryLaneProviderIds(["ida", "hopper", "kuna", "ghidra"]),

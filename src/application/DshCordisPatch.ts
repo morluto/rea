@@ -283,7 +283,6 @@ export class DshCordisDocument {
       : validated;
   }
 
-  /** Read literal settings and expression identities without admitting launch configuration. */
   environmentValues(
     overrides: Readonly<Record<string, string>>,
     platform: NodeJS.Platform,

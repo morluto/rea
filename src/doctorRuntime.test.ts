@@ -793,8 +793,6 @@ test("refuses a selected client's relative IDA path without losing its valid JEB
     JSON.stringify({ command: "fixture", protocol: "native" }),
   );
   await opencodeRegistration(home, {
-    // The reader rejects any relative spelling before opening it, so the
-    // test does not depend on the fixture's drive.
     REA_IDA_MCP_CONFIG: join("relative", "ida.json"),
     REA_JEB_MCP_URL: endpoint,
   });

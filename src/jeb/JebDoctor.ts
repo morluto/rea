@@ -6,13 +6,11 @@ import { parseJebMcpTimeoutMs } from "../config/environment.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { parseJebMcpEndpoint } from "../config/jebMcpEndpoint.js";
 
-/** Settings consumed by syntax-only registration inspection. */
 export const JEB_DOCTOR_SETTINGS = [
   "REA_JEB_MCP_URL",
   "REA_JEB_MCP_TIMEOUT_MS",
 ] as const;
 
-/** Check selected JEB settings without launching the engine, retaining the validated endpoint independently of readiness. */
 export const inspectJebRegistration = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),
@@ -31,8 +29,6 @@ export const inspectJebRegistration = (
   const requestTimeout = unresolvedSettings.has("REA_JEB_MCP_TIMEOUT_MS")
     ? undefined
     : parseJebMcpTimeoutMs(environment.REA_JEB_MCP_TIMEOUT_MS);
-  // A validated literal timeout is retained alongside the endpoint so a
-  // terminal query can replay the diagnosed request budget.
   const timeoutValue =
     requestTimeout !== undefined &&
     requestTimeout.ok &&
@@ -96,14 +92,11 @@ export const inspectJebRegistration = (
       : [];
   return {
     id: "jeb",
-    // Effective defaults are valid without making this optional provider a
-    // mandatory full-audit check or suppressing first-run provider setup.
     configured: selected
       ? true
       : unresolvedSettings.has("REA_JEB_MCP_URL")
         ? null
         : false,
-    // Valid registration is not proof that a compatible service is running.
     available:
       (parsed !== undefined && !parsed.ok) ||
       (requestTimeout !== undefined && !requestTimeout.ok)

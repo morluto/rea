@@ -122,7 +122,6 @@ type ClientConfigurationLocation = Pick<
 > & { readonly format?: ClientConfigurationFormat };
 
 interface ClientConfigurationReadOptions {
-  /** Doctor retains readable launch settings for each setting owner to diagnose. */
   readonly environmentValidation?: "strict" | "diagnostic";
   readonly writeOverrides?: Readonly<Record<string, string>>;
   /** The writer's verified snapshot of the selected path, which must not be reopened here. */

@@ -32,8 +32,6 @@ describe("IDA registration and MCP result boundaries", () => {
     const path = join(root, "mcp.json");
     await writeFile(path, ATTACHED_REGISTRATION);
     const opened = vi.mocked(fs.open).mock.calls.length;
-    // The reader rejects any relative spelling before opening it, so the
-    // test does not depend on the fixture's drive.
     const relativePath = join("relative", "mcp.json");
     expect(isAbsolute(relativePath)).toBe(false);
     const result = await read(relativePath);
