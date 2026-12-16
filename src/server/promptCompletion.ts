@@ -173,7 +173,6 @@ const evidenceIdCandidates = (
   prefix: string,
 ): readonly string[] => {
   if (session === undefined) return [];
-  // Unique, fixed-width lowercase ASCII IDs make an exact hit the only match.
   const exact = session.evidenceForAnalysis(prefix);
   const records = exact === undefined ? session.recordsForAnalysis() : [exact];
   const matches: string[] = [];
