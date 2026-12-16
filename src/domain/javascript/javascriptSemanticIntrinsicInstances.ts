@@ -21,6 +21,7 @@ interface JavaScriptIntrinsicInstanceMethods {
   readonly constructor: string;
   readonly methods: readonly string[];
   readonly constructionHooks?: readonly string[];
+  readonly receiverReturningMethods?: readonly string[];
 }
 
 export const intrinsicPrototypeMemberMayHaveChanged = (
@@ -112,21 +113,25 @@ const KEYED_COLLECTION_ENTRY_CALLS: readonly JavaScriptIntrinsicInstanceMethods[
       constructor: "Map",
       methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
+      receiverReturningMethods: ["set"],
     },
     {
       constructor: "WeakMap",
       methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
+      receiverReturningMethods: ["set"],
     },
     {
       constructor: "Set",
       methods: ["has", "delete"],
       constructionHooks: ["add"],
+      receiverReturningMethods: ["add"],
     },
     {
       constructor: "WeakSet",
       methods: ["has", "delete"],
       constructionHooks: ["add"],
+      receiverReturningMethods: ["add"],
     },
     {
       constructor: "Headers",
@@ -150,6 +155,32 @@ const KEYED_COLLECTION_LOOKUPS = KEYED_COLLECTION_ENTRY_CALLS.map(
     ),
   }),
 );
+
+const KEYED_COLLECTION_DISCARDED_ENTRY_CALLS = KEYED_COLLECTION_ENTRY_CALLS.map(
+  (intrinsic) => ({
+    ...intrinsic,
+    methods: [
+      ...intrinsic.methods,
+      ...(intrinsic.receiverReturningMethods ?? []),
+    ],
+  }),
+);
+
+const semanticResultDiscarded = (
+  node: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const parent = bindings.parentsByNode.get(node);
+  if (t.isSequenceExpression(parent) && parent.expressions.at(-1) !== node)
+    return true;
+  return (
+    t.isExpressionStatement(parent) ||
+    ((t.isSequenceExpression(parent) ||
+      t.isLogicalExpression(parent) ||
+      t.isConditionalExpression(parent)) &&
+      semanticResultDiscarded(parent, bindings))
+  );
+};
 
 const intrinsicKeyedCollectionCall = (
   intrinsics: readonly JavaScriptIntrinsicInstanceMethods[],
@@ -182,7 +213,9 @@ export const isIntrinsicKeyedCollectionEntryCall = (
   index?: Pick<JavaScriptBindingIndex, "mayObserve">,
 ): boolean | undefined =>
   intrinsicKeyedCollectionCall(
-    KEYED_COLLECTION_ENTRY_CALLS,
+    semanticResultDiscarded(node, bindings)
+      ? KEYED_COLLECTION_DISCARDED_ENTRY_CALLS
+      : KEYED_COLLECTION_ENTRY_CALLS,
     node,
     bindings,
     index,

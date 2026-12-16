@@ -801,6 +801,7 @@ describe("web bundle API classification parity", () => {
         new URL(location.href).searchParams.get("page");
         const params = new URLSearchParams(location.search); params.get("code");
         const query = new URLSearchParams(location.search); query.has("code"); query.get("state");
+        const listeners = new Map(); listeners.set("ready", handler); listeners.get("app:ready");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
