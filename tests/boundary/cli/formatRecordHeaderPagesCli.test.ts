@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, type OnTestFinishedHandler } from "vitest";
 
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -16,8 +17,18 @@ import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const objectOffset = (index: number): number => HEADER_BYTES + index * 32;
+
+const pageView = (path: string, offset: number, limit = 64) =>
+  ({
+    kind: "inventory",
+    collection: "format_record_headers",
+    artifact_path: path,
+    offset,
+    limit,
+  }) as const;
 
 const readPage = async (
   client: Client,
@@ -30,17 +41,11 @@ const readPage = async (
     name: "inspect_analysis_view",
     arguments: {
       source: { kind: "retained-evidence", evidence_id: parent },
-      view: {
-        kind: "inventory",
-        collection: "format_record_headers",
-        artifact_path: path,
-        offset,
-        limit,
-      },
+      view: pageView(path, offset, limit),
     },
   });
 
-const pageResult = (reply: Awaited<ReturnType<typeof readPage>>) => {
+const pageResult = (reply: CallToolResult) => {
   expect(reply.isError, JSON.stringify(reply.structuredContent)).not.toBe(true);
   const view = analysisViewResultSchema.parse(
     parseEvidence(reply.structuredContent).normalized_result,
@@ -97,13 +102,7 @@ cliTest(
         request,
         JSON.stringify({
           source: { kind: "inline", evidence: parent },
-          view: {
-            kind: "inventory",
-            collection: "format_record_headers",
-            artifact_path: journal,
-            offset,
-            limit: 64,
-          },
+          view: pageView(journal, offset),
         }),
       );
       return cli.run({
@@ -118,44 +117,34 @@ cliTest(
     if (view.kind !== "inventory")
       throw new Error("Expected an inventory page");
     expect(view.items).toHaveLength(8);
-    expect(view.items[0]).toMatchObject({ offset: HEADER_BYTES + 32 * 32 });
+    expect(view.items[0]).toMatchObject({ offset: objectOffset(32) });
     expect(view.coverage).toMatchObject({ total: 40, exhausted: true });
 
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: journal });
+    try {
+      const mcpParent = await callOk(call, "inspect_artifact", {
+        detail: "complete",
+      });
+      const parentId = parseEvidence(mcpParent.structuredContent).evidence_id;
+      const mcpView = pageResult(
+        await call("inspect_analysis_view", {
+          source: { kind: "retained-evidence", evidence_id: parentId },
+          view: pageView(journal, 32),
+        }),
+      );
+      expect(mcpView.items).toEqual(view.items);
+      expect(mcpView.coverage).toEqual(view.coverage);
+    } finally {
+      await callOk(call, "close_binary");
+    }
+
     const changed = Buffer.from(bytes);
-    changed.writeUInt8(3, HEADER_BYTES + 33 * 32);
+    changed.writeUInt8(3, objectOffset(33));
     await writeFile(journal, changed);
     const refused = await page(32);
     expect(refused.exitCode).not.toBe(0);
     expect(`${refused.stdout}${refused.stderr}`).toMatch(/changed/u);
-
-    // The CLI path also returns a retained identity that the MCP adapter pages
-    // by evidence id.
-    const call = await cli.sharedMcpCall!();
-    const opened = await call("open_binary", { path: journal });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const mcpParent = await call("inspect_artifact", { detail: "complete" });
-    expect(mcpParent.isError, JSON.stringify(mcpParent.content)).not.toBe(true);
-    const parentId = parseEvidence(mcpParent.structuredContent).evidence_id;
-    const mcpPage = await call("inspect_analysis_view", {
-      source: { kind: "retained-evidence", evidence_id: parentId },
-      view: {
-        kind: "inventory",
-        collection: "format_record_headers",
-        artifact_path: journal,
-        offset: 32,
-        limit: 64,
-      },
-    });
-    expect(mcpPage.isError, JSON.stringify(mcpPage)).not.toBe(true);
-    const mcpView = analysisViewResultSchema.parse(
-      parseEvidence(mcpPage.structuredContent).normalized_result,
-    );
-    if (mcpView.kind !== "inventory")
-      throw new Error("Expected an inventory page");
-    expect(mcpView.items).toHaveLength(8);
-    expect(mcpView.items[0]).toMatchObject({ offset: objectOffset(32) });
-    expect(mcpView.coverage).toMatchObject({ total: 40, exhausted: true });
-    await call("close_binary", {});
   },
 );
 
