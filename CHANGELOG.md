@@ -318,8 +318,6 @@
 
 - Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs. [#19456](https://github.com/morluto/rea/pull/19456). Thanks @Plastic-time.
 
-- Reduce directory graph construction work on large artifact inventories.
-
 - Speed up creation detection when captured imports return many IDs and prior reads are available. [#19876](https://github.com/morluto/rea/pull/19876). Thanks @ShuaixinHuang.
 
 - Open typed analysis views directly from a retained summary ID while preserving exact JSON access to the summary. [#19463](https://github.com/morluto/rea/pull/19463). Thanks @ambujone.
@@ -435,6 +433,8 @@
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.
 
 - Report unexposed heap ranges declared by macOS package directories, symlinks and special entries. [#19408](https://github.com/morluto/rea/issues/19408). Thanks @PCTEJA.
+
+- Reduce directory graph construction work on large artifact inventories.
 
 - Resolve Node Worker filenames anchored to the source module in JavaScript artifact analysis, and keep bare or working-directory-relative filenames unresolved. [#9539](https://github.com/morluto/rea/pull/9539). Thanks @pedrocormann.
 
