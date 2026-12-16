@@ -219,6 +219,8 @@
 
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
 
+- Build and verify source-owned conformance fixtures once per CI run as part of reconstruction readiness.
+
 - Cancel superseded native MCP registration runs for the same pull request.
 
 - Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.

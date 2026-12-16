@@ -2079,6 +2079,10 @@ async function expectJobScriptsSelected(job: string, scope: string) {
     scripts,
   ).filter((name) => !shared.includes(name));
   expect(names.length).toBeGreaterThan(0);
+  if (scope === "readiness")
+    expect(names).toEqual(
+      expect.arrayContaining(["build:fixtures", "verify:fixtures"]),
+    );
   for (const name of names) {
     for (const key of [name, `pre${name}`, `post${name}`]) {
       expect(
@@ -2099,7 +2103,6 @@ async function expectJobScriptsSelected(job: string, scope: string) {
 
 it.each([
   ["docs", "docs"],
-  ["conformance-fixtures", "fixtures"],
   ["reconstruction-readiness", "readiness"],
 ] as const)(
   "selects %s for its job-specific package scripts",
@@ -2109,8 +2112,8 @@ it.each([
 
 it.each([
   ["docs:check", { docs: true }],
-  ["verify:fixtures", { fixtures: true, readiness: true }],
-  ["verify:readiness", { fixtures: false, readiness: true }],
+  ["verify:fixtures", { readiness: true }],
+  ["verify:readiness", { readiness: true }],
 ] as const)(
   "keeps the owning jobs selected if a metadata edit also removes %s",
   async (name, expected) => {
@@ -2134,7 +2137,6 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
   ).toMatchObject({
     code: true,
     docs: false,
-    fixtures: false,
     readiness: false,
     sqlite: false,
     evm: false,
@@ -2353,7 +2355,7 @@ it.each([
     { workflows: true, code: true, package: false, website: false },
   ],
   ...scopeCases(
-    { code: true, fixtures: true, readiness: true, package: false },
+    { code: true, readiness: true, package: false },
     "tests/conformance/c/fixture.c",
     "scripts/lib/conformance-fixtures.mjs",
     "scripts/build-conformance-fixtures.mjs",
@@ -2362,13 +2364,12 @@ it.each([
   ),
   [
     "tests/conformance/readiness/javascript-cli/package.json",
-    { code: true, fixtures: false, readiness: true, package: false },
+    { code: true, readiness: true, package: false },
   ],
   ...scopeCases(
     {
       code: true,
       readiness: true,
-      fixtures: false,
       runtime: false,
       package: false,
     },
@@ -2382,7 +2383,7 @@ it.each([
   ],
   [
     "tests/conformance/ghidra/no-return.c",
-    { code: true, fixtures: false, readiness: false, package: false },
+    { code: true, readiness: false, package: false },
   ],
 ])("preserves scope boundaries for %s", async (path, expected) => {
   expect(await classifyPaths([path])).toMatchObject(expected);

@@ -105,7 +105,6 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
-      fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
@@ -888,24 +887,6 @@ jobs:
           fi
           exit "$status"
 
-  conformance-fixtures:
-    name: Source-built conformance fixtures
-    needs: [changes, static]
-    if: needs.changes.outputs.fixtures == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          package-manager-cache: false
-          node-version-file: .nvmrc
-      - name: Cache npm package downloads
-        uses: ./.github/actions/npm-cache
-      - run: npm ci
-      - name: Verify fixtures from a clean checkout
-        run: npm run verify:fixtures
-
   windows-native-build:
     name: Build bundled Windows x64 native controls
     needs: [changes, static]
@@ -1649,7 +1630,6 @@ jobs:
         test-source,
         sqlite-runtime,
         test,
-        conformance-fixtures,
         windows-native-build,
         package-e2e,
         apple-artifacts,
