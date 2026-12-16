@@ -5,10 +5,8 @@ import {
 } from "parse5";
 
 import { htmlUrlText } from "../artifactPathSyntax.js";
-import {
-  removeTransportCredentials,
-  sanitizeEndpointCandidate,
-} from "../browserObservation.js";
+import { removeTransportCredentials } from "../browserObservation.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import type {
   JavaScriptSourcePoint,
   JavaScriptSourceRange,
@@ -70,7 +68,7 @@ const javaScriptType = (
 };
 
 const withoutUserinfo = (url: string): string =>
-  sanitizeEndpointCandidate(url) ??
+  stripRecordedTransportUrlUserInfo(url) ??
   removeTransportCredentials(htmlUrlText(url));
 
 const asciiLowercase = (value: string): string =>

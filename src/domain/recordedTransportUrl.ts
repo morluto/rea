@@ -104,6 +104,17 @@ export const parseRecordedTransportUrl = (
   };
 };
 
+/** Remove the written credential span when its boundaries can be established. */
+export const stripRecordedTransportUrlUserInfo = (
+  value: string,
+): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(value);
+  if (credentials === "ambiguous") return null;
+  if (credentials === null) return value;
+  return value.slice(0, credentials.start) + value.slice(credentials.end);
+};
+
 const formComponent = (raw: string): string => {
   if (!/[%+\uD800-\uDFFF]/u.test(raw)) return raw;
   if (!/[\uD800-\uDFFF]/u.test(raw)) {
