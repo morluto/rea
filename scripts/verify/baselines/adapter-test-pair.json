@@ -16,7 +16,6 @@
   "tests/acceptance/elfDebugLinkCli.test.ts + tests/boundary/mcp/elfDebugLinkMcp.test.ts": 1,
   "tests/acceptance/elfDependenciesCli.test.ts + tests/boundary/mcp/elfDependenciesMcp.test.ts": 1,
   "tests/acceptance/elfNotesCli.test.ts + tests/boundary/mcp/elfNotesMcp.test.ts": 1,
-  "tests/acceptance/elfUnwindRangesCli.test.ts + tests/boundary/mcp/elfUnwindRangesMcp.test.ts": 1,
   "tests/acceptance/erlangBeamCli.test.ts + tests/boundary/mcp/erlangBeamMcp.test.ts": 1,
   "tests/acceptance/espFlashImageCli.test.ts + tests/boundary/mcp/espFlashImageMcp.test.ts": 1,
   "tests/acceptance/espImageCli.test.ts + tests/boundary/mcp/espImageMcp.test.ts": 1,
