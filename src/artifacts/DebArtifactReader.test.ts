@@ -187,6 +187,79 @@ it("lists and extracts a regular file (including leading ./) from a .deb data ar
   );
 });
 
+it.each([
+  {
+    extraBefore: Buffer.alloc(0),
+    extraAfter: Buffer.alloc(0),
+    limitation: null,
+  },
+  {
+    extraBefore: Buffer.alloc(0),
+    extraAfter: arMember("_meta", "ordinary package metadata"),
+    limitation: null,
+  },
+  {
+    extraBefore: arMember("/0", "unresolved"),
+    extraAfter: Buffer.alloc(0),
+    limitation: "1 ar member name(s) could not be resolved.",
+  },
+  {
+    extraBefore: Buffer.alloc(0),
+    extraAfter: arMember("data.tar", Buffer.alloc(1024)),
+    limitation: "1 additional data archive member(s) were not inventoried.",
+  },
+  {
+    extraBefore: Buffer.alloc(0),
+    extraAfter: Buffer.from("unfinished ar header"),
+    limitation: "Invalid or truncated ar header",
+  },
+  {
+    extraBefore: Buffer.alloc(0),
+    extraAfter: arMember("_meta", "ordinary package metadata").subarray(0, 60),
+    limitation: "Truncated ar member",
+  },
+])(
+  "reports the coverage of the ar container around data.tar",
+  async ({ extraBefore, extraAfter, limitation }) => {
+    const data = Buffer.concat([
+      tarHeader("usr/share/doc/example.txt", 0),
+      Buffer.alloc(1024),
+    ]);
+    const debPath = await createTestTempFile(
+      "rea-deb-ar-coverage-",
+      "example.deb",
+      Buffer.concat([
+        Buffer.from("!<arch>\n", "ascii"),
+        arMember("debian-binary", "2.0\n"),
+        extraBefore,
+        arMember("data.tar", data),
+        extraAfter,
+      ]),
+    );
+    const reader = new DebArtifactReader(debPath);
+    const entries: string[] = [];
+    let coverage:
+      | { readonly status: string; readonly limitations: readonly string[] }
+      | undefined;
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (result) => {
+          coverage = result;
+        },
+      }))
+        entries.push(entry.path);
+    } finally {
+      await reader.close();
+    }
+    expect(entries).toEqual(["usr/share/doc/example.txt"]);
+    expect(coverage?.status).toBe(limitation === null ? "complete" : "unknown");
+    if (limitation !== null)
+      expect(
+        coverage?.limitations.some((text) => text.includes(limitation)),
+      ).toBe(true);
+  },
+);
+
 it("extracts zstd-compressed data.tar.zst archives", async () => {
   const payload = Buffer.from("zstd payload", "utf8");
   const padded = Buffer.alloc(512, 0);

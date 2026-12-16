@@ -111,6 +111,12 @@ const toArtifactEntry = (
   adapterKey,
 });
 
+interface DebArMemberLocation {
+  readonly name: string;
+  readonly start: number;
+  readonly size: number;
+}
+
 interface DebEntryRecord {
   readonly entry: ArtifactEntry;
   readonly member: TarMember;
@@ -256,9 +262,11 @@ export class DebArtifactReader implements ArtifactReader {
       );
   }
 
-  async #findDataMember(
-    signal?: AbortSignal,
-  ): Promise<{ readonly name: string; readonly bytes: Uint8Array }> {
+  async #findDataMember(signal?: AbortSignal): Promise<{
+    readonly name: string;
+    readonly bytes: Uint8Array;
+    readonly limitations: readonly string[];
+  }> {
     const { handle, initial } = await this.#source.read(signal);
     const fileSize = initial.size;
     const readPrefix = createBoundedArtifactRead(
@@ -283,6 +291,10 @@ export class DebArtifactReader implements ArtifactReader {
     let offset = DEB_AR_MAGIC.length;
     let count = 0;
     let stringTable: ArNameTable | undefined;
+    let selected: DebArMemberLocation | undefined;
+    let additionalDataMembers = 0;
+    let unresolvedNames = 0;
+    const limitations: string[] = [];
 
     while (offset < fileSize) {
       this.#assertOpen(signal);
@@ -294,18 +306,34 @@ export class DebArtifactReader implements ArtifactReader {
           count + 1,
         );
       count += 1;
-      const header = await readExact(offset, DEB_AR_HEADER_BYTES);
+      const header =
+        selected === undefined
+          ? await readExact(offset, DEB_AR_HEADER_BYTES)
+          : await readPrefix(offset, DEB_AR_HEADER_BYTES);
       const parsed = readArHeader(header);
-      if (!parsed.ok)
-        throw malformedArtifact("deb", `Invalid ar header (${parsed.error}).`);
+      if (!parsed.ok) {
+        if (selected === undefined)
+          throw malformedArtifact(
+            "deb",
+            `Invalid ar header (${parsed.error}).`,
+          );
+        limitations.push(
+          `Invalid or truncated ar header at byte ${String(offset)}.`,
+        );
+        break;
+      }
 
       const dataStart = offset + DEB_AR_HEADER_BYTES;
       const memberSize = parsed.value.size;
-      if (dataStart + memberSize > fileSize)
-        throw malformedArtifact(
-          "deb",
-          "ar member extends past the end of the file.",
-        );
+      if (memberSize > fileSize - dataStart) {
+        if (selected === undefined)
+          throw malformedArtifact(
+            "deb",
+            "ar member extends past the end of the file.",
+          );
+        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+        break;
+      }
       offset = dataStart + memberSize + (memberSize % 2);
 
       const headerName = parsed.value.name;
@@ -326,22 +354,38 @@ export class DebArtifactReader implements ArtifactReader {
         stringTable,
         readExact,
       );
-      if (location !== undefined && debArMemberRole(location.name) === "data") {
-        if (location.size > this.#expandedBytesLimit)
-          throw debExpandedBytesLimitFailure(
-            this.#expandedBytesLimit,
-            location.size,
-          );
-        return {
-          name: location.name,
-          bytes: await readExact(location.start, location.size),
-        };
+      if (location === undefined) {
+        if (headerName.kind === "gnu-reference") unresolvedNames += 1;
+      } else if (debArMemberRole(location.name) === "data") {
+        if (selected === undefined) selected = location;
+        else additionalDataMembers += 1;
       }
     }
-    throw malformedArtifact(
-      "deb",
-      "Debian package has no data archive member.",
-    );
+    if (selected === undefined)
+      throw malformedArtifact(
+        "deb",
+        "Debian package has no data archive member.",
+      );
+    if (offset > fileSize)
+      limitations.push("The final ar member is missing its alignment byte.");
+    if (unresolvedNames > 0)
+      limitations.push(
+        `${String(unresolvedNames)} ar member name(s) could not be resolved.`,
+      );
+    if (additionalDataMembers > 0)
+      limitations.push(
+        `${String(additionalDataMembers)} additional data archive member(s) were not inventoried.`,
+      );
+    if (selected.size > this.#expandedBytesLimit)
+      throw debExpandedBytesLimitFailure(
+        this.#expandedBytesLimit,
+        selected.size,
+      );
+    return {
+      name: selected.name,
+      bytes: await readExact(selected.start, selected.size),
+      limitations,
+    };
   }
 
   async #resolveMemberLocation(
@@ -349,10 +393,7 @@ export class DebArtifactReader implements ArtifactReader {
     dataStart: number,
     stringTable: ArNameTable | undefined,
     readExact: (offset: number, length: number) => Promise<Buffer>,
-  ): Promise<
-    | { readonly name: string; readonly start: number; readonly size: number }
-    | undefined
-  > {
+  ): Promise<DebArMemberLocation | undefined> {
     if (header.name.kind === "bsd-inline") {
       const nameLength = header.name.length;
       if (nameLength > header.size)
@@ -403,7 +444,10 @@ export class DebArtifactReader implements ArtifactReader {
           );
         return undefined;
       }
-      return resolved.value.toString("utf8").replace(/\/$/u, "");
+      const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
+      return decoded === null || decoded.includes("\0")
+        ? undefined
+        : decoded.replace(/\/$/u, "");
     }
     return undefined;
   }
@@ -434,6 +478,7 @@ export class DebArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const complete =
+      dataMember.limitations.length === 0 &&
       walk.endState === "end-marker" &&
       walk.trailingNonZeroBytes === 0 &&
       walk.omissions.length === 0;
@@ -442,7 +487,7 @@ export class DebArtifactReader implements ArtifactReader {
     this.#omissions = [...walk.omissions];
     this.#coverage = {
       status: complete ? "complete" : "unknown",
-      limitations: [...walk.limitations],
+      limitations: [...dataMember.limitations, ...walk.limitations],
     };
   }
 }

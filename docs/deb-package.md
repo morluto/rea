@@ -89,7 +89,10 @@ them.
 
 - `inspect_artifact` recognizes a `.deb` and inventories its `data.tar*` archive
   members (and `extract_artifact` accepts a selected occurrence from that
-  inventory for bounded extraction); use `inspect_deb_package` for full
-  control identity, relationships, and maintainer-script inspection.
+  inventory for bounded extraction). If the package has more than one data
+  archive, the inventory uses the first and reports incomplete coverage.
+  Unresolved ar member names or incomplete ar framing also prevent complete
+  coverage. Use `inspect_deb_package` for full control identity, relationships,
+  and maintainer-script inspection.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.
