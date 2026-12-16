@@ -162,16 +162,30 @@ const lineVerdict = (
   const read = viewOf(check, entry, "text");
   if ("passed" in read) return read;
   const lines = textViewLines(read.view);
+  // Index the requested lines only. Preserve request order for diagnostics.
+  const matched = (requested: readonly string[]): Set<string> => {
+    if (requested.length === 1)
+      return new Set(lines.includes(requested[0]!) ? requested : []);
+    const wanted = new Set(requested);
+    const found = new Set<string>();
+    for (const line of lines) {
+      if (wanted.has(line)) found.add(line);
+      if (found.size === wanted.size) break;
+    }
+    return found;
+  };
   const file = check.file;
   if (check.kind === "lines_present") {
-    const missing = check.lines.find((line) => !lines.includes(line));
+    const present = matched(check.lines);
+    const missing = check.lines.find((line) => !present.has(line));
     return missing === undefined
       ? pass(`${file} has the line(s) ${shown(check.lines)}`)
       : notFound(`${file} has no line ${shown(missing)}`, read.truncated);
   }
   if (read.truncated) return undecided(file);
   if (check.kind === "lines_absent") {
-    const found = check.lines.find((line) => lines.includes(line));
+    const present = matched(check.lines);
+    const found = check.lines.find((line) => present.has(line));
     return found === undefined
       ? pass(`${file} has none of the lines ${shown(check.lines)}`)
       : fail(`${file} still has the line ${shown(found)}`);
