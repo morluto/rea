@@ -98,6 +98,8 @@
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
+- Speed up package verification by fetching locked platform archives in one npm command and checking every digest before extraction.
+
 - Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
 
 - Report bytes outside .NET resource value encodings as unknown coverage while retaining member bytes and opaque serialized values. [#20190](https://github.com/morluto/rea/pull/20190) Thanks @Plastic-time.
@@ -321,6 +323,8 @@
 
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
+- Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
+
 - Return a delivery error when structured CLI output closes before acknowledging the write. [#19835](https://github.com/morluto/rea/pull/19835). Thanks @ShuaixinHuang01.
 
 - Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
@@ -533,6 +537,8 @@
 
 - Deduplicate overlapping writes within one desktop capture so identical bytes share one file and one budget charge. [#19825](https://github.com/morluto/rea/pull/19825). Thanks @ShuaixinHuang.
 
+- Limit exact desktop state queries to the requested file histories and their SQLite sidecars.
+
 - Use the Microsoft Store Claude Desktop configuration after the app moves its data to Claude-Data. [#19237](https://github.com/morluto/rea/pull/19237). Thanks @hwangsihu.
 
 - Report successful `rea capabilities` and `rea providers` results with exit code 0 when their status data includes an error report. [#19802](https://github.com/morluto/rea/pull/19802). Thanks @2SinceJuly.
@@ -550,8 +556,11 @@
 - Cancel source-map requests when a fetch host stops the abort event, and release responses that arrive after cancellation. [#19918](https://github.com/morluto/rea/pull/19918). Thanks @ShuaixinHuang01.
 
 - Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
+- Accept a loopback browser socket when attaching a browser scenario and redact its identifier in recorded Evidence. [#19945](https://github.com/morluto/rea/pull/19945). Thanks @Ali-Raza-Arain.
 
 - Keep shared browser connections usable after screenshots and observations by skipping cleanup commands for domains the session never tried to enable. [#18956](https://github.com/morluto/rea/issues/18956).
+
+- Run website checks on Linux ARM64 to reduce waits for x64 runners.
 
 - Classify JavaScript parent result-budget refusals as observed exhaustion so callers can distinguish them from adjustable budgets. [#19412](https://github.com/morluto/rea/pull/19412). Thanks @sx4im.
 
@@ -682,6 +691,8 @@
 - Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
 
 - Use PE and ELF export Evidence to verify managed native declaration names and report incomplete inventory coverage. [#15422](https://github.com/morluto/rea/pull/15422). Thanks @Jackzigen.
+
+- Keep P/Invoke module identity unresolved when the observed path has no filename, even when the Evidence has a display name. [#20072](https://github.com/morluto/rea/issues/20072).
 
 - Bound retained Python code-object pages by serialized size while preserving oversized rows, selected fields, source indices and continuation. [#18599](https://github.com/morluto/rea/pull/18599). Thanks @ShuaixinHuang.
 
