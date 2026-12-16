@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Scan devicetree string properties once before decoding, keeping the same strings and allocation limits.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -224,6 +222,8 @@
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 
 - Report unaccounted bytes between the FIT devicetree and its external images, including incomplete reads of expected padding. [#19859](https://github.com/morluto/rea/pull/19859). Thanks @SwintexD.
+
+- Scan devicetree string properties once before decoding, keeping the same strings and allocation limits.
 
 - Observe shared-signal cancellation even when another listener stops propagation. [#19606](https://github.com/morluto/rea/pull/19606). Thanks @ShuaixinHuang.
 
