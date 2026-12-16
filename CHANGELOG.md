@@ -182,8 +182,6 @@
 
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
-- Retry recorded-crash qualification on the Ubuntu Azure archive when a package download fails after refreshing the indexes.
-
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
 
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
@@ -299,6 +297,8 @@
 - Cancel GDB startup and pending commands reliably when an earlier listener stops abort propagation. [#19786](https://github.com/morluto/rea/pull/19786). Thanks @ShuaixinHuang.
 
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
+
+- Retry recorded-crash qualification on the Ubuntu Azure archive when a package download fails after refreshing the indexes.
 
 - Report AgentEnv guest-file admission as launch-derived host capacity, preserving heap restart recovery and change-first retry semantics. [#19497](https://github.com/morluto/rea/pull/19497). Thanks @mertkayacs.
 
