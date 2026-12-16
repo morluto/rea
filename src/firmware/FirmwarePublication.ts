@@ -1,3 +1,4 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import {
   AnalysisCleanupLease,
   SafeOutputTree,
@@ -466,7 +467,7 @@ const extractionGaps = (
   const reRootablePaths = new Map<string, Set<string>>();
   if (ceilingReached)
     for (const [filePath, file] of [...publishedFiles].sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
+      compareUtf16Strings(left, right),
     )) {
       const size = file.size;
       if (size <= 0 || size > FIRMWARE_LIMITS.inputBytes) continue;
