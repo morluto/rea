@@ -2033,8 +2033,6 @@ describe("doctor Termux host", () => {
       ok: true,
       detail: "termux 0.118.3",
     });
-    // Hopper itself cannot run on Termux (glibc x86_64 binary, bionic arm64),
-    // so doctor reports the host as unsupported for Hopper while admitting it.
     expect(result.checks.find(({ name }) => name === "hopper")).toMatchObject({
       ok: false,
       classification: "unsupported_host",
