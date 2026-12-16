@@ -11,6 +11,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { parsePcapHttpUri } from "./PcapHttpUri.js";
 import type { RecordedTransportUrl } from "../domain/recordedTransportUrl.js";
@@ -48,7 +49,7 @@ const TARGET_FIELD_KEYS = new Set<string>([
 const EMPTY_STRINGS: readonly string[] = [];
 
 const assertOutputReadActive = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
 };
 
 const protocolFailure = (reason: string): never => {
