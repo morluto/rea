@@ -43,11 +43,6 @@ const signedByte = (bytes: Uint8Array, at: number): number => {
   return value > 0x7f ? value - 0x100 : value;
 };
 
-/**
- * A 7-byte directory record date. All-zero dates are unrecorded; an
- * out-of-range field leaves the date unknown rather than invalidating the
- * record.
- */
 export const decodeIso9660RecordDate = (
   bytes: Uint8Array,
   at: number,
@@ -60,10 +55,6 @@ export const decodeIso9660RecordDate = (
   );
 };
 
-/**
- * A 17-byte volume descriptor date: sixteen ASCII digits and a signed
- * offset in 15-minute units. All-zero digits are unrecorded.
- */
 export const decodeIso9660VolumeDate = (
   bytes: Uint8Array,
   at: number,

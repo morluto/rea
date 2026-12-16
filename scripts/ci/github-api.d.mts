@@ -18,3 +18,5 @@ export function createGhApiRequest(options?: {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }): GitHubApiRequest;
+
+export function parseGitHubTimestamp(value: unknown): number;

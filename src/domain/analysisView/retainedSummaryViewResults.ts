@@ -65,6 +65,7 @@ import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nati
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
+import { pythonWheelSummaryViewResultSchema } from "./summarySchemas/pythonWheelSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
@@ -101,13 +102,6 @@ const nativeObservationSummaryViewResultSchema = z.discriminatedUnion(
   ],
 );
 
-/**
- * The `summary` view result of each retained view operation, declared once.
- * The record must name exactly the operations of RETAINED_VIEW_OPERATIONS;
- * operations that share one summary schema list it under each name, and the
- * union advertises each schema once, in this order. Append new operations at
- * the end so existing advertised schemas keep their order.
- */
 const retainedSummaryViewResultSchemas = {
   trace_web_source_location: webSourceLocationSummaryViewResultSchema,
   procedure_pseudo_code: procedurePseudocodeSummaryViewResultSchema,
@@ -185,6 +179,7 @@ const retainedSummaryViewResultSchemas = {
   trace_android_references: androidReferencesSummaryViewResultSchema,
   extract_artifact: artifactExtractionSummaryViewResultSchema,
   inspect_nuget_nupkg: nugetNupkgSummaryViewResultSchema,
+  inspect_python_wheel: pythonWheelSummaryViewResultSchema,
   inspect_vsix_package: vsixPackageSummaryViewResultSchema,
   inspect_baml: bamlDocumentSummaryViewResultSchema,
   inspect_uniffi_library: uniffiLibrarySummaryViewResultSchema,
@@ -192,7 +187,6 @@ const retainedSummaryViewResultSchemas = {
   inventory_managed_features: managedFeatureInventorySummaryViewResultSchema,
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
   inspect_delphi_binary: delphiBinarySummaryViewResultSchema,
-  // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,
   inspect_file_strings: fileStringsSummaryViewResultSchema,
@@ -205,7 +199,6 @@ type RetainedSummaryViewResultSchema = Exclude<
   null
 >;
 
-/** Operations whose registered summary schema describes another operation. */
 type MisregisteredSummaryOperation = {
   [
     Operation in RetainedViewOperationName
@@ -217,11 +210,6 @@ type MisregisteredSummaryOperation = {
       : Operation
     : never;
 }[RetainedViewOperationName];
-/**
- * The registered summary schemas. The constraint fails typecheck, naming the
- * operation, when a schema is registered under an operation it does not
- * describe.
- */
 type RegisteredSummary<Misregistered extends never> =
   | Misregistered
   | RetainedSummaryViewResultSchema;
@@ -234,7 +222,6 @@ const [firstRetainedSummary, ...laterRetainedSummaries] = [
 );
 if (firstRetainedSummary === undefined)
   throw new Error("No retained summary view is registered.");
-/** The `summary` view result of every retained view operation. */
 export const retainedSummaryViewResultSchema = z.discriminatedUnion(
   "parent_operation",
   [firstRetainedSummary, ...laterRetainedSummaries],

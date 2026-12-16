@@ -107,9 +107,6 @@ it.each([
 it.each([0x61, 0xe9])(
   "rejects a PYZ table whose back-references repeat one long row (byte %i)",
   async (byte) => {
-    // One namespace row with a 16 KiB name, flagged for reference, then 999
-    // back-references to it. The table is about 21 KiB but would expand to
-    // 16 or 32 MiB of UTF-8 entry names.
     const name = Buffer.alloc(16 * 1024, byte);
     const refs = 1_000;
     const row = Buffer.concat([

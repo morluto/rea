@@ -108,7 +108,6 @@ it("reports rejected Electron CLI arguments with structured issue details", asyn
       operation: "list_electron_targets",
       issues: [
         {
-          // Projected from its contract, so the issue names the CLI key.
           path: ["endpoint"],
           reason: "invalid_value",
         },
@@ -133,7 +132,6 @@ it("reports rejected Electron CLI arguments with structured issue details", asyn
   });
 });
 
-// On Windows child.kill("SIGINT") terminates the process without a console signal.
 it.skipIf(process.platform === "win32")(
   "forwards SIGINT through Electron page inspection and completes target cleanup",
   async () => {

@@ -17,7 +17,6 @@ const tableHeaderLocations = (bytes: Buffer) => {
     pe.cli.metadata.size,
     "fixture metadata",
   );
-  // The fixture emits the two four-byte table names before the other streams.
   return {
     firstHeader: root + 32,
     secondHeader: root + 44,

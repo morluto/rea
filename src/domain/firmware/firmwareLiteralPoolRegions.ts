@@ -29,7 +29,6 @@ export interface SvdAddressInterval {
 export interface SvdDisjointSegment {
   readonly startAddress: number;
   readonly endAddress: number;
-  /** Null when two distinct peripherals declare equal-width overlapping blocks. */
   readonly match: {
     readonly name: string;
     readonly baseAddress: number;
@@ -57,7 +56,6 @@ export type SvdPeripheralParseError =
 
 export interface ConstantClassification {
   readonly regionKind: FirmwareMmioRegionKind;
-  /** Competing equal-width CMSIS-SVD peripherals cover the constant, so none is named. */
   readonly svdAmbiguous: boolean;
   readonly architecturalBlock: string | null;
   readonly svdPeripheral: string | null;
@@ -1872,7 +1870,6 @@ function* measurePeripheralWorkSteps(
   };
 }
 
-/** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
@@ -1950,7 +1947,6 @@ export function* parseSvdPeripheralSpansSteps(
   });
 }
 
-/** Synchronous drain of `parseSvdPeripheralSpansSteps` for callers without an event loop. */
 export const parseSvdPeripheralSpans = (
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
@@ -1967,7 +1963,6 @@ const CORTEX_M_EXACT_REGISTERS: ReadonlyMap<number, string> = new Map([
   [0xe000_ed88, "SCB.CPACR"],
 ]);
 
-/** Architecturally defined ARMv7-M / ARMv8-M PPB & SCS register blocks; reserved gaps stay unnamed. */
 const CORTEX_M_PPB_RANGES: readonly {
   readonly start: number;
   readonly end: number;
@@ -2016,7 +2011,6 @@ const classifyCortexMPpbBlock = (value: number): string | null => {
   return null;
 };
 
-/** A unique CMSIS-SVD peripheral at an address, or coverage by competing equal-width peripherals. */
 export type LiteralPoolSvdMatch =
   | { readonly name: string; readonly baseAddress: number }
   | "ambiguous";
@@ -2150,7 +2144,6 @@ const isWithinMappedImage = (
   return target >= start && target < end;
 };
 
-/** Classify a 32-bit literal-pool constant by SVD profile, mapped bounds, and ISA memory map. */
 export const classifyLoadedConstant = (options: {
   readonly value: number;
   readonly isa: FirmwareLiteralPoolArchitecture;
@@ -2161,7 +2154,6 @@ export const classifyLoadedConstant = (options: {
   const u32 = options.value >>> 0;
   const svdMatch = findSvdMatch(u32, options.svdProfile);
   if (svdMatch === "ambiguous") {
-    // The SVD establishes peripheral space even when it cannot name one owner.
     const ppb =
       options.isa === "arm-thumb"
         ? classifyThumbArchitecturalFallback(u32)
@@ -2200,7 +2192,6 @@ export const classifyLoadedConstant = (options: {
   return nonMmioClassification("other");
 };
 
-/** Create a bounded per-scan memoizing constant classifier. */
 export const createConstantClassifier = (context: {
   readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;

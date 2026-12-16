@@ -35,11 +35,9 @@ import {
 const PE_RESOURCE_DIRECTORY = 2;
 const RVA_SPACE = 0x100000000;
 
-/** Shared PE image admission and file-backed RVA mapping, independent of section names. */
 export const readPeResourceLayout = (bytes: Buffer) =>
   mapPeResourceLayout(readPeImage(bytes), bytes.length);
 
-/** The same admission and mapping from bounded positional reads. */
 export const readPeResourceLayoutAt = async (
   prefix: Buffer,
   fileSize: number,
@@ -59,26 +57,17 @@ export const readPeResourceLayoutAt = async (
     fileSize,
   );
 
-/**
- * Map resource RVAs through the image's declared file-backed content, the
- * same mapping every static PE reader uses. Section layout is the image
- * owner's fact; only a resource range that is unmapped, ambiguous or leaves
- * the file is refused.
- */
 const mapPeResourceLayout = (image: PeImage, fileSize: number) => {
   const index = createFileMappingIndex(
     peDeclaredFileMappings(image),
     image.zero_fills,
   );
   const base = image.image_base;
-  /** File offset of a mapped span; undefined when unmapped, refused when ambiguous. */
   const tryMap = (rva: number, size: number): number | undefined => {
     if (rva + size > RVA_SPACE) peFailure("Resource RVA range overflows.");
     const address = base + BigInt(rva);
     let offset: number | undefined;
     try {
-      // An empty range belongs to the section starting at its RVA, else to
-      // the one ending there.
       if (size !== 0) offset = index.tryOffset(address, size);
       else {
         offset = index.tryOffset(address, 1);
@@ -106,18 +95,11 @@ const mapPeResourceLayout = (image: PeImage, fileSize: number) => {
   const rva = resource?.address ?? 0;
   const declaredSize = resource?.size ?? 0;
   const headerAnomalies: PeHeaderAnomaly[] = [...image.pe_header_anomalies];
-  // The loader locates the tree by RVA alone and walks it within the
-  // section's file-backed bytes, so Size bounds nothing it reads; a missing
-  // directory has a zero RVA. The walk records how far it read, and the
-  // inventory reports a Size that ends before that point. An ambiguous or
-  // unmapped root is still refused through `map`.
   let size = 0;
   if (rva !== 0) {
     const run =
       index.prefix(base + BigInt(rva), RVA_SPACE - rva)?.size ??
       map(rva, PE_RESOURCE_DIRECTORY_BYTES);
-    // Bytes past the run are unused by the walk, so an oversized Size needs
-    // no mapping there; it is reported, not checked.
     if (declaredSize > run)
       headerAnomalies.push({
         code: "directory_size_past_file_backed_bytes",
@@ -129,22 +111,18 @@ const mapPeResourceLayout = (image: PeImage, fileSize: number) => {
     format: image.bits === 64 ? ("pe32-plus" as const) : ("pe32" as const),
     machine: image.pe_machine,
     imageBase: peImageBaseHex(image.image_base),
-    /** File offset of the resource data-directory entry, when the image declares it. */
     directoryAt:
       resource === undefined
         ? null
         : image.pe_optional_header_file_offset + resource.offset,
     rva,
-    /** Bytes from the RVA the tree may be read within: the file-backed run. */
     size,
-    /** The directory's Size as stored. */
     declaredSize,
     headerAnomalies,
     map,
   };
 };
 
-/** File-backed bytes of one resource data entry. */
 export interface PeResourcePayloadRange {
   readonly offset: number;
   readonly bytes: number;
@@ -152,7 +130,6 @@ export interface PeResourcePayloadRange {
 
 type DirectoryFailure = "unreadable" | ParseFailureError<"limit">;
 
-/** Budgeted reads relative to one admitted resource root. */
 class PeResourceTree {
   #examined = 0;
 
@@ -211,8 +188,6 @@ const openPeResourceTree = async (
       maxEntries,
     );
   } catch (cause) {
-    // The shared image owner also refuses headers as truncated; an image
-    // this probe cannot admit carries no named resource.
     if (
       (cause instanceof ParseFailureError &&
         (cause.kind === "malformed" || cause.kind === "truncated")) ||
@@ -223,11 +198,6 @@ const openPeResourceTree = async (
   }
 };
 
-/**
- * The UTF-16LE bytes of the resource name string at `nameAt`; undefined when
- * its length differs from `expectedUnits`, `unreadable` when the string does
- * not lie inside the tree.
- */
 const readResourceName = async (
   tree: PeResourceTree,
   nameAt: number,
@@ -243,17 +213,10 @@ const readResourceName = async (
   return (await tree.relative(payloadAt, payloadBytes)) ?? "unreadable";
 };
 
-/** Walk state: whether a `typeId` branch could not be examined for `name`. */
 interface NamedResourceWalk {
   unresolved?: DirectoryFailure;
 }
 
-/**
- * Targets of the `name` entries under each `typeId` type directory. A type
- * branch that is not a directory, whose names directory cannot be read, or a
- * name entry whose string cannot be read is recorded in `walk` rather than
- * treated as absent.
- */
 async function* namedResourceTargets(
   tree: PeResourceTree,
   typeId: number,
@@ -299,12 +262,6 @@ async function* namedResourceTargets(
   }
 }
 
-/**
- * Bounded admission probe: whether the root type directory holds a `typeId`
- * subdirectory naming `name`. Reads only the header records and the
- * directories on that path; an unadmitted layout or malformed tree reports
- * false so callers can leave full resource parsing to confirmed carriers.
- */
 export const hasPeResourceName = async (
   prefix: Buffer,
   fileSize: number,
@@ -319,13 +276,6 @@ export const hasPeResourceName = async (
   return first.done !== true;
 };
 
-/**
- * Payload ranges of the `typeId` resource named `name`, from the same bounded
- * walk as `hasPeResourceName`. The image is not read whole. A tree that never
- * reaches the name reports no ranges. Once the name is found, unreadable
- * framing in the selected path or a peer type branch remains malformed and
- * an exhausted entry allowance remains a limit failure.
- */
 export const locatePeResourcePayloads = async (
   prefix: Buffer,
   fileSize: number,

@@ -21,7 +21,6 @@ import type { NativeToolName } from "../contracts/native/nativeToolContracts.js"
 import type { JsonValue } from "../domain/jsonValue.js";
 import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
 
-/** Operations the direct workflow can perform without a persistent session. */
 export type DirectAnalysisTool =
   | "annotate_native_function"
   | "inspect_native_load_image"
@@ -48,7 +47,6 @@ export type DirectAnalysisTool =
   | "trace_native_values"
   | "decompile_all";
 
-/** Direct workflows composed by EnhancedTools. The dossier has its own path. */
 export type DirectEnhancedToolName = Exclude<
   Extract<DirectAnalysisTool, EnhancedToolName>,
   "analyze_function"
@@ -96,7 +94,6 @@ const schemas = {
   inventory_artifact: artifactInventoryInputSchema,
 } satisfies Record<OneShotOperation, Schema>;
 
-/** Parse the named operation before target selection or snapshot replay. */
 export const admitOneShotOperation = <Name extends OneShotOperation>(
   name: Name,
   input: Readonly<Record<string, JsonValue>>,

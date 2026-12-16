@@ -80,7 +80,7 @@ const runObjdump = async (
   )?.definition;
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
-  return command.run({
+  const outcome = await command.run({
     structuredOutput: false,
     stdoutIsTerminal: false,
     args: { path, operation: selection.operation ?? "file_headers" },
@@ -95,6 +95,7 @@ const runObjdump = async (
         : { commandTimeoutMs: selection.commandTimeoutMs }),
     },
   });
+  return outcome.value;
 };
 
 it("forwards the selected native symbol to the shared workflow", async () => {
@@ -161,7 +162,7 @@ it("lists objdump architectures without inventing an artifact path", async () =>
   if (command === undefined)
     throw new Error("architecture command was not registered");
 
-  const result = await command.run({
+  const { value: result } = await command.run({
     structuredOutput: false,
     stdoutIsTerminal: false,
     args: {},
@@ -306,7 +307,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     expect(timeout).toBeInstanceOf(AnalysisTimeoutError);
     expect(timeout?.cleanupIncomplete).toBe(false);
     expect(owner.stop).toHaveBeenCalledOnce();
-    // The service names the contract field; the CLI adds the flag that sets it.
     expect(timeout?.limit).toMatchObject({
       control_kind: "parameter",
       parameter: "command_timeout_ms",
@@ -553,7 +553,6 @@ it.each([false, true])(
   },
 );
 
-/** The one-shot command reports the retained debugger and why its stop is unconfirmed. */
 const retainedRizinCleanup = {
   retained_debugger_pids: [4242],
   debugger_cleanup_codes: ["stop-failed"],
@@ -655,7 +654,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
       throw new Error("Rizin CLI command was not registered");
     try {
       process.exitCode = 0;
-      const result = await command.run({
+      const { value: result } = await command.run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         args: { path: "./sample.bin", command: "dr" },

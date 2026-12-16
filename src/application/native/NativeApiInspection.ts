@@ -15,7 +15,6 @@ const unavailableBoundary = (): NativeApiBoundary => ({
   ],
 });
 
-/** Project one analyzed-function dossier into inspectable native API substeps. */
 export const projectNativeApiInspection = (
   dossier: FunctionDossier,
 ): NativeApiInspectionResult => {
@@ -98,9 +97,6 @@ const availableResidualUnknowns = (
         `Which source-level case values correspond to every target dispatched at ${table.dispatch_address}?`,
       );
   }
-  // The provider reports that the prototype is open, not where callers put
-  // the extra arguments, so no storage is claimed for them. Only a signature
-  // fixes how many parameters precede them; a recovered list may omit some.
   const list = boundary.parameter_list;
   if (list?.variadic === true)
     unknowns.push(

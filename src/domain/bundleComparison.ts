@@ -24,7 +24,6 @@ const classificationSchema = z.enum([
   "history_diverged",
 ]);
 
-/** Strict input for canonical Evidence bundle comparison. */
 export const bundleComparisonInputSchema = z.strictObject({
   left_bundle_path: localPathStringSchema,
   right_bundle_path: localPathStringSchema,
@@ -54,7 +53,6 @@ const bundleChangeSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** Deterministic classified delta between two canonical Evidence bundles. */
 export const bundleComparisonResultSchema = z.object({
   status: comparisonStatusSchema,
   left_bundle_sha256: digestSchema,
@@ -83,7 +81,6 @@ export type BundleRecordPair = z.infer<
   typeof bundleComparisonInputSchema
 >["record_pairs"][number];
 
-/** Compare canonical bundle membership and only explicitly paired observations. */
 export const compareBundles = (
   leftInput: unknown,
   rightInput: unknown,

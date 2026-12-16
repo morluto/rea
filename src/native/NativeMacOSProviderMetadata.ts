@@ -4,7 +4,6 @@ import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import { NATIVE_MACOS_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
 import { APPLE_DISPATCH_TARGET_APPLICABILITY } from "../domain/native/objcSwiftMetadata.js";
 
-/** Source-owned commitment for the pure Apple dispatch metadata reader. */
 export const APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE = createAnalysisProfile(
   {
     id: NATIVE_MACOS_PROVIDER_IDENTITY.id,
@@ -17,12 +16,10 @@ export const APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE = createAnalysisProfile(
     revision: 9,
   },
 );
-/** Operations whose target process can show UI, use the network and write files. */
 const OWNED_PROCESS_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_calls",
 ]);
 
-/** Declare native host coverage without creating a command runner. */
 export const nativeMacOSCapabilities = (
   platform: NodeJS.Platform,
 ): readonly CapabilityDescriptor[] => {

@@ -265,7 +265,6 @@ describe("Electron protocol registrations without a scheme", () => {
     ["an entry with a null scheme", "{ scheme: null },"],
     ["a string entry", '"other",'],
   ])("records nothing for a list with %s", (_name, invalid) => {
-    // Electron converts the whole list or throws before registering anything.
     expect(
       protocolsOf(`
         const { protocol } = require("electron");
@@ -306,6 +305,15 @@ describe("Electron protocol calls that register nothing", () => {
       'protocol.interceptHttpProtocol("https");',
     ],
     [
+      "a generic handler without a callback",
+      'protocol.registerProtocol("app");',
+    ],
+    [
+      "a generic interceptor with a null callback",
+      'protocol.interceptProtocol("https", null);',
+    ],
+    ["a generic interceptor removal", 'protocol.uninterceptProtocol("https");'],
+    [
       "a privileged scheme object outside an array",
       'protocol.registerSchemesAsPrivileged({ scheme: "app" });',
     ],
@@ -342,10 +350,29 @@ describe("Electron protocol calls that register nothing", () => {
   });
 });
 
+describe("Electron generic protocol registration APIs", () => {
+  it("records registerProtocol as a handler and interceptProtocol as an interceptor", () => {
+    const protocols = protocolsOf(`
+      const { protocol, session } = require("electron");
+      protocol.registerProtocol("app", (request, callback) => callback({ data: "ok" }));
+      session.defaultSession.protocol.interceptProtocol("https", forward);
+    `);
+    expect(
+      protocols.map(({ api, role, session, scheme }) => [
+        api,
+        role,
+        session,
+        scheme,
+      ]),
+    ).toEqual([
+      ["registerProtocol", "handler", "default-protocol", literal("app")],
+      ["interceptProtocol", "interceptor", "default-session", literal("https")],
+    ]);
+  });
+});
+
 describe("Electron protocol.handle on built-in schemes", () => {
   it("records HTTP and HTTPS interception and keeps a generic role for file", () => {
-    // The check is case-sensitive. File interception also depends on the
-    // Electron version, which the call site does not establish.
     const protocols = protocolsOf(`
       const { net, protocol, session } = require("electron");
       protocol.handle("https", (request) => net.fetch(request, { bypassCustomProtocolHandlers: true }));

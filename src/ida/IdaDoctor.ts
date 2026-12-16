@@ -17,10 +17,8 @@ import {
 } from "./IdaAdmission.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 
-/** Client settings consulted by this readiness probe. */
 export const IDA_DOCTOR_SETTINGS = ["REA_IDA_MCP_CONFIG"] as const;
 
-/** Check the registration without launching IDA, and retain only the configuration file reference. */
 export const inspectIdaRegistration = async (
   path: string | undefined,
   resourceScope: RetainedResourceScope,
@@ -67,7 +65,6 @@ export const inspectIdaRegistration = async (
               parsed !== undefined && !parsed.ok
                 ? parsed.error.message
                 : "IDA MCP registration is not configured.",
-            // An invalid registration carries the repair runtime readiness reports.
             remediation:
               parsed !== undefined && !parsed.ok
                 ? projectAnalysisError(parsed.error).remediation.action
@@ -80,7 +77,6 @@ export const inspectIdaRegistration = async (
   };
 };
 
-/** Project IDA's admission into the doctor's private workspace check. */
 const privateWorkspaceChecks = (
   admission: IdaAdmission,
 ): readonly DoctorProviderCheck[] => {

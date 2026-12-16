@@ -37,7 +37,6 @@ const row = {
 };
 const referenceRows = Array.from({ length: 500 }, (_, index) => ({
   ...row,
-  // Keep one duplicate to prove that paging preserves distinct row identities.
   source_address: `0x${(0x2000 + Math.max(0, index - 1)).toString(16)}`,
 }));
 const instruction = (
@@ -175,7 +174,6 @@ it.each(["compact"] as const)(
       );
       if (listed === undefined)
         throw new Error("Missing advertised view schema");
-      // Every call, including continuation pages, checks the whole reply.
       const advertised = withCanonicalOutputSchema(listed);
       expect(
         validation.assertions.validateSchema(

@@ -28,7 +28,6 @@ import type {
   KunaTargetCommandSnapshot,
 } from "./KunaTargetCommands.js";
 
-/** One shared producer; individual callers own only their wait. */
 export type KunaPendingQuery<T> = SharedStartupAttempt<
   Result<T, AnalysisError>
 >;
@@ -37,7 +36,6 @@ type RegexQuery = Omit<Parameters<typeof matchRegexValues>[0], "values"> & {
   readonly values: () => readonly string[];
 };
 
-/** Shared admission, cancellation and cleanup for session metadata queries. */
 export class KunaQueryWork {
   readonly #nativeSlots = new KunaRunSlots(1);
   readonly #regexSlots = new KunaRunSlots(1);
@@ -53,7 +51,6 @@ export class KunaQueryWork {
     private readonly heapRequest: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
   ) {}
 
-  /** Unproven process cleanup retains both leases in the native command owner. */
   async run(
     request: Omit<KunaTargetCommandRequest, "releaseRun">,
   ): Promise<Result<KunaTargetCommandSnapshot, AnalysisError>> {
@@ -79,12 +76,6 @@ export class KunaQueryWork {
     }
   }
 
-  /**
-   * Run a whole-program command whose stdout `reader` validates as it
-   * arrives. A rejected document stops Kuna and reports why; diagnostics
-   * beyond their buffer recur for this target and executable, so they are
-   * passed to `retain` for the session to keep.
-   */
   async scan<Parsed>(
     request: Omit<
       KunaTargetCommandRequest,
@@ -116,7 +107,6 @@ export class KunaQueryWork {
     return run;
   }
 
-  /** Bound inventory copies and regex workers; close cancels and drains both. */
   match(input: RegexQuery): ReturnType<typeof matchRegexValues> {
     const signal = AbortSignal.any([
       this.lifetime.signal,
@@ -168,13 +158,10 @@ export class KunaQueryWork {
   ): Promise<Result<T, AnalysisError>> {
     const waited = await pending.wait(signal);
     if (waited.status === "completed") return waited.value;
-    // Final departure retains all producer failures, including a typed
-    // cancellation with captured facts or incomplete cleanup.
     if (waited.status === "stopped" && !waited.value.ok) return waited.value;
     return err(cancelledBy(operation, carriedReason(signal?.reason)));
   }
 
-  /** Retire abandoned work before retrying, retaining its physical failures. */
   async retire<T>(
     pending: KunaPendingQuery<T>,
     signal: AbortSignal | undefined,
@@ -191,7 +178,6 @@ export class KunaQueryWork {
   }
 }
 
-/** Keep one validated scan or deterministic buffer failure for a session. */
 export class KunaSessionScan<Value> {
   #retained: Result<Value, AnalysisError> | undefined;
   #pending: KunaPendingQuery<Value> | undefined;
@@ -221,7 +207,6 @@ export class KunaSessionScan<Value> {
       return this.load(installation, operation, signal);
     }
     if (this.#pending === undefined) {
-      // Read in the requesting operation's snapshot, refused as a value.
       const deadline = readRuntimeSetting(() =>
         kunaProjectDeadline(installation.configuration),
       );
@@ -254,7 +239,6 @@ export class KunaSessionScan<Value> {
     return this.work.wait(this.#pending, signal, operation);
   }
 
-  /** Drop retained facts only after session-owned work has drained. */
   clear(): void {
     this.#retained = undefined;
     this.#pending = undefined;

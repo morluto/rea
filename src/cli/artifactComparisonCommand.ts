@@ -20,7 +20,6 @@ import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Compare artifact inventories through the same source owners and workflow as MCP. */
 export const registerArtifactComparisonCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -34,7 +33,6 @@ export const registerArtifactComparisonCommand = (
       description:
         'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Pass --evidence_output to publish the comparison and both source inventories as a canonical bundle. A one-shot command retains no session Evidence for retained-evidence references.',
       document: "Inline workflow JSON or JSON file path",
-      // Evidence-file paths are resolved against the operator's working directory.
       callerPaths: [
         ["left", "path"],
         ["right", "path"],

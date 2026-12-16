@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -35,75 +36,21 @@ import {
   type RegexWorkerHeapRequest,
 } from "../config/regexWorkerHeapRequest.js";
 import { decodeStrictUtf8, strictUtf8Decoder } from "../domain/strictUtf8.js";
-/**
- * Node's Worker `resourceLimits.maxOldGenerationSizeMb` request.
- * `REA_REGEX_WORKER_HEAP_REQUEST_MIB` is that request (default 128 MiB). A positive
- * `--max-old-space-size` on the process that starts REA, including
- * `NODE_OPTIONS`, overrides it. A zero or empty value leaves this request
- * in effect. `NODE_OPTIONS` is applied before `process.execArgv`, and the
- * last absolute flag wins. That environment value is not copied into `execArgv`.
- *
- * `--max-old-space-size-percentage` is applied after both sources and takes
- * precedence over the absolute flag in either order. Node turns it into a MiB
- * from constrained or total memory while parsing options. That base can change
- * before user code reads it, and some Node versions also cap total memory at
- * 4 GiB when pointer compression is on. A later read is not the value Node
- * applied, so a percentage flag leaves the effective heap unestablished
- * instead of the worker heap request or an absolute flag.
- *
- * `process.env.NODE_OPTIONS` is not that launch value. A preload can clear or
- * rewrite it after V8 has already applied the original flags, and those flags
- * are not copied into `process.execArgv`. The launch string is the
- * `NODE_OPTIONS` entry in the process initial environment when that block can
- * be read. Otherwise the effective heap stays unestablished.
- *
- * `process.execArgv` is mutable in the same way. A preload can empty it after
- * V8 has applied `--max-old-space-size`. Linux keeps the original tokens in
- * `/proc/self/cmdline` until `process.title` or `--title` overwrites that
- * same memory with the title. The recovered list skips the executable and the
- * program entry the way Node builds `execArgv`, and it stops at `--`. A
- * buffer without a program entry is not an empty option list. When that block
- * cannot be read, the entry cannot be established, or the platform has no
- * equivalent block, the effective heap stays unestablished. The mutable array
- * is not a fallback.
- *
- * `--max-heap-size` is the total heap, not the old generation. A positive
- * value can be lower than the worker heap request and still changes the result
- * when an old-space flag is also present. The old generation stays
- * unestablished while that value is in effect. Zero or empty clears it.
- * Node 24 and later also accept the flag in `NODE_OPTIONS`.
- *
- * `--experimental-config-file` and `--experimental-default-config-file` can
- * set `nodeOptions`, including a heap percentage, from a file. That file is
- * not launch provenance, and it can add heap options when `NODE_OPTIONS` was
- * already set. Either flag leaves the old generation unestablished. Node
- * accepts the config path as `=` or the next argument. Underscore spellings
- * are not these flags.
- */
 const OLD_SPACE_FLAG = /^--max[-_]old[-_]space[-_]size(?:=(.*))?$/u;
 const OLD_SPACE_PERCENT_FLAG =
   /^--max[-_]old[-_]space[-_]size[-_]percentage(?:=.*)?$/u;
 const MAX_HEAP_FLAG = /^--max[-_]heap[-_]size(?:=(.*))?$/u;
-/**
- * Node applies `NODE_OPTIONS` from `--env-file` / `--env-file-if-exists` only
- * when the variable was absent. The file is not in `/proc/self/environ`, and a
- * later read is not the startup contents. Underscore spellings are not this flag.
- */
 const ENV_FILE_FLAG = /^--env-file(?:-if-exists)?(?:=.*)?$/u;
-/** Path form and the boolean default-file flag. The file itself is not read. */
 const CONFIG_FILE_FLAG = /^--experimental-(?:default-)?config-file(?:=.*)?$/u;
 
-/** Old-generation heap the regex worker will actually hit. */
 export type RegexWorkerHeapLimit =
   | {
       readonly kind: "effective";
       readonly mib: number;
-      /** True when a positive `--max-old-space-size` overrides the worker heap request. */
       readonly overridden: boolean;
     }
   | { readonly kind: "unknown" };
 
-/** Node's `ParseNodeOptionsEnvVar`: quotes group tokens and are not part of them. */
 const nodeOptionsArgv = (
   nodeOptions: string,
 ): readonly string[] | undefined => {
@@ -148,11 +95,6 @@ const parsedFlagMiB = (
   return Number.isSafeInteger(mib) ? mib : "unrecognized";
 };
 
-/**
- * Derive the worker old-generation heap from launch flags the caller already
- * recovered. The raw `NODE_OPTIONS` string is not retained. This does not read
- * `process.env`.
- */
 export const resolveRegexWorkerHeap = (
   execArgv: readonly string[],
   nodeOptions: string | undefined,
@@ -166,10 +108,6 @@ export const resolveRegexWorkerHeap = (
   const fromEnvironment =
     nodeOptions === undefined ? [] : nodeOptionsArgv(nodeOptions);
   const tokens = [...(fromEnvironment ?? []), ...execArgv];
-  // An absent NODE_OPTIONS lets the env file supply one, including a percentage
-  // that beats a later absolute flag. The file's text is not launch provenance.
-  // A Node config file can inject nodeOptions even when NODE_OPTIONS was
-  // recovered. The file is not read back.
   if (
     tokens.some((token) => CONFIG_FILE_FLAG.test(token)) ||
     (nodeOptions === undefined &&
@@ -186,7 +124,6 @@ export const resolveRegexWorkerHeap = (
       limit = { kind: "unknown" };
       continue;
     }
-    // A percentage flag wins over every absolute flag, including a later one.
     if (percentage) continue;
     const totalHeap = parsedFlagMiB(token, MAX_HEAP_FLAG);
     if (totalHeap === "unrecognized") {
@@ -209,19 +146,15 @@ export const resolveRegexWorkerHeap = (
         ? { kind: "effective", mib: parsed, overridden: true }
         : requestedHeap;
   }
-  // A positive total-heap cap is not an old-generation size. Zero clears it
-  // and leaves the old-space result. An unparsed value does not.
   return maxHeap === "clear" ? limit : { kind: "unknown" };
 };
 
-/** Provenance of the `NODE_OPTIONS` value Node applied before user code ran. */
 export type LaunchNodeOptions =
   | { readonly kind: "recovered"; readonly value: string | undefined }
   | { readonly kind: "unrecoverable" };
 
 const nodeOptionsKey = Buffer.from("NODE_OPTIONS=");
 
-/** First `NODE_OPTIONS` entry, matching `getenv`. The surrounding block is not retained. */
 const nodeOptionsFromEnviron = (
   raw: Buffer,
 ): string | undefined | "invalid" => {
@@ -249,11 +182,6 @@ const nodeOptionsFromEnviron = (
   return undefined;
 };
 
-/**
- * Linux keeps the `execve` environment in `/proc/self/environ` after
- * `process.env` is rewritten. Other platforms have no equivalent immutable
- * block, so the launch value stays unrecoverable there.
- */
 export const readLaunchNodeOptions = (
   platform: NodeJS.Platform,
 ): LaunchNodeOptions => {
@@ -270,12 +198,6 @@ export const readLaunchNodeOptions = (
     : { kind: "recovered", value };
 };
 
-/**
- * Node options that take the next command-line token when it is not `=`.
- * Boolean flags and V8 flags do not. Names are the dashed form Node looks up
- * after replacing `_`. An option absent from both sets, followed by the
- * program entry, leaves the boundary unrecoverable.
- */
 const VALUE_OPTION_NAMES =
   "--allow-fs-read,--allow-fs-write,--build-sea,--build-snapshot-config,--conditions,--cpu-prof-dir,--cpu-prof-interval,--cpu-prof-name,--debug-port,--diagnostic-dir,--disable-proto,--disable-warning,--dns-result-order,--env-file,--env-file-if-exists,--eval,--experimental-config-file,--experimental-default-type,--experimental-loader,--experimental-sea-config,--experimental-test-isolation,--heap-prof-dir,--heap-prof-interval,--heap-prof-name,--heapsnapshot-near-heap-limit,--heapsnapshot-signal,--icu-data-dir,--import,--input-type,--inspect-port,--inspect-publish-uid,--loader,--localstorage-file,--max-http-header-size,--max-old-space-size-percentage,--network-family-autoselection-attempt-timeout,--openssl-config,--print,--redirect-warnings,--report-dir,--report-directory,--report-filename,--report-signal,--require,--run,--secure-heap,--secure-heap-min,--snapshot-blob,--test-concurrency,--test-coverage-branches,--test-coverage-exclude,--test-coverage-functions,--test-coverage-include,--test-coverage-lines,--test-global-setup,--test-isolation,--test-name-pattern,--test-reporter,--test-reporter-destination,--test-shard,--test-skip-pattern,--test-timeout,--title,--tls-cipher-list,--tls-keylog,--trace-event-categories,--trace-event-file-pattern,--trace-require-module,--unhandled-rejections,--use-largepages,--v8-pool-size,--watch-kill-signal,--watch-path,-C,-e,-p,-pe,-r";
 const FLAG_OPTION_NAMES =
@@ -283,7 +205,6 @@ const FLAG_OPTION_NAMES =
 const VALUE_OPTIONS = new Set(VALUE_OPTION_NAMES.split(","));
 const FLAG_OPTIONS = new Set(FLAG_OPTION_NAMES.split(","));
 
-/** Provenance of the Node option tokens that were `process.execArgv` at start. */
 export type LaunchExecArgv =
   | { readonly kind: "recovered"; readonly value: readonly string[] }
   | { readonly kind: "unrecoverable" };
@@ -320,15 +241,8 @@ const normalizedOption = (
   };
 };
 
-/** Options whose argument is the program entry rather than a script path. */
 const ENTRY_OPTIONS = new Set(["-e", "--eval", "-p", "--print", "-pe"]);
 
-/**
- * Node option tokens from an `execve` command line. The executable and the
- * program entry are omitted. `--` ends the list and is omitted. A title
- * overwrite leaves one token and null padding, which has no program entry.
- * The buffer is not retained.
- */
 export const execArgvFromCommandLine = (raw: Buffer): LaunchExecArgv => {
   const tokens = commandLineTokens(raw);
   if (tokens === "invalid" || tokens.length === 0 || tokens[0] === "")
@@ -370,17 +284,10 @@ export const execArgvFromCommandLine = (raw: Buffer): LaunchExecArgv => {
     if (next !== undefined && (next.length === 0 || !next.startsWith("-")))
       return { kind: "unrecoverable" };
   }
-  // No script, eval string, or stdin entry. A title-only buffer looks like this.
   if (!sawEntry) return { kind: "unrecoverable" };
   return { kind: "recovered", value: exec };
 };
 
-/**
- * Linux keeps the `execve` argument vector in `/proc/self/cmdline` after
- * `process.execArgv` is rewritten. `process.title` and `--title` overwrite
- * that vector. Other platforms have no equivalent immutable block, so the
- * launch options stay unrecoverable there.
- */
 export const readLaunchExecArgv = (
   platform: NodeJS.Platform,
 ): LaunchExecArgv => {
@@ -394,7 +301,6 @@ export const readLaunchExecArgv = (
   return execArgvFromCommandLine(raw);
 };
 
-/** Heap for this process. Unrecoverable launch provenance stays unknown. */
 export const resolveLaunchRegexWorkerHeap = (
   launchExecArgv: LaunchExecArgv,
   launchNodeOptions: LaunchNodeOptions,
@@ -414,7 +320,6 @@ const launchRegexWorkerHeap = resolveLaunchRegexWorkerHeap(
   readLaunchNodeOptions(HOST_PLATFORM.platform),
 );
 
-/** Runtime requests can change the worker's heap only when launch left it configurable. */
 const heapForWorkerRequest = (
   request: RegexWorkerHeapRequest,
 ): RegexWorkerHeapLimit =>
@@ -436,12 +341,6 @@ const heapBound = (
     : `${override}. This process has no positive override, so the effective heap is ${String(heap.mib)} MiB. ${recovery}`;
 };
 
-/**
- * Capability text for the supervised ECMAScript matching boundary: the
- * effective budgets, their sources, and where to change them. Providers repeat
- * it per search operation, so setting bounds and step-by-step recovery stay
- * with the deadline and heap errors instead.
- */
 export const regexMatchingLimitation = (
   heap: RegexWorkerHeapLimit,
   deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -457,7 +356,6 @@ export const regexMatchingLimitation = (
   return `Regex mode uses ECMAScript Unicode semantics in a cancellable worker with a ${String(deadline.deadlineMs)} ms matching deadline (source ${deadline.source}) and ${heapText}. inspect_analysis_settings and update_analysis_settings read and change regex.matching_deadline_ms and regex.worker_heap_request_mib; ${REGEX_MATCHING_DEADLINE_SETTING} and ${REGEX_WORKER_HEAP_REQUEST_SETTING} seed them at launch. Deadline and heap errors report the bounds and recovery. Matching failure leaves the service available.`;
 };
 
-/** Capability text for this process's launch heap, deadline, and heap request. */
 export const launchRegexMatchingLimitation = (
   deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
   request: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
@@ -470,14 +368,8 @@ export const launchRegexMatchingLimitation = (
     : "Regex mode is unavailable until its invalid launch configuration is corrected with update_analysis_settings or by restarting REA. Inspect analysis settings for the affected value.";
 };
 
-/**
- * Capability text for the default deadline on this process's launch heap.
- * Providers that resolved `REA_REGEX_MATCHING_DEADLINE_MS` pass that value to
- * `launchRegexMatchingLimitation` instead of this constant.
- */
 export const REGEX_MATCHING_LIMITATION = launchRegexMatchingLimitation();
 
-/** Supervised regex deadline. The worker heap is a separate, launch-flag-sensitive cap. */
 export const regexMatchingDeadlineError = (
   operation: string,
   deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -485,7 +377,7 @@ export const regexMatchingDeadlineError = (
   new AnalysisResourceConstraintError(
     operation,
     "cpu",
-    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}). ${regexMatchingDeadlineRecovery(deadline)}`,
+    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}). ${regexMatchingDeadlineRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode.`,
     {
       matching_deadline_ms: deadline.deadlineMs,
       matching_deadline_source: deadline.source,
@@ -496,8 +388,6 @@ export const regexMatchingDeadlineError = (
         deadline.deadlineMs,
         deadline.source,
       ),
-      remediationAction: `${regexMatchingDeadlineRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode, then retry.`,
-      // A one-shot invocation has ended its session before the caller retries.
       continuingCallerGuidance: {
         userMessage: "The service remains available.",
         remediationAction: `${regexMatchingDeadlineContinuingRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode, then retry in the same session.`,
@@ -505,7 +395,6 @@ export const regexMatchingDeadlineError = (
     },
   );
 
-/** Regex worker heap at the effective old-generation limit, which a launch flag can change. */
 export const regexWorkerHeapError = (
   operation: string,
   cause: Error,
@@ -538,20 +427,14 @@ export const regexWorkerHeapError = (
               request.source,
             ),
           }
-        : {}),
-      remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
+        : {
+            remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
+          }),
       continuingCallerGuidance: {
         remediationAction: `${heapBound(heap, request, regexWorkerHeapRequestContinuingRecovery(request))} Call update_analysis_settings with setting regex.worker_heap_request_mib to change the request for the next worker in this session. Launch heap flags can still override it. The launch seed remains ${REGEX_WORKER_HEAP_REQUEST_SETTING}. A launch --max-old-space-size-percentage takes precedence over --max-old-space-size in either order. Simplify the pattern or use literal mode.`,
       },
     },
   );
-/**
- * A pattern the regex engine rejects. The caller sees the engine's syntax
- * error on the offending field (`pattern` by default) and can retry in literal
- * mode. The worker, providers that check the pattern before starting, and
- * remote engines that report their own syntax error (whose message then
- * replaces the default) share this result.
- */
 export const invalidRegexPatternError = (
   operation: string,
   reason: string,
@@ -676,11 +559,6 @@ const packRegexValues = (values: readonly string[]): PackedRegexTransfer => {
   };
 };
 
-// Code is constant; patterns cross workerData and candidate strings are
-// transferred in chunked off-heap ArrayBuffers so structured cloning neither
-// allocates millions of V8 heap strings upfront nor stalls on per-item bridges.
-// process.getBuiltinModule loads synchronously in both CJS and ESM workers
-// without async import overhead or ESM customization hook startup.
 const WORKER_SOURCE = String.raw`
 const { parentPort } = process.getBuiltinModule("node:worker_threads");
 parentPort.on("message", (job) => {
@@ -709,12 +587,6 @@ parentPort.on("message", (job) => {
 });
 `;
 
-// Workers are pooled by heap class: spawning one costs ~10 ms, which dominates
-// small searches. A worker is reused only after a clean reply. A deadline,
-// abort, error, or exit stops that worker. It stays in the pool, and counts
-// toward the cap, until its thread exits. A failed stop keeps the slot and is
-// retried; the caller's match error keeps its identity and records the stop
-// failure beside it.
 const MAX_POOLED_REGEX_WORKERS = 4;
 const REGEX_WORKER_IDLE_MS = 10_000;
 const REGEX_WORKER_RESOURCE = "regex-worker";
@@ -723,11 +595,8 @@ interface PooledRegexWorker {
   readonly worker: Worker;
   readonly heapMiB: number;
   busy: boolean;
-  /** The thread has exited and the entry has left the pool. */
   exited: boolean;
-  /** `terminate()` is in flight and has not failed. */
   stopping: boolean;
-  /** Last `terminate()` rejection. The entry stays counted until a later stop exits. */
   stopFailure?: unknown;
   idleTimer?: NodeJS.Timeout | undefined;
   stopPromise?: Promise<void> | undefined;
@@ -779,7 +648,6 @@ const forgetRegexWorkerStop = (entry: PooledRegexWorker): void => {
   entry.rejectStop = undefined;
 };
 
-/** Drop the worker only after its thread exits, then let the allocator use the slot. */
 const settleRegexWorkerExit = (entry: PooledRegexWorker): void => {
   if (entry.exited) return;
   entry.exited = true;
@@ -798,11 +666,6 @@ const settleRegexWorkerExit = (entry: PooledRegexWorker): void => {
   serveRegexWaiters();
 };
 
-/**
- * Stop `entry` and keep it counted until exit. A rejection leaves it owned
- * with `stopFailure` set so a later allocation can retry. The returned
- * promise rejects only for that failure; exit fulfills it.
- */
 const beginStopRegexWorker = (entry: PooledRegexWorker): Promise<void> => {
   if (entry.exited) return Promise.resolve();
   if (entry.stopPromise !== undefined && entry.stopFailure === undefined)
@@ -825,8 +688,6 @@ const beginStopRegexWorker = (entry: PooledRegexWorker): Promise<void> => {
   entry.rejectStop = rejectStop;
   entry.stopPromise = promise;
   void promise.catch(() => undefined);
-  // `terminate()` fulfills with the exit code once the thread has stopped.
-  // The exit listener settles the same way when the thread dies on its own.
   void entry.worker.terminate().then(
     () => {
       settleRegexWorkerExit(entry);
@@ -904,8 +765,6 @@ const serveRegexWaitersNow = (): void => {
       }
       continue;
     }
-    // One incompatible idle worker fills one queued heap. Stopping every
-    // idle worker here would discard workers the caller did not need.
     const reclaimable = regexWorkerPool.find((entry) =>
       isIdleRegexWorker(entry),
     );
@@ -956,8 +815,6 @@ const acquireRegexWorker = async (
     idle.worker.ref();
     return idle;
   }
-  // Spawning and reclaiming go through serveRegexWaiters so one path owns
-  // the cap. An idle match above only borrows a worker already counted.
   return new Promise<PooledRegexWorker | undefined>((resolve, reject) => {
     const waiter: RegexWorkerWaiter = {
       heapMiB,
@@ -996,8 +853,6 @@ const releaseRegexWorker = (entry: PooledRegexWorker): void => {
   entry.busy = false;
   clearRegexWorkerHandlers(entry);
   entry.worker.unref();
-  // The shared allocator matches this worker or reclaims it for another heap.
-  // A same-heap-only grant here left that waiter waiting out the idle reap.
   serveRegexWaiters();
   if (isIdleRegexWorker(entry)) armRegexWorkerIdleTimer(entry);
 };
@@ -1020,7 +875,6 @@ export interface RegexConfigurationSnapshot {
   readonly heapRequest: RegexWorkerHeapRequest;
 }
 
-/** Capture the operation's admitted regex values without starting work. */
 export const snapshotRegexConfiguration = (
   selectedDeadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
   selectedHeap: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
@@ -1036,16 +890,13 @@ export const snapshotRegexConfiguration = (
     },
   }));
 
-/** Match an inventory off the service thread; clean workers return to the pool, stuck ones are retired. */
 export const matchRegexValues = async (input: {
   readonly operation: string;
   readonly pattern: string;
   readonly caseSensitive: boolean;
   readonly values: readonly string[];
   readonly signal?: AbortSignal | undefined;
-  /** Resolved deadline. Omitted means the 5000 ms default, not ambient `process.env`. */
   readonly deadline?: RegexMatchingDeadline | undefined;
-  /** Resolved heap request. Omitted means the 128 MiB default, not ambient `process.env`. */
   readonly heapRequest?: RegexWorkerHeapRequest | undefined;
 }): Promise<Result<readonly number[], AnalysisError>> => {
   if (input.signal?.aborted)
@@ -1101,7 +952,7 @@ export const matchRegexValues = async (input: {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        input.signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         resolve(result);
       };
       const onAbort = () =>
@@ -1110,19 +961,22 @@ export const matchRegexValues = async (input: {
             cancelledBy(input.operation, carriedReason(input.signal?.reason)),
           ),
         );
-      // Queueing for a pooled worker counts toward the caller's deadline.
       const timer = setTimeout(
         () =>
           finish(err(regexMatchingDeadlineError(input.operation, deadline))),
         Math.max(0, deadline.deadlineMs - (performance.now() - startedAt)),
       );
-      input.signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        input.signal === undefined
+          ? undefined
+          : addAbortListener(input.signal, onAbort);
       if (input.signal?.aborted) {
         reusable = true;
         onAbort();
         return;
       }
       pooled.onMessage = (message: unknown) => {
+        if (settled) return;
         const reply = parseWorkerReply(message, input.values.length);
         switch (reply.kind) {
           case "malformed":
@@ -1218,10 +1072,6 @@ export const matchRegexValues = async (input: {
       }),
     );
   }
-  // Clean replies return the worker to the pool. Every other outcome stops
-  // that worker and waits until it exits, so close() awaiting this promise
-  // does not return while the match is still running. A failed stop keeps
-  // the worker counted and leaves the match error as the primary result.
   const canReuse =
     reusable &&
     !pooled.exited &&
