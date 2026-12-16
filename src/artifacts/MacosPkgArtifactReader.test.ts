@@ -2912,6 +2912,7 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
         {
           status: "unknown",
           limitations: [
+            "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
             `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
           ],
         },

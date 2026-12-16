@@ -508,20 +508,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header version ${String(header.version)} is not ${String(XAR_VERSION)}; remaining fields were still read`,
         path: null,
       });
-    if (header.heapOffset > initial.size) {
-      metadata.refusals.push({
-        code: "toc-past-eof",
-        message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
-        path: null,
-      });
-      return finishUnknown(metadata.refusals.at(-1)!.message);
-    }
-    if (header.headerSize > XAR_HEADER_MIN_BYTES) {
+    const headerEnd = Math.min(header.headerSize, initial.size);
+    if (headerEnd > XAR_HEADER_MIN_BYTES) {
       const extra = await readArtifactFileBytes(
         MACOS_PKG_FORMAT,
         handle,
         XAR_HEADER_MIN_BYTES,
-        header.headerSize - XAR_HEADER_MIN_BYTES,
+        headerEnd - XAR_HEADER_MIN_BYTES,
         initial.size,
         signal,
       );
@@ -530,6 +523,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         extentLimitations.push(
           `${String(extra.length)} XAR header byte(s) past the ${String(XAR_HEADER_MIN_BYTES)}-byte header contain nonzero data, the first at file offset ${String(XAR_HEADER_MIN_BYTES + nonzero)}, and were not interpreted or exposed as entries.`,
         );
+    }
+    if (header.heapOffset > initial.size) {
+      metadata.refusals.push({
+        code: "toc-past-eof",
+        message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
+        path: null,
+      });
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const compressedToc = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
