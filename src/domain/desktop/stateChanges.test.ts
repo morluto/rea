@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
+import {
+  diffNamedMembers,
+  diffStateViews,
+  sqliteRowKey,
+} from "./stateChanges.js";
 import { keyfileView } from "./stateFormats.js";
 import { locatePointer, resolvePointer } from "./viewPointer.js";
 
@@ -100,6 +104,23 @@ describe("diffStateViews", () => {
       removed: ["notes:[2]", 'log:["x"]#1'],
       changed: ["notes:[1]"],
     });
+  });
+
+  it("keeps first occurrences and unknown positions in wide SQLite keys", () => {
+    const columns = Array.from({ length: 128 }, (_, index) => `field_${index}`);
+    columns[0] = columns[127]!;
+    const positions = Array.from({ length: 63 }, (_, index) => 126 - index);
+    const key = [
+      ...positions.map((position) => columns[position]!),
+      columns[127]!,
+    ];
+    const row = columns.map((_, index) => index);
+    const identify = sqliteRowKey(columns, key);
+    expect(identify(row)).toBe(JSON.stringify([...positions, 0]));
+    expect(identify(row.slice(1, 20))).toBeUndefined();
+    expect(
+      sqliteRowKey(columns, [...key.slice(0, -1), "missing"])(row),
+    ).toBeUndefined();
   });
 
   it("compares NULL primary-key rows as a multiset while retaining keyed matches", () => {

@@ -130,7 +130,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         console.log(JSON.stringify([links, doc.operation, doc.name.value]));
       `,
     });
-    // This control checks JavaScript object semantics, not a live tRPC client.
     expect(await runNodeJsonControl(root, "entry.mjs")).toEqual([
       [
         "/trpc/live",

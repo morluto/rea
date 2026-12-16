@@ -35,7 +35,6 @@ export const uninstallConfigPaths = (
   ]),
 ];
 
-/** Whether a client loads this entry: present and not disabled. */
 export const enabledRegistration = (entry: unknown): boolean =>
   entry !== undefined &&
   !(
@@ -45,17 +44,13 @@ export const enabledRegistration = (entry: unknown): boolean =>
     entry.enabled === false
   );
 
-/** Whether removal would change this configuration. */
 export const registrationPresent = (
   parsed: ClientConfigurationDocument,
 ): boolean => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
   return (
     Object.hasOwn(parsed.servers, name) ||
-    // Beside a native OpenCode V2 table, OpenCode also loads a V1 `mcp.rea`.
     legacyClientServerPath(parsed, name) !== undefined ||
-    // Harness ownership is the stable entry id. A stale or malformed launcher
-    // still belongs to that id, and so does a direct patch that projects no row.
     (parsed.dialect === "dsh" && dshDocument(parsed.document).carriesEntry)
   );
 };
@@ -80,11 +75,6 @@ export const resolveUninstallConfigPath = async (
   );
 };
 
-/**
- * Share the exact ownership and applicability decision with preflight. A
- * removable legacy entry carries its document path, so removal edits exactly
- * the entry this decision admitted.
- */
 export type RegistrationRemoval = {
   readonly removeNative: boolean;
   readonly legacyPath: readonly string[] | undefined;
@@ -93,7 +83,6 @@ export type RegistrationRemoval = {
 export type RegistrationRemovalRefusal = {
   readonly kind: "shadowed_unowned_member" | "foreign_legacy_fallback";
   readonly detail: string;
-  /** The owned rows that motivated removal; refusing the edit keeps them. */
   readonly owned: RegistrationRemoval;
 };
 
@@ -165,7 +154,6 @@ export const clientRegistrationRemoval = (
   return ok(ownership);
 };
 
-/** Apply the same exact row edits to both the projected and published document. */
 export const registrationRemovalDocument = (
   parsed: ClientConfigurationDocument,
   removal: RegistrationRemoval,
@@ -189,10 +177,6 @@ export const registrationRemovalDocument = (
   };
 };
 
-/**
- * Layered clients are removed file by file, but callers look up one status by
- * client name. Aggregate status does not invalidate any constituent outcome.
- */
 export const collapseUninstallItems = (
   items: readonly UninstallItem[],
 ): UninstallItem[] => {

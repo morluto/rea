@@ -382,8 +382,6 @@ cliTest(
         dimensions: { network: { status: "unknown", total_changes: 0 } },
       },
     });
-    // A closed imported request inventory supplies the missing directional
-    // proof; two attachment-limited samples cannot pair repeated requests.
     const closed = redirectCapture(inspection, browser.allowedOrigin, 302);
     if (!isRecord(closed.inspection.completeness))
       throw new Error("Missing capture completeness");
@@ -953,7 +951,6 @@ const assertScenarioComparisonPolicy = async (cli: TestCli): Promise<void> => {
       operation: "compare_web_captures",
       issues: [
         {
-          // The issue names the CLI key that took the text.
           path: ["normalizationJson"],
           reason: "invalid_format",
           expected: "JSON",

@@ -570,7 +570,6 @@ it.each(["path-admission", "invalid-paths"] as const)(
   "retains authenticated partial facts when %s exhausts the facts allowance",
   async (stage) => {
     const { path } = await inputFile("{}");
-    // Leave enough allowance for invalid-info, but not a second diagnostic.
     const titleLength = Math.floor(
       (API_CONTRACT_FACT_BYTES -
         "3.0.4".length * 12 -

@@ -22,7 +22,6 @@ import {
 const bundle = async () =>
   (await createKeyedArchiveLeafBundle("rea-keyed-access-denied-")).root;
 
-/** Replace the selected entry's real open with the refusal under test. */
 const refuseSelectedOpen = (refusal: (entry: ArtifactEntry) => Error) => {
   const open = DirectoryArtifactReader.prototype.open;
   return vi

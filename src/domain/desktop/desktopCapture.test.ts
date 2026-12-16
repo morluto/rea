@@ -252,6 +252,27 @@ describe("checkpointTaken", () => {
     );
   });
 
+  it("keeps a selected folder separate from paths that only share its spelling", () => {
+    const selected = `${HOME}/Documents/work`;
+    const taken = checkpointTaken(
+      checkpoint([
+        change(`${selected}-notes.txt`),
+        change(`${selected}/nested/draft.txt`),
+        change(`${HOME}/.config/app/state.json`, {
+          in_state_directory: true,
+        }),
+      ]),
+      HOME,
+      [selected],
+    );
+
+    expect(taken.changed_files).toEqual([
+      "Documents/work/nested/draft.txt",
+      ".config/app/state.json",
+      "Documents/work-notes.txt",
+    ]);
+  });
+
   it("does not lead with a dconf file whose name a title shows as a folder", () => {
     const taken = checkpointTaken(
       checkpoint([

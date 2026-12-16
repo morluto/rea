@@ -3,6 +3,7 @@ import { pngFromIdat } from "../../tests/fixtures/pngChunk.js";
 
 import { describe, expect, it } from "vitest";
 
+import { compareScreenshotRegions } from "./screenshotRegionDiff.js";
 import { comparePngScreenshots } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -15,6 +16,84 @@ import {
 } from "./webScreenshot.js";
 
 describe("PNG spatial diff", () => {
+  it("observes every full-image pixel when both images share a buffer", () => {
+    const image = { width: 2, height: 1, rgba: Buffer.alloc(8) };
+    const visits: [number, number, boolean, number][] = [];
+    compareScreenshotRegions(
+      image,
+      image,
+      0,
+      [{ x: 0, y: 0, width: 1, height: 1 }],
+      (x, y, changed, offset) => visits.push([x, y, changed, offset]),
+    );
+    expect(visits).toEqual([
+      [0, 0, false, 0],
+      [1, 0, false, 4],
+    ]);
+  });
+
+  it.each(["same bytes", "same pixels in RGB"])(
+    "preserves full-image and overlapping-region metrics for %s",
+    (encoding) => {
+      const before = artifact(
+        3,
+        2,
+        Array.from({ length: 6 }, () => [10, 20, 30, 255]).flat(),
+      );
+      const after =
+        encoding === "same bytes"
+          ? before
+          : createWebScreenshotArtifact(
+              pngFromIdat(
+                3,
+                2,
+                2,
+                deflateSync(
+                  Buffer.from([
+                    0, 10, 20, 30, 10, 20, 30, 10, 20, 30, 0, 10, 20, 30, 10,
+                    20, 30, 10, 20, 30,
+                  ]),
+                ),
+              ),
+            );
+      const regions = [
+        { x: 0, y: 0, width: 3, height: 2 },
+        { x: 1, y: 1, width: 2, height: 1 },
+        { x: 1, y: 1, width: 2, height: 1 },
+      ];
+      const result = comparePngScreenshots(
+        compareWebScreenshotsInputSchema.parse({
+          before,
+          after,
+          regions,
+          include_diff_image: true,
+        }),
+      );
+      expect(result).toMatchObject({
+        status: "identical",
+        compared_pixels: 6,
+        changed_pixels: 0,
+        changed_ratio: 0,
+        maximum_channel_delta: 0,
+        mean_absolute_channel_delta: 0,
+        changed_bounds: null,
+      });
+      expect(result).not.toHaveProperty("diff_image");
+      expect(result.region_diffs).toEqual(
+        regions.map((region) => ({
+          region,
+          status: "identical",
+          compared_pixels: region.width * region.height,
+          changed_pixels: 0,
+          changed_ratio: 0,
+          maximum_channel_delta: 0,
+          mean_absolute_channel_delta: 0,
+          changed_bounds: null,
+        })),
+      );
+    },
+  );
+
   it("locates disjoint changes and compares overlapping and unchanged regions independently", () => {
     const pixels = Array.from({ length: 24 }, () => [0, 0, 0, 255]).flat();
     const changed = [...pixels];

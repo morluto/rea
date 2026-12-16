@@ -682,3 +682,36 @@ it.each([
     expect(deleted).toEqual([]);
   },
 );
+
+it.each([
+  ["conflicting", "1", "3"],
+  ["identical", "3", "3"],
+] as const)(
+  "rejects duplicate cache families with %s keep keys before reads or deletes",
+  async (_label, first, second) => {
+    const family = "rea-static-v1-Linux-X64-";
+    const page = [1, 2, 3].map((id) =>
+      cache(id, family + id, "2026-10-20T0" + id + ":00:00Z"),
+    );
+    const removed: number[] = [];
+    let reads = 0;
+    await expect(
+      retainCaches({
+        repository: "fixture/rea",
+        families: [
+          { prefix: family, keepKey: family + first },
+          { prefix: family, keepKey: family + second },
+        ],
+        request: async () => {
+          reads++;
+          return { total_count: page.length, actions_caches: page };
+        },
+        deleteCache: async (id) => {
+          removed.push(id);
+        },
+      }),
+    ).rejects.toThrow("Duplicate cache retention prefix");
+    expect(removed).toEqual([]);
+    expect(reads).toBe(0);
+  },
+);

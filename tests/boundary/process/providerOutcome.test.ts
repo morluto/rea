@@ -105,8 +105,6 @@ it("reads a refused launch with the operating system's code", async () => {
 it.skipIf(process.platform === "win32")(
   "reads a real oversized argument list as an argument-list launch failure",
   async () => {
-    // One 4 MiB argument exceeds the POSIX launch limit (ARG_MAX on macOS,
-    // MAX_ARG_STRLEN on Linux), so the operating system refuses the exec.
     const outcome = await outcomeOf(
       { ...node(""), arguments: ["-e", "", "x".repeat(4 * 1024 * 1024)] },
       { timeoutMs: 10_000, diagnosticBytes: 1024 },
@@ -238,7 +236,6 @@ it("observes a JVM out-of-memory report past the retained output budget", async 
     kind: "runtime-exhausted",
     exhaustion: { runtime: "jvm", area: "heap", stream: "stderr" },
   });
-  // Without the runtime opt-in the same output is only an overflow.
   const unscanned = await runOwnedCommand(node(script), {
     timeoutMs: 10_000,
     diagnosticBytes: 64,

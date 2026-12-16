@@ -412,7 +412,6 @@ it("keeps the LEB mapping private to the reader", async () => {
     const kernel = entries.find((entry) => entry.path === "volumes/kernel");
     expect(kernel).toBeDefined();
     expect(kernel).not.toHaveProperty("volume");
-    // Rewriting what a caller can reach does not move the bytes open() reads.
     Object.assign(kernel!, { volume: { ranges: [] } });
     const bytes = await buffer(await reader.open(kernel!));
     expect(bytes.equals(UBI_FIXTURE_KERNEL)).toBe(true);

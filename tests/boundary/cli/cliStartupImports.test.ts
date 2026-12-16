@@ -169,7 +169,6 @@ const HEAVY_SHARED_MODULES = [
   ...DEFERRED_IMPORTS,
 ] as const;
 
-// Report each resolved deferred package on stderr without changing resolution.
 interface ImportMarker {
   readonly name: string;
   readonly path: string;
@@ -702,7 +701,6 @@ describe("Bundled heavy startup controls", () => {
     );
     expect(inspectResolved).not.toContain("analysis-view-service");
 
-    // Exercise resolveEvidenceSource -> resolveArtifactComparisonEvidence on non-summary files.
     const compareInput = join(dir, "compare.json");
     await writeFile(
       compareInput,

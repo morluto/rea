@@ -29,12 +29,6 @@ import {
 } from "./machoLoadCommands.js";
 import { readByteSourceSlice, type ByteSource } from "../byteSource.js";
 
-/**
- * The bytes carry no Mach-O magic, so they are not a Mach-O image at all: an
- * ELF, PE or other file. That is outside this reader, not a broken Mach-O, so
- * it is `unrecognized`; a recognized header that fails to parse stays
- * malformed or truncated.
- */
 export const notMachoImage = (): BinaryFormatFailure =>
   new BinaryFormatFailure(
     "unrecognized",
@@ -61,28 +55,19 @@ const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
   return table;
 };
 
-/** Read thin Mach-O images, retaining the slice's exact file-backed mappings. */
 export const readMachoImage = (
   bytes: Buffer,
   structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
 ): Extract<BinaryContainer, { format: "macho" }> =>
   readMachoImageCore(bytes, bytes.length, structureBytes);
 
-/** One framed load command handed to a reader's visitor during the shared walk. */
 export interface MachoLoadCommandVisit {
   readonly command: number;
   readonly size: number;
-  /** The whole command, `cmdsize` bytes from its `cmd` field. A view, not a copy. */
   readonly body: Buffer;
-  /** Byte order of the image, so a visitor decodes fields without the result. */
   readonly littleEndian: boolean;
 }
 
-/**
- * Same thin Mach-O header and section read over a random-access source without
- * buffering the full image. `visit` sees every framed load command during the
- * one shared walk, so a consumer needing other commands does not walk again.
- */
 export const readMachoImageFromReader = async (
   source: ByteSource,
   structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,

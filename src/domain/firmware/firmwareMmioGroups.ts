@@ -1,3 +1,4 @@
+import { compareBigInt as compareBigints } from "../compareBigInt.js";
 import { boundedList } from "../boundedList.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
@@ -138,9 +139,6 @@ export const maxUnnamedGroupBytes = (nameBytes: number): number =>
     SAMPLE_ADDRESS_DISPLAY_COUNT,
     [],
   );
-
-const compareBigints = (a: bigint, b: bigint): number =>
-  a < b ? -1 : a > b ? 1 : 0;
 
 /**
  * Group MMIO accesses by CMSIS-SVD peripheral, architectural block, or 4 KiB

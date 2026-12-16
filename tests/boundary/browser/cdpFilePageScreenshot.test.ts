@@ -80,7 +80,6 @@ const unrelatedFileIo = async (directory: string): Promise<void> => {
 
 describe("file: page scope keys", () => {
   it("names a host-less file URL by its path, ignoring query and fragment", () => {
-    // The platform's own absolute path: a drive letter on Windows.
     const path = resolve("/tmp/a b.html");
     expect(fileUrlScopeKey(`${pathToFileURL(path).href}?x=1#top`)).toBe(
       fileScopeKey(path),
@@ -140,7 +139,6 @@ describe("file: page listing", () => {
     expect(allowed.excluded.unsupported_url).toBe(
       without.excluded.unsupported_url - 1,
     );
-    // HTTP(S) pages are still listed beside the allowed file.
     expect(allowed.targets).toContainEqual(
       expect.objectContaining({ target_id: "allowed-page" }),
     );
@@ -226,7 +224,6 @@ describe("file: page screenshots", () => {
       signal: controller.signal,
       progress: {
         report: async ({ terminal }) => {
-          // The capture has finished; only hashing remains.
           if (terminal === true) controller.abort();
         },
       },
@@ -234,7 +231,6 @@ describe("file: page screenshots", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisCancelledError");
-    // The finished screenshot is kept with the cancellation.
     expect(result.error.partialObservation).toMatchObject({
       target: { target_id: "electron-page", url: page.url },
       artifact: { media_type: "image/png" },
@@ -381,7 +377,6 @@ describe("file: page screenshots", () => {
     const result = await capture(browser.endpoint, [page.path]);
     expect(result.ok).toBe(false);
     if (!result.ok)
-      // Leaving the allowed file is a scope refusal, as for an origin.
       expect(projectAnalysisError(result.error).details).toMatchObject({
         reason: "target_not_allowed",
       });
@@ -489,7 +484,6 @@ it("retries retained page files before admitting another capture", async () => {
       provider,
     );
     expect(recovered.ok).toBe(true);
-    // One retained close and one close for the newly admitted capture.
     expect(selectedCloses).toBe(4);
   } finally {
     refuseClose = false;

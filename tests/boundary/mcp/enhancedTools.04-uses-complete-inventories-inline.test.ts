@@ -28,7 +28,6 @@ import { observed as ok } from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
-// These fixtures exercise composition for providers without a native overview.
 const connect = (analysis: AnalysisOperationPort) =>
   connectTool({
     execute: (operation, parameters, options) =>
@@ -474,7 +473,6 @@ describe("enhanced MCP binary overview", () => {
 });
 
 describe("enhanced MCP inventory validation", () => {
-  // Injected provider successes verify public MCP composition, not real-provider behavior.
   it.each(["list_procedures", "list_strings"] as const)(
     "rejects malformed successful %s inventory without manufacturing overview counts",
     async (operation) => {

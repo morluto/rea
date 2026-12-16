@@ -1,3 +1,4 @@
+import { hex16Literal as flagsHex } from "../domain/hex16Literal.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   readFieldDefinitionName,
@@ -60,9 +61,6 @@ interface MethodCore {
  * - Flags     0x2000 (<< 16 = 0x2000_0000): PinvokeImpl
  */
 const NATIVE_METHOD_FLAGS_MASK = 0x2000_1007;
-
-const flagsHex = (value: number): string =>
-  `0x${value.toString(16).padStart(4, "0")}`;
 
 export const parseModuleRefs = (
   bytes: Buffer,

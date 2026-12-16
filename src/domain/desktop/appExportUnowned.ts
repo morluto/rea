@@ -6,7 +6,6 @@ import {
   STATE_PATH_INPUTS_MARKDOWN,
 } from "./buildCapture.js";
 import { versionAt, type DesktopStatePath } from "./desktopState.js";
-import { isWithinAny } from "./desktopStateDiff.js";
 import {
   isLockName,
   siblingLockTargets,
@@ -175,6 +174,7 @@ const fromHome = (path: string, home: string): string => {
  * file's folder is not one, since a lock holds nothing to retain, so
  * Poedit's `~/poedit.lock` does not make the home such a folder.
  */
+
 export const unretainedOpenedDirectories = (
   opened: readonly string[],
   {
@@ -187,6 +187,7 @@ export const unretainedOpenedDirectories = (
     readonly stateDirectories: readonly string[];
   },
 ): readonly string[] => {
+  const retained = withinRoots(contentRoots);
   const relativeStates = stateDirectories
     .map((path) => relativeHomePath(path, home))
     .filter((path): path is string => path !== null);
@@ -199,7 +200,7 @@ export const unretainedOpenedDirectories = (
       opened
         .filter((path) => !isLock(path))
         .map((path) => path.slice(0, path.lastIndexOf("/")) || "/")
-        .filter((folder) => !isWithinAny(folder, contentRoots)),
+        .filter((folder) => !retained(folder)),
     ),
   ];
 };
@@ -224,10 +225,9 @@ export const heldOpenLimitation = (
   seedFiles: readonly { readonly seed: string; readonly source: string }[],
 ): string | undefined => {
   if (directories.length === 0) return undefined;
+  const held = withinRoots(directories);
   const there = seedFiles
-    .filter((file) =>
-      directories.some((folder) => isWithinAny(file.source, [folder])),
-    )
+    .filter((file) => held(file.source))
     .map((file) => file.seed);
   return `The application held files open in ${counted(directories.map((directory) => fromHome(directory, home)))}, whose content from before the capture was not retained: a file there is seeded only when the capture retained it, such as one written during the capture; the seed holds ${there.length === 0 ? "none" : listed(there, false)} from there.`;
 };
@@ -310,6 +310,7 @@ export const leftOutFiles = (
   selectedFiles: readonly string[] = [],
 ) => {
   const recorded = new Set(files.keys());
+  const selected = new Set(selectedFiles);
   const besideRecordedFile = (home: string) => {
     const folder = parentPath(home);
     return siblingLockTargets(home).some((locked) =>
@@ -317,10 +318,7 @@ export const leftOutFiles = (
     );
   };
   const isLeftOut = (home: string) => {
-    if (
-      !isLockFile(home, stateDirectories, recorded) ||
-      selectedFiles.includes(home)
-    )
+    if (!isLockFile(home, stateDirectories, recorded) || selected.has(home))
       return false;
     // A lock named for a file beside it is the app's, even when a title made it a document. A document that merely ends in `.lock` stays.
     return besideRecordedFile(home) || files.get(home)?.role !== "document";
@@ -373,3 +371,13 @@ export const unownedReadmeNotes = (
   ]
     .map((line) => `\n${line}`)
     .join("");
+
+/** Index exact roots and both spellings of slash boundaries for repeated containment queries. */
+const withinRoots = (roots: readonly string[]) => {
+  const exact = new Set(roots);
+  return (path: string) =>
+    exact.has(path) ||
+    slashPrefixes(path).some(
+      (prefix) => exact.has(prefix) || exact.has(prefix + "/"),
+    );
+};

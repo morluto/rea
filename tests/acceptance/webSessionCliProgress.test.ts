@@ -181,7 +181,6 @@ processTest(
     expect(result.updates.every(({ terminal }) => terminal !== true)).toBe(
       true,
     );
-    // A malformed CDP frame after arming is a protocol failure, not an end.
     expect(JSON.parse(result.stdout)).toMatchObject({
       code: "unreadable_output",
       category: "execution_failure",

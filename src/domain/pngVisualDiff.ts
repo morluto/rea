@@ -94,7 +94,9 @@ export const comparePngScreenshots = ({
         SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
     );
   const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
+  const after = beforePlan.bytes.equals(afterPlan.bytes)
+    ? before
+    : decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
@@ -115,18 +117,22 @@ export const comparePngScreenshots = ({
     before.height,
     outputs.region_cell_pixels,
   );
-  const diffImage = outputs.include_diff_image
-    ? new DiffImageWriter(before.width, before.height)
-    : undefined;
+  const sharedPixels = before.rgba === after.rgba;
+  const diffImage =
+    outputs.include_diff_image && !sharedPixels
+      ? new DiffImageWriter(before.width, before.height)
+      : undefined;
   const metrics = compareScreenshotRegions(
     before,
     after,
     input.channel_threshold,
     input.regions,
-    (x, y, changed, offset) => {
-      if (changed) grid.record(x, y);
-      diffImage?.pixel(x, y, changed, after.rgba, offset);
-    },
+    sharedPixels
+      ? undefined
+      : (x, y, changed, offset) => {
+          if (changed) grid.record(x, y);
+          diffImage?.pixel(x, y, changed, after.rgba, offset);
+        },
   );
   const context = {
     before: dimensions(before),

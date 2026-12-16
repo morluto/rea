@@ -34,7 +34,6 @@ export const webSourceLocationRequestSchema = presentRootDiscriminator(
   "detail",
 );
 
-/** Local captured-script publication contracts shared by CLI and MCP. */
 export const WEB_SCRIPT_TOOL_CONTRACTS = [
   {
     name: "trace_web_source_location",

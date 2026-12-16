@@ -51,7 +51,6 @@ it("preserves locked runtime facts and optional dependencies without mutating so
   expect(source).toEqual(before);
   // @ts-expect-error The projected manifest declares no prepare script.
   expect(packed.packageJson.scripts?.prepare).toBeUndefined();
-  // An installed package never runs prepare, so npm need not ask to allow it.
   expect(packed.packageJson).toEqual({
     name: "rea-agents",
     version: "6.8.0",
@@ -178,7 +177,6 @@ const platformLock = () => ({
       },
     } as Record<string, unknown>,
     "node_modules/xz-win32-x64": xzBinary("win32", "win digest"),
-    // A development copy of another version is hoisted; the runtime one nests.
     "node_modules/xz/node_modules/xz-linux-x64": xzBinary(
       "linux",
       "linux digest",
