@@ -68,10 +68,13 @@ export const toggledRules = (
   steady: ReadonlySet<string>,
   earlier: readonly { readonly startedBoolean: ReadonlySet<string> }[],
 ): { readonly rules: FieldRule[]; readonly later: FieldRule[] } => {
+  const byField = new Map<string, FieldRule>();
+  for (const rule of rules)
+    if (!byField.has(rule.field)) byField.set(rule.field, rule);
   const flipped = new Set(
     later.flatMap((rule) => {
       const was = ownMember(before, rule.field);
-      const held = rules.find((other) => other.field === rule.field);
+      const held = byField.get(rule.field);
       return rule.rule === "set" &&
         typeof was === "boolean" &&
         rule.value === !was &&
