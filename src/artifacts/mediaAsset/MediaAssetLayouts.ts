@@ -296,11 +296,9 @@ export const oggOpusLayout = async (
 
     if (headPage === undefined) {
       headPage = page;
-      headPacket = Buffer.from(
-        page.payload.subarray(
-          0,
-          Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
-        ),
+      headPacket = page.payload.subarray(
+        0,
+        Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
       );
       at = retainPage(page);
       if (page.granule !== 0n)
