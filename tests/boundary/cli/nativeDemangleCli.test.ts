@@ -1,17 +1,15 @@
-import { execFile } from "node:child_process";
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { describe, expect } from "vitest";
+import { describe, expect, onTestFinished } from "vitest";
 
 import { evidenceResultOf } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { demangleSwiftSchema } from "../../../src/domain/native/nativeInspection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const demangledSchema = evidenceResultOf(demangleSwiftSchema);
-const execute = promisify(execFile);
 
 const environment = {
   REA_LOG_LEVEL: "silent",
@@ -23,6 +21,15 @@ const evidenceTarget = async () => {
   const path = join(await createTestTempDirectory("rea-demangle-"), "tool");
   await copyFile("/usr/bin/true", path);
   return path;
+};
+
+const openDemanglingSession = async (cli: TestCli, target: string) => {
+  const call = await cli.sharedMcpCall!();
+  await callOk(call, "open_binary", { path: target });
+  onTestFinished(async () => {
+    await callOk(call, "close_binary");
+  });
+  return call;
 };
 
 describe("Swift demangling CLI with line-terminator characters", () => {
@@ -105,10 +112,7 @@ describe.skipIf(process.platform !== "darwin")(
     cliTest(
       "passes option-like symbols to swift-demangle as symbols",
       async ({ cli }) => {
-        const target = await evidenceTarget();
-        const call = await cli.sharedMcpCall!();
-        const opened = await call("open_binary", { path: target });
-        expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+        const call = await openDemanglingSession(cli, await evidenceTarget());
         const called = await call("demangle_swift", {
           symbols: ["-help", "--simplified", "$s4main3FooV", "carriage\r"],
         });
@@ -145,33 +149,39 @@ describe.skipIf(process.platform !== "darwin")(
     );
 
     cliTest(
-      "reports undecodable symbols with any Swift mangling prefix as invalid",
-      async ({ cli }) => {
+      "compares valid and undecodable Swift symbols through CLI and MCP",
+      async ({ cli, processes }) => {
         const target = await evidenceTarget();
-        const call = await cli.sharedMcpCall!();
-        const opened = await call("open_binary", { path: target });
-        expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+        const call = await openDemanglingSession(cli, target);
         // Embedded Swift ($e) decoding depends on the installed toolchain, so
         // only manglings every supported demangler decodes are expected valid.
         const decodable = ["_T0", "$S", "_$S"];
         const prefixes = [...decodable, "$e", "_$e"];
 
-        const called = await call("demangle_swift", {
-          symbols: [
-            ...decodable.map((prefix) => `${prefix}4main3FooV`),
-            ...prefixes.map((prefix) => `${prefix}Bogus`),
-            "_Tprintf",
-            // Current swift-demangle prints these undecoded names as
-            // _T0Bogus, __stack_chk_fail and $strlen.
-            "__T0Bogus",
-            "___stack_chk_fail",
-            "strlen",
-          ],
+        const inputs = [
+          ...decodable.map((prefix) => `${prefix}4main3FooV`),
+          ...prefixes.map((prefix) => `${prefix}Bogus`),
+          "_Tprintf",
+          // Current swift-demangle prints these undecoded names as
+          // _T0Bogus, __stack_chk_fail and $strlen.
+          "__T0Bogus",
+          "___stack_chk_fail",
+          "strlen",
+        ];
+        const called = await callOk(call, "demangle_swift", {
+          symbols: inputs,
         });
-        expect(called.isError, JSON.stringify(called.content)).not.toBe(true);
         const result = demangledSchema.parse(
           called.structuredContent,
         ).normalized_result;
+        const cliResult = await cli.run({
+          arguments: ["demangle-swift", target, ...inputs, "--json"],
+          environment,
+        });
+        expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+        expect(
+          demangledSchema.parse(cliResult.json).normalized_result.symbols,
+        ).toEqual(result.symbols);
         const { symbols } = result;
         expect(symbols.map(({ status }) => status)).toEqual([
           ...decodable.map(() => "demangled"),
@@ -184,15 +194,21 @@ describe.skipIf(process.platform !== "darwin")(
         // Toolchain versions can differ in their undecoded spelling. Compare
         // retained Evidence with the actual producer instead of rewriting it
         // to match the input or requiring one toolchain's adjustment.
-        const command = result.provenance.find(
-          ({ tool }) => tool === "swift-demangle",
-        )?.command;
-        const executable = command?.[0];
-        if (executable === undefined || command === undefined)
-          throw new Error("Missing demangler command provenance");
-        const { stdout } = await execute(executable, command.slice(1));
+        const located = await processes.run("/usr/bin/xcrun", [
+          "--find",
+          "swift-demangle",
+        ]);
+        expect(located.exitCode, located.stderr).toBe(0);
+        const executable = located.stdout.trim();
+        const arguments_ = ["--compact", "--", ...inputs];
+        expect(
+          result.provenance.find(({ tool }) => tool === "swift-demangle")
+            ?.command,
+        ).toEqual([executable, ...arguments_]);
+        const direct = await processes.run(executable, arguments_);
+        expect(direct.exitCode, direct.stderr).toBe(0);
         expect(symbols.map(({ output }) => output)).toEqual(
-          stdout.replace(/\n$/u, "").split("\n"),
+          direct.stdout.replace(/\n$/u, "").split("\n"),
         );
       },
     );
