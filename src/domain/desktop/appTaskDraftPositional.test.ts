@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "../jsonValue.js";
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 import { pairMembers } from "./memberPairing.js";
-import { resolvePointer } from "./viewPointer.js";
+import { isXmlElement, resolvePointer } from "./viewPointer.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -560,4 +560,29 @@ describe("elements renamed across a long list", () => {
     );
     expect(inspected).toBe(members * 2);
   });
+
+  it.each([
+    ["1", "10", "[@id=r1001]", "[@x=10]"],
+    ["10", "1", "[@x=10]", "[@id=r1001]"],
+  ])(
+    "rechecks numbered order after a coordinate changes from %s to %s",
+    (initial, next, initialKey, nextKey) => {
+      const before = membersAt(
+        rows(3, false).replace('x="1"', `x="${initial}"`),
+        "/root/children",
+      );
+      const after = membersAt(
+        rows(3, true).replace('x="1"', `x="${initial}"`),
+        "/root/children",
+      );
+      const key = () =>
+        pairMembers(after, before, undefined, "xml").newer.keys[1];
+      expect(key()).toBe(`[name=row]${initialKey}`);
+      for (const row of [before[1], after[1]]) {
+        if (!isXmlElement(row)) throw new Error("Expected an XML row");
+        row.attributes.x = next;
+      }
+      expect(key()).toBe(`[name=row]${nextKey}`);
+    },
+  );
 });
