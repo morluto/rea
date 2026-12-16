@@ -91,7 +91,32 @@ const testCommand = (root: string, ...arguments_: string[]) =>
     { ...process.env, NO_COLOR: "1" },
   );
 
+const tracedTestCommand = (root: string, ...arguments_: string[]) =>
+  run(
+    root,
+    process.execPath,
+    ["scripts/run-development-tests.mjs", ...arguments_],
+    { ...process.env, GIT_TRACE: "1" },
+  );
+
 describe("development test runner comparison base", () => {
+  it("keeps Git diagnostics out of the changed-test revision", async () => {
+    const root = await fixture();
+    const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    const plan = await tracedTestCommand(
+      root,
+      "changed",
+      "--base",
+      "HEAD",
+      "--dry-run",
+    );
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      baseCommit: head,
+      vitestArguments: expect.arrayContaining([`--changed=${head}`]),
+    });
+    expect(plan.stderr).toContain("merge-base");
+  });
+
   it("tells a shallow checkout to deepen history when the base ref exists", async () => {
     const upstream = await fixture();
     const ancestor = (await git(upstream, "rev-parse", "HEAD")).stdout.trim();
@@ -129,7 +154,7 @@ describe("development test runner comparison base", () => {
       git(root, "rev-parse", "--verify", "origin/main"),
     ).resolves.toBeDefined();
     await expect(
-      testCommand(root, "changed", "--dry-run"),
+      tracedTestCommand(root, "changed", "--dry-run"),
     ).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining(
