@@ -792,6 +792,7 @@
 * **unknowns:** include current revision in duplicate refusals ([a25558c](https://github.com/morluto/rea/commit/a25558c24e47dd2ea316058436d339df6277f471))
 * **unknowns:** name existing_unknown_id on record_unknown duplicates ([#17121](https://github.com/morluto/rea/issues/17121)) ([5a63ac7](https://github.com/morluto/rea/commit/5a63ac77c26a253daf8b249a6cd06706627106cb))
 * **update:** drain output after progress destination closes ([#4894](https://github.com/morluto/rea/issues/4894)) ([4904619](https://github.com/morluto/rea/commit/490461938bd92cea88a8e17c48c7dde2a76f67cb))
+* **update:** release progress listeners after a synchronous write failure ([#19836](https://github.com/morluto/rea/issues/19836)) ([3249d97](https://github.com/morluto/rea/commit/3249d970e28b1d9d16199f00a57217b730c1838d))
 * **update:** report Frida native module readiness ([#7216](https://github.com/morluto/rea/issues/7216)) ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
 * **update:** report Frida readiness after verified updates ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
 * **verification:** bind client expectations to the selected runtime ([#15423](https://github.com/morluto/rea/issues/15423)) ([1d97c97](https://github.com/morluto/rea/commit/1d97c9726f25a87cc7cf4210c54c8d767b4f5508))
