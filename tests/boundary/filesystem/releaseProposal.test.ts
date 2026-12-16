@@ -73,6 +73,24 @@ it("reports a gateway error without logging the HTML response page", () => {
   );
 });
 
+it.each(["GET", "PUT"])(
+  "identifies a failed release-notes %s without including request details",
+  (method) => {
+    const failure = Object.assign(new Error(""), {
+      name: "HttpError",
+      status: 500,
+      request: {
+        method,
+        url: "https://api.github.com/repos/fixture/rea/contents/release-notes.md?ref=private-ref",
+        headers: { authorization: "secret" },
+      },
+    });
+    expect(describeReleaseProposalError(failure)).toBe(
+      `HttpError (HTTP 500, ${method} repository contents)`,
+    );
+  },
+);
+
 beforeAll(async () => {
   upstream = await import("release-please");
   githubApi = require("release-please/build/src/github-api.js");
