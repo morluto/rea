@@ -16,7 +16,6 @@ import {
 } from "../domain/evm/evmInterface.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
 
-/** Classify a raw failure the way the provider does, through EVMole's dialect. */
 const evmInterfaceFailure = (
   cause: unknown,
   context: Parameters<typeof evmFailureDialect>[0],
@@ -210,8 +209,6 @@ it("names a selected carrier that is a directory as invalid input", () => {
   });
 });
 
-// Only a path-kind reader refusal is the caller's selection; the shared
-// projection no longer treats a reader's byte-format reason as one.
 it("keeps a reader path refusal as invalid input", () => {
   const message = "Expected a regular file without a symlink: /selected.bin";
   const projected = projectAnalysisError(

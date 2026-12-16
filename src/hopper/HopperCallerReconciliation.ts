@@ -72,10 +72,6 @@ const UNAVAILABLE_REFERENCE_KIND_BYTES = jsonValueByteLength(
   UNAVAILABLE_REFERENCE_KIND,
 );
 
-/**
- * The scan budget counted compact pages. Expanded edges repeat each
- * identity, so measure that copy before allocating it.
- */
 function measureExpandedReferenceBytes(
   target: Identity,
   selectedReferences: readonly {
@@ -130,7 +126,6 @@ function measureExpandedReferenceBytes(
   return bytes;
 }
 
-/** A child bridge request is a phase of the enclosing user operation. */
 export function reconciliationChildOptions(
   options: ExecutionOptions | undefined,
 ): ExecutionOptions | undefined {
@@ -202,7 +197,6 @@ async function buildIndex(
     bytes = 0;
   const began = performance.now();
   let stop: HopperCallerScanStop = { code: "complete" };
-  // Called only after the caller's signal aborted.
   const cancelled = (): AnalysisCancelledError =>
     cancelledBy(operation, carriedReason(options?.signal?.reason));
   const fail = (
@@ -325,7 +319,6 @@ async function buildIndex(
   });
 }
 
-/** Instruction lists are a scan filter, not part of the retained caller reply. */
 const omitInstructionPayload = (value: JsonValue): JsonValue => {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return value;
@@ -334,11 +327,6 @@ const omitInstructionPayload = (value: JsonValue): JsonValue => {
   return rest;
 };
 
-/**
- * `source_procedure: "caller"` means the enclosing page item. Keep that
- * owner's address on the site so the compact record does not depend on a
- * separate inventory list or a copied identity.
- */
 const compactCallReference = (
   caller: Identity,
   edge: CompactEdge,
@@ -363,7 +351,6 @@ const compactCallReference = (
   ...(edge.call === undefined ? {} : { call: edge.call }),
 });
 
-/** One shared identity record; destinations cite addresses instead of copies. */
 const compactForwardDestinations = (
   destinations: Map<string, Destination>,
 ): JsonValue => {
@@ -402,11 +389,6 @@ type HopperAddressTargetReply =
   | HopperReply<"rea_caller_base">
   | HopperReply<"procedure_references">;
 
-/**
- * The public result for an explicit address outside every procedure: the
- * callers list for `procedure_callers`, or the reference edges without the
- * bridge's target marker for `procedure_references`.
- */
 export const projectHopperAddressReferences = (
   reply: HopperAddressTargetReply,
 ): JsonValue => {
@@ -422,7 +404,6 @@ export const hopperAddressReferencesReason = (
   return `${target.address} is outside every Hopper procedure, such as an import address-table slot, an imported name or a data label. The result is Hopper's recorded references to that address with their containing procedures; references Hopper did not record remain unknown.${"callers_complete" in reply && !reply.callers_complete ? " The caller list stopped at the bridge's reply allowance." : ""}`;
 };
 
-/** The validated native reply each reconciled operation starts from. */
 export type HopperCallerNativeReply =
   | HopperReply<"rea_caller_base">
   | HopperReply<"analyze_function">
@@ -446,7 +427,6 @@ export const reconcileHopperCallers = async (
     AnalysisError
   >
 > => {
-  // The native reply exactly as Hopper sent it, kept when it missed its contract.
   const original: JsonValue = nativeReply.ok
     ? nativeReply.value
     : nativeReply.error.reply;
@@ -502,7 +482,6 @@ export const reconcileHopperCallers = async (
     );
     return error;
   };
-  // The client validated the native reply against its method contract.
   if (!nativeReply.ok)
     return err(
       retainNative(nativeReply.error, { scan: null, destinations: null }),
@@ -512,7 +491,6 @@ export const reconcileHopperCallers = async (
   const args: Record<string, JsonValue> = {};
   if (parameters.document !== undefined) args.document = parameters.document;
   if (parameters.procedure !== undefined) args.procedure = parameters.procedure;
-  // The callers base already carries its scan target.
   const selected =
     base !== undefined
       ? ok(base)
@@ -597,10 +575,6 @@ export const reconcileHopperCallers = async (
   }
   const addresses = new Set(instructions);
   addresses.add(target.address);
-  // The index holds forward observations from the examined procedures only. A
-  // miss means none of them named the target: it adds no callers, and does
-  // not show there are none. Relationship coverage stays unknown, with the
-  // scan facts as its reason, whatever the index holds.
   const selectedDestination: Destination = index.destinations.get(
     target.address,
   ) ?? { callers: new Map(), references: [] };

@@ -137,7 +137,6 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
             `<node TEXT="${text ?? ""}" ID="${id ?? ""}" CREATED="1793955120032" MODIFIED="1793955121800"/>`,
         )
         .join("")}</node><node TEXT="Food" ID="ID_523079613"/></node></map>`;
-    // The trip, the map's one root node, holds its id as a hold against another root node.
     const TRIP = "/root/children/[name=node][@ID=ID_1360674148]";
     const tent = ["Tent", "ID_1749680464"];
     const bags = ["Sleeping bags", "ID_1227863932"];
@@ -170,7 +169,6 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
         equals: 3,
       },
     ]);
-    // Another save of the same edit gives the node another id and times.
     const solved = map([tent, bags, ["Water filter", "ID_1048576333"]]);
     expect(passing(FILE, xml(solved), added.suggested)).toEqual([true, true]);
   });

@@ -154,8 +154,22 @@ rather than `complete`, and the summary descriptor counts cover only the
 decoded prefix. The header and the stored-range children are still reported.
 `descriptor_failure` is null when every descriptor decodes. Coverage is
 `complete` only when every descriptor decodes and the major version is
-supported. An unsupported major version leaves coverage `unknown` even when
-every descriptor decodes.
+supported, and any trailing bytes have been verified as NUL padding. An
+unsupported major version leaves coverage `unknown` even when every descriptor
+decodes.
+
+The reader checks trailing padding in chunks of at most 65,536 bytes, up to
+the selected `artifact_limits.android_vbmeta.auxiliary_block_bytes` allowance.
+Verified NUL padding adds no limitation. A non-NUL byte or an exhausted scan
+leaves coverage `unknown`, with the count and starting offset of the remaining
+unexplained bytes. Parsed descriptors and stored children remain available.
+Raise that existing allowance to inspect a longer tail. The image is not
+refused merely because its padding exceeds the allowance.
+
+[`avbtool` from Android 16 r4](https://android.googlesource.com/platform/external/avb/+/refs/tags/android-16.0.0_r4/avbtool.py)
+writes NUL bytes for `--padding_size`. Treating verified NUL padding as
+explained bytes, and other or unexamined bytes as unknown coverage, is REA's
+inventory policy; it does not establish signature validity.
 
 ## Verification scope
 

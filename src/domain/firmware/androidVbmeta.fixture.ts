@@ -9,7 +9,6 @@ import { DEFAULT_ANDROID_VBMETA_READER_LIMITS } from "../artifactReaderLimits.js
 
 const DEFAULTS = DEFAULT_ANDROID_VBMETA_READER_LIMITS;
 
-/** Public key bytes shared by the image and its chain-partition descriptor. */
 export const SAMPLE_PUBLIC_KEY = Buffer.from("vbmeta-test-public-key");
 export const SAMPLE_PUBLIC_KEY_METADATA = Buffer.from("pkmd-bytes");
 export const SAMPLE_RELEASE = "avbtool 1.2.0";
@@ -53,7 +52,6 @@ const fixedText = (text: string, size: number): Buffer => {
   return out;
 };
 
-/** One descriptor: tag, 8-byte-aligned body, and the 16-byte header. */
 export const androidVbmetaDescriptor = (
   tag: number | bigint,
   body: Buffer,
@@ -136,7 +134,6 @@ const chainBody = (publicKey: Buffer = SAMPLE_PUBLIC_KEY): Buffer => {
   return Buffer.concat([fixed, name, publicKey]);
 };
 
-/** Header fields a caller can set without synthesizing the blocks. */
 export interface AndroidVbmetaHeaderFields {
   readonly major?: number;
   readonly minor?: number;
@@ -160,7 +157,6 @@ export interface AndroidVbmetaHeaderFields {
   readonly reserved?: Buffer;
 }
 
-/** A 256-byte header. Unset sizes are zero and the release string is empty. */
 export const androidVbmetaHeader = (
   fields: AndroidVbmetaHeaderFields = {},
 ): Buffer => {
@@ -205,12 +201,6 @@ export interface AndroidVbmetaImageParts {
   readonly header?: AndroidVbmetaHeaderFields;
 }
 
-/**
- * A consistent image: authentication is hash then signature, and the auxiliary
- * block is the public key, its metadata, then the descriptor table. Empty
- * blocks stay size 0 rather than a 64-byte pad. Header fields merge over the
- * synthesized sizes, so a caller that sets a size must also supply the bytes.
- */
 export const buildAndroidVbmeta = (
   parts: AndroidVbmetaImageParts = {},
 ): Buffer => {
@@ -248,7 +238,6 @@ export const buildAndroidVbmeta = (
   ]);
 };
 
-/** One of each descriptor, with the same public key in the header and chain. */
 export const sampleAndroidVbmeta = (): Buffer => {
   const descriptors = Buffer.concat([
     androidVbmetaDescriptor(
@@ -280,10 +269,6 @@ export const sampleAndroidVbmeta = (): Buffer => {
   });
 };
 
-/**
- * A property and a hashtree descriptor, then a hash descriptor whose algorithm
- * field is not NUL-terminated, then a kernel command line the walk never reaches.
- */
 export const androidVbmetaMalformedLaterDescriptor = (): Buffer => {
   const brokenHash = hashBody();
   brokenHash.fill(0xff, 8, 40);
@@ -300,10 +285,6 @@ export const androidVbmetaMalformedLaterDescriptor = (): Buffer => {
   });
 };
 
-/**
- * 4097 empty unknown descriptors, one past the default descriptor-count
- * admission. The whole image is 65,856 bytes.
- */
 export const ANDROID_VBMETA_OVERFLOW_DESCRIPTORS =
   DEFAULTS.descriptor_count + 1;
 export const androidVbmetaDescriptorCountOverflow = (): Buffer => {
@@ -314,7 +295,6 @@ export const androidVbmetaDescriptorCountOverflow = (): Buffer => {
   return buildAndroidVbmeta({ descriptorBytes: table });
 };
 
-/** Small byte-format refusals for the public artifact adapters. */
 export const androidVbmetaRefusals = () =>
   [
     {
@@ -354,7 +334,6 @@ export const androidVbmetaRefusals = () =>
     },
     {
       name: "authentication-over-cap",
-      // Fully present, so only the admission budget refuses it.
       bytes: Buffer.concat([
         androidVbmetaHeader({
           authenticationDataBlockSize: DEFAULTS.authentication_block_bytes + 64,

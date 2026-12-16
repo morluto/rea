@@ -231,7 +231,6 @@ describe("Intel HEX lines, termination and limits", () => {
       metadata: { line_count: 5, record_count: 2 },
       regions: [{ start: 0x30, firstLine: 2, lastLine: 2 }],
     });
-    // A final record without a line ending still decodes.
     expect(image(":00000001FF").terminated).toBe(true);
   });
 

@@ -22,16 +22,9 @@ const range = z.strictObject({ offset: uint, bytes: uint });
 const hex = z.string().regex(/^[0-9a-f]*$/u);
 const crc32Hex = z.string().regex(/^[0-9a-f]{8}$/u);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_KERNEL_MODULE_FILE_BYTES = 536870912;
-/**
- * Hard ceiling on decoded .modinfo, __versions, CONFIG_EXTENDED_MODVERSIONS,
- * __ksymtab_strings entries plus listed file-backed __ksymtab*
- * sections combined.
- */
 export const MAX_INSPECT_KERNEL_MODULE_ENTRIES = 65536;
 
-/** Per-call read and entry budgets for kernel module inspection. */
 export const KERNEL_MODULE_READ_BUDGETS: ElfReadBudgets = {
   max_file_bytes: {
     unit: "bytes",
@@ -46,14 +39,9 @@ export const KERNEL_MODULE_READ_BUDGETS: ElfReadBudgets = {
     default_value: 8192,
   },
 };
-/** Default per-field retention budgets; omission does not establish malformed syntax. */
 export const DEFAULT_KERNEL_MODULE_KEY_BYTES = 256;
 export const DEFAULT_KERNEL_MODULE_VALUE_BYTES = 4096;
 
-/**
- * The per-call control that omitted .modinfo key or value text, named by its
- * contract field; each adapter names the option that sets it.
- */
 export const kernelModuleModinfoLimit = (
   field: "key" | "value",
   selectedBytes: number,
@@ -70,27 +58,12 @@ export const kernelModuleModinfoLimit = (
       : DEFAULT_KERNEL_MODULE_VALUE_BYTES,
   applies_at: "next_call",
 });
-/**
- * Retained __ksymtab* section-name length. Longer names stay listed with a
- * null name and are not copied into the result.
- */
 export const MAX_KERNEL_MODULE_SECTION_NAME_BYTES = 256;
-/** Inline raw-entry hex ceiling. Longer entries keep only their SHA-256. */
 export const MAX_KERNEL_MODULE_RAW_BYTES = 4096;
-/**
- * `struct modversion_info` is `unsigned long crc` plus
- * `char name[64 - sizeof(unsigned long)]`, so every entry is 64 bytes.
- * ELF32 stores a u32 CRC and a 60-byte name. ELF64 stores a u64
- * unsigned long and a 56-byte name.
- */
 export const KERNEL_MODULE_VERSION_ENTRY_BYTES = 64;
-/** Fixed CRC width for CONFIG_EXTENDED_MODVERSIONS __version_ext_crcs. */
 export const KERNEL_MODULE_CRC32_ENTRY_BYTES = 4;
-/** `struct module_signature` is 12 bytes, with sig_len big-endian. */
 export const MODULE_SIGNATURE_INFO_BYTES = 12;
-/** Trailer magic, including the trailing newline, from MODULE_SIG_STRING. */
 export const MODULE_SIGNATURE_MAGIC = "~Module signature appended~\n";
-/** `PKEY_ID_PKCS7` from the kernel public-key identifier enum. */
 export const MODULE_SIGNATURE_PKCS7_ID_TYPE = 2;
 
 export const KERNEL_MODULE_APPLICABILITY = [
@@ -205,7 +178,6 @@ const modinfoSchema = z.strictObject({
   sha256: digestSchema.nullable(),
   entries: z.array(modinfoEntrySchema),
   reason: z.enum(KERNEL_MODULE_MODINFO_SECTION_REASONS).nullable(),
-  /** The request parameters that omitted key or value text, when any did. */
   omission_limits: z
     .array(analysisParameterLimitSchema)
     .min(1)
@@ -271,14 +243,12 @@ const extendedVersionsSchema = z.strictObject({
 const thisModuleSchema = z.strictObject({
   status: z.enum(["present", "absent", "unknown", "unsupported"]),
   location: range.nullable(),
-  /** `struct module` changes with the kernel version and is not decoded. */
   layout: z.literal("unknown"),
 });
 
 const sizedSectionSchema = z.strictObject({
   status: z.enum(["present", "absent", "unknown"]),
   location: range.nullable(),
-  /** Observed file-backed size. Null when the section is not file-backed. */
   bytes: uint.nullable(),
   compressed: z.boolean().nullable(),
 });
@@ -364,7 +334,6 @@ const signatureSchema = z.strictObject({
   reason: z.enum(KERNEL_MODULE_SIGNATURE_REASONS).nullable(),
 });
 
-/** Complete bounded inspection of one relocatable Linux kernel module. */
 export const inspectKernelModuleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF kernel module or a compressed .ko container",
@@ -396,10 +365,6 @@ export const inspectKernelModuleInputSchema = z.strictObject({
     ),
 });
 
-/**
- * Observed kernel-module metadata. ET_REL images are applicable. Other ELF
- * types are not applicable. gzip, xz, and zstd containers are unsupported.
- */
 export const kernelModuleSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]).nullable(),

@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import {
   isHostLimitFailure,
   ParseFailureError,
@@ -281,7 +282,7 @@ const decodeInterfaceBuilderBundle = async (
         });
       } catch (cause: unknown) {
         decodeBudget.release(plistReservation);
-        if (input.signal?.aborted === true) throw cause;
+        if (isAborted(input.signal)) throw cause;
         if (cause instanceof ArtifactReaderFailure) throw cause;
         if (cause instanceof InternalInvariantError) throw cause;
         if (
