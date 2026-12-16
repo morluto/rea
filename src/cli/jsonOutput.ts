@@ -49,10 +49,19 @@ export const writeOutputText = (
   part: string,
 ): Promise<void> =>
   new Promise((resolve, reject) => {
-    const onError = (cause: unknown): void => reject(cause);
+    const onClose = (): void => {
+      destination.off("error", onError);
+      reject(new Error("Output closed before the write was acknowledged"));
+    };
+    const onError = (cause: unknown): void => {
+      destination.off("close", onClose);
+      reject(cause);
+    };
+    destination.once("close", onClose);
     destination.once("error", onError);
     try {
       destination.write(part, (cause) => {
+        destination.off("close", onClose);
         if (cause) {
           setImmediate(() => destination.off("error", onError));
           reject(cause);
@@ -62,6 +71,7 @@ export const writeOutputText = (
         }
       });
     } catch (cause: unknown) {
+      destination.off("close", onClose);
       destination.off("error", onError);
       reject(cause);
     }
