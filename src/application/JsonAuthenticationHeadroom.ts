@@ -5,8 +5,6 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 const AUTHENTICATION_COPIES = 2;
-// Storage charges two bytes per input code unit and covers JSON delimiters and
-// scalar spellings. Each input code unit can escape to at most six code units.
 const MAX_JSON_UTF16_EXPANSION = 6;
 
 export const estimateJsonArrayScalarEntry = (
