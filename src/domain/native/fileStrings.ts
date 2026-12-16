@@ -286,35 +286,42 @@ export const createFileStringScanner = (options: {
   }
   for (const encoding of ["utf-16le", "utf-16be"] as const) {
     if (!options.encodings.includes(encoding)) continue;
-    for (const parity of [0, 1]) {
-      let run: Run | undefined;
-      let first: number | undefined;
-      lanes.push({
-        push(byte, offset) {
-          if (offset % 2 === parity) {
-            first = byte;
-            return;
-          }
-          if (first === undefined) return;
-          const unit =
-            encoding === "utf-16le" ? first | (byte << 8) : (first << 8) | byte;
-          first = undefined;
+    const runs: [Run | undefined, Run | undefined] = [undefined, undefined];
+    const pending: [number | undefined, number | undefined] = [
+      undefined,
+      undefined,
+    ];
+    const littleEndian = encoding === "utf-16le";
+    lanes.push({
+      push(byte, offset) {
+        // A byte starts one alignment and completes the other.
+        const starts = offset % 2 === 0 ? 0 : 1;
+        const completes = starts === 0 ? 1 : 0;
+        const first = pending[completes];
+        pending[starts] = byte;
+        if (first === undefined) return;
+        pending[completes] = undefined;
+        const unit = littleEndian ? first | (byte << 8) : (first << 8) | byte;
+        const start = offset - 1;
+        if (printableUtf16Unit(unit)) {
           const cut =
-            offset - 1 === windowStart + 1 && windowStart % 2 !== parity;
-          if (printableUtf16Unit(unit))
-            append((run ??= begin(offset - 1, cut)), unit, 2);
-          else run = close(run, encoding);
-        },
-        end() {
+            start === windowStart + 1 && windowStart % 2 !== completes;
+          append((runs[completes] ??= begin(start, cut)), unit, 2);
+        } else runs[completes] = close(runs[completes], encoding);
+      },
+      end() {
+        for (const parity of [0, 1] as const) {
+          const run = runs[parity];
           const split =
-            first !== undefined &&
+            pending[parity] !== undefined &&
             run !== undefined &&
             run.start + run.bytes === windowEnd - 1;
-          first = undefined;
-          run = close(run, encoding, split);
-        },
-      });
-    }
+          pending[parity] = undefined;
+          runs[parity] = close(run, encoding, split);
+          if (overflow !== undefined) break;
+        }
+      },
+    });
   }
 
   return {
