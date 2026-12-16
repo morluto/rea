@@ -98,6 +98,8 @@
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
+- Speed up package verification by fetching locked platform archives in one npm command and checking every digest before extraction.
+
 - Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
 
 - Report bytes outside .NET resource value encodings as unknown coverage while retaining member bytes and opaque serialized values. [#20190](https://github.com/morluto/rea/pull/20190) Thanks @Plastic-time.
