@@ -82,7 +82,10 @@ const listReferenceRule = (
   body: JsonObject,
   named: (id: string) => readonly StateEntity[],
 ): ReferenceRule | undefined => {
-  if (value.length === 0 || !value.every(isObject)) return undefined;
+  const first = value[0];
+  if (!isObject(first)) return undefined;
+  const recorded = Object.keys(first);
+  if (recorded.length === 0) return undefined;
   // A list field is named for its items, as `tags` beside `tagIds`.
   const stems = new Set([stemOf(field), stemOf(field).replace(/s$/u, "")]);
   const members = Object.entries(body).filter(
@@ -94,30 +97,23 @@ const listReferenceRule = (
   if (members.length !== 1) return undefined;
   const [member, sent] = members[0]! as [string, JsonValue[]];
   const types = new Set<string>();
+  let fieldSet: ReadonlySet<string> | undefined;
   for (const [index, element] of value.entries()) {
+    if (!isObject(element)) return undefined;
+    if (index > 0) {
+      // Compare only the enumerable own fields, keeping the first element's order.
+      const fields = Object.keys(element);
+      if (fields.length !== recorded.length) return undefined;
+      const expected = (fieldSet ??= new Set(recorded));
+      if (fields.some((name) => !expected.has(name))) return undefined;
+    }
     const id = scalarText(sent[index]);
     const held = id === undefined ? [] : named(id);
-    const match = held.filter((entity) =>
-      projects(element as JsonObject, entity.fields),
-    );
+    const match = held.filter((entity) => projects(element, entity.fields));
     if (match.length !== 1) return undefined;
     types.add(match[0]!.type);
   }
   if (types.size !== 1) return undefined;
-  // Every recorded element must list the same fields. A union would add a key one element omitted, and an empty object lists none.
-  const [recorded, ...rest] = value.map((element) =>
-    Object.keys(element as JsonObject),
-  );
-  if (
-    recorded === undefined ||
-    recorded.length === 0 ||
-    rest.some(
-      (fields) =>
-        fields.length !== recorded.length ||
-        fields.some((field) => !recorded.includes(field)),
-    )
-  )
-    return undefined;
   return {
     field,
     rule: "reference",
