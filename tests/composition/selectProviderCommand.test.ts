@@ -83,8 +83,6 @@ describe("selectProviderCommand on Windows", () => {
         "win32",
         windowsLookup([file]),
       )();
-      // CreateProcessW never appends an extension, so the selection must name
-      // the file itself; PATHEXT may spell its extension in another case.
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.toLowerCase()).toBe(file.toLowerCase());

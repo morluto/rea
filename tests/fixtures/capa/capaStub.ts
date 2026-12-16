@@ -8,7 +8,6 @@ import {
 } from "../../../src/capa/CapaMatchesProvider.js";
 import { ok } from "../../../src/domain/result.js";
 
-/** A capa 7 result document with one listed rule and one library rule. */
 export const CAPA_STUB_DOCUMENT = {
   meta: {
     version: "7.4.0",
@@ -62,10 +61,6 @@ export const CAPA_STUB_DOCUMENT = {
   },
 };
 
-/**
- * What capa 10 reports under -j for a UPX-packed PE: the capability rules it
- * matched plus its packer file-limitation rule, with exit status 0.
- */
 export const CAPA_STUB_PACKED_DOCUMENT = {
   ...CAPA_STUB_DOCUMENT,
   rules: {
@@ -85,11 +80,6 @@ export const CAPA_STUB_PACKED_DOCUMENT = {
   },
 };
 
-/**
- * A capa stand-in. CAPA_STUB_MODE selects the behavior; the last argument is
- * the analyzed path. CAPA_STUB_ARGS, when set, records argv, cwd, and each
- * file under the -r rules path (relative to it) with its contents.
- */
 export const CAPA_STUB = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
@@ -153,7 +143,6 @@ export const CAPA_STUB_SAMPLE = Buffer.from(
   "latin1",
 );
 
-/** Write the stand-in as an executable node script named `capa-stub.cjs`. */
 export const writeCapaStub = async (root: string): Promise<string> => {
   const command = join(root, "capa-stub.cjs");
   await writeFile(command, `#!${process.execPath}\n${CAPA_STUB}`, {
@@ -162,10 +151,6 @@ export const writeCapaStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/**
- * A service whose provider runs `command` through the production launcher.
- * The stand-in runs under node, like a pip-installed capa under Python.
- */
 export const capaStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,

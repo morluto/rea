@@ -16,25 +16,16 @@ import {
   type WindowsExecutableLookup,
 } from "./resolveWindowsProviderExecutable.js";
 
-/** The provider a configured command runs for, and how it is configured. */
 export interface ProviderCommandIdentity {
   readonly providerId: string;
   readonly operation: string;
-  /** The environment variable that overrides the command. */
   readonly setting: string;
-  /** The command used when the setting is absent; it also names the command in messages. */
   readonly defaultCommand: string;
-  /**
-   * Bare names searched on PATH, in order, when the setting is absent. The
-   * first one found is used; defaults to `defaultCommand` alone.
-   */
   readonly defaultCommands?: readonly string[];
-  /** Why no default command could be used, when several are searched. */
   readonly defaultCommandsMissing?: string;
   readonly remediation: string;
 }
 
-/** Why a command could not be resolved: absent from PATH, or refused outright. */
 type CommandResolution = Result<
   string,
   {
@@ -43,7 +34,6 @@ type CommandResolution = Result<
   }
 >;
 
-/** The configured command cannot be launched; every cause has the same recovery. */
 const commandUnavailable = (
   identity: ProviderCommandIdentity,
   reason: string,
@@ -58,12 +48,6 @@ const commandUnavailable = (
     },
   );
 
-/**
- * Resolve a POSIX command to the executable file the launch would run. A path
- * is resolved against the caller's working directory; a bare name is searched
- * on the captured PATH as `execvp` searches it from the child's working
- * directory, the filesystem root. A bare name is never returned unresolved.
- */
 const resolvePosixProviderCommand = (
   identity: ProviderCommandIdentity,
   command: string,
@@ -84,8 +68,6 @@ const resolvePosixProviderCommand = (
           ),
         });
   }
-  // Match Node's Unix default search path when PATH is absent; an empty
-  // PATH stays empty and names only the working directory.
   for (const { path } of posixPathCandidates(
     command,
     environment.PATH ?? "/usr/bin:/bin",
@@ -101,13 +83,6 @@ const resolvePosixProviderCommand = (
   });
 };
 
-/**
- * The file Windows would launch for a resolved command path: the path itself
- * when it names an executable extension, otherwise the path with `.com` or
- * `.exe` appended, as src/process/WindowsExecutable resolves it. Owned launches
- * hand this path to `CreateProcessW`, which never appends an extension, so the
- * matching file is returned rather than the path as written.
- */
 const windowsLaunchableFile = (
   path: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -120,7 +95,6 @@ const windowsLaunchableFile = (
   return ok(undefined);
 };
 
-/** Resolve one command for the host, as the launch would find it. */
 const resolveProviderCommand = (
   identity: ProviderCommandIdentity,
   command: string,
@@ -141,8 +115,6 @@ const resolveProviderCommand = (
     windowsLookup,
   );
   if (resolved.ok) {
-    // A path-qualified command is resolved without a search; check it here,
-    // as the POSIX path does, so a stale path never costs staged copies.
     const launched = windowsLaunchableFile(
       resolved.value,
       environment,
@@ -182,14 +154,6 @@ const resolveProviderCommand = (
       });
 };
 
-/**
- * Bind a provider's configured executable before any selected file is read,
- * so a missing command never costs a private copy of the target. Relative
- * paths are resolved against the caller's working directory before the
- * provider switches the child to the filesystem root; bare names are resolved
- * on PATH. Without the setting, each default command is searched in order and
- * the first one found is used; a refused command stops the search.
- */
 export const selectProviderCommand =
   (
     identity: ProviderCommandIdentity,

@@ -29,7 +29,6 @@ import {
 
 const OPERATION = INSPECT_CAPA_MATCHES_OPERATION;
 
-/** Shared caller validation, limit resolution and Evidence provenance for CLI/MCP. */
 export class CapaMatchesService {
   constructor(
     readonly provider: CapaMatchesPort,

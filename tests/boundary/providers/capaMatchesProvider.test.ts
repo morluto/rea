@@ -36,11 +36,6 @@ import { testWaitDeadline } from "../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/**
- * The stand-in's PID within the test deadline. When `running` is given, an
- * inspection that settles before the stand-in publishes its PID fails the
- * wait with that result instead of waiting out the deadline.
- */
 const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
   const published = waitForTestPidFile(`${args}.pid`, testWaitDeadline());
   if (running === undefined) return published;
@@ -53,10 +48,8 @@ const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
   return Promise.race([published, settledFirst]);
 };
 
-/** A minimal capa rule body; the stand-in never parses it. */
 const RULE = "rule:\n  meta:\n    name: encrypt data using RC4 PRGA\n";
 
-/** The rule_set digest: `<sha256>  <relative path>` lines sorted by path. */
 const manifestDigest = (files: readonly (readonly [string, string])[]) =>
   createHash("sha256")
     .update(
@@ -332,8 +325,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
 
   it("walks the rules directory the caller selected through a linked directory and ..", async () => {
     const { root, sample, args, service } = await fixture("match");
-    // work/link/../rules resolves through the link to other/rules; a lexical
-    // join would collapse it to work/rules, a different directory.
     await mkdir(join(root, "other", "child"), { recursive: true });
     await mkdir(join(root, "other", "rules"));
     await writeFile(join(root, "other", "rules", "selected.yml"), RULE);
@@ -422,7 +413,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const refused = await service.inspect({
       path: sample,
       rules_path: rules,
-      // Each rule fits alone; the two together do not.
       max_rule_bytes: ruleBytes * 2 - 1,
     });
     expect(refused.ok, JSON.stringify(refused)).toBe(false);
@@ -446,7 +436,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       path: sample,
       rules_path: rules,
       max_rule_bytes: ruleBytes * 2,
-      // The analyzed-file allowance no longer applies to rule files.
       max_file_bytes: Math.max(1, ruleBytes - 1),
     });
     expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
@@ -470,7 +459,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const refused = await service.inspect({
       path: sample,
       rules_path: rules,
-      // Each rule fits alone; whichever is staged second is refused.
       max_rule_bytes: ruleBytes * 2 - 1,
     });
     expect(refused.ok, JSON.stringify(refused)).toBe(false);
@@ -510,7 +498,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     });
     expect(refused.ok, JSON.stringify(refused)).toBe(false);
     if (refused.ok) return;
-    // The analyzed file is the primary failure, not a rule file.
     expect(projectAnalysisError(refused.error).details).toMatchObject({
       limit: { parameter: "max_file_bytes" },
     });
@@ -557,7 +544,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const rules = join(root, "rules");
     await mkdir(join(rules, "notes"), { recursive: true });
     await writeFile(join(rules, "one.yml"), RULE);
-    // One rule among more non-rule entries than max_rule_files 1 admits.
     const allowed = capaRuleWalkEntries(1);
     await Promise.all(
       Array.from({ length: allowed }, (_, index) =>
@@ -585,7 +571,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       effective_value: 1,
     });
 
-    // The same tree is admitted once max_rule_files admits the walk.
     const admitted = await service.inspect({
       path: sample,
       rules_path: rules,
@@ -633,7 +618,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
         expect(result.error.cleanupIncomplete).toBe(true);
         expect(result.error.cleanupResources).toContain(rules);
         if (maxRuleFiles !== undefined) {
-          // The walk refusal stays the primary failure beside the cleanup.
           const primary = primaryAnalysisError(result.error);
           expect(primary._tag).toBe("AnalysisInputError");
           expect(projectAnalysisError(result.error).details).toMatchObject({
@@ -661,7 +645,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const readSpy = vi
       .spyOn(Dir.prototype, "read")
       .mockImplementation(function (this: Dir) {
-        // Cancel while the walk holds the directory open.
         controller.abort("cancelled during the rules walk");
         return (nativeRead as (this: Dir) => Promise<Dirent | null>).call(this);
       } as typeof Dir.prototype.read);
@@ -684,7 +667,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       );
       expect(result.ok, JSON.stringify(result)).toBe(false);
       if (result.ok) return;
-      // The cancellation stays primary beside the retained handle close.
       expect(primaryAnalysisError(result.error)._tag).toBe(
         "AnalysisCancelledError",
       );
@@ -713,8 +695,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const refused = await service.inspect({
       path: sample,
       rules_path: rules,
-      // The second rule file is refused while a third is still unread, so
-      // the bytes staged so far only bound the total from below.
       max_rule_bytes: ruleBytes * 2 - 1,
     });
     expect(refused.ok, JSON.stringify(refused)).toBe(false);
@@ -800,7 +780,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       expect(result.error.cleanupIncomplete).toBe(false);
       await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
     } finally {
-      // Stop and join the run even when the wait or an assertion failed.
       controller.abort();
       await pending;
       await service.close();
@@ -848,7 +827,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       expect(second.error.cleanupIncomplete).toBe(false);
       await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
     } finally {
-      // Closing retries any cleanup the run retained.
       await service.close();
     }
   });

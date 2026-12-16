@@ -103,17 +103,13 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 const OPERATION = INSPECT_CAPA_MATCHES_OPERATION;
 const PROVIDER_ID = CAPA_PROVIDER_IDENTITY.id;
-/** Names the admission whose byte limit refused the selected file. */
 const CAPA_SCAN_FORMAT = "capa-scan";
-/** The only rule file extension capa loads from a rules directory. */
 const CAPA_RULE_EXTENSION = ".yml";
 
-/** Starts the capa process under owned supervision; tests substitute one. */
 export type CapaLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** The executable to launch, or why the configured command cannot be used. */
 export type CapaCommandSelection = () => Result<string, AnalysisError>;
 
 export interface CapaMatchesProviderOptions {
@@ -127,34 +123,22 @@ export interface CapaMatchesProviderOptions {
   readonly openSnapshotFile?: (path: string) => Promise<FileHandle>;
 }
 
-/** The selected file a failed phase was reading. */
 interface ReadPhase {
   readonly path: string;
   readonly field: "path" | "rules_path";
   readonly description: string;
 }
 
-/** Completed file identities of the file being staged when a scan failed. */
 interface CompletedAdmittedFiles {
-  /** The identity of the rule file being staged, once it is hashed. */
   rule: CompletedFileIdentity | undefined;
-  /** The argument name of the rule file being staged. */
   ruleArgument: string | undefined;
-  /**
-   * Every rule file hashed so far, by argument name, kept for the whole call
-   * so a later failure still reports the rules already copied.
-   */
   readonly rules: Map<string, CompletedFileIdentity>;
-  /** The staged rules directory's manifest once every rule file is copied. */
   ruleSet: CompletedRuleSet | undefined;
   target: CompletedFileIdentity | undefined;
-  /** Rule bytes staged before the rule file being staged. */
   ruleBytesStaged: number;
-  /** Whether the rule file being staged is the last one selected. */
   ruleIsLast: boolean;
 }
 
-/** A fully staged rules directory: its manifest digest, file count and bytes. */
 type CompletedRuleSet = {
   readonly kind: "capa-rule-set";
   readonly path: string;
@@ -163,27 +147,19 @@ type CompletedRuleSet = {
   readonly bytes: number;
 };
 
-/** The caller's rules as staged into the snapshot, and the digest that binds them. */
 interface StagedCapaRules {
   readonly callerPath: string;
-  /** What capa receives with -r: the staged file, or the staged directory. */
   readonly snapshotPath: string;
   readonly files: readonly StagedSnapshotFile[];
-  /** SHA-256 of the manifest of staged rule files; see `ruleManifestDigest`. */
   readonly sha256: string;
   readonly bytes: number;
 }
 
-/** Owned snapshot inputs passed to capa and mapped back to caller paths. */
 interface StagedCapaInputs {
   readonly target: StagedSnapshotFile;
   readonly rules: StagedCapaRules | undefined;
 }
 
-/**
- * The argv capa receives: JSON output, quiet logging, then the staged rules
- * and format. Every path is absolute, so none parses as an option.
- */
 const capaArguments = (
   input: InspectCapaMatchesInput,
   staged: StagedCapaInputs,
@@ -195,10 +171,6 @@ const capaArguments = (
   staged.target.snapshotPath,
 ];
 
-/**
- * One line per staged rule file, `<sha256>  <relative path>`, sorted by path,
- * so the digest is reproducible with sha256sum over the same files.
- */
 const ruleManifestDigest = (
   entries: readonly { readonly path: string; readonly sha256: string }[],
 ): string => {
@@ -210,7 +182,6 @@ const ruleManifestDigest = (
   return hash.digest("hex");
 };
 
-/** A rules directory holds more rule files than this call's max_rule_files. */
 const ruleCountRefusal = (
   rulesPath: string,
   maxRuleFiles: number,
@@ -232,7 +203,6 @@ const ruleCountRefusal = (
     ],
   );
 
-/** A rules directory with more entries than one walk examines for max_rule_files. */
 const ruleWalkRefusal = (
   rulesPath: string,
   maxRuleFiles: number,
@@ -256,23 +226,11 @@ const ruleWalkRefusal = (
   );
 };
 
-/**
- * One rule file capa loads from a rules directory: its path segments relative
- * to the directory, which name it in the snapshot and the rule set, and the
- * regular file its bytes are read from. For a linked rule file that is the
- * link's resolved target, since stable reads refuse symbolic links.
- */
 interface ListedRuleFile {
   readonly parts: readonly string[];
   readonly sourcePath: string;
 }
 
-/**
- * A path under the caller's rules directory. The selected path is kept as
- * given and children are appended to it, rather than joined and normalized,
- * so a `..` after a linked directory is resolved by the filesystem the same
- * way `stat` resolved it, not collapsed lexically onto a different directory.
- */
 const underRulesPath = (
   rulesPath: string,
   parts: readonly string[],
@@ -285,13 +243,6 @@ const underRulesPath = (
   return `${endsWithSeparator ? rulesPath : rulesPath + pathApi.sep}${parts.join(pathApi.sep)}`;
 };
 
-/**
- * Read one rules directory a few entries at a time through an owned handle.
- * The handle is closed before the walk descends; a close that fails stays
- * owned by the scan's resource scope, which retries it before the snapshot
- * is removed and on provider close, and is reported beside any walk refusal
- * or cancellation that ended the read.
- */
 const readRuleDirectory = async (
   path: string,
   resources: ArtifactResourceScope,
@@ -323,9 +274,6 @@ const readRuleDirectory = async (
     lease,
   });
   if (attempt.kind === "failed") {
-    // A walk refusal stays the primary failure, with the retained handle
-    // close as its cleanup dependency; any other cause is composed by the
-    // scope as the primary of the cleanup failure.
     if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
       const cleanup = new ProviderCleanupError(
         PROVIDER_ID,
@@ -349,13 +297,6 @@ const readRuleDirectory = async (
   if (outcome.kind === "failed") throw outcome.cause;
 };
 
-/**
- * The rule files capa loads from a rules directory, or undefined when
- * rules_path is not a directory. capa walks the directory without following
- * directory links, skips any directory whose path contains `.git`, and loads
- * files ending in `.yml`, including linked files; the same files are selected
- * here so the snapshot holds exactly the rules capa would read.
- */
 const listRuleDirectory = async (
   rulesPath: string,
   pathApi: typeof posix,
@@ -366,14 +307,10 @@ const listRuleDirectory = async (
   try {
     if (!(await stat(rulesPath)).isDirectory()) return undefined;
   } catch {
-    // Staging rules_path as a file reports why it cannot be read.
     return undefined;
   }
   const found: ListedRuleFile[] = [];
   const pending: (readonly string[])[] = [[]];
-  // Every entry read counts against one walk allowance, and entries are read
-  // a few at a time, so neither one large directory nor a deep tree of
-  // non-rule entries holds memory or time beyond what max_rule_files admits.
   const maxEntries = capaRuleWalkEntries(maxRuleFiles);
   let examined = 0;
   for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
@@ -394,11 +331,6 @@ const listRuleDirectory = async (
         const entryPath = underRulesPath(rulesPath, relative, pathApi);
         let sourcePath = entryPath;
         if (entry.isSymbolicLink()) {
-          // capa reads a linked file but does not descend into a linked
-          // directory. A linked file is read from its resolved regular target
-          // and staged under the link's own name; a link that cannot be
-          // resolved to a regular file is staged as is, so its read is refused
-          // and reported on rules_path.
           const target = await realpath(entryPath).catch(() => undefined);
           const linked =
             target === undefined
@@ -417,15 +349,6 @@ const listRuleDirectory = async (
   return found;
 };
 
-/**
- * capa's exit codes (`capa/main.py`, unchanged from 9.0 through 10.x) for
- * inputs it refuses. The file ones mean capa cannot analyze the selected
- * bytes; the rule ones mean the selected or bundled rules cannot be loaded.
- * capa exits 14 (E_FILE_LIMITATION) for a packed, installer or AutoIt file
- * only when `-v`, `-vv` and `-j` are all absent; under `-j` it reports the
- * matched file-limitation rule in the result document and exits 0, so that
- * case is a limitation of a successful result (see `parseCapaResult`).
- */
 const E_MISSING_RULES = 10;
 const E_INVALID_RULE = 12;
 const E_CORRUPT_FILE = 13;
@@ -444,7 +367,6 @@ const CAPA_RULE_REFUSALS: ReadonlyMap<number, string> = new Map([
   [E_INVALID_RULE, "invalid rule"],
 ]);
 
-/** Replace internal snapshot paths with the caller's selected paths in capa text. */
 const restoreCallerPaths = (text: string, staged: StagedCapaInputs): string => {
   const restored =
     staged.rules === undefined
@@ -456,7 +378,6 @@ const restoreCallerPaths = (text: string, staged: StagedCapaInputs): string => {
   );
 };
 
-/** The last lines capa wrote to stderr, which state why it stopped. */
 const stderrReason = (stderr: string, staged: StagedCapaInputs): string => {
   const lines = stderr
     .split(/\r?\n/u)
@@ -465,12 +386,6 @@ const stderrReason = (stderr: string, staged: StagedCapaInputs): string => {
   return restoreCallerPaths(lines.slice(-5).join(" "), staged);
 };
 
-/**
- * On Windows, the child runs from the snapshot path's root. A drive-relative
- * rooted path such as `\rules` would resolve against REA's current drive when
- * checked and against the child's drive when capa opens it, so Windows paths
- * must be drive-qualified or UNC.
- */
 const pathInputRefusal = (
   input: InspectCapaMatchesInput,
   platform: NodeJS.Platform,
@@ -504,7 +419,6 @@ const pathInputRefusal = (
   );
 };
 
-/** A file capa refused to analyze is the caller's selection. */
 const fileRefusal = (
   reason: string,
   detail: string,
@@ -529,7 +443,6 @@ const fileRefusal = (
     ],
   );
 
-/** Rules capa could not load: the caller's rules_path, or capa's own rules. */
 const ruleRefusal = (
   input: InspectCapaMatchesInput,
   reason: string,
@@ -570,7 +483,6 @@ const ruleRefusal = (
   );
 };
 
-/** What one capa outcome means; owner-observed facts are shared. */
 const capaOutcomeContext = (
   input: InspectCapaMatchesInput,
   staged: StagedCapaInputs,
@@ -707,14 +619,12 @@ const limitations = (
     : []),
 ];
 
-/** Runs the caller-selected capa command against one stable local file. */
 export class CapaMatchesProvider implements CapaMatchesPort {
   readonly identity = CAPA_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   constructor(readonly options: CapaMatchesProviderOptions) {}
 
-  /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
     return closeArtifactScope(
       this.#resources,
@@ -806,11 +716,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       : posix;
   }
 
-  /**
-   * Copy the caller's rules into the snapshot while hashing each file: the
-   * rule file itself, or every rule file capa loads from the directory, kept
-   * at the same relative paths so capa sees the same rule set.
-   */
   async #stageRules(
     snapshot: PrivateScanSnapshot,
     rulesPath: string,
@@ -860,8 +765,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         field: "rules_path",
         description: "rule file",
       });
-      // A directory rule is named by its path under rules_path; a single
-      // rule file is rules_path itself.
       const ruleArgument = isDirectory
         ? `rules_path/${parts.join("/")}`
         : "rules_path";
@@ -869,9 +772,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       completedFiles.ruleArgument = ruleArgument;
       completedFiles.ruleBytesStaged = bytes;
       completedFiles.ruleIsLast = index === relativeFiles.length - 1;
-      // Every rule file draws on one shared allowance, enforced before and
-      // while each file is copied, so the snapshot never holds more than
-      // max_rule_bytes of rules.
       const staged = await stageSnapshotFile(
         this.#scanOwner(),
         snapshot,
@@ -962,8 +862,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       checkSignal: AbortSignal | undefined,
       trackPhase: boolean,
     ): Promise<void> => {
-      // Neither the analyzed file nor any rule file may change while capa
-      // runs before its matches are bound to their digests.
       if (trackPhase) setPhase(targetPhase);
       await assertStableArtifactState(
         target.snapshotPath,
@@ -1011,10 +909,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
             completed,
           ),
         );
-      } catch {
-        // A snapshot that changed or could not be re-verified keeps only the
-        // analyzed file's hash on the primary failure.
-      }
+      } catch {}
     };
     let observed: CapaParsedResult | undefined;
     try {
@@ -1080,7 +975,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     };
     let snapshot: ProviderProcessSnapshot;
     try {
-      // Ownership preparation has its own deadline; it does not spend capa's.
       await prepareOwnedCommand(signal);
       snapshot = await runOwnedCommand(
         {
@@ -1088,10 +982,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
           arguments: capaArguments(input, staged),
           cwd: this.#pathApi().parse(staged.target.snapshotPath).root,
           runId: `rea-capa-${randomUUID()}`,
-          // pip installs capa as a Python entry script, so the process table
-          // shows the interpreter rather than the selected path. Match by
-          // process group and run identity only, as other interpreter-driven
-          // providers do; argv-prefix matching would refuse cleanup.
           expectedCommand: null,
           hostEnvironment: {
             ...snapshotEnvironment(this.options.environment, platform),
@@ -1117,8 +1007,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         },
       );
     } catch (cause: unknown) {
-      // Output that completed but could not be parsed stays the primary
-      // failure, with the run's cancellation and timeout kept beside it.
       if (completed !== undefined && !completed.ok) {
         let failure = retainProcessInspectionCleanup(
           cause,
@@ -1187,10 +1075,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
             failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
               ? Number(failure.observedBytes)
               : undefined;
-          // A rule file is refused by the shared rule allowance, which
-          // already holds the rule files staged before it. Only when the
-          // refused file is the last one selected is that sum the total the
-          // rules need; before then it is a lower bound, so it is omitted.
           const ruleRequired =
             observed === undefined || !completedFiles.ruleIsLast
               ? undefined
@@ -1229,8 +1113,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       cause.partialObservation !== undefined
     )
       primary.retainPartialObservation(cause.partialObservation);
-    // Once the analyzed file is hashed, the partial observation is its
-    // identity; a failure while staging a rule file names that rule file.
     const identity =
       completedFiles.target ??
       (read.field === "rules_path" ? completedFiles.rule : undefined);
@@ -1242,10 +1124,6 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       OPERATION,
       identity,
     );
-    // A complete capa report already binds the rule set. Otherwise keep every
-    // other rule file hashed before the failure as an argument observation,
-    // so rules copied before a later rule or the analyzed file failed are not
-    // lost when the snapshot is removed.
     const hasCompleteReport =
       projected.partialObservation !== undefined &&
       "rule_set" in projected.partialObservation;

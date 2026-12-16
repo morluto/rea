@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Report capa capability matches for an operator-selected file, as over MCP. */
 export const registerCapaCommands = (
   cli: CliInstance,
   logger: Logger,

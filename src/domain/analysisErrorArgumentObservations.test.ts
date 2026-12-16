@@ -22,8 +22,6 @@ test("keeps the first observation per argument, in retention order", () => {
 
 test("retains each argument without scanning the arguments kept before it", () => {
   const failure = new AnalysisInputError("inspect");
-  // A large staged rule set keeps one observation per rule file; a scan over
-  // earlier records per retention would make this quadratic.
   const some = vi.spyOn(Array.prototype, "some");
   const count = 20_000;
   try {

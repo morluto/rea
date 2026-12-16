@@ -13,11 +13,6 @@ const SETTINGS = {
   command_timeout_ms: "capa.command_timeout_ms",
 } as const satisfies Record<keyof CapaScanSettings, string>;
 
-/**
- * Resolve each control: the caller's argument, then the accepted runtime
- * override, then the launch seed, then the default. An invalid seed is
- * refused rather than replaced by the default.
- */
 export const resolveCapaScanSettings = (
   request: Partial<Record<keyof CapaScanSettings, number>>,
   environment: Readonly<Record<string, string | undefined>>,
@@ -40,7 +35,6 @@ export const resolveCapaScanSettings = (
     }
     const launch = launchAnalysisSetting(setting, environment);
     if (!launch.ok) return err(launch.error);
-    // Every capa setting has a numeric default, so the launch value is a number.
     resolved[parameter] = {
       value: launch.value.value as number,
       source: launch.value.source,

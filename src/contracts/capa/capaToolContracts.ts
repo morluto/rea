@@ -6,7 +6,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Capability rules matched by the caller-selected capa command. */
 export const CAPA_TOOL_CONTRACTS = [
   {
     name: "inspect_capa_matches",

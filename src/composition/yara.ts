@@ -25,13 +25,6 @@ const YARA_COMMAND: ProviderCommandIdentity = {
   remediation: YARA_COMMAND_REMEDIATION,
 };
 
-/**
- * Compose caller-supplied YARA scanning. Construction performs no lookup,
- * acquisition or target I/O; the command is resolved when a scan starts,
- * before any selected file is read. Without REA_YARA_COMMAND, `yara` is
- * searched first and then YARA-X's `yr`, so a host with only YARA-X needs no
- * setting.
- */
 export const createYaraMatchesService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   settings?: AnalysisSettingsReader,

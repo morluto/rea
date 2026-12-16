@@ -10,7 +10,6 @@ import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 
-/** The installed command, or undefined; this lane skips without it. */
 const find = (): string | undefined => {
   if (process.platform === "win32") return undefined;
   try {
@@ -24,17 +23,8 @@ const find = (): string | undefined => {
 const command = find();
 const realCapaTest = it.skipIf(command === undefined);
 
-/**
- * 64-bit shellcode: `aesdec xmm0, xmm1; ret`. capa treats offset 0 as a
- * function, so the rule below matches it at capa's shellcode base address.
- */
 const AES_SHELLCODE = Buffer.from([0x66, 0x0f, 0x38, 0xde, 0xc1, 0xc3]);
 
-/**
- * The capa-rules rule `decrypt data using AES via x86 extensions`, reduced to
- * the instruction this shellcode uses. Writing it here keeps the lane
- * independent of whether the installed capa ships rules.
- */
 const AES_RULE = `rule:
   meta:
     name: decrypt data using AES via x86 extensions
@@ -53,7 +43,6 @@ const AES_RULE = `rule:
       - mnemonic: aesdec
 `;
 
-/** The running test's remaining deadline, so a hung capa reports itself. */
 const commandDeadline = (): number => {
   const deadline = runningTestDeadline();
   if (deadline === undefined) throw new Error("Expected a test deadline");
@@ -63,9 +52,6 @@ const commandDeadline = (): number => {
 const service = () =>
   createCapaMatchesService({ ...process.env, REA_CAPA_COMMAND: command });
 
-// Runs only where capa is installed. The stand-in tests cover argv, parsing
-// and failure classification; this lane checks real capa's result document
-// and exit codes against them.
 realCapaTest(
   "reports the matched rule with its ATT&CK id and address from the installed capa",
   { tags: ["long-running"] },
@@ -91,7 +77,6 @@ realCapaTest(
         sha256: createHash("sha256").update(AES_SHELLCODE).digest("hex"),
         bytes: AES_SHELLCODE.length,
       });
-      // capa read the staged copy of the rule, bound by its manifest digest.
       expect(report.rule_set).toEqual({
         sha256: createHash("sha256")
           .update(

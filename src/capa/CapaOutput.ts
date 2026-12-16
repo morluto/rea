@@ -8,11 +8,6 @@ import type {
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * The parts of capa's JSON result document (`capa -j`, capa 7 and later)
- * this tool reports. Unknown fields are ignored so newer capa releases that
- * add fields keep parsing; a document without these fields is refused.
- */
 const addressDocument = z.object({
   type: z.string().min(1),
   value: z.unknown().optional(),
@@ -38,9 +33,7 @@ const ruleDocument = z.object({
   meta: z.object({
     name: z.string().min(1),
     namespace: optionalText,
-    /** capa 7 names a static and a dynamic scope. */
     scopes: z.object({ static: optionalText, dynamic: optionalText }).nullish(),
-    /** capa 6 and earlier name one scope. */
     scope: optionalText,
     attack: z.array(attackDocument).nullish(),
     mbc: z.array(mbcDocument).nullish(),
@@ -67,23 +60,13 @@ const resultDocument = z.object({
   rules: z.record(z.string(), ruleDocument),
 });
 
-/**
- * capa's file-limitation rules (`internal/limitation/static` and
- * `internal/limitation/dynamic` in capa-rules) match packed, installer,
- * AutoIt and similar files whose code capa cannot see statically. Without
- * `-j`, capa exits 14 on one; with `-j` it reports the match in the result
- * document and exits 0.
- */
 const FILE_LIMITATION_NAMESPACE = "internal/limitation/";
 
-/** One capa file-limitation rule that matched the analyzed file. */
 export interface CapaFileLimitation {
   readonly rule: string;
-  /** The first line of the rule's description, such as "This sample appears to be packed." */
   readonly reason: string | null;
 }
 
-/** What one capa result document reports, with addresses bounded per rule. */
 export interface CapaParsedResult {
   readonly run: CapaRun;
   readonly rules: readonly CapaRuleMatch[];
@@ -96,7 +79,6 @@ export interface CapaParsedResult {
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-/** An address value REA can carry exactly; any other shape becomes null. */
 const address = (document: z.infer<typeof addressDocument>): CapaAddress => {
   const { value } = document;
   if (isCount(value)) return { type: document.type, value };
@@ -116,12 +98,6 @@ const firstLine = (value: string | null | undefined): string | null =>
       .find((line) => line.length > 0),
   );
 
-/**
- * Parse capa's JSON result document. Library and subscope rules, which capa
- * hides from its own reports, are counted and not listed. File-limitation
- * rules are returned separately, not as capabilities. Each rule lists at most
- * `maxMatchesPerRule` addresses and counts the rest.
- */
 export const parseCapaResult = (
   stdout: string,
   maxMatchesPerRule: number,

@@ -21,11 +21,6 @@ const CAPA_COMMAND: ProviderCommandIdentity = {
   remediation: CAPA_COMMAND_REMEDIATION,
 };
 
-/**
- * Compose caller-supplied capa analysis. Construction performs no lookup,
- * acquisition or target I/O; the command is resolved when a run starts,
- * before any selected file is read.
- */
 export const createCapaMatchesService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   settings?: AnalysisSettingsReader,
