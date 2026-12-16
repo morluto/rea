@@ -888,11 +888,16 @@ export class ProviderProcessSupervisor {
   ): Promise<ProviderProcessStopResult> {
     if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
       this.#stopRequested = true;
-    this.#stopPromise ??= this.#stop(options).then((result) => {
-      if (result.status === "incomplete") this.#stopPromise = undefined;
-      else if (result.status !== "not-owned") this.#release.confirm();
-      return result;
-    });
+    this.#stopPromise ??= this.#stop(options)
+      .then((result) => {
+        if (result.status === "incomplete") this.#stopPromise = undefined;
+        else if (result.status !== "not-owned") this.#release.confirm();
+        return result;
+      })
+      .catch((cause: unknown) => {
+        this.#stopPromise = undefined;
+        throw cause;
+      });
     return this.#stopPromise;
   }
 

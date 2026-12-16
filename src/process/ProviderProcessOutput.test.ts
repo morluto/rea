@@ -1109,3 +1109,33 @@ describe("event-time snapshot capture with tail retention and runtime exhaustion
     }
   });
 });
+
+it("allows a new stop attempt after restoring a launcher reference throws", async () => {
+  const failure = new Error("reference unavailable");
+  let attempts = 0;
+  const producer = Object.assign(createProducer(), {
+    ref: () => {
+      if (++attempts === 1) throw failure;
+    },
+  });
+  const owner = new ProviderProcessSupervisor({
+    process: producer,
+    ownsProcessLifetime: true,
+    cleanup: async () => {
+      producer.emit("exit", 0, null);
+      producer.emit("close", 0, null);
+      return { cleaned: true, signaled: false };
+    },
+  });
+  try {
+    const first = owner.stop();
+    expect(owner.stop()).toBe(first);
+    await expect(first).rejects.toBe(failure);
+    await expect(owner.stop()).resolves.toEqual({ status: "verified-cleanup" });
+    expect(attempts).toBe(2);
+  } finally {
+    owner.dispose();
+    producer.stdout.destroy();
+    producer.stderr.destroy();
+  }
+});
