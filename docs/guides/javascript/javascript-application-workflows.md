@@ -82,6 +82,11 @@ Filters match exact retained paths and kinds. Omission includes all values;
 path. Multiple identities can share a path. The default offset is 0 and limit
 is 64; follow `coverage.next_offset` for later matching rows in retained order.
 
+Set `where.imports_node_id` to a module's retained `node_id` to list modules
+with a direct imports edge to it. Each importing module is listed once, even
+when several bindings link the same pair. Path and kind filters apply to
+the importing module. Results cover only the retained graph.
+
 Each row contains its `node_id`, kind, path, canonical identity, retained
 source-range observation count, and distinct supporting authority/state/confidence
 combinations in `basis`. These counts do not prove unique reference sites or

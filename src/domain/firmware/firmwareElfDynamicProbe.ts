@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { FifoQueue } from "../../kernel/FifoQueue.js";
 import {
@@ -163,9 +164,8 @@ const u32 = (_bytes: Buffer, at: number, layout: Layout): number =>
 const word = (_bytes: Buffer, at: number, layout: Layout): bigint =>
   layout.reader.word(at, layout.elfClass);
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const signedHex = (value: bigint): string =>
-  value < 0n ? `-0x${(-value).toString(16)}` : hex(value);
+  value < 0n ? `-0x${(-value).toString(16)}` : hexLiteral(value);
 
 /** Android packed REL and RELA address and size tags, 0x6000000f-0x60000012. */
 const ANDROID_PACKED_TAGS = new Set(
@@ -557,8 +557,8 @@ const projectSymbol = (
   return {
     name: symbol.name,
     ...(symbol.nameCut ? { name_cut: true } : {}),
-    address: hex(symbol.value),
-    size: hex(symbol.size),
+    address: hexLiteral(symbol.value),
+    size: hexLiteral(symbol.size),
     type: SYMBOL_TYPES[type] ?? `type_${String(type)}`,
     binding: SYMBOL_BINDINGS[binding] ?? `binding_${String(binding)}`,
     section_index: symbol.shndx,
@@ -698,7 +698,7 @@ const readRelocations = async (
       const { symbolIndex } = entry;
       relocations.push({
         table,
-        address: hex(entry.offset),
+        address: hexLiteral(entry.offset),
         type: entry.type,
         symbol:
           symbolIndex === 0 ? null : (symbols[symbolIndex - 1]?.name ?? null),
@@ -887,22 +887,22 @@ const describeCandidate = async (
       detail:
         outside.length === 0
           ? `All ${String(pointers.length)} address-valued dynamic entries fall inside the file.`
-          : `Outside the file: ${outside.map((entry) => `${TAG_NAMES[entry.tag] ?? String(entry.tag)}=${hex(entry.value)}`).join(", ")}.`,
+          : `Outside the file: ${outside.map((entry) => `${TAG_NAMES[entry.tag] ?? String(entry.tag)}=${hexLiteral(entry.value)}`).join(", ")}.`,
     },
     {
       check: "dynamic-address-referenced",
       passed: references > 0,
       detail:
         references > 0
-          ? `${String(references)} aligned word(s) hold the table's own address ${hex(dynamicAddress)}, as a GOT _DYNAMIC slot does.`
-          : `No aligned word holds the table's own address ${hex(dynamicAddress)}.`,
+          ? `${String(references)} aligned word(s) hold the table's own address ${hexLiteral(dynamicAddress)}, as a GOT _DYNAMIC slot does.`
+          : `No aligned word holds the table's own address ${hexLiteral(dynamicAddress)}.`,
     },
   ];
   if (dynamicSymbol !== undefined)
     checks.push({
       check: "dynamic-symbol",
       passed: dynamicSymbol.value === dynamicAddress,
-      detail: `Dynamic symbol _DYNAMIC is ${hex(dynamicSymbol.value)}; the table is at ${hex(dynamicAddress)}.`,
+      detail: `Dynamic symbol _DYNAMIC is ${hexLiteral(dynamicSymbol.value)}; the table is at ${hexLiteral(dynamicAddress)}.`,
     });
   if (total > 0)
     checks.push({
@@ -922,8 +922,8 @@ const describeCandidate = async (
     projectSymbol(symbol, base, fileBytes),
   );
   return {
-    base_address: hex(base),
-    dynamic_address: hex(dynamicAddress),
+    base_address: hexLiteral(base),
+    dynamic_address: hexLiteral(dynamicAddress),
     checks,
     symbols: {
       total: symbols.length + unreadSymbols,
@@ -1045,8 +1045,8 @@ export const scanElfDynamicTables = async (
       elf_class: layout.elfClass,
       byte_order: layout.byteOrder,
       entries: entries.map((entry) => ({
-        tag: TAG_NAMES[entry.tag] ?? hex(BigInt(entry.tag)),
-        value: hex(entry.value),
+        tag: TAG_NAMES[entry.tag] ?? hexLiteral(BigInt(entry.tag)),
+        value: hexLiteral(entry.value),
       })),
       load_base_candidates: bases.candidates,
       omitted_load_base_candidates: bases.omitted,
