@@ -105,6 +105,16 @@ const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   };
 };
 
+const admitInstruction = (
+  budget: ManagedDecodeBudget,
+  offset: number,
+  switchCount: number | undefined,
+): void => {
+  budget.admitTransient(256, offset);
+  if (switchCount !== undefined)
+    budget.admitTransient(64 + switchCount * 8, offset);
+};
+
 /**
  * A method's decoded CIL, for scans that keep only what they report. Records
  * are admitted as transient against the budget, not retained.
@@ -117,12 +127,10 @@ export const methodInstructions = (
   budget: ManagedDecodeBudget,
 ): {
   readonly instructions: readonly ParsedInstruction[];
-  /** The IL bytes, for operands the records summarise, such as switch tables. */
-  readonly il: Buffer;
   /** Whether every instruction decoded; a method without CIL has none left. */
   readonly scanned: boolean;
 } => {
-  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
+  const none = { instructions: [], scanned: true };
   if (
     rva === 0 ||
     implementation.codeType !== "il" ||
@@ -139,12 +147,11 @@ export const methodInstructions = (
   requireMethodBodyBytes(available, header.size + header.ilSize);
   const il = methodBytes.subarray(header.size, header.size + header.ilSize);
   const ilOffset = offset + header.size;
-  const decoded = decodeInstructions(il, (start) =>
-    budget.admitTransient(256, ilOffset + start),
+  const decoded = decodeInstructions(il, (start, _hasReference, switchCount) =>
+    admitInstruction(budget, ilOffset + start, switchCount),
   );
   return {
     instructions: decoded.parsed,
-    il,
     scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
@@ -218,10 +225,8 @@ export const methodBody = (
     const decoded = decodeInstructions(
       il,
       (start, hasReference, switchCount) => {
-        context.budget.admitTransient(256, ilOffset + start);
+        admitInstruction(context.budget, ilOffset + start, switchCount);
         if (hasReference) context.budget.admitTransient(256, ilOffset + start);
-        if (switchCount !== undefined)
-          context.budget.admitTransient(64 + switchCount * 8, ilOffset + start);
       },
       (token) => context.memberRefKinds.get(token),
     );

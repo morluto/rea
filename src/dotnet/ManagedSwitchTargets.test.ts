@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { managedMemberInspectionSchema } from "../domain/managed/managedArtifact.js";
+import {
+  ManagedDecodeBudget,
+  ManagedRepresentationFailure,
+} from "../domain/managed/managedDecodeBudget.js";
+import { readManagedCliMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
+import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
+import { methodInstructions } from "./ManagedMethodBodyReader.js";
+import { readMethodDefinitionRow } from "./ManagedMethodDefinitionRows.js";
 import { managedPeFixtureTarget } from "./ManagedPe.fixture.js";
 import {
   managedSwitchFixture,
@@ -149,6 +157,35 @@ it("keeps complete switch observations when a later instruction is truncated", (
     decoded_instruction_count: 4,
   });
   expect(body?.anchors[2]).toMatchObject({ switch_targets: [19, 0, 19] });
+});
+
+it("charges switch targets when reading instructions for feature inventory", () => {
+  const bytes = managedSwitchFixture(loop());
+  const pe = readManagedPeLayout(bytes);
+  const layout = readManagedCliMetadataLayout(bytes, pe, pe.cli!.metadata);
+  const { rva, implementation } = readMethodDefinitionRow(bytes, layout, 1);
+  const read = (maximumBytes: number) =>
+    methodInstructions(
+      bytes,
+      pe,
+      rva,
+      implementation,
+      new ManagedDecodeBudget(maximumBytes),
+    );
+
+  const allocation = vi.spyOn(Array, "from");
+  try {
+    expect(() => read(800)).toThrow(ManagedRepresentationFailure);
+    expect(allocation.mock.calls.map(([input]) => input)).not.toContainEqual({
+      length: 3,
+    });
+  } finally {
+    allocation.mockRestore();
+  }
+  expect(read(2_048).instructions[2]?.switchTable).toEqual({
+    targets: [19, 0, 19],
+    fallthrough: 19,
+  });
 });
 
 it("admits a wide target table before allocation and recovers with the shared capacity control", () => {
