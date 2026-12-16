@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { parse } from "@babel/parser";
+import ts from "typescript6";
 import { gitRepository } from "../ci/git-repository.mjs";
 import { COMPLETENESS_ENUM_MARKERS } from "../verify/completeness-enum-guard.mjs";
 import { isReasonMarker } from "../verify/reason-marker.mjs";
@@ -20,6 +21,45 @@ const isSource = (path) =>
   path !== "src/domain/managed/wpfBamlKnownTypes.ts" &&
   /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(path);
 
+function requiredJSDoc(path, text) {
+  if (!text.startsWith("/**") || !text.includes("@")) return false;
+  const [owner] = ts.createSourceFile(
+    "annotation.js",
+    text + "\nfunction subject() {}",
+    ts.ScriptTarget.Latest,
+    true,
+  ).statements;
+  const [doc] = ts.getJSDocCommentsAndTags(owner);
+  if (!doc || !ts.isJSDoc(doc) || doc.comment || !doc.tags?.length)
+    return false;
+  const javascript = /\.[cm]?jsx?$/u.test(path);
+  const hasProse = (node) => {
+    if (ts.isJSDocTag(node)) {
+      if (node.comment) return true;
+      const tag = node.tagName.text;
+      if (tag === "public" || tag === "internal") return false;
+      if (!javascript) return true;
+      if (ts.isJSDocTemplateTag(node)) return !node.typeParameters.length;
+      if (ts.isJSDocImportTag(node)) return !node.moduleSpecifier;
+      if (ts.isJSDocImplementsTag(node)) return !node.class;
+      if (
+        ![
+          "type",
+          "typedef",
+          "param",
+          "property",
+          "returns",
+          "satisfies",
+        ].includes(tag) ||
+        !node.typeExpression
+      )
+        return true;
+    }
+    return ts.forEachChild(node, hasProse);
+  };
+  return !hasProse(doc);
+}
+
 const required = (path, text) => {
   if (text === "/** @alias */") return true;
   if (path.endsWith(".test.ts") && text === "// @module-tag long-running")
@@ -39,14 +79,7 @@ const required = (path, text) => {
       /^\/\/\/\s*<reference\s+(?:types|lib|path)=/u.test(text)
     );
   }
-  if (!text.startsWith("/**")) return false;
-  return (
-    /(?:^|\n)\s*(?:\/\*\*|\*)\s*@(public|internal)\b/u.test(text) ||
-    (/\.[cm]?jsx?$/u.test(path) &&
-      /(?:^|\n)\s*(?:\/\*\*|\*)\s*@(?:(?:type|typedef|param|returns|implements|satisfies|import)\s+\{|template\s+\S)/u.test(
-        text,
-      ))
-  );
+  return requiredJSDoc(path, text);
 };
 
 function prose(path, source) {

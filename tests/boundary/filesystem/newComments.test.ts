@@ -138,3 +138,46 @@ it("keeps typed JS, notices, compiler directives and reasoned architecture marke
     stderr: expect.stringContaining("empty.ts:1:1: new standalone"),
   });
 });
+
+it("keeps typed JSDoc without exempting descriptions beside required tags", async () => {
+  const root = await fixture();
+  const file = join(root, "annotations.mjs");
+  await writeFile(
+    file,
+    [
+      "/**",
+      " * @template T",
+      " * @typedef {{",
+      " *   item: T",
+      " * }} Box",
+      " */",
+      "/** @param {number} value",
+      " * @returns {number} */",
+      "export const identity = (value) => value;",
+      "/** @internal */",
+      "const sample = /** @type {Box<number>} */ ({ item: 1 });",
+    ].join("\n"),
+  );
+  await expect(lint(root)).resolves.toMatchObject({ stderr: "" });
+  await writeFile(
+    file,
+    [
+      "/** Explanation.",
+      " * @param {number} n",
+      " */",
+      "/** @param {number} n trailing explanation */",
+      "/** @typedef {object} Options",
+      " * @property {string} label details */",
+      "/** @type {number} @description prose */",
+      "/** @public details */",
+      "export const value = 1;",
+    ].join("\n"),
+  );
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /annotations\.mjs:1:1: new standalone.*:4:1: new standalone.*:5:1: new standalone.*:7:1: new standalone.*:8:1: new standalone/su,
+    ),
+  });
+});
