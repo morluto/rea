@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Speed up combined filters on retained Playwright traces by starting with the smallest available indexed selection.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
