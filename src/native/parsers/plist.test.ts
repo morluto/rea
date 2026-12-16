@@ -1009,6 +1009,70 @@ it("retains nested own dictionary names consistently in native JSON, XML and bin
   }
 });
 
+it("projects a declared CarPlay scene from XML and binary plists", () => {
+  const xml =
+    "<plist><dict><key>UIApplicationSceneManifest</key><dict>" +
+    "<key>CPSupportsDashboardNavigationScene</key><true/>" +
+    "<key>UISceneConfigurations</key><dict>" +
+    "<key>CPTemplateApplicationSceneSessionRoleApplication</key><array><dict>" +
+    "<key>UISceneClassName</key><string>CPTemplateApplicationScene</string>" +
+    "<key>UISceneConfigurationName</key><string>CarPlay</string>" +
+    "<key>UISceneDelegateClassName</key><string>MyCarPlaySceneDelegate</string>" +
+    "</dict></array></dict></dict></dict></plist>";
+  const binary = Buffer.from(
+    buildBinary({
+      UIApplicationSceneManifest: {
+        CPSupportsDashboardNavigationScene: true,
+        UISceneConfigurations: {
+          CPTemplateApplicationSceneSessionRoleApplication: [
+            {
+              UISceneClassName: "CPTemplateApplicationScene",
+              UISceneConfigurationName: "CarPlay",
+              UISceneDelegateClassName: "MyCarPlaySceneDelegate",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  for (const parsed of [parsePlistXml(xml), parsePlistBinary(binary)]) {
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.carplay).toEqual({
+      declared: true,
+      scenes: [
+        {
+          role: "CPTemplateApplicationSceneSessionRoleApplication",
+          configuration_name: "CarPlay",
+          scene_class_name: "CPTemplateApplicationScene",
+          delegate_class_name: "MyCarPlaySceneDelegate",
+        },
+      ],
+      scenes_total: 1,
+      scenes_truncated: false,
+      supports_dashboard_navigation_scene: true,
+      supports_instrument_cluster_navigation_scene: false,
+      instrument_cluster_navigation_scene_options_declared: false,
+    });
+  }
+  const plain = parsePlistXml(
+    "<plist><dict><key>CFBundleExecutable</key><string>Example</string></dict></plist>",
+  );
+  if (!plain.ok) throw plain.error;
+  expect(plain.value.carplay.declared).toBe(false);
+  expect(plain.value.carplay.scenes).toEqual([]);
+  const dataOptions = parsePlistXml(
+    "<plist><dict><key>UIApplicationSceneManifest</key><dict>" +
+      "<key>CPInstrumentClusterNavigationSceneOptions</key><data>AA==</data>" +
+      "</dict></dict></plist>",
+  );
+  if (!dataOptions.ok) throw dataOptions.error;
+  expect(dataOptions.value.carplay.declared).toBeNull();
+  expect(
+    dataOptions.value.carplay
+      .instrument_cluster_navigation_scene_options_declared,
+  ).toBeNull();
+});
+
 it.each([
   [
     "integer",
