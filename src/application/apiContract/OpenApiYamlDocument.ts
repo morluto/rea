@@ -25,12 +25,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 
-/**
- * The alias budget refusal. Recovery carries the caller-selectable limit, so
- * `parseLimitConstraint` names the parameter and its bounds rather than
- * spelling them again here; the `yaml` composer reports no expansion count, so
- * the refusal cannot state a value that would admit the document.
- */
 const aliasExpansionConstraint = (cause: unknown, maxAliasExpansions: number) =>
   parseLimitConstraint(
     API_CONTRACT_OPERATION,
@@ -50,12 +44,6 @@ const aliasExpansionConstraint = (cause: unknown, maxAliasExpansions: number) =>
     },
   );
 
-/**
- * Walk the composed node tree without recursion. `yaml`'s own `visit` helper
- * descends recursively, so a document that nests deeper than the remaining
- * stack would throw `RangeError` instead of returning the typed refusal this
- * decoder owes its callers.
- */
 function* yamlNodes(root: unknown): Generator<Node> {
   const pending = [root];
   while (pending.length > 0) {
@@ -70,16 +58,6 @@ function* yamlNodes(root: unknown): Generator<Node> {
   }
 }
 
-/**
- * Anchor name to its bindings, ordered by source position. Built iteratively
- * for the same reason `yamlNodes` is: the recursive walk overflows on a deeply
- * nested document before the refusal can be reported.
- *
- * `yamlNodes` visits nodes in reverse serialization order, so the walk cannot
- * establish which binding a given alias sees: YAML scopes an anchor to the
- * bindings preceding the alias, and a later redefinition of the same name must
- * not shadow it. Ordering by `range` recovers that document order.
- */
 const yamlAnchors = (root: unknown): Map<string, readonly Node[]> => {
   const anchors = new Map<string, Node[]>();
   for (const node of yamlNodes(root)) {
@@ -96,15 +74,6 @@ const yamlAnchors = (root: unknown): Map<string, readonly Node[]> => {
   return anchors;
 };
 
-/**
- * The binding an alias resolves to: the last anchor of that name starting
- * before the alias, which is the scope `toJS` projects.
- *
- * Bindings are sorted by source position, so the answer is the rightmost entry
- * below the alias. A document may rebind one name many times, and a linear scan
- * from the first binding turns the pre-`toJS` collision walk quadratic; search
- * instead.
- */
 const resolveAlias = (
   alias: Alias,
   anchors: Map<string, readonly Node[]>,
@@ -124,8 +93,6 @@ const resolveAlias = (
   return low === 0 ? undefined : bindings[low - 1];
 };
 
-/** Restrict each library lookup to its preselected binding, while letting `yaml`
- * keep its own conversion, anchor bookkeeping and expansion limit. */
 const indexYamlAlias = (node: Alias, target: Node | undefined): void => {
   const candidates = target === undefined ? [node] : [target, node];
   const resolve = node.resolve;
@@ -172,22 +139,12 @@ const duplicateKeyDiagnostic = (
     ],
   );
 
-/**
- * Decode one OpenAPI YAML document into the same JSON-compatible value the
- * JSON profile produces. YAML aliases are expanded before validation, so the
- * alias bound is applied to the expanded shape rather than to source size.
- */
 export const decodeOpenApiYaml = (
   bytes: Uint8Array,
   path: string,
   maxAliasExpansions: number,
   aliasedCollections?: WeakSet<object>,
 ): Result<unknown, AnalysisError> => {
-  // YAML composition allocates the decoded text, the composed document and its
-  // JSON-compatible projection before any retained-fact allowance applies, so
-  // admit the expansion against available heap first. The JSON profile bills a
-  // fixture-backed snapshot twice; a YAML document keeps only one copy, so the
-  // shared estimate covers it once.
   const required = nativeJsonParseRequiredBytes(bytes.length);
   const available = getHeapStatistics().total_available_size;
   if (required > available)
@@ -216,17 +173,7 @@ export const decodeOpenApiYaml = (
   }
   const lineCounter = new LineCounter();
   const document = parseDocument(text, {
-    // Comments, styles and YAML 1.1 scalar dialects stay unread; the document
-    // is composed to the same JSON-compatible shape the JSON profile parses.
-    // `prettyErrors` stays off: it splices the offending source excerpt into
-    // every `message`, and those messages reach public diagnostics. A line is
-    // derived from `pos` through `lineCounter` instead.
     prettyErrors: false,
-    // A repeated key cannot express the JSON profile's last-value-wins member.
-    // The scan below rejects duplicates in linear time over the projected
-    // member names; the parser's own check compares every pair, so enabling it
-    // would run that quadratic scan first and outside the step/cancellation
-    // accounting.
     uniqueKeys: false,
     lineCounter,
   });
@@ -240,10 +187,6 @@ export const decodeOpenApiYaml = (
         lineCounter.linePos(duplicate.pos[0]).line - 1,
       ),
     );
-  // An application-defined tag that nothing resolves is reported as a warning
-  // and then dropped from `toJS`, which would report the untouched scalar as a
-  // normal fact. The JSON profile cannot express such a tag either, so the
-  // document is refused rather than projected with a value it never wrote.
   const unresolvedTag = document.warnings.find(
     (warning) => warning.code === "TAG_RESOLVE_FAILED",
   );
@@ -258,8 +201,6 @@ export const decodeOpenApiYaml = (
     );
   if (document.errors.length > 0) {
     const [first] = document.errors;
-    // The parser's own `message` can embed the offending source text, so the
-    // public diagnostic names the position and the error code instead.
     return err(
       invalidDocument(
         path,
@@ -271,10 +212,6 @@ export const decodeOpenApiYaml = (
       ),
     );
   }
-  // `toJS` projects a mapping key by coercion, so a sequence or mapping key
-  // would become a property name no source document wrote, and two distinct
-  // keys could collapse onto one member. The JSON profile only accepts string
-  // member names, so refuse the document instead of inventing one.
   const anchors = yamlAnchors(document.contents);
   for (const node of yamlNodes(document.contents)) {
     if (isAlias(node)) indexYamlAlias(node, resolveAlias(node, anchors));
@@ -289,10 +226,6 @@ export const decodeOpenApiYaml = (
             "OpenAPI YAML uses a non-scalar mapping key; the JSON profile can only express string member names",
           ),
         );
-      // `Alias.resolve(document)` walks the whole document recursively and can
-      // overflow on a deeply nested one, so keys resolve from this iterative
-      // table built before the scan. Each alias binds to the last anchor of that
-      // name preceding it, which is the scope `yaml` itself resolves against.
       const resolved = isAlias(key) ? resolveAlias(key, anchors) : key;
       if (
         resolved === undefined ||
@@ -305,33 +238,6 @@ export const decodeOpenApiYaml = (
             "OpenAPI YAML uses a non-scalar mapping key; the JSON profile can only express string member names",
           ),
         );
-      // A numeric or boolean key is a YAML scalar; it is projected to its
-      // string form, which is the only JSON member name available. `responses`
-      // uses numeric status codes (`200:`) as a matter of course, so refusing
-      // non-string keys outright would reject valid documents. Callers that
-      // read a key as a token (`additionalOperations` methods) validate it.
-      // Distinct source keys can share one projected member name: `1` and
-      // `"1"` both become the property `"1"`, and an alias key can name one a
-      // literal already names. The scan below rejects both here, in linear
-      // time, before `toJS` would keep only the later value.
-      //
-      // A boolean key is different: no JSON member name carries the source
-      // spelling `TRUE`, and `additionalOperations` would read the projected
-      // `"true"` as a declared HTTP method, so the member would name a
-      // declaration the source never wrote. Numeric keys earn their coercion
-      // from `responses`; boolean keys have no such caller.
-      //
-      // The name has to match `toJS`'s own projection (`stringifyKey`): a null
-      // key becomes the empty member name, not `"null"`, so an unquoted `null`
-      // and a quoted `"null"` are distinct members. The parser has already
-      // resolved the scalar to a JavaScript number, so any key whose compiled
-      // value does not round-trip to the member name it projects would name a
-      // member the source never wrote.
-      //
-      // The node type cannot decide this: an explicit `!!int "9007199254740993"`
-      // is tagged `QUOTE_DOUBLE` yet still compiles to the rounded number, so
-      // the check is on the resolved value and its source text, not on PLAIN.
-      // A quoted string keeps its exact text, so it round-trips and passes.
       const scalar: {
         readonly value: unknown;
         readonly type?: string | undefined;
@@ -348,12 +254,6 @@ export const decodeOpenApiYaml = (
             "OpenAPI YAML uses a numeric mapping key the parser cannot project exactly; the JSON profile cannot name that member without changing its value",
           ),
         );
-      // `toJS` names a null key as the empty member name, not `"null"`, and a
-      // key that compiles to any other object (a `%YAML 1.1` timestamp becomes
-      // a `Date`) through its serializer, not `String`. This decoder cannot
-      // reproduce that projection, and a quoted key carrying the serializer's
-      // spelling would otherwise evade `projected` and be overwritten by
-      // `toJS` as a repeated member, so the document is refused instead.
       const member =
         scalar.value === null
           ? ""
@@ -402,20 +302,11 @@ export const decodeOpenApiYaml = (
       },
     });
   } catch (cause: unknown) {
-    // The `yaml` composer raises the same ReferenceError for an unresolved
-    // alias and for an alias expansion past its count bound. Only the latter
-    // is a resource refusal with a caller-selectable limit; the former stays
-    // an input error.
     if (
       cause instanceof ReferenceError &&
       cause.message.includes("Excessive alias count")
     )
       return err(aliasExpansionConstraint(cause, maxAliasExpansions));
-    // An unresolved alias reference and an alias expansion over the count
-    // bound both throw out of `toJS`; they are expected refusals of this
-    // document, not defects of the process. The thrown message names the alias
-    // source verbatim, which can carry credentials in a URL, so the alias
-    // failure is stated without echoing the document.
     return err(
       invalidDocument(
         path,

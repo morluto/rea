@@ -383,7 +383,6 @@ const presentDiscriminatedRoot = (
   const fallback = branches.find(
     (branch) => !requiredProperties(branch).includes(discriminator),
   );
-  // A branch may select one literal or an enumerated set of them.
   const literals = (
     branch: Readonly<Record<string, unknown>> | undefined,
   ): readonly string[] | undefined => {

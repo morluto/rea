@@ -56,12 +56,6 @@ export const API_CONTRACT_FILE_BYTES_BUDGET: ParameterBudget = {
   unit: "bytes",
 };
 
-/**
- * Per-call YAML alias-expansion budget. `yaml` expands aliases during
- * composition, so a document that shares an anchor across thousands of nodes
- * can cost far more than its byte size. The default matches the `yaml`
- * library's own guard.
- */
 export const API_CONTRACT_ALIAS_EXPANSIONS_BUDGET: ParameterBudget = {
   minimum: 1,
   maximum: 1_000_000,
@@ -81,7 +75,6 @@ export const apiContractFileBytesLimit = (
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
-/** Build the alias-budget refusal limit from its input bounds. */
 export const apiContractAliasExpansionsLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -121,8 +114,6 @@ export const inspectApiContractInputSchema = presentRootDiscriminator(
   z.union([
     z.strictObject({
       ...commonInput,
-      // Both OpenAPI syntaxes share one declaration contract; only the decoder
-      // differs, so they form one input group.
       format: z.enum(["openapi-json", "openapi-yaml"]).default("openapi-json"),
       max_alias_expansions: apiContractAliasExpansionsSchema,
       view: apiContractViewRequestSchema

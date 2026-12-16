@@ -71,8 +71,6 @@ it("inventories the same declarations from the published YAML and JSON contracts
     bytes: yamlBytes.length,
     sha256: createHash("sha256").update(yamlBytes).digest("hex"),
   });
-  // Format identity is recorded; every declaration the source makes is not.
-  // Operation identity is source-digest-scoped, so it may differ.
   const declarations = (contract: typeof fromYaml) =>
     contract.operations.map(({ operation_id: _id, ...rest }) => rest);
   expect(declarations(fromYaml)).toEqual(declarations(fromJson));
@@ -185,20 +183,14 @@ it("rejects YAML that the decoder cannot compose, without inventing declarations
     "openapi: 3.0.4\npaths: [\n",
     "openapi-yaml",
   );
-  // The refusal is a typed input error on the selected path, independent of
-  // the explanatory wording each adapter renders.
   expect(refusalOf(malformedResult)).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
     issues: [{ path: ["path"], reason: "invalid_format" }],
   });
-  // Recovery must name a flag the CLI actually parses, or the retry it
-  // suggests fails for a reason the caller cannot see.
   expect(refusalOf(malformedResult).remediation).toContain(
     "--contract-format openapi-yaml",
   );
-  // A refused read still names the file snapshot it read, so the caller can
-  // key the refusal to the snapshot it observed.
   if (malformedResult.ok) throw new Error("expected a refusal");
   expect(malformedResult.error).toMatchObject({
     partialObservation: { kind: "file-snapshot-hash" },
@@ -217,8 +209,6 @@ it("rejects YAML that the decoder cannot compose, without inventing declarations
     category: "invalid_input",
     issues: [{ path: ["path"], reason: "invalid_format" }],
   });
-  // `yaml` locates the repeated key at the second `version` (line 5); the
-  // diagnostic must name that line, not one past it.
   const repeatedIssue = refusalOf(repeatedResult).issues[0];
   expect(repeatedIssue?.message).toMatch(/line 5\b/u);
 });
@@ -235,8 +225,6 @@ it("rejects composition failures and non-scalar keys without escaping the Result
   });
   expect(contractError(unresolvedResult)).not.toContain("*missing");
 
-  // The `yaml` refusal names the alias source verbatim, so a credential-bearing
-  // source must not reach the diagnostic.
   const credentialAlias = contractError(
     await importText(
       "credential-alias.yaml",
@@ -260,8 +248,6 @@ it("rejects composition failures and non-scalar keys without escaping the Result
     ].join("\n"),
     "openapi-yaml",
   );
-  // The decoder drops an unresolved tag as a warning, which would report the
-  // untouched scalar as an ordinary operation; the refusal must stay typed.
   expect(refusalOf(taggedResult)).toMatchObject({
     code: "invalid_request",
     issues: [{ path: ["path"], reason: "invalid_format" }],
@@ -287,9 +273,6 @@ it("rejects composition failures and non-scalar keys without escaping the Result
 });
 
 it("keeps parser source excerpts out of public diagnostics", async () => {
-  // `prettyErrors` splices the offending line into the parser's `message`, and
-  // those messages reach `details.issues`. A `$ref` with inline credentials is
-  // the case that matters: the refusal must not echo the selected file.
   const credential = "https://user:s3cret@example.test/spec";
   const syntaxError = contractError(
     await importText(
@@ -354,15 +337,10 @@ it("decodes only the JSON-compatible shape the shared parser already accepts", (
     "/owned.yaml",
     API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
   );
-  // Version refusal belongs to the shared parser, not the decoder.
   expect(unsupported.ok).toBe(true);
 });
 
 it("reads a leading byte order mark as an encoding signature", () => {
-  // The shared decoder keeps a leading U+FEFF as content (and its BOM doc
-  // asks for a regression test at each consumer that picks a policy). The
-  // composer treats a leading signature as not part of the document, so the
-  // same declarations come back as the document without one.
   const document = 'openapi: "3.1.0"\ninfo: {title: t, version: "1"}\n';
   const withMark = decodeOpenApiYaml(
     Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(document)]),
@@ -383,8 +361,6 @@ it("reads a leading byte order mark as an encoding signature", () => {
 });
 
 it("keeps collection-valued sequence items and names the selected format in parser refusals", async () => {
-  // A sequence item is a value, never a member name, so these documents are
-  // composable and must not be refused as non-scalar keys.
   const nested = contractOf(
     await importText(
       "nested.yaml",
@@ -409,8 +385,6 @@ it("keeps collection-valued sequence items and names the selected format in pars
     "info: {title: t}\npaths: {}\n",
     "openapi-yaml",
   );
-  // The refusal itself must stay a typed input error naming the refused
-  // argument; which syntax the caller selected is asserted below.
   expect(refusalOf(missingVersionResult)).toMatchObject({
     code: "invalid_request",
     issues: [{ path: ["path"], reason: "invalid_format" }],
@@ -432,8 +406,6 @@ it("keeps collection-valued sequence items and names the selected format in pars
 });
 
 it("refuses keys that only collide after they are projected to member names", async () => {
-  // `1` and `"1"` are distinct source nodes, so only the projected member
-  // scan rejects them; `toJS` would keep just the later value.
   const coerced = await importText(
     "coerced.yaml",
     [
@@ -483,10 +455,6 @@ it("refuses keys that only collide after they are projected to member names", as
 });
 
 it("resolves a mapping-key alias against the anchor binding preceding it", async () => {
-  // The alias binds to the sequence anchored before it, which is not a
-  // expressible member name, even though the same anchor is redefined to a
-  // scalar afterwards. Resolving against the later binding would accept a
-  // document whose key `toJS` stringifies to text the source never wrote.
   const laterScalar = await importText(
     "alias-redefined.yaml",
     [
@@ -517,8 +485,6 @@ it("names a null mapping key by the projection toJS writes", async () => {
     ].join("\n"),
     "openapi-yaml",
   );
-  // An unquoted `null` projects to the empty member name, so it does not
-  // collide with the distinct quoted `"null"` member beside it.
   expect(nullKey.ok).toBe(true);
 });
 
@@ -541,8 +507,6 @@ it("refuses numeric keys whose member name would not match the source", async ()
       ].join("\n"),
       "openapi-yaml",
     );
-    // `toJS` projects the parsed value, not the token, so these keys would
-    // name a member the source never wrote: 1e999 becomes "Infinity".
     expect(contractError(unsafe), why).toContain(
       "numeric mapping key the parser cannot project exactly",
     );
@@ -562,8 +526,6 @@ it("refuses boolean mapping keys instead of naming a member the source never wro
     ].join("\n"),
     "openapi-yaml",
   );
-  // `toJS` would project the boolean to the member "true", which
-  // `additionalOperations` then reads as a declared HTTP method.
   expect(contractError(forged)).toContain("boolean mapping key");
 });
 
@@ -583,9 +545,6 @@ it("refuses a key whose member name would come from the serializer, not String",
     ].join("\n"),
     "openapi-yaml",
   );
-  // A `%YAML 1.1` timestamp compiles to a `Date`; `toJS` names its member
-  // through the serializer while `String` would name a different one, so the
-  // quoted key could evade the duplicate scan and be overwritten by `toJS`.
   expect(contractError(timestamp)).toContain(
     "cannot be derived without replaying the YAML serializer",
   );
@@ -604,7 +563,6 @@ it("keeps a numeric key the parser projects back to its own token", async () => 
     ].join("\n"),
     "openapi-yaml",
   );
-  // `String(2) === "2"`, so the projected member name is the source key.
   expect(exact.ok).toBe(true);
 });
 
@@ -643,8 +601,6 @@ it("refuses a quoted integer key an explicit tag still compiles to a number", as
     ].join("\n"),
     "openapi-yaml",
   );
-  // The node type is `QUOTE_DOUBLE`, but the explicit tag resolves the scalar
-  // to the rounded number, so the projected member name is not the source key.
   expect(contractError(unsafe)).toContain(
     "numeric mapping key the parser cannot project exactly",
   );
@@ -663,7 +619,6 @@ it("keeps a quoted key an explicit tag resolves to a string", async () => {
     ].join("\n"),
     "openapi-yaml",
   );
-  // The tag resolves the quoted text to itself, which is the member name.
   expect(exact.ok).toBe(true);
 });
 
@@ -673,8 +628,6 @@ it("returns a typed refusal for nesting deeper than the decoder's own stack", as
   const refused = await importText("nested.yaml", nested, "openapi-yaml");
   expect(refused.ok).toBe(false);
   if (refused.ok) throw new Error("expected a refusal");
-  // The decoder traverses iteratively, so the refusal is an input error about
-  // the document rather than an escaping stack overflow.
   expect(refused.error._tag).toBe("AnalysisInputError");
 });
 
@@ -691,9 +644,6 @@ const contractError = (
   ].join("\n");
 };
 
-// Project the typed refusal so tests assert codes and structured facts rather
-// than freezing the explanatory sentence each adapter renders. Input issues are
-// carried under `details`.
 const refusalOf = (result: Awaited<ReturnType<typeof importText>>) => {
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("expected a refusal");
@@ -710,8 +660,6 @@ const refusalOf = (result: Awaited<ReturnType<typeof importText>>) => {
 };
 
 it("refuses alias expansion past the per-call budget with a resource limit", async () => {
-  // One anchored map referenced by two aliases: `yaml` counts each reference's
-  // transitive size, so a budget of 1 is exceeded on the first expansion.
   const doc = [
     "openapi: 3.0.4",
     'info: {title: Owned API, version: "1"}',
@@ -743,8 +691,6 @@ it("refuses alias expansion past the per-call budget with a resource limit", asy
 });
 
 it("retains an explicit alias budget so the recorded parameters rerun unchanged", async () => {
-  // A document one alias over the default budget imports only when the caller
-  // raises it, so Evidence has to carry that choice for a rerun to reproduce.
   const doc = [
     "openapi: 3.0.4",
     'info: {title: Owned API, version: "1"}',

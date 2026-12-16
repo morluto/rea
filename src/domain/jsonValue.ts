@@ -81,7 +81,6 @@ const immutableValidation = new WeakMap<object, string | undefined>();
 
 interface JsonValidationOptions {
   readonly omitUndefinedMembers?: boolean;
-  /** Shared containers identified by the decoder that owns this input graph. */
   readonly sharedContainers?: WeakSet<object> | undefined;
 }
 
@@ -182,9 +181,6 @@ export function* jsonValueValidationSteps(
         index: number;
       };
   const pending: Frame[] = [];
-  // Only decoder-identified shared containers use cache entries. A null entry
-  // is still on the current path; a completed entry stores relative depth so
-  // a later reference deeper in the document still has to fit the limit.
   const { sharedContainers } = options;
   const sharedDepths =
     sharedContainers === undefined

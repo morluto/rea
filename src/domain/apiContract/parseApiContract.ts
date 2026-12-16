@@ -25,7 +25,6 @@ import {
 } from "./apiContract.js";
 import { asRecord } from "../../kernel/isRecord.js";
 
-// Refusals name the format the caller selected; the shared parser serves both.
 const FORMAT_DOCUMENT_KIND: Record<ApiContract["format"], string> = {
   "openapi-json": "JSON",
   "openapi-yaml": "YAML",
