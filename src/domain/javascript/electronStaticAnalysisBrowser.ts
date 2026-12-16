@@ -50,7 +50,6 @@ const constructorSurfaces = (
 ): ElectronWindowConstructorSurface =>
   ELECTRON_WINDOW_CONSTRUCTOR_SURFACES[constructor];
 
-/** The modeled window constructor a `new` callee names, if any. */
 const electronWindowConstructorOf = (
   callee: t.Node,
   context: JavaScriptFindingContext,
@@ -60,7 +59,6 @@ const electronWindowConstructorOf = (
   return name === undefined ? undefined : electronWindowConstructor(name);
 };
 
-/** Inspect BrowserWindow, contextBridge, and utility-process syntax. */
 export const inspectElectronBrowserNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
@@ -93,7 +91,6 @@ const needsConstantOptions = (node: t.NewExpression): boolean => {
   );
 };
 
-/** Batch deferred options after the shared mutation index can yield safely. */
 export function* finishElectronBrowserWindowsSteps(
   context: JavaScriptFindingContext,
   index: JavaScriptBindingIndex,
@@ -118,8 +115,6 @@ export function* finishElectronBrowserWindowsSteps(
     inspectBrowserWindow(node, context, constructor, index);
     yield;
   }
-  // Inline findings arrive during traversal; deferred findings join that same
-  // source-ordered collection before module attribution and public projection.
   context.accumulator.browserWindows.sort(
     (left, right) => left.offset - right.offset,
   );
@@ -132,9 +127,6 @@ const inspectBrowserWindow = (
   constructorName: ElectronWindowConstructor,
   index?: JavaScriptBindingIndex,
 ): void => {
-  // A constructor that accepts no webPreferences has none to read: the literal
-  // option it carries is inert, so reporting it as a preference surface would
-  // invent a preload the runtime never loads.
   const readsPreferences = constructorSurfaces(constructorName).preferences;
   const argument = argumentNode(node.arguments[0]);
   const options =
@@ -374,14 +366,12 @@ const inspectUtilityProcess = (
     moduleNode === undefined
       ? undefined
       : staticPath(moduleNode, context.pathIntrinsics);
-  // Electron treats a non-array object in the argv slot as the options.
   const shapes = context.expressionShapes;
   const options = optionsAfterOptionalArgv(node.arguments, shapes);
   const serviceNameProperty =
     options === undefined || shapes.isNullish(options)
       ? { status: "missing" as const }
       : staticObjectProperty(options, "serviceName", shapes.isNullish);
-  // A nullish serviceName selects Electron's default display name.
   const declaredName =
     serviceNameProperty.status === "explicit" &&
     !shapes.isNullish(serviceNameProperty.value)

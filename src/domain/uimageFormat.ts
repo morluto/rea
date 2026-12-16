@@ -4,34 +4,21 @@ import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-/**
- * U-Boot legacy uImage header (U-Boot `include/image.h`, all fields
- * big-endian). Only the 64-byte header is interpreted here; payload bytes
- * are never decompressed, executed, or otherwise transformed.
- */
 export const UIMAGE_MAGIC = 0x27051956;
 export const UIMAGE_HEADER_SIZE = 64;
 export const UIMAGE_NAME_LENGTH = 32;
 
-/** Cap on multi-image sub-images: one inventory entry per sub-image. */
 export const UIMAGE_MAX_SUB_IMAGES = 4096;
 const UIMAGE_SIZE_ENTRY_BYTES = 4;
 
-/** Bytes of payload prefix that can hold a maximal multi-image size table. */
 export const UIMAGE_MULTI_TABLE_WINDOW =
   (UIMAGE_MAX_SUB_IMAGES + 1) * UIMAGE_SIZE_ENTRY_BYTES;
 
-/**
- * Multi (4) and script (6) payloads begin with the size table: mkimage writes
- * it for both, and U-Boot's `source` skips it because "scripts are just
- * multi-image files with one component".
- */
 export const hasUImageSizeTable = (type: number): boolean =>
   type === 4 || type === 6;
 
 export interface UImageSubImage {
   readonly index: number;
-  /** Byte offset of the sub-image payload relative to the carrier start. */
   readonly byteOffset: number;
   readonly declaredSize: number;
 }
@@ -144,7 +131,6 @@ const TYPE_NAMES: Readonly<Record<number, string>> = {
   19: "socfpgaimage",
   20: "x86_setup",
   21: "lpc32xximage",
-  // boot/image.c has no short name for IH_TYPE_LOADABLE.
   22: "loadable",
   23: "rkimage",
   24: "rksd",
@@ -193,18 +179,12 @@ export type UImageParseError =
   | { readonly _tag: "UImageCapacityFailure"; readonly message: string };
 const malformed = (message: string) =>
   err<UImageParseError>({ _tag: "UImageFormatFailure", message });
-/** True when the first four bytes are the U-Boot legacy magic. */
 export const hasUImageMagic = (prefix: Buffer): boolean =>
   prefix.length >= 4 &&
   ((prefix[0]! << 24) | (prefix[1]! << 16) | (prefix[2]! << 8) | prefix[3]!) >>>
     0 ===
     UIMAGE_MAGIC;
 
-/**
- * Parse the 64-byte header and verify its CRC32 (computed over the header
- * with the ih_hcrc field zeroed, per `image_check_hcrc`). Fail-closed with
- * a named reason; the payload is not touched here.
- */
 export const parseUImageHeaderFields = (
   header: Buffer,
 ): Result<UImageHeaderFields, UImageParseError> => {
@@ -262,16 +242,6 @@ export const parseUImageHeaderFields = (
   });
 };
 
-/**
- * Multi-file payload layout (U-Boot `image_multi_getimg`): the payload
- * begins with a table of big-endian sub-image sizes terminated by a zero
- * entry; the sub-image bytes follow the table in order, with nonfinal components
- * padded to a four-byte boundary. `prefix` must hold
- * the table's opening bytes (up to UIMAGE_MULTI_TABLE_WINDOW); the table
- * must terminate inside the payload and the sub-images must fit within
- * `payloadSize`. Trailing slack after the last sub-image is tolerated
- * because it stays inside the stored payload entry.
- */
 export const parseMultiImageTable = (
   prefix: Buffer,
   payloadSize: number,
@@ -295,8 +265,6 @@ export const parseMultiImageTable = (
     if (size === 0) break;
     sizes.push(size);
     if (sizes.length > UIMAGE_MAX_SUB_IMAGES) {
-      // Even the shortest continuation needs a zero terminator and all the
-      // declared image bytes, with alignment between consecutive images.
       const minimumData = sizes.reduce(
         (total, current, index) =>
           total +

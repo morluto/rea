@@ -93,10 +93,6 @@ const OPERATION = "observe_native_calls";
 const PROVIDER = "native-macos";
 const LLDB_REQUIREMENT =
   "LLDB from Xcode or the Command Line Tools is not available";
-/**
- * LLDB startup, symbol loading and teardown beyond the observation window.
- * This grace has no runtime override; duration_ms is the caller-selected window.
- */
 const DEADLINE_GRACE_MS = 60_000;
 const DIAGNOSTIC_BYTES = 16 * 1024;
 
@@ -112,7 +108,6 @@ const BRIDGE = fileURLToPath(
   new URL("../../bridge/native/rea_lldb_tracer.py", import.meta.url),
 );
 
-/** JSON the LLDB bridge writes after a completed run. */
 const tracedSchema = z.strictObject({
   status: z.literal("traced"),
   version: z.string(),
@@ -155,7 +150,6 @@ const tracedSchema = z.strictObject({
   ),
   events: z.array(nativeCallEventSchema),
   other_stops: z.array(z.string()),
-  /** Breakpoint traps and stops on a requested location that were not recorded as hits; each may be a lost hit. */
   unattributed_breakpoint_stops: z.int().nonnegative(),
 });
 
@@ -175,13 +169,10 @@ const tracerOutputSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Bounded text of one target output stream. */
 export interface CapturedOutput {
   readonly text: string;
-  /** Bytes drained from the target, which may exceed the retained prefix. */
   readonly bytes: number;
   readonly truncated: boolean;
-  /** Whether the bridge confirms it drained the stream through EOF. */
   readonly complete: boolean;
 }
 
@@ -193,7 +184,6 @@ type CapturedOutputRead =
       readonly partial?: CapturedOutput;
     };
 
-/** One completed LLDB observation, before projection into the result contract. */
 export interface NativeCallTrace {
   readonly debugger: {
     readonly path: string;
@@ -203,7 +193,6 @@ export interface NativeCallTrace {
   readonly run: z.infer<typeof tracedSchema>;
   readonly stdout: CapturedOutput;
   readonly stderr: CapturedOutput;
-  /** REA confirmed the traced process no longer exists. */
   readonly terminated: boolean;
 }
 
@@ -216,7 +205,6 @@ const debuggerIdentity = (
   version,
 });
 
-/** Launch one owned process under a debugger and record calls. */
 export interface NativeCallTracer {
   trace(
     request: {
@@ -227,21 +215,17 @@ export interface NativeCallTracer {
     },
     signal?: AbortSignal,
   ): Promise<Result<NativeCallTrace, AnalysisError>>;
-  /** Retry cleanup retained after a trace could not verify process exit. */
   close(): Promise<Result<null, AnalysisError>>;
 }
 
-/** Remediation for a target LLDB may not debug. */
 const ATTACH_REMEDIATION =
   "Allow debugging for this user (Developer Tools access: `DevToolsSecurity -enable`, or membership in the _developer group). A hardened-runtime target is debuggable only with the com.apple.security.get-task-allow entitlement; inspect_signature reports hardened_runtime and entitlements.";
 
-/** Production tracer: `lldb --batch` running the REA LLDB bridge. */
 export class LldbCallTracer implements NativeCallTracer {
   private readonly environment: NodeJS.ProcessEnv;
   readonly #operations = new SerialTaskQueue();
   #pendingCleanup: RetainedLldbResources | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
-  /** Resolver supervisors owned by this tracer, distinct from the shared Darwin reader. */
   readonly #resolverCleanup = new Map<
     ProviderProcessSupervisor,
     ProviderCleanupError
@@ -335,8 +319,6 @@ export class LldbCallTracer implements NativeCallTracer {
           const primaryFailure = primary.ok ? undefined : primary.error;
           if (owner.files.hasPending) this.#pendingCleanup = owner;
           if (this.#pendingCleanup === owner) {
-            // A primary that already reports this cleanup keeps owning it;
-            // its unreleased readback files are a secondary failure.
             if (primaryFailure?.cleanupIncomplete === true) {
               if (owner.files.hasPending) {
                 const files = lldbCleanupFailure(
@@ -351,7 +333,6 @@ export class LldbCallTracer implements NativeCallTracer {
               bindLldbCleanup(primaryFailure, owner);
               return;
             }
-            // The runtime root stays retained while its process or files do.
             throw lldbCleanupFailure(
               owner,
               "LLDB readback descriptor cleanup remains incomplete",
@@ -367,8 +348,6 @@ export class LldbCallTracer implements NativeCallTracer {
             throw lldbCleanupFailure(owner, errorMessage(cause), cause);
           }
         },
-        // A cancellation keeps the trace as cancelled; a retained cleanup
-        // keeps it as the completed trace it was.
         partial: (trace, replacedBy) =>
           partialObservationFromTrace(
             request,
@@ -377,9 +356,6 @@ export class LldbCallTracer implements NativeCallTracer {
           ),
       },
     );
-    // An identity inspection failure always fails the trace: the bridge
-    // refuses an unavailable identity, and an unverified target exit is a
-    // cleanup failure. Only failures carry these descriptors.
     if (finalized.kind === "completed") return ok(finalized.value);
     if (
       finalized.kind !== "completed-cleanup-retained" &&
@@ -394,7 +370,6 @@ export class LldbCallTracer implements NativeCallTracer {
     return err(this.#retainIdentityInspections(owner, finalized.error));
   }
 
-  /** Move identity-read descriptors to the inspection scope that close retries. */
   #retainIdentityInspections(
     owner: RetainedLldbResources,
     failure: AnalysisError,
@@ -409,7 +384,6 @@ export class LldbCallTracer implements NativeCallTracer {
     return failure;
   }
 
-  /** Retry retained LLDB cleanup without abandoning its process or runtime owner. */
   async close(): Promise<Result<null, AnalysisError>> {
     return this.#operations.run(() => this.#close());
   }
@@ -433,7 +407,6 @@ export class LldbCallTracer implements NativeCallTracer {
     const owner = this.#pendingCleanup;
     if (owner === undefined) return undefined;
     const failures: unknown[] = [];
-    // Files are independent children: release them even while process cleanup fails.
     try {
       await owner.files.retryCleanup();
     } catch (cause: unknown) {
@@ -460,7 +433,6 @@ export class LldbCallTracer implements NativeCallTracer {
     }
     if (owner.processStopped && !owner.targetStopped) {
       owner.targetPid = await owner.files.readTargetPid(owner.pidPath);
-      // A stopped LLDB may have published its result before interruption.
       const published = await readTracerOutput(owner.resultPath, owner.files);
       if (
         bridgeProvesTargetGone(
@@ -501,10 +473,6 @@ export class LldbCallTracer implements NativeCallTracer {
     );
   }
 
-  /**
-   * Keep a tracer-owned resolver process for retry. A foreign helper marker
-   * stays on the preparation error and is not adopted here.
-   */
   #retainResolverCleanup(failure: NativeCommandFailure): void {
     const owned = [
       ...failure.cleanupFailures.map((entry) => ({
@@ -576,7 +544,6 @@ export class LldbCallTracer implements NativeCallTracer {
       : error.bindCleanupDependencies(markers);
   }
 
-  /** Retry only resolver processes this tracer spawned. */
   async #retryResolverCleanup(): Promise<ProviderCleanupError | undefined> {
     const retained = [...this.#resolverCleanup];
     const unresolved: ProviderCleanupError[] = [];
@@ -605,7 +572,6 @@ export class LldbCallTracer implements NativeCallTracer {
         unresolved.push(marker);
         continue;
       }
-      // The marker reads the supervisor's release of this stop.
       this.#resolverCleanup.delete(owner);
     }
     if (unresolved.length === 0) return undefined;
@@ -685,8 +651,6 @@ export class LldbCallTracer implements NativeCallTracer {
       },
     );
     if (exited.kind === "preparation-failed") {
-      // LLDB was never spawned. Release only this tracer's runtime and keep
-      // the shared helper marker on the preparation error.
       retained.processStopped = true;
       retained.targetStopped = true;
       if (this.#pendingCleanup === retained) this.#pendingCleanup = undefined;
@@ -699,9 +663,6 @@ export class LldbCallTracer implements NativeCallTracer {
     retained.processStopped =
       exited.cleanupOwner === undefined && exited.cleanupFailure === undefined;
     retained.targetStopped = !exited.targetLaunched;
-    // The bridge publishes its result once, at the end of rea_trace. Once LLDB
-    // stopped, an interrupted run still owns that result's target facts, while
-    // only an exited LLDB selects it as the primary outcome.
     const readback =
       exited.kind === "exited" ||
       (exited.targetLaunched && retained.processStopped)
@@ -765,8 +726,6 @@ export class LldbCallTracer implements NativeCallTracer {
     const getPartialObservation = async (
       reason: NativeCallPartialObservation["coverage"]["reason"] = partialReason,
     ): Promise<PartialNativeObservationRead> => {
-      // Cleanup uncertainty does not invalidate a completed, validated result.
-      // Keep host termination proof separate from the bridge's reported facts.
       if (output?.status === "traced") {
         const { stdout, stderr } = await readCompletedCaptures(output);
         return {
@@ -996,11 +955,9 @@ export class LldbCallTracer implements NativeCallTracer {
   }
 }
 
-/** LLDB command arguments are quoted; the bridge path is REA's own install path. */
 const quote = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
-/** Preserve a decoded bridge failure's type independently of cleanup outcome. */
 const tracerFailure = (
   output: {
     readonly status:
@@ -1048,7 +1005,6 @@ const tracerFailure = (
       `lldb-target-unloadable: ${message}`,
       options,
     );
-  // debugserver reports denied task access as an attach failure.
   return /attach|not allowed|permission|denied|debugserver/iu.test(message)
     ? new AnalysisCapabilityUnavailableError(
         PROVIDER,
@@ -1245,11 +1201,6 @@ const readTracerOutput = async (
   return output.success ? ok(output.data) : err(output.error);
 };
 
-/**
- * An explicit bridge observation can prove no process was created (with no
- * published PID) or that the created process exited. A missing PID alone, an
- * unreadable result, or a traced result remains ambiguous.
- */
 const bridgeProvesTargetGone = (
   output: z.infer<typeof tracerOutputSchema> | undefined,
   targetPid: number | undefined,
@@ -1312,14 +1263,9 @@ interface RetainedLldbResources {
   targetPid: number | undefined;
   processStopped: boolean;
   targetStopped: boolean;
-  /**
-   * Inspection-owner rejections of target identity reads. Their descriptors
-   * move to the tracer's inspection scope when the trace or retry reports.
-   */
   readonly identityInspections: unknown[];
 }
 
-/** Preserve compiler facts and a foreign helper marker without inventing an LLDB exit. */
 const lldbPreparationFailure = (
   cause: DarwinProcessOwnershipInspectionError,
 ): AnalysisError => {
@@ -1367,7 +1313,6 @@ const lldbPreparationFailure = (
   return marker === undefined ? error : error.bindCleanupDependencies([marker]);
 };
 
-/** Root release certifies the hierarchy only after every child confirms completion. */
 const releaseLldbRuntime = async (
   owner: RetainedLldbResources,
 ): Promise<void> => {
@@ -1420,15 +1365,11 @@ type LldbOutcome =
 
 type LldbExit =
   | (LldbOutcome & {
-      /** False proves LLDB never started and could not have created a target. */
       readonly targetLaunched: boolean;
       readonly targetIdentity: string | undefined;
-      /** Why the host acknowledged the launched target's identity as unavailable. */
       readonly targetIdentityFailure?: string;
-      /** The inspection-owner rejection of that read, which may own descriptors. */
       readonly targetIdentityInspection?: unknown;
       readonly cleanupFailure: string | undefined;
-      /** The work budget elapsed before this physical LLDB exit was selected. */
       readonly overran?: true;
       readonly cleanupOwner?: ProviderProcessSupervisor;
     })
@@ -1449,7 +1390,6 @@ const lldbCleanupResources = (owner: RetainedLldbResources): string[] => [
   ...(owner.rootLease.released ? [] : [owner.root.path]),
 ];
 
-/** Supervise LLDB as an owned process group while observing its target PID identity. */
 const runLldb = async (
   executable: string,
   arguments_: readonly string[],
@@ -1485,18 +1425,11 @@ const runLldb = async (
       }
     | undefined;
   const finish = async (outcome: LldbOutcome): Promise<LldbExit> => {
-    // Select the primary result once at the owner boundary, before cleanup.
-    // An exit observed before interruption outranks an interrupted wait, while
-    // an already selected exit keeps its fuller snapshot and diagnostics.
     const selectedOutcome =
       outcome.kind !== "exited" &&
       processFailureBeforeInterruption !== undefined
         ? { kind: "exited" as const, ...processFailureBeforeInterruption }
         : outcome;
-    // The work budget is read when the exit is selected, before cleanup: an
-    // exit selected after it elapsed overran the budget, while a budget that
-    // elapses during cleanup keeps the exit. Unconfirmed cleanup is reported
-    // by `cleanupFailure`, never as a timeout.
     const overran =
       selectedOutcome.kind === "exited" && deadline.interruption === "timeout"
         ? true
@@ -1524,8 +1457,6 @@ const runLldb = async (
       command: executable,
       arguments: arguments_,
       runId: randomUUID(),
-      // xcrun-selected toolchains may supply interpreter or exec launchers.
-      // Cleanup still requires native generation and run-token ownership.
       expectedCommand: null,
       signal: deadline.signal,
       hostEnvironment: options.environment,
@@ -1539,7 +1470,6 @@ const runLldb = async (
       {
         maxDiagnosticBytes: DIAGNOSTIC_BYTES,
         onDiagnostic: (event) => {
-          // Latch failure at the process event; a later snapshot cannot order it against abort.
           if (
             event.type === "exit" &&
             deadline.interruption === undefined &&
@@ -1594,8 +1524,6 @@ const runLldb = async (
     const snapshot = supervisor.snapshot();
     const interruption = deadline.interruption;
     return await finish(
-      // Closed output with an observed exit owns a physical result. Read it
-      // before the outer success-only cancellation projection retains facts.
       interruption === undefined || supervisor.observedExit() !== undefined
         ? {
             kind: "exited",
@@ -1641,11 +1569,6 @@ type TargetTermination =
   | "identity-changed"
   | "signal-did-not-stop";
 
-/**
- * Only signal a surviving target when its captured OS start identity still
- * matches. An identity check the inspection owner rejects leaves the target
- * unverified and keeps the rejection on the owner for retention.
- */
 const ensureTerminated = async (
   owner: RetainedLldbResources,
 ): Promise<TargetTermination> => {
@@ -1663,10 +1586,6 @@ const terminateTarget = async (
   identity: string | undefined,
 ): Promise<TargetTermination> => {
   if (pid === undefined) return "identity-unavailable";
-  // The target's parent (debugserver) reaps it, so a killed target can stay
-  // in the process table as a zombie. A PID that answers kill(pid, 0) is
-  // therefore not proof the target still runs: with its start identity, an
-  // exited (zombie or replaced) PID counts as terminated.
   const exited = async (): Promise<boolean> =>
     !alive(pid) ||
     (identity !== undefined &&
