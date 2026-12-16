@@ -429,3 +429,25 @@ it("allows concurrent start() to wait for cohort cleanup retry without failing a
     await runtime.close();
   }
 });
+
+it("shares cleanup when supervisor stop synchronously requests runtime close", async () => {
+  const runtime = new OwnedWorkerRuntime(runtimeOptions());
+  try {
+    await runtime.start(startOptions());
+    const supervisor = runtime.supervisor;
+    if (!supervisor) throw new Error("Missing worker");
+    const stop = supervisor.stop.bind(supervisor);
+    let nested: Promise<void> | undefined;
+    const spy = vi.spyOn(supervisor, "stop").mockImplementationOnce(() => {
+      nested = runtime.close();
+      return stop();
+    });
+    const outer = runtime.close();
+    await outer;
+    await nested;
+    expect(nested).toBe(outer);
+    expect(spy).toHaveBeenCalledTimes(1);
+  } finally {
+    await runtime.close();
+  }
+});
