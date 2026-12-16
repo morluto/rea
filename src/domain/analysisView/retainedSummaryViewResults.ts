@@ -38,6 +38,7 @@ import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySch
 import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
+import { firmwareHardwareFootprintSummaryViewResultSchema } from "./summarySchemas/firmwareHardwareFootprintSummarySchema.js";
 import { firmwareMmioSummaryViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { fridaSessionStatusSummaryViewResultSchema } from "./summarySchemas/fridaSessionStatusSummarySchema.js";
@@ -190,6 +191,8 @@ const retainedSummaryViewResultSchemas = {
   recover_protobuf_descriptors: protobufDescriptorsSummaryViewResultSchema,
   inventory_managed_features: managedFeatureInventorySummaryViewResultSchema,
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
+  inspect_firmware_hardware_footprint:
+    firmwareHardwareFootprintSummaryViewResultSchema,
   // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,

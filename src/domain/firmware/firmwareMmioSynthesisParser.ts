@@ -47,7 +47,7 @@ const mipsPhysicalAddress = (
   return null;
 };
 
-const classifyAddressRegion = (
+export const classifyAddressRegion = (
   architecture: FirmwareSplitImmediateArchitecture,
   synthesizedAddress: bigint,
   options: {

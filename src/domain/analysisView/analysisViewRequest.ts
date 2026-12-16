@@ -10,6 +10,7 @@ import {
 import { nativeInstructionReferencesRequestSchema } from "./nativeInstructionReferencesView.js";
 import { devicetreeViewRequestSchema } from "./devicetreeView.js";
 import { espNvsViewRequestSchema } from "./espNvsView.js";
+import { firmwareHardwareFootprintViewRequestSchema } from "./firmwareHardwareFootprintView.js";
 import { firmwareMmioViewRequestSchema } from "./firmwareMmioView.js";
 import { firmwareVectorTableViewRequestSchema } from "./firmwareVectorTableView.js";
 import { labviewArtifactViewRequestSchema } from "./labviewArtifactView.js";
@@ -111,6 +112,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   fileStringsViewRequestSchema,
   devicetreeViewRequestSchema,
   espNvsViewRequestSchema,
+  firmwareHardwareFootprintViewRequestSchema,
   firmwareMmioViewRequestSchema,
   firmwareVectorTableViewRequestSchema,
   labviewArtifactViewRequestSchema,

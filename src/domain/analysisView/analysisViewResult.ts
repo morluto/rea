@@ -73,6 +73,11 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
+  firmwareHardwareFootprintSummarySchema,
+  firmwareHardwareFootprintViewItemsSchema,
+  firmwareHardwareFootprintViewRequestSchema,
+} from "./firmwareHardwareFootprintView.js";
+import {
   firmwareVectorTableSummarySchema,
   firmwareVectorTableViewItemsSchema,
   firmwareVectorTableViewRequestSchema,
@@ -632,6 +637,14 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: firmwareVectorTableViewRequestSchema,
     vector_table: firmwareVectorTableSummarySchema,
     items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-hardware-footprint"),
+    parent_operation: z.literal("inspect_firmware_hardware_footprint"),
+    view: firmwareHardwareFootprintViewRequestSchema,
+    hardware_footprint: firmwareHardwareFootprintSummarySchema,
+    items: firmwareHardwareFootprintViewItemsSchema,
   }),
   z.strictObject({
     ...viewResultBase,

@@ -28,6 +28,7 @@ import { projectNativeInstructionReferencesView } from "./nativeInstructionRefer
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
 import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
+import { projectFirmwareHardwareFootprintView } from "./firmwareHardwareFootprintView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
 import { projectLabviewArtifactView } from "./labviewArtifactView.js";
@@ -238,6 +239,7 @@ const retainedViewProjectors: {
   inspect_erlang_beam: projectErlangBeamView,
   inspect_devicetree: projectDevicetreeView,
   inspect_esp_nvs: projectEspNvsView,
+  inspect_firmware_hardware_footprint: projectFirmwareHardwareFootprintView,
   inspect_firmware_mmio: projectFirmwareMmioView,
   inspect_firmware_vector_table: projectFirmwareVectorTableView,
   inspect_labview_artifact: projectLabviewArtifactView,
