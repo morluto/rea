@@ -84,7 +84,7 @@ describe("PNG spatial diff", () => {
 
   it("applies the strict channel threshold to bounds, keeping raw channel metrics", () => {
     const before = artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]);
-    const after = artifact(2, 1, [10, 0, 0, 255, 11, 0, 0, 255]);
+    const after = artifact(2, 1, [10, 2, 4, 247, 0, 11, 3, 249]);
     const regions = [{ x: 0, y: 0, width: 1, height: 1 }];
     expect(
       comparePngScreenshots(
@@ -98,12 +98,18 @@ describe("PNG spatial diff", () => {
     ).toMatchObject({
       changed_pixels: 1,
       changed_bounds: { x: 1, y: 0, width: 1, height: 1 },
+      maximum_channel_delta: 11,
+      mean_absolute_channel_delta: 5.5,
+      changed_regions: {
+        total: 1,
+        items: [{ x: 1, y: 0, width: 1, height: 1, changed_pixels: 1 }],
+      },
       region_diffs: [
         {
           status: "identical",
           changed_bounds: null,
           maximum_channel_delta: 10,
-          mean_absolute_channel_delta: 2.5,
+          mean_absolute_channel_delta: 6,
         },
       ],
     });
