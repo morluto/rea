@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type {
   ObserveWebSessionInput,
@@ -802,7 +803,7 @@ const waitForWindow = async (
       if (settled) return;
       settled = true;
       timerController.abort(OwnerCancellation.noLongerNeeded);
-      signal?.removeEventListener("abort", onAbort);
+      subscription?.[Symbol.dispose]();
       removeEnd();
       removeProtocolFailure();
       complete();
@@ -814,7 +815,7 @@ const waitForWindow = async (
           cancelledBy("observe_web_session", carriedReason(signal?.reason)),
         );
       });
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const subscription = signal && addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
     if (!settled) removeEnd = capture.onEnd(finish);
     if (!settled)
