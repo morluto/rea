@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Selected entry sources with unrelated malformed text and source-map inputs. */
 export const writeJavaScriptSourceSelectionFixture = async (root: string) => {
   const sources = new Map<string, Buffer>([
     [

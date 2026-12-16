@@ -8,6 +8,7 @@ export interface ChangePlanRequest {
   readonly scheduleFast?: boolean | undefined;
   readonly base: string | undefined;
   readonly head: string | undefined;
+  readonly commentMerge?: string | undefined;
   readonly baselineReason?: string | undefined;
 }
 

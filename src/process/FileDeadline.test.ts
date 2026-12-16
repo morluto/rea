@@ -189,14 +189,12 @@ it.each(["zero-budget", "expired-timer"] as const)(
     );
     try {
       if (mode === "zero-budget") {
-        // An already-exhausted budget never even registers an abort listener.
         expect(getEventListeners(controller.signal, "abort")).toEqual([
           stopPropagation,
         ]);
       } else {
         now.mockReturnValue(200);
         await vi.advanceTimersByTimeAsync(100);
-        // The deadline listener is disposed before abort() is ever called.
         expect(getEventListeners(controller.signal, "abort")).toEqual([
           stopPropagation,
         ]);

@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static WPF BAML inspection is independent of WPF, .NET and native-analysis providers. */
 export const BAML_TOOL_CONTRACTS = [
   {
     name: "inspect_baml",

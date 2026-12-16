@@ -5,7 +5,6 @@ import { openSeedDocument } from "./seedDocument.js";
 
 const HOME = "/home/ada";
 const poster = ["Documents/poster.svg"];
-/** The capture's home and working directory, with documents under `Documents`. */
 const AT_HOME = {
   home: HOME,
   workingDirectory: HOME,
@@ -118,7 +117,6 @@ describe("openSeedDocument", () => {
       return reasonOf(opened);
     });
 
-    // Both Execs that take no file have the same cause.
     expect(reasons[1]).toBe(reasons[0]);
   });
 

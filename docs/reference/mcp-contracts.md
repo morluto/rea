@@ -1341,6 +1341,12 @@ requirements. With the default full catalog, compare the union of group names wi
 that a client received the full catalog. An operation absent from all groups is
 missing from the complete inventory; it is not an implicit unavailable entry.
 
+For `analyze_javascript_application` and `capture_process_scenario`, discovery
+checks whether REA can supervise a child process. This can run `ps` on Linux,
+check the selected packaged helper or Swift toolchain on macOS, or inspect the
+Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
+application. A successful check cannot guarantee the next launch will work.
+
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
 unavailable until a request for it dispatched later succeeds. A provider adapter
@@ -1703,8 +1709,14 @@ validation finishes after cancellation never start.
 Body forwarding stops when SDK request processing ends, including early header
 and size refusals, rather than remaining active until the session closes.
 HTTP input/route dispatch is limited to eight concurrent requests by default,
-shared by MCP and plain routes. Excess requests receive `503` with a closing
-connection before their bodies are converted, read or cloned. An embedder can
+shared by MCP and plain routes. Excess requests receive `429` with
+`Retry-After: 1` and a closing connection before their bodies are converted,
+read or cloned. The permit returns when the pending dispatch finishes, so the
+refusal is transient and a client may retry. A terminal response-cleanup failure
+on the same listener is answered with `503` and no `Retry-After`. The two
+refusals are therefore distinguishable by status, but a client that retries any
+non-2xx response still retries the terminal one; only a client that keys on
+`429`, or that honours `Retry-After`, tells them apart. An embedder can
 select `maxConcurrentDispatches`; the SDK's per-body size limit still applies.
 MCP responses with fully read or bodyless requests do not hold admission slots,
 so an idle MCP SSE stream does not prevent later calls. Plain routes retain their
@@ -2065,7 +2077,7 @@ These deadlines have different owners:
 | Hopper startup       | REA allows 120,000 ms by default; `REA_HOPPER_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Startup failure is reported by the first provider query.                                                                                          |
 | Ghidra startup       | REA allows 330,000 ms by default; `REA_GHIDRA_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid supplied values fail configuration validation. Startup failure is reported by the first provider query.                                                                                 |
 | Darwin swiftc helper | REA allows 120,000 ms by default for ownership-helper compilation; `REA_SWIFTC_COMPILE_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Set it in the environment that starts REA and restart REA; the next ownership-helper compile uses the new value. |
-| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.3.1 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
+| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
 missing tool deadlines from the known provider allowance plus 120 seconds of
@@ -2116,7 +2128,7 @@ The pinned SDK can reset the request's inactivity timeout on progress with
 argument of `callTool`. Without that explicit client policy, the default
 60-second request deadline still expires despite waiting notifications.
 
-SDK 2.3.1 checks `maxTotalTimeout` when progress resets the timer; it does not
+SDK 2.4.0 checks `maxTotalTimeout` when progress resets the timer; it does not
 schedule a separate absolute timer for that setting. A silent interval can
 therefore run beyond the declared total. For an absolute caller deadline,
 also pass `signal: AbortSignal.timeout(totalBudgetMs)`. If the caller already

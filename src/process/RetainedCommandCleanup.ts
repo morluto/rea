@@ -3,7 +3,6 @@ import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenRe
 import { processInspectionCleanupFailures } from "./ProcessInspectionCleanup.js";
 import { OwnedCommandFailure } from "./OwnedCommand.js";
 
-/** Exact command and scratch-folder ownership across partial cleanup retries. */
 export class RetainedCommandCleanup {
   readonly #owner;
   readonly #preparation;

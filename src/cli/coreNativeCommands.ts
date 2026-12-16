@@ -17,13 +17,11 @@ import { runDirectOnTarget } from "./contractCommandRunners.js";
 const executable = nativeTarget("Local executable path");
 const nativeApplication = nativeTarget("Local native executable or app path");
 
-/** The CLI has no Hopper document selection; it opens one target per call. */
 const noDocument = {
   document:
     "The CLI opens one target per invocation and selects no Hopper document",
 } as const;
 
-/** Register native load-image, memory, and annotation CLI commands. */
 export const registerCoreNativeCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -306,10 +304,6 @@ export const registerCoreNativeCommands = (
   );
 };
 
-/**
- * Register the native commands whose procedure is given positionally or,
- * for symbols beginning with a dash, as `--procedure`.
- */
 const registerProcedureSelectorCommands = (
   cli: CliInstance,
   logger: Logger,

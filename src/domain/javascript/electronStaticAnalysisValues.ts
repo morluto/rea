@@ -10,7 +10,6 @@ import { electronMemberPath } from "./javascriptElectronMemberWrites.js";
 import { sourceSlice } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.js";
 
-/** Resolve a callee only when its root has a proven Electron module identity. */
 export const electronCalleePath = (
   callee: t.Node,
   context: JavaScriptFindingContext,
@@ -24,7 +23,6 @@ export const electronCalleePath = (
   return exported === undefined ? undefined : [...exported, ...members];
 };
 
-/** Keep the identity uncertainty attached to each derived finding. */
 export const electronCandidateAuthority = (
   callee: t.Node,
   context: JavaScriptFindingContext,
@@ -37,7 +35,6 @@ export const electronCandidateAuthority = (
     : {};
 };
 
-/** Preserve one literal value or the exact inert expression. */
 export const electronStaticValue = (
   source: string,
   node: t.Node | null | undefined,
@@ -52,7 +49,6 @@ export const electronStaticValue = (
       };
 };
 
-/** Return an actionable expression without evaluating it. */
 export const boundedExpression = (
   source: string,
   node: t.Node | null | undefined,
@@ -68,7 +64,6 @@ type PresentHandlerKind =
   | "member-expression"
   | "dynamic-expression";
 
-/** Classify a handler argument while retaining its exact source range. */
 export function handlerKind(node: t.Node): PresentHandlerKind;
 export function handlerKind(node: null | undefined): "missing";
 export function handlerKind(
@@ -87,13 +82,8 @@ export function handlerKind(
   return "dynamic-expression";
 }
 
-/**
- * Nesting bound for dotted contextBridge member paths. Deeper objects count as
- * one unknown member rather than being enumerated.
- */
 export const contextBridgeMemberPathDepth = 8;
 
-/** Collect statically visible dotted keys from one literal contextBridge API object. */
 export const collectContextBridgeMembers = (
   node: t.Node | null | undefined,
 ): {

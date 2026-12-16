@@ -24,7 +24,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Static APK operations backed by a separately supplied headless engine. */
 export const ANDROID_TOOL_CONTRACTS = [
   {
     name: "inspect_android_jni_bindings",

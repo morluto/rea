@@ -5,7 +5,6 @@ import { registerCoreNativeCommands } from "./coreNativeCommands.js";
 import type { CliInstance } from "./types.js";
 import type { CliJavaScriptAnalysisHost } from "./javascriptApplicationAnalysis.js";
 
-/** Register core binary and native deep-analysis CLI commands. */
 export const registerCoreAnalysisCommands = (
   cli: CliInstance,
   logger: Logger,

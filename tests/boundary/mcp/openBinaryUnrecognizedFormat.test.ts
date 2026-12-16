@@ -28,7 +28,6 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
     });
   }
 
-  // The named fallback accepts the file the format routes refused.
   const entropy = await call("inspect_byte_entropy", { path });
   expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
   const strings = await call("inspect_file_strings", { path });

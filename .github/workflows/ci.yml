@@ -76,6 +76,7 @@ jobs:
       test_shadow_id: ${{ steps.shadow-upload.outputs.artifact-id }}
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
+      comment_merge: ${{ steps.comments.outputs.merge }}
       # The build decides whether the Apple consumer needs the cache after npm ci.
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
@@ -185,11 +186,29 @@ jobs:
           # REA_CI_FULL_ON_PUSH.
           CI_BASELINE_EVENT: schedule
         run: node scripts/ci/baseline.mjs
+      - name: Prepare parser for TypeScript line deletions
+        id: comments
+        if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if git diff --no-renames --raw --numstat "${BASE_SHA:?}" "${GITHUB_SHA:?}" -- |
+            awk -F '\t' '
+              /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/ { next }
+              $1 == "0" && $2 ~ /^[1-9][0-9]*$/ && $3 ~ /^(src|tests)\/.+\.ts$/ { files++; next }
+              { invalid = 1 }
+              END { exit (invalid || !files) }
+            '; then
+            npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+            echo "merge=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       - name: Select verification lanes
         id: plan
         env:
           BASE_SHA: ${{ steps.baseline.outputs.base || github.event.pull_request.base.sha }}
           CI_RECORD_TEST_SHADOW: "true"
+          CI_COMMENT_MERGE: ${{ steps.comments.outputs.merge }}
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}
           CI_SKIP_FULL: ${{ steps.qualification.outputs.run_full == 'false' }}
@@ -226,7 +245,7 @@ jobs:
           package-manager-cache: false
           node-version-file: .nvmrc
       - name: Validate source architecture before dependency installation
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
         run: node scripts/verify/architecture-guards.mjs
       - name: Cache npm package downloads
         id: npm-cache
@@ -376,7 +395,7 @@ jobs:
     # A selected PR subset runs its source tests in the selected test jobs.
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -388,6 +407,8 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Run source tests without waiting for build
+        # Reserve job time for setup and the report upload.
+        timeout-minutes: 10
         run: npm run test:fast -- --reporter=default --reporter=blob
         env:
           VITEST_BLOB_LABEL: source
@@ -857,6 +878,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        uses: ./.github/actions/npm-cache
+      - run: npm ci
       - name: Verify fixtures from a clean checkout
         run: npm run verify:fixtures
 

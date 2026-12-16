@@ -23,6 +23,7 @@ function assets({ markdownStatus = 200 } = {}) {
             : markdown
               ? markdownStatus
               : 200;
+        if (status === 304) delete headers["Content-Type"];
         return new Response(
           request.method === "HEAD" || status === 304
             ? null
@@ -124,22 +125,23 @@ await test("missing Markdown keeps HTML, and asset redirects and missing routes 
   }
 });
 
-await test("a Markdown-preferring client keeps the HTML validator when the sidecar is missing", async () => {
-  const response = await fetchAsset(
-    "/guide/",
-    {
-      headers: { Accept: "text/markdown", "If-None-Match": '"html"' },
-    },
-    { markdownStatus: 404 },
-  );
-  assert.equal(response.status, 304);
-  assert.equal(response.headers.get("ETag"), '"html"');
-  assert.equal(await response.text(), "");
+await test("HTML validators still work when the Markdown sidecar is missing", async () => {
+  for (const accept of ["text/html", "text/markdown"]) {
+    const response = await fetchAsset(
+      "/guide/",
+      {
+        headers: { Accept: accept, "If-None-Match": '"html"' },
+      },
+      { markdownStatus: 404 },
+    );
+    assert.equal(response.status, 304);
+    assert.equal(response.headers.get("ETag"), '"html"');
+    assert.equal(response.headers.get("Vary"), null);
+    assert.equal(await response.text(), "");
+  }
 });
 
 await test("methods other than GET and HEAD skip Markdown negotiation", async () => {
-  // A probe would take the body. The asset service must see the caller's
-  // method, body and validators exactly once.
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     const calls = [];
     const env = {
@@ -181,8 +183,6 @@ await test("methods other than GET and HEAD skip Markdown negotiation", async ()
 });
 
 await test("a Markdown preference keeps validators on responses without a Markdown route", async () => {
-  // The probe drops validators for the Markdown representation. A response
-  // that never reaches Markdown negotiation must still honor them.
   for (const path of ["/guide/page", "/assets/site.webmanifest"]) {
     const response = await fetchAsset(path, {
       headers: { Accept: "text/markdown", "If-None-Match": '"html"' },

@@ -15,7 +15,6 @@ import { jsonValueValidationIssue } from "../../domain/jsonValue.js";
 const require = createRequire(import.meta.url);
 const MAX_WEB_NETWORK_CAPTURE_NESTING_DEPTH = 996;
 
-/** Exercise the real private decoder protocol and parsers from the source checkout. */
 const service = () =>
   new WebNetworkCaptureService(
     new HistoricalCaptureDecoder(
@@ -147,7 +146,6 @@ it("reserves reply and Evidence nesting before accepting a deep capture policy",
   const path = join(root, "capture.har");
   const writeDepth = async (depth: number) => {
     let nested: unknown = "retained-leaf";
-    // The HAR document root contributes the first container level.
     for (let index = 1; index < depth; index++) nested = { child: nested };
     await writeFile(
       path,
@@ -157,8 +155,6 @@ it("reserves reply and Evidence nesting before accepting a deep capture policy",
   const capture = service();
   onTestFinished(() => capture.close());
   const request = { capture_path: path, format: "har" };
-  // Previously this accepted policy returned invalid full Evidence, or threw
-  // during normalized-result construction, after a successful decoder run.
   await writeDepth(998);
   const invalidPolicy = await capture.inspect({
     ...request,

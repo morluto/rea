@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
@@ -650,6 +650,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-id",
+            ])
+
+    def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text(
+                "# शुरू करें!\n\n## शुरू करें\n", encoding="utf-8"
+            )
+            (root / "website/README.md").write_text(
+                "[Start](../docs/guide.md#शुरू-करें)\n"
+                "[Repeated heading](https://github.com/morluto/rea/blob/main/docs/guide.md"
+                f"#{quote('शुरू-करें-1')})\n"
+                "[Missing vowel marks](../docs/guide.md#शर-कर)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/README.md: missing Markdown fragment: ../docs/guide.md#शर-कर",
             ])
 
     def test_repository_links_preserve_targets_and_containment_through_aliased_roots(self):

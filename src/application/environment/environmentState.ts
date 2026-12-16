@@ -41,25 +41,19 @@ type EnvironmentStateView = Extract<
   { kind: "environment-state" }
 >;
 
-/** The initial state an environment-state view extracted for the served manifest, authenticated and cross-checked. */
 export interface EnvironmentState {
   readonly evidenceId: string;
   readonly types: readonly StateType[];
-  /** Render plans keyed by tool name. */
   readonly views: ReadonlyMap<string, StateView>;
   readonly entities: readonly StateEntity[];
   readonly documents: readonly StateDocument[];
-  /** Write plans keyed by tool name. */
   readonly writes: ReadonlyMap<string, StateWritePlan>;
-  /** The instant the served clock starts from, or null when the capture has no times. */
   readonly writeClock: string | null;
 }
 
-/** The write plans a catalog serves from, and the views naming calls that only read: none before a state is derived. */
 type ServedWrites = Pick<EnvironmentState, "writes"> &
   Partial<Pick<EnvironmentState, "views">>;
 
-/** Serving from the state serves read tools, calls the capture shows reading only, and the write tools whose effect it confirmed. */
 const servedFromState = (
   tool: EnvironmentManifestTool,
   state: ServedWrites,
@@ -72,13 +66,11 @@ const servedFromState = (
   );
 };
 
-/** The tools an environment serves and the data plane its card declares. */
 export interface ServedCatalog {
   readonly tools: readonly EnvironmentToolDefinition[];
   readonly dataPlane: EnvironmentDataPlane;
 }
 
-/** The catalog an environment serves: every manifest tool for replay; from a state, the read tools, the confirmed write tools and the data plane. */
 export const servedCatalog = (
   source: EnvironmentSource,
   state: ServedWrites | undefined,
@@ -131,7 +123,6 @@ const refusal = (
     userMessage,
   );
 
-/** Why the state does not belong to the served manifest and capture, if it does not. */
 const stateMismatch = (
   operation: string,
   view: EnvironmentStateView,
@@ -179,11 +170,6 @@ const stateMismatch = (
       );
 };
 
-/**
- * Load the environment-state Evidence for an already loaded manifest and
- * capture, refusing a state extracted from another capture or with other
- * template rules; refusals name the command that loaded it.
- */
 export const loadEnvironmentState = (
   stateValue: unknown,
   source: EnvironmentSource,
@@ -210,7 +196,6 @@ export const loadEnvironmentState = (
   });
 };
 
-/** Derive the state the capture observed with the manifest's rules, projected as retained Evidence, and check it as a supplied state. */
 export const deriveEnvironmentState = async (
   source: EnvironmentSource,
   captureValue: unknown,
@@ -236,7 +221,6 @@ export const deriveEnvironmentState = async (
     : projected;
 };
 
-/** What a command reports about the state: the state Evidence it serves, or why it serves replay. */
 export type StateServingReport =
   | { readonly served: true; readonly evidence_id: string }
   | { readonly served: false; readonly reason: "replay-only" }
@@ -247,13 +231,11 @@ export type StateServingReport =
       readonly message: string;
     };
 
-/** The state an environment serves, if any, and how its command reports it. */
 export interface ServedState {
   readonly state: EnvironmentState | undefined;
   readonly report: StateServingReport;
 }
 
-/** What preparing the state yields: served or unavailable, never replay-only, which only the serve command chooses. */
 export interface PreparedState extends ServedState {
   readonly report: Exclude<
     StateServingReport,
@@ -261,7 +243,6 @@ export interface PreparedState extends ServedState {
   >;
 }
 
-/** The derived state, unless data/get would write it past what data/add loads back, so its own report could not be restored. */
 export const admitServedState = (
   state: EnvironmentState,
   operation: string,
@@ -293,7 +274,6 @@ const unavailable = (error: AnalysisError): PreparedState => {
   };
 };
 
-/** Serve the derived state when its catalog fits under the served name; otherwise serve replay and report why. */
 export const prepareServedState = async (
   source: EnvironmentSource,
   captureValue: unknown,
@@ -304,14 +284,12 @@ export const prepareServedState = async (
 ): Promise<PreparedState> => {
   const operation = options.operation ?? ENVIRONMENT_SERVE_OPERATION;
   const name = options.name ?? source.manifest.name;
-  // The read catalog depends only on the manifest and name, so checking it first spares deriving a state that cannot be served.
   const reads = servedCatalog(source, { writes: new Map() }, name, operation);
   if (!reads.ok) return unavailable(reads.error);
   const derived = await deriveEnvironmentState(source, captureValue, operation);
   if (!derived.ok) return unavailable(derived.error);
   const admitted = admitServedState(derived.value, operation);
   if (!admitted.ok) return unavailable(admitted.error);
-  // Served write tools join the catalog, so the whole catalog is admitted again.
   const catalog = servedCatalog(source, derived.value, name, operation);
   return catalog.ok
     ? {

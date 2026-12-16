@@ -583,7 +583,6 @@ const proposalReads =
 
 it("defers the release merge's push while its tag has not been created", async () => {
   const fixture = await releaseFixture({ releases: [] });
-  // This is the original failure while the publication workflow creates the tag.
   await expect(fixture.manifest.createPullRequests()).rejects.toThrow(
     "no matching release or tag found",
   );
@@ -802,7 +801,6 @@ it.each([false, true])(
       true,
     );
     const fullPageCount = fixture.pages.length;
-    // The runtime patch adds this option after source checks read upstream types.
     const options = {
       includeFiles: false,
       backfillFiles: true,
@@ -1296,8 +1294,6 @@ const releasePatchFixture = async (outsideProject = false) => {
   };
   const git = (...args: string[]) =>
     execute("git", args, { cwd: directory, env: environment });
-  // Installation owns the patched dependency. Reverse only the private copy
-  // to obtain the exact upstream input for the fresh-application control.
   await git("apply", "--reverse", patchPath);
   const apply = () =>
     execute(

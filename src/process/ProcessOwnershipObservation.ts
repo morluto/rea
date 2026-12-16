@@ -56,6 +56,7 @@ import type {
   ProcessGroupObservation,
   ProcessLineageObservation,
   ProcessOwnershipHost,
+  ProcessInspectionPurpose,
   ProcessIdentityObservation,
   ProcessOwnershipFact,
   ProcessOwnershipBaseline,
@@ -1700,8 +1701,10 @@ export const createSystemProcessOwnershipHost = (
   };
   return {
     platform,
-    prepare: async (signal) => {
-      await darwinTokens?.prepare(signal);
+    prepare: async (signal, purpose) => {
+      if (purpose === "discovery")
+        await darwinTokens?.checkPrerequisites(signal);
+      else await darwinTokens?.prepare(signal);
       if (platform === "linux") {
         const processes = await safeListProcesses(signal);
         if (!processes.some(({ pid }) => pid === process.pid))
@@ -2038,12 +2041,13 @@ export const processOwnershipAdmissionRecovery = (
   return "Verify host process ownership inspection prerequisites before retrying.";
 };
 
-/** Prepare native token inspection before REA launches a captured child. */
+/** Launch requires a prepared reader. Discovery checks prerequisites only. */
 export const prepareProcessOwnershipInspection = async (
   signal?: AbortSignal,
+  purpose: ProcessInspectionPurpose = "launch",
 ): Promise<void> => {
   assertProcessOwnershipInspectionActive(signal);
-  await systemProcessOwnershipHost.prepare?.(signal);
+  await systemProcessOwnershipHost.prepare?.(signal, purpose);
   assertProcessOwnershipInspectionActive(signal);
 };
 

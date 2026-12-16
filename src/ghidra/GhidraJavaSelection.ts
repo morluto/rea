@@ -25,10 +25,8 @@ import {
 } from "./GhidraNativePlatform.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
-/** Host observations Java selection and JDK discovery depend on. */
 export interface GhidraJavaSelectionHost {
   executable(path: string): boolean;
-  /** Optional best-effort enumeration of installed Homebrew opt aliases. */
   directoryEntries?(path: string): readonly string[];
   probeJava(
     command: string,
@@ -41,10 +39,6 @@ export interface GhidraJavaSelectionHost {
       >;
 }
 
-/**
- * Absolute `java` launchers on the caller's PATH, in search order. Relative
- * entries stay out: the caller's working directory cannot select the runtime.
- */
 export const javaLaunchersOnPath = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -62,11 +56,6 @@ export const javaLaunchersOnPath = (
   ].map(({ path }) => path);
 };
 
-/**
- * Homebrew OpenJDK launchers for the host's preferred prefix order: the
- * unversioned formula, then versioned formulae inside `requirement`, lowest
- * major first. Formula names are filtered before any other selection.
- */
 export const homebrewJavaCommands = (
   architecture: NodeJS.Architecture,
   requirement: GhidraJavaRequirement,
@@ -118,7 +107,6 @@ export const ghidraJavaRuntimeSupported = (
   observation.bits === 64 &&
   observation.runtime === "jdk";
 
-/** Environment that makes an explicitly selected JDK win over PATH discovery. */
 export const ghidraJavaEnvironment = (
   javaHome: string | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -141,25 +129,21 @@ export const ghidraJavaEnvironment = (
       };
 };
 
-/** Directory names for optional JDK discovery; an unreadable root lists none. */
 export const ghidraDiscoveryDirectoryEntries = (
   path: string,
 ): readonly string[] => {
   try {
     return readdirSync(path);
   } catch {
-    // Optional discovery cannot replace explicit Java selection or admission.
     return [];
   }
 };
 
-/** Preserve a proven caller alias, or an active Homebrew keg alias. */
 export const stableJavaHome = (
   observedHome: string,
   selectedHome: string | undefined,
   platform: NodeJS.Platform,
 ): string => {
-  // Compare paths only with the matching host filesystem semantics.
   if (platform !== HOST_PLATFORM.platform) return observedHome;
   const sameHome = (candidate: string): boolean => {
     try {
@@ -167,7 +151,6 @@ export const stableJavaHome = (
         realpathSync.native(candidate) === realpathSync.native(observedHome)
       );
     } catch (cause: unknown) {
-      // Missing or unresolved aliases do not prove identity.
       void cause;
       return false;
     }
@@ -201,7 +184,6 @@ export const stableJavaHome = (
   return sameHome(candidate) ? candidate : observedHome;
 };
 
-/** One host Java selection: the probed command, its outcome, and fallbacks tried. */
 export interface GhidraJavaSelection {
   readonly javaCommand: string;
   readonly java: GhidraJavaObservation | undefined;
@@ -212,12 +194,6 @@ export interface GhidraJavaSelection {
   }[];
 }
 
-/**
- * Select and probe the JVM an installation will use: an explicit JAVA_HOME,
- * then an absolute PATH launcher, then (on macOS) Homebrew OpenJDK. On macOS a
- * PATH or default launcher that cannot start falls back to Homebrew formulae
- * inside the declared bounds. With `probe` false no JVM is executed.
- */
 export const selectGhidraJava = async (
   options: {
     readonly javaHome: string | undefined;
@@ -251,9 +227,6 @@ export const selectGhidraJava = async (
           platform,
         ),
       };
-    // Resolve the PATH launcher here so the probed command is the identity
-    // later consumers see. The Windows owned-process launcher also admits only
-    // absolute executable paths, never a bare java.exe.
     for (const javaOnPath of javaLaunchersOnPath(options.environment, platform))
       if (host.executable(javaOnPath))
         return { source: "path", command: javaOnPath };

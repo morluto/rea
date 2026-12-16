@@ -2,7 +2,6 @@ import { isUtf8 } from "node:buffer";
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
-/** Byte-bounded head and tail diagnostics, decoded after stream chunks are joined. */
 export class BoundedOutputExcerpt {
   #head: Buffer | undefined;
   #headBytes = 0;
@@ -16,8 +15,6 @@ export class BoundedOutputExcerpt {
 
   constructor(readonly limit: number) {
     this.#headLimit = Math.ceil(limit / 2);
-    // Retain three bytes of lookbehind to validate a UTF-8 scalar across
-    // the tail cut. These bytes never increase the displayed budget.
     const tailLimit = limit - this.#headLimit;
     this.#ringCapacity = tailLimit === 0 ? 0 : tailLimit + 3;
   }
@@ -111,7 +108,6 @@ export class BoundedOutputExcerpt {
 
     const head = decodeTruncatedHead(headBytes);
     const tailLimit = this.limit - this.#headLimit;
-    // A single character can span both cuts when very little was omitted.
     const context =
       tailBytes.length < this.#ringCapacity
         ? Buffer.concat([headBytes.subarray(-3), tailBytes])
@@ -122,8 +118,6 @@ export class BoundedOutputExcerpt {
 
 const decodeTruncatedTail = (bytes: Buffer, limit: number): string => {
   const cut = bytes.length - limit;
-  // Only skip continuation bytes belonging to a complete, valid scalar.
-  // A stray continuation immediately after that scalar is still evidence.
   for (let start = cut - 1; start >= Math.max(0, cut - 3); start--) {
     const lead = bytes[start]!;
     if ((lead & 0xc0) === 0x80) continue;
@@ -135,7 +129,6 @@ const decodeTruncatedTail = (bytes: Buffer, limit: number): string => {
   return bytes.toString("utf8", cut);
 };
 
-/** Omit only a suffix that could still form a valid UTF-8 code point. */
 const decodeTruncatedHead = (bytes: Buffer): string => {
   let start = bytes.length - 1;
   while (
@@ -148,7 +141,6 @@ const decodeTruncatedHead = (bytes: Buffer): string => {
   if (first === undefined) return bytes.toString("utf8");
   const width = utf8Width(first);
   const second = bytes[start + 1];
-  // Exclude overlong encodings, surrogates and values beyond U+10FFFF.
   const minimumSecond = first === 0xe0 ? 0xa0 : first === 0xf0 ? 0x90 : 0x80;
   const maximumSecond = first === 0xed ? 0x9f : first === 0xf4 ? 0x8f : 0xbf;
   const incomplete =

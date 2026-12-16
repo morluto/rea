@@ -114,8 +114,6 @@ describe("not-an-allowance markers", () => {
       "  }",
       "}",
     ].join("\n");
-  // The marker comments hold no field arithmetic, so the raw source serves as
-  // the comment-stripped content too.
   const count = (source: string) => budgetArithmeticCount(source, { source });
 
   it("exempts a field whose declaration carries a reasoned marker", () => {

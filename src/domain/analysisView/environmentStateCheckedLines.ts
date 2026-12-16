@@ -19,11 +19,9 @@ import {
 } from "./environmentStateRules.js";
 import { pagesOnly } from "./environmentStatePaging.js";
 
-/** A query's decoded values by name, in any order, as replay compares a call's. */
 export const queryValuesKey = (values: ReadonlyMap<string, string>): string =>
   compositeKey([...values].sort(([left], [right]) => compare(left, right)));
 
-/** A query as replay compares a call's; undefined when it repeats a name with another value, which no call's arguments can carry. */
 export const queryKey = (
   query: string | null | undefined,
 ): string | undefined => {
@@ -37,26 +35,20 @@ interface CheckedLine {
   readonly query: string | undefined;
 }
 
-/** A list or document view's checked lines, by query, in the tool's recorded order, and which path segments are the tool's parameters. */
 export interface CheckedLines {
   readonly params: ReadonlySet<number>;
   readonly byQuery: ReadonlyMap<string, readonly CheckedLine[]>;
-  /** The lines listing their whole collection that only page it, which serving answers a call supplying no query from. */
   readonly unfiltered: readonly CheckedLine[];
-  /** For a list with a query: the names with a learned role, and the query and whole lines serving evaluates new values on. */
   readonly query?: {
     readonly roles: ReadonlySet<string>;
     readonly lines: readonly CheckedLine[];
   };
 }
 
-/** The line a read's call is answered from, and the collection serving lists for it. */
 export interface ServedLine {
   readonly ordinal: number;
   readonly collection: string;
-  /** Whether the read's query names the line; serving answers a read on any other line in that line's envelope. */
   readonly named: boolean;
-  /** Set when serving evaluates the read's own query values on a line it did not name. */
   readonly queried?: boolean;
 }
 
@@ -68,7 +60,6 @@ const lineOf = (record: StateRecordFacts): CheckedLine => ({
   query: record.query,
 });
 
-/** A query list's roles, and its query and whole lines in the tool's recorded order, which replay keeps among equal matches. */
 const queryLines = (
   view: StateView,
   tool: StateToolFacts,
@@ -87,7 +78,6 @@ const queryLines = (
   };
 };
 
-/** Each list or document view's checked lines. */
 export const checkedLines = (input: {
   readonly tools: readonly StateToolFacts[];
   readonly records: readonly StateRecordFacts[];
@@ -133,12 +123,6 @@ export const checkedLines = (input: {
   return byView;
 };
 
-/**
- * The checked line serving answers a read's call from, ranked as replay ranks lines: every
- * parameter the read's value verbatim or once percent-decoded and the query the read's, then the
- * most verbatim parameters, then the most query values the read shares, then recorded order. A
- * read with no query falls back, as serving does, on a whole list's lines that only page it.
- */
 export const servedLine = (
   lines: CheckedLines | undefined,
   record: StateRecordFacts,
@@ -152,7 +136,6 @@ export const servedLine = (
     names.length === 0 ? bestLine(lines, lines.unfiltered, record) : undefined;
   if (unfiltered !== undefined) return { ...unfiltered, named: false };
   if (lines.query === undefined) return undefined;
-  // As serving does, a read whose every query name has a role answers on a query or whole line, on its own values.
   const { roles } = lines.query;
   if (!names.every((name) => roles.has(name))) return undefined;
   const line = bestLine(lines, lines.query.lines, record);
@@ -161,7 +144,6 @@ export const servedLine = (
     : { ...line, named: false, queried: names.length > 0 };
 };
 
-/** How many of the read's query names a line recorded with the read's value, as replay counts them. */
 const queryMatches = (
   read: ReadonlyMap<string, string>,
   query: string | undefined,

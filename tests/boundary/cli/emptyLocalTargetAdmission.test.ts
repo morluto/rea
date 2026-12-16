@@ -64,7 +64,6 @@ const registry = () => {
   };
 };
 
-// Each command with its other required arguments; the target comes first.
 const commands: readonly (readonly string[])[] = [
   ["inspect-artifact"],
   ["extract-artifact"],
@@ -116,7 +115,6 @@ it.each(commands)(
   "rejects an empty or NUL %s target before resolution and admits explicit .",
   async (command, ...rest) => {
     const { serve, runs } = registry();
-    // docs/getting-started/cli.md: an empty string never selects the working directory.
     expect(await serve([command, "", ...rest])).toMatchObject({
       code: "VALIDATION_ERROR",
       fieldErrors: [
