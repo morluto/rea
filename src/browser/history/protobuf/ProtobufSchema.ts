@@ -1,3 +1,4 @@
+import { floatingPointText as floatingValue } from "../../../domain/floatingPointText.js";
 import { appendToMapList } from "../../../domain/appendToMapList.js";
 import { captureBudgets } from "../CaptureBudgets.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
@@ -52,9 +53,6 @@ const malformedDescriptor = (message: string) =>
     field: "descriptor_set_path",
     message,
   });
-
-const floatingValue = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
 
 type NumericScalarType = Exclude<
   ScalarType,
