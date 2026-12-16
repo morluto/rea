@@ -1,3 +1,4 @@
+import { hexLiteral } from "../domain/hexLiteral.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { legacyMachoPlatform } from "../domain/apple/machoPlatform.js";
 import {
@@ -109,7 +110,6 @@ const numberOrNull = (value: bigint): number | null =>
   value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
 const rawNumber = (value: bigint, width: number): number | string =>
   numberOrNull(value) ?? `0x${value.toString(16).padStart(width, "0")}`;
-const address = (value: bigint) => `0x${value.toString(16)}`;
 const version = (value: number, includePatch = false) => {
   const major = value >>> 16;
   const minor = (value >>> 8) & 0xff;
@@ -310,9 +310,9 @@ export const projectMachoBinary = (
           ...(sectionName.bytesHex === null
             ? {}
             : { name_bytes_hex: sectionName.bytesHex }),
-          address: address(section.address),
+          address: hexLiteral(section.address),
           size,
-          ...(size === null ? { size_hex: address(section.size) } : {}),
+          ...(size === null ? { size_hex: hexLiteral(section.size) } : {}),
           file_offset: section.fileOffset,
           alignment,
           ...(alignment === null
@@ -324,18 +324,18 @@ export const projectMachoBinary = (
       segments.push({
         name: name.text,
         ...(name.bytesHex === null ? {} : { name_bytes_hex: name.bytesHex }),
-        vm_address: address(row.segment.address),
+        vm_address: hexLiteral(row.segment.address),
         vm_size: vmSize,
         ...(vmSize === null
-          ? { vm_size_hex: address(row.segment.memorySize) }
+          ? { vm_size_hex: hexLiteral(row.segment.memorySize) }
           : {}),
         file_offset: fileOffset,
         ...(fileOffset === null
-          ? { file_offset_hex: address(row.segment.fileOffset) }
+          ? { file_offset_hex: hexLiteral(row.segment.fileOffset) }
           : {}),
         file_size: fileSize,
         ...(fileSize === null
-          ? { file_size_hex: address(row.segment.fileSize) }
+          ? { file_size_hex: hexLiteral(row.segment.fileSize) }
           : {}),
         maximum_permissions: permissions(row.segment.maxProtection),
         initial_permissions: permissions(row.segment.protection),

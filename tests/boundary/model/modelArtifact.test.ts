@@ -1588,9 +1588,13 @@ it("admits a valid model after refusing pickle and rejects unapproved path types
   const linked = await provider.inspect({ path: alias, hash: "header" });
   if (linked.ok) throw new Error("Selected symlink admitted");
   // The shared selected-file refusal, caused by the rejected symlink.
+  // Windows has no O_NOFOLLOW, so the post-open name recheck refuses the link.
   expect(linked.error).toMatchObject({
     _tag: "AnalysisInputError",
-    cause: { name: "RejectedRegularFileSymlink", code: "ELOOP" },
+    cause:
+      process.platform === "win32"
+        ? { name: "NonRegularFileReadError", code: "ENOTFILE" }
+        : { name: "RejectedRegularFileSymlink", code: "ELOOP" },
   });
   const service = createModelArtifactService();
   onTestFinished(() => service.close());

@@ -15,7 +15,10 @@ import {
   varint,
 } from "../../../src/artifacts/apple/NibArchive.fixture.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
+import {
+  compileIbtoolFixture,
+  xcodeIbtoolAvailable,
+} from "../../fixtures/ibtool.js";
 import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -1519,11 +1522,10 @@ describe("Xcode-compiled Interface Builder archives", () => {
         "MacFixture.storyboard",
       );
       await mkdir(resources, { recursive: true });
-      await compile("/usr/bin/ibtool", [
-        "--compile",
-        join(resources, "MacFixture.storyboardc"),
+      await compileIbtoolFixture(
         source,
-      ]);
+        join(resources, "MacFixture.storyboardc"),
+      );
 
       const analysis = await analyzeFixtureBundle(bundle, "d");
       const names = analysis.graph.nodes.map(({ name }) => name);

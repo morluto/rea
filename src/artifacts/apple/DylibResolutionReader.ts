@@ -1,3 +1,4 @@
+import { compareUtf16Strings as compare } from "../../domain/canonicalOrdering.js";
 import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BigIntStats } from "node:fs";
@@ -324,9 +325,6 @@ const executableRoots = async (
   };
 };
 
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /**
  * Resolve each root segment by segment, as dependency candidates are, so a
  * symlink in an intermediate directory cannot lead outside the analyzed root.
@@ -338,7 +336,7 @@ const requireMachoRoots = async (
   roots: readonly string[],
   callerSelected: boolean,
 ): Promise<string[]> => {
-  const resolved: string[] = [];
+  const resolved = new Set<string>();
   for (const [index, path] of roots.entries()) {
     const reject = (
       reason: "path" | "unsupported",
@@ -366,7 +364,7 @@ const requireMachoRoots = async (
       );
     if ((await view.image(lookup.path)).status === "not-mach-o")
       throw reject("unsupported", `Root ${path} is not a Mach-O image`);
-    if (!resolved.includes(lookup.path)) resolved.push(lookup.path);
+    resolved.add(lookup.path);
   }
-  return resolved;
+  return [...resolved];
 };

@@ -94,15 +94,18 @@ const madeAlike = (
   if (
     !same(held.clocks, later.clocks) ||
     !same(held.own, later.own) ||
-    !same(held.format, later.format) ||
-    held.counts.some(
-      ({ member }) => !later.counts.some((count) => count.member === member),
-    )
+    !same(held.format, later.format)
   )
     return undefined;
+  const incoming = new Set(later.counts.map(({ member }) => member));
+  const prior = new Map<string, MadeObject["counts"][number]>();
+  for (const count of held.counts) {
+    if (!incoming.has(count.member)) return undefined;
+    if (!prior.has(count.member)) prior.set(count.member, count);
+  }
   const counts: MadeObject["counts"] = [];
   for (const { member } of later.counts) {
-    const kept = held.counts.find((count) => count.member === member);
+    const kept = prior.get(member);
     // Accepted creates past the exemplar showed this member unchanged, which a count would have moved.
     if (kept === undefined && (earlier.createCollections ?? []).length > 1)
       return undefined;

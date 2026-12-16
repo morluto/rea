@@ -1,3 +1,4 @@
+import { detachText } from "../kernel/detachText.js";
 import type {
   InspectPacketFieldsInput,
   PacketFieldRecord,
@@ -43,8 +44,6 @@ export interface ParsedFieldGlossaryRecord extends PacketFieldRecord {
 export function* iterateFieldGlossaryRecords(
   text: string,
 ): Iterable<ParsedFieldGlossaryRecord> {
-  const copy = (value: string) =>
-    Buffer.from(value, "utf16le").toString("utf16le");
   let sourceLine = 0;
   // Walk the bounded text once; detach retained fields from the much larger
   // producer string so a retained glossary never pins the raw dump.
@@ -71,13 +70,13 @@ export function* iterateFieldGlossaryRecords(
     yield {
       source_line: sourceLine,
       kind: tag === "P" ? "protocol" : "field",
-      name: copy(name),
-      abbreviation: copy(abbreviation),
-      field_type: tag === "F" ? copy(columns[3] ?? "") : null,
-      parent_protocol: tag === "F" ? copy(columns[4] ?? "") : null,
-      display_base: tag === "F" ? copy(columns[5] ?? "") : null,
-      bitmask: tag === "F" ? copy(columns[6] ?? "") : null,
-      description: tag === "F" ? copy(columns[7] ?? "") : null,
+      name: detachText(name),
+      abbreviation: detachText(abbreviation),
+      field_type: tag === "F" ? detachText(columns[3] ?? "") : null,
+      parent_protocol: tag === "F" ? detachText(columns[4] ?? "") : null,
+      display_base: tag === "F" ? detachText(columns[5] ?? "") : null,
+      bitmask: tag === "F" ? detachText(columns[6] ?? "") : null,
+      description: tag === "F" ? detachText(columns[7] ?? "") : null,
       sourceByteLength: Buffer.byteLength(line, "utf8"),
     };
   }

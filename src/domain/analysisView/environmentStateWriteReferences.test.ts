@@ -132,7 +132,7 @@ describe("objects that repeat the entity a member names", () => {
         "tags",
         [
           { id: "1", name: "Tools" },
-          { id: "2", name: "Winter" },
+          { name: "Winter", id: "2" },
         ],
         { tagIds: ["1", "2"] },
         named,
@@ -144,6 +144,17 @@ describe("objects that repeat the entity a member names", () => {
         [
           { id: "1", name: "Tools" },
           { id: "2", name: "Winter", color: "#aa0000" },
+        ],
+        { tagIds: ["1", "2"] },
+        named,
+      ),
+    ).toBeUndefined();
+    expect(
+      referenceRule(
+        "tags",
+        [
+          { id: "1", name: "Tools" },
+          { id: "2", color: "#aa0000" },
         ],
         { tagIds: ["1", "2"] },
         named,

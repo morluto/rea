@@ -1,4 +1,5 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import type {
   DesktopApplicationCapture,
@@ -89,8 +90,8 @@ export interface StateIndex {
   /** Paths every walk left out, so nothing records whether they existed. */
   readonly excluded: readonly string[];
   readonly checkpoints: number;
-  /** Walks whose path coverage cannot establish unchanged files. */
-  readonly incomplete: readonly boolean[];
+  /** Latest incomplete walk through each checkpoint, or -1 if all were complete. */
+  readonly incompleteThrough: readonly number[];
 }
 
 export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
@@ -98,9 +99,19 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     string,
     { readonly index: number; readonly change: DesktopStateChange }[]
   >();
+  const incompleteThrough: number[] = [];
+  let lastIncomplete = -1;
   capture.state.checkpoints.forEach((checkpoint, position) => {
     for (const change of checkpoint.changes)
       appendToMapList(changes, change.path, { index: position, change });
+    if (
+      checkpoint.truncated ||
+      checkpoint.unreadable_directories > 0 ||
+      checkpoint.unchecked_paths !== 0 ||
+      checkpoint.unconfirmed_changes > 0
+    )
+      lastIncomplete = position;
+    incompleteThrough.push(lastIncomplete);
   });
   const first = capture.state.checkpoints[0];
   const complete =
@@ -121,13 +132,7 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     contentRoots: complete ? capture.state.content_roots : [],
     excluded: capture.state.excluded ?? [],
     checkpoints: capture.state.checkpoints.length,
-    incomplete: capture.state.checkpoints.map(
-      (checkpoint) =>
-        checkpoint.truncated ||
-        checkpoint.unreadable_directories > 0 ||
-        checkpoint.unchecked_paths !== 0 ||
-        checkpoint.unconfirmed_changes > 0,
-    ),
+    incompleteThrough,
   };
 };
 
@@ -159,9 +164,29 @@ export const observedFileAt = (
   index: StateIndex,
 ): { readonly present: boolean | null; readonly sha256: string | null } => {
   const changes = index.changes.get(path) ?? [];
+  const latest =
+    changes[
+      partitionPoint(
+        changes.length,
+        (middle) => changes[middle]!.index <= position,
+      ) - 1
+    ];
+  const changedAt = latest?.index ?? 0;
+  const incompleteAt =
+    index.incompleteThrough[
+      Math.min(Math.floor(position), index.checkpoints - 1)
+    ] ?? -1;
+  if (incompleteAt > changedAt) return { present: null, sha256: null };
+  if (latest !== undefined && changedAt > 0) {
+    const { after } = latest.change;
+    const present =
+      after === null ? false : after.type === "file" ? true : null;
+    return { present, sha256: present ? (after?.sha256 ?? null) : null };
+  }
+
   const first = changes[0];
   const baselineChange =
-    first !== undefined && !index.incomplete.slice(0, first.index).some(Boolean)
+    first !== undefined && (index.incompleteThrough[first.index - 1] ?? -1) < 0
       ? first.change
       : undefined;
   const hasNonFile = (candidate: string): boolean => {
@@ -175,32 +200,14 @@ export const observedFileAt = (
       current = parent;
     }
   };
-  let present = hasNonFile(path)
+  const present = hasNonFile(path)
     ? null
     : baselineChange?.before !== undefined &&
         baselineChange.before !== null &&
         baselineChange.before.type !== "file"
       ? null
       : baselinePresence(path, baselineChange, index);
-  let sha256 = index.baseline.get(path) ?? null;
-  const byIndex = new Map(changes.map((entry) => [entry.index, entry.change]));
-  for (let checkpoint = 1; checkpoint <= position; checkpoint += 1) {
-    if (index.incomplete[checkpoint]) {
-      present = null;
-      sha256 = null;
-    }
-    const change = byIndex.get(checkpoint);
-    if (change !== undefined) {
-      present =
-        change.after === null
-          ? false
-          : change.after.type === "file"
-            ? true
-            : null;
-      sha256 = present ? (change.after?.sha256 ?? null) : null;
-    }
-  }
-  return { present, sha256 };
+  return { present, sha256: index.baseline.get(path) ?? null };
 };
 
 /**
