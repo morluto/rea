@@ -8,12 +8,14 @@ import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js
 const cases = [
   {
     name: "typed member store retains returned module ownership",
+    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>({require(){}})};(box.make as any)=()=>module;box.make().require("../shared/window.cjs");',
     possible: true,
   },
   {
     name: "typed local member store stays inert",
+    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>module};(box.make as any)=()=>({require(){}});box.make().require("../shared/window.cjs");',
     possible: false,
@@ -40,6 +42,7 @@ const cases = [
   },
   {
     name: "require.resolve does not execute its resolved module",
+    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");',
@@ -47,6 +50,7 @@ const cases = [
   },
   {
     name: "resolution discovery does not suppress a subsequent executable load",
+    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");require("../shared/window.cjs");',
@@ -68,6 +72,7 @@ const cases = [
   },
   {
     name: "conditional wrapper resolver writes retain possible execution",
+    cliParity: true,
     uncertainResolver: true,
     load: 'if(flag)require.resolve=custom;require.resolve("../shared/window.cjs");',
     possible: true,
@@ -119,6 +124,7 @@ const cases = [
   },
   {
     name: "created resolver retains discovery without module execution",
+    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     mainFile: "main.mjs",
@@ -127,6 +133,7 @@ const cases = [
   },
   {
     name: "missing resolver target does not create executable ownership gaps",
+    cliParity: true,
     missingTargetOperation: "resolve",
     resolverSpecifier: "../missing/window.cjs",
     resolverTarget: null,
@@ -135,6 +142,7 @@ const cases = [
   },
   {
     name: "dynamic executable target retains application ownership uncertainty",
+    cliParity: true,
     unresolvedExecutable: true,
     load: "require(runtimeTarget);",
     possible: true,
@@ -328,11 +336,14 @@ const cases = [
   },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((test) => ({ ...test, surface })),
-  ),
-)(
+// Both adapters use the same loader analysis. Exercise every syntax case
+// through stdio MCP and repeat each result shape through the CLI.
+cliTest.for([
+  ...cases
+    .filter((test) => "cliParity" in test)
+    .map((test) => ({ ...test, surface: "CLI" as const })),
+  ...cases.map((test) => ({ ...test, surface: "stdio MCP" as const })),
+])(
   "preserves $name loader owner uncertainty through $surface",
   async (testCase, { cli }) => {
     const { surface, load, possible } = testCase;

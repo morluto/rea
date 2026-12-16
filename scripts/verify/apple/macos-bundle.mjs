@@ -23,7 +23,6 @@ await preflightMacosBundleFixture();
 const fixture = await VerifierFixture.open({ prefix: "rea-macos-bundle-" });
 const root = fixture.path;
 
-/** Bundle roles relative to the application root, independent of the container. */
 const anatomy = (projection, applicationRoot) => {
   const relative = (path) =>
     applicationRoot === "."
@@ -89,8 +88,6 @@ await withVerifierCleanup(async () => {
   await exec("/usr/bin/ditto", [app, join(staging, "MacFixture.app")]);
   await symlink("/Applications", join(staging, "Applications"));
   const dmg = join(root, "MacFixture.dmg");
-  // The default APFS image attaches as an image disk plus a synthesized
-  // container, which exercises detach of devices sharing one image.
   await exec("/usr/bin/hdiutil", [
     "create",
     "-quiet",
@@ -123,8 +120,6 @@ await withVerifierCleanup(async () => {
     );
     const projection = evidence.normalized_result;
     const identity = evidence.subject?.identity;
-    // A selected .app directory is named by its complete tree digest;
-    // archives keep their file digest and format.
     if (format === "directory")
       assert.deepEqual(
         {

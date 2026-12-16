@@ -3,6 +3,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -68,7 +69,7 @@ export const observeNativeCalls = async (
     return await resources.run(async () => {
       const selected = await verifyNativeCallTarget(target, resources, signal);
       if (!selected.ok) return selected;
-      if (signal?.aborted) return err(cancelledBy(OPERATION, signal));
+      if (isAborted(signal)) return err(cancelledBy(OPERATION, signal));
       try {
         const traced = await tracer.trace(
           {
@@ -80,7 +81,7 @@ export const observeNativeCalls = async (
           signal,
         );
         if (!traced.ok) return traced;
-        return signal?.aborted
+        return isAborted(signal)
           ? err(
               cancelledBy(OPERATION, signal, {
                 partialObservation: projectPartialNativeCalls(

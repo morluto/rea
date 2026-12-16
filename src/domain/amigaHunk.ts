@@ -7,41 +7,17 @@ import type {
 } from "./formatMetadata/packageAndGameMetadata.js";
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 
-/**
- * AmigaOS Hunk load files (`HUNK_HEADER`) and object files (`HUNK_UNIT`).
- * The walker reports hunks, relocation counts, symbol names and debug
- * presence. It does not apply relocations or join hunks into one image.
- *
- * Bit 29 marks a length-prefixed advisory record with opaque payload.
- * Other block type ids ignore memory bits 30-31 (chip, fast). A header size
- * word and an object-file code, data or BSS type word use bits 31-30 as
- * memory. Bits `11` consume the next longword as raw memory flags. Header
- * size bits 29-0 are the size in longwords. Load-file block types do not
- * carry memory; that comes from the header.
- *
- * In a load file, `HUNK_DREL32` (0x3F7) is the V37 short relocation block:
- * 16-bit counts, targets and offsets, padded like `HUNK_RELOC32SHORT`.
- * An object file keeps 32-bit `HUNK_DREL32`.
- */
-
 const FORMAT = "amiga-hunk";
 
-/** Representation bound. The walker checks every relocation offset. */
 export const AMIGA_HUNK_MAX_FILE_BYTES = 64 * 1024 * 1024;
-/** Representation bound, not an AmigaDOS maximum. */
 const AMIGA_HUNK_MAX_HUNKS = 1024;
-/** Relocations counted for one hunk. Offsets are not retained. */
 const AMIGA_HUNK_MAX_RELOCATIONS = 65_536;
-/** Distinct (kind, target) relocation records retained across the file. */
 const AMIGA_HUNK_MAX_RELOCATION_RECORDS = 65_536;
-/** Resident-library, hunk, symbol and object-file unit name bytes, padded longwords included. */
 const AMIGA_HUNK_MAX_SYMBOL_BYTES = 65_536;
 
-/** Magic, names with at most one count word per name word, terminator, and table fields. */
 export const AMIGA_HUNK_MAX_HEADER_PREFIX_BYTES =
   4 + 2 * AMIGA_HUNK_MAX_SYMBOL_BYTES + 4 + 12;
 
-/** Grow in geometric steps while honoring the next structural byte requirement. */
 export const amigaHunkPrefixGrowth = (
   prefixLength: number,
   neededBytes: number,
@@ -81,9 +57,7 @@ export const HUNKF_FAST = 0x8000_0000;
 export const HUNKF_EXTENDED = 0xc000_0000;
 const HUNK_MEM_MASK = 0xc000_0000;
 export const HUNK_SIZE_MASK = 0x3fff_ffff;
-/** Last assigned classic hunk id, `HUNK_ABSRELOC16`. */
 const HUNK_BLOCK_LAST = 0x3fe;
-/** Between `HUNK_HEADER` (0x3F3) and `HUNK_OVERLAY` (0x3F5). Never assigned. */
 const HUNK_BLOCK_UNASSIGNED = 0x3f4;
 
 export interface AmigaHunkLimits {
@@ -91,7 +65,6 @@ export interface AmigaHunkLimits {
   readonly maxRelocations?: number;
   readonly maxRelocationRecords?: number;
   readonly maxSymbolBytes?: number;
-  /** Reader file admission. The block walker does not apply this. */
   readonly maxFileBytes?: number;
 }
 
@@ -133,7 +106,6 @@ interface AmigaHunkSymbol {
 
 interface AmigaHunk {
   readonly index: number;
-  /** Object-file unit this hunk belongs to; null in a load file. */
   readonly unit: number | null;
   readonly type: AmigaHunkBody | null;
   readonly memory: AmigaHunkMemory;
@@ -190,7 +162,6 @@ const readWord = (prefix: Uint8Array, at: number): number | undefined => {
   );
 };
 
-/** Block types that may follow a unit name in an object file. */
 const OBJECT_BLOCKS = new Set<number>([
   HUNK_UNIT,
   HUNK_NAME,
@@ -206,11 +177,6 @@ const OBJECT_BLOCKS = new Set<number>([
   HUNK_RELOC32SHORT,
 ]);
 
-/**
- * What a bounded prefix can decide about a Hunk header. `needs-prefix` means
- * the declared name is inside the parser's name allowance and the file, but
- * the prefix ends before the next structural word.
- */
 export type AmigaHunkPrefixDecision =
   | { readonly state: "recognized" }
   | { readonly state: "needs-prefix"; readonly bytes: number };
@@ -225,10 +191,6 @@ const spanPastPrefix = (
   return { state: "recognized" };
 };
 
-/**
- * A name the parser would retain. A longer declared name is not a Hunk header
- * this recognizer can distinguish from other bytes.
- */
 const admittedNameBytes = (
   nlongs: number,
   used: number,
@@ -242,13 +204,6 @@ const admittedNameBytes = (
   return bytes;
 };
 
-/**
- * A load or object header the parser accepts, or the prefix length that
- * header still needs. Library and unit names share the parser's name
- * allowance; the recognizer adds no smaller cutoff. A load file also needs
- * a hunk table whose last hunk indexes inside the table size. An object
- * file needs the unit name followed by a known block, or the end of the file.
- */
 export const amigaHunkPrefixDecision = (
   prefix: Uint8Array,
   fileSize = prefix.length,
@@ -259,7 +214,6 @@ export const amigaHunkPrefixDecision = (
   return undefined;
 };
 
-/** True when the prefix itself holds a plausible Hunk header. */
 export const hasAmigaHunkMagic = (
   prefix: Uint8Array,
   fileSize = prefix.length,
@@ -403,10 +357,6 @@ const draftHunk = (
   missingEnd: false,
 });
 
-/**
- * Chip, fast, any, or extended from bits 31-30. Both bits set means the
- * next longword is raw memory flags; that read belongs to the parser.
- */
 const memoryFromFlags = (flags: number): AmigaHunkMemory => {
   const mem = (flags & HUNK_MEM_MASK) >>> 0;
   if (mem === HUNKF_CHIP) return "chip";
@@ -415,21 +365,11 @@ const memoryFromFlags = (flags: number): AmigaHunkMemory => {
   return "any";
 };
 
-/**
- * True for an AmigaDOS hunk block id (`HUNK_UNIT` through
- * `HUNK_ABSRELOC16`, except the unassigned id 0x3F4). Padding and other
- * words are not block types.
- */
 const isRecognizedHunkBlock = (type: number): boolean =>
   type >= HUNK_UNIT &&
   type <= HUNK_BLOCK_LAST &&
   type !== HUNK_BLOCK_UNASSIGNED;
 
-/**
- * Parse one Hunk image. Structural problems return a partial result.
- * A hunk, relocation or name-byte ceiling throws {@link decodeLimit}.
- * A magic other than `HUNK_HEADER` or `HUNK_UNIT` is malformed.
- */
 export const parseAmigaHunk = (
   bytes: Uint8Array,
   limits?: AmigaHunkLimits,
@@ -444,7 +384,6 @@ export const parseAmigaHunk = (
   return parser.file();
 };
 
-/** Root format metadata for an inventoried Hunk file. */
 export const amigaHunkMetadata = (file: AmigaHunkFile): AmigaHunkMetadata => ({
   kind: "amiga-hunk",
   file_kind: file.fileKind,
@@ -487,7 +426,6 @@ export const amigaHunkMetadata = (file: AmigaHunkFile): AmigaHunkMetadata => ({
   })),
 });
 
-/** Entry format metadata for one stored code or data hunk from a load file. */
 export const amigaHunkEntryMetadata = (
   entry: AmigaHunkEntry,
 ): AmigaHunkEntryMetadata => ({
@@ -594,9 +532,6 @@ class AmigaHunkParser {
       return;
     }
     const count = last - first + 1;
-    // One size word per hunk is the smallest table this count can occupy.
-    // Reject an over-limit count only when its minimum table can fit.
-    // For a truncated table, retain at most the hunk limit in partial rows.
     const minimumTableBytes = count * 4;
     const tableFits =
       Number.isSafeInteger(count) &&
@@ -608,7 +543,6 @@ class AmigaHunkParser {
         `Amiga Hunk file lists ${count} hunks, above ${this.limits.maxHunks}.`,
         { name: AMIGA_HUNK_HUNK_LIMIT, maximum: this.limits.maxHunks },
       );
-    // The bodies supplied by this file must index inside the hunk table.
     if (last >= tableSize)
       this.note(
         "header",
@@ -648,10 +582,6 @@ class AmigaHunkParser {
     return true;
   }
 
-  /**
-   * Bits 31-30 of a header size word or an object block type select
-   * memory. Both bits set consume the next longword as raw flags.
-   */
   private readMemoryFlags(word: number): DecodedMemoryFlags | undefined {
     const memory = memoryFromFlags(word);
     if (memory !== "extended") return { memory, extendedFlags: null };
@@ -672,8 +602,6 @@ class AmigaHunkParser {
       return false;
     }
     const decoded = this.readMemoryFlags(word);
-    // A truncated extended-flags longword still leaves this row's index,
-    // memory class and allocation known; only the raw flags stay unknown.
     this.hunks.push(
       draftHunk(
         index,
@@ -694,12 +622,6 @@ class AmigaHunkParser {
     this.finish();
   }
 
-  /**
-   * Listed load hunks are closed. Padding, a short remainder, or a word
-   * that is not a hunk block id is a tail. A recognized block stays in
-   * the walk, so an overlay or a name before another body is named
-   * instead of reported as bare trailing bytes.
-   */
   private trailingAfterLoadHunks(): boolean {
     if (this.fileKind !== "load" || this.open?.ended !== true) return false;
     if (this.hunks.length === 0 || this.next !== this.hunks.length)
@@ -716,7 +638,6 @@ class AmigaHunkParser {
     const blockOffset = this.offset;
     const raw = this.u32();
     if (raw === undefined) return;
-    // Advisory payloads have their own framing, even when the low bits name code.
     if ((raw & HUNKF_ADVISORY) !== 0) {
       this.skipAdvisory();
       return;
@@ -790,8 +711,6 @@ class AmigaHunkParser {
         this.noteMissingEnd(this.open);
       this.closeUnit(clean ? "clean" : "bounded");
     }
-    // A name belongs to the unit that carried it. The next unit's hunk must
-    // not inherit a name this boundary did not follow with a body.
     this.retirePendingName();
     this.open = undefined;
     const at = this.offset;
@@ -802,8 +721,6 @@ class AmigaHunkParser {
     }
     const name = this.readName(nlongs);
     if (name === undefined) return;
-    // An empty unit with an empty name costs no hunk or name allowance, so
-    // units share the hunk allowance.
     if (this.units.length >= this.limits.maxHunks)
       throw decodeLimit(
         FORMAT,
@@ -860,19 +777,15 @@ class AmigaHunkParser {
     const decoded = this.readMemoryFlags(flags);
     if (this.open !== undefined && !this.open.ended)
       this.noteMissingEnd(this.open);
-    // A truncated extended-flags longword still leaves this hunk's unit,
-    // index, kind and memory class known; only the raw flags stay unknown.
     const hunk = draftHunk(
       this.unitHunk,
       decoded?.memory ?? "extended",
       decoded?.extendedFlags ?? null,
-      // An object hunk declares its size in its own block; unknown until read.
       null,
       this.currentUnit.index,
     );
     if (decoded === undefined) hunk.type = kind;
     else this.readBody(hunk, kind);
-    // Report truncation without retaining a partial hunk beyond the allowance.
     if (this.hunks.length >= this.limits.maxHunks) {
       if (this.aborted) return;
       throw decodeLimit(
@@ -906,8 +819,6 @@ class AmigaHunkParser {
       this.failTruncated(at, "hunk size");
       return;
     }
-    // A load-file header may allocate more than the block stores; the loader
-    // zero-fills the tail. Only a block larger than its allocation conflicts.
     const declared = hunk.declaredLongwords;
     if (this.fileKind === "object" || declared === null)
       hunk.declaredLongwords = nlongs;
@@ -917,8 +828,6 @@ class AmigaHunkParser {
         hunk.blockOffset,
         `Hunk ${hunk.index} header allocates ${declared} longwords and the block stores ${nlongs}.`,
       );
-    // The size word is an observed fact even when the payload is cut short;
-    // only the extractable range depends on the payload being present.
     hunk.storedLongwords = nlongs;
     if (kind === "bss") return;
     const byteLength = nlongs * 4;
@@ -1058,8 +967,6 @@ class AmigaHunkParser {
       existing.count += count;
       return;
     }
-    // Each distinct kind and target is a retained record. The per-hunk
-    // relocation count does not bound records across the file.
     this.relocRecords.charge(1, () =>
       decodeLimit(
         FORMAT,
@@ -1118,8 +1025,6 @@ class AmigaHunkParser {
   }
 
   private readDebug(): void {
-    // LoadSeg skips bounded debug records anywhere in the file. Only an open
-    // body owns their debug metadata; file-level records do not move the hunk cursor.
     const hunk =
       this.open !== undefined && this.open.type !== null && !this.open.ended
         ? this.open
@@ -1151,8 +1056,6 @@ class AmigaHunkParser {
     }
     const name = this.readName(nlongs);
     if (name === undefined) return;
-    // One record per run of replaced names keeps limitations bounded by the
-    // hunk allowance; a run of empty HUNK_NAME blocks costs no name bytes.
     if (this.pendingName !== undefined && !this.pendingNameReplaced) {
       this.pendingNameReplaced = true;
       this.note(
@@ -1205,8 +1108,6 @@ class AmigaHunkParser {
       blockOffset,
       `Unknown hunk block 0x${type.toString(16)} at offset ${blockOffset}${flagDetails}.`,
     );
-    // Bytes after an unsupported block were not examined, so a later
-    // HUNK_END is unknown rather than absent.
     this.aborted = true;
   }
 

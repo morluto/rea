@@ -745,8 +745,6 @@ test("keeps a selected client without a registration on the setup's settings", a
 });
 
 test("decides whether an unresolved setting is one the probe actually reads", () => {
-  // JADX resolves Java from an explicit JAVA_HOME, so a PATH it never consults
-  // must not make the whole provider unknown.
   expect(
     settingAffectsProbe("jadx", "PATH", { JAVA_HOME: "/opt/java" }, "linux"),
   ).toBe(false);

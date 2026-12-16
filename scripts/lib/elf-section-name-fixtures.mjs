@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 
-/** Source-owned ELF64 mutations for declared, absent and escaped name-table references. */
 export const sectionNameFixtures = (original, report) => {
-  // ELF gABI: https://gabi.xinuos.com/elf/02-eheader.html#e-shstrndx
-  // SHN_XINDEX must carry an actual index >= SHN_LORESERVE, not a small index.
   const sourceTable = report.sections[original.readUInt16LE(62)];
   assert.equal(sourceTable.type, "SHT_STRTAB");
   const sourceHeader = Number(BigInt(sourceTable.header_location.offset));
@@ -49,8 +46,6 @@ export const sectionNameFixtures = (original, report) => {
   absent.writeUInt16LE(0, 62);
   fixtures.push({ name: "absent", bytes: absent, expectation: "absent" });
 
-  // A genuine escape requires a large table. Relocate the original table, keep
-  // its referenced indices and move only the name table to index SHN_LORESERVE.
   const selected = 0xff00,
     count = selected + 1;
   const start = Math.ceil(original.length / 8) * 8;

@@ -93,7 +93,6 @@ it("names shipped crash-reporting, analytics and update services by their file c
   await put(root, "win/BsSndRpt64.exe", nativePe());
   await put(root, "win/WinSparkle.dll", nativePe());
   await put(root, "win/Microsoft.AppCenter.Analytics.dll", nativePe());
-  // Look-alikes of service files are not service markers.
   await put(root, "win/update.exe", nativePe());
   await put(root, "win/sentry-notes.txt", "notes");
   await put(root, "win/app-update.yml", "not under resources");
@@ -169,7 +168,6 @@ it.each(SERVICE_FILES)(
   "names %s (%s) from %s alone",
   async (name, category, path) => {
     const root = await createTestTempDirectory("rea-desktop-service-file-");
-    // A framework is a directory; give it content so the entry exists.
     await put(
       root,
       path.endsWith(".framework") ? `${path}/Resources/Info.plist` : path,

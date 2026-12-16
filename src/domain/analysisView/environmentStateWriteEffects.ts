@@ -336,7 +336,14 @@ const updatedObservation = (
   if (!borrow) return undefined;
   const later = laterObservation(searchFrom(context, step), {
     ...itemReads(context, entity),
-    covers: (view) => required.every((field) => view.fields.includes(field)),
+    covers: (view) => {
+      let fields: Set<string> | undefined;
+      return required.every((field, index) =>
+        index < 3
+          ? view.fields.includes(field)
+          : (fields ??= new Set(view.fields)).has(field),
+      );
+    },
   });
   if (later === undefined) return own;
   const readFields = viewFields(context.viewOf(later.ordinal));

@@ -139,7 +139,6 @@ test("retains a completed archive after failed publication and later provider wo
   expect(await readFile(retainedPath, "utf8")).toBe("bugreport-bytes");
   expect(await readFile(existing, "utf8")).toBe("existing evidence");
 
-  // New work and terminal cleanup must not reclaim the retained acquisition.
   const next = await f.provider.execute(f.request);
   if (!next.ok) throw next.error;
   expect(next.value.result).toMatchObject({

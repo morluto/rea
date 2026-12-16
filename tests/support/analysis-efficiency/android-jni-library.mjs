@@ -1,5 +1,3 @@
-// Static parser qualification against the separately produced NDK/readelf/byte oracle.
-// The caller supplies built parser and fixture paths; this script never executes an ELF.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";

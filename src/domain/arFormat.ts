@@ -68,7 +68,7 @@ export const readArHeader = (
   )
     return err("header");
   const field = (start: number, end: number): string =>
-    header.toString("latin1", start, end).trim();
+    header.toString("latin1", start, end).replace(/^ +| +$/gu, "");
   const size = numberField(field(48, 58), 10);
   if (size === null) return err("size");
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
