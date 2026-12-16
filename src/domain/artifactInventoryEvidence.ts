@@ -514,6 +514,15 @@ const assembleInventoryResults = (
     throw new ArtifactInventoryValidationError(
       "Artifact inventory requires Evidence pages",
     );
+  if (pages.length === 1)
+    return validateAssembledInventory(
+      orderedInventory(first, pages, {
+        nodes: [...first.nodes],
+        occurrences: [...first.occurrences],
+        edges: [...first.edges],
+      }),
+    );
+
   const manifestJson = canonicalJson(first.manifest, "Artifact inventory");
   const coverageJson = canonicalJson(
     first.coverage,
@@ -565,11 +574,31 @@ const assembleInventoryResults = (
     for (const edge of page.edges)
       mergeExact(edges, edge.edge_id, edge, "edge");
   }
-  const inventory = orderedInventory(first, pages, {
+  return validateAssembledInventory(
+    orderedInventory(first, pages, {
+      nodes: [...nodes.values()],
+      occurrences: [...occurrences.values()],
+      edges: [...edges.values()],
+    }),
     nodes,
     occurrences,
-    edges,
-  });
+  );
+};
+
+const inventoryRowsById = <Key extends string, Row extends Record<Key, string>>(
+  rows: readonly Row[],
+  key: Key,
+): ReadonlyMap<string, Row> => {
+  const index = new Map<string, Row>();
+  for (const row of rows) index.set(row[key], row);
+  return index;
+};
+
+const validateAssembledInventory = (
+  inventory: InventorySet,
+  nodes?: ReadonlyMap<string, ArtifactNode>,
+  occurrences?: ReadonlyMap<string, ArtifactOccurrence>,
+): InventorySet => {
   if (
     inventory.nodes.length > inventory.manifest.node_count ||
     inventory.occurrences.length > inventory.manifest.occurrence_count ||
@@ -578,8 +607,12 @@ const assembleInventoryResults = (
     throw new ArtifactInventoryValidationError(
       "Artifact inventory members exceed their manifest counts",
     );
+  if (inventory.edges.length === 0 && !inventory.complete) return inventory;
+
+  const occurrenceById =
+    occurrences ?? inventoryRowsById(inventory.occurrences, "occurrence_id");
   for (const edge of inventory.edges) {
-    const occurrence = occurrences.get(edge.occurrence_id);
+    const occurrence = occurrenceById.get(edge.occurrence_id);
     if (occurrence === undefined) continue;
     if (occurrence.artifact_id === null)
       throw new ArtifactInventoryValidationError(
@@ -591,27 +624,25 @@ const assembleInventoryResults = (
       );
   }
   if (inventory.complete)
-    validateCompleteInventory(inventory, nodes, occurrences);
+    validateCompleteInventory(
+      inventory,
+      nodes ?? inventoryRowsById(inventory.nodes, "artifact_id"),
+      occurrenceById,
+    );
   return inventory;
 };
 
 const orderedInventory = (
   first: ArtifactInventoryResult,
   pages: readonly ArtifactInventoryResult[],
-  values: {
-    readonly nodes: ReadonlyMap<string, ArtifactNode>;
-    readonly occurrences: ReadonlyMap<string, ArtifactOccurrence>;
-    readonly edges: ReadonlyMap<
-      string,
-      ArtifactInventoryResult["edges"][number]
-    >;
-  },
+  values: Pick<ArtifactInventoryResult, "nodes" | "occurrences" | "edges">,
 ): InventorySet => {
-  const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
-  const occurrences = orderOccurrences(first.manifest.root_artifact_id, [
-    ...values.occurrences.values(),
-  ]);
-  const edges = sortByStringKey([...values.edges.values()], "edge_id");
+  const nodes = sortByStringKey(values.nodes, "artifact_id");
+  const occurrences = orderOccurrences(
+    first.manifest.root_artifact_id,
+    values.occurrences,
+  );
+  const edges = sortByStringKey(values.edges, "edge_id");
   const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
     manifest: first.manifest,
