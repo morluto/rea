@@ -750,7 +750,7 @@ const inspectInventory = async (
     inventoryResult,
   );
   const result = freezeJsonSnapshot(
-    createArtifactInspection(inventoryEvidence, image),
+    createArtifactInspection(inventoryEvidence, image, inventoryResult),
   );
   await options?.progress?.report({
     phase: "inspect_artifact.inventory",
