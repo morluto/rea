@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Validate, decode, and sum Intel HEX and Motorola S-record bytes in one pass while preserving malformed-record diagnostics.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
@@ -101,6 +99,8 @@
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
 - Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
+
+- Validate, decode, and sum Intel HEX and Motorola S-record bytes in one pass while preserving malformed-record diagnostics.
 
 - Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
 
