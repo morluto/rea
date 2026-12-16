@@ -526,12 +526,6 @@ export function parseTestSelection(value) {
   return plan;
 }
 
-const shardsOf = (count) =>
-  Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
-
-export const testShards = (_tier, plan) =>
-  shardsOf(plan.mode === "selected" ? plan.shards : 12);
-
 export function linuxX64TestShards(tier, plan) {
   if (tier !== "fast") return [];
   const shards = testShards(tier, plan);
@@ -550,3 +544,9 @@ export function planFastBuiltShard(shard) {
     return { architecture: "x64" };
   return { architecture: "arm64", shard: `${index + 1}/${shards.length - 1}` };
 }
+
+const shardsOf = (count) =>
+  Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
+
+export const testShards = (_tier, plan) =>
+  shardsOf(plan.mode === "selected" ? plan.shards : 12);
