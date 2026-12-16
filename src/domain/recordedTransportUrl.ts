@@ -104,7 +104,6 @@ export const parseRecordedTransportUrl = (
   };
 };
 
-/** Remove the written credential span when its boundaries can be established. */
 export const stripRecordedTransportUrlUserInfo = (
   value: string,
 ): string | null => {
