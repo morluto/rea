@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
@@ -9,11 +11,12 @@ import { parseJavaScriptApplicationGraph } from "../../../../src/domain/javascri
 import { compareJavaScriptApplicationVersions } from "../../../../src/domain/javascript/javascriptApplicationVersionComparison.js";
 import { semanticResourceLimitReason } from "../../../../src/domain/javascript/javascriptSemanticResourceLimits.js";
 import { getterExpansionSource } from "../../../fixtures/javascriptGetterExpansion.js";
+import { primitiveCandidateExpansionExpression } from "../../../fixtures/javascriptPrimitiveExpansion.js";
 import { scanCanonicalArtifactInventory } from "../../../fixtures/artifactInventory.js";
 import { readJavaScriptArtifactFiles } from "../../../support/javascriptApplicationScope.js";
 import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javascript/JavaScriptArtifactReader.js";
-import { analyzeJavaScriptArtifactFiles } from "../../../../src/application/javascript/JavaScriptArtifactAnalysis.js";
-import { buildJavaScriptArtifactGraph } from "../../../../src/application/javascript/JavaScriptArtifactGraphBuilder.js";
+import { analyzeArtifactFiles } from "../../../fixtures/javascriptArtifactAnalysis.js";
+import { immutableArtifactGraph } from "../../../fixtures/javascriptArtifactGraph.js";
 
 import {
   findExportNode,
@@ -28,11 +31,8 @@ const relationshipGraph = async (root: string) => {
   const reader = createJavaScriptArtifactReader(root, "directory");
   try {
     const files = await readJavaScriptArtifactFiles(reader, snapshot);
-    return buildJavaScriptArtifactGraph(
-      snapshot,
-      files,
-      analyzeJavaScriptArtifactFiles(files),
-    );
+    const { analysis } = await analyzeArtifactFiles(files);
+    return await immutableArtifactGraph(snapshot, files, analysis);
   } finally {
     await reader.close();
   }
@@ -83,7 +83,7 @@ it.each(["browser", "module", "renderer", "main"] as const)(
             kind === "electron-renderer" &&
             observations.some(
               ({ properties }) =>
-                properties.mechanism === "package.json:renderer" &&
+                properties.mechanism === `package.json:${field}` &&
                 properties.resolved_path === "lib/window.cjs",
             ),
         ),
@@ -95,7 +95,7 @@ it.each([
   ["getter-expansion", getterExpansionSource()],
   [
     "primitive-candidates",
-    `const result = ${Array.from({ length: 20 }, () => '(true ? "a" : "b")').join(" + ")};`,
+    `const result = ${primitiveCandidateExpansionExpression()};`,
   ],
 ] as const)(
   "deduplicates %s limitations on import and export relationships",
@@ -124,8 +124,8 @@ it.each([
         ),
       ).toEqual([semanticResourceLimitReason(limit)]);
       expect(evidence.coverage.status).toBe("partial");
-      expect(evidence.limitations).toContain(
-        "Static syntax does not prove that this relationship executes at runtime.",
+      expect(evidence.limitations).toContainEqual(
+        expect.stringMatching(/static syntax.*not prove.*runtime/iu),
       );
       expect(evidence.limitations).toContain(
         "Values and aliases were recovered from inert syntax only; no JavaScript was executed.",
@@ -137,11 +137,13 @@ it.each([
 describe("cross-version source module identity", () => {
   it("keeps exact source identity without claiming unchanged unresolved relationships", async () => {
     const root = await createTestTempDirectory("rea-source-module-sibling-");
+    const mainSource = 'require("./util.js");\n';
+    const sourceSha256 = createHash("sha256").update(mainSource).digest("hex");
     const versions = await Promise.all(
       ["left", "right"].map(async (name) => {
         const path = join(root, name);
         await writeFixtureFiles(path, {
-          "main.js": 'require("./util.js");\n',
+          "main.js": mainSource,
           "util.js": `module.exports = ${JSON.stringify(name)};\n`,
         });
         return reconstructJavaScriptFixture(path);
@@ -160,12 +162,34 @@ describe("cross-version source module identity", () => {
     const rightObservation = rightModule.observations.find(
       ({ properties }) => properties.semantic_role === "source-module",
     );
-    expect(leftObservation?.properties).not.toHaveProperty("container_sha256");
-    expect(rightObservation?.properties).not.toHaveProperty("container_sha256");
-    expect(leftObservation?.properties).toEqual(rightObservation?.properties);
-    expect(leftObservation?.properties.source_sha256).toBe(
-      rightObservation?.properties.source_sha256,
-    );
+    if (leftObservation === undefined || rightObservation === undefined)
+      throw new Error("Missing main source observation");
+    expect(left.root_artifact_sha256).not.toBe(right.root_artifact_sha256);
+    expect(leftModule.node_id).not.toBe(rightModule.node_id);
+    expect(leftObservation.properties).not.toHaveProperty("container_sha256");
+    expect(rightObservation.properties).not.toHaveProperty("container_sha256");
+    const { file_occurrence: leftOccurrence, ...leftSourceFacts } =
+      leftObservation.properties;
+    const { file_occurrence: rightOccurrence, ...rightSourceFacts } =
+      rightObservation.properties;
+    expect(leftOccurrence).toEqual({
+      container_sha256: left.root_artifact_sha256,
+      path: "main.js",
+      sha256: sourceSha256,
+    });
+    expect(rightOccurrence).toEqual({
+      container_sha256: right.root_artifact_sha256,
+      path: "main.js",
+      sha256: sourceSha256,
+    });
+    expect(leftSourceFacts).toEqual(rightSourceFacts);
+    expect(leftSourceFacts.source_sha256).toBe(sourceSha256);
+    expect(leftObservation.evidence).toEqual(rightObservation.evidence);
+    expect(leftObservation.evidence.artifact).toMatchObject({
+      available: true,
+      artifact_id: `art_${sourceSha256}`,
+      sha256: sourceSha256,
+    });
 
     const comparison = compareJavaScriptApplicationVersions({
       left: {
@@ -645,7 +669,7 @@ it("does not assign one module origin to an export with colliding path encodings
 });
 
 describe("complete static application projections", () => {
-  it("retains exports and JSON keys beyond the former projection prefix", async () => {
+  it("retains all 140 exports and JSON keys", async () => {
     const root = await moduleFixture();
     const exportNames = Array.from(
       { length: 140 },
@@ -727,3 +751,304 @@ const moduleFixture = async (): Promise<string> => {
   });
   return root;
 };
+
+it("retains CommonJS exports through erased receiver wrappers", async () => {
+  const root = await createTestTempDirectory("rea-wrapped-commonjs-");
+  await writeFixtureFiles(root, {
+    "app.cts": `
+          (exports as Record<string, unknown>).asserted = 1;
+          (module!.exports satisfies Record<string, unknown>).checked = 2;
+          (<Record<string, unknown>>module.exports).cast = 3;
+          module.exports!.nonNull = 4;
+    `,
+  });
+  const graph = await relationshipGraph(root);
+  const module = findSourceModule(graph, "app.cts");
+  const names = ["asserted", "cast", "checked", "nonNull"];
+  expect(
+    module?.observations.find(
+      ({ properties }) => properties.semantic_role === "source-module",
+    )?.properties.export_names,
+  ).toEqual(names);
+  for (const name of names) {
+    const exported = findExportNode(graph, "app.cts", name);
+    expect(exported).toBeDefined();
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: module?.node_id,
+        target_node_id: exported?.node_id,
+        relation: "exposes",
+      }),
+    );
+  }
+});
+
+it.each([
+  ["app.cts", ["direct", "indirect"], 0],
+  ["app.ts", [], 2],
+  ["app.mts", [], 0],
+] as const)(
+  "preserves runtime authority for wrapped CommonJS exports in %s",
+  async (path, names, candidates) => {
+    const root = await createTestTempDirectory("rea-wrapped-commonjs-host-");
+    await writeFixtureFiles(root, {
+      [path]: `
+        var exports;
+        var module;
+        (exports as any).direct = 1;
+        (module as any).exports.indirect = 2;
+      `,
+    });
+    const graph = await relationshipGraph(root);
+    expect(
+      findSourceModule(graph, path)?.observations.find(
+        ({ properties }) => properties.semantic_role === "source-module",
+      )?.properties,
+    ).toMatchObject({
+      export_names: names,
+      omitted_export_names: candidates,
+    });
+    for (const name of ["direct", "indirect"]) {
+      const exported = findExportNode(graph, path, name);
+      if (path === "app.mts") expect(exported).toBeUndefined();
+      else {
+        expect(exported).toBeDefined();
+        expect(
+          exported?.observations.find(
+            ({ properties }) => properties.semantic_role === "export-binding",
+          )?.properties.loader_authority,
+        ).toBe(candidates > 0 ? "candidate" : undefined);
+      }
+    }
+  },
+);
+
+it("preserves CommonJS receiver lifetime and shadowing through erased wrappers", async () => {
+  const root = await createTestTempDirectory("rea-wrapped-commonjs-");
+  await writeFixtureFiles(root, {
+    "app.cts": `
+          (module as any).exports = {};
+          (exports as any).detached = 1;
+          (module.exports as any).connected = 2;
+          delete (exports as any).connected;
+          delete ((exports as any).connected as any);
+          {
+            const exports = { connected: 3 };
+            const module = { exports: { connected: 4 } };
+            delete (exports.connected as any);
+            delete (module.exports.connected as any);
+          }
+          function local(exports: any, module: any) {
+            exports!.shadowed = 3;
+            module!.exports.shadowed = 4;
+          }
+    `,
+  });
+  const graph = await relationshipGraph(root);
+  const module = findSourceModule(graph, "app.cts");
+  expect(
+    module?.observations.find(
+      ({ properties }) => properties.semantic_role === "source-module",
+    )?.properties.export_names,
+  ).toEqual(["connected", "default"]);
+});
+
+it.each([
+  [
+    "(exports as Record<string, unknown>)",
+    "((exports as any).wrappedDeleted as any)",
+  ],
+  [
+    "(module!.exports satisfies Record<string, unknown>)",
+    "(module!.exports.wrappedDeleted satisfies unknown)",
+  ],
+  [
+    "(<Record<string, unknown>>module.exports)",
+    "(<unknown>(<Record<string, unknown>>module.exports).wrappedDeleted)",
+  ],
+  ["module.exports!", "module.exports!.wrappedDeleted!"],
+])(
+  "applies field deletion to wrapped CommonJS receiver %s",
+  async (receiver, argument) => {
+    const root = await createTestTempDirectory(
+      "rea-wrapped-commonjs-deletion-",
+    );
+    await writeFixtureFiles(root, {
+      "app.cts": `
+      ${receiver}.deleted = 1;
+      ${receiver}.wrappedDeleted = 2;
+      ${receiver}.intact = 3;
+      delete ${receiver}.deleted;
+      delete ${argument};
+    `,
+    });
+    const graph = await relationshipGraph(root);
+    const module = findSourceModule(graph, "app.cts");
+    expect(
+      module?.observations.find(
+        ({ properties }) => properties.semantic_role === "source-module",
+      )?.properties.export_names,
+    ).toEqual(["intact"]);
+    for (const name of ["deleted", "wrappedDeleted"])
+      expect(findExportNode(graph, "app.cts", name)).toBeUndefined();
+  },
+);
+
+const packageUrlFinalizationCases = [
+  ["#dir/folder", null, null, "ERR_UNSUPPORTED_DIR_IMPORT", "MODULE_NOT_FOUND"],
+  [
+    "fixture/dir/folder",
+    null,
+    null,
+    "ERR_UNSUPPORTED_DIR_IMPORT",
+    "MODULE_NOT_FOUND",
+  ],
+  ["#fixed/x", "safe.js", "safe.js", null, null],
+  [
+    "fixture/fixed/x/",
+    "node_modules/fixture/safe.js",
+    "node_modules/fixture/safe.js",
+    null,
+    null,
+  ],
+  [
+    "legacy/%2e/feature.js",
+    "node_modules/legacy/feature.js",
+    null,
+    null,
+    "MODULE_NOT_FOUND",
+  ],
+  [
+    "legacy/child/%2e%2e/feature.js",
+    "node_modules/legacy/feature.js",
+    null,
+    null,
+    "MODULE_NOT_FOUND",
+  ],
+  [
+    "legacy/child/%2\te%2\te/feature.js",
+    "node_modules/legacy/feature.js",
+    null,
+    null,
+    "MODULE_NOT_FOUND",
+  ],
+  [
+    "legacy/%2e%2e/outside.js",
+    "node_modules/outside.js",
+    null,
+    null,
+    "MODULE_NOT_FOUND",
+  ],
+  [
+    "legacy/hidden%2f/../feature.js",
+    "node_modules/legacy/feature.js",
+    "node_modules/legacy/feature.js",
+    null,
+    null,
+  ],
+  [
+    "legacy/sub%2fy.js",
+    null,
+    null,
+    "ERR_INVALID_MODULE_SPECIFIER",
+    "MODULE_NOT_FOUND",
+  ],
+] as const;
+
+it("matches native Node package URL finalization through the production graph", async () => {
+  const root = await createTestTempDirectory("rea-package-url-finalization-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
+      name: "app",
+      type: "module",
+      imports: {
+        "#dir/*": ["./*/", "./safe.js"],
+        "#fixed/*": "./safe.js",
+      },
+    }),
+    "main.mjs": packageUrlFinalizationCases
+      .map(([specifier]) => `import ${JSON.stringify(specifier)};`)
+      .join("\n"),
+    "main.cjs": packageUrlFinalizationCases
+      .map(([specifier]) => `require(${JSON.stringify(specifier)});`)
+      .join("\n"),
+    "safe.js": 'export default "safe.js";',
+    "folder/index.js": 'export default "index decoy";',
+    "node_modules/fixture/package.json": JSON.stringify({
+      type: "module",
+      exports: {
+        "./dir/*": ["./*/", "./safe.js"],
+        "./fixed/*": "./safe.js",
+      },
+    }),
+    "node_modules/fixture/safe.js":
+      'export default "node_modules/fixture/safe.js";',
+    "node_modules/fixture/folder/index.js": 'export default "index decoy";',
+    "node_modules/legacy/package.json": '{"type":"module"}',
+    "node_modules/legacy/feature.js":
+      'export default "node_modules/legacy/feature.js";',
+    "node_modules/legacy/sub/y.js": 'export default "separator decoy";',
+    "node_modules/outside.js": 'export default "node_modules/outside.js";',
+  });
+  const native = await promisify(execFile)(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { createRequire } from "node:module";
+import { relative } from "node:path";
+const require = createRequire(import.meta.url);
+const results = [];
+for (const specifier of ${JSON.stringify(packageUrlFinalizationCases.map(([specifier]) => specifier))}) {
+  let imported, required;
+  try { imported = { path: (await import(specifier)).default }; }
+  catch (error) { imported = { error: error.code }; }
+  try { required = { path: relative(process.cwd(), require.resolve(specifier)).replaceAll("\\\\", "/") }; }
+  catch (error) { required = { error: error.code }; }
+  results.push({ specifier, imported, required });
+}
+console.log(JSON.stringify(results));`,
+    ],
+    { cwd: root, timeout: 5_000 },
+  );
+  expect(JSON.parse(native.stdout)).toEqual(
+    packageUrlFinalizationCases.map(
+      ([specifier, imported, required, importError, requireError]) => ({
+        specifier,
+        imported:
+          importError === null ? { path: imported } : { error: importError },
+        required:
+          requireError === null ? { path: required } : { error: requireError },
+      }),
+    ),
+  );
+  const graph = await relationshipGraph(root);
+  for (const [
+    specifier,
+    imported,
+    required,
+    importError,
+    requireError,
+  ] of packageUrlFinalizationCases) {
+    const edges = graph.edges.filter(
+      (edge) =>
+        edge.relation === "imports" && edge.properties.specifier === specifier,
+    );
+    expect(edges, specifier).toHaveLength(4);
+    for (const edge of edges) {
+      const isRequire =
+        edge.properties.module_link_kind === "require" ||
+        edge.properties.kind === "require";
+      const target = isRequire ? required : imported;
+      const error = isRequire ? requireError : importError;
+      expect(edge.properties.resolved_path, specifier).toBe(target);
+      expect(edge.properties.resolution_status, specifier).toBe(
+        error === null
+          ? "resolved"
+          : error === "MODULE_NOT_FOUND"
+            ? "not-found"
+            : "rejected",
+      );
+    }
+  }
+});

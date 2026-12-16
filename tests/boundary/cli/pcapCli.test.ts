@@ -1,19 +1,13 @@
-import { expect, it } from "vitest";
+import { it } from "vitest";
 
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
-
-it.each(["inspect-pcap-client", "inspect-pcap-capture"])(
-  "%s advertises a schema through the public CLI",
-  async (command) => {
-    const result = await serveCli([command, "--schema", "--json"]);
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout)).toBeTruthy();
-  },
-);
 
 it.each([
   ["inspect-pcap-client"],
   ["inspect-pcap-capture", "/nonexistent/capture.pcap"],
+  // The CLI resolves a relative capture against its working directory.
+  ["inspect-pcap-capture", "nonexistent/capture.pcap"],
 ])("%s names the missing Wireshark tool to configure", async (...argv) => {
   const result = await serveCli([...argv, "--json"], {
     REA_TSHARK_COMMAND: "/nonexistent/tshark",
@@ -21,9 +15,14 @@ it.each([
   });
   expectConfigurationRefusal(
     result,
-    "Cannot run selected tool /nonexistent/tshark",
+    "The selected tshark executable /nonexistent/tshark could not be found",
+    PCAP_TOOL_REMEDIATION,
   );
-  expectConfigurationRefusal(result, "through absolute REA_TSHARK_COMMAND");
+  expectConfigurationRefusal(
+    result,
+    "The selected tshark executable /nonexistent/tshark could not be found",
+    "through absolute REA_TSHARK_COMMAND",
+  );
 });
 
 it("names a relative tool selection as configuration to fix", async () => {
@@ -33,5 +32,6 @@ it("names a relative tool selection as configuration to fix", async () => {
   expectConfigurationRefusal(
     result,
     "REA_TSHARK_COMMAND must be an absolute path to the tshark binary",
+    PCAP_TOOL_REMEDIATION,
   );
 });

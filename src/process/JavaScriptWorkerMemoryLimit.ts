@@ -13,7 +13,7 @@ const MIB = 1024 * 1024;
  * and per-thread runtime state. 512 MiB covers that peak with about 40%
  * margin for hosts with other processor counts or module layouts.
  */
-export const BUN_WORKER_RUNTIME_RESERVE_BYTES = 512 * MIB;
+const BUN_WORKER_RUNTIME_RESERVE_BYTES = 512 * MIB;
 
 /** Runtime facts that decide whether V8 heap flags bound a worker. */
 export interface JavaScriptWorkerHost {
@@ -23,6 +23,12 @@ export interface JavaScriptWorkerHost {
     readonly bun?: string | undefined;
   };
 }
+
+/** Only Windows Bun workers need an explicit Job Object commit limit. */
+export const javaScriptWorkerNeedsJobMemoryLimit = (
+  host: JavaScriptWorkerHost = process,
+): boolean =>
+  host.platform === "win32" && javaScriptRuntime(host.versions).id === "bun";
 
 /**
  * Process commit limit for a JavaScript worker launched on `process.execPath`.
@@ -36,6 +42,6 @@ export const javaScriptWorkerMemoryLimitBytes = (
   heapBudgetMiB: number,
   host: JavaScriptWorkerHost = process,
 ): number | null =>
-  host.platform === "win32" && javaScriptRuntime(host.versions).id === "bun"
+  javaScriptWorkerNeedsJobMemoryLimit(host)
     ? heapBudgetMiB * MIB + BUN_WORKER_RUNTIME_RESERVE_BYTES
     : null;

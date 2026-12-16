@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PLIST_DEPTH } from "./plistValue.js";
-import { projectKeyedArchive } from "./keyedArchive.js";
+import {
+  keyedArchiveInputSchema,
+  projectKeyedArchive,
+} from "./keyedArchive.js";
 import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
 const deepValue = (depth: number): unknown => {
@@ -9,6 +12,56 @@ const deepValue = (depth: number): unknown => {
   return value;
 };
 
+it("preserves an own root named __proto__ through selection and UID edge projection", () => {
+  const input = {
+    $archiver: "NSKeyedArchiver",
+    $objects: ["$null", { ["__proto__"]: { CF$UID: 0 } }],
+    $top: { ["__proto__"]: { CF$UID: 1 }, ordinary: { CF$UID: 1 } },
+  };
+  const result = projectKeyedArchive(input, {
+    root: "__proto__",
+    offset: 0,
+    limit: 2,
+  });
+  expect(result.roots).toEqual({ ["__proto__"]: { CF$UID: 1 } });
+  expect(result.references).toContainEqual(
+    expect.objectContaining({
+      source: null,
+      path: ["__proto__"],
+      target: 1,
+      status: "resolved",
+    }),
+  );
+  expect(result.references).toContainEqual(
+    expect.objectContaining({
+      source: 1,
+      path: ["__proto__"],
+      target: 0,
+      status: "nil",
+    }),
+  );
+});
+
+describe("keyedArchiveInputSchema defaults", () => {
+  it("pages objects by default instead of returning the maximum page", () => {
+    const input = keyedArchiveInputSchema.parse({});
+    expect(input.limit).toBe(256);
+
+    const archive = {
+      $archiver: "NSKeyedArchiver",
+      $objects: Array.from({ length: 300 }, (_, index) => `value-${index}`),
+      $top: { root: { CF$UID: 1 } },
+    };
+    const result = projectKeyedArchive(archive, {
+      offset: input.offset,
+      limit: input.limit,
+    });
+    expect(result.objects).toHaveLength(256);
+    expect(result.truncated).toBe(true);
+    expect(result.next_offset).toBe(256);
+  });
+});
+
 describe("projectKeyedArchive input bound", () => {
   it("rejects over-deep decoded input at the plist projection limit", () => {
     expect(() =>
@@ -16,7 +69,7 @@ describe("projectKeyedArchive input bound", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow(`Plist exceeds ${String(MAX_PLIST_DEPTH)} nesting levels`);
+    ).toThrow(/128 nesting levels/iu);
   });
 });
 
@@ -49,7 +102,7 @@ describe("projectKeyedArchive root reference projection", () => {
         $objects: ["$null", "target"],
         $top: {
           UID: { CF$UID: 1 },
-          CF$UID: { UID: 1 },
+          CF$UID: { CF$UID: 1 },
         },
       },
       { offset: 0, limit: 2 },
@@ -60,7 +113,7 @@ describe("projectKeyedArchive root reference projection", () => {
         source: null,
         path: ["CF$UID"],
         target: 1,
-        raw: { UID: 1 },
+        raw: { CF$UID: 1 },
         status: "resolved",
       },
       {
@@ -84,7 +137,15 @@ describe("projectKeyedArchive root reference projection", () => {
         },
         { offset: 0, limit: 1 },
       ),
-    ).toThrow(RangeError);
+    ).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          format: "keyed-archive",
+          limit: { name: "keyed-archive-values-per-object", maximum: 200_000 },
+        }),
+      }),
+    );
   });
 });
 
@@ -106,7 +167,7 @@ it("keeps generated unknown scalar wrappers scalar and lookalike dictionaries or
           reason: "unsupported-markup",
         },
       ],
-      $top: { root: { UID: 1 } },
+      $top: { root: { CF$UID: 1 } },
     },
     { offset: 0, limit: 3 },
   );

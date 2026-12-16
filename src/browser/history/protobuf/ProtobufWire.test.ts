@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
+import { getTextEncoding } from "@bufbuild/protobuf/wire";
 import { decodeProtobufWire, ProtobufBudget } from "./ProtobufWire.js";
 import { decodeProtobufBody } from "./ProtobufBody.js";
 import { ProtobufSchema } from "./ProtobufSchema.js";
-import { protobufCaptureDescriptor } from "../../../../tests/fixtures/protobufCapture.js";
+import {
+  protobufBomDescriptor,
+  protobufCaptureDescriptor,
+  protobufFrame,
+} from "../../../../tests/fixtures/protobufCapture.js";
 
 const same = (value: string) => value;
 const wire = (hex: string) => {
@@ -18,16 +23,98 @@ const wire = (hex: string) => {
     same,
   );
 };
+const readSchema = async (...args: Parameters<typeof ProtobufSchema.read>) => {
+  const admitted = await ProtobufSchema.read(...args);
+  if (!admitted.ok) throw new Error(admitted.error.message);
+  return admitted.value;
+};
+
+it("keeps protoc's distinct BOM-prefixed import identities when annotating nested wire fields", async () => {
+  const encoding = getTextEncoding();
+  const budget = new ProtobufBudget();
+  const schema = await readSchema(
+    protobufBomDescriptor(),
+    "capture.Root",
+    budget,
+    same,
+  );
+  const bytes = Buffer.from("0a02080712050a036f6e65", "hex");
+  const decoded = await decodeProtobufWire(
+    bytes,
+    0,
+    bytes.length,
+    0,
+    budget,
+    same,
+    schema,
+  );
+  expect(decoded.error).toBeUndefined();
+  expect(decoded.fields).toMatchObject([
+    { schema_name: "plain", schema_type: "plain.Item" },
+    { schema_name: "number", schema_type: "uint32", schema_value: "7" },
+    { schema_name: "marked", schema_type: "marked.Item" },
+    { schema_name: "text", schema_type: "string", schema_value: "one" },
+  ]);
+  expect(getTextEncoding()).toEqual(encoding);
+});
+
+it("retains BOM-bearing option differences in repeated descriptor files", async () => {
+  const encoding = getTextEncoding();
+  const file = {
+    name: "same.proto",
+    syntax: "proto3",
+    messageType: [{ name: "M" }],
+  };
+  const bytes = toBinary(
+    FileDescriptorSetSchema,
+    create(FileDescriptorSetSchema, {
+      file: [
+        { ...file, options: { javaPackage: "plain" } },
+        { ...file, options: { javaPackage: "\uFEFFplain" } },
+      ],
+    }),
+  );
+  expect(
+    await ProtobufSchema.read(bytes, "M", new ProtobufBudget(), same),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed-descriptor",
+      message: "Conflicting file identity in FileDescriptorSet",
+    },
+  });
+  expect(getTextEncoding()).toEqual(encoding);
+});
+
+it("restores SDK encoding after a descriptor string fails UTF-8 decoding", async () => {
+  const encoding = getTextEncoding();
+  const bytes = toBinary(
+    FileDescriptorSetSchema,
+    create(FileDescriptorSetSchema, {
+      file: [
+        {
+          name: "bad.proto",
+          messageType: [{ name: "M" }],
+          options: { javaPackage: "unique-invalid-text" },
+        },
+      ],
+    }),
+  );
+  // A string option has no registry-name constraints that could hide a lossy
+  // SDK decode. Corrupt its first byte without changing any wire extents.
+  bytes[Buffer.from(bytes).indexOf("unique-invalid-text")] = 0xff;
+  expect(
+    await ProtobufSchema.read(bytes, "M", new ProtobufBudget(), same),
+  ).toMatchObject({
+    ok: false,
+    error: { kind: "malformed-descriptor" },
+  });
+  expect(getTextEncoding()).toEqual(encoding);
+});
 const source = {
   pointer: "/response/content/text",
   content_type: "application/grpc-web+proto",
   body_sha256: "a".repeat(64),
-};
-const frame = (bytes: Buffer, flag = 0) => {
-  const header = Buffer.alloc(5);
-  header[0] = flag;
-  header.writeUInt32BE(bytes.length, 1);
-  return Buffer.concat([header, bytes]);
 };
 
 it("rejects overflowing uint64 values without masking and preserves the maximum value", async () => {
@@ -126,12 +213,7 @@ it("keeps enum numbers separate from every declared alias", async () => {
     }),
   );
   const budget = new ProtobufBudget();
-  const schema = await ProtobufSchema.read(
-    bytes,
-    "aliases.Message",
-    budget,
-    same,
-  );
+  const schema = await readSchema(bytes, "aliases.Message", budget, same);
   const decoded = await decodeProtobufBody(
     Buffer.from([8, 0, 21, 0, 0, 0, 128]),
     "raw",
@@ -174,13 +256,13 @@ it("bounds qualified descriptor-name expansion before creating the SDK registry"
   );
   await expect(
     ProtobufSchema.read(bytes, "Missing", new ProtobufBudget(), same),
-  ).rejects.toMatchObject({ reason: "limit" });
+  ).rejects.toMatchObject({ limit: { name: "protobuf-decoding" } });
 });
 
 it("distinguishes native gRPC flags from web trailers and retains partial messages", async () => {
   const body = Buffer.concat([
-    frame(Buffer.from("0801", "hex")),
-    frame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
+    protobufFrame(Buffer.from("0801", "hex")),
+    protobufFrame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
   ]);
   const web = await decodeProtobufBody(
     body,
@@ -201,7 +283,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0880", "hex")),
+        protobufFrame(Buffer.from("0880", "hex")),
         "grpc",
         source,
         same,
@@ -212,7 +294,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0801", "hex"), 2),
+        protobufFrame(Buffer.from("0801", "hex"), 2),
         "grpc-web",
         source,
         same,
@@ -223,8 +305,8 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
 });
 
 it("decodes independently padded base64 chunks with explicit coordinates and rejects noncanonical text", async () => {
-  const first = frame(Buffer.from("0801", "hex"));
-  const second = frame(Buffer.from("0802", "hex"));
+  const first = protobufFrame(Buffer.from("0801", "hex"));
+  const second = protobufFrame(Buffer.from("0802", "hex"));
   const body = Buffer.from(
     first.toString("base64") + second.toString("base64"),
   );
@@ -247,22 +329,28 @@ it("decodes independently padded base64 chunks with explicit coordinates and rej
     ["offset:12", "2"],
   ]);
   expect(decoded.fields.map(({ index }) => index)).toEqual([0, 1]);
-  expect(
-    (
+  for (const text of ["AB==", "!!!!", first.toString("base64") + "AB=="])
+    expect(
       await decodeProtobufBody(
-        Buffer.from("AB=="),
+        Buffer.from(text),
         "grpc-web-text",
         source,
         same,
         new ProtobufBudget(),
-      )
-    ).status,
-  ).toBe("partial");
+      ),
+    ).toMatchObject({
+      decoded_bytes: 0,
+      status: "partial",
+      examined_bytes: 0,
+      frames: [],
+      fields: [],
+      error: { offset: 0 },
+    });
 });
 
 it("keeps compressed payloads explicitly unknown and rejects frames beyond the body", async () => {
   const compressed = await decodeProtobufBody(
-    frame(Buffer.from("0801", "hex"), 1),
+    protobufFrame(Buffer.from("0801", "hex"), 1),
     "grpc",
     source,
     same,
@@ -322,12 +410,7 @@ it("uses supplied descriptors without replacing wire values and preserves schema
     }),
   );
   const budget = new ProtobufBudget();
-  const schema = await ProtobufSchema.read(
-    descriptor,
-    "sample.Message",
-    budget,
-    same,
-  );
+  const schema = await readSchema(descriptor, "sample.Message", budget, same);
   const body = Buffer.from("0801120568656c6c6f1a020801220201023801", "hex");
   const decoded = await decodeProtobufBody(
     body,
@@ -375,7 +458,7 @@ it("stops before exhausting fact capacity and yields for caller cancellation", a
   budget.charge(96 * 1024 * 1024 - 1023);
   await expect(
     decodeProtobufWire(Buffer.from([8, 1]), 0, 2, 0, budget, same),
-  ).rejects.toMatchObject({ reason: "limit" });
+  ).rejects.toMatchObject({ limit: { name: "protobuf-decoding" } });
   const abort = new AbortController();
   const reason = new Error("caller stopped selected decoding");
   const data = Buffer.alloc(8192);
@@ -397,7 +480,7 @@ it("stops before exhausting fact capacity and yields for caller cancellation", a
 
 it("preserves a leading Unicode BOM in both the wire string and schema interpretation", async () => {
   const budget = new ProtobufBudget();
-  const schema = await ProtobufSchema.read(
+  const schema = await readSchema(
     protobufCaptureDescriptor(),
     "capture.Message",
     budget,
@@ -452,12 +535,7 @@ it("keeps bad nested schema interpretations local and preserves subsequent outer
     }),
   );
   const budget = new ProtobufBudget();
-  const schema = await ProtobufSchema.read(
-    descriptor,
-    "nested.Message",
-    budget,
-    same,
-  );
+  const schema = await readSchema(descriptor, "nested.Message", budget, same);
   const bytes = Buffer.from("0a01ff1001", "hex");
   const result = await decodeProtobufWire(
     bytes,
@@ -483,7 +561,7 @@ it("keeps bad nested schema interpretations local and preserves subsequent outer
 it("yields and preserves the cancellation reason inside one large packed interpretation", async () => {
   const abort = new AbortController();
   const budget = new ProtobufBudget(abort.signal);
-  const schema = await ProtobufSchema.read(
+  const schema = await readSchema(
     protobufCaptureDescriptor(),
     "capture.Message",
     budget,
@@ -518,5 +596,31 @@ it("rejects malformed descriptor wire even when the SDK would skip the unknown f
   );
   await expect(
     ProtobufSchema.read(bytes, "M", new ProtobufBudget(), same),
-  ).rejects.toThrow("Malformed FileDescriptorSet wire format");
+  ).resolves.toMatchObject({
+    ok: false,
+    error: {
+      kind: "malformed-descriptor",
+      field: "descriptor_set_path",
+      message: expect.stringContaining("byte"),
+    },
+  });
+});
+
+it("uses the same group grammar for nested candidates and direct messages", async () => {
+  for (const [nested, accepted] of [
+    ["0b10010c", true],
+    ["0b100114", false],
+    ["0b1001", false],
+    ["0c", false],
+    ["0900", false],
+  ] as const) {
+    const direct = await wire(nested);
+    const wrapped = await wire(
+      `0a${(nested.length / 2).toString(16).padStart(2, "0")}${nested}`,
+    );
+    expect(direct.error === undefined).toBe(accepted);
+    expect(wrapped.fields[0]?.interpretations?.includes("nested-message")).toBe(
+      accepted,
+    );
+  }
 });

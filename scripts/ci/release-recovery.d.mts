@@ -1,10 +1,11 @@
 export function selectRecoveryRelease(input: {
+  runId: number;
   repository: string;
   version: string;
   run: unknown;
   jobs: unknown;
-  release: unknown;
-  tagSha: string;
+  release?: unknown;
+  tagSha?: string;
 }): {
   version: string;
   source_sha: string;

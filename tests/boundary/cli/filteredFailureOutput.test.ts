@@ -1,33 +1,24 @@
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
 import { randomUUID } from "node:crypto";
-import { Writable } from "node:stream";
 
-import { Cli, z } from "incur";
+import { z } from "zod";
 import { parse as parseYaml } from "yaml";
 import { expect, it } from "vitest";
 
-import {
-  createCliResultOutput,
-  streamCliCommandResults,
-} from "../../../src/cli/cliResultOutput.js";
-import { parseCliJsonInput } from "../../../src/cliJsonInput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
+import { CliOutcome, logProjected } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
-  const chunks: Buffer[] = [];
-  const destination = new Writable({
-    write(chunk: Buffer, _encoding, callback) {
-      chunks.push(chunk);
-      callback();
-    },
-  });
-  const output = createCliResultOutput(arguments_, destination);
+  const { output, text: readText } = captureResultOutput(arguments_);
   if (output === undefined) throw new Error("Missing CLI result output owner");
-  const cli = Cli.create("filtered-failure-test", { sync: false });
-  cli.command("trace-application-feature", {
+  const cli = createCommandCli(output);
+  registerCliCommand(cli, "trace-application-feature", {
     args: z.object({ path: z.string() }),
     run: ({ args }) =>
-      logCliCommand(silentLogger, "trace-application-feature", async () => {
+      logProjected(silentLogger, "trace-application-feature", async () => {
         const input = await parseCliJsonInput(
           args.path,
           "trace-application-feature",
@@ -35,7 +26,6 @@ const runCli = async (arguments_: readonly string[]) => {
         return input.ok ? input.value : input.error;
       }),
   });
-  streamCliCommandResults(cli, output);
   let fallback = "";
   await cli.serve([...arguments_], {
     stdout: (text) => {
@@ -43,22 +33,25 @@ const runCli = async (arguments_: readonly string[]) => {
     },
   });
   return {
-    text: Buffer.concat(chunks).toString("utf8"),
+    text: readText(),
     fallback,
     output,
   };
 };
 
 const expectMissingInputFailureText = (text: string, path: string): void => {
+  const normalizedText = text.replace(/\s+/g, " ");
   for (const value of [
     "invalid_request",
     "invalid_input",
-    "Correct the listed arguments and retry.",
+    "trace-application-feature",
+    "tools/list",
+    "inspect_input_contract",
     path,
     "read-failed",
     "ENOENT",
   ])
-    expect(text).toContain(value);
+    expect(normalizedText).toContain(value);
 };
 
 it.each(["json", "toon", "yaml", "md"] as const)(
@@ -81,13 +74,22 @@ it.each(["json", "toon", "yaml", "md"] as const)(
         expect(result.output.failed).toBe(false);
         expect(result.fallback).toBe("");
         expect(result.output.handled).toBe(true);
-        if (format === "json") {
-          expect(JSON.parse(result.text)).toMatchObject({
+        expectMissingInputFailureText(result.text, missingPath);
+        if (format === "json" || format === "yaml") {
+          const document =
+            format === "json"
+              ? JSON.parse(result.text)
+              : parseYaml(result.text);
+          expect(document).toMatchObject({
             code: "invalid_request",
             category: "invalid_input",
-            retryable: true,
+            retryable: false,
             remediation: {
-              action: "Correct the listed arguments and retry.",
+              action: expect.stringContaining("tools/list"),
+            },
+            recovery: {
+              kind: "inspect_input_contract",
+              operation: "trace-application-feature",
             },
             details: {
               input_path: missingPath,
@@ -99,7 +101,7 @@ it.each(["json", "toon", "yaml", "md"] as const)(
               ],
             },
           });
-        } else expectMissingInputFailureText(result.text, missingPath);
+        }
       } finally {
         process.exitCode = previousExitCode;
       }
@@ -126,7 +128,14 @@ it.each(["json", "toon", "yaml", "md"] as const)(
           error: {
             code: "invalid_request",
             category: "invalid_input",
-            retryable: true,
+            retryable: false,
+            remediation: {
+              action: expect.stringContaining("tools/list"),
+            },
+            recovery: {
+              kind: "inspect_input_contract",
+              operation: "trace-application-feature",
+            },
             details: {
               input_path: missingPath,
               input_reason: "read-failed",
@@ -148,24 +157,18 @@ it.each(["json", "toon", "yaml", "md"] as const)(
 );
 
 it("keeps successful scalar filtering available", async () => {
-  const chunks: Buffer[] = [];
-  const destination = new Writable({
-    write(chunk: Buffer, _encoding, callback) {
-      chunks.push(chunk);
-      callback();
-    },
-  });
   const argv = ["open-control", "--json", "--filter-output", "open"];
-  const output = createCliResultOutput(argv, destination);
+  const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error("Missing CLI result output owner");
-  const cli = Cli.create("filtered-failure-test", { sync: false });
-  cli.command("open-control", { run: () => ({ open: false }) });
-  streamCliCommandResults(cli, output);
+  const cli = createCommandCli(output);
+  registerCliCommand(cli, "open-control", {
+    run: () => new CliOutcome({ open: false }),
+  });
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
     await cli.serve(argv);
-    expect(Buffer.concat(chunks).toString("utf8")).toBe("false\n");
+    expect(readText()).toBe("false\n");
     expect(process.exitCode).toBe(0);
   } finally {
     process.exitCode = previousExitCode;
