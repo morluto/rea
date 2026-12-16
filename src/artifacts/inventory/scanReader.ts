@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   artifactContainerIntegrityDetails,
@@ -109,11 +110,9 @@ interface ScanContext extends ScanEntries {
       }
     | undefined;
   readonly traversal: ArtifactTraversalObservation;
-  /** The root directory's tree digest, collected from its own walk only. */
   readonly tree: DirectoryTreeDigestBuilder | undefined;
 }
 
-/** Special members the tree records without reading them. */
 const RECORDED_SPECIAL_KINDS: ReadonlySet<string> = new Set([
   "fifo",
   "socket",
@@ -134,9 +133,7 @@ export const scanReader = async (
     readonly inesRegionScan: InesRegionScan | undefined;
     readonly parentResolution: ArtifactParentResolution;
     readonly traversal: ArtifactReaderTraversal;
-    /** A recorded disagreement between the root's own checksum and its bytes. */
     readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
-    /** A directory root's tree digest; absent for every other root. */
     readonly rootDigest: DirectoryRootDigest | undefined;
     readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
   }
@@ -189,8 +186,6 @@ export const scanReader = async (
   };
   const terminalLimit = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
-  // Archive directories may appear after their children. Resolve containment
-  // against the complete index before directory identities are materialized.
   const { occurrences } = entries;
   const byPath = indexDestinationOccurrencesByPath(occurrences);
   const parentResolution = resolveOccurrenceParents(
@@ -217,7 +212,6 @@ export const scanReader = async (
   };
 };
 
-/** Apply the integrity policy to a checksum the root declares over its own bytes. */
 const containerContradiction = (
   reader: ArtifactReader,
   integrity: ArtifactIntegrityPolicyName,
@@ -256,7 +250,6 @@ const inventoryEntries = (
   reader: ArtifactReader,
   prefix: string,
 ): AsyncIterator<ArtifactEntry> => {
-  // Only the root directory's own walk feeds its tree digest.
   const tree = reader === context.reader ? context.tree : undefined;
   return declaredArtifactEntries(reader, context.signal, {
     onCoverage: (coverage) => {
@@ -280,7 +273,6 @@ const inventoryEntries = (
           prefix.length === 0 ? omission.path : `${prefix}/${omission.path}`,
       });
       if (tree === undefined) return;
-      // The tree records each name's exact bytes, never a normalized form.
       const path = omission.path;
       if (RECORDED_SPECIAL_KINDS.has(omission.kind))
         tree.add({
@@ -337,11 +329,6 @@ const visitArtifactEntries = async (
           : `${frame.prefix}/${entry.path}`,
       );
       const expandableAsar = isExpandableAsar(entry, logicalPath);
-      // PyInstaller rows, Bun modules, Deno virtual files, and .NET resource
-      // and manifest resource names are source-distinct even when their logical destinations
-      // collide, as flat keys `a` and `a/b` do.
-      // Inventory retains those observations; the extraction path registry
-      // remains the authority for materialization.
       if (
         frame.reader.format !== "pyinstaller" &&
         frame.reader.format !== "bun-standalone" &&
@@ -397,8 +384,6 @@ const visitArtifactEntries = async (
             : { status: "unknown" as const, limitations: [limitation] };
         if (traversal !== undefined) context.traversal.record(traversal);
         occurrence.hash_status = "unavailable";
-        // A reader that refuses content it already listed with a limitation
-        // names the same reason on the entry and on the refusal.
         if (!occurrence.limitations.includes(limitation))
           occurrence.limitations.push(limitation);
       }
@@ -445,7 +430,6 @@ const visitArtifactEntries = async (
         context.ownedReaders.push(nested);
         context.readerResources.set(nested, entry.adapterKey);
         await nested.prepareContainer(digested.node.sha256, context.signal);
-        // Only traversed containers can own members, not opaque ASAR-named files.
         context.expandedContainerIds.add(occurrence.occurrence_id);
         stack.push({
           reader: nested,
@@ -466,7 +450,6 @@ const visitArtifactEntries = async (
       terminalLimit = cause;
     } else failure = { cause };
   } finally {
-    // Readers remain owned by the inventory until its complete observation is built.
     for (const { iterator, prefix, reader } of stack.reverse()) {
       try {
         await iterator.return?.();
@@ -487,7 +470,6 @@ const visitArtifactEntries = async (
   return terminalLimit;
 };
 
-/** Record one root-directory member, or why it leaves the tree digest partial. */
 const recordTreeMember = (
   tree: DirectoryTreeDigestBuilder,
   entry: ArtifactEntry,
@@ -616,7 +598,7 @@ const digestArtifactEntry = async (
           cause,
           `signing explanation for ${logicalPath}`,
         );
-        if (context.signal?.aborted === true)
+        if (isAborted(context.signal))
           throw ArtifactReaderFailure.withCleanup(
             new ArtifactReaderFailure(
               "cancelled",
@@ -627,8 +609,6 @@ const digestArtifactEntry = async (
             cause.partialObservation,
             cause.cleanupLeases,
           );
-        // Keep the first mismatch digest pair when the optional read's cleanup
-        // also fails; completed observations must survive later cleanup.
         throw ArtifactReaderFailure.withCleanup(
           new ArtifactReaderFailure(
             "integrity",

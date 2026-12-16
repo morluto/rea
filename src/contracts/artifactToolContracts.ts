@@ -22,7 +22,6 @@ import { keyedArchiveInputSchema } from "../domain/apple/keyedArchive.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
 import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
-/** Exact caller boundary for deterministic artifact inventory. */
 export const artifactInventoryInputSchema = z.strictObject({
   integrity_policy: artifactIntegrityPolicySchema,
   artifact_limits: artifactReaderLimitsInputSchema
@@ -32,7 +31,6 @@ export const artifactInventoryInputSchema = z.strictObject({
     ),
 });
 
-/** Delivery selection belongs to the adapter, not the inventory producer. */
 export const artifactInspectionInputSchema =
   artifactInventoryInputSchema.extend({
     path: absoluteLocalPathStringSchema
@@ -48,7 +46,6 @@ export const artifactInspectionInputSchema =
       ),
   });
 
-/** Omitted selection preserves complete extraction of the active reader. */
 export const artifactExtractionInputSchema = z.strictObject({
   artifact_limits: artifactInventoryInputSchema.shape.artifact_limits,
   integrity_policy: artifactIntegrityPolicySchema,
@@ -68,10 +65,6 @@ export const artifactExtractionInputSchema = z.strictObject({
   detail: analysisDetailSchema,
 });
 
-/**
- * Provider input after the adapter has supplied the optional destination;
- * delivery detail never reaches the provider.
- */
 export const artifactExtractionExecutionSchema = artifactExtractionInputSchema
   .omit({ detail: true })
   .extend({
@@ -100,8 +93,6 @@ const artifact = <
   description: string,
   inputSchema: Schema,
   retainedSummary?: ToolContract["retainedSummary"],
-  // `inspect_artifact` reads its `path`, else the open target: whether it
-  // needs a target depends on the request, so it declares none.
   prerequisite: "active-target" | "request-dependent" = "active-target",
 ) => {
   const outputSchema = requireOutputSchema(artifactOutputSchemas, name);
@@ -126,7 +117,6 @@ const artifact = <
   } satisfies ToolContract<Name, Schema, typeof outputSchema>;
 };
 
-/** Artifact-graph inventory and safe extraction contracts. */
 export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_artifact",
@@ -185,12 +175,10 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Provider operations; inventory remains an internal primitive of inspection. */
 export const ARTIFACT_ANALYSIS_OPERATIONS = [
   "inventory_artifact",
   ...ARTIFACT_TOOL_CONTRACTS.map(({ name }) => name),
 ] as const;
 
-/** Provider-level operations including the inventory primitive used internally. */
 export type ArtifactAnalysisOperation =
   (typeof ARTIFACT_ANALYSIS_OPERATIONS)[number];

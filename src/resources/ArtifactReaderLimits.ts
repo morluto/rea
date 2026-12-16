@@ -5,7 +5,6 @@ import {
   type ArtifactReaderLimitParameter,
 } from "../domain/artifactReaderLimits.js";
 
-/** Construct exact next-call recovery at the enforcing resource owner. */
 export const artifactReaderLimitFailure = (
   parameter: ArtifactReaderLimitParameter,
   effectiveValue: number,

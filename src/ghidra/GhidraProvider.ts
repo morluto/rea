@@ -118,7 +118,6 @@ const GHIDRA_ARCHITECTURES = {
   "8051": true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
-/** Names every admitted family, so the refusal cannot drift from the set. */
 const admittedArchitecturesText = (): string => {
   const rawOnly = new Set<BinaryArchitecture>(RAW_ONLY_ARCHITECTURES);
   const admitted = BINARY_ARCHITECTURES.filter(
@@ -129,7 +128,6 @@ const admittedArchitecturesText = (): string => {
   return `Admitted families: ${detected.join(", ")}; raw-binary only: ${raw.join(", ")}.`;
 };
 
-/** Ghidra candidate backed by an isolated ephemeral headless Program session. */
 export class GhidraProvider implements AnalysisProviderCandidate {
   readonly #inspectionResources = new ArtifactResourceScope();
   readonly #inspectionWork = new Set<Promise<unknown>>();
@@ -310,8 +308,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         reason: processorReason,
         diagnostics,
       };
-    // A universal Mach-O is thinned to its admitted slice before import. Any
-    // other multi-architecture Mach-O has no slice range Ghidra can enforce.
     if (
       isMachOFormat(target.format) &&
       (target.format === "mach-o-universal"
@@ -404,8 +400,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
               "open_binary",
             ),
           );
-        // Resolution owns no resource of its own; runOwned still decides
-        // whether a completed profile survives a cancellation.
         return finalizedResult(
           await runOwned(async () => resolved, {
             providerId: "ghidra",
@@ -461,10 +455,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     });
   }
 
-  /**
-   * The client for the selected target and profile launches the installation
-   * that resolved them, instead of inspecting it and probing Java again.
-   */
   #installationBoundClient(
     target: BinaryTarget,
     profile: AnalysisProfileCommitment,
@@ -616,8 +606,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         ghidraPinnedLanguage(target) !== undefined ||
         extensions.value.length !== 0 ||
         baseProfile.parameters.loader !== "auto-from-header" ||
-        // A committed ELF image base is an import-time loader option; restoring
-        // a saved Program would not re-apply it, so it is not a stock import.
         baseProfile.parameters.elf_image_base !== undefined ||
         baseProfile.parameters.psp_extension !== undefined ||
         seeds.value !== undefined ||
@@ -827,7 +815,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 }
 
-/** The selected project, not the target or provider, is what this host cannot serve. */
 const existingProjectUnsupported = (): ConfigurationError => {
   const constraint =
     "Existing-project mode supports native ELF/PE/Mach-O programs on POSIX without fresh-import loader preparation or pinned language overrides; unset REA_GHIDRA_PROJECT_PATH to use fresh import for this target/host.";
@@ -848,13 +835,10 @@ const inspectWindowsP0TargetSupport = (
         "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
       diagnostics,
     };
-  // The raw 6502 lane uses the same immutable snapshot and native ownership boundary.
   if (target.format === "raw-binary" && target.architecture === "6502")
     return { status: "supported", code: null, reason: null, diagnostics };
-  // DOS MZ reuses the host-neutral MzLoader import and its attested load image.
   if (target.format === "dos-mz")
     return { status: "supported", code: null, reason: null, diagnostics };
-  // DOL is verified on POSIX hosts only; Windows P0 does not admit it.
   if (target.format === "gamecube-dol")
     return {
       status: "unsupported",

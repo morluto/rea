@@ -507,7 +507,6 @@ describe("npm installation ownership", () => {
 describe("Bun installation ownership", () => {
   const globalDirectory = "/home/user/.bun/install/global";
   const packageRoot = `${globalDirectory}/node_modules/rea-agents`;
-  // Fixture paths are POSIX; join() may produce Windows separators on Windows hosts.
   const host = (
     manifests: readonly string[] = [`${globalDirectory}/package.json`],
   ): BunInstallationHost => ({
@@ -541,7 +540,6 @@ describe("Bun installation ownership", () => {
       );
       await mkdir(selectedPackage, { recursive: true });
       await writeFile(`${selected}/package.json`, "{}");
-      // The lexical alternative is also a valid project; it must not win.
       await mkdir(join(directory, "global", "node_modules", "rea-agents"), {
         recursive: true,
       });

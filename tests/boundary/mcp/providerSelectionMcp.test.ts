@@ -644,7 +644,6 @@ const sessionStatusOf = async (
 
 type SessionStatus = Awaited<ReturnType<typeof sessionStatusOf>>;
 
-/** Per-tool decision facts that both projections must carry. */
 const toolStatus = (inventory: Parameters<typeof expandToolAvailability>[0]) =>
   expandToolAvailability(inventory)
     .map(
@@ -666,7 +665,6 @@ const toolStatus = (inventory: Parameters<typeof expandToolAvailability>[0]) =>
     )
     .toSorted((left, right) => left.name.localeCompare(right.name));
 
-/** Per-candidate decision facts that both projections must carry. */
 const candidateStatus = (candidates: unknown) =>
   analysisProviderCandidateSummary.array().parse(
     z
@@ -726,13 +724,11 @@ const expectSummaryKeepsDecisionFacts = (
   expect(summary.bytes).toBeLessThan(complete.bytes);
   expect(JSON.stringify(summary.parsed)).not.toContain('"diagnostics"');
 
-  // Summary candidates parse only as summaries and keep status, code and reason.
   expect(
     analysisProviderCandidateSummary
       .array()
       .parse(summary.parsed.analysis_provider_candidates),
   ).toEqual(candidateStatus(complete.parsed.analysis_provider_candidates));
-  // Route capabilities and the binding stay inline at both levels of detail.
   expect(summary.parsed.capabilities).toEqual(complete.parsed.capabilities);
   expect(summary.parsed.analysis_provider_binding).toEqual(
     complete.parsed.analysis_provider_binding,
@@ -913,7 +909,6 @@ const expectQueuedOpenReceipt = async (
       }
       return result;
     });
-  // Launch after the release gate exists so a failed assertion still joins it.
   const failedSwitch = call("open_binary", {
     path: second,
     provider_id: "beta",
@@ -953,7 +948,6 @@ const writeSnapshotMismatchTargets = async () => {
   return { testDirectory, first, second, snapshotPath };
 };
 
-/** A raw-binary snapshot names the entry point its target was opened with. */
 const expectRawEntryPointMismatch = async (
   call: (
     name: string,
@@ -1070,7 +1064,6 @@ it("reports confirmed snapshot binding differences and keeps the active session"
     });
     return error.details?.binding_mismatch;
   };
-  // A snapshot names its target by the target identity it persisted.
   expect(await mismatch(second, "alpha")).toEqual({
     target: {
       snapshot: expect.objectContaining({
@@ -1550,6 +1543,83 @@ it("preserves a selected Ghidra project's read-only guidance when an edit is req
     available: false,
     remediation: annotation.remediation,
   });
+  expect(starts).toEqual([]);
+});
+
+it("points unavailable tools to recorded candidate reasons for an unbound target", async () => {
+  const target = await createStubHopperProject("rea-unbound-recovery-");
+  const starts: string[] = [];
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
+      {
+        ...candidate("alpha", starts),
+        inspectTargetSupport: () => ({
+          status: "unsupported",
+          code: "target_format_unsupported",
+          reason: "The fixture provider cannot open this format.",
+          diagnostics: {},
+        }),
+      },
+    ]),
+  );
+  const server = createServer(
+    { kind: "session", session },
+    { logger: silentLogger },
+  );
+  const mcp = new Client(
+    { name: "unbound-recovery", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(mcp, server, { close: () => session.close() });
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  expect(
+    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
+      .isError,
+  ).not.toBe(true);
+
+  const candidateRecovery = expect.stringMatching(
+    /analysis_provider_candidates.*refresh_candidates/,
+  );
+  for (const detail of ["summary", "complete"] as const) {
+    const { parsed } = await sessionStatusOf(mcp, { detail });
+    expect(parsed).toMatchObject({
+      analysis_provider_binding: null,
+      analysis_provider_candidates_observed: "target_selection",
+      analysis_provider_candidates: [
+        {
+          availability: { status: "available" },
+          target_support: {
+            status: "unsupported",
+            code: "target_format_unsupported",
+            reason: "The fixture provider cannot open this format.",
+          },
+        },
+      ],
+    });
+    for (const tool of ["address_name", "get_call_graph"]) {
+      expect(
+        parsed.tool_availability.groups.find((group) =>
+          group.names.includes(tool),
+        ),
+      ).toMatchObject({
+        available: false,
+        reason: "provider_missing",
+        remediation: candidateRecovery,
+      });
+    }
+    const graph = parsed.tool_availability.groups.find((group) =>
+      group.names.includes("get_call_graph"),
+    );
+    for (const name of ["forward", "backward"]) {
+      expect(graph?.modes?.find((mode) => mode.name === name)).toMatchObject({
+        available: false,
+        remediation: candidateRecovery,
+      });
+    }
+  }
   expect(starts).toEqual([]);
 });
 
@@ -2119,7 +2189,6 @@ it.each(["ready", "cancelled", "physical"] as const)(
             },
           ],
         });
-        // The summary keeps the unknown status and its reason, not diagnostics.
         const summary = structured(
           await mcp.callTool({ name: "binary_session", arguments: {} }),
         );

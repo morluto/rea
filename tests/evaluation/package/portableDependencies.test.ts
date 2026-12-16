@@ -205,7 +205,6 @@ it.each([false, true])(
         optional: true,
         dependencies: { "detect-libc": "2" },
       }),
-      // npm uses devOptional when the same package is in both trees.
       "node_modules/detect-libc": { version: "2.1.2", devOptional: true },
     };
     const result = await portableDependencies(

@@ -88,7 +88,6 @@ type AcquiredGlue =
       readonly references: [];
     };
 const OPERATION = "inspect_wasm_artifact";
-/** Admit successful-command stderr and parse the offsets that require byte corroboration. */
 const diagnosticNameEnds = (text: string): ReadonlySet<number> | null => {
   const offsets = new Set<number>();
   if (text === "") return offsets;
@@ -104,7 +103,6 @@ const diagnosticNameEnds = (text: string): ReadonlySet<number> | null => {
   return offsets;
 };
 
-/** Run caller-supplied WABT against private copies of exactly selected bytes. */
 export class WabtArtifactProvider implements WasmArtifactPort {
   readonly #resources = new ArtifactResourceScope();
   constructor(
@@ -114,7 +112,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
       Pick<PrivateRuntimeRoot, "path" | "close">
     > = () => PrivateRuntimeRoot.create({ prefix: "rea-wabt-" }),
   ) {}
-  /** Retry retained cleanup without discarding roots that still cannot be removed. */
   async close(): Promise<void> {
     try {
       await this.#resources.close();
@@ -284,7 +281,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
       if (directory === undefined || !isAbsolute(directory))
         throw new WabtAdmissionError("directory_not_absolute", {
           setting: "REA_WABT_BIN_DIRECTORY",
-          // Keep the caller's rejected selection; unset stays distinct.
           ...(directory === undefined ? {} : { configured: directory }),
         });
       const toolNames = ["wasm-validate", "wasm-objdump", "wasm2wat"] as const;
@@ -371,8 +367,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
             command: command.selection.invocationPath,
             arguments: args,
             cwd: root.path,
-            // Trusted caller tools may be interpreter shims; run-token, parent
-            // and process-group identity own cleanup after their exec handoff.
             expectedCommand: null,
             runId: `rea-wabt-${randomUUID()}`,
             hostEnvironment: environment,
@@ -394,7 +388,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
           ...(snapshot.stdout.invalidUtf8 ? ["stdout"] : []),
           ...(snapshot.stderr.invalidUtf8 ? ["stderr"] : []),
         ];
-        // Nonzero validation retains its physical rejection and diagnostics.
         if (snapshot.exitCode === 0 && invalidUtf8Streams.length > 0)
           throw new AnalysisOutputError(
             OPERATION,
@@ -459,7 +452,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
           const reason = `${admission?.message ?? `Unsupported ${command.tool} version banner`}; expected stdout from ${WABT_RELEASE_LINE} with empty stderr.`;
           rejectVersion(reason);
         }
-        // All three tools come from one directory, so admit only banners that agree.
         if (observedRelease === undefined) observedRelease = admission.version;
         if (observedRelease !== admission.version) {
           const reason = `Configured WABT tools report different releases (${observedRelease} and ${admission.version}); select one complete ${WABT_RELEASE_LINE} installation.`;
@@ -471,7 +463,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         command.version_banner = version.stdout.text;
         versionProbe = undefined;
       }
-      // Success and validation failure report the same admitted tool/execution facts.
       toolProfile = {
         source: "https://github.com/WebAssembly/wabt",
         release: admittedVersion,
@@ -538,7 +529,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
           bytes: bytes.bytes.length,
         };
         try {
-          // Keep source characters intact so locations match the hashed artifact.
           const source = decodeStrictUtf8(bytes.bytes, "preserve");
           glue[glueIndex] = {
             artifact: glueArtifact,
@@ -564,8 +554,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         mode: 0o400,
         ...(signal === undefined ? {} : { signal }),
       }).catch((cause: unknown) => {
-        // Node rejects a write this signal aborted with an envelope that
-        // carries the signal's own reason; any other failure stays itself.
         if (isAbortOf(cause, signal)) throw cancelledBy(OPERATION, signal);
         throw cause;
       });
@@ -663,9 +651,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         debugNameMetadata: decodedNameMetadata,
         interface: interfaceFacts,
       } = parseWabtWat(wat.stdout.text, input.max_interface_bytes);
-      // WAT framing reads module names, not every inner name map. A producer
-      // warning may concern a skipped body or another custom section; without
-      // section attribution it cannot establish complete debug-name coverage.
       capturedOutput = capturedProviderOutput(dump);
       const { sections, headers, details, invalidNameEnds } = parseWabtOutput(
         dump.stdout.text,
@@ -826,7 +811,6 @@ export class WabtArtifactProvider implements WasmArtifactPort {
   }
 }
 
-/** Retry errors follow their exact retained leases, including partially released groups. */
 const resourceCleanupFailure = (cause: unknown): ProviderCleanupError => {
   const cleanup =
     cause instanceof ArtifactReaderFailure ? cause.cleanup : undefined;

@@ -36,10 +36,8 @@ import type { BrowserStorageValueFingerprint } from "../domain/browserScenarioCa
 
 const REDACTION_PREFIX = "[REDACTED:";
 
-/** Page values shorter than this are not redacted: redacting them would rewrite ids, ports and hosts throughout the capture. */
 export const MIN_REDACTED_PAGE_VALUE_LENGTH = 8;
 
-/** The most saved-value text a scenario keeps at once, with the redaction spellings of values saved as secret: as much as one saved response can carry. */
 export const MAX_RETAINED_SAVED_CHARACTERS = 4_000_000;
 
 export type ScenarioRedactionScope = "current" | "response";
@@ -75,8 +73,6 @@ const secretPatterns = (
   spellings: SecretSpellings,
 ): readonly SecretPattern[] => {
   if (secret === "") return [];
-  // UTF-8 and Web APIs replace unpaired UTF-16 units; retain source identity
-  // while accounting for those emitted spellings only in redaction patterns.
   const scalar = toUSVString(secret);
   const literals = [...new Set([secret, scalar])];
   const patterns: SecretPattern[] = [
@@ -115,7 +111,6 @@ const secretPatterns = (
   });
 };
 
-/** The code units a secret's redaction spellings keep, each distinct spelling once. */
 const spellingUnits = (secret: string): number =>
   [
     ...new Set(
@@ -129,7 +124,6 @@ const spellingUnits = (secret: string): number =>
 const URI_KEPT = /[\w.!~*'()-]/u;
 const FORM_KEPT = /[\w .*-]/u;
 
-/** A lower bound that refuses over-budget spellings before allocating encoded copies. */
 const leastSpellingUnits = (secret: string): number => {
   let uri = 0;
   let query = 0;
@@ -238,7 +232,6 @@ const containsSecretBytePattern = (
     ),
   );
 
-/** Pick a marker that does not itself contain a declared secret spelling. */
 const redactionMarker = (
   id: string,
   patterns: readonly SecretPattern[],
@@ -309,7 +302,6 @@ const secretNeedles = (
     marker: Buffer.from(pattern.marker),
   }));
 
-/** Resolved secret values kept only for one in-memory scenario session. */
 export class BrowserScenarioSecrets {
   private urlPatterns: readonly SecretPattern[] = [];
   private textPatterns: readonly SecretPattern[] = [];
@@ -322,12 +314,10 @@ export class BrowserScenarioSecrets {
   private readonly responseValues = new Set<string>();
   private responseFacts: ResponseRedactionFacts | undefined;
 
-  /** Pixel privacy is established before the scenario can render a future marked response. */
   withholdsScreenshots(): boolean {
     return this.plansSensitiveValues || this.textPatterns.length > 0;
   }
 
-  /** Explicit response facts, independent of source readiness and subsequent-only page credentials. */
   hasLearnedResponseSecrets(): boolean {
     return this.responseValues.size > 0;
   }
@@ -351,8 +341,6 @@ export class BrowserScenarioSecrets {
       "text",
       this.textPatterns,
     );
-    // The single longest-match owner: at one position, `redactBytes` keeps the
-    // first candidate, so a needle that contains another wins whole.
     this.textNeedles = secretNeedles(this.textReplacements).sort(
       (left, right) =>
         right.needle.length - left.needle.length ||
@@ -381,7 +369,6 @@ export class BrowserScenarioSecrets {
     return cost;
   }
 
-  /** Borrow compiled pattern/byte owners; invalidate on admission or scope promotion, not per event. */
   private responseRedactions(): ResponseRedactionFacts {
     if (this.responseFacts !== undefined) return this.responseFacts;
     const eligible = ({ id }: { readonly id: string }): boolean =>
@@ -404,13 +391,6 @@ export class BrowserScenarioSecrets {
     this.responseFacts = undefined;
   }
 
-  /**
-   * Redact a value a request step read from the page, such as a CSRF cookie
-   * or a stored bearer token, from everything recorded after it, as a
-   * declared secret is. The label names it in redaction markers; a value
-   * already redacted keeps its first marker, and a value shorter than
-   * {@link MIN_REDACTED_PAGE_VALUE_LENGTH} is not redacted.
-   */
   admitPageValue(label: string, value: string): void {
     this.retainValues(
       label,
@@ -418,7 +398,6 @@ export class BrowserScenarioSecrets {
     );
   }
 
-  /** Build only bounded Basic text; all distinct encoded spellings share the saved-value budget. */
   basicCredential(label: string, username: string, password: string): string {
     const bytes = Buffer.byteLength(username) + 1 + Buffer.byteLength(password);
     const encodedCharacters = 4 * Math.ceil(bytes / 3);
@@ -440,7 +419,6 @@ export class BrowserScenarioSecrets {
     return encoded;
   }
 
-  /** Fetch trims surrounding header whitespace; both source and sent spellings remain owned here. */
   private valuesToAdmit(value: string, shortest: number): readonly string[] {
     const held = new Set(this.values.values());
     return normalizedSecretValues(value).filter(
@@ -491,8 +469,6 @@ export class BrowserScenarioSecrets {
         );
       values.set(declaration.secret_id, value);
     }
-    // Inline credentials are redacted like declared secrets unless retained,
-    // in both the source spelling and the trimmed one fetch sends.
     for (const { id, value } of scenarioLiteralCredentials(scenario))
       normalizedSecretValues(value)
         .filter((spelling) => spelling !== "")
@@ -514,14 +490,11 @@ export class BrowserScenarioSecrets {
     return ok(new BrowserScenarioSecrets(values, plansSensitiveValues));
   }
 
-  /** Values steps saved from JSON responses, by name, as strings or numbers. */
   private readonly saved = new Map<string, string | number>();
 
-  /** Code units the current saved values keep, and those the redaction spellings of secret saves keep for the rest of the scenario. */
   private savedUnits = 0;
   private secretSpellingUnits = 0;
 
-  /** Policies are attached before dispatch to the browser's exact request identity. */
   private readonly responseSecrets = new WeakMap<
     object,
     {
@@ -556,7 +529,6 @@ export class BrowserScenarioSecrets {
     return this.responseSecrets.has(request);
   }
 
-  /** Redact the selected source fields before network Evidence can retain the body. */
   admitResponseSecrets(
     request: object,
     body: Buffer,
@@ -594,7 +566,6 @@ export class BrowserScenarioSecrets {
     return redacted.value.bytes ?? body;
   }
 
-  /** Check JSON spellings only while redaction is active, including bodies of unknown type. */
   redactJsonBody(
     body: Buffer,
     retention: {
@@ -655,7 +626,6 @@ export class BrowserScenarioSecrets {
     this.retainValues(label, additions);
   }
 
-  /** Keep a value a step saved from a JSON response; a secret one is redacted from everything recorded after it. Refused before it is kept when the scenario would hold more than {@link MAX_RETAINED_SAVED_CHARACTERS}. */
   save(
     label: string,
     name: string,
@@ -678,7 +648,6 @@ export class BrowserScenarioSecrets {
     this.savedUnits = savedUnits;
   }
 
-  /** A saved value with the JSON type it was saved with. */
   savedValue(name: string): string | number {
     const value = this.saved.get(name);
     if (value === undefined) throw new Error(`No earlier step saved ${name}`);
@@ -701,7 +670,6 @@ export class BrowserScenarioSecrets {
         ({ name, value }) => [name, this.value(value)],
       );
       const entries = [...url.searchParams, ...query];
-      // Appending form entries reserializes the literal query too; fragments remain unchanged.
       const queryStart = url.href.indexOf("?");
       const hashStart = url.href.indexOf("#");
       const existingQueryLength =
@@ -721,10 +689,6 @@ export class BrowserScenarioSecrets {
     return url.href;
   }
 
-  /** Conservative preflight for output expansion and per-match part arrays.
-   * Callers measuring untrusted observations must reserve this cost before
-   * invoking redaction. A one-byte secret can otherwise expand every byte.
-   */
   redactionAllocationCost(
     length: number,
     scope: ScenarioRedactionScope = "current",
@@ -760,7 +724,6 @@ export class BrowserScenarioSecrets {
       : output;
   }
 
-  /** Replace declared UTF-8, URI/form, and JSON-escaped secret spellings. */
   redactBytes(
     value: Buffer,
     scope: ScenarioRedactionScope = "current",
@@ -793,7 +756,6 @@ export class BrowserScenarioSecrets {
           ).indexOf(candidate.needle, offset);
           indices[i] = pos;
         }
-        // Candidates are longest first, so the earliest one at a position wins.
         if (pos >= 0 && (nextIndex < 0 || pos < nextPos)) {
           nextIndex = i;
           nextPos = pos;
@@ -817,7 +779,6 @@ export class BrowserScenarioSecrets {
       : redacted;
   }
 
-  /** Remove only declared secret values from one URL and report that action. */
   sanitizeUrl(
     value: string,
     scope: ScenarioRedactionScope = "current",
@@ -854,9 +815,7 @@ export class BrowserScenarioSecrets {
     )
       return { value_state: "redacted-secret", value_sha256: null };
     const hash = createHash("sha256");
-    // In Unicode mode this class matches unpaired units, not valid pairs.
     if (!/[\uD800-\uDFFF]/u.test(value)) hash.update(value);
-    // 0xff cannot occur in UTF-8, keeping the two preimage domains disjoint.
     else hash.update(Buffer.from([0xff])).update(value, "utf16le");
     return { value_state: "hashed", value_sha256: hash.digest("hex") };
   }

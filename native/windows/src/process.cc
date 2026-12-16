@@ -19,8 +19,6 @@ public:
   }
 };
 
-// A nonzero memory limit is a commit limit for the whole job; zero keeps only
-// kill-on-owner-close. The policy read back must match exactly.
 static Handle createJob(ULONGLONG memoryLimit = 0) {
   Handle job(CreateJobObjectW(nullptr, nullptr));
   require(job.valid(), "Create owned Job Object failed");
@@ -40,8 +38,6 @@ static Handle createJob(ULONGLONG memoryLimit = 0) {
   return job;
 }
 
-// Associate a private completion port before any process joins the job, so
-// the job's commit-limit notification cannot be missed.
 static Handle createNotifications(HANDLE job) {
   Handle port(CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1));
   require(port.valid(), "Create owned Job Object notification port failed");
@@ -53,8 +49,6 @@ static Handle createNotifications(HANDLE job) {
   return port;
 }
 
-// JavaScript numbers cross the boundary as doubles; accept only an exact
-// positive safe integer that is a whole number of pages, so read-back is exact.
 static ULONGLONG jobMemoryLimit(napi_env env, napi_value value) {
   const double requested = numeric(env, value);
   require(requested >= 1 && requested <= 9007199254740991.0 &&
@@ -68,10 +62,6 @@ static ULONGLONG jobMemoryLimit(napi_env env, napi_value value) {
   return limit;
 }
 
-// An affinity mask is meaningful only inside one processor group, so only a
-// process occupying exactly one group has a group a child can inherit. A
-// process whose threads span groups, or whose membership cannot be read, has no
-// single group.
 static bool singleProcessorGroup(HANDLE process, USHORT& group) {
   USHORT count = 1;
   std::array<USHORT, 1> groups{};
@@ -88,8 +78,6 @@ static void pipe(Handle& read, Handle& write, bool parentReads = true) {
   require(SetHandleInformation(parentReads ? read.get() : write.get(), HANDLE_FLAG_INHERIT, 0), "Protect parent process pipe handle inheritance failed");
 }
 
-// Keep CreateProcessW's explicit application path in ordinary drive or UNC
-// namespaces. A UNC executable needs a server, share and file component.
 static bool ordinaryAbsoluteExecutablePath(const std::wstring& path) {
   if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') return true;
   if (path.size() < 5 || path[0] != L'\\' || path[1] != L'\\') return false;
@@ -138,8 +126,6 @@ std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::ws
   startup.StartupInfo.hStdOutput = stdoutWrite.get();
   startup.StartupInfo.hStdError = stderrWrite.get();
   startup.lpAttributeList = attributes.get();
-  // Windows environment names use ordinal case-insensitive comparison, not
-  // locale collation or JavaScript's expanding Unicode uppercase conversion.
   auto orderedEnvironment = environment;
   auto keyLength = [&](const std::wstring& entry) {
     const auto end = entry.find(L'=', entry.front() == L'=' ? 1 : 0);
@@ -181,9 +167,6 @@ std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::ws
   result->process.reset(process.hProcess);
   Handle thread(process.hThread);
   result->pid = process.dwProcessId;
-  // An elevated token may default file ownership to Administrators. Normalize
-  // only the suspended child's default owner so its runtime files belong to the
-  // current user; the caller's token and privileges are not modified.
   HANDLE rawToken;
   require(OpenProcessToken(result->process.get(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &rawToken),
           "Open suspended process default-owner token failed", command);
@@ -196,14 +179,6 @@ std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::ws
   TOKEN_OWNER owner{reinterpret_cast<TOKEN_USER*>(tokenUser.data())->User.Sid};
   require(SetTokenInformation(token.get(), TokenOwner, &owner, sizeof(owner)),
           "Set suspended process file owner failed", command);
-  // A mask names processors inside one processor group, and Windows assigns a
-  // new process to a group of its own choosing, so a mask belonging to another
-  // group is rejected (ERROR_INVALID_PARAMETER). An unconstrained caller, whose
-  // mask is its group's whole active set, asks for no bound the child's own
-  // group cannot give, so such a child keeps that group's default and the spawn
-  // proceeds. A narrower mask is a deliberate CPU constraint that a child in
-  // another group cannot express, and silently widening it would hand the
-  // provider tree the whole group, so that spawn fails naming the constraint.
   DWORD_PTR affinity = 0, systemAffinity = 0;
   require(GetProcessAffinityMask(GetCurrentProcess(), &affinity, &systemAffinity),
           "Read caller process affinity failed", command);
@@ -243,8 +218,6 @@ static napi_value readOutput(napi_env env, Handle& read, bool& ended) {
       if (!PeekNamedPipe(read.get(), nullptr, 0, nullptr, &available, nullptr)) {
         require(GetLastError() == ERROR_BROKEN_PIPE,
                 "Observe owned process output failed");
-        // Broken pipe is EOF for the bytes already queued. A failed close keeps
-        // this handle for process_close instead of dropping those bytes.
         read.release();
         ended = true;
         break;
@@ -271,9 +244,6 @@ static DWORD activeProcesses(Process& process) {
   return state.ActiveProcesses;
 }
 
-// Drain queued job notifications without waiting. The commit-limit message is
-// posted when an allocation fails, before the process can exit. An observed
-// exit must be followed by another drain before its diagnostics are published.
 static void observeNotifications(Process& process) {
   if (!process.notifications.valid()) return;
   DWORD message = 0;
@@ -342,8 +312,6 @@ struct InputWork {
 static void writeInput(napi_env, void* pointer) {
   auto& work = *static_cast<InputWork*>(pointer);
   try {
-    // Anonymous pipe writes may block. Keep them off the JS thread so output
-    // polling and job termination remain live while a child stops reading.
     while (work.written < work.bytes.size()) {
       DWORD written = 0;
       const auto count = static_cast<DWORD>(std::min<size_t>(65536, work.bytes.size() - work.written));
@@ -457,7 +425,6 @@ napi_value processCall(napi_env env, const std::wstring& operation, const std::v
     require(exited == WAIT_OBJECT_0 || exited == WAIT_TIMEOUT, "Observe owned process exit failed");
     DWORD code = 0;
     if (exited == WAIT_OBJECT_0) {
-      // The child may have reached its limit and exited after the first drain.
       observeNotifications(process);
       require(GetExitCodeProcess(process.process.get(), &code), "Read owned process exit code failed");
     }
@@ -476,11 +443,6 @@ napi_value processCall(napi_env env, const std::wstring& operation, const std::v
     return boolean(env, active > 0);
   }
   if (operation == L"process_close") {
-    // Closing the job is the crash-safe authority; no PID enumeration is used.
-    // A failed close leaves that handle on this process so a later close can
-    // retry it. Handles that already closed stay released, so the retry
-    // resumes at the first handle still owned. Callers that have observed
-    // settlement must retry this close alone; kill and poll still need the job.
     retryRetainedNativeHandles();
     requireReleased(process.job, "Close owned Job Object failed");
     requireReleased(process.process, "Close owned process failed");
@@ -495,8 +457,6 @@ napi_value processCall(napi_env env, const std::wstring& operation, const std::v
 }
 
 napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
-  // Settle the previous owner before admitting another probe. Failed cleanup
-  // retains its handles, including when identity construction itself failed.
   if (pending) { closeRuntime(*pending); pending.reset(); }
   wchar_t temp[32768];
   const auto length = GetTempPathW(32768, temp);
@@ -519,7 +479,6 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   Attributes attributes(1);
   HANDLE raw = job.get();
   attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &raw, sizeof(raw));
-  // Establish the commit-limit policy and its notification port on this host.
   auto limited = createJob(64ULL * 1024 * 1024);
   auto notifications = createNotifications(limited.get());
   auto result = object(env);
@@ -535,8 +494,9 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   set(env, result, "jobMemoryLimit", boolean(env, true));
   set(env, result, "runtimeWriteTransient", boolean(env, true));
   set(env, result, "processSample", boolean(env, true));
+  set(env, result, "configPathOwnership", boolean(env, true));
   if (probeNativeUi()) set(env, result, "nativeUi", boolean(env, true));
   return result;
 }
 
-} // namespace rea
+}

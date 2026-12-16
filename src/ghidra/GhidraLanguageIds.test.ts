@@ -12,7 +12,6 @@ it.each([
 });
 
 it.each([
-  // Other ARM variants do not share the Cortex-M memory map.
   "ARM:LE:32:v8",
   "ARM:LE:32:v7",
   "ARM:LE:64:v8A",

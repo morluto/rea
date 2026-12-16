@@ -7,7 +7,6 @@ import type { runDirectOnTarget } from "./contractCommandRunners.js";
 import { nativeTarget } from "./nativeTargetOption.js";
 import type { CliInstance } from "./types.js";
 
-/** Register `rea decompile-all`, the directory export of provider pseudocode. */
 export const registerDecompileDirectoryCommand = (
   cli: CliInstance,
   logger: Logger,

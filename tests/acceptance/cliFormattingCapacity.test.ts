@@ -8,9 +8,6 @@ import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 
-// Exercise the real dispatcher and the pinned TOON and YAML encoders with an
-// authored capacity failure. No engine-sized document or native target
-// execution is needed.
 const encoderFailure = (value: string, boundary = "") => `
   if (${value}?.operation === "inspect_managed_artifact" ||
       ${value}?.data?.operation === "inspect_managed_artifact" ||
@@ -20,8 +17,6 @@ const encoderFailure = (value: string, boundary = "") => `
     throw new RangeError("Invalid string length");
   }
 `;
-// Default TOON and token presentations have different producing entrypoints.
-// Distinct markers prove which boundary each scenario actually exercises.
 const encoders = [
   {
     file: "/@toon-format/toon/dist/index.mjs",
@@ -64,9 +59,6 @@ registerHooks({
 });
 `)}`;
 
-// REA owns Markdown rendering. Fail one scalar's string materialization in the
-// CLI child, restoring String before the recovery document uses that formatter.
-// This does not depend on generated bundle names or compiled function text.
 const markdownCapacityHook = `data:text/javascript,${encodeURIComponent(`
 globalThis.String = new Proxy(String, {
   apply(target, receiver, args) {
@@ -149,9 +141,6 @@ const scenarios: readonly FormattingScenario[] = [
   },
 ];
 
-// One real process per encoder boundary, presentation owner and outcome. The
-// remaining presentation and outcome pairings repeat the same recovery and
-// run in process in tests/boundary/cli/formattingRecovery.test.ts.
 const realProcessCases = [
   ["default TOON", "success"],
   ["default TOON", "failure"],
