@@ -191,6 +191,8 @@
 
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
+- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
+
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
 - Cancel superseded native MCP registration runs for the same pull request.
