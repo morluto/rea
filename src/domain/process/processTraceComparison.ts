@@ -52,8 +52,8 @@ export const evaluateProcessTraceComparison = (
   return {
     result,
     rejectedPredicates: [
-      ...(leftEvaluation.rejectedPredicates ?? []),
-      ...(rightEvaluation.rejectedPredicates ?? []),
+      ...leftEvaluation.rejectedPredicates,
+      ...rightEvaluation.rejectedPredicates,
     ],
     diagnostics: [leftEvaluation.diagnostic, rightEvaluation.diagnostic].filter(
       (value): value is NonNullable<EvaluatedSide["diagnostic"]> =>
