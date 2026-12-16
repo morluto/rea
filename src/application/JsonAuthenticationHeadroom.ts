@@ -5,6 +5,9 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 const AUTHENTICATION_COPIES = 2;
+// Storage charges two bytes per input code unit and covers JSON delimiters and
+// scalar spellings. Each input code unit can escape to at most six code units.
+const MAX_JSON_UTF16_EXPANSION = 6;
 
 export const estimateJsonArrayScalarEntry = (
   value: string | null,
@@ -120,12 +123,28 @@ export const requireAuthenticationHeadroom = (
 ): Result<void, AnalysisResourceConstraintError> => {
   const availableBytes =
     options.availableBytes ?? getHeapStatistics().total_available_size;
+  const reservedValueBytes = options.additional?.valueBytes ?? 0;
+  const reservedSerializedBytes = options.additional?.serializedUtf16Bytes ?? 0;
+  const serializedByteLimit =
+    (options.serializedCodeUnitLimit ?? Number.POSITIVE_INFINITY) * 2;
+  const maximumValueBytes = Math.min(
+    (availableBytes / AUTHENTICATION_COPIES -
+      reservedValueBytes -
+      reservedSerializedBytes) /
+      (1 + MAX_JSON_UTF16_EXPANSION),
+    (serializedByteLimit - reservedSerializedBytes) / MAX_JSON_UTF16_EXPANSION,
+  );
+  if (
+    maximumValueBytes >= 0 &&
+    estimateJsonStorage(value, { maximumValueBytes, includeSerialized: false })
+      .valueBytes <= maximumValueBytes
+  )
+    return ok(undefined);
+
   const estimate = estimateJsonStorage(value);
-  const valueBytes =
-    estimate.valueBytes + (options.additional?.valueBytes ?? 0);
+  const valueBytes = estimate.valueBytes + reservedValueBytes;
   const serializedUtf16Bytes =
-    estimate.serializedUtf16Bytes +
-    (options.additional?.serializedUtf16Bytes ?? 0);
+    estimate.serializedUtf16Bytes + reservedSerializedBytes;
   const serializedCodeUnits = serializedUtf16Bytes / 2;
   if (
     options.serializedCodeUnitLimit !== undefined &&
