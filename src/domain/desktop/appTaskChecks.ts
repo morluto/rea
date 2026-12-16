@@ -9,6 +9,7 @@ import {
   type PointerCheck,
 } from "./appTask.js";
 import type { DesktopStatePath } from "./desktopState.js";
+import { sqliteKeyIndexes } from "./stateChanges.js";
 import {
   elementText,
   isXmlElement,
@@ -451,15 +452,18 @@ export const countTaskRows = (
   rows: readonly (readonly JsonValue[])[],
   where: Readonly<Record<string, JsonValue>>,
 ): number => {
-  const conditions = Object.entries(where).map(
-    ([column, value]) => [columns.indexOf(column), value] as const,
+  const conditions = Object.entries(where);
+  const indexes = sqliteKeyIndexes(
+    columns,
+    conditions.map(([column]) => column),
   );
   let count = 0;
   for (const row of rows)
     if (
-      conditions.every(
-        ([index, value]) => index >= 0 && equalJsonValues(row[index], value),
-      )
+      conditions.every(([, value], position) => {
+        const index = indexes[position]!;
+        return index >= 0 && equalJsonValues(row[index], value);
+      })
     )
       count += 1;
   return count;

@@ -36,8 +36,6 @@ class SolveFactsTest(unittest.TestCase):
                                      ("unscored", expected))
 
     def test_selected_score_owns_outcome_and_checks_preserve_false_and_zero(self):
-        # A weighted/any-pass verifier's recorded score can pass despite a failed
-        # criterion; an unrelated failing score cannot override the selected one.
         rows = [{"id": 0, "result": False}, {"id": "zero", "result": 0},
                 {"id": "yes", "result": True}]
         checks = [{"id": "0", "passed": False, "description": ""},
@@ -93,7 +91,6 @@ class TrajectoryEndTest(unittest.TestCase):
         return path
 
     def test_reads_the_store_path_verbatim_without_percent_decoding(self):
-        # A literal "%20" in a file name is part of the path, as agentenv's own store reads it back.
         path = self.trajectory({"num_turns": 7, "total_cost_usd": 0.25}, name="run %20 1.json")
         self.assertEqual(_trajectory_end(responses("https://example.com/t.json", store_url(path), None)), (7, 0.25))
 
@@ -110,7 +107,6 @@ class TrajectoryEndTest(unittest.TestCase):
         for last, expected in cases:
             with self.subTest(last=last):
                 self.assertEqual(_trajectory_end(responses(store_url(self.trajectory(last)))), expected)
-        # Python's json reads these, but they have no JSON spelling for REA to parse.
         for literal in ("NaN", "Infinity", "-Infinity"):
             with self.subTest(literal=literal):
                 path = self.folder / "nonfinite.json"

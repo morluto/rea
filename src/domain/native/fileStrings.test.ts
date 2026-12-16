@@ -86,11 +86,11 @@ describe("createFileStringScanner", () => {
   it("ends a string at an ill-formed sequence instead of replacing it", () => {
     const bytes = Buffer.concat([
       ascii("left"),
-      Buffer.from([0xe2, 0x82]), // truncated three-byte sequence
+      Buffer.from([0xe2, 0x82]),
       ascii("right"),
-      Buffer.from([0xc0, 0xaf]), // overlong "/"
+      Buffer.from([0xc0, 0xaf]),
       ascii("more"),
-      Buffer.from([0xed, 0xa0, 0x80]), // UTF-8 encoded surrogate
+      Buffer.from([0xed, 0xa0, 0x80]),
       ascii("tail"),
     ]);
     expect(strings(scan(bytes, { encodings: ["utf-8"] }))).toEqual([
@@ -99,7 +99,6 @@ describe("createFileStringScanner", () => {
       { offset: 13, byte_length: 4, encoding: "utf-8", value: "more" },
       { offset: 20, byte_length: 4, encoding: "utf-8", value: "tail" },
     ]);
-    // A lone surrogate code unit ends a UTF-16 string.
     const wide = Buffer.concat([
       utf16le("abcd"),
       Buffer.from([0x00, 0xd8]),
@@ -233,7 +232,6 @@ describe("createFileStringScanner", () => {
         window_edge: "start",
       }),
     ]);
-    // A window edge on a character boundary marks only a string it touches.
     const whole = scan(euro, { encodings: ["utf-8"] });
     if (!("strings" in whole)) throw new Error("unexpected overflow");
     expect(whole.strings[0]).not.toHaveProperty("window_edge");
@@ -273,7 +271,6 @@ describe("createFileStringScanner", () => {
   );
 
   it("names a fitting window that a mixed-encoding retry admits", () => {
-    // Deterministic mix of ASCII, UTF-16LE, UTF-16BE and separator bytes.
     let seed = 7;
     const next = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -309,7 +306,6 @@ describe("createFileStringScanner", () => {
       });
       expect(retried).toHaveProperty("strings");
     }
-    // Read boundaries do not move the fitting window.
     expect(fits.size).toBe(1);
   });
 });

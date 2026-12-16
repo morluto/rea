@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-/** Exercise owned Windows stdin through its production Writable and native boundary. */
 export async function verifyWindowsProtocolInput(packageRoot, workspace) {
   const { WindowsOwnedProcess, quoteWindowsProcessArgument } = await import(
     pathToFileURL(join(packageRoot, "dist/windows/WindowsOwnedProcess.js"))
@@ -85,7 +84,6 @@ async function verifyEcho(launch) {
       writable = acquired.child.stdin.write(bytes, (cause) =>
         cause ? reject(cause) : resolve(),
       );
-      // The native worker owns its copy before returning to the caller.
       bytes.fill(0x5a);
     });
     assert.equal(
@@ -186,7 +184,6 @@ async function verifyNativePendingWrite(native, workspace, quote) {
       /does not belong to REA/u,
     );
   } finally {
-    // The worker retains its handle/buffer after the JS resource closes.
     native.call("process_close", [child.handle]);
   }
   const failure = await deadline(rejected);

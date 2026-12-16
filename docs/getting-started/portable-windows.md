@@ -63,7 +63,7 @@ The builder consumes that local distribution and does not download Node.
 
 ```powershell
 $nodeVersion = (Get-Content .nvmrc).Trim()
-npm ci
+npm ci --include=dev
 npm run build:cached
 npm run package:portable:windows -- --node-directory "C:\build\node-v$nodeVersion-win-x64" --output-directory C:\build\rea-portable
 ```

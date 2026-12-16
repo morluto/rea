@@ -23,22 +23,15 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/** Stored bytes of the body or a resource, whose encoding REA does not decode. */
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
 
-/**
- * MetaTrader 4 (`.ex4`) or MetaTrader 5 (`.ex5`) compiled program: header
- * facts, `#property` slots, and the opaque body and resource payloads as
- * stored byte ranges. Nothing is decrypted, decompressed or executed.
- */
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
   protected override readonly malformedEntryLabel = "MQL program region";
 
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -86,8 +79,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         );
       throw artifactParseFailure(cause, signal);
     }
-    // Resource records may share one payload range, but every entry is hashed
-    // and can be extracted separately, so charge each occurrence.
     const expansionBudget =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const declaredBytes = layout.regions.reduce(

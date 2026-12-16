@@ -212,7 +212,6 @@ const fieldBlame = (
     (name) => !writes.partial.has(name),
   );
   if (writes.partial.size === 0 || whole.length === 0) return undefined;
-  // A null owner means multiple distinct updates wrote this field.
   const written = new Map<string, string | null>();
   for (const [writer, fields] of writes.partial) {
     for (const field of fields) {

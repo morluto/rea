@@ -177,7 +177,6 @@ const initializeRequest = (): Request =>
     }),
   });
 
-/** A post that already names a session, so it must not open one. */
 const sessionPost = (sessionId: string, body: unknown): Request =>
   new Request("http://127.0.0.1/mcp", {
     method: "POST",
