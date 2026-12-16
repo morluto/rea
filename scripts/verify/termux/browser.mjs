@@ -128,12 +128,12 @@ const mcpDoctor = await execute(
     console.error("MCP doctor failed", cause);
     return "failed";
   });
-const ownershipInputs =
-  mcpDoctor === "failed"
-    ? await probeProcessOwnership().catch((cause) => ({
-        unavailable: errno(cause),
-      }))
-    : undefined;
+if (mcpDoctor === "failed") {
+  const ownershipInputs = await probeProcessOwnership().catch((cause) => ({
+    unavailable: errno(cause),
+  }));
+  console.error(JSON.stringify({ process_ownership_inputs: ownershipInputs }));
+}
 const executable = `${process.env.PREFIX}/bin/chromium-browser`;
 const { stdout: chromiumVersion } = await execute(executable, ["--version"], {
   timeout: 30_000,
@@ -194,7 +194,6 @@ try {
       node: process.version,
       chromium: chromiumVersion.trim(),
       mcp_doctor: mcpDoctor,
-      process_ownership_inputs: ownershipInputs,
       url_capture: "passed",
       dom_capture: "passed",
       cleanup: capture.browser.cleanup,
