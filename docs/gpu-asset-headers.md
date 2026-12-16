@@ -73,9 +73,10 @@ disagreement is reported as a fact, not a refusal:
 - Bytes after every declared region are counted in a limitation.
 - KTX2 bytes inside the declared extent that belong to no declared region,
   and declared regions that overlap the header, level index or each other,
-  are named in a limitation and make coverage `unknown`. Zero alignment
-  padding before the SGD and before uncompressed levels is accounted for.
-  Declared regions that fit within the file still list.
+  are named in a limitation and make coverage `unknown`. The reader
+  accounts for zero-filled padding before the SGD and before uncompressed
+  levels with known format alignment. Declared regions that fit within the
+  file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 
