@@ -1,3 +1,4 @@
+import { hexLiteral as hexWord } from "../../domain/hexLiteral.js";
 import {
   observeElfStringTableEntry,
   elfStringTableText,
@@ -330,8 +331,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   33: "AT_SYSINFO_EHDR",
   51: "AT_MINSIGSTKSZ",
 };
-
-const hexWord = (val: bigint | number): string => `0x${val.toString(16)}`;
 
 // Linux ELF32 core-writer ABIs with established NT_PRPSINFO UID/GID widths.
 // The native and compatibility writers store sizeof(elf_prpsinfo).

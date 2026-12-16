@@ -1,4 +1,7 @@
-import { hexLiteral as hexAddress } from "../domain/hexLiteral.js";
+import {
+  hexLiteral as address,
+  hexLiteral as hexAddress,
+} from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
@@ -21,7 +24,6 @@ import {
   type GhidraComImportSelection,
 } from "./GhidraComImport.js";
 
-const address = (offset: number): string => `0x${offset.toString(16)}`;
 const GHIDRA_DOS_LOAD_VERIFICATION_LIMITATION =
   "Verification covers original/modified FileBytes, every initialized target-backed header/module mapping, relocation records and the external entry point. Ghidra relocation symbol names are retained observations, not independently verified. Mapping ends are inclusive.";
 const limitations = [

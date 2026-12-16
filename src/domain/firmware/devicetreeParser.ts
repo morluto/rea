@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
 import {
   DEVICETREE_PROPERTY_PREVIEW_BYTES,
   type Devicetree,
@@ -28,7 +29,6 @@ export const devicetreeLimitFailure = (
   );
 
 const align = (n: number) => Math.ceil(n / 4) * 4;
-const hex = (n: bigint) => `0x${n.toString(16)}`;
 
 const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "compatible",

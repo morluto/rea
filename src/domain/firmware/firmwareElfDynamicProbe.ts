@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { FifoQueue } from "../../kernel/FifoQueue.js";
 import {
@@ -163,7 +164,6 @@ const u32 = (_bytes: Buffer, at: number, layout: Layout): number =>
 const word = (_bytes: Buffer, at: number, layout: Layout): bigint =>
   layout.reader.word(at, layout.elfClass);
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const signedHex = (value: bigint): string =>
   value < 0n ? `-0x${(-value).toString(16)}` : hex(value);
 

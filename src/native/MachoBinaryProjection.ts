@@ -1,3 +1,4 @@
+import { hexLiteral as address } from "../domain/hexLiteral.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { legacyMachoPlatform } from "../domain/apple/machoPlatform.js";
 import {
@@ -109,7 +110,6 @@ const numberOrNull = (value: bigint): number | null =>
   value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
 const rawNumber = (value: bigint, width: number): number | string =>
   numberOrNull(value) ?? `0x${value.toString(16).padStart(width, "0")}`;
-const address = (value: bigint) => `0x${value.toString(16)}`;
 const version = (value: number, includePatch = false) => {
   const major = value >>> 16;
   const minor = (value >>> 8) & 0xff;
