@@ -96,6 +96,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let unsafeNames = 0;
     let absoluteNames = 0;
     let misplacedNameTables = 0;
+    let thinSecondLinkers = 0;
     let seenOrdinaryMember = false;
     let firstSymbolName: string | undefined;
     let seenEcIndex = false;
@@ -214,6 +215,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
           misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
+        if (archiveKind === "thin" && symbolTables === 1)
+          thinSecondLinkers += 1;
         if (symbolName === COFF_EC_INDEX) seenEcIndex = true;
         firstSymbolName ??= symbolName;
         symbolTables += 1;
@@ -290,13 +293,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(misplacedNameTables)} ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.`,
       );
+    if (thinSecondLinkers > 0)
+      limitations.push(
+        `${String(thinSecondLinkers)} second ar linker member(s) in a thin archive were treated as stored symbol tables; thin archives define one stored index, so following member offsets are uncertain.`,
+      );
 
     return {
       entries,
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          offset === fileSize && unsafeNames === 0 && misplacedNameTables === 0
+          offset === fileSize &&
+          unsafeNames === 0 &&
+          misplacedNameTables === 0 &&
+          thinSecondLinkers === 0
             ? "complete"
             : "unknown",
         limitations,

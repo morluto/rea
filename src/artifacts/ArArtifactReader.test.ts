@@ -301,6 +301,23 @@ it("discloses symbol and name tables outside their leading positions", async () 
   ]);
   expect(thinBsd.metadata?.symbol_tables).toBe(0);
   expect(thinBsd.coverage[0]?.status).toBe("complete");
+
+  for (const firstLinker of ["/", "/SYM64/"]) {
+    const thinSecondLinker = await inspect(
+      Buffer.concat([
+        Buffer.from("!<thin>\n"),
+        arMember(firstLinker, "index"),
+        arMember("/", "", 60),
+        arMember("middle.o/", "", 4),
+        arMember("last.o/", "", 4),
+      ]),
+    );
+    expect(thinSecondLinker.metadata?.symbol_tables).toBe(2);
+    expect(thinSecondLinker.coverage[0]?.status).toBe("unknown");
+    expect(thinSecondLinker.coverage[0]?.limitations).toContain(
+      "1 second ar linker member(s) in a thin archive were treated as stored symbol tables; thin archives define one stored index, so following member offsets are uncertain.",
+    );
+  }
 });
 
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
