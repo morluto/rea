@@ -605,13 +605,13 @@ describe("GhidraClient startup/close coordination characterization", () => {
           await expectRemoved(capturedSession.runtimeRoot);
       }, [
         () => pingRelease.release(),
+        async () => {
+          await client.close();
+        },
         () =>
           new Promise<void>((resolve) => {
             server.close(() => resolve());
           }),
-        async () => {
-          await client.close();
-        },
       ]);
     },
   );
