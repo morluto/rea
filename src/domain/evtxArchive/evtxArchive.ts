@@ -122,6 +122,7 @@ export const evtxArchiveSchema = z.strictObject({
     next_offset: z.int().nonnegative().nullable(),
   }),
   diagnostics: z.array(evtxDiagnosticSchema),
+  /** `events` matches `page.total`, not the listed `page.returned`. */
   summary: z.strictObject({
     chunks: z.int().nonnegative(),
     events: z.int().nonnegative(),

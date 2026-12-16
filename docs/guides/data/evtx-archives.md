@@ -29,14 +29,16 @@ resolved.
 
 ## Page through the records
 
-Every record in the file is walked and counted, but one call lists at most
+The walk inventories records across the whole file, but one call lists at most
 `max_records` of them (default and maximum 20,000), starting at the zero-based
 file-order ordinal `offset` (default 0). The ceiling bounds the retained
 Evidence, which grows by roughly 240 bytes of JSON per listed record. Chunk
 facts and diagnostics always cover the whole file.
 
 `page` reports `offset`, `limit` (the effective `max_records`), `returned`,
-`total` records in the file and `next_offset` (null when no records remain).
+`total` records inventoried and `next_offset` (null when no records remain).
+`summary.events` counts the records the walk inventoried across all pages,
+matching `page.total` rather than the listed page size, in every page.
 When records remain, a `record-limit-reached` diagnostic names the
 `offset=` value for the next call. The file tail starts at the larger of 0 and
 `page.total` minus `max_records`. For a 33,227-record log:
