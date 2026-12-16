@@ -217,6 +217,8 @@
 
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
 
+- Run the documentation CI job on Linux ARM64 to reduce runner queue time.
+
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
