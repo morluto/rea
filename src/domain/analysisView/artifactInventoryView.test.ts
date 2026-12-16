@@ -284,6 +284,56 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
+it("pages repeated paths alongside a singleton in inventory order", () => {
+  const inventory = freshInventory();
+  const [root, child] = inventory.occurrences;
+  const copies = [1, 2].map((ordinal) => {
+    const occurrence = {
+      ...child!,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: inventory.manifest.root_artifact_id,
+        logicalPath: child!.logical_path,
+        entryKind: child!.entry_kind,
+        duplicateOrdinal: ordinal,
+      }),
+    };
+    const edge = {
+      ...inventory.edges[0]!,
+      occurrence_id: occurrence.occurrence_id,
+      ordinal,
+    };
+    inventory.edges.push({
+      ...edge,
+      edge_id: artifactEdgeId(edge, occurrence),
+    });
+    return occurrence;
+  });
+  inventory.occurrences.push(...copies);
+  inventory.edges.sort((a, b) =>
+    a.edge_id < b.edge_id ? -1 : a.edge_id > b.edge_id ? 1 : 0,
+  );
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+
+  const request = {
+    kind: "inventory",
+    collection: "occurrences",
+    logical_paths: [
+      child!.logical_path,
+      ".",
+      child!.logical_path,
+      "absent.txt",
+    ],
+    limit: 2,
+  };
+  const first = page(source, request);
+  expect(first.items).toEqual([root, child]);
+  expect(first.coverage).toMatchObject({ total: 4, next_offset: 2 });
+  const second = page(source, { ...request, offset: 2 });
+  expect(second.items).toEqual(copies);
+  expect(second.coverage).toMatchObject({ total: 4, next_offset: null });
+});
+
 it("keeps an explicitly empty occurrence ID selection empty", () => {
   expect(
     page(parent(freshInventory()), {

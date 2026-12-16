@@ -4,7 +4,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { appendToMapList } from "../appendToMapList.js";
 import {
   artifactGraphManifestSchema,
   artifactInventoryCoverageSchema,
@@ -248,6 +247,8 @@ interface InventoryCounts {
   readonly hashes: Readonly<Record<ArtifactOccurrence["hash_status"], number>>;
 }
 
+type IndexedRows = number | readonly number[];
+
 interface InventorySource {
   readonly inventory: InventorySet;
   readonly evidenceIds: readonly string[];
@@ -255,8 +256,8 @@ interface InventorySource {
   readonly rootMetadata: ArtifactFormatMetadata | null;
   nodeIndex?: ReadonlyMap<string, number>;
   byId?: ReadonlyMap<string, number>;
-  byPath?: ReadonlyMap<string, readonly number[]>;
-  byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
+  byPath?: ReadonlyMap<string, IndexedRows>;
+  byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], IndexedRows>;
   counts?: InventoryCounts;
 }
 
@@ -630,9 +631,18 @@ const occurrenceIndices = (
 };
 
 const indicesForValues = <Value>(
-  values: readonly Value[] | undefined,
-  index: ReadonlyMap<Value, number | readonly number[]>,
-): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
+  values: readonly Value[],
+  index: ReadonlyMap<Value, IndexedRows>,
+): number[] => {
+  const indices: number[] = [];
+  for (const value of new Set(values)) {
+    const matches = index.get(value);
+    if (matches === undefined) continue;
+    if (typeof matches === "number") indices.push(matches);
+    else for (const ordinal of matches) indices.push(ordinal);
+  }
+  return indices;
+};
 
 const identityIndex = <Row>(
   rows: readonly Row[],
@@ -647,10 +657,15 @@ const identityIndex = <Row>(
 const occurrenceGroups = <Key extends "logical_path" | "entry_kind">(
   rows: readonly ArtifactOccurrence[],
   key: Key,
-): ReadonlyMap<ArtifactOccurrence[Key], readonly number[]> => {
-  const lookup = new Map<ArtifactOccurrence[Key], number[]>();
-  for (let index = 0; index < rows.length; index++)
-    appendToMapList(lookup, rows[index]![key], index);
+): ReadonlyMap<ArtifactOccurrence[Key], IndexedRows> => {
+  const lookup = new Map<ArtifactOccurrence[Key], number | number[]>();
+  for (let index = 0; index < rows.length; index++) {
+    const value = rows[index]![key];
+    const previous = lookup.get(value);
+    if (previous === undefined) lookup.set(value, index);
+    else if (typeof previous === "number") lookup.set(value, [previous, index]);
+    else previous.push(index);
+  }
   return lookup;
 };
 
