@@ -136,7 +136,6 @@ import {
   inspectFirmwareVectorTableInputSchema,
 } from "../../domain/firmware/firmwareVectorTable.js";
 
-/** Caller-selected delivery of completed binary layout Evidence. */
 export const inspectBinaryLayoutRequestSchema =
   inspectBinaryLayoutInputSchema.extend({ detail: analysisDetailSchema });
 
@@ -146,15 +145,12 @@ export const inspectNativeExportsRequestSchema =
 export const inspectElfDependenciesRequestSchema =
   inspectElfDependenciesInputSchema.extend({ detail: analysisDetailSchema });
 
-/** Public byte-entropy input retains the producer schema's closed-object policy. */
 export const inspectByteEntropyRequestSchema =
   inspectByteEntropyInputSchema.extend({ detail: analysisDetailSchema });
 
-/** Public file-strings input retains the producer schema's closed-object policy. */
 export const inspectFileStringsRequestSchema =
   inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
 
-/** Offline binary diagnostics are independent of macOS process/UI providers. */
 export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
   {
     name: "inspect_devicetree",

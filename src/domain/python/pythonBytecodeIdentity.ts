@@ -1,6 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
 
-/** Known CPython source-format identity, independent of decoder coverage. */
 export interface PythonBytecodeIdentity {
   readonly pythonVersion: string;
   readonly headerBytes: 12 | 16;
@@ -16,7 +15,6 @@ const identities = (
 const range = (start: number, end: number): readonly number[] =>
   Array.from({ length: end - start + 1 }, (_, offset) => start + offset);
 
-/** Pinned identities include archive reconstruction and standalone decoder inputs. */
 const PYTHON_BYTECODE_IDENTITIES: ReadonlyMap<number, PythonBytecodeIdentity> =
   new Map([
     ...identities([3390, 3391], "3.7", 12),
@@ -28,7 +26,6 @@ const PYTHON_BYTECODE_IDENTITIES: ReadonlyMap<number, PythonBytecodeIdentity> =
     ...identities(range(3500, 3531), "3.12"),
     ...identities(range(3550, 3571), "3.13"),
     ...identities([3627], "3.14"),
-    // Reported against Python 3.15, the default `python3` on current Homebrew.
     ...identities([3666], "3.15"),
   ]);
 
@@ -57,7 +54,6 @@ export type PythonBytecodePrefix =
       readonly identity: PythonBytecodeIdentity | null;
     };
 
-/** Borrow the source prefix; a CR LF trailer establishes framing even for unknown magic. */
 export const observePythonBytecodePrefix = (
   bytes: Uint8Array,
 ): PythonBytecodePrefix => {

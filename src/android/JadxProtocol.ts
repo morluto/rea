@@ -12,7 +12,6 @@ import {
   dexTypeSchema,
 } from "../domain/android/dexTypes.js";
 const count = z.int().nonnegative();
-/** Typed allocation failures authored before upstream erases the JVM exception. */
 const jadxMemoryFailureSchema = z.strictObject({
   kind: z.literal("jvm-memory-failure"),
   memory_area: z.enum(["heap", "unknown"]),
@@ -20,7 +19,6 @@ const jadxMemoryFailureSchema = z.strictObject({
   message: z.string().optional(),
   max_heap_bytes: z.int().positive().safe(),
 });
-/** Selector failures authored by REA's bridge, separate from arbitrary engine errors. */
 const jadxInputFailureSchema = z.strictObject({
   kind: z.literal("invalid-input"),
   field: z.enum(["class_name", "method_name", "overload_index"]),
@@ -37,20 +35,12 @@ const bridgeFailureSchema = z.discriminatedUnion("kind", [
   jadxReferenceLimitSchema,
 ]);
 
-/**
- * HotSpot's heap-exhaustion `OutOfMemoryError` reasons. Before the bridge
- * answers there is no named failure, so a launcher's retained stderr is the
- * only evidence. Other reasons (metaspace, direct buffers, native threads) are
- * not remedied by the worker heap setting.
- */
 const JADX_HEAP_EXHAUSTION =
   /java\.lang\.OutOfMemoryError: (?:Java heap space|GC overhead limit exceeded)/u;
 
-/** Whether a launcher's retained stderr reports JVM heap exhaustion. */
 export const jadxHeapExhausted = (text: string): boolean =>
   JADX_HEAP_EXHAUSTION.test(text);
 
-/** Arbitrary upstream failure text stays text unless it matches a named bridge contract. */
 export const parseJadxFailure = (
   text: string,
 ): z.infer<typeof bridgeFailureSchema> | undefined => {
@@ -59,7 +49,6 @@ export const parseJadxFailure = (
   const parsed = bridgeFailureSchema.safeParse(decoded.value);
   return parsed.success ? parsed.data : undefined;
 };
-/** Values observed inside the exact JVM producing the analysis. */
 export const jadxRuntimeSchema = z.object({
   engine_reported_version: z.string().min(1),
   max_heap_bytes: z.int().positive().safe(),
@@ -95,7 +84,6 @@ const jadxClassPageSchema = z
   .catchall(ownedJsonValueSchema);
 export type JadxClassPage = z.infer<typeof jadxClassPageSchema>;
 
-/** Validate a decoded page without dropping observed JSON members such as __proto__. */
 export const parseJadxClassPage = (value: JsonValue): JadxClassPage => {
   jadxClassPageSchema.parse(value);
   return value as JadxClassPage;
@@ -129,10 +117,8 @@ export const jadxClassSchema = z.object({
     }),
   ),
   inner_classes: z.array(z.string()),
-  /** Original binary names, index-aligned with the display names above. */
   inner_class_raw_names: z.array(z.string()),
 });
-/** Reference-only prototypes are not an external class definition or field inventory. */
 export const jadxExternalReferenceSummarySchema = z.object({
   reference_target: z.literal("external"),
   class_name: z.string().min(1),
@@ -194,7 +180,6 @@ export const jadxXrefsSchema = z.object({
           )
           .optional(),
       })
-      // The bridge emits or removes the site list and its coverage together.
       .refine(
         (item) =>
           item.direct_invokes_exhaustive === undefined ||
@@ -217,7 +202,6 @@ const toolResponse = z
   })
   .catchall(ownedJsonValueSchema);
 
-/** Parse the upstream text-only envelope, preserving errors at the producing boundary. */
 export const parseJadxEnvelope = (
   response: JsonValue,
   operation: AndroidOperation,
@@ -228,11 +212,9 @@ export const parseJadxEnvelope = (
       operation,
       "JADX returned an unsupported MCP content envelope",
     );
-  // The schema establishes the shape; its object copy would omit __proto__.
   return response as z.infer<typeof toolResponse>;
 };
 
-/** Decode an upstream JSON text payload without trusting its contents. */
 export const parseJadxJson = (
   text: string,
   operation: AndroidOperation,
@@ -261,7 +243,6 @@ export const parseJadxJson = (
   }
 };
 
-/** Upstream byte truncation is reported rather than promoted to a complete source. */
 export const normalizeJadxText = (
   text: string,
 ): {

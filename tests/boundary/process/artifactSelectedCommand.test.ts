@@ -39,8 +39,6 @@ import type { LinuxResourceLimits } from "../../../src/process/LinuxResourceLimi
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
-// Real children and filesystem, with simulated Linux admission/limits. These
-// scripts do not establish native TShark, sigrok or prlimit behavior.
 it.skipIf(process.platform === "win32").each(["tshark", "sigrok"] as const)(
   "executes selected %s and limiter wrappers, retaining identity failure output after success",
   async (kind) => {
@@ -55,7 +53,7 @@ it.skipIf(process.platform === "win32").each(["tshark", "sigrok"] as const)(
       limiterSource = join(libexec, "limiter");
     const replacement = join(libexec, "replacement");
     const script =
-      '#!/bin/sh\nselected="${0%/*}/${0##*/}"\nIFS= read -r role < "$selected.role" || exit 19\nif [ "$role" = limiter ]; then\n  if [ -f "$selected.retarget" ]; then\n    IFS= read -r target < "$selected.retarget"\n    /bin/ln -sf "$target" "$0"\n  fi\n  while [ "$1" != -- ]; do shift; done\n  shift\n  exec "$@"\nfi\nif [ "$1" = --version ]; then\n  if [ "$role" = tshark ]; then printf "TShark (Wireshark) 4.6.9\\n"; else printf "sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3\\n"; fi\nelse\n  if [ "$role" = tshark ]; then printf "P\\tInternet Protocol\\tip\\n"; else printf "Supported protocol decoders:\\n  uart  UART\\n"; fi\nfi\n';
+      '#!/bin/sh\nselected="${0%/*}/${0##*/}"\nIFS= read -r role < "$selected.role" || exit 19\nif [ "$role" = limiter ]; then\n  case "$1" in --version) printf "prlimit from util-linux 2.39.3\\n"; exit 0;; --help) printf " --as --fsize --cpu --core\\n"; exit 0;; esac\n  if [ -f "$selected.retarget" ]; then\n    IFS= read -r target < "$selected.retarget"\n    /bin/ln -sf "$target" "$0"\n  fi\n  while [ "$1" != -- ]; do shift; done\n  shift\n  exec "$@"\nfi\nif [ "$1" = --version ]; then\n  if [ "$role" = tshark ]; then printf "TShark (Wireshark) 4.6.9\\n"; else printf "sigrok-cli 0.7.2\\nlibsigrokdecode 0.5.3\\n"; fi\nelse\n  if [ "$role" = tshark ]; then printf "P\\tInternet Protocol\\tip\\n"; else printf "Supported protocol decoders:\\n  uart  UART\\n"; fi\nfi\n';
     for (const path of [commandSource, limiterSource, replacement]) {
       await writeFile(path, script);
       await chmod(path, 0o755);
@@ -106,8 +104,6 @@ it.skipIf(process.platform === "win32").each(["tshark", "sigrok"] as const)(
         arguments: expect.arrayContaining([command]),
       },
     });
-    // Identical bytes at another physical path must not pass the current
-    // invocation's identity verification, even though the producer succeeds.
     await writeFile(`${limiter}.retarget`, `${replacement}\n`);
     const changed = await inspect();
     if (changed.ok) throw new Error("Retargeted limiter was accepted");
@@ -157,8 +153,6 @@ const selectedEngineLauncher = (kind: "firmware" | "wakaru"): string => {
   return `#!/bin/sh\nIFS= read -r role < "$0.role" || exit 19\nif [ -f "$0.retarget" ]; then\n  IFS= read -r target < "$0.retarget"\n  /bin/ln -sf "$target" "$0"\nfi\nif [ "$role" = limiter ]; then\n  while [ "$1" != -- ]; do shift; done\n  shift\n  exec "$@"\nfi\nexec ${invocation} "$@"\n`;
 };
 
-// Own real wrapper processes and their workspaces. Linux/x64 admission and
-// /proc limits are simulated; supervision always runs on the actual host.
 const createSelectedEngineFixture = async (
   kind: "firmware" | "wakaru",
   afterLaunch?: () => void,

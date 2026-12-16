@@ -13,7 +13,6 @@ import {
   droppedCQualifiersDescription,
 } from "./nativeDataType.js";
 
-/** One explicit function's analyst-authored metadata changes. */
 export const nativeFunctionAnnotationsInputSchema = z
   .strictObject({
     procedure: z
@@ -83,7 +82,6 @@ export const nativeFunctionAnnotationsInputSchema = z
     },
   );
 
-/** Readback and refreshed analysis after one atomic metadata edit. */
 export const nativeFunctionAnnotationsSchema = z
   .strictObject({
     annotations: z.strictObject({

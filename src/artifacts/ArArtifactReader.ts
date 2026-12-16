@@ -33,12 +33,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Logical path for a recorded member name. An absolute name, such as the
- * `C:\build\decode.obj` that lib.exe records for an absolute object path,
- * names a build-host location rather than archive structure, so it keeps only
- * its last component, as `llvm-ar x` does; source_path keeps the full name.
- */
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
@@ -113,9 +107,6 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      // As in LLVM's Archive.cpp, the optional EC index follows a leading
-      // "/" or "/SYM64/" table, a second "/" linker member and, when
-      // present, the long-name table.
       const allowCoffEcIndex =
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&

@@ -45,7 +45,6 @@ it.each([
     message: "Invalid .NET bundle string length",
   },
   {
-    // A valid length that runs past the file is a truncated manifest.
     length: [0xff, 0xff, 0xff, 0xff, 0x07],
     reason: "truncated",
     message: "Truncated .NET bundle manifest",
@@ -58,7 +57,6 @@ it.each([
     const fixture = dotnetBundleFixture([
       { path: "member", bytes: Buffer.from("x") },
     ]);
-    // The fixed manifest prefix contains two version fields and a file count.
     fixture.bytes.set(length, fixture.headerOffset + 12);
     await writeFile(path, fixture.bytes);
     const handle = await open(path, "r");
@@ -81,7 +79,6 @@ it("reports a truncated manifest before the metadata budget", async () => {
     "owner-layout-id",
   );
   const rowStart = fixture.fields.entries[0]!.offset;
-  // The valid bundle ID leaves only three bytes of the first eight-byte field.
   const bytes = fixture.bytes.subarray(0, rowStart + 3);
   await writeFile(path, bytes);
   const handle = await open(path, "r");
@@ -827,7 +824,6 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
   await writeFile(path, original);
   const snapshot = await scanArtifactInventory(path);
   const changed = Buffer.from(original);
-  // Change native host bytes without changing the inventoried member.
   changed[400] = changed[400]! ^ 1;
   await rename(path, join(root, "original.exe"));
   await writeFile(path, changed);
@@ -905,7 +901,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   const handle = await open(path, "r");
   try {
     expect(await findDotnetBundleHeader(handle, padded.length)).toBe(header);
-    // Manifest reads may be shorter than requested on a regular file descriptor.
     const original = handle.read.bind(handle);
     handle.read = ((
       buffer: Buffer,
@@ -965,7 +960,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   } finally {
     await handle.close();
   }
-  // A template's zero pointer wins even if a later embedded host has a marker.
   padded.writeBigUInt64LE(0n, 65536 - 10);
   await writeFile(path, padded);
   const template = await open(path, "r");
@@ -981,7 +975,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
 it("reads the next member offset when it straddles a manifest read window", async () => {
   const root = await createTestTempDirectory("rea-dotnet-numeric-window-");
   const path = join(root, "host.exe");
-  // The second row starts four bytes before the first 64 KiB window ends.
   const firstPath = "a".repeat(65_449);
   const fixture = dotnetBundleFixture(
     [
@@ -1031,8 +1024,6 @@ it("preserves source I/O failures while reading a manifest string across the cac
   const failure = Object.assign(new Error("manifest source read failed"), {
     code: "EIO",
   });
-  // The first cache fills successfully. Reading the long path then needs a
-  // new positional read, so this exercises string acquisition, not decoding.
   handle.read = ((
     buffer: Buffer,
     offset: number,

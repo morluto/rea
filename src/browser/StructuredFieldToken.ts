@@ -5,7 +5,6 @@ const key = /[a-z*][a-z0-9_.*\x2d]*/uy;
 const bareItem =
   /(?:[A-Za-z*][A-Za-z0-9!#$%&'*+.^_`|~:/\x2d]*|"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\["\\])*"|-?[0-9]{1,12}\.[0-9]{1,3}|-?[0-9]{1,15}|\?[01]|@-?[0-9]{1,15}|:(?<bytes>[A-Za-z0-9+/]*={0,2}):|%"(?<display>(?:[\x20-\x21\x23-\x24\x26-\x7e]|%[0-9a-f]{2})*)")/uy;
 
-/** Return the exact declared token only if the entire Structured Field Item is valid. */
 export const structuredFieldToken = (
   value: string | undefined,
 ): string | null => {
@@ -35,7 +34,6 @@ export const structuredFieldToken = (
     const display = parameter.groups?.display;
     if (display !== undefined) {
       try {
-        // Percent syntax was checked above; this rejects invalid UTF-8 octets.
         decodeURIComponent(display);
       } catch {
         return null;

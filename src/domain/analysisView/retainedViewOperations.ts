@@ -3,25 +3,13 @@ import {
   NATIVE_OBSERVATION_OPERATIONS,
 } from "../native/nativeOperations.js";
 
-/**
- * Evidence a parent must carry before `inspect_analysis_view` projects it:
- * `analysis` requires the analysis Evidence predicate, `function-matching`
- * the function-matching predicate, and `any` accepts the parent's own.
- */
 export type RetainedViewParentEvidence =
   | "analysis"
   | "function-matching"
   | "any";
 
-/** How one parent operation's retained Evidence is read and delivered. */
 interface RetainedViewOperation {
   readonly parentEvidence: RetainedViewParentEvidence;
-  /**
-   * Whether an omitted `detail` delivers complete Evidence when it fits the
-   * agent result budget and the retained summary when it does not. Otherwise
-   * the contract's own `detail` default decides. A contract test keeps this
-   * equal to the contracts that declare budgeted delivery.
-   */
   readonly agentBudget: boolean;
 }
 
@@ -36,7 +24,6 @@ const ANALYSIS_CONTRACT_DETAIL = {
   agentBudget: false,
 } as const;
 
-/** The same value for each operation of one family. */
 export const eachOf = <const Operation extends string, const Value>(
   operations: readonly Operation[],
   value: Value,
@@ -45,12 +32,6 @@ export const eachOf = <const Operation extends string, const Value>(
     operations.map((operation) => [operation, value]),
   ) as Record<Operation, Value>;
 
-/**
- * Every parent operation with retained views, declared once. The projector
- * table in `analysisView.ts` and the summary schema table in
- * `retainedSummaryViewResults.ts` must name exactly these operations, and
- * the agent result budget applies to the operations marked `agentBudget`.
- */
 export const RETAINED_VIEW_OPERATIONS = {
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, ANALYSIS_AGENT_BUDGET),
   ...eachOf(NATIVE_INVENTORY_OPERATIONS, ANALYSIS_AGENT_BUDGET),
@@ -85,6 +66,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_deb_package: AGENT_BUDGET,
   inspect_sqlite_database: AGENT_BUDGET,
   inspect_nuget_nupkg: AGENT_BUDGET,
+  inspect_python_wheel: AGENT_BUDGET,
   inspect_vsix_package: AGENT_BUDGET,
   inspect_baml: AGENT_BUDGET,
   inspect_uniffi_library: AGENT_BUDGET,
@@ -150,7 +132,6 @@ type AgentBudgetOperation = {
     : never;
 }[RetainedViewOperationName];
 
-/** Operations whose omitted `detail` is decided by the agent result budget. */
 export const AGENT_BUDGET_OPERATIONS: readonly AgentBudgetOperation[] =
   Object.entries(RETAINED_VIEW_OPERATIONS)
     .flatMap(([operation, descriptor]) =>
@@ -162,6 +143,5 @@ const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
   AGENT_BUDGET_OPERATIONS,
 );
 
-/** Whether this operation's omitted `detail` is decided by the agent result budget. */
 export const isAgentBudgetOperation = (name: string): boolean =>
   AGENT_BUDGET_OPERATION_NAMES.has(name);

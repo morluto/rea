@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type {
   ObserveWebSessionInput,
@@ -70,7 +71,6 @@ interface TimelineEntryOptions {
   readonly redirectResponse?: TimelineEvent["redirect_response"];
 }
 
-/** Observe external user actions without rejecting approved same-origin navigation. */
 export const observeCdpSession = async (
   context: ObservationContext,
 ): Promise<WebObservationSession> => {
@@ -108,9 +108,6 @@ export const observeCdpSession = async (
       context.sessionId,
       context.signal,
     );
-    // Page.enable can replay earlier Page history. Observe subsequent events
-    // before enabling Network so preparation retains new navigation and the
-    // request identities needed for failures inside the armed window.
     removeListener = onCdpTargetEvent(
       context.connection,
       context.sessionId,
@@ -128,8 +125,6 @@ export const observeCdpSession = async (
       context.sessionId,
       context.signal,
     );
-    // Host wall time marks command dispatch. The returned browser monotonic
-    // timestamp is the authoritative cutoff for timestamped lifecycle facts.
     const armedAt = new Date().toISOString();
     const armTimestamp = performanceTimestamp(
       await context.connection.send(
@@ -143,8 +138,6 @@ export const observeCdpSession = async (
     capture.arm(armTimestamp);
     capture.assertRequestOwnershipWithinLimit();
     capture.assertTimelineWithinLimit();
-    // A capture that ended before arming observes nothing more; do not turn
-    // lifecycle reporting on for a target it no longer follows.
     if (!capture.stopped)
       await context.connection.send(
         "Page.setLifecycleEventsEnabled",
@@ -179,12 +172,9 @@ export const observeCdpSession = async (
       message: "Browser observation window ended",
       terminal: true,
     });
-    // Terminal progress is awaited and may admit more protocol events.
     capture.assertRequestOwnershipWithinLimit();
     capture.assertTimelineWithinLimit();
     if (capture.scopeExcluded) endReason = "target_left_scope";
-    // A termination observed after the window, while the final state was
-    // read, means that state belongs to a target that no longer exists.
     else if (endReason === "window_elapsed" && capture.endReason !== undefined)
       endReason = capture.endReason;
     return {
@@ -246,7 +236,6 @@ class TimelineCapture {
 
   constructor(
     private readonly allowedOrigins: ReadonlySet<string>,
-    /** The target session's page generation; its root frame scopes main-frame rows. */
     private readonly document: CdpTargetDocument,
     initialUrl: string,
     private readonly timelineAllowance: ReturnType<
@@ -258,7 +247,6 @@ class TimelineCapture {
       allowedSanitizedUrl(initialUrl, allowedOrigins)?.url ?? null;
   }
 
-  /** The root frame in effect when the event being interpreted arrived. */
   #mainFrameId: string;
 
   ingest(event: CdpTransportEvent): void {
@@ -277,8 +265,6 @@ class TimelineCapture {
       bufferedBeforeArm &&
       hasNoComparableProducerTimestamp(event.registered?.method);
     if (contextOnly) this.#hasUnknownEventTime = true;
-    // A buffered event is scoped by the root frame it arrived under, not by a
-    // root replacement received after it.
     this.#mainFrameId = this.document.rootFrameBefore(event);
     const frame = cdpFrameEvent(event);
     if (frame?.facts.kind === "requested")
@@ -317,9 +303,6 @@ class TimelineCapture {
 
   arm(timestamp: number): void {
     this.#armTimestamp = timestamp;
-    // Events can arrive after the browser samples Timestamp but before its
-    // command response. Defer interpretation so timestamped facts use the
-    // sampled cutoff instead of being lost at the transport boundary.
     const pending = this.#eventsBeforeArm;
     this.#eventsBeforeArm = [];
     this.#eventsBeforeArmBytes = 0;
@@ -337,8 +320,6 @@ class TimelineCapture {
 
   #bufferBeforeArm(event: CdpTransportEvent): void {
     if (this.#preArmBufferExceeded) return;
-    // The transport carries the original payload length, so budget admission
-    // does not reconstruct or reserialize parsed protocol data.
     const bytes = event.wireBytes;
     if (
       bytes >
@@ -353,12 +334,10 @@ class TimelineCapture {
     this.#eventsBeforeArmBytes += bytes;
   }
 
-  /** One lifecycle fact controls event retention and readiness delivery. */
   get stopped(): boolean {
     return this.#endReason !== undefined || this.#scopeExcluded;
   }
 
-  /** The first end the capture itself recorded, if any. */
   get endReason(): EndReason | undefined {
     return this.#endReason;
   }
@@ -545,7 +524,6 @@ class TimelineCapture {
     this.finalUrl = null;
   }
 
-  /** Missing protocol identity cannot establish that the target left policy. */
   #hasObservedUrl(rawUrl: string | undefined): boolean {
     if (rawUrl !== undefined) return true;
     this.invalidateFinalUrl();
@@ -562,7 +540,6 @@ class TimelineCapture {
     return true;
   }
 
-  /** Request ingress owns frame/type attribution; loadingFailed has no frameId. */
   #requestStarted(facts: CdpRequestWillBeSentFacts): void {
     const id = facts.requestId;
     const frameId = facts.frameId;
@@ -722,8 +699,6 @@ class TimelineCapture {
         ? {}
         : { redirect_response: options.redirectResponse }),
     };
-    // Numbers stay inside the fixed overhead. The strings are the part that
-    // can grow with the page, so admission measures those before the row is kept.
     const bytes = timelineRowBytes(entry);
     const allowance = this.timelineAllowance.value;
     if (bytes > allowance - this.#timelineBytes) {
@@ -802,7 +777,7 @@ const waitForWindow = async (
       if (settled) return;
       settled = true;
       timerController.abort(OwnerCancellation.noLongerNeeded);
-      signal?.removeEventListener("abort", onAbort);
+      subscription?.[Symbol.dispose]();
       removeEnd();
       removeProtocolFailure();
       complete();
@@ -814,7 +789,7 @@ const waitForWindow = async (
           cancelledBy("observe_web_session", carriedReason(signal?.reason)),
         );
       });
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const subscription = signal && addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
     if (!settled) removeEnd = capture.onEnd(finish);
     if (!settled)

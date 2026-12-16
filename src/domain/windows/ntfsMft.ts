@@ -16,9 +16,7 @@ import type { ntfsMftMetadataSchema } from "../formatMetadata/androidAndSystemMe
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
-/** An NTFS FILE record begins with this signature. */
 const MFT_FILE_RECORD_MAGIC_BYTES = 4;
-/** The shortest header worth reading: a FILE record header ends at `nextAttributeId`. */
 const NTFS_MFT_MIN_RECORD_BYTES = 42;
 
 const hasMftFileRecordSignature = (prefix: Uint8Array): boolean =>
@@ -28,24 +26,14 @@ const hasMftFileRecordSignature = (prefix: Uint8Array): boolean =>
   prefix[2] === 0x4c &&
   prefix[3] === 0x45;
 
-/** A record's declared size is a power of two from 512 upward; 1024 is NTFS's default. */
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 const MFT_MIN_RECORD_BYTES = 512;
 const MFT_MAX_RECORD_BYTES = 65536;
-/** An update sequence array holds at least the sequence number and one fixup word. */
 const USA_MIN_ENTRIES = 2;
-/** NTFS fixes up one 512-byte sector at a time. */
 export const FIXUP_SECTOR_BYTES = 512;
-/**
- * Fixed whole-file ceiling. Records and supported resident metadata are inventoried; no volume data
- * is fetched, so this is deliberately
- * smaller than a volume's MFT can be.
- */
 const MFT_MAX_FILE_BYTES = 512 * 1024 * 1024;
-/** Limit the inline header sample independently of full stream coverage. */
 export const MFT_INLINE_HEADER_LIMIT = 32;
 
-/** FILE record header fields; offsets are from the record start. */
 const RECORD_HEADER = {
   updateSequenceOffset: 4,
   updateSequenceCount: 6,
@@ -72,28 +60,19 @@ const FILE_RECORD_NAMES = new Map<number, string>([
 ]);
 
 export interface MftRecordFixups {
-  /** The update sequence number the array's first entry holds, or 0 when absent. */
   readonly sequenceNumber: number;
   readonly entries: number;
-  /** Sectors whose trailer held the sequence number before a mismatch. */
   readonly verifiedSectors: number;
-  /** Sectors the array covers; fewer than the record's sectors leaves a tail unverified. */
   readonly coveredSectors: number;
-  /** The first sector whose trailer did not hold the sequence number, if any. */
   readonly mismatchSector: number | null;
-  /** The array itself is missing, misplaced or too short to cover one sector. */
   readonly malformed: boolean;
 }
 
 export interface MftRecord extends MftAttributeScan {
-  /** Derived links from a base record's attribute lists into this same acquisition. */
   readonly attributeListResolution?: MftAttributeListResolution;
-  /** Zero-based ordinal of this record in the stream. */
   readonly index: number;
-  /** File offset where the record starts. */
   readonly fileOffset: number;
   readonly sequenceNumber: number;
-  /** Hard link count as recorded; a zero count marks a record with no names. */
   readonly hardLinkCount: number;
   readonly flags: {
     readonly raw: number;
@@ -102,25 +81,18 @@ export interface MftRecord extends MftAttributeScan {
   };
   readonly inUse: boolean;
   readonly directory: boolean;
-  /** Used and allocated byte counts as declared by the FILE record. */
   readonly usedBytes: number;
   readonly totalBytes: number;
   readonly extentValid: boolean;
-  /** The base record this is an extension of, or `null` for a base record. */
   readonly baseRecordReference: MftFileReference | null;
-  /** The record number the header declares; `null` when the header predates the field. */
   readonly declaredRecordNumber: number | null;
   readonly recordNumberMatchesSlot: boolean | null;
-  /** `$LogFile` sequence number as recorded; no log is read. */
   readonly logFileSequenceNumber: string;
-  /** Declared offset of the first attribute. */
   readonly firstAttributeOffset: number;
-  /** Declared id of the next attribute. */
   readonly nextAttributeId: number;
   readonly fixups: MftRecordFixups;
 }
 
-/** Producer-owned identity validity; base/extension ownership is a separate relation. */
 export const hasVerifiedMftRecordIdentity = (
   record: Pick<
     MftRecord,
@@ -138,12 +110,10 @@ export const hasVerifiedMftRecordIdentity = (
 
 export interface MftInventory {
   readonly metadata: MftMetadata;
-  /** The record size the stream declared, or the fixed default when it did not. */
   readonly recordBytes: number;
   readonly limitations: readonly string[];
 }
 
-/** Journal joins need identity headers, without retaining every attribute payload. */
 export type MftRecordHeader = Omit<
   MftRecord,
   keyof MftAttributeScan | "attributeListResolution"
@@ -156,7 +126,6 @@ export interface MftMetadata extends Required<
   Omit<ReadonlySchemaOutput<typeof ntfsMftMetadataSchema>, "record_headers">
 > {
   readonly record_headers: readonly MftRecord[];
-  /** These aggregate counts cover physical records, without double-counting linked attributes. */
   readonly file_name_count: number;
 }
 
@@ -212,7 +181,6 @@ type UpdateSequenceDeclaration = {
 const mftReader = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, "ntfs-mft");
 
-/** These fixed fields are available from both a prefix and a full FILE record. */
 const readRecordDeclarations = (reader: BinaryReader) => ({
   totalBytes: reader.u32(RECORD_HEADER.totalBytes),
   updateSequence: {
@@ -221,7 +189,6 @@ const readRecordDeclarations = (reader: BinaryReader) => ({
   } satisfies UpdateSequenceDeclaration,
 });
 
-/** Recognize a FILE header without requiring its trailers or attributes to verify. */
 export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
   if (
     prefix.length < NTFS_MFT_MIN_RECORD_BYTES ||
@@ -241,7 +208,6 @@ export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
-/** Select bounded record details from the owning index and its unchanged acquisition. */
 export const selectMftMetadata = (
   bytes: Uint8Array,
   index: MftIndex,
@@ -283,7 +249,6 @@ export const selectMftMetadata = (
   };
 };
 
-/** Own the physical record counts and diagnostics shared by both acquisition paths. */
 class MftInventoryAccumulator {
   readonly recordBytes: number;
   readonly hasDeclaredRecordSize: boolean;
@@ -425,7 +390,6 @@ class MftInventoryAccumulator {
   }
 }
 
-/** Retain only identity/header facts outside the fixed inline detail window. */
 export const parseMftIndex = (
   bytes: Uint8Array,
   startRecord = 0,
@@ -483,7 +447,6 @@ export const parseMftIndex = (
   });
 };
 
-/** Resolve only acquired attributes, with one bounded decoded-record cache per detail page. */
 const resolveMftAttributeLists = (
   records: readonly MftRecord[],
   bytes: Uint8Array,
@@ -530,7 +493,6 @@ function* resolveMftAttributeListSteps(
     if (retained !== undefined) return ok(retained);
     if (index >= totalSlots || unavailable.has(index))
       return err(unresolved("record-unavailable"));
-    // At most another 32 records (2 MiB at the largest format record size), shared by this page.
     if (additionalRecords >= MFT_INLINE_HEADER_LIMIT)
       return err(unresolved("capacity"));
     const record = yield index;
@@ -822,17 +784,10 @@ function readRecordSlice(
   };
 }
 
-/**
- * Each sector's last two bytes are replaced on disk by the update sequence
- * number; the array's first entry is that number and the rest are the saved
- * trailer words. A sector whose trailer is not the sequence number was not
- * cleanly written, so the record's attributes cannot be trusted.
- */
 const verifyFixups = (
   reader: BinaryReader,
   { offset: usaOffset, entries: usaCount }: UpdateSequenceDeclaration,
 ): MftRecordFixups => {
-  // Entry 0 holds the sequence number, so sector n's saved trailer is entry n+1.
   const coveredSectors = usaCount - 1;
 
   const sequenceNumber = reader.u16(usaOffset);
@@ -875,10 +830,6 @@ interface MftDecoder {
   ): Promise<Result<MftInventory, RegionDecodeFailure>>;
 }
 
-/**
- * Stream one MFT acquisition record-by-record with O(recordBytes) working
- * memory instead of buffering the entire up-to-512 MiB file.
- */
 class StreamingMftDecoder implements MftDecoder {
   readonly #fileBytes: number;
   readonly #headerPrefix = Buffer.allocUnsafe(NTFS_MFT_MIN_RECORD_BYTES);

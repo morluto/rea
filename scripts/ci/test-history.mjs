@@ -33,8 +33,6 @@ function findTimingRun({
   const profile = Object.hasOwn(TIER_PROFILES, tier)
     ? TIER_PROFILES[tier]
     : null;
-  // Reused and other tiers do not publish shard history. Missing history uses
-  // Vitest's own assignment rather than another tier's artifact.
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
   const api = (...arguments_) => {
@@ -103,15 +101,11 @@ function findTimingRun({
           api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
         );
       } catch {
-        // A listed artifact can outlive its run or race a deletion. Its
-        // lineage remains unverified, but the next candidate may still work.
         continue;
       }
       if (accepts(run, artifact)) return String(run.id);
     }
     if (candidates.length > MAX_CANDIDATES) {
-      // Fast successes can fill the first page while older full runs still
-      // have eligible timing artifacts. Keep the lookup within the same budget.
       for (let page = 1; page <= MAX_SUCCESSFUL_RUN_PAGES; page += 1) {
         const { workflow_runs: runs } = api(
           `repos/${repository}/actions/workflows/ci.yml/runs`,

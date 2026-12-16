@@ -57,7 +57,6 @@ export const oggPage = (
   return page;
 };
 
-/** OpusHead v1, with a caller-selected raw channel mapping after the fixed fields. */
 export const opusHeadPacket = (
   channelCount = 2,
   mappingFamily = 0,
@@ -72,7 +71,6 @@ export const opusHeadPacket = (
     Buffer.from([mappingFamily, ...mappingBytes]),
   ]);
 
-/** An OpusTags packet with the given vendor and comment bytes. */
 export const opusTagsPacket = (
   vendor: Buffer,
   comments: readonly Buffer[] = [],
@@ -85,7 +83,6 @@ export const opusTagsPacket = (
     ...comments.flatMap((comment) => [u32(comment.length), comment]),
   ]);
 
-/** Ogg Opus: OpusHead, OpusTags and one audio page (issue #14155 fixture). */
 export const oggOpusFixture = (version = 1): Buffer => {
   const head = opusHeadPacket();
   head[8] = version;
@@ -97,10 +94,6 @@ export const oggOpusFixture = (version = 1): Buffer => {
   ]);
 };
 
-/**
- * Ogg Opus whose OpusTags packet spans two pages (last lacing value 255 on
- * the first tags page), then one audio page whose payload is a marker.
- */
 export const oggOpusSpannedTagsFixture = ({
   flags = 1,
   sequence = 2,
@@ -118,11 +111,6 @@ export const oggOpusSpannedTagsFixture = ({
   ]);
 };
 
-/**
- * OpusTags packet split across many multi-segment pages exceeding the initial
- * header prefix. The layout walk must read pages by position and keep only
- * ranges plus the bounded vendor prefix.
- */
 export const oggOpusManyTagsPagesFixture = (tagPages = 48): Buffer => {
   const vendor = Buffer.from("short", "utf8");
   const pagePayload = 16 * 255;
@@ -153,7 +141,6 @@ export const oggOpusManyTagsPagesFixture = (tagPages = 48): Buffer => {
   return Buffer.concat(pages);
 };
 
-/** A RIFF chunk without padding; callers can supply padding separately. */
 export const riffChunk = (id: string, payload: Buffer): Buffer =>
   Buffer.concat([Buffer.from(id, "latin1"), u32(payload.length), payload]);
 
@@ -162,7 +149,6 @@ export const riffWave = (chunks: readonly Buffer[]): Buffer => {
   return Buffer.concat([Buffer.from("RIFF", "latin1"), u32(body.length), body]);
 };
 
-/** RIFF WAVE with fmt tag 0x166 (XMA2WAVEFORMATEX, 52-byte fmt). */
 export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
   const fmt = Buffer.concat([
     u16(WAVE_FORMAT_XMA2),
@@ -191,7 +177,6 @@ export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
   ]);
 };
 
-/** One declared Bink audio track. */
 export interface Bink2FixtureTrack {
   readonly maxDecodedSize: number;
   readonly sampleRate: number;
@@ -199,14 +184,6 @@ export interface Bink2FixtureTrack {
   readonly trackId: number;
 }
 
-/**
- * Bink 2 header in the layout FFmpeg's demuxer reads (libavformat/bink.c):
- * signature, size - 8, frame count, largest frame size, an unnamed word,
- * width, height, fps numerator and denominator, video flags, audio track
- * count; one extra word for revisions `i`..`k`; per-track max decoded sizes,
- * (sample rate, flags) pairs and IDs; then `frames + 1` frame offsets and
- * opaque frames.
- */
 export const bink2Fixture = (
   frames = 10,
   options: {
@@ -244,7 +221,6 @@ export const bink2Fixture = (
   return bytes;
 };
 
-/** Vulkan pipeline cache, VK_PIPELINE_CACHE_HEADER_VERSION_ONE. */
 export const vulkanPipelineCacheFixture = (opaqueBytes = 2000): Buffer =>
   Buffer.concat([
     u32(32),

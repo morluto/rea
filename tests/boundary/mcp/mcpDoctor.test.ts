@@ -53,7 +53,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { waitFor } from "../../support/testWait.js";
 import { COMPACT_INPUT_SCHEMA_PRESENTATION } from "../../../src/contracts/mcpSchemaPresentation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 const cliSession = createCliCommandSession();
 let compileCacheRoot = "";
@@ -161,8 +160,6 @@ const assertCliCatalogIdentity = async (
   }
 };
 
-// The CLI commands share this workflow. Exercise each profile here, while
-// retaining representative compiled CLI checks for each public command.
 const assertStatusCatalogIdentity = async (
   environment: NodeJS.ProcessEnv,
   identity: ReturnType<typeof createCatalogIdentity>,
@@ -176,8 +173,11 @@ const assertStatusCatalogIdentity = async (
     createBinarySession: () => session,
   });
   expect(status).toMatchObject({
-    server_identity: {
-      catalog: { counts: identity.counts, digests: identity.digests },
+    ok: true,
+    value: {
+      server_identity: {
+        catalog: { counts: identity.counts, digests: identity.digests },
+      },
     },
   });
 };
@@ -215,7 +215,6 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],
     cwd: process.cwd(),
-    // The product default output profile, not the test suite's.
     environment: {
       ...withoutOutputProfile(process.env),
       REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -243,7 +242,6 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
 
 describe("production MCP doctor", () => {
   it("reuses immutable compiled profile digests and preserves custom-budget identity", async () => {
-    // Exercise the generated module with Node, outside Vitest's source loader.
     await promisify(execFile)(
       process.execPath,
       [
@@ -584,8 +582,6 @@ describe("production MCP doctor output", () => {
 });
 
 describe("production MCP doctor probe validation", () => {
-  // The default lists no output schemas and `compact` lists widened ones; the
-  // doctor validates the reply against the canonical contract under each.
   it.each([undefined, "compact"] as const)(
     "reports schema-invalid probes and mismatched inventory from the child (output profile %s)",
     async (outputProfile) => {
@@ -644,7 +640,6 @@ describe("production MCP doctor probe validation", () => {
         await client.close();
         await transport.close();
       }
-      // Replay real production metadata through a synthetic stdio producer.
       for (const mode of ["valid", "invalid", "inventory"]) {
         const result = await runCachedMcpDoctor({
           command: process.execPath,
@@ -767,8 +762,6 @@ describe("production MCP doctor child lifecycle", () => {
   it("applies the configured startup deadline and kills the child", async () => {
     const root = await createTestTempDirectory("rea-mcp-doctor-");
     const pidPath = join(root, "pid");
-    // Keep filesystem/process I/O real. Advance only the deadline timers,
-    // after the fixture proves it started and published its PID.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const pending = runCachedMcpDoctor({
       command: process.execPath,
@@ -854,8 +847,6 @@ describe("production MCP doctor child ownership", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       const result = await waitFor(() => pending);
       vi.useRealTimers();
-      // The launcher exits at once, so only owned cleanup can stop the descendant.
-      // The SDK transport signaled only its direct child and reported success.
       expect(result.healthy).toBe(false);
       expect(result.checks.map(({ name }) => name)).toEqual(["transport"]);
       expectDoctorDeadline(result.checks[0]?.detail, 60_000);

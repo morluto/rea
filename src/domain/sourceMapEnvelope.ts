@@ -1,6 +1,5 @@
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Artifact source declarations do not require generated-position decoding. */
 type SourceMapRecord = Readonly<Record<string, unknown>>;
 
 export interface ExternalSourceMapSection {
@@ -39,7 +38,6 @@ export const sourceMapJsonText = (text: string): string => {
   return newline === -1 ? "" : withoutBom.slice(newline);
 };
 
-/** Classify section ownership once; an external URL takes precedence over map. */
 export const classifySourceMapSection = (
   section: unknown,
 ): SourceMapSection => {
@@ -60,7 +58,6 @@ export const classifySourceMapSection = (
   return { kind: "embedded", map: section.map };
 };
 
-/** A present `sections` member must be an array in every source-map consumer. */
 export const classifySourceMapSections = (
   map: unknown,
 ): SourceMapSectionList => {
@@ -71,6 +68,5 @@ export const classifySourceMapSections = (
     : invalidShape("Indexed source-map sections must be an array.");
 };
 
-/** Whether a parsed value has the version-3 map shape. */
 export const isVersion3Map = (value: unknown): value is SourceMapRecord =>
   isRecord(value) && value.version === 3;

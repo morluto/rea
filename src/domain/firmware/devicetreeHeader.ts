@@ -14,7 +14,6 @@ export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
 
 type DevicetreeHeader = Devicetree["header"];
 
-/** Decode header facts even when only a prefix of the blob has been loaded. */
 export const readDevicetreeHeader = (
   bytes: Buffer,
 ): {
@@ -33,8 +32,6 @@ export const readDevicetreeHeader = (
     );
   const version = reader.u32(20);
   const lastCompatibleVersion = reader.u32(24);
-  // DTSpec 5.1: a later version backwards compatible with version 17 is read
-  // with the version 17 header.
   if (version < 16 || (version > 17 && lastCompatibleVersion > 17))
     throw new BinaryFormatFailure(
       "unsupported",
@@ -61,7 +58,6 @@ export const readDevicetreeHeader = (
       "Invalid FDT header size or compatibility version",
     );
 
-  // v16 has no structure size. Its scan stops at the next occupied block.
   const structureEnd =
     header.size_dt_struct === null
       ? Math.min(
@@ -82,7 +78,6 @@ export const readDevicetreeHeader = (
       start > header.totalsize - size
     )
       malformed("FDT block outside totalsize");
-    // An empty extent occupies no bytes and cannot overlap another block.
     if (size === 0) return;
     const r = { start, end: start + size };
     if (ranges.some((other) => r.start < other.end && other.start < r.end))

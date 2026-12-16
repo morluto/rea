@@ -50,8 +50,6 @@ it.each([
 });
 
 it("distinguishes public auto-accessor keys and flags while ignoring binding names", () => {
-  // Auto-accessors are tested at the AST boundary because the source parser
-  // does not enable Babel's auto-accessor syntax.
   const fingerprint = (source: string) =>
     fingerprintJavaScriptAst(
       parse(source, { plugins: ["decoratorAutoAccessors"] }),

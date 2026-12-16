@@ -22,7 +22,6 @@ import {
   oneBlockFillAndroidSparseImage,
 } from "./androidSparseImage.fixture.js";
 
-/** Expand runs against the image bytes the way the reader streams them. */
 const expand = (bytes: Buffer, runs: readonly AndroidSparseRun[]): Buffer =>
   Buffer.concat(
     runs.map((run) =>
@@ -150,7 +149,6 @@ it("lists distinct fill patterns and reports omission only for a dropped new pat
   expect(repeated.value.fillPatterns).toEqual(["aaaaaaaa", "bbbbbbbb"]);
   expect(repeated.value.limitations).not.toContain(fillLimitation);
 
-  // A repeat of a listed pattern after the cap is not an omission.
   const distinct = Array.from(
     { length: ANDROID_SPARSE_LISTED_CHUNKS },
     (_, i) => fill(i),
@@ -243,7 +241,6 @@ it.each([
   },
   {
     label: "a truncated chunk header",
-    // The CRC32 chunk header at offset 72 keeps 6 of its 12 bytes.
     bytes: mixedAndroidSparseImage().subarray(0, 78),
     kind: "truncated",
     field: "chunk_header",

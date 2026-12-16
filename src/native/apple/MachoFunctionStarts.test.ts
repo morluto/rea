@@ -30,8 +30,6 @@ const ARM = functionStartAddresses(ARM64_DELTAS).map(hex);
 const X64 = functionStartAddresses(X64_DELTAS).map(hex);
 
 it("pins the fixture's expected starts to literal addresses", () => {
-  // The decoder and `functionStartAddresses` both accumulate deltas, so the
-  // shared expectation is checked once against hand-computed values.
   expect(ARM).toEqual(["0x100001000", "0x100001100", "0x100001200"]);
   expect(X64).toEqual(["0x100001000", "0x100001200"]);
 });
@@ -184,8 +182,6 @@ it("selects one slice of a universal file and keeps the other unread", async () 
   expect(arm.data_in_code.file_offset).toBe(0x5200);
   expect(arm.starts.map((start) => start.vmaddr)).toEqual(ARM);
   expect(arm.coverage.status).toBe("complete");
-  // The other slice is a different CPU family, so the shared selector records
-  // no unread-slice limitation. Same-family leftovers would.
   expect(arm.limitations).toEqual(STANDING);
 
   const x64 = await parse(bytes, { architecture: "x86_64" });
@@ -621,10 +617,6 @@ it("refuses a table above max_entries before returning a page", async () => {
 });
 
 it("bounds decoding work by max_entries, not only the result", async () => {
-  // 4000 starts and 4000 data entries; max_entries 10 must refuse without
-  // examining either table in full. A data table larger than the allowance is
-  // refused from its byte count alone, and the start walk stops at the
-  // remaining allowance. Neither case measured the full total.
   const image = machoFunctionStartsImage({
     starts: { deltas: [0x1000n, ...Array.from({ length: 3999 }, () => 1n)] },
   });
@@ -648,12 +640,10 @@ it("bounds decoding work by max_entries, not only the result", async () => {
     () => undefined,
     (error: unknown) => error,
   );
-  // With no LC_FUNCTION_STARTS, the data count is the measured total.
   expect(dataOnly).toMatchObject({
     name: "BinaryResourceFailure",
     failure: { limit: { name: "entries", maximum: 10, required: 64 } },
   });
-  // With starts left uncounted, the total is unknown and not claimed.
   const both = await parse(
     machoFunctionStartsImage({
       starts: { deltas: [0x1000n] },
@@ -668,7 +658,6 @@ it("bounds decoding work by max_entries, not only the result", async () => {
   expect((both as BinaryResourceFailure).failure.limit).not.toHaveProperty(
     "required",
   );
-  // At the allowance exactly, both tables still decode.
   const fits = await parse(
     machoFunctionStartsImage({
       starts: { deltas: [0x1000n, 4n] },
@@ -683,8 +672,6 @@ it("bounds decoding work by max_entries, not only the result", async () => {
 });
 
 it("does not let a wrapped start own later data-in-code entries", async () => {
-  // [0x100001000, 0x0] stays in the start list. An entry at 0x100001080 must
-  // keep index 0. The wrapped 0x0 must not own an earlier address either.
   const first = MACHO_TEXT_BASE + 0x1000n;
   const wrapped = await parse(
     machoFunctionStartsImage({
@@ -760,8 +747,6 @@ it("does not let a wrapped start own later data-in-code entries", async () => {
 });
 
 it("assigns each data-in-code entry the greatest start at or before it", async () => {
-  // 3000 starts two bytes apart and 120 entries spread across them: a
-  // per-entry scan of every start would do 360,000 comparisons.
   const deltas = [0x1000n, ...Array.from({ length: 2999 }, () => 2n)];
   const starts = functionStartAddresses(deltas);
   const entries = Array.from({ length: 120 }, (_, index) => ({
@@ -794,8 +779,6 @@ it("assigns each data-in-code entry the greatest start at or before it", async (
 });
 
 it("leaves data-in-code unmapped when the mach_header address is ambiguous", async () => {
-  // Offsets are relative to the mach_header's address. A second segment maps
-  // file offset 0 at another address, so that base is unknown.
   const result = await parse(
     machoFunctionStartsImage({
       data: { entries: [{ offset: 0x1080, length: 4, kind: 1 }] },
@@ -822,9 +805,6 @@ it("leaves data-in-code unmapped when the mach_header address is ambiguous", asy
 });
 
 it("reads data-in-code offsets as header-relative addresses, not file offsets", async () => {
-  // ld64 writes an entry's address minus the mach_header address. A segment
-  // whose file bytes sit elsewhere therefore does not move the entry; the
-  // reverse file mapping would have reported 0x100002080.
   const linked = await parse(
     machoFunctionStartsImage({
       data: { entries: [{ offset: 0x2000, length: 4, kind: 1 }] },
@@ -846,8 +826,6 @@ it("reads data-in-code offsets as header-relative addresses, not file offsets", 
     vmaddr: hex(MACHO_TEXT_BASE + 0x2000n),
   });
 
-  // MH_OBJECT does not map its header, so the offset is the address itself.
-  // A clang object places the code section at VM 0x0 and file offset 0x148.
   const object = await parse(
     machoFunctionStartsImage({
       fileType: 1,
@@ -871,12 +849,9 @@ it("reads data-in-code offsets as header-relative addresses, not file offsets", 
     vmaddr: "0x204",
   });
   expect(object.data_in_code_entries[0]!.issues).not.toContain("unmapped");
-  // clang places an object's link-edit data after its sections, outside any
-  // segment, so the table is not in __LINKEDIT and that is not an issue.
   expect(object.data_in_code).toMatchObject({ in_linkedit: false });
   expect(object.coverage.outside_linkedit).toBe(0);
   expect(object.limitations).not.toContain(TEXT.outsideData);
-  // A linked image still reports a table outside its __LINKEDIT.
   const linkedOutside = await parse(
     machoFunctionStartsImage({
       data: {
@@ -920,8 +895,6 @@ it("reports a list without its zero terminator as cut off", async () => {
 });
 
 it("disputes the delta base when SG_HIGHVM moves the mach_header", async () => {
-  // SG_HIGHVM maps the file bytes at the top of the segment, so the header
-  // sits at vmaddr + (vmsize - filesize), not at the __TEXT vmaddr.
   const report = await parse(
     machoFunctionStartsImage({
       textFlags: 0x1,
@@ -937,7 +910,6 @@ it("disputes the delta base when SG_HIGHVM moves the mach_header", async () => {
 });
 
 it("stops decoding data-in-code entries when the read is cancelled", async () => {
-  // No starts, so only the data-in-code decode yields and observes the abort.
   const entries = Array.from({ length: 5000 }, (_, index) => ({
     offset: 0x1000 + (index % 0x800),
     length: 1,
@@ -959,9 +931,6 @@ it("stops decoding data-in-code entries when the read is cancelled", async () =>
 });
 
 it("clears the Thumb tag from armv7 starts and reports it separately", async () => {
-  // ld64 encodes Thumb starts with bit 0 set and takes each delta from the
-  // tagged value: 0x2001, 0x2021, then the ARM start 0x2040. LLDB reports the
-  // code addresses 0x2000, 0x2020 and 0x2040.
   const base = BigInt(MACHO_ARM32_TEXT_BASE);
   const report = machoFunctionStartsSchema.parse(
     await parse(machoArm32FunctionStartsImage([0x2001n - base, 0x20n, 0x1fn])),
@@ -978,14 +947,11 @@ it("clears the Thumb tag from armv7 starts and reports it separately", async () 
     { index: 1, vmaddr: "0x2020", thumb: true, section: null, issues: [] },
     { index: 2, vmaddr: "0x2040", thumb: false, section: null, issues: [] },
   ]);
-  // Other architectures carry no ISA tag, so they omit the field.
   const arm64 = await parse(arm64FunctionStartsImage());
   expect(arm64.starts.every((start) => !("thumb" in start))).toBe(true);
 });
 
 it("anchors deltas on a declared __TEXT with no file bytes", async () => {
-  // llvm-objdump takes the first __TEXT segment command's vmaddr whether or
-  // not it maps file bytes. Code lives in a file-backed __TEXT_EXEC.
   const exec = MACHO_TEXT_BASE + 0x10000n;
   const report = await parse(
     machoFunctionStartsImage({
@@ -1003,8 +969,6 @@ it("anchors deltas on a declared __TEXT with no file bytes", async () => {
       starts: { deltas: [0x10000n, 0x40n] },
     }),
   );
-  // dyld would add the deltas to the mach_header address instead, and this
-  // __TEXT does not map it, so the base is reported as disputed.
   expect(report.coverage).toMatchObject({
     status: "partial",
     total_starts: 2,
@@ -1017,7 +981,6 @@ it("anchors deltas on a declared __TEXT with no file bytes", async () => {
     hex(exec),
     hex(exec + 0x40n),
   ]);
-  // The usual layout, __TEXT mapping file offset 0, is not disputed.
   const usual = await parse(arm64FunctionStartsImage());
   expect(usual.coverage.text_not_at_header).toBe(0);
   expect(usual.limitations).not.toContain(TEXT.textNotAtHeader);
@@ -1044,7 +1007,6 @@ it("builds only the requested page and still resolves owners on later pages", as
   const page = await parse(image, { offset: 40, limit: 5 });
   expect(page.starts.map((start) => start.index)).toEqual([40, 41, 42, 43, 44]);
   expect(page.starts[0]!.vmaddr).toBe(hex(MACHO_TEXT_BASE + 0x1000n + 160n));
-  // Entry k sits at 0x1000 + 24k + 2, so its owner is start 6k.
   expect(
     page.data_in_code_entries.map((entry) => [entry.index, entry.owner]),
   ).toEqual(
@@ -1056,7 +1018,6 @@ it("builds only the requested page and still resolves owners on later pages", as
       },
     ]),
   );
-  // The same entries are found whatever the page size.
   const whole = await parse(image, { limit: 4096 });
   expect(whole.data_in_code_entries.slice(40, 45)).toEqual(
     page.data_in_code_entries,
@@ -1065,8 +1026,6 @@ it("builds only the requested page and still resolves owners on later pages", as
 });
 
 it("checks starts against many executable segments with one index lookup each", async () => {
-  // Segments are disjoint and only the last covers the starts, which a
-  // per-start scan of every segment would reach last.
   const segments = Array.from({ length: 150 }, (_, index) => ({
     name: `__X${String(index)}`,
     address: MACHO_TEXT_BASE + 0x100000n + BigInt(index) * 0x1000n,
@@ -1111,8 +1070,6 @@ it("wraps a 32-bit image's starts at 2^32, not 2^64", async () => {
 });
 
 it("tallies duplicate LINKEDIT commands without an object per command", async () => {
-  // 900 repeated LC_FUNCTION_STARTS commands: only the first is decoded,
-  // the rest feed counters, and each declared range is still checked.
   const image = machoFunctionStartsImage({
     starts: { deltas: ARM64_DELTAS },
     extraSegments: [],
@@ -1124,11 +1081,9 @@ it("tallies duplicate LINKEDIT commands without an object per command", async ()
   for (let index = 0; index < repeated; index += 1) {
     extra.writeUInt32LE(0x26, index * 16);
     extra.writeUInt32LE(16, index * 16 + 4);
-    // Every other duplicate points outside __LINKEDIT.
     extra.writeUInt32LE(index % 2 === 0 ? 0x4000 : 0x100, index * 16 + 8);
     extra.writeUInt32LE(4, index * 16 + 12);
   }
-  // The commands must end before __LINKEDIT at file offset 0x4000.
   expect(32 + commandBytes + extra.length).toBeLessThan(0x4000);
   const file = Buffer.alloc(image.length);
   image.copy(file, 0, 0, 32 + commandBytes);

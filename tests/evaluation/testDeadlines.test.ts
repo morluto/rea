@@ -7,8 +7,6 @@ import {
 } from "../support/testDeadlines.js";
 import { waitFor } from "../support/testWait.js";
 
-// Longer than Vitest's one-second wait default, so these probes fail if the
-// project deadline policy stops owning wait deadlines.
 const PAST_VITEST_WAIT_DEFAULT_MS = 1_200;
 
 it("applies the source project deadline, scaled by coverage and hosted runners", ({
@@ -24,7 +22,6 @@ it("applies the source project deadline, scaled by coverage and hosted runners",
 it("derives a wait or child deadline from the test deadline, keeping a reporting reserve", () => {
   expect(remainingTestDeadline(120_000, 0)).toBe(108_000);
   expect(remainingTestDeadline(30_000, 20_000)).toBe(5_000);
-  // The reserve never drops below five seconds, nor the deadline below one.
   expect(remainingTestDeadline(8_000, 0)).toBe(3_000);
   expect(remainingTestDeadline(8_000, 7_500)).toBe(1_000);
   expect(remainingTestDeadline(0, 0)).toBeUndefined();

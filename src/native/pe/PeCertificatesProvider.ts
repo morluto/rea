@@ -31,7 +31,6 @@ import { projectOfflineArtifactFailure } from "../../providers/classifyProviderF
 const OPERATION = "inspect_pe_certificates";
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class PeCertificatesProvider implements PeCertificatesPort {
   readonly identity = PE_CERTIFICATES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -85,7 +84,6 @@ export class PeCertificatesProvider implements PeCertificatesPort {
   }
 }
 
-/** A fixed PKCS#7 decoder allowance; neither request fields nor retries raise it. */
 const decoderAllowanceFailure = (
   cause: PeCertificateAsn1Failure,
   { allowance, limit }: PeCertificateDecodeAllowance,

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import {
@@ -66,13 +67,11 @@ export interface OpenedScenarioBrowser {
   readonly cleanup: PlaywrightScenarioBrowserCleanupOwner;
 }
 
-/** A retryable obligation that must hold before the browser transport closes. */
 export interface PlaywrightScenarioBrowserReleaseGate {
   readonly revision: number;
   run(): Promise<void>;
 }
 
-/** Provider actions retained until the owned browser and profile are released. */
 interface PlaywrightScenarioCleanupResources {
   readonly closeBrowser: (
     disconnectAtBoundary: (disconnect: () => Promise<void>) => Promise<void>,
@@ -81,7 +80,6 @@ interface PlaywrightScenarioCleanupResources {
   readonly onSettled?: (browserClosed: boolean) => void;
 }
 
-/** Owns one browser connection and optional private profile through cleanup retries. */
 export class PlaywrightScenarioBrowserCleanupOwner {
   #browserClosed = false;
   #profileRemoved: boolean;
@@ -90,7 +88,6 @@ export class PlaywrightScenarioBrowserCleanupOwner {
   #releaseGate: PlaywrightScenarioBrowserReleaseGate | undefined;
   readonly cleanupLease: AnalysisCleanupLease;
 
-  /** Keep the narrow provider actions needed to release one opened browser. */
   constructor(private readonly resources: PlaywrightScenarioCleanupResources) {
     this.#profileRemoved = resources.removeProfile === undefined;
     this.cleanupLease = new AnalysisCleanupLease(
@@ -114,7 +111,6 @@ export class PlaywrightScenarioBrowserCleanupOwner {
     ];
   }
 
-  /** Await actual resource release, including a late browser acknowledgement. */
   release(
     finishEvents?: () => Promise<void>,
     releaseGate?: PlaywrightScenarioBrowserReleaseGate,
@@ -163,9 +159,6 @@ export class PlaywrightScenarioBrowserCleanupOwner {
     try {
       await this.#eventFinalizationPromise;
     } catch (cause: unknown) {
-      // A failed finalization stays failed: the memoized attempt rejects on
-      // every retry so cleanup can never report success for unfinalized
-      // events.
       failures.push(cause);
     }
     if (!this.#browserClosed) {
@@ -205,9 +198,6 @@ export class PlaywrightScenarioBrowserCleanupOwner {
       const revision = gate.revision;
       await gate.run();
       if (this.#releaseGate === gate && gate.revision === revision) {
-        // Invoke the physical disconnect in the same continuation that
-        // observes a stable stop revision; no await separates the check and
-        // the operation start.
         await disconnect();
         return;
       }
@@ -219,7 +209,7 @@ interface AttachedScenarioWaiter {
   readonly signal: AbortSignal | undefined;
   readonly resolve: (release: () => void) => void;
   readonly reject: (error: BrowserObservationError) => void;
-  onAbort: (() => void) | undefined;
+  subscription: Disposable | undefined;
 }
 
 interface AttachedScenarioAdmission {
@@ -250,8 +240,7 @@ const releaseAttachedScenario = (
     return;
   }
 
-  if (waiter.onAbort !== undefined)
-    waiter.signal?.removeEventListener("abort", waiter.onAbort);
+  waiter.subscription?.[Symbol.dispose]();
   if (waiter.signal?.aborted === true) {
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
@@ -276,14 +265,11 @@ const createAttachedScenarioRelease = (
   };
 };
 
-/** One browser admission. The key is the discovery URL this endpoint already parses. */
 export const attachedScenarioLeaseKey = (
   endpoint: string,
   targetId: string,
 ): string => {
   const discovery = new URL("/json/version", endpoint);
-  // One CDP browser serves every loopback stack on one port, so spellings that
-  // reach it through 127.0.0.1 or ::1 must share a single admission.
   if (isLiteralLoopbackHostname(discovery.hostname))
     discovery.hostname = "127.0.0.1";
   return JSON.stringify([discovery.href, targetId]);
@@ -326,7 +312,7 @@ const acquireAttachedScenario = (
       signal,
       resolve: (release) => grant(release),
       reject,
-      onAbort: undefined,
+      subscription: undefined,
     };
     admission.waiters.push(waiter);
     if (signal !== undefined) {
@@ -334,7 +320,7 @@ const acquireAttachedScenario = (
         const index = admission.waiters.indexOf(waiter);
         if (index < 0) return;
         admission.waiters.splice(index, 1);
-        signal.removeEventListener("abort", onAbort);
+        waiter.subscription?.[Symbol.dispose]();
         reject(
           new BrowserObservationError(OPERATION, "cancelled", {
             cause: signal?.reason,
@@ -343,8 +329,7 @@ const acquireAttachedScenario = (
         if (!admission.active && admission.waiters.length === 0)
           releaseAttachedScenario(key, admission);
       };
-      waiter.onAbort = onAbort;
-      signal.addEventListener("abort", onAbort, { once: true });
+      waiter.subscription = addAbortListener(signal, onAbort);
       if (signal.aborted) {
         onAbort();
         return;
@@ -400,8 +385,6 @@ const allowedBrowserEnvironment = (
     "LANG",
     "LD_LIBRARY_PATH",
     "PATH",
-    // Snapshot environments uppercase names on win32; match that spelling so
-    // the launched browser receives the Windows system root it needs.
     platform === "win32" ? "SYSTEMROOT" : "SystemRoot",
     "TEMP",
     "TMP",
@@ -419,10 +402,6 @@ const allowedBrowserEnvironment = (
   );
   if (platform !== "android") return selected;
 
-  // Android rejects execve() for binaries below Termux's application data
-  // directory. Termux supplies an exec interceptor that rewrites those calls
-  // through the system linker and removes itself for the launched program.
-  // Playwright must retain it for its Chromium child process.
   const androidTmp = androidTempDirectory(environment);
   const { TMPDIR: _rawTmpdir, ...withoutRawTmpdir } = selected;
   const withTmpdir =
@@ -494,7 +473,6 @@ const findConnectedPage = async (
   throw new BrowserObservationError(OPERATION, "target_not_found");
 };
 
-/** Owns the target state changed while one scenario uses an attached page. */
 class AttachedScenarioEnvironmentOwner {
   #focusOverride = false;
   #mediaOverride = false;
@@ -568,11 +546,6 @@ class AttachedScenarioEnvironmentOwner {
     );
   }
 
-  /**
-   * Record a restore obligation once the browser answered the override. A
-   * success whose result fails its schema was still applied by the browser,
-   * so it keeps the obligation; only a rejected or unanswered command does not.
-   */
   #override(command: Promise<unknown>, applied: () => void): Promise<void> {
     return command.then(applied, (cause: unknown) => {
       if (cause instanceof CdpMalformedReply) applied();
@@ -597,8 +570,6 @@ class AttachedScenarioEnvironmentOwner {
     );
     throwIfScenarioCancelled(signal);
 
-    // setViewportSize also resizes the external browser window. CDP metrics
-    // provide the scenario viewport without changing that caller-owned window.
     await this.#command(
       this.#override(
         this.session.send("Emulation.setDeviceMetricsOverride", {
@@ -642,8 +613,6 @@ class AttachedScenarioEnvironmentOwner {
     );
     throwIfScenarioCancelled(signal);
 
-    // Keep scenario actions usable in the selected background page without
-    // Playwright's connection-wide focus override on unrelated pages.
     await this.#command(
       this.#override(
         this.session.send("Emulation.setFocusEmulationEnabled", {
@@ -660,10 +629,6 @@ class AttachedScenarioEnvironmentOwner {
 
   async close(): Promise<void> {
     if (this.#detached) return;
-    // The execution boundary can report cancellation or a command deadline
-    // before a pending CDP command settles. Wait for that producer, including
-    // a command that finishes after its deadline, so every successful mutation
-    // is recorded before deciding which state this owner must restore.
     try {
       await this.#application;
     } catch (cause: unknown) {
@@ -761,7 +726,6 @@ const failAfterBrowserScenarioCleanup = async (
   throw primaryFailure;
 };
 
-/** Report an opening failure and retain the exact lease if cleanup adds a failure. */
 export const failBrowserOpen = async (
   cleanup: AnalysisCleanupLease,
   primaryFailure: unknown,
@@ -827,9 +791,6 @@ const openAttachedScenarioBrowser = async (
       () =>
         launcher.connectOverCDP(browserRequest.cdp_endpoint, {
           timeout: commandTimeoutMs,
-          // Only the selected target's environment owner may apply overrides.
-          // Playwright defaults also mutate unrelated external pages and can
-          // require context management on an otherwise usable CDP endpoint.
           noDefaults: true,
           ...(artifactsDir === undefined ? {} : { artifactsDir }),
         }),
@@ -849,22 +810,15 @@ const openAttachedScenarioBrowser = async (
               environmentFailure = cause;
               const browserConnected = browser.isConnected();
               if (ownedEnvironment.targetClosed || !browserConnected) {
-                // A destroyed target has no remaining emulation state. A lost
-                // transport cannot be retained or retried; release its local
-                // owner so later discovery can establish current target state.
                 environmentOwner = undefined;
                 if (!browserConnected) return;
               } else if (!ownedEnvironment.restored) {
-                // Keep the live transport and target session for a cleanup
-                // retry while any target override remains.
                 throw cause;
               }
             }
           }
           try {
             await disconnectAtBoundary(() => browser.close());
-            // Once target state is restored, disconnecting the transport is a
-            // definitive fallback for an explicit session detach failure.
             environmentOwner = undefined;
           } catch (browserFailure: unknown) {
             if (environmentFailure !== undefined)
@@ -961,9 +915,6 @@ const openAttachedScenarioBrowser = async (
         void late.release().catch(() => undefined);
         throw cause;
       }
-      // No browser transport was acquired; release the target admission lease
-      // before removing the independent artifacts directory so a directory
-      // removal failure cannot deadlock subsequent attaches to this target.
       lease.release();
       if (artifactsDir !== undefined) {
         const ownedArtifactsDir = artifactsDir;
@@ -981,7 +932,6 @@ const openAttachedScenarioBrowser = async (
   }
 };
 
-/** Launch or attach using the caller-selected environment and browser engine. */
 export const openPlaywrightScenarioBrowser = async (
   scenario: BrowserScenario,
   environment: Readonly<Record<string, string | undefined>>,
@@ -989,16 +939,13 @@ export const openPlaywrightScenarioBrowser = async (
     readonly launcher?: ScenarioBrowserLauncher;
     readonly signal?: AbortSignal | undefined;
     readonly retainCleanup?: (lease: AnalysisCleanupLease) => void;
-    /** The host Chromium launches on; defaults to the running host. */
     readonly platform?: NodeJS.Platform;
-    /** Override temporary directory removal in lifecycle tests. */
     readonly removeDirectory?: (path: string) => Promise<void>;
   } = {},
 ): Promise<OpenedScenarioBrowser> => {
   throwIfScenarioCancelled(options.signal);
   const platform = options.platform ?? HOST_PLATFORM.platform;
   const removeDirectory = options.removeDirectory ?? defaultRemoveDirectory;
-  // Load Playwright only when a scenario opens; MCP startup stays off its module graph.
   const launcher =
     options.launcher ?? (await import("playwright-core")).chromium;
   const commandTimeoutMs = scenarioCommandTimeoutMs(scenario);
@@ -1060,8 +1007,6 @@ export const openPlaywrightScenarioBrowser = async (
           handleSIGTERM: false,
           timeout: commandTimeoutMs,
           chromiumSandbox,
-          // Termux's Chromium cannot create its renderer process through Android's
-          // executable boundary and Android lacks a writable /dev/shm.
           args:
             platform === "android"
               ? ["--single-process", "--disable-dev-shm-usage"]
@@ -1078,9 +1023,6 @@ export const openPlaywrightScenarioBrowser = async (
       await releaseLateScenarioCommand(cause);
       await removeDirectory(profilePath);
     }, ["browser_profile"]);
-    // Preserve Playwright's launch diagnostics before the generic provider
-    // boundary discards an untyped error. Keep the original cause for late
-    // command cleanup and leave typed timeout/cancellation failures intact.
     const primary =
       launchStarted && !(cause instanceof AnalysisError)
         ? new ProviderAdapterError(
