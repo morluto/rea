@@ -66,10 +66,9 @@ record makes it `partial`, and each cause appears in `diagnostics`. Records
 left out by `offset` or `max_records` were examined and do not make it
 `partial`.
 
-The file header is checked as well as each chunk header. A stored file-header
-checksum that does not match its first 120 bytes (unless the header's
-no-checksum flag says none is stored), a dirty flag (the log was not cleanly
-closed, so its chunk count and tail records may be stale), first and last
+File and chunk header checksums are checked when enabled. A stored file-header
+checksum that does not match its first 120 bytes, a dirty flag (the log was not
+cleanly closed, so its chunk count and tail records may be stale), first and last
 chunk numbers that do not span the declared chunk count, and, on a clean walk
 that observed records, a next record identifier that is not one past the
 highest observed record identifier are each diagnostics and make coverage

@@ -602,6 +602,17 @@ describe("parseEvtxArchive file header", () => {
     expect(noCrcArchive.source_coverage.status).toBe("complete-within-scope");
   });
 
+  it("reports a disabled chunk header checksum as unchecked", () => {
+    const bytes = chunk(0, [record(1)]);
+    bytes.writeUInt32LE(0x4, 0x78);
+    bytes.writeUInt32LE(0, 0x7c);
+    const archive = parsed(evtx([bytes]));
+    expect(archive.chunks[0]?.checksum).toBe("not-checked");
+    expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
+    expect(archive.diagnostics).toEqual([]);
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
   it("cross-checks chunk numbers and the next record identifier", () => {
     const span = evtx([chunk(0, [record(1), record(2), record(3)])]);
     span.writeBigUInt64LE(5n, 0x08);

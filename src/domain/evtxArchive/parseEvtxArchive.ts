@@ -17,6 +17,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
 const FILE_HEADER_BYTES = 128;
+const NO_HEADER_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
 const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
@@ -73,13 +74,14 @@ const timestamp = (bytes: Buffer, offset: number) => {
  * EVTX stores the checksum as CRC32 over the 512-byte chunk header, skipping
  * bytes `0x78..0x7f`, including the stored checksum at `0x7c`.
  */
-const chunkChecksumMatches = (
+const chunkHeaderChecksum = (
   chunk: Buffer,
   reading: BinaryReader,
-): boolean => {
+): EvtxArchive["chunks"][number]["checksum"] => {
+  if ((reading.u32(0x78) & NO_HEADER_CHECKSUM) !== 0) return "not-checked";
   const prefixCrc = crc32(chunk.subarray(0, 0x78));
   const checksum = crc32(chunk.subarray(0x80, CHUNK_HEADER_BYTES), prefixCrc);
-  return checksum === reading.u32(0x7c);
+  return checksum === reading.u32(0x7c) ? "matched" : "mismatched";
 };
 
 const diagnose = (
@@ -276,7 +278,7 @@ const readChunk = (
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
     events,
-    checksum: chunkChecksumMatches(chunk, reading) ? "matched" : "mismatched",
+    checksum: chunkHeaderChecksum(chunk, reading),
   };
 };
 
@@ -293,7 +295,7 @@ const coverage = (complete: boolean): EvtxArchive["source_coverage"] => ({
 const LIMITATIONS = [
   "Record headers and chunk structure are inventoried; embedded event XML is not decoded in this step.",
   "Channel, provider, event ID, level and EventData values live in the XML and are therefore absent here.",
-  "File and chunk header checksums are evaluated; per-record integrity and template resolution are not verified.",
+  "File and chunk header checksums are evaluated when enabled; per-record integrity and template resolution are not verified.",
 ];
 
 /** The selected window over every record the walk examined. */
@@ -391,7 +393,10 @@ export const parseEvtxArchive = (
       `The file header states a ${headerBlockBytes}-byte header block, which is smaller than its own 128-byte header.`,
     );
   const flags = header.u32(0x78);
-  if ((flags & 4) === 0 && crc32(bytes.subarray(0, 0x78)) !== header.u32(0x7c))
+  if (
+    (flags & NO_HEADER_CHECKSUM) === 0 &&
+    crc32(bytes.subarray(0, 0x78)) !== header.u32(0x7c)
+  )
     diagnose(
       state,
       null,
