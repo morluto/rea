@@ -80,20 +80,26 @@ it.each([
   { fraction: "123456789", served: false, label: "the same instant" },
   { fraction: "124456789", served: true, label: "one millisecond later" },
 ])("checks an update clock at $label", ({ fraction, served }) => {
+  const fields = Array.from({ length: 128 }, (_, i) => "clock" + i);
+  const stamps = (value: string) =>
+    Object.fromEntries(fields.map((key) => [key, value]));
+  const initial = { ...FIRST_BOOK, ...stamps("2026-10-01T09:00:00Z") };
   const first = {
-    ...FIRST_BOOK,
+    ...initial,
+    ...stamps("2026-10-17T18:00:03.123456789Z"),
     name: "Second title",
     updated_at: "2026-10-17T18:00:03.123456789Z",
   };
   const second = {
     ...first,
+    ...stamps("2026-10-17T18:00:03.123456790Z"),
     name: "Third title",
     updated_at: `2026-10-17T18:00:03.${fraction}Z`,
   };
   const state = environmentStateViewOf(
     timedCaptureEvidence([
-      ["GET", "/api/books", [FIRST_BOOK]],
-      ["GET", "/api/books/1", FIRST_BOOK],
+      ["GET", "/api/books", [initial]],
+      ["GET", "/api/books/1", initial],
       ["PATCH", "/api/books/1", first, 200, { name: first.name }],
       ["GET", "/api/books/1", first],
       ["PATCH", "/api/books/1", second, 200, { name: second.name }],
