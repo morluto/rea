@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { readFile, watch } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setInterval } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 import { PassThrough } from "node:stream";
 
@@ -286,26 +287,26 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         ...phaseOverride,
         firstCatalogBudgetMs: 800,
       });
-      const watcher = new AbortController();
+      const readiness = new AbortController();
+      const signal = AbortSignal.any([
+        readiness.signal,
+        AbortSignal.timeout(testWaitDeadline()),
+      ]);
       const pendingMethod = (async () => {
-        for await (const event of watch(root, {
-          signal: AbortSignal.any([
-            watcher.signal,
-            AbortSignal.timeout(testWaitDeadline()),
-          ]),
-        })) {
-          if (event.filename !== marker) continue;
-          const requested = await readFile(path, "utf8").catch(
-            (cause: unknown) => {
-              if (
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
-                return "";
-              throw cause;
-            },
-          );
+        // Fixture readiness uses a real interval while the startup clock is faked.
+        for await (const _ of setInterval(20, undefined, { signal })) {
+          const requested = await readFile(path, {
+            encoding: "utf8",
+            signal,
+          }).catch((cause: unknown) => {
+            if (
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            )
+              return "";
+            throw cause;
+          });
           if (requested.length > 0) return requested;
         }
         return undefined;
@@ -334,7 +335,7 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         );
         expect(message).not.toContain(phaseSetting);
       } finally {
-        watcher.abort();
+        readiness.abort();
         await vi.advanceTimersByTimeAsync(policy.firstCatalog.milliseconds);
         await settled;
         clock.mockRestore();
