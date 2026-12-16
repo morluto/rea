@@ -7,6 +7,7 @@ import {
 } from "../../resources/index.js";
 import {
   BinaryFormatFailure,
+  BinaryMappingFailure,
   BinaryReader,
   BinaryResourceFailure,
   createFileMappingIndex,
@@ -339,26 +340,38 @@ const selected = (
     ? table.issues[index] !== 0
     : table.kind[index] === (kind === "primary" ? KIND_PRIMARY : KIND_CHAINED));
 
+const declaredFileOffset = (
+  lookup: FileMappingIndex,
+  base: bigint,
+  directory: { readonly address: number; readonly size: number },
+): number | null => {
+  if (directory.address === 0 || directory.size === 0) return null;
+  try {
+    return (
+      lookup.tryOffset(base + BigInt(directory.address), directory.size) ?? null
+    );
+  } catch (cause) {
+    if (cause instanceof BinaryMappingFailure) return null;
+    throw cause;
+  }
+};
+
 const emptyReport = (
   image: PeImage,
   artifact: PeUnwindRanges["artifact"],
   input: InspectPeUnwindRangesInput,
-  status: "absent" | "unsupported_machine",
+  exceptionDirectory: PeUnwindRanges["exception_directory"] & {
+    readonly status: "absent" | "unsupported_machine";
+  },
 ): PeUnwindRanges => ({
   artifact,
   format: image.bits === 64 ? "pe32-plus" : "pe32",
   machine: image.pe_machine,
   image_base: hex(image.image_base),
   address_space: "rva",
-  exception_directory: {
-    status,
-    rva: null,
-    size: null,
-    file_offset: null,
-    section: null,
-  },
+  exception_directory: exceptionDirectory,
   coverage: {
-    status: status === "absent" ? "complete" : "partial",
+    status: exceptionDirectory.status === "absent" ? "complete" : "partial",
     total_entries: 0,
     primary_entries: 0,
     chained_entries: 0,
@@ -376,7 +389,7 @@ const emptyReport = (
   },
   entries: [],
   limitations: [
-    status === "absent"
+    exceptionDirectory.status === "absent"
       ? PE_UNWIND_LIMITATIONS.absent
       : PE_UNWIND_LIMITATIONS.machine,
   ],
@@ -458,20 +471,35 @@ export const parsePeUnwindRangesFromHandle = async (
     directory === undefined ||
     (directory.address === 0 && directory.size === 0)
   )
-    return emptyReport(image, artifact, input, "absent");
+    return emptyReport(image, artifact, input, {
+      status: "absent",
+      rva: null,
+      size: null,
+      file_offset: null,
+      section: null,
+    });
+  const base = image.image_base;
+  const lookup = createFileMappingIndex(
+    peDeclaredFileMappings(image),
+    image.zero_fills,
+  );
+  const declared = (fileOffset: number | null) => ({
+    rva: hex(directory.address),
+    size: directory.size,
+    file_offset: fileOffset,
+    section: sectionNameAt(image, directory.address),
+  });
   if (image.pe_machine !== IMAGE_FILE_MACHINE_AMD64)
-    return emptyReport(image, artifact, input, "unsupported_machine");
+    return emptyReport(image, artifact, input, {
+      status: "unsupported_machine",
+      ...declared(declaredFileOffset(lookup, base, directory)),
+    });
   if (directory.address === 0 || directory.size === 0)
     throw new BinaryFormatFailure(
       "malformed",
       "PE exception directory declares a zero RVA or size while the other field is nonzero",
       { format: "pe" },
     );
-  const base = image.image_base;
-  const lookup = createFileMappingIndex(
-    peDeclaredFileMappings(image),
-    image.zero_fills,
-  );
   const directoryOffset = lookup.tryOffset(
     base + BigInt(directory.address),
     directory.size,
@@ -517,13 +545,7 @@ export const parsePeUnwindRangesFromHandle = async (
     machine: image.pe_machine,
     image_base: hex(base),
     address_space: "rva",
-    exception_directory: {
-      status: "present",
-      rva: hex(directory.address),
-      size: directory.size,
-      file_offset: directoryOffset,
-      section: sectionNameAt(image, directory.address),
-    },
+    exception_directory: { status: "present", ...declared(directoryOffset) },
     coverage: {
       status: unknown === 0 && trailingBytes === 0 ? "complete" : "partial",
       total_entries: count,

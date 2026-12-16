@@ -18,7 +18,9 @@ relative to the current directory; MCP paths must be absolute.
 - `exception_directory` gives data directory 3's RVA, size, file offset and
   section. `status` is `present`, `absent`, or `unsupported_machine`. Only the
   x64 (`IMAGE_FILE_MACHINE_AMD64`) entry layout is decoded. ARM64 and other
-  machines use other `.pdata` formats.
+  machines use other `.pdata` formats; `unsupported_machine` reports the
+  declared RVA and size, and the file offset and section when they resolve,
+  without decoding entries.
 - Addresses are RVAs (`address_space: "rva"`). Add `image_base` to compare them
   with provider virtual addresses.
 - `coverage` counts every entry whatever page you select: `primary_entries`,

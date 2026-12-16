@@ -486,10 +486,41 @@ describe("x64 PE exception directory refusals and absence", () => {
       blobs: [{ rva: 0x2000, bytes: unwindInfo(0, 0) }],
       machine: 0xaa64,
     });
-    expect(arm64.exception_directory.status).toBe("unsupported_machine");
+    expect(arm64.exception_directory).toEqual({
+      status: "unsupported_machine",
+      rva: "0x3000",
+      size: 12,
+      file_offset: 0x2400,
+      section: ".pdata",
+    });
     expect(arm64.coverage).toMatchObject({
       status: "partial",
       total_entries: 0,
+    });
+    const unmapped = await report({
+      entries: [primary],
+      machine: 0xaa64,
+      directoryRva: 0x9000,
+    });
+    expect(unmapped.exception_directory).toEqual({
+      status: "unsupported_machine",
+      rva: "0x9000",
+      size: 12,
+      file_offset: null,
+      section: null,
+    });
+    const split = await report({
+      entries: [],
+      machine: 0xaa64,
+      directoryRva: 0x3f0,
+      directorySize: 0xc20,
+    });
+    expect(split.exception_directory).toEqual({
+      status: "unsupported_machine",
+      rva: "0x3f0",
+      size: 0xc20,
+      file_offset: null,
+      section: null,
     });
   });
 
@@ -501,6 +532,10 @@ describe("x64 PE exception directory refusals and absence", () => {
     [
       "a declared size with a zero RVA",
       { entries: [primary], directoryRva: 0 },
+    ],
+    [
+      "a directory across noncontiguous file mappings",
+      { entries: [], directoryRva: 0x3f0, directorySize: 0xc20 },
     ],
     [
       "an oversized entry count whose directory leaves the file",
