@@ -1372,18 +1372,12 @@ ancestor on that same filesystem and removes the unused stage. Existing output
 protection still applies. A genuine pathname refusal uses `resource_constraint`
 with `details.reason: path-limit` and `boundary: filesystem-path`.
 
-For application traces and version comparisons, see
-[JavaScript application workflows](../guides/javascript/javascript-application-workflows.md).
 MCP [retained Evidence references](../reference/mcp-contracts.md#retained-application-evidence-inputs)
 belong to one connection. Separate CLI calls can consume full saved records or
-resolve exact retained IDs from an explicitly selected local bundle:
+resolve exact retained IDs from an explicitly selected local bundle.
+The [JavaScript module trace example](../guides/javascript/javascript-application-workflows.md#cli-and-verification)
+shows how to pass the complete graph's ID from one command to the next.
 
-```bash
-rea trace-application-feature request.json --evidence-bundle /absolute/path/evidence.json --json
-```
-
-Here `request.json` uses the same logical Evidence input as MCP, for example
-`"application": {"kind":"retained-evidence","evidence_id":"ev_<64 lowercase hex characters>"}`.
 Inline records and references may be mixed in the request's declared source
 fields, including arrays and nested inputs. The bundle is read and authenticated
 once for that command; no target is reopened, no producer is rerun, and no
