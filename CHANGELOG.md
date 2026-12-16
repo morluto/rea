@@ -338,6 +338,8 @@
 
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
 
+- Include macOS-only test cases in CI when their platform checks use module constants or reverse the comparison. [#19851](https://github.com/morluto/rea/pull/19851). Thanks @2SinceJuly.
+
 - Preserve unrelated files when rebuilding conformance fixtures and clear the previous manifest before a rebuild. [#19698](https://github.com/morluto/rea/issues/19698).
 
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.

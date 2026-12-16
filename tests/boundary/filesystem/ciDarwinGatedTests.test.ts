@@ -25,6 +25,8 @@ const FIXTURES = {
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
   "darwinConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.skipIf(!onDarwin)("runs", () => {});`,
   "darwinArm64.test.ts": `it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("runs", () => {});`,
+  "darwinCaseConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.each(["portable", ...(onDarwin ? ["plist"] : [])])("%s", () => {});`,
+  "darwinReversed.test.ts": `it.for(["portable", ...("linux" === process.platform ? [] : ["plist"])])("%s", () => {});`,
   "darwinCases.test.ts": `it.for(["portable", ...(process.platform === "darwin" ? ["plist"] : [])])("%s", () => {});`,
   "notLinux.test.ts": `it.skipIf(process.platform === "linux")("runs", () => {});`,
   "ungated.test.ts": `it("runs everywhere", () => {});`,
@@ -38,8 +40,10 @@ const FIXTURES = {
 
 const GATED = [
   "darwinArm64.test.ts",
+  "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
   "darwinConstant.test.ts",
+  "darwinReversed.test.ts",
   "darwinRun.test.ts",
   "darwinSkip.test.ts",
   "notLinux.test.ts",
@@ -84,10 +88,12 @@ it("lists exactly the tracked tests that run on macOS but never on Linux", async
 it("confirms every selected candidate before clearing the macOS lane", async () => {
   const portable = `${DIRECTORY}/portable.test.ts`;
   const gated = `${DIRECTORY}/notLinux.test.ts`;
+  const cases = `${DIRECTORY}/darwinCaseConstant.test.ts`;
   const directory = await fixtureRepository({
     [portable]:
       'const target = { platform: "linux" }; it.skipIf(process.platform === "win32")("portable", () => target);',
     [gated]: FIXTURES["notLinux.test.ts"],
+    [cases]: FIXTURES["darwinCaseConstant.test.ts"],
   });
   const confirm = (files: readonly string[]) =>
     executeWorkflowFixture(process.execPath, [script, "--confirm-selected"], {
@@ -107,6 +113,9 @@ it("confirms every selected candidate before clearing the macOS lane", async () 
     stdout: "apple=false\n",
   });
   await expect(confirm([portable, gated])).resolves.toMatchObject({
+    stdout: "apple=true\n",
+  });
+  await expect(confirm([portable, cases])).resolves.toMatchObject({
     stdout: "apple=true\n",
   });
   await expect(confirm([])).rejects.toMatchObject({ code: 1 });
