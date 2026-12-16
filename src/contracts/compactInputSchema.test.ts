@@ -1293,3 +1293,27 @@ describe("hasAdvertisedInputDialectViolation", () => {
     }
   });
 });
+
+it("falls back to a bounded input contract for a large literal union", () => {
+  const values = Array.from({ length: 150_000 }, (_, i) => String(i));
+  const { schema } = compactAtAdvertisedBudget({
+    type: "object",
+    properties: {
+      code: {
+        anyOf: [
+          { type: "string", enum: values },
+          { type: "string", const: "unknown" },
+        ],
+      },
+    },
+    required: ["code"],
+    additionalProperties: false,
+  });
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(schema).toMatchObject({
+    properties: { code: { type: "string" } },
+    required: ["code"],
+  });
+});
