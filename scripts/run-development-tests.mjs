@@ -145,13 +145,10 @@ function run(executable, arguments_, capture = false, supervision) {
           ...arguments_,
         ]
       : arguments_,
-    { stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit" },
+    { stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit" },
   );
   let output = "";
-  if (capture) {
-    child.stdout.on("data", (data) => (output += data.toString()));
-    child.stderr.on("data", (data) => (output += data.toString()));
-  }
+  if (capture) child.stdout.on("data", (data) => (output += data.toString()));
   return new Promise((resolveResult, reject) => {
     child.once("error", reject);
     child.once("close", (code) => {
