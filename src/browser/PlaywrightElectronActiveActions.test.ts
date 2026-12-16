@@ -791,3 +791,19 @@ it.each([25, 26])(
     }
   },
 );
+
+it("honors caller cancellation before a late Electron action succeeds", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const action = createDeferred<string>();
+  const pending = runWithExecutionLimits(action.promise, controller.signal);
+  const reason = new Error("stop action");
+  controller.abort(reason);
+  action.resolve("late");
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+});
