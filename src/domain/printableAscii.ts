@@ -1,11 +1,16 @@
+/** True for a byte in printable ASCII, 0x20 through 0x7e. */
+export const isPrintableAsciiByte = (byte: number): boolean =>
+  byte >= 0x20 && byte <= 0x7e;
+
 export const printableAscii = (
   bytes: Uint8Array,
   replacement = "?",
 ): string => {
   let text = "";
   for (const byte of bytes)
-    text +=
-      byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : replacement;
+    text += isPrintableAsciiByte(byte)
+      ? String.fromCharCode(byte)
+      : replacement;
   return text;
 };
 
