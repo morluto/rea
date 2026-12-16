@@ -95,7 +95,7 @@ export class ArtifactPathRegistry {
   readonly #root: PathTrieNode = {
     kind: undefined,
     occupied: false,
-    children: new Map(),
+    children: undefined,
   };
   #nodeCount = 0;
 
@@ -121,11 +121,13 @@ export class ArtifactPathRegistry {
     let node = this.#root;
     for (const part of parts) {
       if (node.occupied && node.kind !== "directory") return true;
-      const child = node.children.get(part);
+      const child = node.children?.get(part);
       if (child === undefined) return false;
       node = child;
     }
-    return node.occupied || node.kind !== undefined || node.children.size > 0;
+    return (
+      node.occupied || node.kind !== undefined || node.children !== undefined
+    );
   }
 
   #visit(path: string, kind?: DestinationEntryKind): void {
@@ -140,7 +142,7 @@ export class ArtifactPathRegistry {
     if (budget !== undefined) {
       let observed = this.#root;
       for (const [index, part] of parts.entries()) {
-        const existing = observed.children.get(part);
+        const existing = observed.children?.get(part);
         if (existing === undefined) {
           if (parts.length - index > budget.maxNodes - this.#nodeCount)
             throw artifactReaderLimitFailure(
@@ -164,10 +166,10 @@ export class ArtifactPathRegistry {
           "path",
           `Artifact prefix conflict: ${pathDiagnostic(path)}`,
         );
-      let child = node.children.get(part);
+      let child = node.children?.get(part);
       if (child === undefined) {
-        child = { kind: undefined, occupied: false, children: new Map() };
-        node.children.set(part, child);
+        child = { kind: undefined, occupied: false, children: undefined };
+        (node.children ??= new Map()).set(part, child);
         if (this.budget !== undefined) this.#nodeCount++;
       }
       node = child;
@@ -177,7 +179,7 @@ export class ArtifactPathRegistry {
             "path",
             `Artifact path collision: ${pathDiagnostic(path)}`,
           );
-        if (kind !== "directory" && node.children.size > 0)
+        if (kind !== "directory" && node.children !== undefined)
           throw new ArtifactReaderFailure(
             "path",
             `Artifact prefix conflict: ${pathDiagnostic(path)}`,
@@ -193,7 +195,8 @@ export class ArtifactPathRegistry {
 interface PathTrieNode {
   kind: DestinationEntryKind | undefined;
   occupied: boolean;
-  readonly children: Map<string, PathTrieNode>;
+  // Allocated on first insertion. An allocated child map is never empty.
+  children: Map<string, PathTrieNode> | undefined;
 }
 
 interface CaseNode {
