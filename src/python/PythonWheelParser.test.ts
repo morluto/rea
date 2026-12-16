@@ -566,6 +566,12 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
 it("reports cancellation during member hashing with the caller's reason", async () => {
   const bytes = await pythonWheelFixture();
   const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  let interrupted = false;
   const reason = { source: "caller-request", operation: "cancel" };
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -576,6 +582,7 @@ it("reports cancellation during member hashing with the caller's reason", async 
           const getData = entry.getData.bind(entry);
           entry.getData = (writer, options) => {
             controller.abort(reason);
+            interrupted = options?.signal?.aborted === true;
             return getData(writer, options);
           };
         }
@@ -587,6 +594,7 @@ it("reports cancellation during member hashing with the caller's reason", async 
     const failure: unknown = await parse(bytes, {}, controller.signal).catch(
       (cause: unknown) => cause,
     );
+    expect(interrupted).toBe(true);
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     expect(failure).toMatchObject({ reason: "cancelled" });
     expect((failure as ArtifactReaderFailure).cancellation?.reason).toBe(
