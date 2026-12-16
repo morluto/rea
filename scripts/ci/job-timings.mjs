@@ -62,7 +62,9 @@ export async function collectJobTimings({
   );
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(rawPath, stdout, "utf8");
-  const jobs = parseAttemptJobs(stdout, identity);
+  const jobs = parseAttemptJobs(stdout, identity, { requireTotalCount: true });
+  if (jobs.some(({ id }) => !Number.isSafeInteger(id) || id <= 0))
+    throw new Error("GitHub jobs API returned an invalid job ID");
   const report = normalizeReport({ identity, jobs, observedAt });
 
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
