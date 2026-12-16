@@ -74,6 +74,16 @@ const requireMethodBodyBytes = (available: number, required: number): void => {
     );
 };
 
+const admitInstruction = (
+  budget: ManagedDecodeBudget,
+  offset: number,
+  switchCount: number | undefined,
+): void => {
+  budget.admitTransient(256, offset);
+  if (switchCount !== undefined)
+    budget.admitTransient(64 + switchCount * 8, offset);
+};
+
 const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   const first = reader.u8(0);
   if ((first & 3) === 2)
@@ -105,16 +115,6 @@ const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   };
 };
 
-const admitInstruction = (
-  budget: ManagedDecodeBudget,
-  offset: number,
-  switchCount: number | undefined,
-): void => {
-  budget.admitTransient(256, offset);
-  if (switchCount !== undefined)
-    budget.admitTransient(64 + switchCount * 8, offset);
-};
-
 /**
  * A method's decoded CIL, for scans that keep only what they report. Records
  * are admitted as transient against the budget, not retained.
@@ -127,10 +127,12 @@ export const methodInstructions = (
   budget: ManagedDecodeBudget,
 ): {
   readonly instructions: readonly ParsedInstruction[];
+  /** The IL bytes, for operands the records summarise, such as switch tables. */
+  readonly il: Buffer;
   /** Whether every instruction decoded; a method without CIL has none left. */
   readonly scanned: boolean;
 } => {
-  const none = { instructions: [], scanned: true };
+  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
   if (
     rva === 0 ||
     implementation.codeType !== "il" ||
@@ -152,6 +154,7 @@ export const methodInstructions = (
   );
   return {
     instructions: decoded.parsed,
+    il,
     scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
