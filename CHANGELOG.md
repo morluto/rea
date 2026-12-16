@@ -176,11 +176,11 @@
 
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
 
-- Run Apple artifact verification and macOS-gated tests in parallel when runners are available.
-
 - Reserve time to publish full Source tests reports after slower CI runs. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
+
+- Run Apple artifact verification and macOS-gated tests in parallel when runners are available.
 
 - Cancel superseded native MCP registration runs for the same pull request.
 
