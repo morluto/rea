@@ -133,7 +133,6 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
     }
   }
 
-  /** Fallback presentation for callers that receive the provider error directly. */
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const classification: Pick<
       AnalysisErrorOwnPresentation,
@@ -256,7 +255,6 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
       diagnostics,
       options,
     );
-    // Follow the original shared owner as well as a newly supplied cleanup failure.
     withInheritedCleanupOwnership(copied, this);
     if (
       !this.cleanupIncomplete &&
@@ -274,7 +272,6 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
   }
 }
 
-/** Ghidra startup or operation deadline failure. */
 export class GhidraTimeoutError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraTimeoutError");
   constructor(
@@ -286,7 +283,6 @@ export class GhidraTimeoutError extends GhidraSessionError {
   }
 }
 
-/** Ghidra operation stopped by the caller or its owning lifecycle. */
 export class GhidraCancelledError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraCancelledError");
   constructor(
@@ -298,7 +294,6 @@ export class GhidraCancelledError extends GhidraSessionError {
   }
 }
 
-/** Ghidra's owned process or bridge became unavailable. */
 export class GhidraProcessError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraProcessError");
   constructor(
@@ -310,7 +305,6 @@ export class GhidraProcessError extends GhidraSessionError {
   }
 }
 
-/** Ghidra launcher failed before the bridge session became ready. */
 export class GhidraStartError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraStartError");
   constructor(
@@ -322,7 +316,6 @@ export class GhidraStartError extends GhidraSessionError {
   }
 }
 
-/** Ghidra bridge or wire protocol failed. */
 export class GhidraProtocolError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraProtocolError");
   constructor(
@@ -334,7 +327,6 @@ export class GhidraProtocolError extends GhidraSessionError {
   }
 }
 
-/** Ghidra returned a remote operation outcome. */
 export class GhidraRemoteSessionError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraRemoteSessionError");
   constructor(
@@ -346,7 +338,6 @@ export class GhidraRemoteSessionError extends GhidraSessionError {
   }
 }
 
-/** Ghidra checkpoint lifecycle failed. */
 export class GhidraCheckpointError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraCheckpointError");
   constructor(
@@ -358,7 +349,6 @@ export class GhidraCheckpointError extends GhidraSessionError {
   }
 }
 
-/** Ghidra admission rejected the selected target or session. */
 export class GhidraAdmissionSessionError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraAdmissionSessionError");
   constructor(
@@ -370,7 +360,6 @@ export class GhidraAdmissionSessionError extends GhidraSessionError {
   }
 }
 
-/** Ghidra's per-file analysis deadline elapsed. */
 export class GhidraAnalysisTimeoutError extends GhidraSessionError {
   override readonly _tag = providerErrorTag("GhidraAnalysisTimeoutError");
   constructor(
@@ -382,7 +371,6 @@ export class GhidraAnalysisTimeoutError extends GhidraSessionError {
   }
 }
 
-/** Typed lifecycle guards retain compatibility with older hand-built fixtures. */
 export const isGhidraCancelledFailure = (
   failure: GhidraSessionError,
 ): boolean => failure instanceof GhidraCancelledError;
