@@ -257,10 +257,15 @@ export const systemSetupHost = (
             );
             if (retainLinuxHopperTerminalCloses(pendingTerminalCloses, result))
               cleanup.admit(terminalCleanup);
-            if (result.cleanupFailure !== undefined) {
+            if (result.cleanupFailure !== undefined)
               pendingLinuxHopperCleanup.retain(result.cleanupFailure);
+            for (const failure of result.directoryCleanups ?? [])
+              pendingLinuxHopperCleanup.retain(failure);
+            if (
+              result.cleanupFailure !== undefined ||
+              (result.directoryCleanups?.length ?? 0) > 0
+            )
               cleanup.admit(temporaryCleanup);
-            }
             if (result.status === "installed")
               return { status: "installed", launcherPath: result.launcherPath };
             const failure = setupInstallFailure(result.reason, {

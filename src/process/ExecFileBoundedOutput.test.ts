@@ -1,5 +1,5 @@
 import { ChildProcess } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { constants, readdirSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -18,7 +18,6 @@ import {
 
 vi.mock("node:fs/promises", { spy: true });
 
-/** The children file is missing on some Linux hosts. Its absence is a census fact. */
 const linuxChildListAvailable = (): boolean => {
   if (process.platform !== "linux") return false;
   try {
@@ -152,7 +151,7 @@ describe("execFileBoundedOutput", () => {
       .spyOn(fs, "open")
       .mockImplementation(async (path, flags) => {
         expect(path).toBe("/dev/tty");
-        expect(flags).toBe("r+");
+        expect(flags).toBe(constants.O_RDWR | constants.O_NONBLOCK);
         return terminal as never;
       });
     const launch = execFileBoundedOutput("bad\0path", [], {
@@ -368,9 +367,7 @@ describe("bounded command stop facts", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
   );
@@ -407,9 +404,7 @@ describe("bounded command abandoned output", () => {
       if (grandchild !== undefined && Number.isInteger(grandchild))
         try {
           process.kill(grandchild, "SIGKILL");
-        } catch {
-          // The descendant already exited.
-        }
+        } catch {}
     }
   });
 
@@ -442,9 +437,7 @@ describe("bounded command abandoned output", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
   );
@@ -474,11 +467,6 @@ describe("bounded command descendant stop", () => {
     }
   };
 
-  /**
-   * The completion window starts at spawn. Hold that timer until the child
-   * has installed its handler and written this file, then start it. A busy
-   * runner can take longer than the window to reach that line.
-   */
   const execAfterReady = async (
     script: string,
   ): Promise<{
@@ -570,9 +558,7 @@ describe("bounded command descendant stop", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,
@@ -599,9 +585,7 @@ describe("bounded command descendant stop", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,
@@ -628,9 +612,7 @@ describe("bounded command descendant stop", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,
@@ -684,9 +666,7 @@ describe("bounded command descendant stop", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,
@@ -729,9 +709,7 @@ describe("bounded command descendant stop", () => {
         if (leader !== undefined && Number.isInteger(leader))
           try {
             process.kill(leader, "SIGKILL");
-          } catch {
-            // The leader already exited.
-          }
+          } catch {}
       }
     },
     30_000,
@@ -752,8 +730,6 @@ describe("bounded command descendant stop", () => {
         expect(Number.isInteger(grandchild)).toBe(true);
         if (linuxChildListAvailable()) {
           expect(await processHasStopped(grandchild as number)).toBe(true);
-          // An early leader exit can leave some lineage unknown even after
-          // the observed descendant has stopped.
           if (!output.signalDelivered)
             expect(output.censusIncomplete).toBe(true);
         } else expect(output.signalDelivered).toBe(false);
@@ -761,9 +737,7 @@ describe("bounded command descendant stop", () => {
         if (grandchild !== undefined && Number.isInteger(grandchild))
           try {
             process.kill(grandchild, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,

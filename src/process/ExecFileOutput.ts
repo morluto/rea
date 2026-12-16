@@ -33,10 +33,6 @@ type ExecFileOutputOptions = Omit<
    */
   readonly stopSignal?: NodeJS.Signals;
   readonly lifetimePipe?: boolean;
-  /**
-   * Overrides the streams `execFile` captures. A numeric entry is an open
-   * descriptor, used when `stty` must operate on a caller terminal.
-   */
   readonly stdio?: StdioOptions;
 };
 

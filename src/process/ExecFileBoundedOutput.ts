@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeSync } from "node:fs";
+import { constants, readdirSync, readFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { isatty } from "node:tty";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -15,22 +15,10 @@ import {
 } from "./LinuxProcessStat.js";
 
 const STOP_GRACE_MS = 5_000;
-/**
- * Read children on this interval after the stop signal. A handler can fork
- * and exit inside the grace period, and the child list disappears with the
- * parent.
- */
 const DESCENDANT_POLL_MS = 25;
-/** Let a destroyed pipe emit close before the helper resolves on its own. */
 const PIPE_SETTLE_MS = 250;
-/** A package transaction does not approach this many live processes. */
 const MAX_TRACKED_PROCESSES = 256;
 
-/**
- * A new session leads a process group and has no controlling terminal.
- * Package authorization stays in the caller's session so pkexec can open
- * that terminal.
- */
 export const boundedCommandDetached = (
   platform: NodeJS.Platform,
   session: "inherit" | undefined,
@@ -53,52 +41,21 @@ export interface BoundedCommandOutput {
   readonly exitCode: string | number | null;
   readonly stdout: string;
   readonly stderr: string;
-  /**
-   * True when the retained text is not the complete stream. The byte limit
-   * and a pipe destroyed before it ended both set this.
-   */
   readonly outputTruncated: boolean;
-  /** Present only when the completion window stopped the process. */
   readonly stopped?: "timeout";
-  /**
-   * Whether a stop signal reached the process. Present only with `stopped`.
-   * False means the process may still be running.
-   */
   readonly signalDelivered?: boolean;
-  /**
-   * The leader whose exit could not yet be confirmed after a stop.
-   * Absent when that process had already exited or its PID was reused.
-   */
   readonly unfinishedTransaction?: BoundedStopTransaction;
-  /**
-   * Descendants still in the exited leader's group when a pipe stayed open
-   * until the deadline. The leader's exit status stays as it was.
-   */
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
-  /**
-   * True when a stop or an open pipe could not account for every process
-   * that might still be in the transaction.
-   */
   readonly censusIncomplete?: true;
-  /**
-   * The caller terminal stayed open because its close failed. The handle
-   * remains owned until a later close succeeds.
-   */
   readonly terminalClose?: BoundedTerminalClose;
 }
 
-/** A caller-terminal close that did not finish. */
 export interface BoundedTerminalClose {
   readonly handle: OwnedFileHandle<FileHandle>;
   readonly cause: unknown;
-  /**
-   * Present when echo was turned off and could not be restored before the
-   * handle is closed. A later retry applies this `stty -g` value first.
-   */
   readonly restore?: string;
 }
 
-/** Identity of a package transaction whose exit could not yet be confirmed. */
 export interface BoundedStopTransaction {
   readonly pid: number;
   readonly startTime?: string;
@@ -114,10 +71,6 @@ type LinuxProcessObservation =
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable" };
 
-/**
- * ENOENT is absence, including hidepid=2. Any other read failure, and a stat
- * that does not parse, means the process may still be there.
- */
 const readLinuxProcess = (pid: number): LinuxProcessObservation => {
   let text: string;
   try {
@@ -133,18 +86,10 @@ const readLinuxProcess = (pid: number): LinuxProcessObservation => {
     : { kind: "present", stat };
 };
 
-/**
- * A zombie or dead task cannot read the staged archive. `exiting` still can.
- */
 export const linuxTaskHasEnded = (
   lifecycle: LinuxProcessStat["lifecycle"],
 ): boolean => lifecycle === "zombie" || lifecycle === "dead";
 
-/**
- * Whether the recorded transaction process is still that process.
- * A missing start time holds until the pid itself is gone or terminal.
- * A missing pid, a reused pid, and a zombie or dead task have exited.
- */
 export const boundedStopLiveness = (
   transaction: BoundedStopTransaction,
 ): "running" | "exited" | "unreadable" => {
@@ -170,15 +115,9 @@ const killErrno = (cause: unknown): string | undefined =>
 
 interface LinuxChildren {
   readonly pids: readonly number[];
-  /** True when the process is alive but its child list could not be read. */
   readonly unavailable: boolean;
 }
 
-/**
- * Direct children of every thread. The leader's pid lists only the main thread.
- * A missing child list on a process that is still alive is unavailable, not empty.
- * A process that has already exited is an empty list.
- */
 const linuxChildPids = (pid: number): LinuxChildren => {
   let tasks: readonly string[];
   try {
@@ -197,13 +136,9 @@ const linuxChildPids = (pid: number): LinuxChildren => {
       if (killErrno(cause) !== "ENOENT") unavailable = true;
       else {
         try {
-          // The process task directory can still exist after this thread
-          // has exited. Only a present thread with no child list is unreadable.
           readdirSync(`/proc/${pid}/task/${task}`);
           unavailable = true;
-        } catch {
-          // That thread exited while its child list was being read.
-        }
+        } catch {}
       }
       continue;
     }
@@ -216,10 +151,6 @@ const linuxChildPids = (pid: number): LinuxChildren => {
   return { pids: [...children], unavailable };
 };
 
-/**
- * The live Linux tree, captured while the leader still exists. Later signals
- * use these start times so a reused pid is not signalled.
- */
 interface TrackedTree {
   readonly members: readonly TrackedProcess[];
   readonly capped: boolean;
@@ -263,11 +194,6 @@ const processIdentity = (
   return observation.stat.startTime === member.startTime ? "same" : "gone";
 };
 
-/**
- * The recorded leader is still that process, or its pid is still gone.
- * An unreadable leader is not proof of either, so its group is not adopted.
- * A pid that now belongs to a different process is a new group.
- */
 const originalLinuxGroup = (
   leader: TrackedProcess | undefined,
 ): "original" | "foreign" | "unreadable" => {
@@ -288,7 +214,6 @@ const combineStop = (left: StopOutcome, right: StopOutcome): StopOutcome => {
   return "gone";
 };
 
-/** A process that disappeared between the identity check and the signal is gone. */
 const killPid = (pid: number, signalName: NodeJS.Signals): StopOutcome => {
   try {
     process.kill(pid, signalName);
@@ -298,10 +223,6 @@ const killPid = (pid: number, signalName: NodeJS.Signals): StopOutcome => {
   }
 };
 
-/**
- * SIGKILL every member that still has its captured start time.
- * `refused` means at least one matching process could not be signalled.
- */
 const killTrackedProcesses = (
   tracked: readonly TrackedProcess[],
 ): StopOutcome => {
@@ -318,10 +239,6 @@ const killTrackedProcesses = (
   return outcome;
 };
 
-/**
- * Children of processes that are still the captured identity. New children
- * keep the start time read on this pass.
- */
 const livingDescendants = (
   tracked: readonly TrackedProcess[],
 ): {
@@ -364,7 +281,6 @@ const livingDescendants = (
   return { members, capped, lineageUnknown };
 };
 
-/** Add children observed while a tracked parent is still that process. */
 const mergeTrackedDescendants = (current: TrackedTree): TrackedTree => {
   const found = livingDescendants(current.members);
   const seen = new Set(current.members.map((member) => member.pid));
@@ -379,7 +295,6 @@ const mergeTrackedDescendants = (current: TrackedTree): TrackedTree => {
   };
 };
 
-/** Other members of this process group. The leader pid is already tracked. */
 const linuxGroupMembers = (
   leaderPid: number,
   seen: ReadonlySet<number>,
@@ -420,11 +335,6 @@ const linuxGroupMembers = (
   return { members, capped, lineageUnknown };
 };
 
-/**
- * Members of the original group. The leader is read again after the scan.
- * A pid that was reused while `/proc` was being read is a new session, and
- * the members found on that pass are left alone.
- */
 const linuxGroupOfOriginalLeader = (
   leader: TrackedProcess | undefined,
   leaderPid: number,
@@ -454,13 +364,6 @@ const linuxGroupOfOriginalLeader = (
   return group;
 };
 
-/**
- * Stop the original tree, descendants born during the grace period, and
- * processes that remain in the leader's group. The group is kept only when
- * the leader pid is still that process, or is still gone, after the scan.
- * Every signal checks the captured start time again so a reused pid is left
- * alone.
- */
 const stopLinuxTree = (
   leaderPid: number,
   tracked: readonly TrackedProcess[],
@@ -488,8 +391,6 @@ const stopLinuxTree = (
         group.lineageUnknown,
     };
   };
-  // Record children before SIGKILL. A detached worker is reparented once
-  // its parent dies, and then neither the child list nor the old group sees it.
   const first = discover(tracked);
   const leaderIdentity =
     leader === undefined ? "gone" : processIdentity(leader);
@@ -514,7 +415,6 @@ const stopLinuxTree = (
 const leaderHasExited = (child: ChildProcess): boolean =>
   child.exitCode !== null || child.signalCode !== null;
 
-/** True when a later SIGKILL may still have a process to stop. */
 const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
   if (tracked.lineageUnknown || tracked.capped) return true;
   const stillTracked = (member: TrackedProcess): boolean =>
@@ -537,7 +437,6 @@ const survivorsRemain = (leaderPid: number, tracked: TrackedTree): boolean => {
   );
 };
 
-/** Signal the group while its leader is unreaped, then the leader itself. */
 const signalLeader = (
   child: ChildProcess,
   signalName: NodeJS.Signals,
@@ -548,11 +447,8 @@ const signalLeader = (
     try {
       process.kill(-pid, signalName);
       return true;
-    } catch {
-      // The leader left its group. It is still the direct child.
-    }
+    } catch {}
   try {
-    // EPERM is emitted as an error event and returns false. EINVAL throws.
     return child.kill(signalName);
   } catch {
     return false;
@@ -582,12 +478,6 @@ interface StopRetention {
   readonly censusIncomplete?: true;
 }
 
-/**
- * The leader has exited and a pipe is still open. Record group members whose
- * start times were read on this pass. The leader's child list is gone, so a
- * detached worker that still holds the pipe is outside that group. The census
- * stays incomplete, and those members are not signalled.
- */
 const descendantsOfExitedLeader = (
   leaderPid: number,
   leader: TrackedProcess | undefined,
@@ -622,8 +512,6 @@ const retainedStopProcesses = (
     if (processIdentity(member) === "gone") return [];
     return [{ pid: member.pid, startTime: member.startTime }];
   });
-  // hidepid=2 hides another user's process as ENOENT. The child handle is
-  // still owned until it exits, so that ENOENT is not an exit.
   const leaderHidden =
     leaderStillOwned &&
     pid !== undefined &&
@@ -692,9 +580,6 @@ const armBoundedStop = (
     clearTimeout(grace);
     clearTimeout(abandon);
     clearInterval(descendantWatch);
-    // process.kill returning success only queues the signal. A task in
-    // uninterruptible sleep stays alive with SIGKILL pending, so a delivered
-    // stop uses the same liveness record as a refused stop.
     const retention =
       stopped === "timeout"
         ? retainedStopProcesses(child.pid, tracked, !leaderHasExited(child))
@@ -709,9 +594,6 @@ const armBoundedStop = (
   };
   const releasePipes = (): void => {
     abandon = setTimeout(() => {
-      // Destroying an open pipe drops bytes that were not read. The result
-      // has to say the excerpt is incomplete, including when the leader
-      // already exited and a descendant still holds the pipe.
       if (streamOpen(child.stdout) || streamOpen(child.stderr))
         outputAbandoned = true;
       child.stdout?.destroy();
@@ -722,9 +604,6 @@ const armBoundedStop = (
   };
   const stop = (): void => {
     if (stopped !== undefined) return;
-    // The command already finished. Draining output is not a timeout stop,
-    // and the leader pid must not be signalled after it can be reused.
-    // An open pipe still belongs to a descendant that can read the archive.
     if (leaderHasExited(child)) {
       if (
         HOST_PLATFORM.platform === "linux" &&
@@ -787,9 +666,6 @@ const armBoundedStop = (
         if (outcome === "refused") signalDelivered = false;
         else if (outcome === "stopped") signalDelivered = true;
       } else if (tracked.lineageUnknown || tracked.capped) {
-        // The leader was not enrolled, so the tree walk never ran. Its
-        // census is still incomplete. SIGKILL can stop the leader, and the
-        // undelivered result keeps the staging directory.
         signalLeader(child, "SIGKILL");
         signalDelivered = false;
       } else if (signalLeader(child, "SIGKILL")) signalDelivered = true;
@@ -801,8 +677,6 @@ const armBoundedStop = (
   return {
     leaderClosed(exitCode: string | number | null): void {
       if (settled) return;
-      // The leader's pipes can close while a descendant is still running.
-      // The grace kill stays armed until that descendant is stopped.
       if (
         stopped === "timeout" &&
         grace !== undefined &&
@@ -816,21 +690,14 @@ const armBoundedStop = (
   };
 };
 
-/**
- * Drain both streams while retaining bounded head and tail evidence.
- *
- * `timeoutMs` stops the process group when the command leads one, and
- * otherwise stops the command itself. `0` and omission wait
- * for the process to exit. A delay above Node's timer maximum is refused,
- * because Node would schedule it as 1 ms. A caller abort is not a stop, so
- * this helper does not accept one.
- */
 const openCallerTerminal = async (
   relay: boolean,
 ): Promise<OwnedFileHandle<FileHandle> | undefined> => {
   if (!relay) return undefined;
   try {
-    return new OwnedFileHandle(await open("/dev/tty", "r+"));
+    return new OwnedFileHandle(
+      await open("/dev/tty", constants.O_RDWR | constants.O_NONBLOCK),
+    );
   } catch {
     return undefined;
   }
@@ -875,7 +742,6 @@ const prepareCallerTerminal = async (
   return applied.code === 0 ? saved.stdout : undefined;
 };
 
-/** Put a saved `stty -g` value back on an open caller terminal. */
 export const restoreTerminalMode = async (
   fd: number,
   saved: string,
@@ -914,17 +780,7 @@ export const execFileBoundedOutput = (
     readonly env: Readonly<NodeJS.ProcessEnv>;
     readonly limit: number;
     readonly timeoutMs?: number;
-    /**
-     * Stay in the caller's session so a controlling terminal remains.
-     * The default starts a new session. That session leads a process group
-     * and has no controlling terminal.
-     */
     readonly session?: "inherit";
-    /**
-     * Copy this command's output to the caller's terminal as the bytes
-     * arrive. The command's own wrapper reads that terminal. Stdin stays
-     * closed here so this process does not put the terminal into raw mode.
-     */
     readonly relayTerminal?: boolean;
   },
 ): Promise<BoundedCommandOutput> => {
@@ -974,7 +830,7 @@ export const execFileBoundedOutput = (
           try {
             writeSync(terminal.handle.fd, chunk);
           } catch {
-            // The terminal went away. Captured output remains the record.
+            return;
           }
         };
         child.stdout.on("data", (chunk: Buffer) => {
@@ -1019,7 +875,6 @@ export const execFileBoundedOutput = (
             });
           })();
         });
-        // child.kill() emits EPERM. That is a refused stop, not a launch failure.
         child.on("error", (error: NodeJS.ErrnoException) => {
           if (error.syscall !== "kill") spawnError = error;
         });

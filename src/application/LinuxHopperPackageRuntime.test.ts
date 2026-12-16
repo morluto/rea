@@ -421,15 +421,21 @@ describe("Linux Hopper package runtime", () => {
       ).toMatchObject({ status });
       expect(command).toHaveBeenCalledTimes(packageCalls);
       expect(inspect).toHaveBeenCalledTimes(inspections.length);
-      if (packageCalls > debCommands)
-        expect(command.mock.calls[debCommands]?.slice(0, 2)).toEqual(
-          packageInvocation(
-            "apt-get",
-            ["install", "-y", "libpython3.14"],
-            process.getuid?.() === 0,
-            await interactiveCaller(),
-          ),
+      if (packageCalls > debCommands) {
+        const expected = packageInvocation(
+          "apt-get",
+          ["install", "-y", "libpython3.14"],
+          process.getuid?.() === 0,
+          await interactiveCaller(),
         );
+        const actual = command.mock.calls[debCommands];
+        expect(actual?.[0]).toBe(expected[0]);
+        const actualArgs = actual?.[1] ?? [];
+        if (process.getuid?.() !== 0 && (await interactiveCaller())) {
+          expect(actualArgs.slice(0, expected[1].length)).toEqual(expected[1]);
+          expect(actualArgs).toHaveLength(expected[1].length + 1);
+        } else expect(actualArgs).toEqual(expected[1]);
+      }
     } finally {
       try {
         await host.close?.();
@@ -846,9 +852,7 @@ finally:
         if (Number.isInteger(child))
           try {
             process.kill(child, "SIGKILL");
-          } catch {
-            // The descendant already exited.
-          }
+          } catch {}
       }
     },
     30_000,

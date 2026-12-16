@@ -58,16 +58,6 @@ import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLaunch
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
-/**
- * Stop a package transaction that is still running after 15 minutes.
- * Hopper downloads use the same bound. A missing polkit agent or a held
- * dpkg lock must not wait without a bound. GNU timeout sends KILL after the
- * same grace. A non-root install runs that timeout on a pseudo-terminal, so
- * pkexec can open a controlling terminal without joining the caller's
- * foreground process group. Ctrl+C then cancels the wait and does not signal
- * the transaction. pkexec's program stays the package manager, so polkit
- * still authorizes that path rather than timeout.
- */
 const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
 const PACKAGE_STOP_GRACE_SECONDS = 5;
 const SUPPORTED_RELEASE_ARCHITECTURE: NodeJS.Architecture = "x64";
@@ -200,40 +190,21 @@ export interface LinuxPackageInstallFailure {
   readonly stdout: string;
   readonly stderr: string;
   readonly outputTruncated: boolean;
-  /**
-   * Present when the completion window ended the transaction. `signalDelivered`
-   * is false when the privileged process could not be signalled and may still
-   * be running.
-   */
   readonly completionWindow?: {
     readonly timeoutMs: number;
     readonly signalDelivered: boolean;
   };
-  /**
-   * The leader that was still this process when the stop was not delivered.
-   * Present only for that undelivered stop.
-   */
   readonly unfinishedTransaction?: BoundedStopTransaction;
-  /**
-   * Processes other than the leader that may still read the staged archive.
-   * Present when a pipe stayed open after the leader exited, or when a stop
-   * left a recorded worker running.
-   */
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
-  /**
-   * True when that stop could not see every process that might still read
-   * the staged archive.
-   */
   readonly censusIncomplete?: true;
 }
 
-/** Processes that may still read the staged archive after the package command. */
 interface PackageArchiveHold {
   readonly unfinishedTransaction?: BoundedStopTransaction;
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
   readonly censusIncomplete?: true;
-  /** Caller terminals whose close failed. Each handle stays owned. */
   readonly terminalCloses?: readonly BoundedTerminalClose[];
+  readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
 }
 
 type LinuxPackageCommandOutcome =
@@ -248,7 +219,6 @@ export type LinuxPackageInstallOutcome =
   | ({
       readonly status: "cancelled";
       readonly cause: unknown;
-      /** Present when the completion window had already ended that transaction. */
       readonly failure?: LinuxPackageInstallFailure;
     } & PackageArchiveHold)
   | ({
@@ -322,6 +292,7 @@ export type LinuxHopperInstallResult =
   | ({ readonly status: "installed"; readonly launcherPath: string } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
       readonly terminalCloses?: readonly BoundedTerminalClose[];
+      readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
     })
   | ({
       readonly status: "failed";
@@ -351,26 +322,15 @@ export type LinuxHopperInstallResult =
     } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
       readonly terminalCloses?: readonly BoundedTerminalClose[];
+      readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
     });
 
 export interface LinuxHopperTemporaryCleanupFailure {
   readonly path: string;
   readonly reason: string;
-  /**
-   * `transaction-exit` means a package command may still read this directory.
-   * Cleanup removes it once every recorded process has exited and the census
-   * was complete. An incomplete census keeps the directory. Without a recorded
-   * process, cleanup keeps the directory.
-   */
   readonly retainUntil?: "transaction-exit";
-  /** The leader recorded for a `transaction-exit` hold. */
   readonly transaction?: BoundedStopTransaction;
-  /** Descendants that can still read the directory after the leader exits. */
   readonly descendants?: readonly BoundedStopTransaction[];
-  /**
-   * The stop could not see every process that might still read this directory.
-   * A recorded leader's exit does not release the directory.
-   */
   readonly censusIncomplete?: true;
 }
 
@@ -424,7 +384,6 @@ export class LinuxHopperTemporaryCleanupOwner {
   }
 }
 
-/** Own caller terminals whose close failed until a later close succeeds. */
 export class LinuxHopperTerminalCloseOwner {
   readonly #pending: BoundedTerminalClose[] = [];
 
@@ -460,7 +419,6 @@ export class LinuxHopperTerminalCloseOwner {
   }
 }
 
-/** Keep failed terminal closes on the setup cleanup owner. */
 export const retainLinuxHopperTerminalCloses = (
   owner: LinuxHopperTerminalCloseOwner,
   result: { readonly terminalCloses?: readonly BoundedTerminalClose[] },
@@ -572,9 +530,16 @@ const attachTerminalCloses = (
   hold: PackageArchiveHold | undefined,
 ): LinuxHopperInstallResult => {
   const terminalCloses = hold?.terminalCloses;
-  if (terminalCloses === undefined || terminalCloses.length === 0)
-    return result;
-  return { ...result, terminalCloses };
+  const directoryCleanups = hold?.directoryCleanups;
+  return {
+    ...result,
+    ...(terminalCloses === undefined || terminalCloses.length === 0
+      ? {}
+      : { terminalCloses }),
+    ...(directoryCleanups === undefined || directoryCleanups.length === 0
+      ? {}
+      : { directoryCleanups }),
+  };
 };
 
 const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
@@ -591,14 +556,12 @@ const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
   ...(hold.terminalCloses === undefined || hold.terminalCloses.length === 0
     ? {}
     : { terminalCloses: hold.terminalCloses }),
+  ...(hold.directoryCleanups === undefined ||
+  hold.directoryCleanups.length === 0
+    ? {}
+    : { directoryCleanups: hold.directoryCleanups }),
 });
 
-/**
- * Keep the staged archive while a recorded process can still read it, or
- * while the census could not see every process. Delivery of the completion
- * window does not drop a hold this failure still reports. A hold from an
- * earlier command stays. An empty hold does not need the directory.
- */
 const retainedStagingCleanup = (
   result: LinuxHopperInstallResult,
   path: string,
@@ -903,7 +866,19 @@ const mergeArchiveHold = (
       ? { censusIncomplete: true as const }
       : {}),
     ...terminalClosesSpread(left, right),
+    ...directoryCleanupsSpread(left, right),
   };
+};
+
+const directoryCleanupsSpread = (
+  ...holds: readonly PackageArchiveHold[]
+): {
+  readonly directoryCleanups?: readonly LinuxHopperTemporaryCleanupFailure[];
+} => {
+  const directoryCleanups = holds.flatMap(
+    (hold) => hold.directoryCleanups ?? [],
+  );
+  return directoryCleanups.length === 0 ? {} : { directoryCleanups };
 };
 
 const terminalClosesSpread = (
@@ -927,6 +902,7 @@ const withPriorHold = (
   ...outcome,
   ...holdSpread(prior),
   ...terminalClosesSpread(prior, outcome),
+  ...directoryCleanupsSpread(prior, outcome),
 });
 
 const installSystemPackage = async (
@@ -958,10 +934,6 @@ const installSystemPackage = async (
     interactive,
   )) {
     if (isAborted(signal)) return withPriorHold(cancelled(), hold);
-    // The completion window is the only stop. Caller cancellation does not
-    // signal a running transaction, because interrupting dpkg can leave
-    // configured state partial. A hold from an earlier command stays when
-    // this command fails or the caller has aborted.
     const result = await runPackageManagerCommand(command, environment, signal);
     if (result.status !== "installed") return withPriorHold(result, hold);
     hold = mergeArchiveHold(hold, result);
@@ -1057,19 +1029,8 @@ const pythonInspectionFailure = (
 interface PackageCommand {
   readonly executable: string;
   readonly args: readonly string[];
-  /** True when GNU timeout owns the deadline, including after this process exits. */
   readonly completionBounded: boolean;
-  /**
-   * True when timeout runs as root and can signal the package manager.
-   * A non-root command runs timeout as the user. After pkexec, the package
-   * manager is root, and timeout cannot signal it. Status 124 does not
-   * confirm that stop.
-   */
   readonly privilegedStop: boolean;
-  /**
-   * Copy the command's output to the caller's terminal as it arrives, and
-   * read that terminal for the pseudo-terminal session.
-   */
   readonly relayTerminal?: boolean;
 }
 
@@ -1094,15 +1055,6 @@ const timeoutCommand = (
 const posixShellQuote = (value: string): string =>
   `'${value.replaceAll("'", `'\\''`)}'`;
 
-/**
- * script sets a terminal stdin to raw mode and copies a typed Ctrl+C into
- * the package session. It also turns a SIGINT delivered to itself into
- * SIGTERM for that session. This shell feeds script from a pipe and runs
- * it in its own session. The parent process turns echo off and restores it,
- * including after this shell is killed: a trapped signal does not run until
- * setsid returns, and the grace kill can arrive first. Arguments passed as
- * $1 are single-quoted and are not evaluated as shell syntax.
- */
 export const linuxPackageTerminalShell = [
   'trap "" INT QUIT',
   "tty=/dev/tty",
@@ -1115,19 +1067,14 @@ export const linuxPackageTerminalShell = [
   "    fi",
   '    wait "$reader" 2>/dev/null',
   "  fi",
-  '  if [ "${dir_owned-}" = yes ] && [ -n "${dir-}" ]; then rm -rf "$dir"; fi',
   "}",
   "finish() { cleanup; exit 143; }",
   "trap cleanup EXIT",
   "trap finish TERM HUP",
   "status=0",
-  'if [ -n "${2-}" ]; then',
-  "  dir=$2",
-  '  mkdir -p "$dir" || status=125',
-  "else",
-  "  dir=$(mktemp -d) || status=125",
-  '  if [ "$status" -eq 0 ]; then dir_owned=yes; fi',
-  "fi",
+  'if [ -z "${2-}" ]; then exit 125; fi',
+  "dir=$2",
+  'mkdir -p "$dir" || exit 125',
   'if [ "$status" -eq 0 ]; then',
   "  fifo=$dir/in",
   '  mkfifo "$fifo" || status=125',
@@ -1142,17 +1089,10 @@ export const linuxPackageTerminalShell = [
   'exit "$status"',
 ].join("\n");
 
-/**
- * Run the bounded package command on a pseudo-terminal. The outer shell
- * ignores SIGINT and does not give `script` the caller terminal as stdin.
- */
 const terminalAuthorizedCommand = (
   executable: string,
   args: readonly string[],
 ): PackageCommand => {
-  // --foreground keeps pkexec in the pseudo-terminal's foreground group so
-  // the password prompt can read that terminal. script is in another
-  // session, so the caller's Ctrl+C is not delivered to it.
   const bounded = timeoutCommand("pkexec", [executable, ...args], true);
   const inner = [bounded.executable, ...bounded.args]
     .map(posixShellQuote)
@@ -1166,10 +1106,6 @@ const terminalAuthorizedCommand = (
   };
 };
 
-/**
- * Open the caller terminal once. A failed close stays with the handle so
- * setup can retry it. Absence is only a failure to open.
- */
 export const callerTerminalAvailable = async (): Promise<
   | { readonly available: false }
   | { readonly available: true; readonly terminalClose?: BoundedTerminalClose }
@@ -1203,13 +1139,7 @@ const withPackagePrivilege = (
   interactive: boolean,
 ): PackageCommand => {
   if (isRoot) return timeoutCommand(executable, args);
-  // Without a caller terminal, pkexec can still use a desktop agent or an
-  // existing grant. The script wrapper would fail before that authorization.
   if (!interactive) return unprivilegedPackageCommand(executable, args);
-  // pkexec authorizes the package manager, not timeout. Its text agent opens
-  // the controlling terminal of its own session. That session is a
-  // pseudo-terminal fed from a pipe, so a typed Ctrl+C is not delivered to
-  // the install.
   return terminalAuthorizedCommand(executable, args);
 };
 
@@ -1234,23 +1164,39 @@ const runPackageManagerCommand = async (
   | Extract<LinuxPackageInstallOutcome, { status: "cancelled" }>
 > => {
   if (isAborted(signal)) return { status: "cancelled", cause: signal.reason };
-  const output = await execFileBoundedOutput(command.executable, command.args, {
-    env: environment,
-    limit: PACKAGE_MANAGER_OUTPUT_BYTES,
-    timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
-    // The helper reads the caller's terminal itself. A new session would
-    // leave it unable to take the password, and Ctrl+C would no longer
-    // reach the caller's foreground group.
-    ...(command.relayTerminal === true
-      ? { session: "inherit" as const, relayTerminal: true }
-      : {}),
-  });
-  // A transaction that exits 0 finished. A timeout that races that exit
-  // does not replace the successful result. A descendant or an incomplete
-  // census still keeps the staged archive.
-  // GNU timeout can report 124 when its immediate child exits with workers
-  // still running. SIGKILL or 137 can mean the wrapper itself was stopped.
-  // Without our own stop observation the archive may still be in use.
+  const relayDirectory =
+    command.relayTerminal === true
+      ? await mkdtemp(join(tmpdir(), "rea-hopper-tty-"))
+      : undefined;
+  let relayDirectoryFailure: LinuxHopperTemporaryCleanupFailure | undefined;
+  let output;
+  try {
+    output = await execFileBoundedOutput(
+      command.executable,
+      relayDirectory === undefined
+        ? command.args
+        : [...command.args, relayDirectory],
+      {
+        env: environment,
+        limit: PACKAGE_MANAGER_OUTPUT_BYTES,
+        timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+        ...(command.relayTerminal === true
+          ? { session: "inherit" as const, relayTerminal: true }
+          : {}),
+      },
+    );
+  } finally {
+    if (relayDirectory !== undefined) {
+      try {
+        await rm(relayDirectory, { recursive: true, force: true });
+      } catch (cause: unknown) {
+        relayDirectoryFailure = {
+          path: relayDirectory,
+          reason: errorMessage(cause),
+        };
+      }
+    }
+  }
   const unconfirmedWrappedStop =
     command.completionBounded &&
     output.stopped === undefined &&
@@ -1271,20 +1217,17 @@ const runPackageManagerCommand = async (
     ...(output.terminalClose === undefined
       ? {}
       : { terminalCloses: [output.terminalClose] }),
+    ...(relayDirectoryFailure === undefined
+      ? {}
+      : { directoryCleanups: [relayDirectoryFailure] }),
   });
   if (output.exitCode === 0) return { status: "installed", ...archiveHold };
   const windowElapsed =
     output.stopped === "timeout" ||
     (command.completionBounded && output.exitCode === 124);
-  // A transaction that already produced its own exit status keeps that
-  // failure. Caller cancellation replaces only a process the window ended.
   const ownStatus =
     typeof output.exitCode === "number" &&
     !(command.completionBounded && output.exitCode === 124);
-  // An explicit miss means the privileged process may still be running.
-  // Omission is not that miss: the caller can still cancel.
-  // An unprivileged timeout can exit 124 after signalling pkexec while the
-  // root package manager keeps running. That status does not confirm a stop.
   const stopConfirmed =
     output.stopped === "timeout"
       ? output.signalDelivered === true
@@ -1318,6 +1261,7 @@ const runPackageManagerCommand = async (
 
 const processHold = ({
   terminalCloses: _terminalCloses,
+  directoryCleanups: _directoryCleanups,
   ...process
 }: PackageArchiveHold): PackageArchiveHold => process;
 
