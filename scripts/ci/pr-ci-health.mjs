@@ -537,8 +537,10 @@ async function listOpenPullRequests({ requestGet, identity }) {
     (rows) =>
       rows.map((raw) => {
         const pull = normalizePullRequest(raw, identity);
-        if (seen.has(pull.number)) repeated.add(pull.number);
-        seen.add(pull.number);
+        if (pull.number !== null) {
+          if (seen.has(pull.number)) repeated.add(pull.number);
+          else seen.add(pull.number);
+        }
         const createdAtMs = parseGitHubTimestamp(pull.createdAt);
         if (!Number.isFinite(createdAtMs)) completeDates = false;
         return { pull, createdAtMs };
@@ -548,7 +550,7 @@ async function listOpenPullRequests({ requestGet, identity }) {
     ? inventory
     : {
         ...inventory,
-        // Neither observation is authoritative if a head or draft state changed between pages.
+        // A repeated number can carry conflicting snapshots of the same PR.
         items: inventory.items.filter(({ pull }) => !repeated.has(pull.number)),
         complete: false,
         error: inventory.error ?? "pull_request_page_malformed",

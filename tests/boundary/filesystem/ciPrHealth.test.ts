@@ -904,3 +904,26 @@ it("quarantines overlapping PR pages while retaining unrelated candidates", asyn
     "deferred",
   ]);
 });
+
+it("keeps PR observations with unknown numbers separate", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (!endpoint.includes("/pulls?")) return { workflow_runs: [] };
+    return [
+      rawPull(65, { number: null, mergeable: true }),
+      rawPull(66, { number: null, mergeable: true }),
+    ];
+  });
+  expect(report.scan.pullRequestInventoryComplete).toBe(true);
+  expect(report.pullRequests).toMatchObject([
+    {
+      number: null,
+      head: { ref: "feature-65" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+    {
+      number: null,
+      head: { ref: "feature-66" },
+      ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
+    },
+  ]);
+});
