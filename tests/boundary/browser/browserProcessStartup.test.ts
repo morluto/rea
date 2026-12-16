@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { processTest as it, waitForExit } from "../../support/process/processFixture.js";
+import {
+  processTest as it,
+  waitForExit,
+} from "../../support/process/processFixture.js";
 
 import {
   BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS,
@@ -61,9 +64,14 @@ describe("browser process startup", () => {
     }
   });
 
-  it("classifies signal termination instead of timing out", async ({ processes }) => {
+  it("classifies signal termination instead of timing out", async ({
+    processes,
+  }) => {
     const root = await temporaryRoot();
-    const child = processes.spawn(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"]);
+    const child = processes.spawn(process.execPath, [
+      "-e",
+      "process.kill(process.pid, 'SIGTERM')",
+    ]);
 
     const failure = await waitForBrowserDevtoolsPort({
       child,
@@ -97,7 +105,9 @@ describe("browser process startup", () => {
       });
     };
     for (const contents of ["1e3\n/browser", "\n9222\n/browser"])
-      await expect(readPort(contents)).rejects.toMatchObject({ failure: "timeout" });
+      await expect(readPort(contents)).rejects.toMatchObject({
+        failure: "timeout",
+      });
     await expect(readPort("9222\r\n/browser")).resolves.toBe(9222);
   });
 
@@ -121,7 +131,9 @@ describe("browser process startup", () => {
     });
   });
 
-  it("names the owner's deadline when a caller omits one", async ({ processes }) => {
+  it("names the owner's deadline when a caller omits one", async ({
+    processes,
+  }) => {
     const root = await temporaryRoot();
     const child = processes.spawn(process.execPath, [
       "-e",
@@ -141,7 +153,9 @@ describe("browser process startup", () => {
       failure: "exited",
       startupTimeoutMs: BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS,
     });
-    expect(String(failure)).toContain(`timeoutMs=${String(BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS)}`);
+    expect(String(failure)).toContain(
+      `timeoutMs=${String(BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS)}`,
+    );
   });
 
   it("keeps a terminal startup outcome observed during a valid port read", async () => {
