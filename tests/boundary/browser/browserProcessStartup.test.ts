@@ -5,10 +5,7 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  processTest as it,
-  waitForExit,
-} from "../../support/process/processFixture.js";
+import { processTest as it, waitForExit } from "../../support/process/processFixture.js";
 
 import {
   BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS,
@@ -64,14 +61,9 @@ describe("browser process startup", () => {
     }
   });
 
-  it("classifies signal termination instead of timing out", async ({
-    processes,
-  }) => {
+  it("classifies signal termination instead of timing out", async ({ processes }) => {
     const root = await temporaryRoot();
-    const child = processes.spawn(process.execPath, [
-      "-e",
-      "process.kill(process.pid, 'SIGTERM')",
-    ]);
+    const child = processes.spawn(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"]);
 
     const failure = await waitForBrowserDevtoolsPort({
       child,
@@ -91,19 +83,22 @@ describe("browser process startup", () => {
     });
   });
 
-  it("ignores nondecimal DevTools port text", async () => {
+  it("checks only the first DevTools port line and accepts CRLF", async () => {
     const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
-    await writeFile(activePortPath, "1e3\n/devtools/browser/fixture");
-    await expect(
-      waitForBrowserDevtoolsPort({
+    const readPort = async (contents: string) => {
+      await writeFile(activePortPath, contents);
+      return waitForBrowserDevtoolsPort({
         child: new ChildProcess(),
         executable: process.execPath,
         activePortPath,
         stderr: () => "",
-        timeoutMs: 50,
+        timeoutMs: 100,
         pollIntervalMs: 5,
-      }),
-    ).rejects.toMatchObject({ failure: "timeout" });
+      });
+    };
+    for (const contents of ["1e3\n/browser", "\n9222\n/browser"])
+      await expect(readPort(contents)).rejects.toMatchObject({ failure: "timeout" });
+    await expect(readPort("9222\r\n/browser")).resolves.toBe(9222);
   });
 
   it("reports bounded timeout diagnostics", async () => {
@@ -126,9 +121,7 @@ describe("browser process startup", () => {
     });
   });
 
-  it("names the owner's deadline when a caller omits one", async ({
-    processes,
-  }) => {
+  it("names the owner's deadline when a caller omits one", async ({ processes }) => {
     const root = await temporaryRoot();
     const child = processes.spawn(process.execPath, [
       "-e",
@@ -148,9 +141,7 @@ describe("browser process startup", () => {
       failure: "exited",
       startupTimeoutMs: BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS,
     });
-    expect(String(failure)).toContain(
-      `timeoutMs=${String(BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS)}`,
-    );
+    expect(String(failure)).toContain(`timeoutMs=${String(BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS)}`);
   });
 
   it("keeps a terminal startup outcome observed during a valid port read", async () => {
