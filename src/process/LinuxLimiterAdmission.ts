@@ -24,7 +24,10 @@ import {
 } from "./LinuxResourceLimits.js";
 
 export const PRLIMIT_COMMAND_ENV = "REA_TSHARK_PRLIMIT_COMMAND";
-export const PCAP_LIMITER_REMEDIATION = `Check that ${PRLIMIT_COMMAND_ENV} (default /usr/bin/prlimit) names an absolute, executable util-linux prlimit.`;
+export const linuxLimiterRemediation = (configurationKey: string): string =>
+  `Check that ${configurationKey} (default /usr/bin/prlimit) names an absolute, executable util-linux prlimit.`;
+export const PCAP_LIMITER_REMEDIATION =
+  linuxLimiterRemediation(PRLIMIT_COMMAND_ENV);
 export type LimiterProbe = (
   selected: ArtifactCommandPath,
   arguments_: string[],
@@ -35,6 +38,8 @@ export type LimiterProbe = (
 
 export const prepareLinuxLimiter = async (admission: {
   readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly configurationKey: string;
+  readonly subject: string;
   readonly resources: ArtifactAnalysisResources;
   readonly probe: LimiterProbe;
   readonly signal?: AbortSignal | undefined;
@@ -48,12 +53,14 @@ export const prepareLinuxLimiter = async (admission: {
   readonly arguments: string[];
 }> => {
   const { environment, resources, probe, signal, operation } = admission;
-  const configured = environment[PRLIMIT_COMMAND_ENV] ?? "/usr/bin/prlimit";
+  const { configurationKey } = admission;
+  const remediation = linuxLimiterRemediation(configurationKey);
+  const configured = environment[configurationKey] ?? "/usr/bin/prlimit";
   let probeFailure: AnalysisError | undefined;
   let capturedOutput: AnalysisCapturedOutput | undefined;
   try {
     if (!isAbsolute(configured))
-      throw new Error(`${PRLIMIT_COMMAND_ENV} must be absolute.`);
+      throw new Error(`${configurationKey} must be absolute.`);
     const selection = await selectArtifactCommandPath(configured, signal);
     if (!(await stat(selection.resolvedPath)).isFile())
       throw new Error("The selected limiter is not a regular file.");
@@ -108,8 +115,7 @@ export const prepareLinuxLimiter = async (admission: {
     if (signal?.aborted === true && !(cause instanceof AnalysisError))
       throw cancelledBy(operation, signal);
     if (cause instanceof AnalysisError) throw cause;
-    const reason =
-      "Cannot establish the selected Linux resource limiter before processing capture bytes.";
+    const reason = `Cannot establish the selected Linux resource limiter before ${admission.subject}.`;
     throw new AnalysisCapabilityUnavailableError(
       admission.provider,
       operation,
@@ -119,11 +125,11 @@ export const prepareLinuxLimiter = async (admission: {
         capturedOutput: probeFailure?.capturedOutput ?? capturedOutput,
         diagnostics: {
           ...probeFailure?.diagnostics,
-          configuration_key: PRLIMIT_COMMAND_ENV,
+          configuration_key: configurationKey,
           configured,
         },
-        userMessage: `${reason} (${errorMessage(cause)}) ${PCAP_LIMITER_REMEDIATION}`,
-        remediationAction: PCAP_LIMITER_REMEDIATION,
+        userMessage: `${reason} (${errorMessage(cause)}) ${remediation}`,
+        remediationAction: remediation,
       },
     );
   }

@@ -241,6 +241,8 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       phase = "configuration";
       const limiter = await prepareLinuxLimiter({
         environment: this.environment,
+        configurationKey: PRLIMIT_COMMAND_ENV,
+        subject: "processing capture bytes",
         resources: this.#resources,
         probe: async (selected, arguments_) => {
           await assertArtifactCommandPath(selected, operation, {
