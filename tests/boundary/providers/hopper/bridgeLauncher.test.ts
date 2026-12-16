@@ -720,7 +720,6 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // The helper shut down orderly: it removed its own lock before exiting.
       await expect(access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(access(markerPath)).resolves.toBeUndefined();
     } finally {
@@ -767,8 +766,6 @@ it.skipIf(process.platform !== "linux")(
     if (!launched.ok) throw launched.error;
     const supervisor = new ProviderProcessSupervisor(launched.value);
     try {
-      // The fixture really started: its lock is on disk before we ask it to
-      // shut down, so an early fixture failure cannot fake a passing test.
       const deadline = Date.now() + 5_000;
       for (;;) {
         try {
@@ -784,11 +781,7 @@ it.skipIf(process.platform !== "linux")(
       expect(await supervisor.stop()).toMatchObject({
         status: "verified-cleanup",
       });
-      // Bounded by the configured 500 ms grace, not a hardcoded 10 s wait:
-      // the group kill must follow the ignored shutdown request promptly.
       expect(Date.now() - started).toBeLessThan(5_000);
-      // The fallback path ran: the helper was reaped by the group SIGKILL,
-      // and its lock survives because the orderly path never ran.
       expect(launched.value.process.signalCode).toBe("SIGKILL");
       await expect(access(lockPath)).resolves.toBeUndefined();
     } finally {
@@ -832,8 +825,6 @@ it.skipIf(process.platform !== "linux")(
     if (!launched.ok) throw launched.error;
     const supervisor = new ProviderProcessSupervisor(launched.value);
     try {
-      // The fixture wrote its lock, then killed itself with SIGKILL before
-      // the launcher asked for cleanup.
       const lockDeadline = Date.now() + 5_000;
       for (;;) {
         try {

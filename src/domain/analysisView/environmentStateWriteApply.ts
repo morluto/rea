@@ -556,12 +556,13 @@ export const optionalFields = (
   plan: Pick<StateWritePlan, "effect" | "rules" | "body">,
 ): string[] => {
   if (plan.effect !== "create" || plan.body === null) return [];
-  const { required, defaults = [] } = plan.body;
+  const required = new Set(plan.body.required);
+  const defaulted = new Set(plan.body.defaults?.map(({ member }) => member));
   return plan.rules.flatMap((rule) =>
-    (rule.rule === "reference" && !required.includes(rule.member)) ||
+    (rule.rule === "reference" && !required.has(rule.member)) ||
     (rule.rule === "echo" &&
-      !required.includes(rule.field) &&
-      !defaults.some(({ member }) => member === rule.field))
+      !required.has(rule.field) &&
+      !defaulted.has(rule.field))
       ? [rule.field]
       : [],
   );

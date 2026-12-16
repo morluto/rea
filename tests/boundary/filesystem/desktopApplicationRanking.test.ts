@@ -45,7 +45,6 @@ it("recognises a native Qt release and points at its main executable", async () 
     family: "native",
     confidence: "inferred",
   });
-  // The shallowest executable is the main one; nested tools are not.
   expect(pathsOf(report, report.candidates[0]!.basis_file_ids)).toEqual([
     "x64dbg.exe",
   ]);
@@ -208,8 +207,6 @@ it("ranks a self-contained .NET release's own assemblies above counted runtime f
     pathsOf(report, [probe.file_id])[0],
     probe.priority,
   ]);
-  // The fixture embeds a manifest resource, so each assembly also gets a
-  // resource inventory probe beside its metadata probe.
   expect(rows).toEqual([
     ["inspect_managed_artifact", "OpenRA.Game.dll", "application"],
     ["inspect_artifact", "OpenRA.Game.dll", "application"],
@@ -266,7 +263,6 @@ it("reads Unix mains without relying on host executable marking", async () => {
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   const macho = Buffer.alloc(64);
   macho.writeUInt32LE(0xfeedfacf);
-  // Written without the executable bit, as on a Windows host.
   await put(root, "game", elf);
   await put(root, "Game.app/Contents/MacOS/Game", macho);
   const report = await inspect(root);

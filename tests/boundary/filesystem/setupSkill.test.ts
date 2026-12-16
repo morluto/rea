@@ -39,10 +39,8 @@ import { SkillFilePublication } from "../../../src/application/SkillFilePublicat
 import { z } from "zod";
 import { skillReferenceIssues } from "../../../scripts/lib/docs-facts.mjs";
 
-/** The host whose skill locations these tests exercise. */
 const testPlatform = process.platform;
 
-/** Setup's skill selection on the tested host, without extra settings. */
 const destinationsOf = (home: string, clientIds: readonly string[]) =>
   skillDestinations(home, clientIds, {}, testPlatform);
 const installSkill = (home: string, clientIds: readonly string[]) =>
@@ -60,13 +58,11 @@ describe("managed skill file read boundary", () => {
     await symlink(target, link);
     await writeFile(oversized, "larger than limit");
 
-    // Windows has no O_NOFOLLOW, so the post-open name recheck refuses the link.
     await expect(readSkillFile(link)).rejects.toMatchObject(
       process.platform === "win32"
         ? { name: "NonRegularFileReadError", path: link, code: "ENOTFILE" }
         : { name: "RejectedRegularFileSymlink", path: link, code: "ELOOP" },
     );
-    // "larger than limit" is 17 bytes.
     await expect(readSkillFile(oversized, undefined, 4)).rejects.toMatchObject({
       name: "SkillFileTooLargeError",
       path: oversized,

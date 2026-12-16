@@ -120,8 +120,6 @@ it.skipIf(process.platform === "win32")(
     expect(started.ok).toBe(true);
     if (!started.ok) return;
 
-    // The command deadline is monotonic: it starts on the first reading and
-    // expires on the fourth, while the marker frame is still queued.
     const clock = vi.spyOn(performance, "now");
     clock
       .mockReturnValueOnce(100)
@@ -137,7 +135,6 @@ it.skipIf(process.platform === "win32")(
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // The completion marker is still queued when the deadline expires.
       expect(result.value.result.output).toBe("first frame\nsecond frame");
       expect(result.value.result.completion_status).toBe("unknown");
       expect(result.value.result.output_truncated).toBe(true);
@@ -184,14 +181,10 @@ it.skipIf(process.platform === "win32")(
       onWrite: (text, control) => {
         if (!text.startsWith("dr\n")) return;
         control.output("partial-output\0");
-        // The stdin failure lands after the partial frame, so the command
-        // fails with partial output and a protocol error already set.
         setImmediate(() => control.stdinError());
       },
     });
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      // The real stop must run: the fake no-inferior stop never detaches,
-      // so it can never declare detach unavailable.
       stopProcess: stopOwnedDebuggerProcess,
     });
     if (!started.ok) throw started.error;
@@ -208,9 +201,6 @@ it.skipIf(process.platform === "win32")(
       const partialEvidence = evidenceSchema.parse(
         result.error.partialObservation,
       );
-      // Cleanup cannot resynchronize (stdin failed), so the owned process
-      // is terminated without a verified detach. The saved Evidence must
-      // say so; before the fix it was built before cleanup and omitted this.
       expect(partialEvidence.limitations.join(" ")).toMatch(
         /terminated without a verified inferior detach.*resynchroniz/iu,
       );
@@ -225,21 +215,15 @@ it.skipIf(process.platform === "win32")(
     const injected = createInjectedProcess({
       startup: (control) => {
         control.output(Buffer.from([0]));
-        // The stdin failure lands after the startup frame, so startup
-        // fails with a protocol error already set.
         setImmediate(() => control.stdinError());
       },
     });
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      // The real stop must run: the fake no-inferior stop never detaches,
-      // so it can never declare detach unavailable.
       stopProcess: stopOwnedDebuggerProcess,
     });
 
     expect(started.ok).toBe(false);
     if (!started.ok)
-      // The session is removed after the stop, so the caller only learns
-      // the target may still be running from this message.
       expect(started.error.message).toMatch(
         /terminated without a verified inferior detach.*resynchroniz/iu,
       );
@@ -254,8 +238,6 @@ it.skipIf(process.platform === "win32")(
     const injected = createInjectedProcess({
       startup: (control) => {
         control.output(Buffer.from([0]));
-        // Both land after the startup frame, so cancellation takes
-        // precedence over a protocol error that is already set.
         setImmediate(() => {
           control.stdinError();
           controller.abort(reason);
@@ -266,7 +248,6 @@ it.skipIf(process.platform === "win32")(
       { REA_RIZIN_COMMAND: "injected-rizin" },
       {
         spawnProcess: injected.spawnProcess,
-        // The fake no-inferior stop never declares detach unavailable.
         stopProcess: stopOwnedDebuggerProcess,
       },
     );
@@ -281,8 +262,6 @@ it.skipIf(process.platform === "win32")(
     expect(started.error).toBeInstanceOf(AnalysisCancelledError);
     expect(started.error.cause).toBe(reason);
     expect(started.error.cleanupIncomplete).toBe(false);
-    // The registry rebinds the caller's reason over the provider's
-    // cancellation, so read the retained failure as a caller receives it.
     expect(projectAnalysisError(started.error)).toMatchObject({
       code: "cancelled",
       details: {
@@ -600,8 +579,6 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        // The injected stream has no OS process identity. Exercise protocol detach
-        // here; real debugger process ownership is covered by process boundaries.
         stopProcess: async (session) => {
           if (session.exited)
             return {
@@ -899,7 +876,6 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect(primary.secondaryFailures[0]?.cause).toBe(reason);
     expect(result.error.cleanupIncomplete).toBe(incomplete);
     if (incomplete) {
-      // The composed failure names why cleanup is incomplete at its top level.
       expect(result.error.diagnostics).toMatchObject({
         debugger_cleanup: "stop-failed",
       });

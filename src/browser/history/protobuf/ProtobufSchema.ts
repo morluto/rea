@@ -1,4 +1,5 @@
 import { appendToMapList } from "../../../domain/appendToMapList.js";
+import { floatingPointText } from "../../../domain/floatingPointText.js";
 import { captureBudgets } from "../CaptureBudgets.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { err, ok, type Result } from "../../../domain/result.js";
@@ -53,9 +54,6 @@ const malformedDescriptor = (message: string) =>
     message,
   });
 
-const floatingValue = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
-
 type NumericScalarType = Exclude<
   ScalarType,
   ScalarType.STRING | ScalarType.BYTES
@@ -66,8 +64,8 @@ type NumericScalar = readonly [
 ];
 
 const numericScalars: Readonly<Record<NumericScalarType, NumericScalar>> = {
-  [ScalarType.DOUBLE]: ["i64", (reader) => floatingValue(reader.double())],
-  [ScalarType.FLOAT]: ["i32", (reader) => floatingValue(reader.float())],
+  [ScalarType.DOUBLE]: ["i64", (reader) => floatingPointText(reader.double())],
+  [ScalarType.FLOAT]: ["i32", (reader) => floatingPointText(reader.float())],
   [ScalarType.INT64]: ["varint", (reader) => String(reader.int64())],
   [ScalarType.UINT64]: ["varint", (reader) => String(reader.uint64())],
   [ScalarType.INT32]: ["varint", (reader) => String(reader.int32())],

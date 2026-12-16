@@ -44,7 +44,6 @@ import {
 
 const IDENTITY = NATIVE_WINDOWS_PROVIDER_IDENTITY;
 
-/** Windows-only read-only native process sampling provider. */
 export class NativeWindowsProvider implements AnalysisProvider {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #capabilities: readonly CapabilityDescriptor[];

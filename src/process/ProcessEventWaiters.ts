@@ -1,7 +1,6 @@
 import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 
-/** Track active waits for provider exit or output close. */
 export class ProcessEventWaiters {
   readonly #pending = new Set<() => void>();
 

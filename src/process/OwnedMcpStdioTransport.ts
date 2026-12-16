@@ -33,21 +33,15 @@ import {
 } from "../resources/index.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Injectable acquisition seam; production owns a POSIX group or Windows job. */
 export type OwnedMcpLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** The first observed failure, recorded before notifying the SDK or beginning cleanup. */
 export type OwnedMcpTransportFailure =
   | { readonly kind: "process"; readonly cause: unknown }
   | { readonly kind: "exit" }
   | { readonly kind: "protocol"; readonly cause: Error }
   | {
-      /**
-       * The protocol process exceeded a fixed frame or per-operation byte
-       * ceiling; the adapter attributes the refusal to its operation.
-       */
       readonly kind: "output_limit";
       readonly scope: "frame" | "operation";
       readonly ceiling: FixedAllowance & { readonly limit: number };
@@ -55,7 +49,6 @@ export type OwnedMcpTransportFailure =
     }
   | { readonly kind: "interrupted"; readonly reason: unknown };
 
-/** SDK-framed stdio with REA-owned process cleanup rather than an unowned child. */
 export class OwnedMcpStdioTransport implements Transport {
   onclose: Transport["onclose"];
   onerror: Transport["onerror"];
@@ -65,7 +58,6 @@ export class OwnedMcpStdioTransport implements Transport {
   #supervisor: ProviderProcessSupervisor | undefined;
   #frameBuffer = Buffer.alloc(0);
   #frameLength = 0;
-  /** Output charged to the current operation; stays over once it is exceeded. */
   readonly #bytes: Budget | undefined;
   #started = false;
   #closed = false;
@@ -85,7 +77,6 @@ export class OwnedMcpStdioTransport implements Transport {
         readonly lease: AnalysisCleanupLease;
       }[]
     | undefined;
-  /** Ends a launch still resolving or spawning when the transport closes. */
   readonly #acquisition = new AbortController();
   #failure: OwnedMcpTransportFailure | undefined;
 
@@ -93,17 +84,13 @@ export class OwnedMcpStdioTransport implements Transport {
     readonly options: Omit<OwnedProviderProcessSpawnOptions, "runId" | "stdin">,
     readonly settings: {
       readonly provider: string;
-      /** Operation named by cleanup failures; provider sessions keep close_binary. */
       readonly operation?: string;
       readonly label: string;
       readonly maxFrameBytes: number;
-      /** Bytes one serialized operation may produce; omit when only frames are bounded. */
       readonly maxOperationBytes?: number;
       readonly gracefulInputCloseMs?: number;
       readonly maxDiagnosticBytes?: ProcessDiagnosticBudget;
-      /** Observe the owned child's stderr from acquisition onward, including when it closes early. */
       readonly onStderr?: (chunk: unknown) => void;
-      /** Owner-redacted output attached to cleanup failures when the owner retains its own tail. */
       readonly capturedOutput?: () => AnalysisCapturedOutput;
       readonly notifyOnExit?: boolean;
     },
@@ -113,7 +100,6 @@ export class OwnedMcpStdioTransport implements Transport {
       this.#bytes = new Budget(settings.maxOperationBytes);
   }
 
-  /** Acquires exactly one protocol process after the SDK installs callbacks. */
   start(): Promise<void> {
     if (this.#started || this.#closed)
       throw new Error(`${this.settings.label} transport cannot be restarted`);
@@ -173,7 +159,6 @@ export class OwnedMcpStdioTransport implements Transport {
     if (this.#supervisor.observedExit() !== undefined) this.#exit();
   }
 
-  /** Writes SDK-serialized messages and observes stream backpressure. */
   async send(message: JSONRPCMessage): Promise<void> {
     const input = this.#spawned?.process.stdin;
     if (
@@ -204,19 +189,16 @@ export class OwnedMcpStdioTransport implements Transport {
     });
   }
 
-  /** Verifies owned process exit before declaring the transport closed. */
   close(): Promise<void> {
     this.#closed = true;
     return this.#cleanup.release();
   }
 
-  /** Keep the interruption reason distinct from errors produced by its teardown. */
   interrupt(reason: unknown): Promise<void> {
     this.#failure ??= { kind: "interrupted", reason };
     return this.close();
   }
 
-  /** Captured provider stderr without persisting inherited environment values. */
   diagnostics(): AnalysisCapturedOutput | undefined {
     const owner = this.#supervisor;
     if (owner === undefined) return undefined;
@@ -234,20 +216,14 @@ export class OwnedMcpStdioTransport implements Transport {
     };
   }
 
-  /** Preserve the failed protocol/resource constraint after the SDK closes requests. */
   observedFailure(): OwnedMcpTransportFailure | undefined {
     return this.#failure;
   }
 
-  /**
-   * Stop the retained process from holding the host's event loop after its
-   * cleanup failed; a later close restores the references for the retry.
-   */
   detach(): void {
     this.#supervisor?.unref();
   }
 
-  /** Scope both the byte budget and diagnostic retention to the next serialized request. */
   beginOperation(): void {
     this.#bytes?.restore(0);
     this.#supervisor?.resetOutput();
@@ -256,11 +232,7 @@ export class OwnedMcpStdioTransport implements Transport {
   async #stop(): Promise<void> {
     this.#frameBuffer = Buffer.alloc(0);
     this.#frameLength = 0;
-    // A cancellation may race acquisition: end a launch that is still
-    // resolving its command, then join it before inspecting ownership.
     this.#acquisition.abort(OwnerCancellation.ownerClosed);
-    // A failed launch may transfer ownership-preparation cleanup (a helper
-    // directory or file handle it could not remove); this close owns it.
     const startFailure = await this.#starting?.then(
       () => undefined,
       (cause: unknown) => cause,
@@ -273,8 +245,6 @@ export class OwnedMcpStdioTransport implements Transport {
     process?.off("exit", this.#exit);
     process?.off("close", this.#outputClosed);
     const input = process?.stdin;
-    // A job termination can complete an in-flight pipe write asynchronously.
-    // Observe its errors until the owned Writable has finished closing.
     const inputClosed =
       input === undefined || input === null
         ? undefined
@@ -297,8 +267,6 @@ export class OwnedMcpStdioTransport implements Transport {
     await inputClosed;
     this.#endWrites();
     input?.off("error", this.#error);
-    // Detach the stderr observer only after bounded cleanup and draining have
-    // settled, so shutdown diagnostics still reach the caller's report.
     if (this.settings.onStderr !== undefined)
       process?.stderr?.off("data", this.settings.onStderr);
     this.#notifyClosed();
@@ -325,7 +293,6 @@ export class OwnedMcpStdioTransport implements Transport {
     await this.#releasePreparations(startFailure);
   }
 
-  /** A refused close retains its lease while independent owners still get a turn. */
   async #releasePreparations(startFailure: unknown): Promise<void> {
     this.#preparations ??= processInspectionCleanupFailures(startFailure).map(
       (failure) => {
@@ -380,12 +347,10 @@ export class OwnedMcpStdioTransport implements Transport {
   readonly #error = (error: Error): void => {
     this.#failure ??= { kind: "process", cause: error };
     this.onerror?.(error);
-    // Reject pending SDK work after joining the same owned teardown on every path.
     void this.close().catch((cause: unknown) =>
       this.onerror?.(cause instanceof Error ? cause : new Error(String(cause))),
     );
   };
-  /** One close notification for exit, output close, and explicit close. */
   #notifyClosed(): void {
     if (this.#onCloseNotified) return;
     this.#onCloseNotified = true;
@@ -411,7 +376,6 @@ export class OwnedMcpStdioTransport implements Transport {
     if (this.#closed) return;
     this.#countOperationBytes(Buffer.byteLength(chunk));
   };
-  /** Charge output to the operation budget; false once it is exceeded. */
   #countOperationBytes(bytes: number): boolean {
     const budget = this.#bytes;
     if (budget === undefined) return true;
@@ -446,7 +410,6 @@ export class OwnedMcpStdioTransport implements Transport {
           return;
         }
         if (this.#frameLength === 0 && newline !== -1) {
-          // Preserve a leading BOM so the JSON-RPC parser can reject it.
           const line = decodeStrictUtf8(fragment, "preserve");
           this.onmessage?.(deserializeMessage(line));
           offset = newline + 1;
@@ -454,7 +417,6 @@ export class OwnedMcpStdioTransport implements Transport {
         }
         this.#appendFrame(fragment, frameBytes);
         if (newline === -1) return;
-        // Preserve a leading BOM so the JSON-RPC parser can reject it.
         const line = decodeStrictUtf8(
           this.#frameBuffer.subarray(0, this.#frameLength),
           "preserve",
@@ -485,7 +447,6 @@ export class OwnedMcpStdioTransport implements Transport {
     this.#failure ??= { kind: "protocol", cause: error };
     this.#error(error);
   }
-  /** Record a fixed output ceiling the process exceeded, then fail the session. */
   #failLimit(
     scope: "frame" | "operation",
     limit: number,

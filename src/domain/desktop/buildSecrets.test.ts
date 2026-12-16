@@ -10,7 +10,6 @@ import {
   secretsIn,
 } from "./buildSecrets.js";
 
-// Made-up test values, never a real credential.
 const VALUE = "e-Plum7 Kite/Throw+away?42";
 const ACCENTED = "e-Clé-Ünïcode-Fake-9";
 const SECRETS = [

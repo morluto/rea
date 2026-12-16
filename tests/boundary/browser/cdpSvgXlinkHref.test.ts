@@ -30,8 +30,6 @@ const chromeExecutable = [
     existsSync(candidate),
 );
 
-// Match the real-browser verifier: a cold Chrome launch on a loaded coverage
-// runner can exceed 20 seconds before publishing DevToolsActivePort.
 const CHROME_STARTUP_TIMEOUT_MS = 60_000;
 const CHROME_TEST_TIMEOUT_MS = CHROME_STARTUP_TIMEOUT_MS + 30_000;
 
@@ -116,10 +114,6 @@ const inspectChromePage = async ({
   }
 };
 
-// Issue 1586's page, plus the HTML, image, use, and foreign-origin cases the
-// real snapshot must distinguish. The XHTML page is the prefixed-svg gap
-// reported on PR 1602. The tests are skipped when no Chrome-family executable
-// is installed.
 const pageHtml = `<!doctype html><title>x</title>
 <svg width="10" height="10">
   <a id="s2" xlink:href="/xl-s2h"><text>s2</text></a>

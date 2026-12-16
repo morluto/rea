@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
@@ -1326,7 +1327,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       output.once("close", () => signal.removeEventListener("abort", onAbort));
-      if (signal.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
     }
     return output;
   }

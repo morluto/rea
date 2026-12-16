@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 
+import { zipLogicalPath } from "../zipLogicalPath.js";
 import {
   expandPythonWheelFilenameTags,
   parsePythonWheelFilename,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
 } from "./wheel.js";
 
 it("reads the components of a wheel file name on either path separator", () => {
@@ -71,9 +71,7 @@ it.each([
 });
 
 it("normalizes separators and a leading current-directory prefix", () => {
-  expect(pythonWheelLogicalPath("././demo/__init__.py")).toBe(
-    "demo/__init__.py",
-  );
-  expect(pythonWheelLogicalPath("demo\\a.py")).toBe("demo/a.py");
-  expect(pythonWheelLogicalPath("demo/./a.py")).toBe("demo/./a.py");
+  expect(zipLogicalPath("././demo/__init__.py")).toBe("demo/__init__.py");
+  expect(zipLogicalPath("demo\\a.py")).toBe("demo/a.py");
+  expect(zipLogicalPath("demo/./a.py")).toBe("demo/./a.py");
 });

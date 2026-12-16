@@ -39,7 +39,6 @@ it("retains and retries a source handle that fails close during admission", asyn
     const close = handle.close.bind(handle);
     vi.spyOn(handle, "close").mockImplementation(async () => {
       closeAttempts += 1;
-      // Both admission and snapshot finalization must retain the same handle.
       if (blockClose) throw closeFailure;
       await close();
     });

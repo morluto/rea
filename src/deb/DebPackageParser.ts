@@ -1,3 +1,4 @@
+import { throwIfCancelled } from "../domain/throwIfCancelled.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
@@ -6,7 +7,6 @@ import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   AnalysisCancelledError,
   cancelledBy,
-  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
@@ -90,10 +90,6 @@ const BASE_LIMITATIONS = [
 ] as const;
 
 const OPERATION = "inspect_deb_package";
-
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
-};
 
 const ascii = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("ascii");
@@ -683,7 +679,7 @@ const expandArchive = async (
   limit: number,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array> => {
-  throwIfAborted(signal);
+  throwIfCancelled(OPERATION, signal);
   const compression = detectCompression(member.name, member.bytes);
   const resource =
     member.role === "control" ? "max_control_bytes" : "max_data_bytes";
@@ -1050,7 +1046,7 @@ export const parseDebPackage = async (
   input: InspectDebPackageInput,
   signal?: AbortSignal,
 ): Promise<DebPackage> => {
-  throwIfAborted(signal);
+  throwIfCancelled(OPERATION, signal);
   const parsedAr = parseArMembers(bytes, input.max_ar_members);
   const arMembers = parsedAr.members;
   const members: DebArMember[] = arMembers.map(

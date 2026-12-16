@@ -37,13 +37,11 @@ type Range = { offset: number; bytes: number };
 type OccupiedRange = Range & {
   kind: "directory" | "name" | "data-entry" | "payload";
 };
-/** Limit name of the retained resource metadata budget (`max_metadata_bytes`). */
 const METADATA_LIMIT = "pe_resource_metadata_bytes";
 const limit = (message: string, name: string, maximum: number): never => {
   throw decodeLimit("pe", message, { name, maximum });
 };
 
-/** The bound a PE resource decode limit constrains: retained metadata or directory entries. */
 export const peResourceLimitBoundary = (
   limit: LimitRef,
 ): ArtifactLimitBoundary | undefined =>
@@ -55,10 +53,6 @@ export const peResourceLimitBoundary = (
 const identityKey = (id: PeResourceIdentity): string =>
   id.kind === "id" ? `id:${String(id.id)}` : `name:${id.utf16le_hex}`;
 
-/**
- * Decode PE resources from a verified random-access source without buffering
- * the full PE image in memory.
- */
 export const parsePeResourcesFromSource = async (
   source: PrefixedByteSource,
   artifact: PeResources["artifact"],
@@ -87,7 +81,6 @@ export const parsePeResourcesFromSource = async (
   );
 };
 
-/** Decode entries from an admitted layout without requiring a carrier identity. */
 export const readPeResourceEntries = async (
   bytes: Buffer,
   layout: PeResourceLayout,
@@ -143,18 +136,13 @@ const parsePeResourceInventory = async (
     metadataBytes += projectedBytes;
   };
   const account = (value: unknown): void => {
-    // Rows are retained in arrays; reserve a separator along with each row.
     accountBytes(jsonByteLength(value, metadataBudget - metadataBytes - 1) + 1);
   };
   const reserveDecodedName = (utf16Units: number): void => {
-    // A JSON string can need six ASCII bytes per UTF-16 code unit (for example,
-    // a control character encoded as `\\u0000`). The original spelling and
-    // its hex form are both retained in the result.
     const projectedBytes = 10 * utf16Units + 256;
     ensureCapacity(projectedBytes);
   };
   const root = layout.size === 0 ? 0 : layout.map(layout.rva, layout.size);
-  // Farthest tree byte read, relative to the root, to compare with Size.
   let walked = 0;
   const relative = (at: number, length: number): number => {
     if (!peResourceRangeFits(at, length, layout.size))
@@ -473,8 +461,6 @@ const readIconGroups = async (
         (resource) =>
           identityKey(resource.language) === identityKey(group.language),
       );
-      // Indices are uint32 values and each needs at most ten decimal digits
-      // plus a comma. Check the expanded candidate list before allocating it.
       ensureCapacity(302 + candidates.length * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {

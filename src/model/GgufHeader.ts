@@ -57,7 +57,6 @@ interface GgufProgress {
   onLimitation(message: string): void;
 }
 
-/** Explicit-endian GGUF v2/v3 metadata and tensor-directory parser. */
 export class GgufHeader {
   #little = true;
   readonly #budget = new ModelReportBudget();
@@ -73,8 +72,6 @@ export class GgufHeader {
   }
 
   async #decodeTextBytes(length: number, retain: boolean): Promise<string> {
-    // Omitted preview entries still need validation, but not decoded strings.
-    // Keep the streaming decoder for values spanning multiple read chunks.
     if (!retain && length <= 65536) {
       const slice =
         this.reader.takeSync(length) ?? (await this.reader.take(length));
@@ -135,8 +132,6 @@ export class GgufHeader {
     if (type === 8)
       return scalarMetadata(await this.#text(retain, requiredAfter));
     if (type === 9) {
-      // The frame is the counted unit and an empty innermost array still
-      // occupies one, so charge it on entry instead of on a child visit.
       const frames = enclosingFrames + 1;
       if (frames > MODEL_METADATA_NESTING)
         throw modelCapacityFailure(
@@ -334,7 +329,6 @@ export class GgufHeader {
         remainingDirectoryBytes + MIN_METADATA_ROW_BYTES - STRING_LENGTH_BYTES,
         65535,
       );
-      // Numeric hierarchy components occur in standardized base_model.{id} keys.
       if (
         !/^[a-z0-9]+(?:[_-][a-z0-9]+)*(?:\.[a-z0-9]+(?:[_-][a-z0-9]+)*)*$/u.test(
           key,

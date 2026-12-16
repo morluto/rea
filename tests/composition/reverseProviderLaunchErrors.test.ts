@@ -40,7 +40,6 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -92,7 +91,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -144,7 +142,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-rizin");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_RIZIN_COMMAND: command },

@@ -79,10 +79,6 @@ export const PYTHON_WHEEL_RECORD_ALGORITHMS = [
 export type PythonWheelRecordAlgorithm =
   (typeof PYTHON_WHEEL_RECORD_ALGORITHMS)[number];
 
-/** Logical ZIP path with unified separators and without a leading `./`. */
-export const pythonWheelLogicalPath = (name: string): string =>
-  name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
-
 const NATIVE_EXTENSION = /\.(?:so|pyd|dylib|dll)$/u;
 const VERSIONED_SHARED_OBJECT = /\.so(?:\.\d+)+$/u;
 

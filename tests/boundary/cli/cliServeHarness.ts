@@ -6,16 +6,11 @@ import {
   type ServedCli,
 } from "../../support/cli/serveInProcessCli.js";
 
-/** Serve one CLI invocation with captured output and exit code. */
 export const serveCli = async (
   argv: readonly string[],
   environment: Readonly<Record<string, string | undefined>> = {},
 ): Promise<ServedCli> => serveInProcessCli(createCli(environment), argv);
 
-/**
- * A host tool configuration refusal names what to configure, not the target.
- * The message is the refusal reason; the action is the owner's repair.
- */
 export const expectConfigurationRefusal = (
   result: ServedCli,
   reason: string,

@@ -59,7 +59,10 @@ export async function collectJobTimings({
   );
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(rawPath, stdout, "utf8");
-  const jobs = parseAttemptJobs(stdout, identity);
+  const jobs = parseAttemptJobs(stdout, identity, {
+    requireTotalCount: true,
+    requireJobIds: true,
+  });
   const report = normalizeReport({ identity, jobs, observedAt });
 
   await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
@@ -81,7 +84,7 @@ export function parseAttemptJobs(stdout, identity, options) {
 export function validateAttemptJobPages(
   pages,
   identity,
-  { requireTotalCount = false } = {},
+  { requireTotalCount = false, requireJobIds = false } = {},
 ) {
   if (!Array.isArray(pages) || pages.length === 0)
     throw new Error("GitHub jobs API slurp must contain a nonempty page array");
@@ -106,11 +109,17 @@ export function validateAttemptJobPages(
     throw new Error(
       "GitHub jobs API total_count does not match the collected jobs",
     );
-  const ids = jobs
-    .map(({ id }) => id)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
-  if (new Set(ids).size !== ids.length)
-    throw new Error("GitHub jobs API contains duplicate job IDs");
+  const ids = new Set();
+  for (const { id } of jobs) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      if (requireJobIds)
+        throw new Error("GitHub jobs API returned an invalid job ID");
+      continue;
+    }
+    if (ids.has(id))
+      throw new Error("GitHub jobs API contains duplicate job IDs");
+    ids.add(id);
+  }
   return jobs;
 }
 
@@ -228,7 +237,7 @@ function normalizeJob(job) {
       : unknownDuration("job is not completed");
   const steps = Array.isArray(job.steps) ? job.steps.map(normalizeStep) : [];
   return {
-    id: Number.isSafeInteger(job.id) && job.id > 0 ? job.id : null,
+    id: job.id,
     url: stringOrNull(job.html_url),
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),

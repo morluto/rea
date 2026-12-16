@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
   parseClientToml,
@@ -912,7 +913,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
         const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
-        else edits.push(...jsonValueEdits(text, child, next));
+        else appendAll(edits, jsonValueEdits(text, child, next));
       }
       if (added.length > 0)
         edits.push({
@@ -933,7 +934,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       children.slice(value.length),
     );
     for (const [index, child] of children.slice(0, value.length).entries())
-      edits.push(...jsonValueEdits(text, child, value[index] ?? null));
+      appendAll(edits, jsonValueEdits(text, child, value[index] ?? null));
     if (value.length > children.length) {
       const previous = children.at(-1);
       edits.push({
@@ -961,6 +962,23 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
           content: JSON.stringify(value),
         },
       ];
+};
+
+// jsonc-parser applies edits backwards and rebuilds the string after each
+// replacement. Emit untouched spans once, retaining its stable insertion order.
+const applyJsonValueEdits = (text: string, edits: Edit[]): string => {
+  if (edits.length < 2) return applyEdits(text, edits);
+  edits.sort((a, b) => a.offset - b.offset || a.length - b.length);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { offset, length, content } of edits) {
+    if (offset < cursor || offset + length > text.length)
+      throw new Error("Overlapping edit");
+    parts.push(text.slice(cursor, offset), content);
+    cursor = offset + length;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join("");
 };
 
 const JSON_CLOSE_BRACE = 2 satisfies SyntaxKind;
@@ -1028,7 +1046,7 @@ const editJsonMember = (
       continue;
     }
     if (value !== undefined)
-      return ok(applyEdits(text, jsonValueEdits(text, member, value)));
+      return ok(applyJsonValueEdits(text, jsonValueEdits(text, member, value)));
     if (
       object.children?.some(
         (sibling) => sibling !== property && isJsonMember(sibling, key),
@@ -1089,7 +1107,7 @@ const editClientDocument = (
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");
-    text = applyEdits(text, jsonValueEdits(text, root, document));
+    text = applyJsonValueEdits(text, jsonValueEdits(text, root, document));
   }
   for (const path of editedPaths ?? []) {
     const edited = editJsonMember(

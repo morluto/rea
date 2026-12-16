@@ -38,11 +38,6 @@ export type ZstandardFrameMagicStatus =
   | "incomplete"
   | "none";
 
-/**
- * Inspect the next 4-byte Zstandard or skippable frame magic at `offset`,
- * distinguishing a complete frame magic, an incomplete 0-3 byte magic prefix
- * that could continue with more input, and a definite non-frame byte sequence.
- */
 export const zstandardFrameMagicStatus = (
   bytes: Uint8Array,
   offset: number,
@@ -125,7 +120,6 @@ export function* zstandardFrameReads(
     const type = (block >>> 1) & 3;
     if (type === 3) return { code: "reserved_block", offset: cursor };
     cursor += 3;
-    // An RLE block stores one byte and repeats it the declared number of times.
     const length = type === 1 ? 1 : block >>> 3;
     yield frameRead(length, false, "truncated_block", cursor);
     cursor += length;

@@ -17,7 +17,6 @@ import {
   PYTHON_WHEEL_FORMAT,
   PYTHON_WHEEL_RECORD_ALGORITHMS,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
   type InspectPythonWheelInput,
   type PythonWheel,
   type PythonWheelRecordAlgorithm,
@@ -33,6 +32,7 @@ import {
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -252,7 +252,7 @@ export const parsePythonWheel = async (
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const path = pythonWheelLogicalPath(sourceName);
+      const path = zipLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(

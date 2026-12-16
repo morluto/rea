@@ -2,6 +2,7 @@
  * ISO 9660 directory members: the records of one file or directory grouped,
  * their identifiers decoded, and the path segments inventory lists them by.
  */
+import { hasControlCharacter } from "../controlCharacter.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { win32 } from "node:path";
 
@@ -278,14 +279,6 @@ export const iso9660MemberIsHidden = (member: Iso9660Member): boolean =>
 
 export const iso9660MemberIsAssociated = (member: Iso9660Member): boolean =>
   (member.flags & FLAG_ASSOCIATED) !== 0;
-
-const hasControlCharacter = (name: string): boolean => {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
 
 const unsafeSegment = (name: string): boolean =>
   name.length === 0 ||

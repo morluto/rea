@@ -49,14 +49,12 @@ const report = async (
   return result.value;
 };
 
-/** A hot function, its cold chained split, a two-level chain and an indirect chain. */
 const primary = { begin: 0x1000, end: 0x1100, unwind: 0x2000 };
 const coldSplit = { begin: 0x1100, end: 0x1180, unwind: 0x2100 };
 const CHAINED_IMAGE: PeUnwindFixtureOptions = {
   entries: [
     primary,
     coldSplit,
-    // Low bit set: the unwind RVA names the primary RUNTIME_FUNCTION itself.
     { begin: 0x1200, end: 0x1280, unwind: 0x2200 | 1 },
     { begin: 0x1300, end: 0x1310, unwind: 0x2300 },
     { begin: 0x1400, end: 0x1400, unwind: 0x2400 },
@@ -139,7 +137,6 @@ describe("x64 PE exception directory", () => {
       parent: { begin_rva: "0x1000", index: 0 },
       primary_index: 0,
     });
-    // Two levels: this fragment extends the cold split, which extends the hot entry.
     expect(nested).toMatchObject({
       kind: "chained",
       parent: { begin_rva: "0x1100", index: 1 },
@@ -414,11 +411,8 @@ describe("x64 PE exception directory refusals and absence", () => {
     const value = await report({
       entries: [
         primary,
-        // Its code array runs past the end of the last file-backed section.
         { begin: 0x1200, end: 0x1280, unwind: 0x3ffc },
-        // Its embedded parent begins at the primary entry but ends elsewhere.
         { begin: 0x1300, end: 0x1380, unwind: 0x2100 },
-        // Unsorted and overlapping the previous range.
         { begin: 0x1340, end: 0x1390, unwind: 0x2200 },
       ],
       blobs: [
@@ -529,7 +523,6 @@ describe("x64 PE exception directory refusals and absence", () => {
       expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
       if (!(result.error instanceof AnalysisTargetFailureError))
         throw result.error;
-      // A file cut inside the directory is truncated; the rest are malformed.
       expect(result.error.failure.kind).toBe(
         "truncateTo" in options ? "truncated" : "malformed",
       );

@@ -16,8 +16,16 @@ import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 
 const exec = promisify(execFile);
 const verifierRun = createVerifierRun({ inheritProcessRunId: true });
-const manifestArgument = process.argv[2] ?? "build/conformance/manifest.json";
-const manifestPath = await realpath(resolve(manifestArgument));
+const defaultManifestPath = resolve("build/conformance/manifest.json");
+const requestedManifestPath = resolve(process.argv[2] ?? defaultManifestPath);
+const manifestPath = await realpath(requestedManifestPath).catch((cause) => {
+  if (cause?.code !== "ENOENT" || requestedManifestPath !== defaultManifestPath)
+    throw cause;
+  throw new Error(
+    `Conformance fixture manifest is missing at ${defaultManifestPath}. Run npm run build:fixtures first.`,
+    { cause },
+  );
+});
 const sourceRoot = await resolveSourceRoot(manifestPath, process.argv[3]);
 const manifest = parseConformanceFixtureManifest(
   JSON.parse(await readFile(manifestPath, "utf8")),
