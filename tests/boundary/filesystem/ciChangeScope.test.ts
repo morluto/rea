@@ -1880,7 +1880,7 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
-function documentationScriptNames(
+function workflowScriptNames(
   runs: readonly string[],
   scripts: Readonly<Record<string, string>>,
 ) {
@@ -1902,7 +1902,7 @@ function documentationScriptNames(
       if (name === undefined || names.has(name)) continue;
       const script = scripts[name];
       if (script === undefined)
-        throw new Error(`Documentation uses missing package script: ${name}`);
+        throw new Error(`Workflow uses missing package script: ${name}`);
       names.add(name);
       commands.push(
         script,
@@ -1914,23 +1914,8 @@ function documentationScriptNames(
   return [...names].sort();
 }
 
-it("selects Documentation for scripts called by the actual workflow", async () => {
-  const workflow = z
-    .object({
-      jobs: z.object({
-        docs: z.object({
-          steps: z.array(z.object({ run: z.string().optional() })),
-        }),
-      }),
-    })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+async function expectJobScriptsSelected(job: string, scope: string) {
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
   const scripts = z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
@@ -1941,10 +1926,15 @@ it("selects Documentation for scripts called by the actual workflow", async () =
         ),
       ),
     ).scripts;
-  const names = documentationScriptNames(
-    workflow.jobs.docs.steps.flatMap(({ run }) => run ?? []),
+  // Readiness also runs the shared compiler, covered by the package lane.
+  const shared =
+    scope === "readiness"
+      ? workflowScriptNames(["npm run build:cached"], scripts)
+      : [];
+  const names = workflowScriptNames(
+    (workflow.jobs[job]?.steps ?? []).flatMap(({ run }) => run ?? []),
     scripts,
-  );
+  ).filter((name) => !shared.includes(name));
   expect(names.length).toBeGreaterThan(0);
   for (const name of names) {
     for (const key of [name, `pre${name}`, `post${name}`]) {
@@ -1952,23 +1942,43 @@ it("selects Documentation for scripts called by the actual workflow", async () =
         await classifyPackage(
           JSON.stringify({ scripts }),
           JSON.stringify({
-            scripts: { ...scripts, [key]: `${scripts[key] ?? "true"} && true` },
+            scripts: {
+              ...scripts,
+              [key]: `${scripts[key] ?? "true"} && true`,
+            },
           }),
         ),
         key,
-      ).toMatchObject({ code: true, docs: true });
+      ).toMatchObject({ code: true, [scope]: true });
     }
   }
-}, 30_000);
+}
 
-it("keeps documentation selected if a package metadata edit also removes a docs command", async () => {
-  expect(
-    await classifyPackage(
-      JSON.stringify({ scripts: { "docs:check": "node check.mjs" } }),
-      JSON.stringify({ description: "Updated", scripts: {} }),
-    ),
-  ).toMatchObject({ code: true, runtime: true, docs: true });
-});
+it.each([
+  ["docs", "docs"],
+  ["conformance-fixtures", "fixtures"],
+  ["reconstruction-readiness", "readiness"],
+] as const)(
+  "selects %s for its job-specific package scripts",
+  expectJobScriptsSelected,
+  30_000,
+);
+
+it.each([
+  ["docs:check", { docs: true }],
+  ["verify:fixtures", { fixtures: true, readiness: true }],
+  ["verify:readiness", { fixtures: false, readiness: true }],
+] as const)(
+  "keeps the owning jobs selected if a metadata edit also removes %s",
+  async (name, expected) => {
+    expect(
+      await classifyPackage(
+        JSON.stringify({ scripts: { [name]: "node check.mjs" } }),
+        JSON.stringify({ description: "Updated", scripts: {} }),
+      ),
+    ).toMatchObject({ code: true, runtime: true, ...expected });
+  },
+);
 
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
@@ -1981,6 +1991,8 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
   ).toMatchObject({
     code: true,
     docs: false,
+    fixtures: false,
+    readiness: false,
     sqlite: false,
     evm: false,
   });
