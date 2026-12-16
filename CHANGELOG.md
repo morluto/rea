@@ -102,6 +102,8 @@
 
 - Follow retained JavaScript application summaries to their full Evidence when tracing, comparing, or matching recorded endpoints.
 
+- Let headless Hex-Rays IDA finish auto-analysis queued by decompilation so later reads can use the same session. [#19561](https://github.com/morluto/rea/pull/19561). Thanks @sx4im and @HawkAve.
+
 - Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs. [#19456](https://github.com/morluto/rea/pull/19456). Thanks @Plastic-time.
 
 - Open typed analysis views directly from a retained summary ID while preserving exact JSON access to the summary. [#19463](https://github.com/morluto/rea/pull/19463). Thanks @ambujone.

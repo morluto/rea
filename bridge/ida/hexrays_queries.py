@@ -3,8 +3,8 @@
 REA sends this module followed by one `_rea_query(tool, arguments_json)`
 expression. Each query answers in the database-supervisor reply shape that
 REA's headless IDA profile already validates, so the TypeScript adapter owns
-interpretation while this module only observes the database. Nothing here
-renames, retypes, patches, saves, or navigates.
+interpretation. Health checks can finish pending auto-analysis in the private
+database. Nothing here renames, retypes, patches, saves, or navigates.
 
 Addresses cross the boundary as hexadecimal strings: REA decodes JSON numbers
 as doubles, which cannot represent every 64-bit address exactly.
@@ -71,18 +71,17 @@ def _cursor(end, total):
 
 
 def health():
-    # Headless idalib runs no auto-analysis between requests, so work queued
-    # by an earlier query (e.g. a decompile) would leave auto_is_ok() false
-    # for the rest of the session. Drain the queue before reading readiness;
-    # the caller's request deadline bounds the wait.
-    ida_auto.auto_wait()
+    ready = bool(ida_auto.auto_is_ok())
+    if not ready:
+        # A read such as decompilation can queue more work after the initial wait.
+        ready = bool(ida_auto.auto_wait() and ida_auto.auto_is_ok())
     return {
         "status": "ok",
         "input_path": ida_nalt.get_input_file_path(),
         "input_sha256": (ida_nalt.retrieve_input_file_sha256() or b"").hex() or None,
         "idb_path": ida_loader.get_path(ida_loader.PATH_TYPE_IDB) or None,
         "imagebase": _hex(ida_nalt.get_imagebase()),
-        "auto_analysis_ready": bool(ida_auto.auto_is_ok()),
+        "auto_analysis_ready": ready,
         "module": ida_nalt.get_root_filename() or "",
     }
 
