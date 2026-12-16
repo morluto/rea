@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { canonicalJsonSerializer } from "../canonicalDigest.js";
 import { z } from "zod";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -34,6 +34,20 @@ export const PROCESS_TERMINAL_CELL_BUDGET = 1_000_000;
 /** The pinned xterm renderer cannot represent a one-column terminal. */
 export const PROCESS_TERMINAL_MIN_COLUMNS = 2;
 const timedEventBase = { at_ms: z.int().safe().nonnegative() };
+const timedControlEventSchemas = () =>
+  [
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("resize"),
+      columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
+      rows: z.int().min(1).max(65_535),
+    }),
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("signal"),
+      signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
+    }),
+  ] as const;
 const reservedRunIdEnvironmentName = "REA_PROCESS_RUN_ID";
 const ENVIRONMENT_NAME_CHARACTER = "[^=\\x00]";
 
@@ -104,13 +118,13 @@ export const normalizationSchema = z.object({
   ),
 });
 
+const serializeCommitment = canonicalJsonSerializer(
+  "Process capture commitment is not canonical JSON",
+);
+
 /** Compute a canonical SHA-256 commitment independent of object key order. */
-export const digestProcessCommitment = (value: unknown): string => {
-  const serialized = serializeCanonicalValue(value);
-  if (serialized === undefined)
-    throw new TypeError("Process capture commitment is not canonical JSON");
-  return sha256Hex(serialized);
-};
+export const digestProcessCommitment = (value: unknown): string =>
+  sha256Hex(serializeCommitment(value));
 
 /** Explicit private-input facts contain no textual marker that can collide with a value. */
 export const sensitiveProcessInputProjection = (data: string) => ({
@@ -235,17 +249,7 @@ export const processScenarioSchema = z
             data: z.string(),
             sensitive: z.boolean().default(false),
           }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("resize"),
-            columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-            rows: z.int().min(1).max(65_535),
-          }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("signal"),
-            signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-          }),
+          ...timedControlEventSchemas(),
         ]),
       )
       .default([]),
@@ -421,17 +425,7 @@ const processScenarioPlanEventSchema = z.union([
     sensitive: z.literal(true),
     input_bytes: z.int().safe().nonnegative(),
   }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("resize"),
-    columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
-    rows: z.int().min(1).max(65_535),
-  }),
-  z.strictObject({
-    ...timedEventBase,
-    type: z.literal("signal"),
-    signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-  }),
+  ...timedControlEventSchemas(),
 ]);
 
 // The plan's `events` differ from the input contract (a sensitive input is

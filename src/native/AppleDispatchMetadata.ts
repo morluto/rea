@@ -1,17 +1,16 @@
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   readerIntegrityFailure,
-  ArtifactFileCleanupFailure,
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
-  bindArtifactFileCleanup,
   withArtifactRegularFile,
   ArtifactReaderFailure,
   type ArtifactResourceScope,
   readFailureError,
 } from "../resources/index.js";
 import {
+  decodeLimit,
   malformedInput,
   parseFailureFromCause,
 } from "../domain/parseFailure.js";
@@ -19,6 +18,8 @@ import { setImmediate as immediate } from "node:timers/promises";
 import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
   DEFAULT_DISPATCH_METADATA_INPUT_BYTES,
+  DEFAULT_DISPATCH_METADATA_RECORDS,
+  MAX_DISPATCH_METADATA_RECORDS,
   MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
   objcSwiftMetadataSchema,
   nativeDispatchMetadataResultSchema,
@@ -39,9 +40,8 @@ import {
   AnalysisTargetFailureError,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { projectNativeFileCleanupFailure } from "./NativeFileCleanupFailure.js";
 import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderMetadata.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
@@ -51,6 +51,7 @@ import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
   BinaryReader,
+  isBinaryStringReadLimit,
 } from "../domain/binaryContainer.js";
 import { parseMachoLayout } from "../domain/apple/appleMachoSelection.js";
 import {
@@ -75,6 +76,66 @@ import { inspectObjcClassImportBindings } from "./AppleObjcClassImportBindings.j
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+
+/**
+ * The earlier reader refused metadata strings of this many bytes or more, so
+ * every result it returned held only shorter ones. Shorter strings are read
+ * without an allowance.
+ */
+const LONG_METADATA_STRING_BYTES = 4096;
+
+/** Characters of long metadata strings a decode may hold or repeat per requested record. */
+const LONG_STRING_CHARACTERS_PER_RECORD = 4096;
+
+const longStringAllowance = (maxRecords: number) =>
+  maxRecords * LONG_STRING_CHARACTERS_PER_RECORD;
+
+/** Whether `text` takes at least `LONG_METADATA_STRING_BYTES` bytes of UTF-8. */
+const isLongText = (text: string) =>
+  // A UTF-16 code unit takes at most three UTF-8 bytes.
+  text.length * 3 >= LONG_METADATA_STRING_BYTES &&
+  Buffer.byteLength(text, "utf8") >= LONG_METADATA_STRING_BYTES;
+
+/**
+ * Characters of the long strings in `value`, counted until they pass
+ * `maximum`. Rows that copy one name or encoding share it in memory, but
+ * serialization writes each copy.
+ */
+const representedLongCharacters = (value: unknown, maximum: number): number => {
+  let total = 0;
+  const pending: unknown[] = [value];
+  while (pending.length > 0 && total <= maximum) {
+    const next = pending.pop();
+    if (typeof next === "string") {
+      if (isLongText(next)) total += next.length;
+    } else if (typeof next === "object" && next !== null)
+      for (const child of Array.isArray(next) ? next : Object.values(next))
+        pending.push(child);
+  }
+  return total;
+};
+
+/** The failure of a record that needs a long string the allowance cannot take. */
+const longStringRefused = (
+  address: bigint,
+  maxRecords: number,
+  use: "decoded" | "repeated",
+) => {
+  const allowance = longStringAllowance(maxRecords);
+  return decodeLimit(
+    "macho",
+    `Metadata string 0x${address.toString(16)} is ${String(LONG_METADATA_STRING_BYTES)} bytes or longer; ${
+      use === "decoded"
+        ? "distinct strings that long"
+        : "rows that copy strings that long"
+    } would pass ${String(allowance)} characters (${String(LONG_STRING_CHARACTERS_PER_RECORD)} per max_records)${
+      maxRecords < MAX_DISPATCH_METADATA_RECORDS
+        ? `; retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}`
+        : ""
+    }`,
+    { name: "metadata_string_characters", maximum: allowance },
+  );
+};
 
 /** Decode validated little-endian 64-bit Apple Objective-C metadata without loading target code. */
 export function* decodeAppleDispatchMetadataSteps(
@@ -165,168 +226,208 @@ export function* decodeAppleDispatchMetadataSteps(
       artifact_sha256: provenance.sha256,
     },
   ];
-  const string = (address: bigint) => {
-    const start = offset(address);
-    let end = start;
-    while (end < bytes.length && end - start < 4096 && bytes[end] !== 0) end++;
-    if (end === bytes.length || end - start >= 4096)
-      throw malformedInput(
-        "macho",
-        "Unterminated or oversized metadata string",
-      );
-    offset(address, end - start + 1);
-    // A metadata C string owns every code point, including an initial U+FEFF.
-    return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
-  };
-  const result = objcSwiftMetadataSchema.parse({
-    db_save_result: null,
-    target_selection: {
-      kind: "macho-selected-image-v1",
-      container: layout.selectedImage.container,
-      offset: layout.selectedImage.offset,
-      byte_length: layout.selectedImage.byteLength,
-      cpu_type: layout.selectedImage.cpuType,
-      cpu_subtype: layout.selectedImage.cpuSubtype,
-      container_table_sha256: layout.selectedImage.containerTableSha256,
-    },
-    ...(objcClassImportAddresses === undefined
-      ? {}
-      : {
-          objc_class_import_bindings: objcClassImports.bindings,
-          objc_class_import_binding_coverage: {
-            facet: "objc_class_import_bindings",
-            ...objcClassImports.coverage,
-          },
-        }),
-  });
-  let records = 0;
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => records >= maxRecords,
-    markTruncated: () => {
-      budget.truncated = true;
-    },
-    admit: () => {
-      if (records >= maxRecords) {
-        budget.truncated = true;
-        return false;
+  const textAllowance = longStringAllowance(maxRecords);
+  /**
+   * Decode every metadata facet. Strings shorter than
+   * `LONG_METADATA_STRING_BYTES` are read as the earlier reader read them.
+   * Longer ones are charged against the allowance, or with
+   * `withholdLongStrings` fail their record as the earlier reader's did.
+   */
+  const decodeFacets = (withholdLongStrings: boolean): ObjcSwiftMetadata => {
+    // Records that reference one string share its decoded value.
+    const strings = new Map<bigint, string>();
+    let longCharacters = 0;
+    const string = (address: bigint) => {
+      const cached = strings.get(address);
+      if (cached !== undefined) return cached;
+      const remaining = textAllowance - longCharacters;
+      // A UTF-16 code unit takes at most three UTF-8 bytes. Always allow the
+      // full legacy short-string range, including when the allowance is spent.
+      const maximumBytes = withholdLongStrings
+        ? LONG_METADATA_STRING_BYTES - 1
+        : Math.max(LONG_METADATA_STRING_BYTES - 1, remaining * 3);
+      let raw: Buffer;
+      try {
+        raw = layout.readCString(address, maximumBytes);
+      } catch (cause) {
+        if (!isBinaryStringReadLimit(cause)) throw cause;
+        throw longStringRefused(
+          address,
+          maxRecords,
+          withholdLongStrings ? "repeated" : "decoded",
+        );
       }
-      records++;
-      return true;
-    },
-  };
-  const readers = {
-    u32,
-    i32: (address: bigint) => metadata.i32(offset(address, 4)),
-    u64,
-    pointer,
-    resolvePointer: decodePointer,
-    bound,
-    string,
-    location,
-    targetLocation,
-    evidence,
-    offset,
-  };
-  const {
-    failures,
-    categoryIssues,
-    examined,
-    categoriesExamined,
-    objcListScanTruncated,
-    objcClassListScanTruncated,
-  } = decodeObjcDispatchFacets({
-    sections,
-    segments,
-    readers,
-    budget,
-    maxListSlots: maxRecords,
-    result,
-  });
-  const swiftRelative = createSwiftRelativeReader({
-    readers,
-    budget,
-    result,
-  });
-  const contextReader = createSwiftContextReader({
-    u32,
-    string,
-    relative: swiftRelative,
-  });
-  const swift = decodeSwiftDispatchFacets({
-    contextReader,
-    sections,
-    segments,
-    readers,
-    relative: swiftRelative,
-    budget,
-    result,
-  });
-  const typeEntries: SwiftTypeRecord[] = [];
-  for (const section of sections.filter(({ name }) =>
-    SWIFT_TYPE_RECORD_SECTIONS.has(name),
-  )) {
-    if (section.size % 4 !== 0)
-      throw new BinaryFormatFailure(
-        "malformed",
-        "Misaligned Swift type section",
-      );
-    for (let index = 0; index < section.size / 4 && index < maxRecords; index++)
-      typeEntries.push({
-        address: section.address + BigInt(index * 4),
-        section: section.name,
-      });
-    if (section.size / 4 > maxRecords) budget.truncated = true;
-  }
-  const admit = () => budget.admit();
-  const executable = (address: bigint) =>
-    segments.some(
-      (segment) =>
-        segment.executable &&
-        address >= segment.address &&
-        address < segment.address + segment.size,
-    );
-  const vtables = createSwiftClassVtableDecoder({
-    result,
-    readers: {
+      // A metadata C string owns every code point, including an initial U+FEFF.
+      const value = decodeStrictUtf8(raw, "preserve");
+      if (raw.length >= LONG_METADATA_STRING_BYTES) {
+        if (value.length > remaining)
+          throw longStringRefused(address, maxRecords, "decoded");
+        longCharacters += value.length;
+      }
+      strings.set(address, value);
+      return value;
+    };
+    const result = objcSwiftMetadataSchema.parse({
+      db_save_result: null,
+      target_selection: {
+        kind: "macho-selected-image-v1",
+        container: layout.selectedImage.container,
+        offset: layout.selectedImage.offset,
+        byte_length: layout.selectedImage.byteLength,
+        cpu_type: layout.selectedImage.cpuType,
+        cpu_subtype: layout.selectedImage.cpuSubtype,
+        container_table_sha256: layout.selectedImage.containerTableSha256,
+      },
+      ...(objcClassImportAddresses === undefined
+        ? {}
+        : {
+            objc_class_import_bindings: objcClassImports.bindings,
+            objc_class_import_binding_coverage: {
+              facet: "objc_class_import_bindings",
+              ...objcClassImports.coverage,
+            },
+          }),
+    });
+    let records = 0;
+    const budget: DispatchRecordBudget = {
+      truncated: false,
+      isFull: () => records >= maxRecords,
+      markTruncated: () => {
+        budget.truncated = true;
+      },
+      admit: () => {
+        if (records >= maxRecords) {
+          budget.truncated = true;
+          return false;
+        }
+        records++;
+        return true;
+      },
+    };
+    const readers = {
       u32,
-      relative: swiftRelative,
-      location,
-      evidence,
-      admit,
-      executable,
-    },
-  });
-  const declarations = decodeSwiftNominalTypes({
-    contextReader,
-    entries: typeEntries,
-    result,
-    visitor: vtables.visitor,
-    readers: {
-      u32,
-      relative: swiftRelative,
+      i32: (address: bigint) => metadata.i32(offset(address, 4)),
+      u64,
+      pointer,
+      resolvePointer: decodePointer,
+      bound,
       string,
       location,
+      targetLocation,
       evidence,
-      executable,
-      admit,
-    },
-  });
-  pushDispatchCoverage({
-    result,
-    failures,
-    categoryIssues,
-    examined,
-    categoriesExamined,
-    objcListScanTruncated,
-    objcClassListScanTruncated,
-    truncated: budget.truncated,
-    fixups,
-    declarations,
-    vtables: vtables.facts(),
-    swift,
-  });
-  return result;
+      offset,
+    };
+    const {
+      failures,
+      categoryIssues,
+      examined,
+      categoriesExamined,
+      objcListScanTruncated,
+      objcClassListScanTruncated,
+    } = decodeObjcDispatchFacets({
+      sections,
+      segments,
+      readers,
+      budget,
+      maxListSlots: maxRecords,
+      result,
+    });
+    const swiftRelative = createSwiftRelativeReader({
+      readers,
+      budget,
+      result,
+    });
+    const contextReader = createSwiftContextReader({
+      u32,
+      string,
+      relative: swiftRelative,
+    });
+    const swift = decodeSwiftDispatchFacets({
+      contextReader,
+      sections,
+      segments,
+      readers,
+      relative: swiftRelative,
+      budget,
+      result,
+    });
+    const typeEntries: SwiftTypeRecord[] = [];
+    for (const section of sections.filter(({ name }) =>
+      SWIFT_TYPE_RECORD_SECTIONS.has(name),
+    )) {
+      if (section.size % 4 !== 0)
+        throw new BinaryFormatFailure(
+          "malformed",
+          "Misaligned Swift type section",
+        );
+      for (
+        let index = 0;
+        index < section.size / 4 && index < maxRecords;
+        index++
+      )
+        typeEntries.push({
+          address: section.address + BigInt(index * 4),
+          section: section.name,
+        });
+      if (section.size / 4 > maxRecords) budget.truncated = true;
+    }
+    const admit = () => budget.admit();
+    const executable = (address: bigint) =>
+      segments.some(
+        (segment) =>
+          segment.executable &&
+          address >= segment.address &&
+          address < segment.address + segment.size,
+      );
+    const vtables = createSwiftClassVtableDecoder({
+      result,
+      readers: {
+        u32,
+        relative: swiftRelative,
+        location,
+        evidence,
+        admit,
+        executable,
+      },
+    });
+    const declarations = decodeSwiftNominalTypes({
+      contextReader,
+      entries: typeEntries,
+      result,
+      visitor: vtables.visitor,
+      readers: {
+        u32,
+        relative: swiftRelative,
+        string,
+        location,
+        evidence,
+        executable,
+        admit,
+      },
+    });
+    pushDispatchCoverage({
+      result,
+      failures,
+      categoryIssues,
+      examined,
+      categoriesExamined,
+      objcListScanTruncated,
+      objcClassListScanTruncated,
+      truncated: budget.truncated,
+      fixups,
+      declarations,
+      vtables: vtables.facts(),
+      swift,
+    });
+    return result;
+  };
+  const result = decodeFacets(false);
+  // Rows and coverage reasons that copy a long string repeat it in the
+  // serialized result. Past the allowance, decode again without long strings,
+  // so each record that needs one fails while the others remain.
+  return representedLongCharacters(result, textAllowance) > textAllowance
+    ? decodeFacets(true)
+    : result;
 }
 
 const OPERATION = "inspect_native_dispatch_metadata";
@@ -366,7 +467,6 @@ const inputBudgetExceeded = (
     },
     {
       retryable: false,
-      remediationAction,
       // Only a larger selectable budget admits the file.
       ...(observedBytes !== null &&
       observedBytes <= MAXIMUM_DISPATCH_METADATA_INPUT_BYTES
@@ -375,6 +475,7 @@ const inputBudgetExceeded = (
               control_kind: "parameter",
               parameter: "max_input_bytes",
               effective_value: admission.maximum_bytes,
+              required_value: observedBytes,
               unit: "bytes",
               minimum: 1,
               maximum: MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
@@ -382,7 +483,7 @@ const inputBudgetExceeded = (
               applies_at: "next_call",
             } as const,
           }
-        : {}),
+        : { remediationAction }),
     },
   );
 };
@@ -478,42 +579,14 @@ const nativeDispatchMetadataEnvelopeSchema =
 export const appleDispatchMetadataFailure = (
   cause: unknown,
   path: string,
-): AnalysisError => {
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const physical =
-      cause instanceof ArtifactFileCleanupFailure
-        ? cause.fileCleanupFailure
-        : undefined;
-    const previous =
-      physical?.outcome.kind === "failed"
-        ? appleDispatchMetadataPrimaryFailure(
-            artifactFilePrimaryFacts(cause),
-            path,
-          )
-        : physical?.completionCancellation === undefined
-          ? undefined
-          : cancelledBy(
-              OPERATION,
-              carriedReason(physical.completionCancellation.reason),
-            );
-    const failure = new ProviderCleanupError(
-      IDENTITY.id,
-      cause.cleanup.resources,
-      {
-        reason: cause.cleanup.reason,
-        previous_error:
-          previous === undefined ? null : projectAnalysisError(previous),
-      },
-      { operation: OPERATION, cause, cleanupPrimary: previous },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
-  return appleDispatchMetadataPrimaryFailure(
-    artifactFilePrimaryFacts(cause),
-    path,
-  );
-};
+): AnalysisError =>
+  projectNativeFileCleanupFailure(cause, {
+    providerId: IDENTITY.id,
+    operation: OPERATION,
+    classifyPrimary: (facts) =>
+      appleDispatchMetadataPrimaryFailure(facts, path),
+  }) ??
+  appleDispatchMetadataPrimaryFailure(artifactFilePrimaryFacts(cause), path);
 
 const appleDispatchMetadataPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,

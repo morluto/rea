@@ -64,7 +64,10 @@ it("retains late-cancelled Go artifact Evidence through MCP and keeps the server
   await goInspection.reached(call, "MCP observation");
   controller.abort();
   goInspection.release();
-  await expect(call).rejects.toThrow();
+  await expect(call).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   await waitFor(() => {
     expect(session.exportEvidenceBundle().records).toContainEqual(
       expect.objectContaining({
@@ -132,7 +135,10 @@ it("retains late-cancelled Inspector target Evidence through MCP and keeps the s
   await inspectorObservation.reached(call, "MCP observation");
   controller.abort();
   inspectorObservation.release();
-  await expect(call).rejects.toThrow();
+  await expect(call).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   await waitFor(() => {
     expect(session.exportEvidenceBundle().records).toContainEqual(
       expect.objectContaining({
@@ -178,14 +184,8 @@ it("records late-cancelled Browser target Evidence and keeps the server usable",
     discoverWebMcpTools: async () => {
       throw new Error("Unexpected discovery call");
     },
-    compareCaptures: async () => {
-      throw new Error("Unexpected comparison call");
-    },
     captureScreenshot: async () => {
       throw new Error("Unexpected screenshot call");
-    },
-    compareScreenshots: async () => {
-      throw new Error("Unexpected diff call");
     },
   };
   const session = createTestBinarySession(() => {
@@ -220,7 +220,10 @@ it("records late-cancelled Browser target Evidence and keeps the server usable",
   await browserObservation.reached(call, "MCP observation");
   controller.abort();
   browserObservation.release();
-  await expect(call).rejects.toThrow();
+  await expect(call).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   await waitFor(() => {
     expect(session.exportEvidenceBundle().records).toContainEqual(
       expect.objectContaining({

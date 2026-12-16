@@ -17,6 +17,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { withRegularFile } from "../process/RegularFileRead.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { clientSkillDirectories } from "./SupportedClients.js";
 import { preserveCurrentRecoveryBackup } from "./SetupRecoveryBackup.js";
 import {
@@ -32,6 +33,7 @@ export const MANAGED_SKILL_FILES = [
   "SKILL.md",
   "references/connection-and-recovery.md",
   "references/native-and-artifacts.md",
+  "references/vb6-native-ocx.md",
   "references/javascript-applications.md",
   "references/android-applications.md",
   "references/runtime-observation.md",
@@ -43,6 +45,20 @@ export const MANAGED_SKILL_FILES = [
 export const isManagedSkillManifest = (content: string): boolean =>
   content.startsWith(`---\nname: ${PRODUCT_IDENTITY.skillName}\n`) ||
   content.startsWith(`---\r\nname: ${PRODUCT_IDENTITY.skillName}\r\n`);
+
+/** A skill or guide file larger than its caller's allowance. */
+export class SkillFileTooLargeError extends Error {
+  override readonly name = "SkillFileTooLargeError";
+  constructor(
+    readonly path: string,
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(
+      `${path} is ${String(bytes)} bytes, over the ${String(maxBytes)}-byte allowance.`,
+    );
+  }
+}
 
 export const readSkillFile = (
   path: string,
@@ -61,7 +77,8 @@ const readSkillFileSnapshot = async (
   withRegularFile(
     path,
     async (handle, stats) => {
-      if (stats.size > maxBytes) throw new RegularFileChangedError(path);
+      if (stats.size > maxBytes)
+        throw new SkillFileTooLargeError(path, stats.size, maxBytes);
       const bytes = await readBoundedFileBytes(handle, stats.size, {
         expectedSize: stats.size,
       });
@@ -259,6 +276,14 @@ export const skillDestinations = (
   return selection.destinations;
 };
 
+const throwSkillReadCleanupFailure = (cause: unknown): void => {
+  if (
+    cause instanceof RegularFileCleanupFailure ||
+    cause instanceof ArtifactReaderFailure
+  )
+    throw cause;
+};
+
 /** Resolve existing REA-owned skill roots using setup's canonical destinations. */
 export const existingSkillDestinations = async (
   home: string,
@@ -289,13 +314,8 @@ export const existingSkillDestinations = async (
       const content = await readSkillFile(manifest, resources);
       if (isManagedSkillManifest(content)) existing.push(destination);
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
-      if (
-        cause instanceof RegularFileCleanupFailure ||
-        cause instanceof ArtifactReaderFailure
-      )
-        throw cause;
+      if (isEnoentError(cause)) continue;
+      throwSkillReadCleanupFailure(cause);
       if (cause instanceof NonRegularFileReadError) continue;
       issues.push({
         client: destination.client,
@@ -315,8 +335,7 @@ const readOptionalSkillState = async (
   try {
     return await readSkillFileSnapshot(path, resources);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
+    if (isEnoentError(cause)) return undefined;
     throw cause;
   }
 };
@@ -340,8 +359,7 @@ const inspectSkillDirectory = async (
       });
     return ok(undefined);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(undefined);
+    if (isEnoentError(cause)) return ok(undefined);
     if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
       return err({
         path,
@@ -502,11 +520,7 @@ const inspectCanonicalSkill = async (
       try {
         original = await readOptionalSkillState(destination, resources);
       } catch (cause: unknown) {
-        if (
-          cause instanceof RegularFileCleanupFailure ||
-          cause instanceof ArtifactReaderFailure
-        )
-          throw cause;
+        throwSkillReadCleanupFailure(cause);
         rootIssues.push({
           path: destination,
           kind: "unreadable",
@@ -568,11 +582,7 @@ export const canonicalSkillNeedsInstall = async (
     );
     return !inspection.ok || !inspection.value.canonical;
   } catch (cause: unknown) {
-    if (
-      cause instanceof RegularFileCleanupFailure ||
-      cause instanceof ArtifactReaderFailure
-    )
-      throw cause;
+    throwSkillReadCleanupFailure(cause);
     // A copy needs attention; selected-root admission decides whether it may be installed.
     void cause;
     return true;

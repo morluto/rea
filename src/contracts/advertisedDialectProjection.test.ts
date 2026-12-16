@@ -49,6 +49,18 @@ it("does not move a closed allOf member's property scope onto another member", (
   );
 });
 
+it("does not join negated classes into a range neither member declared", () => {
+  // `[^a-]` and `[^z]` both admit `b`; joined raw they would form `[^a-z]`.
+  const properties = expectWidening(
+    {
+      type: "string",
+      allOf: [{ pattern: "^[^a-]*$" }, { pattern: "^[^z]*$" }],
+    },
+    ["b", "bb"],
+  );
+  expect(properties.value).not.toHaveProperty("pattern", "^[^a-z]*$");
+});
+
 it("does not move an allOf member's tuple tail beside other positions", () => {
   expectWidening(
     {
@@ -134,12 +146,21 @@ describe("portable advertised dialect projection", () => {
       { type: "number", minimum: 0.5 },
     ],
     [
-      "pattern-only allOf members",
+      "negated-class allOf patterns as one class",
       {
         type: "string",
-        allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+        allOf: [{ pattern: "^[^\\x00]*$" }, { pattern: "^[^\\x0a]+$" }],
       },
-      { type: "string", pattern: "^a[a-z]*$" },
+      { type: "string", pattern: "^[^\\x00\\x0a]+$" },
+    ],
+    [
+      "allOf bounds as the tighter bound",
+      {
+        type: "integer",
+        maximum: 20,
+        allOf: [{ minimum: 1 }, { minimum: 3, maximum: 9 }],
+      },
+      { type: "integer", minimum: 3, maximum: 9 },
     ],
     [
       "pattern in its portable form",
@@ -272,6 +293,58 @@ it("moves the root description and dropped cross-field constraints to tool guida
   ).toEqual([]);
 });
 
+it("names constraints the dialect cannot carry in tool guidance", () => {
+  const projection = project({
+    name: {
+      type: "string",
+      allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+    },
+    offset: { type: "integer", minimum: 0, multipleOf: 4096 },
+    query: { type: "string", maxLength: 8192 },
+    budget: { type: "number", exclusiveMinimum: 0 },
+  });
+  expect(projection.schema).toHaveProperty(
+    "properties.name.pattern",
+    "^a[a-z]*$",
+  );
+  expect(projection.guidance).toEqual([
+    "`name` must also match the pattern ^[a-z]*b$.",
+    "`offset` must be a multiple of 4096.",
+    "`query` must have at most 8192 characters.",
+    "`budget` must be greater than 0.",
+  ]);
+});
+
+it("names the literals of a dropped enum or const in tool guidance", () => {
+  const projection = project({
+    bits: { type: "number", enum: [4, 8, 16, 32, 64] },
+    level: { enum: [1, 2] },
+    confirm: { type: "boolean", const: true },
+    separator: { type: "string", enum: ["", ","] },
+    options: {
+      type: "object",
+      properties: { mode: { type: "integer", const: 0 } },
+    },
+    // A portable string enum stays in the schema and needs no sentence.
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(projection.guidance).toEqual([
+    "`bits` must be 4, 8, 16, 32 or 64.",
+    "`level` must be 1 or 2.",
+    "`confirm` must be true.",
+    '`separator` must be "" or ",".',
+    "`options.mode` must be 0.",
+  ]);
+  expect(projection.schema.properties).toMatchObject({
+    bits: { type: "number" },
+    level: { type: "integer" },
+    kind: { type: "string", enum: ["a", "b"] },
+  });
+  expect(
+    (projection.schema.properties as Record<string, unknown>).bits,
+  ).not.toHaveProperty("enum");
+});
+
 it("bounds nested descriptions without splitting a surrogate pair", () => {
   const description = `${"x".repeat(1022)}😀tail`;
   const { schema } = project({ value: { type: "string", description } });
@@ -292,38 +365,24 @@ describe("product-union factoring and safe-integer bounds", () => {
             required: ["kind"],
             additionalProperties: false,
           },
-          {
+          ...["volume", "section"].map((kind) => ({
             type: "object",
             properties: {
-              kind: { const: "volume" },
+              kind: { const: kind },
               offset: { type: "integer", minimum: 0 },
             },
             required: ["kind", "offset"],
             additionalProperties: false,
-          },
-          {
-            type: "object",
-            properties: {
-              kind: { const: "section" },
-              offset: { type: "integer", minimum: 0 },
-            },
-            required: ["kind", "offset"],
-            additionalProperties: false,
-          },
+          })),
         ],
       },
       collapsed: {
         oneOf: [
-          {
+          ...["fast", "deep"].map((mode) => ({
             type: "object",
-            properties: { mode: { const: "fast" }, limit: { type: "integer" } },
+            properties: { mode: { const: mode }, limit: { type: "integer" } },
             required: ["mode"],
-          },
-          {
-            type: "object",
-            properties: { mode: { const: "deep" }, limit: { type: "integer" } },
-            required: ["mode"],
-          },
+          })),
         ],
       },
     });
@@ -363,33 +422,17 @@ describe("product-union factoring and safe-integer bounds", () => {
   });
 
   it("keeps branches separate when required, closure, descriptions, or multiple fields differ", () => {
+    const branch = (a: string, description: string, b: string) => ({
+      type: "object",
+      properties: { a: { const: a, description }, b: { const: b } },
+      required: ["a", "b"],
+    });
     const { schema } = project({
       kept_separate: {
         anyOf: [
-          {
-            type: "object",
-            properties: {
-              a: { const: "x", description: "First" },
-              b: { const: "1" },
-            },
-            required: ["a", "b"],
-          },
-          {
-            type: "object",
-            properties: {
-              a: { const: "y", description: "Second" },
-              b: { const: "1" },
-            },
-            required: ["a", "b"],
-          },
-          {
-            type: "object",
-            properties: {
-              a: { const: "z", description: "First" },
-              b: { const: "2" },
-            },
-            required: ["a", "b"],
-          },
+          branch("x", "First", "1"),
+          branch("y", "Second", "1"),
+          branch("z", "First", "2"),
         ],
       },
     });

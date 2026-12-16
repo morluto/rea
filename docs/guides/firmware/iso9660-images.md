@@ -27,11 +27,22 @@ level, which tree supplied names (`name_source`), and the directory and file
 counts are derived from the descriptors found and the tree walked.
 
 Both-endian fields are decoded from both halves. A disagreement is a
-malformed image. Only 2048-byte logical blocks and file structure version 1
+malformed image, except in the data length of a directory record inside a
+directory extent. REA takes that length from its little-endian half, as
+Linux, libarchive, and pycdlib do, because mastering programs have written
+images whose big-endian copy is wrong. A file or directory entry whose
+record disagrees carries a limitation with both values; which one is
+correct is unknown.
+Disagreements in the opening `.` and `..` records are reported as container
+limitations with the directory, record offset, and both stored values. Those
+records do not become separate entries. These warnings do not change which
+records were examined.
+Only 2048-byte logical blocks and file structure version 1
 are decoded; other values return `unsupported_target`. A volume set size of
 0, a sequence number outside the set, or a volume space that ends before the
 descriptor set terminator is malformed. The descriptor's root record must be
-a single-extent directory with identifier 0x00 on this volume.
+a single-extent directory with identifier 0x00 on this volume, whose data
+length agrees in both halves.
 
 Every directory record names its volume. A volume sequence number of 0 or
 above the declared volume set size names no volume and is malformed. Another
@@ -76,16 +87,15 @@ file's `source_location` is its byte range in the
 image; extracted children are classified by content, so a `setup.exe` inside
 the image reports `pe`.
 
-A multi-extent file whose extents are adjacent is read as one range. A
-multi-extent file with separated extents, or an interleaved file (non-zero
-file unit size or gap), is listed but not read: its occurrence has
-`hash_status: "unavailable"` and a limitation, and a complete extraction
-fails with `unavailable`. Opening such a file first rechecks the image's
-identity, as opening a readable file does, so a changed image fails as a
-changed source rather than as an unread layout. Its `source_location` covers only the bytes stored
-contiguously at the start of its first extent: that whole extent, or its first
-file unit when the first extent is interleaved. Select other occurrences with
-`occurrence_ids` to extract them.
+A multi-extent file whose extents are adjacent is read as one range. Separated
+extents are streamed in directory record order for hashing and extraction.
+For a separated file, `source_location` covers the first extent only.
+
+An interleaved file (non-zero file unit size or gap) is listed with
+`hash_status: "unavailable"`. Its `source_location` covers only the first
+contiguous file unit. Opening a file rechecks the image's identity before
+serving or refusing its contents. Use `occurrence_ids` to extract selected
+readable files from an image with interleaved files.
 
 ## Bounded work
 
@@ -103,14 +113,17 @@ truncated rather than over the limit. The walk yields to the event loop and
 checks for cancellation every 256 records or padded directory sectors, whether
 or not they list an entry, so a long multi-extent chain or padding run is
 cancellable. Declared file bytes share the
-artifact expansion budget; separated and interleaved files, which are not
-read, are not charged. A directory whose extent was already visited is
+artifact expansion budget, including separately listed ranges that reuse the
+same physical bytes. Interleaved files are excluded from that charge. A directory whose extent was already visited is
 a malformed cycle. A directory extent is malformed when it lacks its `.` and
 `..` records, when `.` does not describe the directory's own extent or `..`
 its parent's (extent block, data length, and extended attribute length; the
 root's `..` describes the root), or when a later record uses identifier 0x00
-or 0x01. A record whose even-length identifier lacks its zero padding byte, or
-that declares an interleave gap without a file unit size, is malformed. An
+or 0x01. In the Joliet tree, a `..` that describes its own directory is also
+accepted: libisofs (xorriso) writes every Joliet `..` record that way. A record too short to hold the padding byte after its even-length identifier, or
+that declares an interleave gap without a file unit size, is malformed. The
+padding byte's value is not checked: some discs store a nonzero byte there,
+and Linux, libarchive, pycdlib, and 7-Zip step over it. An
 extent that starts or ends, counting
 interleave gaps, outside the declared volume is malformed. An extent inside
 the declared volume that the image ends before or within is `truncated`.
@@ -125,13 +138,18 @@ rea inspect-artifact ./installer.iso --detail summary \
 rea extract-artifact ./installer.iso --json
 ```
 
+## Rock Ridge names
+
+On a primary tree that advertises SUSP, a complete in-record Rock Ridge
+`NM` name appears in `format_metadata.rock_ridge_name`. The ISO identifier
+and inventory path retain their original spelling. Alternate names that
+require a continuation area and names outside UTF-8 are omitted.
+
 ## Not decoded
 
-Rock Ridge (SUSP) system-use fields, UDF bridge structures, El Torito boot
-catalogs and boot images, path tables, and extended attribute record contents
-are not decoded. A Rock Ridge name, symlink, or permission is therefore not
-reported; the Joliet or primary name is. Hybrid MBR or GPT data in the
-system area is not interpreted.
+Rock Ridge symlinks and permissions, UDF bridge structures, El Torito boot catalogs and
+boot images, path tables, and extended attribute records are not decoded.
+Hybrid MBR or GPT data in the system area is not interpreted.
 
 ## Verification scope
 
@@ -144,5 +162,7 @@ cancellation, and cleanup. A Joliet image from macOS `hdiutil makehybrid -iso
 the source files, and an ISO stored inside it was classified as `iso9660`. A
 primary-only `hdiutil makehybrid -iso` image of the same files listed the
 same tree.
-Images from `mkisofs`, `xorriso`, or vendor installer media, and Rock Ridge or
-UDF hybrids, were not checked.
+An image created with bsdtar 3.8.9 using `--format iso9660 --options iso9660:!joliet`
+listed `INSTALLE.TXT;1` with the alternate name `installer-release-notes.txt`,
+matching `bsdtar -tf`. Images from `mkisofs`, `xorriso`, vendor installer media,
+and UDF hybrids were not checked.

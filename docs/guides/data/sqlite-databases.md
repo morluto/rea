@@ -54,9 +54,13 @@ reported. If a virtual table cannot be resolved, possible backing tables have
 ordinary tables remain selectable. Schema inventory does not execute views,
 triggers or arbitrary SQL.
 
-The exact table name `sqlite_schema` is also a supported read-only row source.
-SQLite's [`table_list`](https://www.sqlite.org/pragma.html#pragma_table_list)
-and `table_xinfo` pragmas establish its row-source type and columns. The
+The schema catalog is also a supported read-only row source. SQLite's
+[`table_list`](https://www.sqlite.org/pragma.html#pragma_table_list) and
+`table_xinfo` pragmas establish its row-source type and columns. Both the
+canonical `sqlite_schema` spelling and the documented `sqlite_master` alias
+resolve to it; the alias is the only alternative SQLite recognizes in every
+schema, so the TEMP-only `sqlite_temp_schema` and `sqlite_temp_master`
+spellings are not accepted for a non-TEMP database. The
 [schema catalog](https://www.sqlite.org/schematab.html) has no self-entry for
 `sqlite_schema`, so REA does not invent a declaration, SQL statement or root
 page for it in `schema.tables`.
@@ -192,6 +196,18 @@ long selected database name, REA reports that the SQLite capability is
 unavailable. It does not assume an inaccessible sidecar is absent. Use the
 application's supported consistent offline export or copy workflow to place
 the complete known file set at a shorter path.
+
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the retained `summary` otherwise: database and WAL identity, engine,
+encoding, schema scope and object counts, and the selected row window
+(table, column count, returned rows, order and next offset) without cell
+values. `detail: "complete"` always returns everything. `inspect_analysis_view`
+kind `evidence-json` pages the complete record without reopening the database,
+so its offsets page the retained result, while `row_offset` selects new
+database rows. The CLI accepts
+`--detail summary --evidence_output /absolute/path/sqlite.json` to save the
+complete Evidence and print the summary.
 
 MCP also applies its configured response budget to the complete Evidence
 envelope. If delivery exceeds that budget, it reports a transport constraint

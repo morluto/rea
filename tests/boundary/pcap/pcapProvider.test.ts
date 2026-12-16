@@ -7,10 +7,7 @@ import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
-import {
-  CAPINFOS_COMMAND_ENV,
-  TSHARK_COMMAND_ENV,
-} from "../../../src/pcap/PcapConfiguration.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
@@ -455,12 +452,7 @@ it("reports relative configuration and missing capinfos as capability gaps", asy
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
-    expect(projected.message).toContain(TSHARK_COMMAND_ENV);
-    expect(projected.message).toContain(CAPINFOS_COMMAND_ENV);
-    expect(projected.message).toContain("Wireshark 4.x");
-    expect(projected.message).toContain("PATH");
-    expect(projected.message).toContain("absolute");
-    expect(projected.message).toContain("does not install");
+    expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
   }
 });
 

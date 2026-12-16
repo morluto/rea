@@ -19,7 +19,7 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import { ownCliProcessResource } from "./cliResources.js";
+import { registerCliScopeCleanup } from "./cliResources.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
@@ -28,10 +28,12 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -47,20 +49,10 @@ import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
  * a handle never loses its owner when parsing returns, and a later read never
  * inherits an earlier file's cleanup.
  */
-const retainedJsonInputs = new Set<ArtifactResourceScope>();
-ownCliProcessResource("json-input", async () => {
-  const failures: unknown[] = [];
-  for (const resources of retainedJsonInputs)
-    try {
-      await resources.close();
-      retainedJsonInputs.delete(resources);
-    } catch (cause: unknown) {
-      failures.push(cause);
-    }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(failures, "JSON input cleanup failed");
-});
+const retainJsonInput = registerCliScopeCleanup(
+  "json-input",
+  "JSON input cleanup failed",
+);
 
 /** Parse inline JSON, standard input ('-'), or one local JSON file, honoring optional caller cancellation. */
 export const parseCliJsonInput = async (
@@ -138,7 +130,7 @@ export const parseCliJsonInput = async (
         };
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) {
-      retainedJsonInputs.add(resources);
+      retainJsonInput(resources);
       return jsonFileCleanupError(value, operation, cause);
     }
     if (cause instanceof JsonInputCancellationFailure)
@@ -187,9 +179,8 @@ const readCliJsonStdin = async (
       options?.snapshot,
     );
     if (requiredBytes > heap.total_available_size)
-      throw new AnalysisResourceConstraintError(
+      throw measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read and parse the complete JSON stdin document",
         {
           input_path: "-",
@@ -198,7 +189,7 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
   // Destroying the reader wakes an idle next(); polling inside the loop cannot.
@@ -227,11 +218,15 @@ const readCliJsonStdin = async (
                 input_bytes: totalBytes,
                 max_stdin_bytes: maxBytes,
               },
-              { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+              fixedAllowanceOptions("The CLI JSON stdin allowance", "input", {
+                limit: maxBytes,
+                unit: "bytes",
+                narrowing: "Pass a local JSON file path as the argument.",
+              }),
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (cause: unknown) {
       if (

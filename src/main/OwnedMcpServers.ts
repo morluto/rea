@@ -1,3 +1,5 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
+
 /** Own the exact close capabilities of every published SDK instance. */
 export class OwnedMcpServers<Server extends { close(): Promise<void> }> {
   private readonly servers = new Map<Server, () => Promise<void>>();
@@ -13,10 +15,13 @@ export class OwnedMcpServers<Server extends { close(): Promise<void> }> {
       closeServer === undefined
         ? server.close.bind(server)
         : () => closeServer(server);
-    const ownedClose = async (): Promise<void> => {
-      await close();
-      this.servers.delete(server);
-    };
+    const attempt = new RetryableClose();
+    const ownedClose = (): Promise<void> =>
+      attempt.run(async () => {
+        // Publish this attempt before synchronous transport-close hooks can reenter.
+        await Promise.resolve().then(close);
+        this.servers.delete(server);
+      });
     this.servers.set(server, ownedClose);
     // A materialized runtime shares an SDK instance with the protocol owner.
     if (closeServer === undefined) server.close = ownedClose;

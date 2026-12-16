@@ -2,11 +2,11 @@ import type { FileSnapshotPartialObservation } from "../fileSnapshotObservation.
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -108,11 +108,7 @@ export const APPLE_IPS_BUDGETS = {
 export type AppleIpsBudget = keyof typeof APPLE_IPS_BUDGETS;
 
 /** The per-call budget that stopped an IPS inspection. */
-export const appleIpsBudgetLimit = (
-  parameter: AppleIpsBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(parameter, APPLE_IPS_BUDGETS[parameter], effectiveValue);
+export const appleIpsBudgetLimit = parameterBudgetLimitFor(APPLE_IPS_BUDGETS);
 
 /** Complete bounded inspection of one Apple .ips crash report. */
 export const inspectAppleIpsInputSchema = z.strictObject({
@@ -373,11 +369,7 @@ const osVersionSchema = z
 
 /** Static Apple .ips crash-report inventory, read without execution. */
 export const appleIpsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   metadata: metadataSchema,
   process: z.strictObject({
     name: z.string().nullable(),

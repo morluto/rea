@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { createHash } from "node:crypto";
 import { zstdCompressSync } from "node:zlib";
 import { runWithAnalysisOperationSnapshot } from "../analysisOperationSnapshot.js";
@@ -241,9 +242,6 @@ it("reconstructs REPLACE_ZSTD payloads", async () => {
     Buffer.from(reconstructed.value.subarray(0, plain.length)).equals(plain),
   ).toBe(true);
 });
-
-const zstdByteFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
 
 it("rejects unread REPLACE_ZSTD bytes and accepts a second frame", async () => {
   const plain = Buffer.from("zstd partition");

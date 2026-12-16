@@ -341,12 +341,22 @@ const overflowUser = ` \tuserId=${OVERFLOW}  \t`;
 const malformedApp = " \tappId=-1  \t";
 const attachedUser = "  userId=10123abc";
 const attachedApp = "  appId=20002abc";
-const cappedPackageIssues = Array.from({ length: 12 }, (_, index) => ({
+const packageUserIdIssue = (
+  reason: "invalid_format" | "unsafe_integer",
+  rawLine: string,
+) => ({
   command: "dumpsys package",
   field: "user_id",
-  reason: "invalid_format",
-  raw_line: ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
-}));
+  reason,
+  raw_line: rawLine,
+});
+
+const cappedPackageIssues = Array.from({ length: 12 }, (_, index) =>
+  packageUserIdIssue(
+    "invalid_format",
+    ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
+  ),
+);
 const packageScenarios = [
   {
     name: "absent user id before a hidden package",
@@ -378,30 +388,10 @@ const packageScenarios = [
     ],
     userId: 10001,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedApp,
-      },
+      packageUserIdIssue("invalid_format", malformedUser),
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
+      packageUserIdIssue("invalid_format", malformedApp),
     ],
   },
   {
@@ -409,18 +399,8 @@ const packageScenarios = [
     lines: [unsafeApp, overflowUser],
     userId: null,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
     ],
   },
   {
@@ -436,25 +416,15 @@ const packageScenarios = [
     name: "attached text leaves the only declaration unknown",
     lines: [attachedUser],
     userId: null,
-    issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: attachedUser,
-      },
-    ],
+    issues: [packageUserIdIssue("invalid_format", attachedUser)],
   },
   {
     name: "attached text before and after a valid declaration",
     lines: [attachedUser, "  userId=10456", attachedApp],
     userId: 10456,
-    issues: [attachedUser, attachedApp].map((raw_line) => ({
-      command: "dumpsys package",
-      field: "user_id",
-      reason: "invalid_format",
-      raw_line,
-    })),
+    issues: [attachedUser, attachedApp].map((raw_line) =>
+      packageUserIdIssue("invalid_format", raw_line),
+    ),
   },
 ];
 

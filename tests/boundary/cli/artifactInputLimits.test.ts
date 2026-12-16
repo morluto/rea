@@ -23,7 +23,8 @@ for (const { command, limit, recovery, cliFlag } of [
   {
     command: "inspect-il2cpp-metadata",
     limit: 256 * 1024 * 1024,
-    recovery: "within the fixed IL2CPP input allowance",
+    recovery: "max_file_bytes",
+    cliFlag: "--max-file-bytes",
   },
   {
     command: "inspect-wasm-artifact",
@@ -85,7 +86,19 @@ exit 1
         expect(output.json).toMatchObject({
           details: { limit: { parameter: recovery, cli_flag: cliFlag } },
         });
-        expect(refusal.remediation.action).not.toContain("--");
+        if (command === "inspect-go-binary") {
+          expect(refusal.remediation.action).toContain(cliFlag);
+          expect(refusal.remediation.action).toContain(`rea ${command}`);
+        } else if (command === "inspect-il2cpp-metadata") {
+          expect(refusal.remediation.action).toContain(cliFlag);
+          expect(refusal.remediation.action).toContain(
+            "already at its maximum",
+          );
+          expect(refusal.remediation.action).not.toContain("Pass a larger");
+        } else {
+          expect(refusal.remediation.action).toContain(cliFlag);
+          expect(refusal.remediation.action).toContain(`rea ${command}`);
+        }
       }
       expect(refusal.remediation.action).not.toMatch(
         /allowance for the evidence reply/u,

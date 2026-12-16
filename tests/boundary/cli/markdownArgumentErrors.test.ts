@@ -1,9 +1,10 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   registerCliCommand,
   cliCommand,
 } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { parseFragment } from "parse5";
 import { estimateTokenCount } from "tokenx";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
 import { afterAll, expect, it } from "vitest";
@@ -16,7 +17,7 @@ import {
 import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { renderedText } from "../../support/cli/renderedText.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -63,18 +64,10 @@ cliTest(
     const renderer = await createMarkdownRenderer(process.cwd(), {
       linkify: false,
     });
-    const renderedCells = (output: string): string[] => {
-      const cells: string[] = [];
-      const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-        if ("tagName" in node && node.tagName === "td") {
-          cells.push(renderedText(node));
-        } else if ("childNodes" in node) node.childNodes.forEach(visit);
-      };
-      visit(parseFragment(renderer.render(output)));
-      return cells;
-    };
-    expect(renderedCells(markdown.stdout)).toContain(message);
-    expect(renderedCells(full.stdout)).toContain(message);
+    const dataCells = (output: string) =>
+      renderedCells(renderer.render(output), "data");
+    expect(dataCells(markdown.stdout)).toContain(message);
+    expect(dataCells(full.stdout)).toContain(message);
     expect(Number(count.stdout.trim())).toBe(
       estimateTokenCount(markdown.stdout),
     );
@@ -99,7 +92,7 @@ cliTest(
       .message as string;
     expect(doctorMessage).toContain("Unknown client 'x|y'.");
     expect(doctorMessage.split(", ").length).toBeGreaterThan(2);
-    expect(renderedCells(doctorMd.stdout)).toContain(doctorMessage);
+    expect(dataCells(doctorMd.stdout)).toContain(doctorMessage);
   },
 );
 
@@ -152,7 +145,7 @@ const fixtureDiagnostic = (
 ): string => {
   const cli = createCommandCli();
   registerCliCommand(cli, "inspect", {
-    run: () => undefined,
+    run: () => new CliOutcome(undefined),
   });
   const entry = cliCommand(cli, "inspect")!;
   return renderCliCommandFailure(

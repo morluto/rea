@@ -49,6 +49,7 @@ const EXIT_DRAIN_GRACE_MS = 1_000;
 const SIGPIPE_EXIT_STATUS = 141;
 // Set once the reader of CLI output has closed the pipe.
 let stdoutClosed = false;
+let pendingStdoutWrite = Promise.resolve();
 const runtimeFiles = [
   builtinArgumentRuntime,
   ...(entry?.kind === "mcp-stdio" || entry?.kind === "mcp-http"
@@ -116,6 +117,7 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
       resultDestination: process.stdout,
       closedStdoutStatus: SIGPIPE_EXIT_STATUS,
       writeStdout,
+      finishStdout: () => pendingStdoutWrite,
       writeStderr: (text) => {
         process.stderr.write(text);
       },
@@ -133,6 +135,9 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
       // Worker shutdown is shared with the dispatch finally below. A failed
       // shutdown is reported here because this callback is what exits.
       exit: (code, finishOutput) => {
+        // Registration and command presentation can request exit again after
+        // a failed document write. The first request owns shutdown.
+        if (exiting) return;
         exiting = true;
         void (async () => {
           let status = code;
@@ -177,13 +182,19 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
     } catch (cleanup) {
       // The exit callback reports this same shared failure and then exits.
       if (!exiting) {
-        dispatchFailure =
-          dispatchFailure === undefined
-            ? cleanup
-            : new AggregateError(
-                [dispatchFailure, cleanup],
-                "CLI dispatch failed and the JavaScript analysis worker remained owned",
-              );
+        if (dispatchFailure === undefined) {
+          // A handled command result already owns stdout and its exit status.
+          process.stderr.write(
+            `Failed to close CLI resources: ${cleanupFailureText(cleanup)}\n`,
+          );
+          if (process.exitCode === undefined || process.exitCode === 0)
+            process.exitCode = 1;
+        } else {
+          dispatchFailure = new AggregateError(
+            [dispatchFailure, cleanup],
+            "CLI dispatch failed and the JavaScript analysis worker remained owned",
+          );
+        }
       }
     }
   }
@@ -227,5 +238,10 @@ function isClosedReaderFailure(cause) {
 }
 
 function writeStdout(output) {
-  if (!stdoutClosed) process.stdout.write(output);
+  if (stdoutClosed || output.length === 0) return;
+  // Writable callbacks run in order. The last real write covers earlier ones.
+  // guardClosedStdout owns stream errors and their process status.
+  pendingStdoutWrite = new Promise((done) => {
+    process.stdout.write(output, () => done());
+  });
 }

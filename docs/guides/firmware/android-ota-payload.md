@@ -61,6 +61,10 @@ facts, not a cryptographic check. `payload_properties.txt` and
 that already lists `payload.bin` still classifies that member by `CrAU`
 magic; zip inventory does not recurse into its partitions.
 
+Bytes beyond all declared operation data and any payload signature leave the
+inventory coverage `unknown`. REA reports their file offset and length while
+retaining the declared partition entries.
+
 ## Extraction
 
 A partition is reconstructed only when every install operation is REPLACE,

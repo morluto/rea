@@ -52,14 +52,17 @@ const harness = () => {
   )
     throw new Error("function command has no input schemas");
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    command.run({
-      args: argsSchema.parse({
-        path: "/fixtures/native.exe",
-        address: "main",
-      }),
-      options: optionsSchema.parse(options),
-      formatExplicit: false,
-    });
+    (
+      await command.run({
+        args: argsSchema.parse({
+          path: "/fixtures/native.exe",
+          address: "main",
+        }),
+        options: optionsSchema.parse(options),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+      })
+    ).value;
   return { runDirectAnalysis, invoke };
 };
 

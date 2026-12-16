@@ -415,22 +415,17 @@ describe("JavaScript semantic analysis: callable fingerprints", () => {
   });
 
   it("keeps fingerprint relations ordered and effects scoped to their owner", () => {
-    const ordered = analyzeJavaScriptSemantics(`
+    const analyzeOrder = (calls: string) =>
+      analyzeJavaScriptSemantics(`
       function first() {}
       function second(one, two) {}
-      function ordered() { first(); second(1, 2); }
+      function ordered() { ${calls} }
       function timerOwner() { setTimeout(work, 10); }
       function networkOwner() { fetch('/data'); }
       function noEffects() { return 1; }
     `);
-    const reversed = analyzeJavaScriptSemantics(`
-      function first() {}
-      function second(one, two) {}
-      function ordered() { second(1, 2); first(); }
-      function timerOwner() { setTimeout(work, 10); }
-      function networkOwner() { fetch('/data'); }
-      function noEffects() { return 1; }
-    `);
+    const ordered = analyzeOrder("first(); second(1, 2);");
+    const reversed = analyzeOrder("second(1, 2); first();");
     const fingerprint = (ir: typeof ordered, name: string) =>
       ir.functionFingerprints.find((value) =>
         ir.callables.some(

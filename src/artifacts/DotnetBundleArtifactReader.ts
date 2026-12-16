@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import { createInflateRaw } from "node:zlib";
@@ -21,6 +22,8 @@ import {
   ArtifactFileSource,
   unsupportedArtifact,
 } from "../resources/index.js";
+import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import {
   findDotnetBundleHeader,
@@ -28,6 +31,7 @@ import {
   type DotnetBundle,
   type DotnetBundleFile,
 } from "./dotnet/DotnetBundle.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 /** Stable, range-streamed .NET bundle reader; extraction paths remain owned by SafeOutputTree. */
 export class DotnetBundleArtifactReader implements ArtifactReader {
@@ -35,8 +39,12 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
   readonly #source: ArtifactFileSource;
   readonly #scope = new ArtifactResourceScope();
   #admission: DotnetBundleAdmission | undefined;
-  #bundle: DotnetBundle | undefined;
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #closed = false;
+  #coverageLimitations: readonly string[] = [];
   readonly #entries = new Map<
     string,
     { entry: ArtifactEntry; file: DotnetBundleFile }
@@ -48,14 +56,9 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     admitted?: StableRegularFileDescriptor | DotnetBundleAdmission,
     private readonly limits: DotnetBundleReaderLimits = DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
   ) {
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-      this.#source = new ArtifactFileSource(
-        path,
-        ".NET bundle",
-        admitted.source,
-      );
-    } else this.#source = new ArtifactFileSource(path, ".NET bundle", admitted);
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    this.#admission = format;
+    this.#source = new ArtifactFileSource(path, ".NET bundle", source);
   }
 
   /** Bind extraction to the whole host that produced its inventory snapshot. */
@@ -73,37 +76,59 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    const bundle = await this.#scope.run(async () => {
+    await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      const source = await this.#source.readSelectedPath(signal);
-      if (this.#bundle === undefined) {
-        const header =
-          this.#admission?.headerOffset ??
-          (await findDotnetBundleHeader(
-            source.handle,
-            source.initial.size,
-            signal,
-          ));
-        if (header === undefined)
-          throw unsupportedArtifact(
-            "dotnet-bundle",
-            "Selected file has no .NET bundle header",
-          );
-        this.#bundle = await readDotnetBundle(
-          source.handle,
-          source.initial.size,
-          header,
-          signal,
-          this.limits,
-        );
-        this.#admission = undefined;
-      }
       await this.#source.readSelectedPath(signal);
-      return this.#bundle;
+      await this.#preparation.run(signal);
     });
-    this.#entries.clear();
-    for (const [index, file] of bundle.files.entries()) {
+    this.#assertOpen(signal);
+    for (const { entry } of this.#entries.values()) {
       this.#assertOpen(signal);
+      yield copyArtifactEntry(entry);
+    }
+    await this.#source.readSelectedPath(signal);
+    this.#assertOpen(signal);
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([...this.#coverageLimitations]),
+    );
+  }
+
+  async #prepare(signal?: AbortSignal): Promise<void> {
+    const source = await this.#source.readSelectedPath(signal);
+    const header =
+      this.#admission?.headerOffset ??
+      (await findDotnetBundleHeader(
+        source.handle,
+        source.initial.size,
+        signal,
+      ));
+    if (header === undefined)
+      throw unsupportedArtifact(
+        "dotnet-bundle",
+        "Selected file has no .NET bundle header",
+      );
+    const bundle = await readDotnetBundle(
+      source.handle,
+      source.initial.size,
+      header,
+      signal,
+      this.limits,
+    );
+    await this.#source.readSelectedPath(signal);
+    this.#assertOpen(signal);
+    const trailingBytes = source.initial.size - bundle.manifestEnd;
+    this.#coverageLimitations =
+      trailingBytes === 0
+        ? []
+        : [
+            `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
+          ];
+    this.#indexEntries(bundle);
+    this.#admission = undefined;
+  }
+
+  #indexEntries(bundle: DotnetBundle): void {
+    for (const [index, file] of bundle.files.entries()) {
       const entry: ArtifactEntry = {
         path: file.path,
         kind: "file",
@@ -131,15 +156,8 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
             : []),
         ],
       };
-      this.#entries.set(entry.adapterKey, {
-        entry: copyArtifactEntry(entry),
-        file,
-      });
-      yield entry;
+      this.#entries.set(entry.adapterKey, { entry, file });
     }
-    await this.#source.readSelectedPath(signal);
-    // Every manifest file is listed; manifest damage fails the traversal.
-    options?.onCoverage?.({ status: "complete", limitations: [] });
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -156,6 +174,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
       let inputStream: Readable | undefined;
       let decodedStream: Readable | undefined;
       let finalizing = false;
+      let subscription: Disposable | undefined;
       const onFailure = (cause: unknown): void => {
         stream.destroy(
           this.#memberFailure(selected.file, decodedStream?.errored ?? cause),
@@ -168,8 +187,8 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
         if (decoded !== input) decoded.on("error", onFailure);
         // The descriptor owner observes abort first and retains in-flight I/O
         // failures, even while this iterator is suspended at a yield.
-        signal?.removeEventListener("abort", onAbort);
-        signal?.addEventListener("abort", onAbort, { once: true });
+        subscription?.[Symbol.dispose]();
+        subscription = signal && addAbortListener(signal, onAbort);
         if (signal?.aborted) onAbort();
       };
       const stream = Readable.from(
@@ -205,12 +224,12 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
       this.#streams.add(stream);
       stream.once("close", () => {
         this.#streams.delete(stream);
-        signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         inputStream?.removeListener("error", onFailure);
         if (decodedStream !== inputStream)
           decodedStream?.removeListener("error", onFailure);
       });
-      signal?.addEventListener("abort", onAbort, { once: true });
+      subscription = signal && addAbortListener(signal, onAbort);
       if (signal?.aborted) onAbort();
       return stream;
     });
@@ -231,8 +250,9 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     );
     await this.#source.close();
     this.#entries.clear();
+    this.#coverageLimitations = [];
     this.#admission = undefined;
-    this.#bundle = undefined;
+    this.#preparation.clear();
   }
 
   #assertOpen(signal?: AbortSignal): void {

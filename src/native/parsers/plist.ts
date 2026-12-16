@@ -16,26 +16,27 @@ import {
   binaryDatePrecisionOverlapLimitation,
   negativeZeroReal,
   negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
   projectPlistValue,
+  projectedScalarLimitations,
   MAX_NATIVE_PLIST_NESTING_DEPTH,
-  unknownDateLimitation,
-  unknownScalarLimitation,
   type ProjectedPlistValue,
   PlistNestingLimitError,
 } from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
   malformedInput,
   type ParseFailureError,
 } from "../../domain/parseFailure.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 import {
   incompletePlistNumberLimitation,
   createPlistNumberProjection,
   resolvePlistNumberSource,
+  withoutDecodedPlistIntegers,
   type PlistNumberLiterals,
 } from "../../domain/apple/plistNumbers.js";
 import { UnsupportedBinaryPlistUidError } from "../../domain/apple/plistScalars.js";
@@ -50,6 +51,10 @@ import {
   XmlPlistTextDecodeError,
 } from "../../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  projectCarPlayInfoPlist,
+  type CarPlayInfoPlist,
+} from "../../domain/apple/carPlay.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 /**
@@ -76,10 +81,11 @@ export interface PlistBundleMetadata {
   readonly short_version: string | null;
 }
 
-/** One decoded plist with bundle metadata and decoding limitations. */
+/** One decoded plist with bundle metadata, CarPlay facts and limitations. */
 export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
+  readonly carplay: CarPlayInfoPlist;
   readonly limitations: readonly string[];
 }
 
@@ -139,11 +145,16 @@ const plistDecodeBudgetError = (
  */
 const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
   if (cause instanceof InternalInvariantError) throw cause;
-  return cause instanceof PlistNestingLimitError
-    ? plistNestingError(cause)
-    : new AnalysisOutputError("inspect_plist", reason ?? errorMessage(cause), {
-        cause,
-      });
+  if (cause instanceof PlistNestingLimitError) return plistNestingError(cause);
+  const xmlDepth = xmlElementDepthConstraint("inspect_plist", undefined, cause);
+  if (xmlDepth !== undefined) return xmlDepth;
+  return new AnalysisOutputError(
+    "inspect_plist",
+    reason ?? errorMessage(cause),
+    {
+      cause,
+    },
+  );
 };
 
 /**
@@ -213,32 +224,24 @@ const projectPlistJsonAttempt = (
   attempt: Result<unknown, unknown>,
   xmlConversion: string | undefined,
 ): Result<ParsedPlist, PlistParseError> => {
-  let literals: PlistNumberLiterals | undefined;
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
+  let numbers: ReturnType<typeof nativePlistNumbers>;
   let negativeZeroRealCount = 0;
+  const wrappedScalars = new WeakSet<object>();
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
       throw new PlistNestingLimitError(MAX_NATIVE_PLIST_NESTING_DEPTH);
     // A plist integer has no signed zero, so -0 can only come from a real.
     if (typeof item === "number" && Object.is(item, -0)) {
       negativeZeroRealCount += 1;
-      return negativeZeroReal();
+      const wrapped = negativeZeroReal();
+      wrappedScalars.add(wrapped);
+      return wrapped;
     }
     if (item instanceof PlistJsonIntegerLiteral) {
-      const source = resolvePlistNumberSource(
-        item.value,
-        literals,
-        item.digits,
-      );
-      if (source.kind === "integer") {
-        exactIntegerCount += 1;
-        return { $plist_type: "integer", decimal: source.decimal };
-      }
-      // An integral <real> decodes exactly; only its JSON spelling is integral.
-      if (source.kind === "real") return item.value;
-      ambiguousNumberCount += 1;
-      return item.value;
+      const projected = numbers.project(item.value, item.digits);
+      if (projected !== null && typeof projected === "object")
+        wrappedScalars.add(projected);
+      return projected;
     }
     if (Array.isArray(item))
       return item.map((child) => project(child, depth + 1));
@@ -254,11 +257,12 @@ const projectPlistJsonAttempt = (
   let value: unknown;
   try {
     // Preserve XML-before-JSON failure precedence during final projection.
-    literals =
+    numbers = nativePlistNumbers(
       xmlConversion === undefined
         ? undefined
         : parseXmlPropertyList(xmlConversion, MAX_NATIVE_PLIST_NESTING_DEPTH)
-            .numberLiterals;
+            .numberLiterals,
+    );
     if (!attempt.ok) return err(plistOutputError(attempt.error));
     value = project(attempt.value, 0);
   } catch (cause: unknown) {
@@ -267,12 +271,10 @@ const projectPlistJsonAttempt = (
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay: projectCarPlayInfoPlist(value, wrappedScalars),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
-      ...(literals?.incomplete === true
-        ? [incompletePlistNumberLimitation]
-        : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
     ],
   });
 };
@@ -325,6 +327,7 @@ const projectPlistXml = (
   let projected: ProjectedPlistValue;
   let literals: PlistNumberLiterals;
   let duplicateKeys: PlistDuplicateKeys;
+  const wrappedScalars = new WeakSet<object>();
   try {
     const decoded = parseXmlPropertyList(
       output,
@@ -334,7 +337,7 @@ const projectPlistXml = (
     duplicateKeys = decoded.duplicateKeys;
     projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (scalar) => wrappedScalars.add(scalar),
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
   } catch (cause: unknown) {
@@ -342,25 +345,20 @@ const projectPlistXml = (
   }
   // The XML decoder turns <integer> and <real> into numbers before REA sees
   // them, rounding integers beyond the exact range.
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
-  const value = mapJsonNumbers(projected.value, (item) => {
-    if (!literals.integers.has(item)) return item;
-    const source = resolvePlistNumberSource(item, literals);
-    if (source.kind !== "integer") {
-      ambiguousNumberCount += 1;
-      return item;
-    }
-    exactIntegerCount += 1;
-    return { $plist_type: "integer", decimal: source.decimal };
-  });
+  const numbers = nativePlistNumbers(literals);
+  const value = mapJsonNumbers(projected.value, (item) =>
+    literals.integers.has(item) ? numbers.project(item) : item,
+  );
+  // Project before integer remapping replaces wrapper objects; the wrapped
+  // set above identifies exactly the wrappers this projection created.
+  const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
   return ok({
     value,
     bundle: projectPlistBundle(value),
+    carplay,
     limitations: [
       ...projectedScalarLimitations(projected),
-      ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(duplicateKeys),
     ],
   });
@@ -391,17 +389,32 @@ export const parsePlistBinary = (
         maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
       },
     );
-    const decoded = decodeBinaryPropertyList(bytes, expansion);
+    const decoded = decodeBinaryPropertyList(bytes, expansion, undefined, {
+      exactIntegers: true,
+    });
+    const decodedIntegers: string[] = [];
+    const wrappedScalars = new WeakSet<object>();
     const projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (wrapped) => {
+        wrappedScalars.add(wrapped);
+        if (
+          wrapped.$plist_type === "integer" &&
+          typeof wrapped.decimal === "string"
+        )
+          decodedIntegers.push(wrapped.decimal);
+      },
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
-    const numbers = createPlistNumberProjection(decoded.numberLiterals);
+    const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
+    const numbers = createPlistNumberProjection(
+      withoutDecodedPlistIntegers(decoded.numberLiterals, decodedIntegers),
+    );
     const value = numbers.project(projected.value);
     return ok({
       value,
       bundle: projectPlistBundle(value),
+      carplay,
       limitations: [
         ...projectedScalarLimitations(projected),
         ...(expansion.datePrecisionOverlapCount === 0
@@ -411,7 +424,7 @@ export const parsePlistBinary = (
                 expansion.datePrecisionOverlapCount,
               ),
             ]),
-        ...numbers.limitations(),
+        ...numbers.limitations(decodedIntegers.length),
         ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
       ],
     });
@@ -423,39 +436,37 @@ export const parsePlistBinary = (
   }
 };
 
-const projectedScalarLimitations = (
-  projected: ProjectedPlistValue,
-): string[] => [
-  ...(projected.nonFiniteRealCount === 0
-    ? []
-    : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-  ...negativeZeroLimitations(projected.negativeZeroRealCount),
-  ...(projected.unknownDateCount === 0
-    ? []
-    : [unknownDateLimitation(projected.unknownDateCount)]),
-  ...(projected.unknownScalarCount === 0
-    ? []
-    : [unknownScalarLimitation(projected.unknownScalarCount)]),
-];
-
 const negativeZeroLimitations = (count: number): string[] =>
   count === 0 ? [] : [negativeZeroRealLimitation(count)];
 
-const numberLimitations = (
-  exactIntegerCount: number,
-  ambiguousNumberCount: number,
-): string[] => [
-  ...(exactIntegerCount === 0
-    ? []
-    : [
-        `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
-      ]),
-  ...(ambiguousNumberCount === 0
-    ? []
-    : [
-        `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
-      ]),
-];
+const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
+  let exactIntegerCount = 0;
+  let ambiguousNumberCount = 0;
+  return {
+    project(value: number, digits?: string): JsonValue {
+      const source = resolvePlistNumberSource(value, literals, digits);
+      if (source.kind === "integer") {
+        exactIntegerCount++;
+        return { $plist_type: "integer", decimal: source.decimal };
+      }
+      if (source.kind === "unknown") ambiguousNumberCount++;
+      return value;
+    },
+    limitations: () => [
+      ...(literals?.incomplete ? [incompletePlistNumberLimitation] : []),
+      ...(exactIntegerCount === 0
+        ? []
+        : [
+            `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
+          ]),
+      ...(ambiguousNumberCount === 0
+        ? []
+        : [
+            `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
+          ]),
+    ],
+  };
+};
 
 const mapJsonNumbers = (
   value: JsonValue,
@@ -475,10 +486,7 @@ const mapJsonNumbers = (
 };
 
 const projectPlistBundle = (value: unknown): PlistBundleMetadata => {
-  const object =
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
+  const object = asRecord(value);
   const field = (name: string): string | null => {
     if (object === undefined || !Object.hasOwn(object, name)) return null;
     const candidate = object[name];

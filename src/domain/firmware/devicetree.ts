@@ -6,6 +6,7 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 import { digestSchema } from "../digests.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 const uint = z.number().int().min(0).max(0xffffffff);
 export const MAX_DEVICETREE_FILE_BYTES = 16777216;
@@ -130,9 +131,14 @@ export const devicetreeSchema = z
       ),
     }),
     coverage: z.strictObject({
-      status: z.literal("complete"),
+      // This reader always decides coverage. An undecoded property is partial.
+      status: knownCoverageStatusSchema,
       examined_nodes: uint,
       examined_properties: uint,
+      // Optional so Evidence retained by builds predating this field reparses
+      // rather than fabricating a zero; a parse over a longer artifact emits
+      // the count of bytes past the declared totalsize.
+      trailing_bytes: uint.optional(),
     }),
     limitations: z.array(z.string()),
   })
@@ -145,6 +151,19 @@ export const devicetreeSchema = z
         ["header", "totalsize"],
         "The Devicetree extent exceeds the selected artifact.",
       );
+    const declaredTrailing = report.coverage.trailing_bytes;
+    if (declaredTrailing !== undefined) {
+      if (report.coverage.status !== "partial")
+        return invalid(
+          ["coverage", "status"],
+          "Trailing bytes require partial coverage.",
+        );
+      if (declaredTrailing !== report.artifact.bytes - totalsize)
+        return invalid(
+          ["coverage", "trailing_bytes"],
+          "The trailing byte count disagrees with the artifact extent.",
+        );
+    }
     if (report.coverage.examined_nodes !== report.nodes.length)
       return invalid(
         ["coverage", "examined_nodes"],

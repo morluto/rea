@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 
-import { pluginPackageMetadata } from "../../../scripts/lib/plugin-package.mjs";
+import {
+  pluginPackageMetadata,
+  pluginPlatformPackages,
+} from "../../../scripts/lib/plugin-package.mjs";
 
 const fixture = () => ({
   manifest: {
@@ -9,6 +12,11 @@ const fixture = () => ({
     dependencies: { runtime: "1.0.0" },
     devDependencies: { builder: "1.0.0" },
     overrides: { builder: { nested: "2.0.0" } },
+    scripts: {
+      prepare: "node scripts/prepare.mjs",
+      prepack: "node scripts/prepack.mjs",
+      start: "node scripts/rea.mjs mcp",
+    },
   },
   lock: {
     name: "rea-agents",
@@ -41,10 +49,17 @@ it("preserves locked runtime facts and optional dependencies without mutating so
   const before = structuredClone(source);
   const packed = pluginPackageMetadata(source.manifest, source.lock);
   expect(source).toEqual(before);
+  // @ts-expect-error The projected manifest declares no prepare script.
+  expect(packed.packageJson.scripts?.prepare).toBeUndefined();
+  // An installed package never runs prepare, so npm need not ask to allow it.
   expect(packed.packageJson).toEqual({
     name: "rea-agents",
     version: "6.8.0",
     dependencies: { runtime: "1.0.0" },
+    scripts: {
+      prepack: "node scripts/prepack.mjs",
+      start: "node scripts/rea.mjs mcp",
+    },
     bundleDependencies: ["runtime"],
   });
   expect(packed.shrinkwrap.packages).toEqual({
@@ -74,10 +89,164 @@ it("fails when an override cannot be attributed to the locked development tree",
   );
 });
 
+it("keeps an exact runtime override in the published shrinkwrap", () => {
+  const { manifest, lock } = fixture();
+  const runtimeManifest = {
+    ...manifest,
+    optionalDependencies: { frida: "17.31.1" },
+    overrides: { ...manifest.overrides, frida: { minimatch: "11.0.10" } },
+  };
+  const frida = {
+    version: "17.31.1",
+    optional: true,
+    dependencies: { minimatch: "^10.0.1" },
+  };
+  const runtimeLock = {
+    ...lock,
+    packages: {
+      ...lock.packages,
+      "": {
+        ...lock.packages[""],
+        optionalDependencies: runtimeManifest.optionalDependencies,
+      },
+      "node_modules/frida": frida,
+      "node_modules/minimatch": {
+        version: "11.0.10",
+        integrity: "locked archive digest",
+        devOptional: true,
+      },
+    },
+  };
+  const packed = pluginPackageMetadata(runtimeManifest, runtimeLock);
+  expect(packed.packageJson).not.toHaveProperty("overrides");
+  expect(packed.packageJson.optionalDependencies).toEqual({ frida: "17.31.1" });
+  expect(packed.shrinkwrap.packages["node_modules/frida"]).toEqual({
+    ...frida,
+    dependencies: { minimatch: "11.0.10" },
+  });
+  expect(frida.dependencies.minimatch).toBe("^10.0.1");
+  expect(packed.shrinkwrap.packages["node_modules/minimatch"]).toEqual(
+    runtimeLock.packages["node_modules/minimatch"],
+  );
+
+  runtimeLock.packages["node_modules/minimatch"].version = "10.2.5";
+  expect(() => pluginPackageMetadata(runtimeManifest, runtimeLock)).toThrow(
+    "runtime or unresolved override: frida",
+  );
+});
+
 it("refuses a stale lock before producing a release artifact", () => {
   const { manifest, lock } = fixture();
   lock.packages[""].version = "6.7.0";
   expect(() => pluginPackageMetadata(manifest, lock)).toThrow(
     "matching v3 package lock",
   );
+});
+
+const xzBinary = (os: string, integrity: string): Record<string, unknown> => ({
+  version: "2.0.0",
+  integrity,
+  os: [os],
+  cpu: ["x64"],
+  optional: true,
+});
+
+const platformLock = () => ({
+  name: "rea-agents",
+  version: "6.8.0",
+  lockfileVersion: 3,
+  packages: {
+    "": { name: "rea-agents", version: "6.8.0" } as Record<string, unknown>,
+    "node_modules/pty": {
+      version: "1.0.0",
+      optionalDependencies: { "pty-darwin-arm64": "1.0.0" },
+    } as Record<string, unknown>,
+    "node_modules/pty-darwin-arm64": {
+      version: "1.0.0",
+      integrity: "pty digest",
+      os: ["darwin"],
+      cpu: ["arm64"],
+      optional: true,
+    } as Record<string, unknown>,
+    "node_modules/xz": {
+      version: "2.0.0",
+      optionalDependencies: {
+        "xz-win32-x64": "2.0.0",
+        "xz-linux-x64": "2.0.0",
+        "xz-freebsd-x64": "2.0.0",
+        "xz-wasm32": "2.0.0",
+      },
+    } as Record<string, unknown>,
+    "node_modules/xz-win32-x64": xzBinary("win32", "win digest"),
+    // A development copy of another version is hoisted; the runtime one nests.
+    "node_modules/xz/node_modules/xz-linux-x64": xzBinary(
+      "linux",
+      "linux digest",
+    ),
+    "node_modules/xz-freebsd-x64": xzBinary("freebsd", "bsd digest"),
+    "node_modules/xz-wasm32": {
+      version: "2.0.0",
+      integrity: "wasm digest",
+      cpu: ["wasm32"],
+      optional: true,
+    } as Record<string, unknown>,
+  },
+});
+
+it("bundles supported-host binaries of every runtime native dependency, not only the PTY", () => {
+  expect(pluginPlatformPackages(platformLock())).toEqual([
+    {
+      name: "pty-darwin-arm64",
+      path: "node_modules/pty-darwin-arm64",
+      version: "1.0.0",
+      integrity: "pty digest",
+    },
+    {
+      name: "xz-win32-x64",
+      path: "node_modules/xz-win32-x64",
+      version: "2.0.0",
+      integrity: "win digest",
+    },
+    {
+      name: "xz-linux-x64",
+      path: "node_modules/xz/node_modules/xz-linux-x64",
+      version: "2.0.0",
+      integrity: "linux digest",
+    },
+  ]);
+});
+
+it("refuses a supported-host binary the lock cannot pin", () => {
+  const lock = platformLock();
+  delete lock.packages["node_modules/xz-win32-x64"].integrity;
+  expect(() => pluginPlatformPackages(lock)).toThrow(
+    "Plugin platform dependency is not locked: xz-win32-x64",
+  );
+  delete (lock.packages as Record<string, unknown>)[
+    "node_modules/xz-win32-x64"
+  ];
+  expect(() => pluginPlatformPackages(lock)).toThrow(
+    "Plugin platform dependency is not locked: xz-win32-x64",
+  );
+});
+
+it("covers the locked XZ decoder for macOS and Windows plugin hosts", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const lock = JSON.parse(await readFile("package-lock.json", "utf8"));
+  const manifest = JSON.parse(await readFile("package.json", "utf8"));
+  const names = pluginPlatformPackages(
+    pluginPackageMetadata(manifest, lock).shrinkwrap,
+  ).map(({ name }) => name);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      "@lydell/node-pty-darwin-arm64",
+      "@lydell/node-pty-win32-x64",
+      "@napi-rs/lzma-darwin-arm64",
+      "@napi-rs/lzma-darwin-x64",
+      "@napi-rs/lzma-linux-x64-gnu",
+      "@napi-rs/lzma-win32-arm64-msvc",
+      "@napi-rs/lzma-win32-x64-msvc",
+    ]),
+  );
+  expect(names).not.toContain("@napi-rs/lzma-wasm32-wasi");
 });

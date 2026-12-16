@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
@@ -20,10 +21,11 @@ const shell = () =>
           register: (_module, { cli }) => {
             registerCliCommand(cli, "fixture", {
               options: z.object({ value: z.string().optional() }),
-              run: ({ options }) => ({
-                selected: options.value,
-                "--mcp": "preserved",
-              }),
+              run: ({ options }) =>
+                new CliOutcome({
+                  selected: options.value,
+                  "--mcp": "preserved",
+                }),
             });
           },
         },
@@ -117,6 +119,7 @@ it.for([false, true])(
           tokenLimit: undefined,
           tokenOffset: undefined,
         },
+        false,
       );
     expect(Number(render(true))).toBe(estimateTokenCount(render(false)));
   },
@@ -212,6 +215,7 @@ it.for([false, true])(
         tokenLimit: 5,
         tokenOffset: 1000,
       },
+      false,
     );
     expect(output).toMatch(/\[truncated: showing tokens (\d+)–\1 of \1\]/u);
     expect(output).not.toContain("nextOffset");
