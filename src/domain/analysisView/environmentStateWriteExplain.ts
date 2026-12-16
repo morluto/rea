@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { heldAmpersandSpellings } from "./environmentStateWriteCreateCalls.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
@@ -372,14 +373,18 @@ export const explainCreate = (
   ];
   const constants: string[] = [];
   const composed = createdComposer(evidence.entity, rules, evidence.type);
+  const hints = new Map<string, Extract<FieldRule, { rule: "composed" }>[]>();
+  if (unexplained.length > 0)
+    for (const rule of evidence.hints ?? [])
+      if (rule.rule === "composed") appendToMapList(hints, rule.field, rule);
   for (const field of unexplained) {
-    const hinted = evidence.hints?.find(
-      (rule) =>
-        rule.field === field &&
-        rule.rule === "composed" &&
-        composedValue(rule.parts, evidence.entity) ===
+    const hinted = hints
+      .get(field)
+      ?.find(
+        (rule) =>
+          composedValue(rule.parts, evidence.entity) ===
           ownMember(evidence.entity, field),
-    );
+      );
     if (hinted !== undefined) {
       rules.push(hinted);
       continue;
