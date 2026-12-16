@@ -44,7 +44,13 @@ export const consumeWithOrderedReads = async <Item, Value>(
         iterating = false;
         break;
       }
-      const started = read(step.value);
+      let started: Promise<Value> | undefined;
+      try {
+        started = read(step.value);
+      } catch (cause: unknown) {
+        while (pending.length > 0) await consumeNext();
+        throw cause;
+      }
       if (started === undefined) continue;
       pending.push({
         item: step.value,
@@ -57,7 +63,13 @@ export const consumeWithOrderedReads = async <Item, Value>(
     }
     while (pending.length > 0) await consumeNext();
   } finally {
-    if (iterating) await iterator.return?.().catch(() => undefined);
+    if (iterating) {
+      try {
+        await iterator.return?.();
+      } catch {
+        // Preserve the failure that interrupted enumeration and join every read.
+      }
+    }
     await Promise.all(pending.map(({ result }) => result));
   }
 };

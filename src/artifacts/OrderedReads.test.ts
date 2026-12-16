@@ -151,7 +151,7 @@ describe("consumeWithOrderedReads", () => {
     const items: AsyncIterable<string> = {
       [Symbol.asyncIterator]: () => ({
         next: async () => ({ done: false, value: "a" }),
-        return: async () => {
+        return: () => {
           throw new Error("close failed");
         },
       }),
@@ -167,4 +167,25 @@ describe("consumeWithOrderedReads", () => {
       ),
     ).rejects.toThrow("consume failed");
   });
+});
+
+it("consumes earlier reads before reporting a synchronous read failure", async () => {
+  const walk = enumeration(["first", "second", "third"]);
+  const consumed: string[] = [];
+  const failure = new Error("second failed to start");
+  await expect(
+    consumeWithOrderedReads(
+      walk.items,
+      3,
+      (item) => {
+        if (item === "second") throw failure;
+        return Promise.resolve(item);
+      },
+      async (item) => {
+        consumed.push(item);
+      },
+    ),
+  ).rejects.toBe(failure);
+  expect(consumed).toEqual(["first"]);
+  expect(walk.closed()).toBe(true);
 });
