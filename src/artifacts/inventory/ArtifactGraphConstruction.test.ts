@@ -18,6 +18,7 @@ import {
   createArtifactClassificationProbe,
 } from "../ArtifactClassificationProbe.js";
 import { amigaObjectFile } from "../../domain/amigaHunk.fixture.js";
+import { prefetchFixture } from "../windows/Prefetch.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -285,13 +286,40 @@ describe("occurrence parent ownership", () => {
     const file = createOccurrence(entry("a/b/file", "file"), "a/b/file", null);
     const occurrences = [outer, inner, file];
 
-    resolveOccurrenceParents(
-      occurrences,
-      indexDestinationOccurrencesByPath(occurrences),
-      new Set(),
-    );
+    resolveOccurrenceParents(occurrences, new Set());
 
     expect(file.parent_occurrence_id).toBe(inner.occurrence_id);
+  });
+
+  it("uses an expanded container among repeated paths and preserves metadata bindings", () => {
+    const path = "app.asar";
+    const unexpanded = createOccurrence(entry(path, "file"), path, null);
+    const expanded = createOccurrence(entry(path, "file"), path, null, {
+      duplicateOrdinal: 1,
+    });
+    const fact = createOccurrence(
+      entry(path, "metadata"),
+      path,
+      expanded.occurrence_id,
+      { duplicateOrdinal: 2 },
+    );
+    const childPath = "app.asar/main.js";
+    const child = createOccurrence(entry(childPath, "file"), childPath, null);
+
+    const occurrences = [unexpanded, expanded, fact, child];
+    expect(indexDestinationOccurrencesByPath(occurrences).get(path)).toEqual([
+      unexpanded,
+      expanded,
+    ]);
+    const resolution = resolveOccurrenceParents(
+      occurrences,
+      new Set([expanded.occurrence_id, fact.occurrence_id]),
+    );
+
+    expect(child.parent_occurrence_id).toBe(expanded.occurrence_id);
+    expect(fact.parent_occurrence_id).toBe(expanded.occurrence_id);
+    expect(resolution.unknownParentOccurrences.size).toBe(0);
+    expect(resolution.limitations).toEqual([]);
   });
 
   it("leaves a child unparented when duplicate directories make ownership ambiguous", () => {
@@ -304,11 +332,7 @@ describe("occurrence parent ownership", () => {
     const file = createOccurrence(entry("a/file", "file"), "a/file", null);
     const occurrences = [first, second, file];
 
-    const resolution = resolveOccurrenceParents(
-      occurrences,
-      indexDestinationOccurrencesByPath(occurrences),
-      new Set(),
-    );
+    const resolution = resolveOccurrenceParents(occurrences, new Set());
 
     expect(file.parent_occurrence_id).toBeNull();
     expect(resolution.unknownParentOccurrences.has(file)).toBe(true);
@@ -647,6 +671,20 @@ it("classifies nested ESP images as containers by bytes", () => {
   expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual(
     classification("resource", "file"),
   );
+});
+
+it("classifies a Prefetch header by its version tag and signature", () => {
+  const prefetch = prefetchFixture({ version: "23" });
+  expect(classifyArtifactBytesAtPath("CUSTOM.PF", prefetch)).toEqual({
+    kind: "container",
+    format: "windows-prefetch",
+  });
+  const noSignature = Buffer.from(prefetch);
+  noSignature[4] = 0x00;
+  expect(classifyArtifactBytesAtPath("CUSTOM.PF", noSignature)).toEqual({
+    kind: "resource",
+    format: "file",
+  });
 });
 
 it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () => {

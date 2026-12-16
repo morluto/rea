@@ -42,6 +42,7 @@ import {
 import { RequestTrackingMcpServer } from "../RequestTrackingMcpServer.js";
 import {
   AnalysisResourceConstraintError,
+  isAborted,
   OwnerCancellation,
 } from "../../domain/analysisErrorCore.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
@@ -356,7 +357,7 @@ export class McpSessionSlot {
     if (this.#draining) await this.#live?.transport.close();
     if (this.#closed) return SHUTTING_DOWN();
     const open = this.#live;
-    if (open?.transport.sessionId !== undefined && !request.signal.aborted) {
+    if (open?.transport.sessionId !== undefined && !isAborted(request.signal)) {
       if (this.#closed) return SHUTTING_DOWN();
       this.logger?.info("MCP HTTP session replaced by a new client");
       await closeAsOwner(open);
@@ -560,7 +561,7 @@ export const serveStreamableHttp = async (
     await listenHttpServer(httpServer, host, port, options.signal);
     options.signal?.throwIfAborted();
   } catch (cause: unknown) {
-    if (options.signal?.aborted && cause === options.signal.reason) {
+    if (isAborted(options.signal) && cause === options.signal.reason) {
       if (httpServer.listening) await prepareTransportShutdown();
       throw cause;
     }
@@ -624,7 +625,7 @@ export const serveStreamableHttp = async (
     prepareShutdown,
     ...(closeInstance ? [() => instance.close()] : []),
   ]);
-  if (options.signal?.aborted) {
+  if (isAborted(options.signal)) {
     await close();
     throw options.signal.reason;
   }

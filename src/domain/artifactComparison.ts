@@ -800,16 +800,13 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const projection = canonicalJson({
-      parent_logical_path: parent?.logical_path ?? null,
-      mapped_artifact_id:
-        edge.relation === "maps-source" ? edge.parent_artifact_id : null,
-      child_artifact_id:
-        edge.relation === "contains" ? null : occurrence.artifact_id,
-      relation: edge.relation,
-      logical_path: occurrence.logical_path,
-      producer: edge.producer,
-    });
+    const projection = JSON.stringify([
+      parent?.logical_path ?? null,
+      edge.relation === "maps-source" ? edge.parent_artifact_id : null,
+      edge.relation === "contains" ? null : occurrence.artifact_id,
+      edge.relation,
+      edge.producer === null ? null : canonicalJson(edge.producer),
+    ]);
     appendToMapList(output, path, projection);
   }
   for (const values of output.values()) values.sort(compareUnicodeCodePoints);

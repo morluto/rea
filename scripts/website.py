@@ -472,7 +472,13 @@ def main():
             for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py"):
                 run_script(root, name)
             subprocess.run(
-                ["node", "--test", "website/worker.test.mjs", "website/language-suggestion.test.mjs"],
+                [
+                    "node",
+                    "--test",
+                    "website/worker.test.mjs",
+                    "website/language-suggestion.test.mjs",
+                    "website/guide-search-casing.test.mjs",
+                ],
                 cwd=root,
                 check=True,
             )
