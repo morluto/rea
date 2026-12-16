@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
@@ -93,7 +93,6 @@ export const zipMemberCountRefusal = (
     { member_count: resolved.value },
     {
       ...(cause === undefined ? {} : { cause }),
-      remediationAction: memberCountRecovery,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,

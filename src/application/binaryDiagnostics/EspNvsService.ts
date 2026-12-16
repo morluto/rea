@@ -1,3 +1,5 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import type {
   ExecutionOptions,
   ProviderIdentity,
@@ -14,7 +16,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const OPERATION = "inspect_esp_nvs";
@@ -62,23 +64,16 @@ const createNvsEvidence = (
       ...(evidenceLinks === undefined ? {} : { evidenceLinks }),
       locations: [
         { kind: "artifact-path", path: value.artifact.path },
-        {
-          kind: "file-offset-range",
-          start: value.partition_range.start,
-          end: value.partition_range.end,
-        },
+        fileOffsetRangeLocation(
+          value.partition_range.start,
+          value.partition_range.end,
+        ),
       ],
     },
   );
 
 /** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
-export class EspNvsService {
-  constructor(readonly provider: EspNvsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class EspNvsService extends BinaryDiagnosticService<EspNvsPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -89,7 +84,7 @@ export class EspNvsService {
     let resolvedProviderInput: EspNvsProviderInput | undefined;
     let completeReport: EspNvsReport | undefined;
 
-    const inspected = await executeArtifactInspection(
+    const inspected = await executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectEspNvsRequestSchema,

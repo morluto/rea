@@ -90,11 +90,11 @@ export const projectDirectAnalysisFailure = (
 };
 
 /** Await one-shot cleanup and retain either the outcome or both failures. */
-export const withSessionCleanup = async <Value>(
+export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   session: Pick<BinarySessionPort, "close">,
   operation: () => Promise<Value>,
-  onCleanupFailure: (value: Value, error: AnalysisError) => Value,
-): Promise<Value> => {
+  onCleanupFailure: (value: Value, error: AnalysisError) => CleanupFailure,
+): Promise<Value | CleanupFailure> => {
   let value: Value;
   try {
     value = await operation();

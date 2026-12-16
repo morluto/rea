@@ -5,7 +5,7 @@ import {
   PLAYWRIGHT_TRACE_OPERATION as operation,
   PLAYWRIGHT_TRACE_PROVIDER,
 } from "../domain/playwrightTrace/playwrightTrace.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   deliverWithService,
@@ -26,9 +26,7 @@ export const registerPlaywrightTraceCommand = (
     {
       description:
         "Inventory local saved Playwright v10 trace ZIP events offline without launching a browser",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       jsonText: ["trace_limits"],
       fields: {

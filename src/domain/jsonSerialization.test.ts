@@ -41,6 +41,15 @@ describe("streamed JSON representation", () => {
     JSON.parse('{"__proto__":{"value":1},"constructor":2,"10":3,"2":4}'),
   ])("matches native JSON for ordinary values: %j", expectNativeJson);
 
+  it("measures exact UTF-8 bytes at the budget and stops after exceeding it", () => {
+    const value = ["雪", "x".repeat(20_000)];
+    const exact = Buffer.byteLength(JSON.stringify(value), "utf8");
+    expect(jsonByteLength(value, exact)).toBe(exact);
+    const bounded = jsonByteLength(value, 2);
+    expect(bounded).toBeGreaterThan(2);
+    expect(bounded).toBeLessThan(exact);
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);
@@ -55,6 +64,20 @@ describe("streamed JSON representation", () => {
     expect([...canonicalJsonParts({ "\ud800": "\udc00" })].join("")).toBe(
       '{"\\ud800":"\\udc00"}',
     );
+  });
+
+  it("preserves repeated escaped keys around long and unique row keys", () => {
+    const key = '名"\n\\😀';
+    const rows = [
+      { [key]: 1 },
+      ...Array.from({ length: 1024 }, (_, index) => ({
+        ["field-" + String(index)]: index,
+      })),
+      { ["k".repeat(8191) + "😀"]: true },
+      { [key]: 2 },
+    ];
+    expectNativeJson(rows);
+    expect([...canonicalJsonParts(rows)].join("")).toBe(JSON.stringify(rows));
   });
 
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {

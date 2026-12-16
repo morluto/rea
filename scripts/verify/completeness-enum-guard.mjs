@@ -30,13 +30,11 @@ const isCompletenessVocabulary = ([, literals]) =>
  * @param {{ readonly source: string } | undefined} file the raw source, read
  *   for reason markers
  */
-export const localCompletenessEnumCount = (content, file) =>
-  file === undefined
-    ? [...content.matchAll(zodEnumLiterals)].filter(isCompletenessVocabulary)
-        .length
-    : unmarkedMatchCount(
-        file.source,
-        zodEnumLiterals,
-        COMPLETENESS_ENUM_MARKERS,
-        isCompletenessVocabulary,
-      );
+export const localCompletenessEnumCount = (content, file) => {
+  const matches = [...content.matchAll(zodEnumLiterals)].filter(
+    isCompletenessVocabulary,
+  );
+  return file === undefined
+    ? matches.length
+    : unmarkedMatchCount(file.source, matches, COMPLETENESS_ENUM_MARKERS);
+};

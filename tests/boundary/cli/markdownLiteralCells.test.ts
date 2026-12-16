@@ -14,7 +14,7 @@ import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { renderedText } from "../../support/cli/renderedText.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -35,17 +35,6 @@ const literalBundleArgs = (path: string) => [
   "--filter-output",
   "records.0.normalized_result",
 ];
-
-const renderedCells = (html: string): string[] => {
-  const cells: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ("tagName" in node && (node.tagName === "th" || node.tagName === "td"))
-      cells.push(renderedText(node));
-    else if ("childNodes" in node) node.childNodes.forEach(visit);
-  };
-  visit(parseFragment(html));
-  return cells;
-};
 
 const tableColumnByHeader = (html: string, header: string): string[] => {
   const descendants = (
@@ -181,6 +170,49 @@ cliTest(
     expect(
       renderedCells(renderer.render(renderCliDocument(result, "md", false))),
     ).toEqual(expectedCells);
+  },
+);
+
+cliTest(
+  "keeps a long Markdown cell without padding every other row to its width",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-wide-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 96 }, (_, id) => ({
+      id,
+      note: id === 10 ? " a|b <T> ".repeat(512) : "ok",
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    expect(renderedCells(renderer.render(result.stdout), "data")).toEqual(
+      rows.flatMap(({ id, note }) => [String(id), note]),
+    );
+  },
+);
+
+cliTest(
+  "keeps sparse records in order without expanding missing fields into a grid",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-sparse-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 128 }, (_, id) => ({
+      id,
+      [`source_${id}`]: { label: "a|b", enabled: false },
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    const cells = renderedCells(renderer.render(result.stdout), "data");
+    expect(cells.map((cell) => JSON.parse(cell))).toEqual(rows);
   },
 );
 

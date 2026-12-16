@@ -18,6 +18,7 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { err, ok, type Result } from "../result.js";
 import { nonEmptyTextSchema } from "../textSchemas.js";
+import { incrementCount } from "../valueCounts.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
@@ -201,11 +202,11 @@ interface LockMismatch {
 
 /** Match one caller lock to its static member, naming the first field that differs. */
 const matchObservedMethod = (
-  members: ManagedMemberInspection,
+  methodsByToken: ReadonlyMap<string, Member>,
   candidate: ManagedReconstructionMethodInput,
 ): Result<Member, LockMismatch> => {
   const { token } = candidate;
-  const observed = members.methods.find((item) => item.token === token);
+  const observed = methodsByToken.get(token);
   if (observed === undefined)
     return err({
       field: "token",
@@ -263,23 +264,20 @@ const buildImportedMethod = (
 
 const buildReconstructionSummary = (
   methods: readonly ImportedMethod[],
-): ManagedReconstructionImportResult["summary"] => ({
-  imported_methods: methods.length,
-  decompiled_csharp_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-csharp",
-  ).length,
-  decompiled_il_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-il",
-  ).length,
-  pseudocode_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "semantic-pseudocode",
-  ).length,
-  total_text_bytes: methods.reduce(
-    (total, { reconstruction }) =>
-      total + Buffer.byteLength(reconstruction.text, "utf8"),
-    0,
-  ),
-});
+): ManagedReconstructionImportResult["summary"] => {
+  const counts = new Map<ImportedMethod["reconstruction"]["kind"], number>();
+  const totalTextBytes = methods.reduce((total, { reconstruction }) => {
+    incrementCount(counts, reconstruction.kind);
+    return total + Buffer.byteLength(reconstruction.text, "utf8");
+  }, 0);
+  return {
+    imported_methods: methods.length,
+    decompiled_csharp_methods: counts.get("decompiled-csharp") ?? 0,
+    decompiled_il_methods: counts.get("decompiled-il") ?? 0,
+    pseudocode_methods: counts.get("semantic-pseudocode") ?? 0,
+    total_text_bytes: totalTextBytes,
+  };
+};
 
 const buildStaticObservation = (
   staticEvidence: Evidence,
@@ -314,23 +312,6 @@ const RECONSTRUCTION_LIMITATIONS = [
   "Obfuscated names, decompiler variables, and control-flow restructuring are not treated as proof without separate validation.",
 ];
 
-const buildReconstructionWithoutId = (
-  input: ManagedReconstructionImportRequest,
-  staticEvidence: Evidence,
-  members: ManagedMemberInspection,
-  methods: readonly ImportedMethod[],
-): Omit<ManagedReconstructionImportResult, "reconstruction_id"> => ({
-  phase: "reconstruction-import" as const,
-  executed: false as const,
-  static_observation: buildStaticObservation(staticEvidence, members),
-  decompiler: buildDecompilerRecord(input.decompiler),
-  summary: buildReconstructionSummary(methods),
-  methods: [...methods],
-  notes: input.notes,
-  evidence_links: [staticEvidence.evidence_id],
-  limitations: RECONSTRUCTION_LIMITATIONS,
-});
-
 export interface ResolvedManagedReconstructionImport {
   readonly request: ManagedReconstructionImportRequest;
   readonly staticEvidence: Evidence;
@@ -353,9 +334,18 @@ export const resolveManagedReconstructionImport = (
   );
   if (!source.ok) return source;
 
+  const pending = new Set(input.methods.map(({ token }) => token));
+  const methodsByToken = new Map<string, Member>();
+  for (const method of source.value.result.methods) {
+    const { token } = method;
+    if (!pending.delete(token)) continue;
+    methodsByToken.set(token, method);
+    if (pending.size === 0) break;
+  }
+
   const methods: ImportedMethod[] = [];
   for (const [index, candidate] of input.methods.entries()) {
-    const observed = matchObservedMethod(source.value.result, candidate);
+    const observed = matchObservedMethod(methodsByToken, candidate);
     if (!observed.ok)
       return err(
         new AnalysisInputError("import_managed_reconstruction", {}, [
@@ -396,12 +386,21 @@ export const resolveManagedReconstructionImport = (
 export const executeManagedReconstructionImport = (
   resolved: ResolvedManagedReconstructionImport,
 ): ManagedReconstructionImportResult => {
-  const withoutId = buildReconstructionWithoutId(
-    resolved.request,
-    resolved.staticEvidence,
-    resolved.members,
-    resolved.methods,
-  );
+  const { request, staticEvidence, members, methods } = resolved;
+  const withoutId: Omit<
+    ManagedReconstructionImportResult,
+    "reconstruction_id"
+  > = {
+    phase: "reconstruction-import",
+    executed: false,
+    static_observation: buildStaticObservation(staticEvidence, members),
+    decompiler: buildDecompilerRecord(request.decompiler),
+    summary: buildReconstructionSummary(methods),
+    methods: [...methods],
+    notes: request.notes,
+    evidence_links: [staticEvidence.evidence_id],
+    limitations: RECONSTRUCTION_LIMITATIONS,
+  };
   return managedReconstructionImportResultSchema.parse({
     ...withoutId,
     reconstruction_id: `mre_${digestCanonicalValue(

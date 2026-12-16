@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import {
@@ -47,6 +48,7 @@ import {
   readValidatedAsarEntry,
   readValidatedAsarRange,
 } from "./AsarEntryStream.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import {
@@ -579,7 +581,9 @@ export class AsarArtifactReader implements ArtifactReader {
       release = resolve;
     });
     try {
-      await waitForOperation(previous, signal);
+      const outcome = await waitForAbortable(previous, signal);
+      if (outcome instanceof AbortedWait)
+        throw asarCancellationFailure(outcome.carried);
     } catch (cause: unknown) {
       void previous.then(release, release);
       throw cause;
@@ -973,7 +977,7 @@ const asarUnpackedEntryFailure = (
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (entry.unpacked && isMissingFile(cause))
+  if (entry.unpacked && reportedSystemCode(cause) === "ENOENT")
     return new ArtifactEntryContentUnavailable(
       `ASAR unpacked entry bytes are unavailable: ${entry.path}`,
       "ASAR unpacked companion bytes were unavailable; no content hash or child artifact was produced.",
@@ -982,36 +986,3 @@ const asarUnpackedEntryFailure = (
     );
   return asarFailure(archivePath, `read ${entry.path}`, cause);
 };
-
-const waitForOperation = async (
-  operation: Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> => {
-  if (signal === undefined) return operation;
-  assertAsarReadActive(signal);
-  await new Promise<void>((resolve, reject) => {
-    const removeAbortListener = (): void =>
-      signal.removeEventListener("abort", onAbort);
-    const onAbort = (): void => {
-      removeAbortListener();
-      reject(asarCancellationFailure(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation.then(
-      () => {
-        removeAbortListener();
-        resolve();
-      },
-      (cause: unknown) => {
-        removeAbortListener();
-        reject(cause);
-      },
-    );
-  });
-};
-
-const isMissingFile = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";

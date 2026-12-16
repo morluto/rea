@@ -11,6 +11,7 @@ import {
   readArtifactFileChunks,
   ArtifactFileSource,
 } from "../resources/index.js";
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
@@ -38,6 +39,7 @@ import {
   LipoFieldRetentionError,
   type LipoArchitecture,
 } from "../domain/apple/lipo.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 type FatPlacedSlice = Parameters<typeof fatUnaccountedBytes>[2][number];
 
@@ -61,7 +63,7 @@ export class MachOSliceArtifactReader implements ArtifactReader {
     { readonly source: Readable; readonly completion: Promise<unknown> }
   >();
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   /** Coverage of the latest enumeration, reported when its iterator ends. */
   #coverage: ArtifactReaderTraversal = { status: "complete", limitations: [] };
 
@@ -272,8 +274,11 @@ export class MachOSliceArtifactReader implements ArtifactReader {
       }
     }
     if (disagreements.length > 0 && slices !== null) {
+      // The slice list came from one source and another source contradicted it, so a
+      // slice the chosen source omits cannot be reported: the enumeration is not known
+      // to be complete.
       this.#coverage = {
-        status: "complete",
+        status: "unknown",
         limitations: [
           `Integrity limitation: lipo slice metadata disagrees with the Mach-O FAT table (${disagreements.join("; ")}). Slices were enumerated from REA's FAT table parse; lipo's ranges were not used.`,
           ...unmatchedRowLimitations,
@@ -584,9 +589,12 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         if (failure !== undefined) output.destroy(failure);
       }
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const abortListener =
+      signal === undefined || signal.aborted
+        ? undefined
+        : addAbortListener(signal, onAbort);
     output.once("close", () => {
-      signal?.removeEventListener("abort", onAbort);
+      abortListener?.[Symbol.dispose]();
       if (!sourceStream.destroyed) sourceStream.destroy();
     });
     if (signal?.aborted) onAbort();
@@ -599,11 +607,7 @@ export class MachOSliceArtifactReader implements ArtifactReader {
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#releaseResources().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#releaseResources());
   }
 
   async #releaseResources(): Promise<void> {

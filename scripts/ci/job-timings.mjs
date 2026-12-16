@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -71,13 +71,33 @@ export async function collectJobTimings({
   return { rawPath, reportPath, report };
 }
 
-/** Validate the paginated jobs for one workflow attempt before using their contents. */
-export function parseAttemptJobs(
-  stdout,
+/** Decode and validate retained or CLI-fetched job pages. */
+export function parseAttemptJobs(stdout, identity, options) {
+  let pages;
+  try {
+    pages = JSON.parse(stdout);
+  } catch (cause) {
+    throw new Error("GitHub jobs API returned malformed JSON", { cause });
+  }
+  return validateAttemptJobPages(pages, identity, options);
+}
+
+/** Validate structured job pages before using them as attempt evidence. */
+export function validateAttemptJobPages(
+  pages,
   identity,
   { requireTotalCount = false } = {},
 ) {
-  const pages = parsePages(stdout);
+  if (!Array.isArray(pages) || pages.length === 0)
+    throw new Error("GitHub jobs API slurp must contain a nonempty page array");
+  for (const page of pages)
+    if (
+      typeof page !== "object" ||
+      page === null ||
+      Array.isArray(page) ||
+      !Array.isArray(page.jobs)
+    )
+      throw new Error("GitHub jobs API page must contain a jobs array");
   const jobs = pages.flatMap(({ jobs: pageJobs }, index) =>
     validateJobs(pageJobs, index, identity),
   );
@@ -113,26 +133,6 @@ function parsePositiveInteger(value, name) {
   throw new Error(`${name} must be a positive safe integer`);
 }
 
-function parsePages(stdout) {
-  let pages;
-  try {
-    pages = JSON.parse(stdout);
-  } catch (cause) {
-    throw new Error("GitHub jobs API returned malformed JSON", { cause });
-  }
-  if (!Array.isArray(pages) || pages.length === 0)
-    throw new Error("GitHub jobs API slurp must contain a nonempty page array");
-  for (const page of pages)
-    if (
-      typeof page !== "object" ||
-      page === null ||
-      Array.isArray(page) ||
-      !Array.isArray(page.jobs)
-    )
-      throw new Error("GitHub jobs API page must contain a jobs array");
-  return pages;
-}
-
 function validateJobs(jobs, pageIndex, { runId, runAttempt }) {
   return jobs.map((job, jobIndex) => {
     if (
@@ -156,32 +156,28 @@ function validateJobs(jobs, pageIndex, { runId, runAttempt }) {
 
 function normalizeReport({ identity, jobs, observedAt }) {
   const normalizedJobs = jobs.map(normalizeJob);
-  const queues = normalizedJobs
-    .map(({ queue }) => queue.seconds)
-    .filter((value) => value !== null);
-  const completed = normalizedJobs.filter(
-    ({ status }) => status === "completed",
-  );
-  const completedNonSkippedJobs = completed.filter(
-    ({ conclusion }) => conclusion !== "skipped",
-  );
-  const completedExecutions = completedNonSkippedJobs
-    .map(({ execution }) => execution.seconds)
-    .filter((value) => value !== null);
+  const queues = [];
+  const completedExecutions = [];
+  let completed = 0;
+  let skipped = 0;
+  let completedExecutionUnknown = 0;
+  const costs = Object.fromEntries(STEP_COSTS.map(({ key }) => [key, []]));
+  for (const job of normalizedJobs) {
+    if (job.queue.seconds !== null) queues.push(job.queue.seconds);
+    if (job.status === "completed") completed += 1;
+    if (job.conclusion === "skipped") skipped += 1;
+    else if (job.status === "completed") {
+      if (job.execution.seconds === null) completedExecutionUnknown += 1;
+      else completedExecutions.push(job.execution.seconds);
+    }
+    for (const step of job.steps)
+      if (step.costKey !== null)
+        costs[step.costKey].push({ job: job.name, ...step });
+  }
   const completedDurationSumSeconds = completedExecutions.reduce(
     (sum, seconds) => sum + seconds,
     0,
   );
-  const completedExecutionUnknown =
-    completedNonSkippedJobs.length - completedExecutions.length;
-  const skipped = normalizedJobs.filter(
-    ({ conclusion }) => conclusion === "skipped",
-  ).length;
-  const costs = Object.fromEntries(STEP_COSTS.map(({ key }) => [key, []]));
-  for (const job of normalizedJobs)
-    for (const step of job.steps)
-      if (step.costKey !== null)
-        costs[step.costKey].push({ job: job.name, ...step });
 
   return {
     schemaVersion: 1,
@@ -189,13 +185,13 @@ function normalizeReport({ identity, jobs, observedAt }) {
       ...identity,
       observedAt,
       snapshot:
-        normalizedJobs.length > 0 && completed.length === normalizedJobs.length
+        normalizedJobs.length > 0 && completed === normalizedJobs.length
           ? "completed job status snapshot; unknown timestamps remain unmeasured"
           : "partial; job statuses may still be queued or in progress",
     },
     counts: {
       jobs: normalizedJobs.length,
-      completed: completed.length,
+      completed: completed,
       skipped,
       queueUnknown: normalizedJobs.length - queues.length,
       executionUnknown: normalizedJobs.length - completedExecutions.length,
@@ -261,29 +257,30 @@ function normalizeStep(step) {
     typeof step.name !== "string"
   )
     throw new Error("GitHub jobs API contains a malformed job step");
-  if (step.conclusion === "skipped")
-    return {
-      name: step.name,
-      conclusion: "skipped",
-      costKey: null,
-      duration: unknownDuration("step was skipped"),
-    };
-  const cost = STEP_COSTS.find(
-    ({ pattern, names }) => names?.has(step.name) || pattern.test(step.name),
-  );
+  const skipped = step.conclusion === "skipped";
+  const cost = skipped
+    ? undefined
+    : STEP_COSTS.find(
+        ({ pattern, names }) =>
+          names?.has(step.name) || pattern.test(step.name),
+      );
   return {
     name: step.name,
-    conclusion: stringOrNull(step.conclusion),
+    conclusion: skipped ? "skipped" : stringOrNull(step.conclusion),
     costKey: cost?.key ?? null,
-    duration: duration(step.started_at, step.completed_at),
+    duration: skipped
+      ? unknownDuration("step was skipped")
+      : step.status !== undefined && step.status !== "completed"
+        ? unknownDuration("step is not completed")
+        : duration(step.started_at, step.completed_at),
   };
 }
 
 function duration(startValue, endValue) {
   if (typeof startValue !== "string" || typeof endValue !== "string")
     return unknownDuration("timestamp unavailable");
-  const start = Date.parse(startValue);
-  const end = Date.parse(endValue);
+  const start = parseGitHubTimestamp(startValue);
+  const end = parseGitHubTimestamp(endValue);
   if (!Number.isFinite(start) || !Number.isFinite(end))
     return unknownDuration("invalid timestamp");
   const milliseconds = end - start;

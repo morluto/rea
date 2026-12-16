@@ -296,23 +296,32 @@ export const comparisonLimitations = (
     limitations.push(
       "Field Constant-table defaults are not compared; field matching and change detection cover names, flags and signatures only.",
     );
-  const namesTypes = (result: ManagedMemberInspection) =>
-    result.methods.some(
-      ({ signature }) =>
-        signature.resolved_sha256 !== null &&
-        signature.resolved_sha256 !== signature.raw_sha256,
-    ) ||
-    result.fields.some(
-      ({ signature }) =>
-        signature.resolved_sha256 !== null &&
-        signature.resolved_sha256 !== signature.raw_sha256,
-    );
-  if (namesTypes(left) || namesTypes(right))
+  if (
+    [left.methods, left.fields, right.methods, right.fields].some((members) =>
+      members.some(
+        ({ signature }) =>
+          signature.resolved_sha256 !== null &&
+          signature.resolved_sha256 !== signature.raw_sha256,
+      ),
+    )
+  )
     limitations.push(
       "Signature type operands compare by namespace, name, and enclosing names only; defining assemblies and CLR type identity are not established by this comparison.",
     );
-  if (left.coverage.state !== "complete" || right.coverage.state !== "complete")
+  if (left.coverage.state === "partial" || right.coverage.state === "partial")
     limitations.push("At least one managed member observation is partial.");
+  for (const [side, observation] of [
+    ["left", left],
+    ["right", right],
+  ] as const) {
+    if (observation.coverage.state !== "unavailable") continue;
+    const detail = observation.coverage.issues.find(
+      ({ code }) => code !== "resource-limit",
+    )?.detail;
+    limitations.push(
+      `The ${side} managed member observation is unavailable.${detail ? ` ${detail}` : ""}`,
+    );
+  }
   if (scope.left.hasEmptyDefinitionName || scope.right.hasEmptyDefinitionName)
     limitations.push(
       "Recorded empty definition names leave nominal identities unresolved. The comparison has partial name coverage even if a source reported complete metadata.",

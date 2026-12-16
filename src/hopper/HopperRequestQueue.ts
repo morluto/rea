@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import type {
   ProgressReporter,
@@ -85,7 +86,7 @@ interface QueuedRequest {
   readonly signal: AbortSignal | undefined;
   readonly progress: ProgressReporter | undefined;
   readonly resolve: (result: HopperRequestResult) => void;
-  readonly onAbort: (() => void) | undefined;
+  abortListener: Disposable | undefined;
   callerState: HopperCallerState;
   stage: HopperWireStage;
   startedAt: number | undefined;
@@ -98,6 +99,7 @@ interface QueuedRequest {
 /** FIFO that keeps the wire serialized until Hopper actually replies. */
 export class HopperRequestQueue {
   readonly #queue: QueuedRequest[] = [];
+  #draining = false;
   #active: QueuedRequest | undefined;
 
   constructor(private readonly send: RequestSender) {}
@@ -126,12 +128,7 @@ export class HopperRequestQueue {
         ),
       );
     return new Promise((resolve) => {
-      let entry: QueuedRequest;
-      const onAbort =
-        options.signal === undefined
-          ? undefined
-          : () => this.#abandon(entry, { kind: "cancelled" });
-      entry = {
+      const entry: QueuedRequest = {
         id,
         method,
         params,
@@ -140,7 +137,7 @@ export class HopperRequestQueue {
         signal: options.signal,
         progress: options.progress,
         resolve,
-        onAbort,
+        abortListener: undefined,
         callerState: "waiting",
         stage: "queued",
         startedAt: undefined,
@@ -151,8 +148,10 @@ export class HopperRequestQueue {
         timeoutMs,
       };
       this.#queue.push(entry);
-      if (onAbort !== undefined)
-        options.signal?.addEventListener("abort", onAbort, { once: true });
+      if (entry.signal !== undefined)
+        entry.abortListener = addAbortListener(entry.signal, () =>
+          this.#abandon(entry, { kind: "cancelled" }),
+        );
       if (timeoutMs !== undefined)
         entry.deadline = setTimeout(
           () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
@@ -265,16 +264,23 @@ export class HopperRequestQueue {
   }
 
   #drain(): void {
-    if (this.#active !== undefined) return;
+    if (this.#draining || this.#active !== undefined) return;
+    this.#draining = true;
+    try {
+      // A synchronous send failure can release the wire before send returns.
+      while (this.#active === undefined && this.#queue.length > 0)
+        this.#startNext();
+    } finally {
+      this.#draining = false;
+    }
+  }
+
+  #startNext(): void {
     const entry = this.#queue.shift();
     if (entry === undefined) return;
-    if (this.#expireIfElapsed(entry)) {
-      this.#drain();
-      return;
-    }
+    if (this.#expireIfElapsed(entry)) return;
     if (entry.signal?.aborted === true) {
       this.#abandon(entry, { kind: "cancelled" });
-      this.#drain();
       return;
     }
     this.#active = entry;
@@ -287,7 +293,6 @@ export class HopperRequestQueue {
       if (this.#active === entry) {
         this.#active = undefined;
         this.#releaseWire(entry);
-        this.#drain();
       }
       return;
     }
@@ -387,16 +392,14 @@ export class HopperRequestQueue {
       clearInterval(entry.heartbeat);
       entry.heartbeat = undefined;
     }
-    if (entry.signal !== undefined && entry.onAbort !== undefined)
-      entry.signal.removeEventListener("abort", entry.onAbort);
+    entry.abortListener?.[Symbol.dispose]();
+    entry.abortListener = undefined;
     entry.resolve(result);
   }
 
   #releaseWire(entry: QueuedRequest): void {
     if (entry.heartbeat !== undefined) clearInterval(entry.heartbeat);
     entry.heartbeat = undefined;
-    if (entry.signal !== undefined && entry.onAbort !== undefined)
-      entry.signal.removeEventListener("abort", entry.onAbort);
   }
 
   #report(entry: QueuedRequest, message: string): void {
@@ -441,6 +444,7 @@ const withRequestContext = (
   if (error instanceof HopperRemoteError)
     return new HopperRemoteError(error.code, error.safeMessage, {
       ...error,
+      selectorRecovery: error.selectorRecovery,
       cause: error.cause,
       operation: error.operation ?? entry.method,
       requestId: error.requestId ?? entry.id,

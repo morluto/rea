@@ -1,3 +1,4 @@
+import { abortXzDecodeOnPull } from "./xzDecoder.fixture.js";
 import { crc32 } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 
@@ -224,20 +225,7 @@ it("wraps a raw mid-stream abort reason as a typed AnalysisCancelledError", asyn
   const controller = new AbortController();
   const reason = new Error("caller cancelled mid-stream xz decode");
   const compressed = compressXz(Buffer.from("hello"));
-  replaceXzBindingForTests({
-    status: "ready",
-    api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
-      decompressStream: () =>
-        new ReadableStream<Buffer>({
-          pull() {
-            controller.abort(reason);
-            throw reason;
-          },
-        }),
-    },
-  });
+  abortXzDecodeOnPull(controller, reason);
   const error = await decodeXz(compressed, 4096, controller.signal).catch(
     (caught: unknown) => caught,
   );
@@ -466,4 +454,33 @@ it("refuses an oversized LZMA2 dictionary in a later block of a multi-block xz s
     },
   });
   expect(decodeCalls()).toBe(0);
+});
+
+it("cancels a stalled decoder even when an earlier listener stops propagation", async () => {
+  const compressed = compressXz(Buffer.from("hello"));
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  let cancelled = false;
+  replaceXzBindingForTests({
+    status: "ready",
+    api: {
+      compressSync: () => compressed,
+      decompressStream: () =>
+        new ReadableStream<Buffer>({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+    },
+  });
+  const reason = new Error("stop pending decode");
+  const pending = decodeXz(compressed, 4096, controller.signal);
+  controller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: reason,
+  });
+  expect(cancelled).toBe(true);
 });

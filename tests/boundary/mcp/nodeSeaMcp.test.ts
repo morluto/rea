@@ -9,13 +9,12 @@ import {
 } from "../../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 
 const expectOuterPeWithSeaLimitation = (
   reply: Parameters<typeof parseMcpToolError>[0],
@@ -92,9 +91,9 @@ it.each(["compact"] as const)(
         detail: "summary",
         artifact_limits: selectedPolicy,
       });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const summary = artifactInventorySummaryViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
+      const summary = evidenceResult(
+        reply,
+        artifactInventorySummaryViewResultSchema,
       );
       expect(summary.summary.effective_limits?.node_sea).toMatchObject(
         selectedPolicy.node_sea,
@@ -133,10 +132,7 @@ it.each(["compact"] as const)(
           fields: ["logical_path", "format_metadata"],
         },
       });
-      expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-      const view = analysisViewResultSchema.parse(
-        parseEvidence(retained.structuredContent).normalized_result,
-      );
+      const view = evidenceResult(retained, analysisViewResultSchema);
       expect(view).toMatchObject({
         kind: "inventory",
         items: [
@@ -155,10 +151,7 @@ it.each(["compact"] as const)(
         /blob_bytes|1 bytes/iu,
       );
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(await readFile(join(result.output_root, "data.txt"), "utf8")).toBe(
         "data",

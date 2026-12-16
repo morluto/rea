@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { machoImage } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 
 import {
@@ -439,9 +440,7 @@ cliTest(
     });
 
     const zipPaths = [join(root, "left.zip"), join(root, "right.zip")] as const;
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("same.txt", new TextReader("same"));
-    const bytes = await writer.close();
+    const bytes = await createSingleEntryZip("same.txt", "same");
     await Promise.all(zipPaths.map((path) => writeFile(path, bytes)));
     const zip = await compare(
       await inspect(zipPaths[0]),

@@ -2,12 +2,19 @@ import { z } from "zod";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../analysisResourceLimits.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 /** Public operation name shared by the CLI, MCP and the provider. */
 export const INSPECT_YARA_MATCHES_OPERATION = "inspect_yara_matches";
+
+/**
+ * The YARA implementations REA can run: `yara` is YARA 4.x and `yara-x` is
+ * YARA-X's `yr` command. Their command lines and output grammars differ.
+ */
+export const YARA_IMPLEMENTATIONS = ["yara", "yara-x"] as const;
+export type YaraImplementation = (typeof YARA_IMPLEMENTATIONS)[number];
 
 /**
  * Bounds of the controls an analyst plausibly raises within a session. Each
@@ -123,11 +130,7 @@ export type InspectYaraMatchesInput = z.output<
 >;
 
 const nonnegativeSafeInteger = z.int().nonnegative();
-const fileIdentity = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: nonnegativeSafeInteger,
-});
+const fileIdentity = artifactReportSourceSchema(nonnegativeSafeInteger);
 
 /** One metadata entry as declared in the rule, in declaration order. */
 export const yaraMetaSchema = z.discriminatedUnion("type", [
@@ -155,6 +158,11 @@ export const yaraMetaSchema = z.discriminatedUnion("type", [
     type: z.literal("boolean"),
     value: z.boolean(),
   }),
+  z.strictObject({
+    identifier: z.string().min(1),
+    type: z.literal("float").describe("A floating-point value; only YARA-X"),
+    value: z.number(),
+  }),
 ]);
 export type YaraMeta = z.infer<typeof yaraMetaSchema>;
 
@@ -162,11 +170,13 @@ export type YaraMeta = z.infer<typeof yaraMetaSchema>;
 export const yaraStringMatchSchema = z.strictObject({
   identifier: z.string().regex(/^\$[A-Za-z0-9_]*$/u),
   file_offset: nonnegativeSafeInteger,
-  length: nonnegativeSafeInteger,
+  length: nonnegativeSafeInteger.describe(
+    "Matched length in bytes. yara reports at most 512 for a longer match; yara-x reports the full length",
+  ),
   data: z
     .string()
     .describe(
-      "Matched bytes as yara displays them: printable ASCII, \\xNN escapes for other bytes of text and regex strings, spaced hex for hex strings; yara may shorten long matches",
+      "Matched bytes as the implementation displays them, at most the first 512. yara: printable ASCII, \\xNN escapes for other bytes of text and regex strings, spaced hex for hex strings. yara-x: printable ASCII with backslash escapes for every pattern kind, followed by ' ... N more bytes' when shortened",
     ),
 });
 export type YaraStringMatch = z.infer<typeof yaraStringMatchSchema>;
@@ -193,6 +203,11 @@ const effectiveLimit = z.strictObject({
 export const yaraMatchesSchema = z.strictObject({
   artifact: fileIdentity,
   rule_files: z.array(fileIdentity).min(1),
+  implementation: z
+    .enum(YARA_IMPLEMENTATIONS)
+    .describe(
+      "The implementation REA ran: yara (YARA 4.x) or yara-x (the YARA-X yr command)",
+    ),
   fast_scan: z.boolean(),
   matches: z.array(yaraRuleMatchSchema),
   coverage: z.strictObject({

@@ -1,6 +1,8 @@
 import { deflateSync } from "node:zlib";
 import { pe } from "../../domain/binaryTarget.fixture.js";
 import {
+  marshalInt32 as int32,
+  marshalSmallTuple as smallTuple,
   pythonPycFixture,
   pythonPycHeader,
 } from "../../python/PythonPyc.fixture.js";
@@ -32,6 +34,8 @@ export interface CArchiveFixtureMember {
   readonly compress: boolean;
   readonly compressedSuffix?: Buffer;
   readonly declaredUncompressedSize?: number;
+  /** Filler bytes written before this member's data that no TOC row claims. */
+  readonly gapBefore?: number;
 }
 
 /** Build a tiny native carrier with an appended CArchive and optional trailer. */
@@ -49,6 +53,10 @@ export const cArchiveExecutable = (input: {
   const entries: Buffer[] = [];
   let dataLength = 0;
   for (const member of input.members) {
+    if ((member.gapBefore ?? 0) > 0) {
+      payloads.push(Buffer.alloc(member.gapBefore ?? 0, 0x41));
+      dataLength += member.gapBefore ?? 0;
+    }
     const stored = member.compress
       ? Buffer.concat([
           deflateSync(member.payload),
@@ -286,9 +294,6 @@ const marshalPair = (
     smallTuple([int32(module.typeCode), int32(offset), int32(length)]),
   ]);
 
-const smallTuple = (items: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, items.length]), ...items]);
-
 const marshalString = (text: string | Buffer, interned: boolean): Buffer => {
   const body = Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8");
   if (!interned && body.length <= 255 && body.every((byte) => byte < 0x80))
@@ -296,11 +301,4 @@ const marshalString = (text: string | Buffer, interned: boolean): Buffer => {
   const length = Buffer.alloc(4);
   length.writeUInt32LE(body.length);
   return Buffer.concat([Buffer.from([interned ? 0xf4 : 0x75]), length, body]);
-};
-
-const int32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(5);
-  bytes[0] = 0x69;
-  bytes.writeInt32LE(value, 1);
-  return bytes;
 };

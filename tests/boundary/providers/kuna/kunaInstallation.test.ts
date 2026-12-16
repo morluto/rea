@@ -185,14 +185,15 @@ it("distinguishes an unset command from an invalid one", async () => {
   });
 });
 
-it("declares Windows hosts unsupported before touching the command", async () => {
-  expect(
-    await inspectKunaInstallation(
-      { REA_KUNA_COMMAND: "/opt/kuna/kuna" },
-      { platform: "win32" },
-    ),
-  ).toMatchObject({ ok: false, error: { code: "unsupported_host" } });
-});
+// An unset command on Windows is unsupported, not a setting to configure.
+it.each([{ REA_KUNA_COMMAND: "/opt/kuna/kuna" }, {}])(
+  "declares Windows hosts unsupported before touching the command (%o)",
+  async (environment) => {
+    expect(
+      await inspectKunaInstallation(environment, { platform: "win32" }),
+    ).toMatchObject({ ok: false, error: { code: "unsupported_host" } });
+  },
+);
 
 it("parses cache, timeout and job settings at the configuration boundary", () => {
   const environment = {

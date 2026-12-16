@@ -34,6 +34,44 @@ it("reports opaque request redirects as a network coverage gap only when network
   expect(none.limitations()).toEqual([]);
 });
 
+it.each(["shared", "owned"] as const)(
+  "keeps popup discovery through finalization without recording events in %s contexts",
+  async (mode) => {
+    const ownsContext = mode === "owned";
+    const page = new EventEmitter();
+    const context = new EventEmitter();
+    const popup = new EventEmitter();
+    const scenario = browserScenarioSchema.parse({
+      browser: { mode: "launch", executable_path: "/opt/chromium" },
+      start_url: { url: "https://app.example.test/" },
+      actions: [
+        { step_id: "wait", action: "wait_for_timeout", duration_ms: 1 },
+      ],
+    });
+    const events = new PlaywrightScenarioEvents({
+      page: page as unknown as Page,
+      context: context as never,
+      ownsContext,
+      enabled: new Set(),
+      trackPopupDiscovery: true,
+      secrets: resolveScenarioSecrets(scenario, {}),
+    });
+    context.emit("page", page);
+    expect(events.hasDiscoveredPopup()).toBe(false);
+    if (!ownsContext) {
+      context.emit("page", popup);
+      expect(events.hasDiscoveredPopup()).toBe(false);
+    }
+    if (ownsContext) context.emit("page", popup);
+    else page.emit("popup", popup);
+    await events.finish();
+    expect(events.hasDiscoveredPopup()).toBe(true);
+    expect(events.result().items).toEqual([]);
+    expect(context.listenerCount("page")).toBe(0);
+    expect(page.listenerCount("popup")).toBe(0);
+  },
+);
+
 it.each(["shared", "owned"])(
   "captures only in-scope activity and releases its listeners in %s contexts",
   async (mode) => {

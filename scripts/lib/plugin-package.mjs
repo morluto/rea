@@ -8,17 +8,6 @@ export function pluginPackageMetadata(manifest, lock) {
   )
     throw new Error("Plugin packaging requires the matching v3 package lock");
 
-  // Claude skips dependency installation when a published manifest has
-  // overrides. Preserve development security overrides in the source owner,
-  // and reject any future runtime override rather than silently discarding it.
-  for (const name of Object.keys(manifest.overrides ?? {})) {
-    const matches = Object.entries(lock.packages).filter(([path]) =>
-      path.endsWith(`node_modules/${name}`),
-    );
-    if (matches.length === 0 || matches.some(([, entry]) => entry.dev !== true))
-      throw new Error(`Cannot omit a runtime or unresolved override: ${name}`);
-  }
-
   const packageJson = { ...manifest };
   delete packageJson.devDependencies;
   delete packageJson.overrides;
@@ -44,6 +33,48 @@ export function pluginPackageMetadata(manifest, lock) {
     ),
   };
   shrinkwrap.packages[""] = root;
+  // Claude skips installation when the published manifest declares overrides.
+  // Move exact runtime dependency pins into the published shrinkwrap and
+  // refuse rules that the locked runtime tree cannot represent.
+  for (const [name, rule] of Object.entries(manifest.overrides ?? {})) {
+    const matches = Object.entries(lock.packages).filter(
+      ([path]) =>
+        path === `node_modules/${name}` ||
+        path.endsWith(`/node_modules/${name}`),
+    );
+    const unproven = () =>
+      new Error(`Cannot omit a runtime or unresolved override: ${name}`);
+    if (matches.length === 0) throw unproven();
+
+    for (const [parentPath, parent] of matches) {
+      if (parent.dev === true) continue;
+      if (rule === null || typeof rule !== "object" || Array.isArray(rule))
+        throw unproven();
+      const pins = Object.entries(rule);
+      if (pins.length === 0) throw unproven();
+      const dependencies = { ...parent.dependencies };
+      for (const [child, version] of pins) {
+        if (!Object.hasOwn(dependencies, child) || typeof version !== "string")
+          throw unproven();
+        const path = resolveLockedDependency(
+          shrinkwrap.packages,
+          parentPath,
+          child,
+        );
+        const locked =
+          path === undefined ? undefined : shrinkwrap.packages[path];
+        if (
+          locked?.version !== version ||
+          typeof locked.integrity !== "string" ||
+          locked.integrity.length === 0
+        )
+          throw unproven();
+        dependencies[child] = version;
+      }
+      shrinkwrap.packages[parentPath] = { ...parent, dependencies };
+    }
+  }
+
   return { packageJson, shrinkwrap };
 }
 

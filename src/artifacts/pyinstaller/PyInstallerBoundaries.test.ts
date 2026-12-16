@@ -5,6 +5,7 @@ import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { observeOutcome } from "../../../tests/support/lifecycleHarness.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -117,6 +118,14 @@ it.each(
     const payload = Buffer.from("buffered");
     const stored = compressed ? deflateSync(payload) : payload;
     const controller = new AbortController();
+    if (stop === "cancel")
+      controller.signal.addEventListener(
+        "abort",
+        (event) => {
+          event.stopImmediatePropagation();
+        },
+        { once: true },
+      );
     const member = pyInstallerMemberStream(
       Readable.from([stored], { objectMode: false }),
       {
@@ -145,7 +154,9 @@ it.each(
       );
       await setImmediate();
       expect(settled).toBe(false);
-      expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(
+        stop === "cancel" ? 2 : 1,
+      );
       if (stop === "consume") {
         expect((await buffer(member.output)).equals(payload)).toBe(true);
         await member.completion;
@@ -940,10 +951,7 @@ for (const cancel of [false, true]) {
             await nativeClose.call(this);
           });
         const output = await reader.open(entry, signal.signal);
-        const reading = buffer(output).then(
-          (value) => ({ ok: true as const, value }),
-          (cause: unknown) => ({ ok: false as const, cause }),
-        );
+        const reading = observeOutcome(buffer(output));
         try {
           await awaitAcknowledgement(
             entered.promise,

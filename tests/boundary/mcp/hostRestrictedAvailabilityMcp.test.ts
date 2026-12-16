@@ -1,12 +1,18 @@
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { sessionOutputSchemas } from "../../../src/contracts/toolOutputSchemaGroups.js";
+import * as ownership from "../../../src/process/ProcessOwnershipObservation.js";
+import { PackagedDarwinHelperError } from "../../../src/process/packagedDarwinHelper.js";
+import { DarwinProcessOwnershipInspectionError } from "../../../src/process/DarwinProcessRunTokenReader.js";
+import * as workerMemory from "../../../src/process/JavaScriptWorkerMemoryLimit.js";
+import * as windows from "../../../src/windows/WindowsNativeLoader.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { windowsObservationAuthority } from "../../fixtures/windowsNativeObservation.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -225,18 +231,48 @@ it("gates execution of the default providers by the server's selected host", asy
   }
 });
 
+// Exclude independent Android and device probes that also inspect ownership.
+const processOptions = {
+  environment: {
+    REA_MCP_TOOL_FAMILIES: "session,electron,artifact",
+    REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
+  },
+};
+
 it.each([
-  ["win32", false],
-  ["linux", true],
+  ["win32", false, false],
+  ["win32", false, true],
+  ["freebsd", false, false],
+  ["android", false, true],
+  ["linux", true, false],
+  ["darwin", true, true],
 ] as const)(
-  "reports process capture on a selected %s host as its plan admits it",
-  async (platform, admitted) => {
-    const harness = await connect(platform, "x64");
+  "matches %s capture admission (allowed %s, custom policy %s)",
+  async (platform, admitted, configured) => {
+    const harness = await connect(platform, "x64", {
+      ...processOptions,
+      ...(configured
+        ? { availabilityPolicy: () => ({ processCaptureEnabled: true }) }
+        : {}),
+    });
+    const prepare = vi
+      .spyOn(ownership, "prepareProcessOwnershipInspection")
+      .mockResolvedValue();
     try {
-      const entry = (await harness.availability()).find(
+      const inventory = await harness.availability();
+      expect(
+        inventory.find((tool) => tool.name === "compare_process_captures")
+          ?.available,
+      ).toBe(true);
+      const entry = inventory.find(
         (tool) => tool.name === "capture_process_scenario",
       );
       expect(entry?.available).toBe(admitted);
+      if (!admitted)
+        expect(entry).toMatchObject({
+          reason: "unsupported_host",
+          remediation: expect.stringContaining("Linux"),
+        });
       const planned = await harness.call("capture_process_scenario", {
         executable: process.execPath,
         working_directory: harness.path("."),
@@ -248,7 +284,194 @@ it.each([
           error: { code: "capability_unavailable" },
         });
     } finally {
+      prepare.mockRestore();
       await harness.close();
     }
   },
 );
+
+it.each([
+  [
+    "darwin",
+    new DarwinProcessOwnershipInspectionError("Swift compiler missing"),
+    "Swift",
+  ],
+  [
+    "darwin",
+    new PackagedDarwinHelperError(
+      "rea-process-token-reader",
+      new Error("missing execute permission"),
+    ),
+    "Reinstall REA",
+  ],
+  [
+    "linux",
+    new ownership.LinuxOwnedProcessPrerequisiteError(
+      new Error("ps missing"),
+      "ENOENT",
+    ),
+    "procps",
+  ],
+] as const)(
+  "reports the $0 process prerequisite ($2) only for workflows that need it",
+  async (platform, failure, repair) => {
+    const harness = await connect(platform, "arm64", processOptions);
+    const prepare = vi
+      .spyOn(ownership, "prepareProcessOwnershipInspection")
+      .mockRejectedValue(failure);
+    try {
+      const entries = await harness.availability();
+      expect(prepare).toHaveBeenCalledExactlyOnceWith(
+        expect.any(AbortSignal),
+        "discovery",
+      );
+      for (const name of [
+        "analyze_javascript_application",
+        "capture_process_scenario",
+      ])
+        expect(entries.find((entry) => entry.name === name)).toMatchObject({
+          available: false,
+          reason: "provider_unavailable",
+          remediation: expect.stringContaining(repair),
+        });
+      for (const name of ["inspect_artifact", "compare_process_captures"])
+        expect(entries.find((entry) => entry.name === name)?.available).toBe(
+          true,
+        );
+    } finally {
+      prepare.mockRestore();
+      await harness.close();
+    }
+  },
+);
+
+it("respects the native worker architecture on Windows even under a custom policy", async () => {
+  const harness = await connect("win32", "arm64", {
+    ...processOptions,
+    availabilityPolicy: () => ({ processCaptureEnabled: true }),
+  });
+  try {
+    const entries = await harness.availability();
+    expect(
+      entries.find((entry) => entry.name === "analyze_javascript_application"),
+    ).toMatchObject({
+      available: false,
+      reason: "unsupported_host",
+      remediation: expect.stringContaining("Windows x64"),
+    });
+    expect(
+      entries.find((entry) => entry.name === "inspect_artifact")?.available,
+    ).toBe(true);
+  } finally {
+    await harness.close();
+  }
+});
+
+it.each([
+  {
+    protocolStdin: false,
+    runtimeWriteTransient: true,
+    remediation: "Windows x64",
+  },
+  {
+    protocolStdin: true,
+    runtimeWriteTransient: false,
+    remediation: "exact source checkout",
+  },
+  {
+    protocolStdin: true,
+    runtimeWriteTransient: true,
+    remediation: undefined,
+  },
+] as const)(
+  "checks Windows Node.js worker controls (stdin $protocolStdin, transient write $runtimeWriteTransient)",
+  async ({ protocolStdin, runtimeWriteTransient, remediation }) => {
+    const harness = await connect("win32", "x64", processOptions);
+    const authority = windowsObservationAuthority({
+      ...(protocolStdin ? { protocolStdin: true } : {}),
+      ...(runtimeWriteTransient ? { runtimeWriteTransient: true } : {}),
+    });
+    const needsJobMemoryLimit =
+      workerMemory.javaScriptWorkerNeedsJobMemoryLimit;
+    const memory = vi
+      .spyOn(workerMemory, "javaScriptWorkerNeedsJobMemoryLimit")
+      .mockImplementation(() =>
+        needsJobMemoryLimit({
+          platform: "win32",
+          versions: { node: "24.22.1" },
+        }),
+      );
+    const loader = vi
+      .spyOn(windows, "systemWindowsNativeAuthority")
+      .mockReturnValue({ available: true, authority });
+    try {
+      const entries = await harness.availability();
+      const worker = entries.find(
+        ({ name }) => name === "analyze_javascript_application",
+      );
+      expect(worker?.available).toBe(remediation === undefined);
+      if (remediation !== undefined)
+        expect(worker).toMatchObject({
+          reason: "provider_unavailable",
+          remediation: expect.stringContaining(remediation),
+        });
+      expect(authority.call).not.toHaveBeenCalled();
+    } finally {
+      loader.mockRestore();
+      memory.mockRestore();
+      await harness.close();
+    }
+  },
+);
+
+it("passes the selected Windows host unchanged to native discovery", async () => {
+  const host = { platform: "win32", architecture: "x64" } as const;
+  const harness = await connect("win32", "x64", { ...processOptions, host });
+  const loader = vi
+    .spyOn(windows, "systemWindowsNativeAuthority")
+    .mockReturnValue({
+      available: true,
+      authority: windowsObservationAuthority({
+        protocolStdin: true,
+        runtimeWriteTransient: true,
+        jobMemoryLimit: true,
+      }),
+    });
+  try {
+    await harness.availability();
+    await harness.availability();
+    expect(loader).toHaveBeenCalledTimes(2);
+    for (const [selectedHost] of loader.mock.calls)
+      expect(selectedHost).toBe(host);
+  } finally {
+    loader.mockRestore();
+    await harness.close();
+  }
+});
+
+it("reports a missing Windows x64 helper without claiming terminal capture", async () => {
+  const harness = await connect("win32", "x64", processOptions);
+  const loader = vi
+    .spyOn(windows, "systemWindowsNativeAuthority")
+    .mockReturnValue({
+      available: false,
+      failureStage: "artifact",
+      reason: "fixture artifact missing",
+    });
+  try {
+    const entries = await harness.availability();
+    expect(
+      entries.find(({ name }) => name === "analyze_javascript_application"),
+    ).toMatchObject({
+      available: false,
+      reason: "provider_unavailable",
+      remediation: expect.stringContaining("Windows x64"),
+    });
+    expect(
+      entries.find(({ name }) => name === "capture_process_scenario")?.reason,
+    ).toBe("unsupported_host");
+  } finally {
+    loader.mockRestore();
+    await harness.close();
+  }
+});

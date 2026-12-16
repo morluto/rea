@@ -1,3 +1,7 @@
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
 import {
   bindSessionEvidenceExecution,
@@ -67,6 +71,7 @@ import { BinarySessionRecords } from "./BinarySessionRecords.js";
 import {
   binarySessionStatus,
   currentRouteCapability,
+  type BinarySessionStatusOptions,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
 import {
@@ -76,7 +81,6 @@ import {
   requiresNativeSourceAdmissionBeforeReplay,
   snapshotNotSavedLimitation,
 } from "./AnalysisSnapshotCache.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
 import {
   resolveSessionOpen,
   resolveSessionTarget,
@@ -88,6 +92,7 @@ import {
   bindExecutionTarget,
   commitExecutionProfile,
   prepareSessionExecution,
+  profileForCapability,
 } from "./BinarySessionExecution.js";
 import {
   retainCloseOutcome,
@@ -925,10 +930,7 @@ export class BinarySession
 
   /** Release the engine and replay state while retaining investigation history. */
   close(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["close"]>[0] = {},
   ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -943,9 +945,7 @@ export class BinarySession
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["closeWithSnapshot"]>[2] = {},
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -977,9 +977,7 @@ export class BinarySession
 
   /** Explicit whole-runtime disposal, separate from reusable engine cleanup. */
   dispose(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-    } = {},
+    options: Parameters<BinarySessionPort["dispose"]>[0] = {},
   ): Promise<Result<null, AnalysisError>> {
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
@@ -994,12 +992,7 @@ export class BinarySession
 
   /** Save once at an explicit boundary, then end the investigation atomically. */
   resetInvestigation(
-    options: {
-      readonly savePath?: string;
-      readonly overwrite?: boolean;
-      readonly signal?: AbortSignal;
-      readonly retryCleanup?: () => Promise<Result<null, AnalysisError>>;
-    } = {},
+    options: Parameters<BinarySessionPort["resetInvestigation"]>[0] = {},
   ): Promise<Result<ResetInvestigationReceipt, AnalysisError>> {
     if (this.#shutdownStarted)
       return Promise.resolve(
@@ -1051,6 +1044,7 @@ export class BinarySession
           this.fileResources,
           options.signal,
           "reset_investigation",
+          { operation: "reset_investigation" },
         );
         if (!written.ok) return written;
         saved = evidenceBundleExportReceipt(bundle, written.value);
@@ -1355,24 +1349,14 @@ export class BinarySession
   }
 
   /** Describe the active binary session. */
-  status(
-    options: {
-      readonly signal?: AbortSignal;
-      readonly detail?: BinarySessionDetail;
-      readonly refreshCandidates?: boolean;
-    } = {},
-  ): Promise<JsonValue> {
+  status(options: BinarySessionStatusOptions = {}): Promise<JsonValue> {
     return options.refreshCandidates === true
       ? this.#serialize(() => this.#status(options), { abortPrompts: false })
       : this.#status(options);
   }
 
   /** Keep an explicit candidate refresh ordered with target transitions. */
-  #status(options: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue> {
+  #status(options: BinarySessionStatusOptions): Promise<JsonValue> {
     const resourceRun = this.#activeBundleResources;
     const run =
       this.#active ??
@@ -1469,13 +1453,9 @@ export class BinarySession
         ),
       );
     const generation = this.#transitionGeneration;
-    const call = this.#execute(
-      name,
-      arguments_,
-      options,
-      this.#transition,
+    const call = this.#execute(name, arguments_, options, this.#transition, {
       recoveryParameters,
-    );
+    });
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
@@ -1540,8 +1520,11 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
+          isOperationAvailable: (name) => this.#currentlyAvailable(name),
           execute: (name, arguments_, options) =>
-            this.#execute(name, arguments_, options, Promise.resolve()),
+            this.#execute(name, arguments_, options, Promise.resolve(), {
+              callerOperation: operationName,
+            }),
           lookupCachedExecution: (name, arguments_, options) =>
             this.lookupCachedExecution(name, arguments_, options),
           retainResolvedExecution: (name, arguments_, execution, options) =>
@@ -1559,7 +1542,15 @@ export class BinarySession
     arguments_: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions | undefined,
     transition: Promise<void>,
-    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    {
+      callerOperation,
+      recoveryParameters,
+    }: {
+      readonly callerOperation?: string;
+      readonly recoveryParameters?:
+        | Readonly<Record<string, JsonValue>>
+        | undefined;
+    } = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const transitioned = await this.#waitForTransition(
       name,
@@ -1587,6 +1578,7 @@ export class BinarySession
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
+      callerOperation,
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
@@ -1594,6 +1586,11 @@ export class BinarySession
       isOperationAdvertised: options?.isOperationAdvertised,
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
+      alternativeProvider: (operation) =>
+        this.#providerRouter.alternativeProviderFor(
+          sessionBinding.route,
+          operation,
+        ),
       lookupSnapshot: (target, profile, operation, parameters) =>
         this.lookupSnapshot(
           target,
@@ -1786,11 +1783,7 @@ export class BinarySession
     if (active === undefined) return undefined;
     const capability = active.route.capabilities.get(name);
     if (capability?.available !== true) return undefined;
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     if (
       profile === undefined ||
       !isSnapshotCacheable(
@@ -1828,11 +1821,7 @@ export class BinarySession
     if (active === undefined) return ok(execution);
     const capability = active.route.capabilities.get(operation);
     if (capability?.available !== true) return ok(execution);
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     const cacheable =
       profile !== undefined &&
       isSnapshotCacheable(
@@ -2115,23 +2104,10 @@ export class BinarySession
     signal: AbortSignal | undefined,
     transition: Promise<void>,
   ): Promise<Result<undefined, AnalysisCancelledError>> {
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
-    if (signal === undefined) {
-      await transition;
-      return ok(undefined);
-    }
-    return new Promise((resolve) => {
-      const onAbort = (): void => {
-        resolve(err(cancelledBy(operation, signal)));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      const finish = (): void => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(
-          signal.aborted ? err(cancelledBy(operation, signal)) : ok(undefined),
-        );
-      };
-      transition.then(finish, finish);
-    });
+    const waited = await waitForAbortable(transition, signal);
+    if (waited instanceof AbortedWait)
+      return err(cancelledBy(operation, waited));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    return ok(undefined);
   }
 }

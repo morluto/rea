@@ -17,6 +17,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
@@ -285,12 +286,6 @@ const GLB_MIME_EXTENSIONS = new Map([
 
 const arrayOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const asRecord = (
-  value: unknown,
-): Readonly<Record<string, unknown>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
@@ -528,6 +523,14 @@ export const glbLayout = async (
 };
 
 /** KTX 1.1: header, key/value data and one image-size-prefixed region per mip level. */
+const ktxLevel = (index: number, offset: number, length: number) => ({
+  path: `levels/${String(index)}.bin`,
+  role: "level" as const,
+  index,
+  offset,
+  length,
+});
+
 export const ktxLayout = async (
   header: Buffer,
   fileSize: number,
@@ -544,9 +547,9 @@ export const ktxLayout = async (
         : undefined;
   if (endianness === undefined)
     throw malformed("ktx", "KTX endianness field is neither byte order", 12);
-  const u32 = (bytes: Buffer, at: number) =>
-    new BinaryReader(bytes, endianness === "little", "ktx").u32(at);
-  const field = (index: number) => u32(header, 16 + index * 4);
+  const little = endianness === "little";
+  const fields = new BinaryReader(header, little, "ktx");
+  const field = (index: number) => fields.u32(16 + index * 4);
   const arrayElements = field(8);
   const faces = field(9);
   const levels = field(10);
@@ -573,30 +576,23 @@ export const ktxLayout = async (
   // Each stored block is a uint32 imageSize, then its images. A non-array cube map
   // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
-  for (let level = 0; level < storedLevels; level++) {
+  for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
-    const imageSize = u32(sizeBytes, 0);
+    const imageSize = new BinaryReader(sizeBytes, little, "ktx").u32(0);
     const stored = cube
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
-    regions.push({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: at + 4,
-      length: stored,
-    });
-    levelsRead++;
+    regions.push(ktxLevel(levelsRead, at + 4, stored));
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
-  if (levelsRead < storedLevels)
+  const missingLevels = levelsRead < storedLevels;
+  if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
-  const extent: AssetExtent =
-    levelsRead < storedLevels ? "truncated" : fit.extent;
+  const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
       kind: "ktx",
@@ -637,18 +633,19 @@ export const ktx2Layout = async (
       0,
     );
   const fields = new BinaryReader(header, true, "ktx2");
-  const u32 = (at: number) => fields.u32(at);
-  /**
-   * A 64-bit byte count from `bytes`, which were read from file offset
-   * `base`. `at` indexes `bytes`; failures report the file offset.
-   */
-  const u64 = (bytes: Buffer, base: number, at: number, field: string) => {
-    const value = new BinaryReader(bytes, true, "ktx2").word(at, 64);
+  /** Read a 64-bit byte count with errors relative to the file. */
+  const u64 = (
+    reader: BinaryReader,
+    base: number,
+    at: number,
+    field: string,
+  ) => {
+    const value = reader.word(at, 64);
     if (value > BigInt(Number.MAX_SAFE_INTEGER))
       throw malformed("ktx2", `${field} is not a safe byte count`, base + at);
     return Number(value);
   };
-  const levelCount = u32(40);
+  const levelCount = fields.u32(40);
   const levels = Math.max(1, levelCount);
   if (levels > MAX_LEVELS)
     throw malformed("ktx2", `KTX2 declares ${String(levelCount)} levels`, 40);
@@ -656,21 +653,22 @@ export const ktx2Layout = async (
   const index = await read(indexOffset, levels * 24);
   if (index.length < levels * 24)
     throw malformed("ktx2", "KTX2 level index is cut off", indexOffset);
+  const indexFields = new BinaryReader(index, true, "ktx2");
   const levelRows = Array.from({ length: levels }, (_, level) => ({
-    offset: u64(index, indexOffset, level * 24, "level byteOffset"),
-    length: u64(index, indexOffset, level * 24 + 8, "level byteLength"),
+    offset: u64(indexFields, indexOffset, level * 24, "level byteOffset"),
+    length: u64(indexFields, indexOffset, level * 24 + 8, "level byteLength"),
     uncompressed_length: u64(
-      index,
+      indexFields,
       indexOffset,
       level * 24 + 16,
       "level uncompressedByteLength",
     ),
   }));
-  const dfd = { offset: u32(48), length: u32(52) };
-  const kvd = { offset: u32(56), length: u32(60) };
+  const dfd = { offset: fields.u32(48), length: fields.u32(52) };
+  const kvd = { offset: fields.u32(56), length: fields.u32(60) };
   const sgd = {
-    offset: u64(header, 0, 64, "sgdByteOffset"),
-    length: u64(header, 0, 72, "sgdByteLength"),
+    offset: u64(fields, 0, 64, "sgdByteOffset"),
+    length: u64(fields, 0, 72, "sgdByteLength"),
   };
   const regions: GpuAssetRegion[] = [
     ...(
@@ -684,30 +682,24 @@ export const ktx2Layout = async (
         ? []
         : [{ path, role, index: 0, ...range } satisfies GpuAssetRegion],
     ),
-    ...levelRows.map((row, level): GpuAssetRegion => ({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: row.offset,
-      length: row.length,
-    })),
+    ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
   const declaredEnd = Math.max(
     80 + levels * 24,
     ...regions.map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
-  const scheme = u32(44);
+  const scheme = fields.u32(44);
   return {
     metadata: {
       kind: "ktx2",
-      vk_format: u32(12),
-      type_size: u32(16),
-      pixel_width: u32(20),
-      pixel_height: u32(24),
-      pixel_depth: u32(28),
-      layer_count: u32(32),
-      face_count: u32(36),
+      vk_format: fields.u32(12),
+      type_size: fields.u32(16),
+      pixel_width: fields.u32(20),
+      pixel_height: fields.u32(24),
+      pixel_depth: fields.u32(28),
+      layer_count: fields.u32(32),
+      face_count: fields.u32(36),
       level_count: levelCount,
       supercompression_scheme: scheme,
       supercompression_name: KTX2_SUPERCOMPRESSION[scheme] ?? null,

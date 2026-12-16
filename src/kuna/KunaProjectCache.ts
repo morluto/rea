@@ -1,3 +1,5 @@
+import { addAbortListener } from "node:events";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   regularFileState,
   sameRegularFileState,
@@ -190,11 +192,6 @@ interface InflightBuild {
   waiters: number;
 }
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
-
 /** A file an entry's manifest names is gone, replaced or changed under it. */
 const isDamaged = (cause: unknown): boolean =>
   cause instanceof Error &&
@@ -345,7 +342,7 @@ export class KunaProjectCache {
     try {
       root = await this.#resolveRoot();
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
     const projects = await this.#admitProjects(root);
@@ -385,7 +382,7 @@ export class KunaProjectCache {
     try {
       text = await readFile(join(entry, "manifest.json"), "utf8");
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
     const manifest = parseManifest(text);
@@ -838,9 +835,10 @@ export class KunaProjectCache {
           ),
         );
       };
-      request.signal?.addEventListener("abort", onAbort, { once: true });
+      const subscription =
+        request.signal && addAbortListener(request.signal, onAbort);
       void entry.promise.then((result) => {
-        request.signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         if (settled) return;
         settled = true;
         leave();
@@ -1124,7 +1122,7 @@ export class KunaProjectCache {
           : await readFile(join(path, "manifest.json"), "utf8")
               .then(parseManifest)
               .catch((cause: unknown) => {
-                if (isMissing(cause)) return undefined;
+                if (isMissingPathError(cause)) return undefined;
                 throw cause;
               });
       // An owned entry without a valid manifest is unusable; evict it first.
@@ -1169,7 +1167,7 @@ export class KunaProjectCache {
       await mkdir(join(root, "trash"), { recursive: true, mode: 0o700 });
       await rename(join(projects, key), trash);
     } catch (cause: unknown) {
-      if (isMissing(cause)) return;
+      if (isMissingPathError(cause)) return;
       throw cause;
     }
     await this.#removeRetired(trash, key);
@@ -1196,7 +1194,7 @@ export class KunaProjectCache {
       return true;
     } catch (cause: unknown) {
       // Recency is advisory; only a missing entry changes the answer.
-      return !isMissing(cause);
+      return !isMissingPathError(cause);
     }
   }
 
@@ -1204,7 +1202,7 @@ export class KunaProjectCache {
   async #admitProjects(root: string): Promise<string | undefined> {
     const projects = join(root, "projects");
     const parent = await lstat(projects).catch((cause: unknown) => {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     });
     if (parent === undefined) return undefined;
@@ -1244,7 +1242,7 @@ export class KunaProjectCache {
         manifest,
       };
     } catch (cause: unknown) {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
   }

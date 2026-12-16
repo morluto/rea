@@ -3,7 +3,10 @@ import {
   type Devicetree,
   type InspectDevicetreeInput,
 } from "./devicetree.js";
-import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
+import {
+  rejectMalformedBinary as malformed,
+  BinaryReader,
+} from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
@@ -24,9 +27,6 @@ export const devicetreeLimitFailure = (
     { name: limit, maximum },
   );
 
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 const align = (n: number) => Math.ceil(n / 4) * 4;
 const hex = (n: bigint) => `0x${n.toString(16)}`;
 
@@ -41,9 +41,9 @@ const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
 ]);
+const FDT_PHANDLE_PROPERTIES = ["phandle", "linux,phandle"] as const;
 const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
-  "phandle",
-  "linux,phandle",
+  ...FDT_PHANDLE_PROPERTIES,
   "#address-cells",
   "#size-cells",
   "interrupt-parent",
@@ -273,11 +273,23 @@ export const parseDevicetree = (
       : [
           `FDT structure padding contains ${String(nonzeroPaddingBytes)} nonzero ${nonzeroPaddingBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(firstNonzeroPadding)}.`,
         ];
+  // A conformant FDT sizes itself to its declared totalsize; any surplus bytes
+  // trail an unexamined region. Disclose them instead of reporting complete
+  // coverage (the BEAM form precedent).
+  const trailingBytes = bytes.length - header.totalsize;
+  const trailingLimitations =
+    trailingBytes > 0
+      ? [
+          `The FDT header declares totalsize ${String(header.totalsize)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
+        ]
+      : [];
   // Padding and the capability notes describe examined bytes, so they do not
   // change coverage. An undecoded property records its limitation and the gap
-  // together.
+  // together. Trailing bytes change coverage: the scan walks the declared
+  // extent only.
   const limitations = [
     ...structureLimitations,
+    ...trailingLimitations,
     `Raw property previews are limited to ${String(DEVICETREE_PROPERTY_PREVIEW_BYTES)} bytes; offsets and lengths identify complete values in the hashed artifact.`,
     "Phandle references cover only single-cell interrupt-parent, remote-endpoint and msi-parent; binding-specific arrays and overlays are not resolved.",
   ];
@@ -287,22 +299,16 @@ export const parseDevicetree = (
     coverageComplete = false;
   };
   for (const node of nodes) {
-    const phandleProperties = [
-      prop(node.path, "phandle"),
-      prop(node.path, "linux,phandle"),
-    ];
-    const malformedPhandles = phandleProperties.filter(
-      (property): property is NonNullable<typeof property> =>
-        property !== undefined && property.derived.cells === null,
-    );
-    const declared = phandleProperties.flatMap((property) => {
-      const handle = property?.derived.cells?.[0];
-      return handle === undefined ? [] : [handle];
-    });
-    for (const property of malformedPhandles) {
+    const declared: number[] = [];
+    let malformedPhandle = false;
+    for (const name of FDT_PHANDLE_PROPERTIES) {
+      const cells = prop(node.path, name)?.derived.cells;
+      if (cells?.[0] !== undefined) declared.push(cells[0]);
+      if (cells !== null) continue;
+      malformedPhandle = true;
       admit(node.path.length * 2 + 256);
       recordUndecoded(
-        `${property.name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
+        `${name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
       );
     }
     // Disagreeing declarations leave both values ambiguous rather than choosing one.
@@ -313,7 +319,7 @@ export const parseDevicetree = (
         `phandle at ${node.path} conflicts with linux,phandle (0x${declared[0]?.toString(16)} vs 0x${declared[1]?.toString(16)}); references to either value are unresolved.`,
       );
     }
-    const unambiguous = malformedPhandles.length === 0 && !conflict;
+    const unambiguous = !malformedPhandle && !conflict;
     for (const handle of declared)
       if (handle !== 0 && handle !== 0xffffffff) {
         const existing = handles.get(handle);
@@ -423,11 +429,16 @@ export const parseDevicetree = (
     },
     coverage: {
       status: knownCoverage(
-        coverageComplete,
-        "a property was not decoded; see limitations",
+        coverageComplete && trailingBytes === 0,
+        trailingBytes > 0
+          ? coverageComplete
+            ? "bytes trail the declared totalsize; see limitations"
+            : "a property was not decoded and bytes trail the declared totalsize; see limitations"
+          : "a property was not decoded; see limitations",
       ),
       examined_nodes: nodes.length,
       examined_properties: properties,
+      ...(trailingBytes > 0 ? { trailing_bytes: trailingBytes } : {}),
     },
     limitations,
   };

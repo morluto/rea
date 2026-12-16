@@ -1,3 +1,4 @@
+import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
@@ -40,6 +41,8 @@ export interface CliCommandRunContext<
    * and the command must not also render its own terminal presentation.
    */
   readonly structuredOutput: boolean;
+  /** Whether the selected result destination supports terminal presentation. */
+  readonly stdoutIsTerminal: boolean;
 }
 
 /** A command as its registrar defines it. */
@@ -55,7 +58,9 @@ export interface CliCommandDefinition<
   readonly alias?: Readonly<Record<string, string>> | undefined;
   /** `agent-only` hides the result on a terminal unless a format is chosen. */
   readonly outputPolicy?: "all" | "agent-only" | undefined;
-  readonly run: (context: CliCommandRunContext<Args, Options>) => unknown;
+  readonly run: (
+    context: CliCommandRunContext<Args, Options>,
+  ) => CliOutcome | Promise<CliOutcome>;
 }
 
 /** How a command was described, for readers that need the full projection. */
@@ -194,24 +199,21 @@ export const commandOwnOperations = (
   entry: CliCommandEntry,
 ): readonly CliCommandOperation[] => {
   const { source, operations } = entry;
-  if (source.kind === "contract") {
-    const opening = source.description.sessionTarget?.opening;
-    const targetSource = source.description.evidenceTargets?.source;
-    return operations.filter(
-      ({ name }) => name !== opening && name !== targetSource,
-    );
-  }
+  if (source.kind === "host") return operations;
   if (source.kind === "routed") {
     const own = new Set<string>(
       source.descriptions.map((description) => description.contract.name),
     );
     return operations.filter(({ name }) => own.has(name));
   }
-  if (source.kind === "document") {
-    const opening = source.description.sessionTarget?.opening;
-    return operations.filter(({ name }) => name !== opening);
-  }
-  return operations;
+  const opening = source.description.sessionTarget?.opening;
+  const targetSource =
+    source.kind === "contract"
+      ? source.description.evidenceTargets?.source
+      : undefined;
+  return operations.filter(
+    ({ name }) => name !== opening && name !== targetSource,
+  );
 };
 
 interface OperationCommandIndex {

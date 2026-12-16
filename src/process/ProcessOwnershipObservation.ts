@@ -10,7 +10,6 @@ import {
 import {
   assertProcessOwnershipInspectionActive,
   ProcessOwnershipIdentityBatchFailure,
-  rethrowProcessOwnershipInspectionFailure,
   waitForProcessOwnershipInspection,
 } from "./ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
@@ -43,7 +42,6 @@ import {
 import { launchExhaustedResource } from "./launchFailure.js";
 import {
   createDarwinProcessRunTokenReader,
-  DarwinProcessOwnershipInspectionError,
   type DarwinProcessReaderCompiler,
 } from "./DarwinProcessRunTokenReader.js";
 import { darwinHelperCacheDirectory } from "./DarwinHelperCache.js";
@@ -51,12 +49,14 @@ import {
   ProcessRunTokenReadError,
   readProcessRunToken,
   readProcessRunTokens,
+  rethrowInspectionFailure,
 } from "./ProcessRunTokenObservations.js";
 import type {
   OwnedProcessGroup,
   ProcessGroupObservation,
   ProcessLineageObservation,
   ProcessOwnershipHost,
+  ProcessInspectionPurpose,
   ProcessIdentityObservation,
   ProcessOwnershipFact,
   ProcessOwnershipBaseline,
@@ -66,16 +66,6 @@ import type {
 } from "./ProcessOwnership.js";
 import type { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-
-/** Native preparation transfers its typed helper owner instead of an unavailable row. */
-const rethrowInspectionFailure = (cause: unknown): void => {
-  if (
-    cause instanceof DarwinProcessOwnershipInspectionError &&
-    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-  )
-    throw cause;
-  rethrowProcessOwnershipInspectionFailure(cause);
-};
 
 /** The native inspector owns command identity and error classification. */
 export class ProcessTableInspectionError extends Error {
@@ -1711,8 +1701,10 @@ export const createSystemProcessOwnershipHost = (
   };
   return {
     platform,
-    prepare: async (signal) => {
-      await darwinTokens?.prepare(signal);
+    prepare: async (signal, purpose) => {
+      if (purpose === "discovery")
+        await darwinTokens?.checkPrerequisites(signal);
+      else await darwinTokens?.prepare(signal);
       if (platform === "linux") {
         const processes = await safeListProcesses(signal);
         if (!processes.some(({ pid }) => pid === process.pid))
@@ -2049,12 +2041,13 @@ export const processOwnershipAdmissionRecovery = (
   return "Verify host process ownership inspection prerequisites before retrying.";
 };
 
-/** Prepare native token inspection before REA launches a captured child. */
+/** Launch requires a prepared reader. Discovery checks prerequisites only. */
 export const prepareProcessOwnershipInspection = async (
   signal?: AbortSignal,
+  purpose: ProcessInspectionPurpose = "launch",
 ): Promise<void> => {
   assertProcessOwnershipInspectionActive(signal);
-  await systemProcessOwnershipHost.prepare?.(signal);
+  await systemProcessOwnershipHost.prepare?.(signal, purpose);
   assertProcessOwnershipInspectionActive(signal);
 };
 

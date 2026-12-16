@@ -30,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
@@ -191,8 +192,7 @@ export const createServer = (
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    host,
   });
   const {
     evmInterface,
@@ -211,6 +211,7 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    uniffiLibrary,
     labviewArtifact,
     nativeExports,
     devicetree,
@@ -236,10 +237,14 @@ export const createServer = (
     electronFuses,
     releaseExposure,
     nugetNupkg,
+    pythonWheel,
     vsixPackage,
     ociImageLayout,
     yaraMatches,
     pythonPyc,
+    baml,
+    protobufDescriptors,
+    managedFeatureInventory,
     debPackage,
     mavenGradleMetadata,
     dwarfUnits,
@@ -418,7 +423,9 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        fileStrings: createFileStringsService(artifactResources),
         peResources,
+        uniffiLibrary,
         labviewArtifact,
         nativeExports,
         devicetree,
@@ -468,10 +475,14 @@ export const createServer = (
         il2cppMetadata,
         rustBinary,
         nugetNupkg,
+        pythonWheel,
         vsixPackage,
         ociImageLayout,
         yaraMatches,
         pythonPyc,
+        baml,
+        protobufDescriptors,
+        managedFeatureInventory,
         debPackage,
         erlangBeam,
         v8CodeCache,

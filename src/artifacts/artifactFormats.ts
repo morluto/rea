@@ -53,6 +53,7 @@ import {
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
+import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -77,12 +78,17 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
+import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
+import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -152,6 +158,10 @@ function admittedAs(
   kind: "asar",
   options: ArtifactReaderConstruction,
 ): AsarAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "dotnet-assembly",
+  options: ArtifactReaderConstruction,
+): DotnetAssemblyAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
@@ -335,6 +345,18 @@ const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   });
 
 const NON_ZIP_FORMATS = {
+  "dotnet-assembly": container("dotnet-assembly", {
+    retainClassifiedSource: true,
+    absentInventory: "root",
+    readerLimitation:
+      ".NET assembly inventory lists each manifest resource embedded in the CLI Resources directory as its stored bytes; nothing is decoded, and linked resources are named but live in other files.",
+    createReader: (path, options) =>
+      new DotnetAssemblyArtifactReader(
+        path,
+        admittedAs("dotnet-assembly", options),
+        options.readerLimits?.dotnet_assembly,
+      ),
+  }),
   "dotnet-bundle": container("dotnet-bundle", {
     retainClassifiedSource: true,
     absentInventory: "root",
@@ -466,6 +488,17 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
   }),
+  "dotnet-resources": container("dotnet-resources", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      ".NET resource set inventory lists each named resource as a member: strings as their UTF-8 bytes, byte arrays and streams as their payload, primitives as their stored bytes with a decoded value. Serialized objects are listed by type name and never deserialized.",
+    createReader: (path, options) =>
+      new DotnetResourcesArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.dotnet_resources,
+      ),
+  }),
   tar: container("tar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -506,6 +539,17 @@ const NON_ZIP_FORMATS = {
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
       new NdsRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "lua-bytecode": container("lua-bytecode", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+    createReader: (path, options) =>
+      new LuaBytecodeArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
@@ -622,6 +666,20 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new UbiImageArtifactReader(path, sourceOf(options)),
   }),
+  romfs: container("romfs", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "romfs inventory verifies superblock and per-header word-sum checksums, walks directories within fixed depth, entry, filename and path bounds, retains symlink targets without following them, lists hardlinks without dereferencing, omits block/character devices, sockets and FIFOs, and serves regular files as stored byte ranges. Nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new RomfsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -672,10 +730,16 @@ const NON_ZIP_FORMATS = {
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
+  baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),
+  // Compiled JavaScript is data to REA: nothing in it is decoded or executed.
+  "hermes-bytecode": described("hermes-bytecode", {
+    ...plain,
+    role: "resource",
+  }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
     absentInventory: "unavailable",
@@ -721,6 +785,12 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new EspImageArtifactReader(path, sourceOf(options)),
   }),
+  "esp8266-image": container("esp8266-image", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: ESP_IMAGE_LIMITATIONS.esp8266InventoryScope,
+    createReader: (path, options) =>
+      new EspImageArtifactReader(path, sourceOf(options), "esp8266-image"),
+  }),
   uf2: container("uf2", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -734,6 +804,16 @@ const NON_ZIP_FORMATS = {
       "DfuSe inventory lists each target element as one region at its declared address. It does not establish CPU, byte order, memory map, or an entry point; an alternate setting selects a device memory, not an address space REA can interpret.",
     createReader: (path, options) =>
       new DfuSeArtifactReader(path, sourceOf(options)),
+  }),
+  "amiga-hunk": container("amiga-hunk", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Amiga Hunk inventory lists hunks, memory flags, relocation counts, symbol names and debug presence, and serves each stored code and data hunk at its file range. Relocations are not applied, the executable is not run, and the container does not name a CPU.",
+    createReader: (path, options) =>
+      new AmigaHunkArtifactReader(path, sourceOf(options)),
   }),
   bflt: container("bflt", {
     ...EXTRACTABLE_ROLE_CONTAINER,

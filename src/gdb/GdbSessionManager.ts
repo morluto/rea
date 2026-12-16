@@ -1,7 +1,9 @@
+import { addAbortListener } from "node:events";
 import {
   unknownTarget,
   type SessionTargetIdentity,
 } from "../domain/targetIdentity.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import {
   observeDebuggerLaunchFile,
@@ -72,7 +74,6 @@ import type {
   GdbCommandResult,
   GdbOutputLimit,
 } from "../domain/commandObservation.js";
-import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import {
@@ -84,8 +85,8 @@ import {
 import {
   debuggerConstructionLimits,
   debuggerControlReplyOutput,
-  parseDebuggerCommandDeadline,
-  parseDebuggerCommandOutput,
+  effectiveDebuggerCommandDeadline,
+  effectiveDebuggerCommandOutput,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import {
@@ -109,6 +110,7 @@ import {
 } from "../process/OwnedDebuggerSessionRegistry.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
 
@@ -144,8 +146,10 @@ const gdbLaunchUnavailable = (
     {
       ...details,
       userMessage: reason,
-      remediationAction:
+      remediationAction: toolSetupRemediation(
+        "gdb",
         "Set REA_GDB_COMMAND to an installed executable GDB command, or make that command available on PATH. Check execute permission on the command and search permission on its parent directories before retrying.",
+      ),
     },
   );
 };
@@ -258,6 +262,18 @@ class GdbCommandProcessExitError extends Error {
     );
   }
 }
+
+/** Preserve the current output when command completion is unknown. */
+const incompleteGdbCommandResult = (
+  pending: PendingCommand,
+): GdbCommandResult => ({
+  command: pending.evidenceCommand,
+  mi: "",
+  ...snapshotGdbCommandRecords(pending.lines),
+  ...gdbOutputCapture(pending),
+  ...(pending.outputInvalidUtf8 ? { output_invalid_utf8: true as const } : {}),
+  completion_status: "unknown",
+});
 
 class GdbProtocolFailureError extends Error {
   constructor(
@@ -396,37 +412,19 @@ export class GdbSessionManager {
   readonly #maxPendingCommands: DebuggerAdmissionLimit;
   readonly #launchCommandOutput: DebuggerAdmissionLimit;
   get #commandDeadline(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.command_deadline_ms"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandDeadline,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandDeadline(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandDeadline(
+      this.#launchCommandDeadline,
+      this.#environment,
+    );
   }
   get #commandOutput(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.max_command_output_bytes"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandOutput,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandOutput(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandOutput(
+      this.#launchCommandOutput,
+      this.#environment,
+    );
   }
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     options: {
@@ -740,17 +738,16 @@ export class GdbSessionManager {
       void this.#settleExitedCommands(session, code, signalCode);
     });
     let startupTimer!: ReturnType<typeof setTimeout>;
-    let startupAbortListener!: () => void;
+    let startupSubscription: Disposable | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
         session.startupResolve = resolve;
         session.startupReject = reject;
-        startupAbortListener = () =>
+        const startupAbortListener = () =>
           reject(cancelledBy("start_gdb_session", signal));
-        signal?.addEventListener("abort", startupAbortListener, {
-          once: true,
-        });
-        if (signal?.aborted) startupAbortListener();
+        if (signal.aborted) startupAbortListener();
+        else
+          startupSubscription = addAbortListener(signal, startupAbortListener);
         startupTimer = setTimeout(
           () =>
             reject(
@@ -1061,7 +1058,7 @@ export class GdbSessionManager {
       return failed(error);
     } finally {
       clearTimeout(startupTimer);
-      signal?.removeEventListener("abort", startupAbortListener);
+      startupSubscription?.[Symbol.dispose]();
     }
   }
 
@@ -1452,13 +1449,7 @@ export class GdbSessionManager {
 
   async closeAll(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#drainStartsAndCloseSessions().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainStartsAndCloseSessions());
   }
 
   async #drainStartsAndCloseSessions(): Promise<void> {
@@ -1781,16 +1772,10 @@ export class GdbSessionManager {
       pending.cleanup();
 
       pending.reject(
-        new GdbProtocolFailureError(message, {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        }),
+        new GdbProtocolFailureError(
+          message,
+          incompleteGdbCommandResult(pending),
+        ),
       );
     }
     session.pending.clear();
@@ -2021,9 +2006,9 @@ export class GdbSessionManager {
       ? (accepted?.output ?? this.#commandOutput)
       : debuggerControlReplyOutput;
     return new Promise<GdbCommandResult>((resolve, reject) => {
-      let abortListener!: () => void;
+      let subscription: Disposable | undefined;
       const cleanup = (): void => {
-        signal?.removeEventListener("abort", abortListener);
+        subscription?.[Symbol.dispose]();
       };
       let pending!: PendingCommand;
       const timer = setTimeout(() => {
@@ -2035,16 +2020,7 @@ export class GdbSessionManager {
         };
         session.protocolError = stop;
         pending.cleanup();
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const timeout = new AnalysisTimeoutError(
           operation,
           acceptedDeadline.value,
@@ -2135,18 +2111,9 @@ export class GdbSessionManager {
         completionToken: undefined,
       };
       session.pending.set(token, pending);
-      abortListener = (): void => {
+      const abortListener = (): void => {
         clearTimeout(pending.timer);
-        const partial: GdbCommandResult = {
-          command: pending.evidenceCommand,
-          mi: "",
-          ...snapshotGdbCommandRecords(pending.lines),
-          ...gdbOutputCapture(pending),
-          ...(pending.outputInvalidUtf8
-            ? { output_invalid_utf8: true as const }
-            : {}),
-          completion_status: "unknown",
-        };
+        const partial: GdbCommandResult = incompleteGdbCommandResult(pending);
         const evidence = createGdbSessionEvidence(session, {
           predicateType:
             operation === "start_gdb_session"
@@ -2204,11 +2171,11 @@ export class GdbSessionManager {
           );
         });
       };
-      signal?.addEventListener("abort", abortListener, { once: true });
       if (signal?.aborted) {
         abortListener();
         return;
       }
+      subscription = signal && addAbortListener(signal, abortListener);
       this.#writeMiRequest(session, token, command);
     }).then((result) => ({ ...result, command }));
   }

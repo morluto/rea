@@ -1,4 +1,4 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import {
@@ -27,9 +27,9 @@ import {
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
 } from "../../resources/index.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 // Fixed resource bounds; configurable ceilings are tracked in #6176.
 const FIT_MAX_IMAGES = 1024;
@@ -52,6 +52,20 @@ export interface FitImageDeclaration {
   readonly hashes: { node: string; algo: string; value: Buffer }[];
 }
 
+/** An unexamined byte range between the external data store and image data. */
+export interface FitInteriorGap {
+  /** First unexamined byte. */
+  readonly start: number;
+  /** Length of the unexamined range. */
+  readonly bytes: number;
+  /**
+   * Whether mkimage writes a range of this length here: alignment padding
+   * before an image, or the `-p` fill before the first positioned image. Such
+   * a range is expected only when every byte in it is zero.
+   */
+  readonly mkimageFill: boolean;
+}
+
 export interface FitStructure {
   readonly metadata: FitMetadata;
   readonly images: FitImageDeclaration[];
@@ -60,6 +74,8 @@ export interface FitStructure {
   readonly extent: number;
   /** Exact padding lengths supported by mkimage's default alignment rules. */
   readonly trailingPaddingLengths: readonly number[];
+  /** Gaps the covered extent silently jumped over, in file order. */
+  readonly interiorGaps: readonly FitInteriorGap[];
 }
 
 interface FitLayout {
@@ -97,8 +113,7 @@ const CONFIGURATION_REFERENCES = [
 ] as const;
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("fit", `FIT is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("fit", "FIT");
 const capacityFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "capacity" });
 const nodeName = (node: FitNode): string =>
@@ -129,8 +144,6 @@ const propertyOf = (node: FitNode, name: string): FitProperty | undefined => {
 const valueOf = (fdt: Buffer, property: FitProperty): Buffer =>
   fdt.subarray(property.offset, property.offset + property.bytes);
 
-// A property value is data: a leading U+FEFF is not a file encoding signature.
-const utf8 = strictUtf8Decoder("preserve");
 const nulCount = (raw: Buffer): number => {
   let count = 0;
   for (let i = 0; i < raw.length; i += 1) if (raw[i] === 0) count += 1;
@@ -150,7 +163,8 @@ const nulStrings = (
   const raw = valueOf(fdt, property);
   if (raw.at(-1) !== 0 || nulCount(raw) > maxStrings) return undefined;
   try {
-    return utf8.decode(raw.subarray(0, -1)).split("\0");
+    // A property value is data: a leading U+FEFF is not a file encoding signature.
+    return decodeStrictUtf8(raw.subarray(0, -1), "preserve").split("\0");
   } catch {
     return undefined;
   }
@@ -465,7 +479,7 @@ const assertImageDataLinks = (
 const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): Pick<FitStructure, "extent" | "trailingPaddingLengths"> => {
+): Pick<FitStructure, "extent" | "trailingPaddingLengths" | "interiorGaps"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -473,8 +487,12 @@ const checkedFitExtent = (
       (image) => image.metadata.data_source !== "embedded" && image.size > 0,
     )
     .sort((a, b) => a.start - b.start || a.index - b.index);
+  // The external store starts at the aligned end of the devicetree. Its
+  // alignment bytes belong to the first gap and still need zero-fill proof.
+  const storeStart = align4(totalsize);
   let previous: FitImageDeclaration | undefined;
   let end = totalsize;
+  const interiorGaps: FitInteriorGap[] = [];
   for (const image of ranges) {
     if (image.start < end) {
       if (
@@ -491,20 +509,48 @@ const checkedFitExtent = (
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
     }
+    const bytes = image.start - end;
+    if (bytes > 0) {
+      interiorGaps.push({
+        start: end,
+        bytes,
+        // mkimage pads the devicetree to the store start, and -p can leave
+        // additional zero fill before the first positioned image.
+        mkimageFill:
+          previous === undefined
+            ? image.start === storeStart ||
+              (image.start > storeStart &&
+                image.metadata.data_source === "data-position")
+            : mkimagePaddingLengths(previous.size, image).includes(bytes),
+      });
+    }
     previous = image;
     end = image.start + image.size;
   }
-  // Older mkimage versions align all external images to four bytes. Newer
-  // versions use eight for flat_dt. The FIT header records no writer version.
-  const size = previous?.size ?? 0;
-  const padding4 = align4(size) - size;
   return {
     extent: end,
     trailingPaddingLengths:
-      previous?.metadata.type === "flat_dt"
-        ? [padding4, Math.ceil(size / 8) * 8 - size]
-        : [padding4],
+      previous === undefined
+        ? [0]
+        : mkimagePaddingLengths(previous.size, previous),
+    interiorGaps,
   };
+};
+
+/**
+ * Padding lengths mkimage can write after `size` stored bytes when `aligned`
+ * sets the alignment. Older mkimage versions align all external images to four
+ * bytes. Newer versions use eight for flat_dt. The FIT header records no
+ * writer version.
+ */
+const mkimagePaddingLengths = (
+  size: number,
+  aligned: FitImageDeclaration,
+): readonly number[] => {
+  const padding4 = align4(size) - size;
+  return aligned.metadata.type === "flat_dt"
+    ? [padding4, Math.ceil(size / 8) * 8 - size]
+    : [padding4];
 };
 
 const fitConfiguration = (
@@ -624,11 +670,7 @@ export const readFitStructure = (
 ): FitStructure => {
   const { report: tree, structureLimitations } = parseFit(fdt, path);
   const byPath = new Map(tree.nodes.map((node) => [node.path, node]));
-  const children = new Map<string, FitNode[]>();
-  for (const node of tree.nodes) {
-    if (node.parent === null) continue;
-    appendToMapList(children, node.parent, node);
-  }
+  const children = groupByNonNullKey(tree.nodes, ({ parent }) => parent);
   const root = byPath.get("/");
   if (root === undefined || !byPath.has("/images"))
     throw formatFailure("/images node is missing");
