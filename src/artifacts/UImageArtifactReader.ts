@@ -1,3 +1,4 @@
+import { hex32Digits as crcHex } from "../domain/hex32Literal.js";
 import { crc32 } from "node:zlib";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
@@ -202,9 +203,6 @@ const entryFor = (
     sourcePath: path,
   };
 };
-
-const crcHex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 const toMetadata = (
   facts: UImageHeaderFields,

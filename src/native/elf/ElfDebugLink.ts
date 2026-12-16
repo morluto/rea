@@ -1,3 +1,4 @@
+import { hex32Digits as crc32Hex } from "../../domain/hex32Literal.js";
 import { crc32 } from "node:zlib";
 
 import { groupByNonNullKey } from "../../domain/appendToMapList.js";
@@ -85,9 +86,6 @@ const untrustedName = (
   encoding: "latin1",
   trust: "observed-untrusted",
 });
-
-const crc32Hex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 /** Continue a GNU debuglink CRC32 over the next streamed chunk. */
 export const continueGnuDebuglinkCrc32 = (
