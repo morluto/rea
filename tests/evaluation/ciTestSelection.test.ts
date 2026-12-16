@@ -270,12 +270,18 @@ it("selects tests under shared-boundary directories and declared fixture owners,
   );
 });
 
-it("selects target-failure conformance when a dynamically loaded reader changes", () => {
-  const reader = "tests/support/targetFailure/readers/adapters.ts";
+it("selects target-failure conformance for a dynamically loaded reader and its dependencies", () => {
+  const reader = "tests/support/targetFailure/readers/peHeaders.ts";
+  const fixture = "tests/fixtures/binaryDiagnostics/peImports.ts";
+  const headers = "tests/fixtures/binaryDiagnostics/peFixtureHeaders.ts";
+  const cli = "tests/acceptance/peImportsCli.test.ts";
   const conformance = "tests/acceptance/targetFailureConformance.test.ts";
   const sqlite = "tests/acceptance/sqliteDatabaseCli.test.ts";
   const sources = {
-    [reader]: "",
+    [reader]: 'import "../../../fixtures/binaryDiagnostics/peImports.js";',
+    [fixture]: 'import "./peFixtureHeaders.js";',
+    [headers]: "",
+    [cli]: 'import "../fixtures/binaryDiagnostics/peImports.js";',
     [conformance]: 'import "../support/targetFailure/registry.js";',
     [sqlite]: "",
     "tests/support/targetFailure/registry.ts":
@@ -286,6 +292,13 @@ it("selects target-failure conformance when a dynamically loaded reader changes"
     sqlite,
     conformance,
   ]);
+  for (const path of [fixture, headers])
+    expect(selectedFiles(plan([path], sources))).toEqual([cli, conformance]);
+  const { [conformance]: _missing, ...withoutOwner } = sources;
+  expectFullPlan(
+    plan([fixture], withoutOwner),
+    `Missing test owner ${conformance} for ${reader}`,
+  );
 });
 
 it("selects adapter and packaging tests for every owned bridge group and fails closed otherwise", () => {
