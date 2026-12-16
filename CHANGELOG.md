@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Run the automatic release proposal job on Linux ARM64 to reduce runner wait time.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
