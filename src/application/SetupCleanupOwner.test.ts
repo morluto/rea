@@ -429,3 +429,26 @@ it("retains earlier independent owner evidence alongside the latest retry cause"
   await secondLease.release();
   expect(await owner.close()).toBeUndefined();
 });
+
+it("shares shutdown even when a child reenters during synchronous sealing", async () => {
+  let calls = 0;
+  let nested: Promise<AnalysisError | undefined> | undefined;
+  const owner = new SetupCleanupOwner([
+    {
+      close: async () => {
+        calls++;
+        if (calls === 1) {
+          nested = owner.close();
+          return "cleanup pending";
+        }
+        return undefined;
+      },
+    },
+  ]);
+  const closing = owner.close();
+  expect(calls).toBe(1);
+  expect(nested).toBe(closing);
+  expect((await closing)?.cleanupIncomplete).toBe(true);
+  expect(await owner.close()).toBeUndefined();
+  expect(calls).toBe(2);
+});

@@ -59,6 +59,22 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
     }),
   ),
   fact(
+    "dotnet-deps-manifest",
+    z.strictObject({
+      runtime_target: z.string().nullable(),
+      targets: z.array(z.string()),
+      assets: z.array(
+        z.strictObject({
+          target: z.string(),
+          library: z.string(),
+          asset_path: z.string(),
+          file_name: z.string(),
+          asset_kind: z.enum(["runtime", "native", "resource"]),
+        }),
+      ),
+    }),
+  ),
+  fact(
     "native-image-header",
     z.union([
       z.strictObject({ format: z.literal("pe"), machine: byteOffset }),
@@ -179,6 +195,9 @@ export const desktopComponentSchema = z.strictObject({
     "protection",
     "ui-framework",
     "runtime-library",
+    "crash-reporting",
+    "analytics",
+    "auto-update",
   ]),
   basis_file_ids: z.array(prefixedDigestSchema("dsf")).min(1),
   confidence: z.literal("inferred"),

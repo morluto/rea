@@ -208,13 +208,19 @@ export const withheldSettings = (
   return files.map((file) => {
     const hash = sha256Hex(file).slice(0, 8).toUpperCase();
     const plain = `${prefix}${upper(file) || "FILE"}`;
-    const variable =
+    const candidate =
       plain.length <= MAX_VARIABLE && !taken.has(plain)
         ? plain
         : `${prefix}${upper(file).slice(-(MAX_VARIABLE - prefix.length - 9))}_${hash}`.replace(
             /_+(?=_)/gu,
             "",
           );
+    // A plain file name can already occupy the shortened, hash-suffixed name.
+    let variable = candidate;
+    for (let count = 2; taken.has(variable); count += 1) {
+      const suffix = "_" + String(count);
+      variable = candidate.slice(0, MAX_VARIABLE - suffix.length) + suffix;
+    }
     taken.add(variable);
     return {
       file,
