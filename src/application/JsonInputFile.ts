@@ -291,6 +291,7 @@ export const readJsonObjectFile = (
         let consume:
           | ((token: parser.Token) => typeof none | Promise<typeof none>)
           | undefined;
+        const pack = packJsonScalars(operation, stats.size, path);
         await withJsonInputPipeline(signal, (pipelineSignal) =>
           pipeline(
             decodedChunks(
@@ -307,8 +308,11 @@ export const readJsonObjectFile = (
             asStream(
               fun(
                 jsonTokenizers(operation, stats.size, path),
-                packJsonScalars(operation, stats.size, path),
-                (token: parser.Token): typeof none | Promise<typeof none> => {
+                (
+                  fragment: parser.Token,
+                ): typeof none | Promise<typeof none> => {
+                  const token = pack(fragment);
+                  if (token === none) return none;
                   const opens =
                     token.name === "startObject" || token.name === "startArray";
                   const closes =
@@ -384,34 +388,28 @@ const memberConsumer = (
   let admit = admitJsonAssembly(operation, size, path);
   const streamer: parser.TokenConsumer<{ readonly value: unknown }> =
     member.mode === "array" ? streamArray() : streamValues();
-  const consume = fun(
-    (token: parser.Token) => admit(token),
-    streamer,
-    (row: unknown): typeof none | Promise<typeof none> => {
-      if (typeof row !== "object" || row === null || !("value" in row))
-        throw new Error("Unexpected JSON member parser result");
-      // The preceding array item has left the assembler; retain only what the
-      // consumer owns and use live headroom when admitting the next item.
-      admit = admitJsonAssembly(operation, size, path);
-      try {
-        const accepted = member.accept(row.value);
-        if (accepted instanceof Promise)
-          return accepted.then(
-            () => none,
-            (cause: unknown) => {
-              member.reject(cause);
-              return none;
-            },
-          );
-      } catch (cause: unknown) {
-        member.reject(cause);
-      }
-      return none;
-    },
-  );
   return (token: parser.Token): typeof none | Promise<typeof none> => {
-    const consumed = consume(token);
-    return consumed instanceof Promise ? consumed.then(() => none) : none;
+    const row = streamer(admit(token));
+    if (row === none) return none;
+    if (typeof row !== "object" || row === null || !("value" in row))
+      throw new Error("Unexpected JSON member parser result");
+    // The preceding array item has left the assembler; retain only what the
+    // consumer owns and use live headroom when admitting the next item.
+    admit = admitJsonAssembly(operation, size, path);
+    try {
+      const accepted = member.accept(row.value);
+      if (accepted instanceof Promise)
+        return accepted.then(
+          () => none,
+          (cause: unknown) => {
+            member.reject(cause);
+            return none;
+          },
+        );
+    } catch (cause: unknown) {
+      member.reject(cause);
+    }
+    return none;
   };
 };
 
