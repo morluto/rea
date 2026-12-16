@@ -49,6 +49,7 @@ import {
   semanticReferenceRole,
 } from "./javascriptSemanticProjection.js";
 import {
+  semanticMemberChain,
   semanticObjectPatternKeys,
   runtimeFunctionParameters,
   semanticStaticPropertyKey,
@@ -1156,8 +1157,9 @@ const originAvailableAt = (
 
 /**
  * General provenance only knows literal `require`, so a bundled external held
- * in one binding and destructured from another (`const s=n(K);const{X}=s`)
- * is followed here through stable lexical aliases. Like provenance, a hop
+ * in one binding and destructured or member-read from another
+ * (`const s=n(K);const{X}=s` or `var s=n(K),X=s.X`) is followed here through
+ * stable lexical aliases. Like provenance, a hop
  * stops at a rebindable binding that direct eval may have changed, and at an
  * alias read that runs before the aliased binding's initializer. The chain has
  * one alias per hop, so one visited set serves the whole walk.
@@ -1173,9 +1175,10 @@ const bindingOrigin = (
       : undefined;
   const initializer = semanticStableInitializer(binding, state);
   if (initializer === undefined) return undefined;
-  const source = unwrapJavaScriptExpression(initializer.node).node;
+  const chain = semanticMemberChain(initializer.node);
+  const source = t.isIdentifier(chain?.root) ? chain.root : undefined;
   const alias =
-    t.isIdentifier(source) &&
+    source !== undefined &&
     !semanticResolutionBlocked(state, source, source.name)
       ? resolveSemanticBindingState(state, source, source.name)
       : undefined;
@@ -1185,7 +1188,7 @@ const bindingOrigin = (
     alias !== undefined && visited.size >= state.precision.alias_selections;
   if (exhausted) state.observations.valueResourceLimits.add("alias-selections");
   const origin =
-    alias === undefined
+    alias === undefined || source === undefined
       ? electronRequireOrigin(initializer.node, state)?.origin
       : visited.has(alias.bindingId) ||
           exhausted ||
@@ -1193,7 +1196,10 @@ const bindingOrigin = (
           [binding, alias].some((hop) => opaqueCodeMayRebindBinding(hop, state))
         ? undefined
         : bindingOrigin(alias, state, visited.add(binding.bindingId));
-  const projection = initializer.projection;
+  const projection =
+    alias === undefined || chain === undefined
+      ? initializer.projection
+      : [...chain.members, ...initializer.projection];
   return origin === undefined ||
     !projection.every((key): key is string => typeof key === "string")
     ? undefined
