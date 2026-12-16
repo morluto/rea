@@ -211,6 +211,8 @@
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
 
+- Preserve macOS process environment restrictions when the kernel rejects the initial token read.
+
 - Run Go binary verification on GitHub-hosted Linux ARM64 to reduce runner waits.
 
 - Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
