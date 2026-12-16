@@ -43,6 +43,7 @@ import {
 import {
   createArtifactEdges,
   createRootNode,
+  indexArtifactOccurrencesById,
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
@@ -586,12 +587,7 @@ const buildInventorySnapshot = async (
     });
   }
 
-  const occurrenceById = new Map(
-    input.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
-  );
+  const occurrenceById = indexArtifactOccurrencesById(input.occurrences);
   const integrityContradictions = buildIntegrityContradictions(
     input.pendingContradictions,
     occurrenceById,
@@ -600,6 +596,7 @@ const buildInventorySnapshot = async (
   const edgeResult = createArtifactEdges(
     rootNode.artifact_id,
     input.occurrences,
+    occurrenceById,
     input.traversal.status,
     reader?.provenance()[0],
   );

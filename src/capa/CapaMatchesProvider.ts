@@ -77,6 +77,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
@@ -369,13 +370,14 @@ const CAPA_RULE_REFUSALS: ReadonlyMap<number, string> = new Map([
 ]);
 
 const restoreCallerPaths = (text: string, staged: StagedCapaInputs): string => {
+  const rules = staged.rules;
   const restored =
-    staged.rules === undefined
+    rules === undefined
       ? text
-      : text.replaceAll(staged.rules.snapshotPath, staged.rules.callerPath);
+      : text.replaceAll(rules.snapshotPath, () => rules.callerPath);
   return restored.replaceAll(
     staged.target.snapshotPath,
-    staged.target.callerPath,
+    () => staged.target.callerPath,
   );
 };
 
@@ -689,7 +691,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         completedFiles,
       );
       return err(
-        signal?.aborted
+        isAborted(signal)
           ? analysisErrorWithCancellation(
               failure,
               cancelledBy(OPERATION, signal),
@@ -1023,7 +1025,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
           cause instanceof OwnedCommandFailure &&
           cause.cancellation !== undefined
             ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason))
-            : signal?.aborted
+            : isAborted(signal)
               ? cancelledBy(OPERATION, signal)
               : undefined;
         if (cancellation !== undefined)

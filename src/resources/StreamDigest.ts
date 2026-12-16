@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
@@ -13,7 +14,7 @@ export interface StreamDigest {
 export type StreamDigestObserver = (chunk: Buffer) => void;
 
 export const abortIfNeeded = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure(
       "cancelled",
       "Artifact inventory cancelled",

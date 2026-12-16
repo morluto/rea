@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fc, it } from "@fast-check/vitest";
 import { completeSteps } from "../../tests/support/completeSteps.js";
 import { describe, expect } from "vitest";
@@ -9,6 +10,30 @@ import {
 import { jsonValueSchema, type JsonValue } from "./jsonValue.js";
 
 describe("cooperative canonical JSON digest", () => {
+  it.prop([fc.array(fc.double({ noNaN: true, noDefaultInfinity: true }))])(
+    "hashes finite numbers exactly as native JSON",
+    (generated) => {
+      const values = [
+        -0,
+        Number.MIN_VALUE,
+        Number.MAX_VALUE,
+        1e-6,
+        1e-7,
+        1e20,
+        1e21,
+        ...generated,
+      ];
+      const native = JSON.stringify(values);
+      const expected = createHash("sha256").update(native).digest("hex");
+      expect(digestCanonicalValue(values)).toBe(expected);
+      const counted = { bytes: 0 };
+      expect(completeSteps(canonicalJsonDigestSteps(values, counted))).toBe(
+        expected,
+      );
+      expect(counted.bytes).toBe(Buffer.byteLength(native));
+    },
+  );
+
   const values: readonly JsonValue[] = [
     null,
     [true, false, 0, -0, 1e-7, 1e21, "\ud800", '𐀀\n"'],

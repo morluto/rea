@@ -48,6 +48,11 @@ export const compileInventoryPathGlob = (
   if (glob === "**") return () => true;
   if (!glob.includes("*") && !glob.includes("?"))
     return (path) => path === glob;
+  if (glob.endsWith("/**")) {
+    const prefix = glob.slice(0, -2);
+    if (!prefix.includes("*") && !prefix.includes("?"))
+      return (path) => path.startsWith(prefix);
+  }
   const segments = glob.split("/").map((segment) => {
     if (segment === "**") return segment;
     if (!segment.includes("*") && !segment.includes("?"))
