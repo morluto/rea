@@ -53,7 +53,7 @@ if (failures.length > 1)
     "Application analyses failed",
   );
 const [left, right] = analyses.map((result) => result.value);
-const comparison = compareApplicationVersionsEvidence({ left, right });
+const comparison = await compareApplicationVersionsEvidence({ left, right });
 if (!comparison.ok) throw comparison.error;
 const comparisonResult = comparison.value.result;
 const seedValue =
