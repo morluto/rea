@@ -23,7 +23,6 @@ import {
   completeEvidenceToolArguments,
 } from "./complete-evidence.mjs";
 
-/** Verify capture → export → existing analysis through real CLI and stdio MCP. */
 export async function verifyBrowserScriptExport(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),

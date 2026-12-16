@@ -3,7 +3,6 @@ import { promisify } from "node:util";
 
 import { WebSocketServer } from "ws";
 
-/** Start the local HTTP/WS application used by real-browser verification. */
 export async function startBrowserVerifierSite() {
   let port = 0;
   let sessionGeneration = 0;

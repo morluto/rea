@@ -11,24 +11,13 @@ import {
   readWinCertificateEntryRanges,
 } from "./PeCertificateParser.js";
 
-/**
- * Bound for the optional in-memory PE reconstruction used only after an
- * unpacked integrity mismatch. Authenticode rebuild needs the whole image as
- * one buffer; this representation ceiling is fixed for the release.
- */
 export const MAX_SIGNED_AFTER_PACKING_PE_BYTES = 67_108_864;
 
 const CHECKSUM_OPTIONAL_HEADER_OFFSET = 64;
 
-/**
- * Confirm every WIN_CERTIFICATE entry is 8-byte aligned and in-bounds before
- * trusting the security directory's Size as a removable overlay.
- */
 const certificateTableIsWellFormed = (table: Buffer): boolean => {
   try {
     for (const _entry of readWinCertificateEntryRanges(table)) {
-      // Consuming the generator verifies every entry header, length, and
-      // 8-byte alignment bound without retaining an array of all entries.
     }
     return true;
   } catch (cause) {
@@ -37,15 +26,6 @@ const certificateTableIsWellFormed = (table: Buffer): boolean => {
   }
 };
 
-/**
- * Rebuild PE file bytes as they would appear before Authenticode appended
- * IMAGE_DIRECTORY_ENTRY_SECURITY: remove that table's exact file range, zero the
- * security directory, and zero IMAGE_OPTIONAL_HEADER.CheckSum.
- *
- * Returns null when the image has no usable security directory or the range is
- * invalid. Does not claim the result is Authenticode-valid; it is only a
- * deterministic byte reconstruction for digest comparison.
- */
 export const rebuildPeBytesWithoutCertificateTable = (
   bytes: Buffer,
 ): {
@@ -138,15 +118,6 @@ const signerSubjectsFromCertificateTable = (
   }
 };
 
-/**
- * When an unpacked PE's observed SHA-256 disagrees with the ASAR claim, check
- * whether removing Authenticode restores the declared digest. Match is exact;
- * any other mutation stays an unexplained mismatch.
- *
- * Returns null when reconstruction does not restore the claim. Callers must
- * apply {@link MAX_SIGNED_AFTER_PACKING_PE_BYTES} (and any acquisition budget)
- * before buffering bytes and report when that skip happens.
- */
 export const explainPeSignedAfterPacking = (
   bytes: Buffer,
   declaredSha256: string,
@@ -167,7 +138,6 @@ export const explainPeSignedAfterPacking = (
   };
 };
 
-/** Limitation text when the optional PE reconstruction budget refuses the companion. */
 export const signedAfterPackingBudgetLimitation = (
   observedBytes: number,
   maximumBytes: number,

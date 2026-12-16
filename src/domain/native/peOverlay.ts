@@ -26,10 +26,8 @@ const peSecurityDirectoryDefects = Object.keys(
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_PE_OVERLAY_FILE_BYTES = 536870912;
 
-/** `max_file_bytes` of `inspect_pe_overlay`. */
 export const PE_OVERLAY_FILE_BYTES = {
   minimum: 64,
   maximum: MAX_INSPECT_PE_OVERLAY_FILE_BYTES,
@@ -37,39 +35,21 @@ export const PE_OVERLAY_FILE_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/** The `max_file_bytes` control that refused an image. */
 export const peOverlayFileLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
   parameterBudgetLimit("max_file_bytes", PE_OVERLAY_FILE_BYTES, effectiveValue);
-/**
- * Windows loader file mapping rounds PointerToRawData down to this modulus.
- * The value is 512 bytes, not the image's FileAlignment.
- */
 export const PE_OVERLAY_RAW_ALIGNMENT = 0x200 as const;
 const IMAGE_SCN_CNT_CODE = 0x00000020;
 const IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040;
-/** IMAGE_SCN_CNT_UNINITIALIZED_DATA. */
 export const IMAGE_SCN_CNT_UNINITIALIZED_DATA = 0x00000080;
-/** Fixed entropy sample taken from the start of each non-certificate range. */
 export const PE_OVERLAY_ENTROPY_WINDOW_BYTES = 4096 as const;
-/** Leading bytes kept as hex on each non-certificate range. */
 export const PE_OVERLAY_PREFIX_BYTES = 16 as const;
-/**
- * Section rows returned inline. The PE format documents 96 as the Windows
- * loader's section limit; NumberOfSections itself can declare 65,535. Every
- * declared section still counts toward the image end.
- */
 export const PE_OVERLAY_MAX_REPORTED_SECTIONS = 96 as const;
 
-/** Limitation added when the section inventory stops at the row budget. */
 export const peOverlaySectionBudgetLimitation = (declared: number): string =>
   `The image declares ${String(declared)} sections; only the first ${String(PE_OVERLAY_MAX_REPORTED_SECTIONS)} are listed. Every declared section counts toward the image end.`;
 
-/**
- * Leading formats an existing recognizer can name. Markers such as 7z, CAB,
- * NSIS, and Inno stay `unrecognized` because no probe names them.
- */
 export const PE_OVERLAY_LEADING_FORMATS = [
   "unrecognized",
   "ines",
@@ -138,7 +118,6 @@ export const PE_OVERLAY_LEADING_FORMATS = [
 export type PeOverlayLeadingFormat =
   (typeof PE_OVERLAY_LEADING_FORMATS)[number];
 
-/** Limits that apply to every successful overlay report. */
 export const PE_OVERLAY_LIMITATIONS = [
   "This inspection does not identify packers and does not claim that an overlay is a packed payload.",
   "This inspection does not verify Authenticode signatures, certificate chains, or digest coverage.",
@@ -146,10 +125,6 @@ export const PE_OVERLAY_LIMITATIONS = [
   "Matching nonzero SectionAlignment and FileAlignment below 512 bytes preserve raw pointers. Other images use 512-byte downward rounding.",
 ] as const;
 
-/**
- * Added after {@link PE_OVERLAY_LIMITATIONS} when the security directory fails
- * the checks the certificate parser applies. Its bytes stay ordinary ranges.
- */
 export const PE_OVERLAY_MALFORMED_SECURITY_LIMITATIONS: Readonly<
   Record<PeSecurityDirectoryDefect, string>
 > = Object.fromEntries(
@@ -159,16 +134,9 @@ export const PE_OVERLAY_MALFORMED_SECURITY_LIMITATIONS: Readonly<
   ]),
 ) as Record<PeSecurityDirectoryDefect, string>;
 
-/**
- * Added after {@link PE_OVERLAY_LIMITATIONS} when a security directory that
- * passes the shared certificate-table checks starts inside the image and ends
- * in the overlay. The image end and overlay span still hold; only the
- * classification of the trailing bytes is uncertain.
- */
 export const PE_OVERLAY_STRADDLING_SECURITY_LIMITATION =
   "IMAGE_DIRECTORY_ENTRY_SECURITY starts inside the PE image and ends in the overlay. No certificate table is separated; the overlay bytes are reported as ordinary ranges." as const;
 
-/** Complete bounded inspection of bytes appended after one PE image. */
 export const inspectPeOverlayInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE image",
@@ -186,9 +154,7 @@ const sectionSchema = z.strictObject({
   rounded_pointer_to_raw_data: uint,
   size_of_raw_data: uint,
   characteristics: uint,
-  /** True when rounding changed PointerToRawData. */
   raw_pointer_rounded: z.boolean(),
-  /** False for zero-size and purely uninitialized sections; they do not move image end. */
   extends_image: z.boolean(),
 });
 
@@ -219,7 +185,6 @@ const rangeSchema = z.discriminatedUnion("role", [
   otherRangeSchema,
 ]);
 
-/** Where the PE image ends on disk and which bytes follow it. */
 const peOverlayObjectSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
@@ -227,14 +192,12 @@ const peOverlayObjectSchema = z.strictObject({
   size_of_headers: uint,
   image_end: uint,
   file_size: uint,
-  /** False when no byte follows the image end. */
   present: z.boolean(),
   raw_pointer_rounding: z.strictObject({
     alignment: z.union([z.literal(1), z.literal(PE_OVERLAY_RAW_ALIGNMENT)]),
     direction: z.literal("down"),
   }),
   sections: z.array(sectionSchema).max(PE_OVERLAY_MAX_REPORTED_SECTIONS),
-  /** Partial when NumberOfSections exceeds the inline row budget. */
   section_coverage: z.strictObject({
     status: knownCoverageStatusSchema,
     declared: z.number().int().min(0).max(0xffff),
@@ -256,7 +219,6 @@ const peOverlayObjectSchema = z.strictObject({
 });
 export type PeOverlay = z.infer<typeof peOverlayObjectSchema>;
 
-/** One COFF section the overlay calculation may extend or only list. */
 export interface PeOverlaySectionInput {
   readonly index: number;
   readonly name: string;
@@ -265,11 +227,6 @@ export interface PeOverlaySectionInput {
   readonly characteristics: number;
 }
 
-/**
- * Declared header facts the image-end calculation needs. `sections` is
- * consumed once, in table order, so a parser can stream the section table
- * without retaining a record per declared section.
- */
 export interface PeOverlayHeaderFacts {
   readonly sizeOfHeaders: number;
   readonly sectionAlignment: number;
@@ -277,14 +234,12 @@ export interface PeOverlayHeaderFacts {
   readonly sections: Iterable<PeOverlaySectionInput>;
 }
 
-/** Ranges before hashes, entropy, and leading-format samples are attached. */
 export interface PeOverlayLayoutRange {
   readonly role: "certificate_table" | "other";
   readonly offset: number;
   readonly size: number;
 }
 
-/** Image end and overlay spans. Byte samples stay with the parser. */
 export interface PeOverlayLayout {
   readonly size_of_headers: number;
   readonly raw_pointer_rounding: PeOverlay["raw_pointer_rounding"];
@@ -301,14 +256,9 @@ export interface PeOverlayLayout {
 const uint32 = (value: number): boolean =>
   Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff;
 
-/** Round a section raw pointer down the way the Windows loader maps files. */
 const roundPeRawPointer = (pointer: number, alignment: number): number =>
   pointer - (pointer % alignment);
 
-/**
- * A section extends the on-disk image only when it has raw bytes and is not
- * marked as uninitialized data alone among the content flags.
- */
 const peSectionExtendsImage = (
   sizeOfRawData: number,
   characteristics: number,
@@ -337,7 +287,6 @@ const sectionDiskLayout = (
   };
 };
 
-/** A section's declared raw range must fit the file if it bounds the image end. */
 const admitSection = (
   section: PeOverlaySectionInput,
   fileSize: number,
@@ -377,7 +326,6 @@ const overlayRanges = (
       : [{ role: "other", offset: imageEnd, size: fileSize - imageEnd }];
   if (table === null) return whole();
   const end = table.offset + table.size;
-  // A table that sits entirely inside the mapped image is not overlay.
   if (end <= imageEnd) return whole();
   const ranges: PeOverlayLayoutRange[] = [];
   if (table.offset > imageEnd)
@@ -407,8 +355,6 @@ const peOverlayDirectoryLayout = (
     sizeOfHeaders,
     fileSize,
   );
-  // The section scan fixed the image end; a table across it only leaves the
-  // trailing bytes unclassified.
   const straddles =
     security.status === "table" &&
     security.offset < imageEnd &&
@@ -424,16 +370,6 @@ const peOverlayDirectoryLayout = (
   };
 };
 
-/**
- * Image end is the maximum of SizeOfHeaders and each contributing section's
- * declared PointerToRawData plus SizeOfRawData. The loader-rounded pointer is
- * recorded per section but never shortens that end, so bytes a section
- * declares are not reported as appended. The overlay is the half-open
- * span from that end to the file size, split when the certificate table lies
- * inside it. A security directory that fails the shared certificate-table
- * checks, or that starts inside the image and ends in the overlay, adds a
- * limitation and leaves its bytes in ordinary ranges.
- */
 export const computePeOverlay = (
   headers: PeOverlayHeaderFacts,
   fileSize: number,
@@ -445,8 +381,6 @@ export const computePeOverlay = (
     throw truncatedInput("pe", "PE SizeOfHeaders leaves the artifact.", {
       field: "SizeOfHeaders",
     });
-  // Every section is checked and moves the image end; only the first
-  // PE_OVERLAY_MAX_REPORTED_SECTIONS are retained as report rows.
   const sections: PeOverlay["sections"][number][] = [];
   const alignment =
     headers.fileAlignment > 0 &&
@@ -512,7 +446,6 @@ export const computePeOverlay = (
   };
 };
 
-/** Complete coverage lists every section; partial lists exactly the budget. */
 const coverageMatches = ({ sections, section_coverage }: PeOverlay): boolean =>
   section_coverage.reported === sections.length &&
   (section_coverage.status === "complete"
@@ -540,7 +473,6 @@ const sectionsMatch = (report: PeOverlay): boolean => {
       return false;
     imageEnd = Math.max(imageEnd, end);
   }
-  // Unlisted sections may still move the image end past the listed ones.
   const endMatches =
     report.section_coverage.status === "complete"
       ? imageEnd === report.image_end
@@ -588,7 +520,6 @@ const directoryLayoutMatches = (report: PeOverlay): boolean => {
   return true;
 };
 
-/** Validate structured layout invariants while preserving the provider's diagnostics. */
 export const peOverlaySchema = peOverlayObjectSchema.refine(
   (report) =>
     report.file_size === report.artifact.bytes &&
