@@ -46,7 +46,10 @@ import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderM
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  pushDispatchCoverage,
+  type DispatchCoverageInput,
+} from "./AppleDispatchCoverage.js";
 import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
@@ -233,13 +236,29 @@ export function* decodeAppleDispatchMetadataSteps(
    * Longer ones are charged against the allowance, or with
    * `withholdLongStrings` fail their record as the earlier reader's did.
    */
-  const decodeFacets = (withholdLongStrings: boolean): ObjcSwiftMetadata => {
-    // Records that reference one string share its decoded value.
+  const decodeFacets = (
+    withholdLongStrings: boolean,
+  ): Omit<DispatchCoverageInput, "fixups"> => {
+    // Records that reference one string share its decoded value, or the
+    // failure that rejected it. A malformed string stays malformed and the
+    // remaining allowance only shrinks, so each string is read at most once.
     const strings = new Map<bigint, string>();
+    const refusals = new Map<bigint, unknown>();
     let longCharacters = 0;
     const string = (address: bigint) => {
       const cached = strings.get(address);
       if (cached !== undefined) return cached;
+      if (refusals.has(address)) throw refusals.get(address);
+      try {
+        const value = readString(address);
+        strings.set(address, value);
+        return value;
+      } catch (cause) {
+        refusals.set(address, cause);
+        throw cause;
+      }
+    };
+    const readString = (address: bigint) => {
       const remaining = textAllowance - longCharacters;
       // A UTF-16 code unit takes at most three UTF-8 bytes. Always allow the
       // full legacy short-string range, including when the allowance is spent.
@@ -264,7 +283,6 @@ export function* decodeAppleDispatchMetadataSteps(
           throw longStringRefused(address, maxRecords, "decoded");
         longCharacters += value.length;
       }
-      strings.set(address, value);
       return value;
     };
     const result = objcSwiftMetadataSchema.parse({
@@ -405,7 +423,7 @@ export function* decodeAppleDispatchMetadataSteps(
         admit,
       },
     });
-    pushDispatchCoverage({
+    return {
       result,
       failures,
       categoryIssues,
@@ -414,20 +432,27 @@ export function* decodeAppleDispatchMetadataSteps(
       objcListScanTruncated,
       objcClassListScanTruncated,
       truncated: budget.truncated,
-      fixups,
       declarations,
       vtables: vtables.facts(),
       swift,
-    });
-    return result;
+    };
   };
-  const result = decodeFacets(false);
+  const withinAllowance = (value: unknown) =>
+    representedLongCharacters(value, textAllowance) <= textAllowance;
   // Rows and coverage reasons that copy a long string repeat it in the
-  // serialized result. Past the allowance, decode again without long strings,
-  // so each record that needs one fails while the others remain.
-  return representedLongCharacters(result, textAllowance) > textAllowance
-    ? decodeFacets(true)
-    : result;
+  // serialized result. Coverage joins the rows' names and the failure
+  // messages, so they are counted before it is built, and the result after.
+  // Past the allowance, decode again without long strings, so each record
+  // that needs one fails while the others remain. Fixups are decoded once
+  // for both passes, so withholding cannot shorten them.
+  const decoded = decodeFacets(false);
+  if (withinAllowance(decoded)) {
+    pushDispatchCoverage({ ...decoded, fixups });
+    if (withinAllowance(decoded.result)) return decoded.result;
+  }
+  const withheld = decodeFacets(true);
+  pushDispatchCoverage({ ...withheld, fixups });
+  return withheld.result;
 }
 
 const OPERATION = "inspect_native_dispatch_metadata";
