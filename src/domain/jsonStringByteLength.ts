@@ -25,13 +25,11 @@ export const jsonStringCharacterByteLength = (
 
 export const JSON_STRING_CHUNK_CODE_UNITS = 8192;
 
-/** Keep surrogate pairs together in each bounded JSON string escape. */
 export const jsonStringChunkEnd = (value: string, start: number): number => {
   const end = Math.min(start + JSON_STRING_CHUNK_CODE_UNITS, value.length);
   return splitsSurrogatePair(value, end) ? end - 1 : end;
 };
 
-/** Exact UTF-8 JSON string bytes, or a count proving the budget overflowed. */
 export const jsonStringByteLength = (
   value: string,
   budget = Number.POSITIVE_INFINITY,
@@ -54,7 +52,6 @@ export const jsonStringByteLength = (
     const remaining = budget - bytes;
     if (!(end - index <= remaining)) break;
     const part = value.slice(index, end);
-    // Control characters can expand sixfold; count them without encoding.
     if (/[\u0000-\u001f]/.test(part)) break;
     const escaped = Buffer.byteLength(JSON.stringify(part), "utf8") - 2;
     if (escaped > remaining) break;
