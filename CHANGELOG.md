@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
