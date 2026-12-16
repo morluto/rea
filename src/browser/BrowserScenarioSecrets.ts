@@ -1,4 +1,5 @@
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { mapRecordedUrlQueryValues } from "../domain/recordedTransportUrl.js";
 import {
   scenarioSerializationAllowance,
   scenarioQueryLength,
@@ -205,28 +206,13 @@ const replaceQueryValues = (
   replacements: readonly SecretReplacement[],
 ): string => {
   if (replacements.length === 0) return url;
-  const queryStart = url.indexOf("?");
-  const hashStart = url.indexOf("#");
-  if (queryStart < 0 || (hashStart >= 0 && hashStart < queryStart)) return url;
-  const queryEnd = hashStart < 0 ? url.length : hashStart;
   const markers = new Map<string, string>();
   for (const { searchText, marker } of replacements)
     if (!markers.has(searchText)) markers.set(searchText, marker);
-  const query = url
-    .slice(queryStart + 1, queryEnd)
-    .split("&")
-    .map((field) => {
-      const separator = field.indexOf("=");
-      if (separator < 0) return field;
-      const marker = markers.get(
-        lowercasePercentEscapes(field.slice(separator + 1)),
-      );
-      return marker === undefined
-        ? field
-        : `${field.slice(0, separator + 1)}${marker}`;
-    })
-    .join("&");
-  return `${url.slice(0, queryStart + 1)}${query}${url.slice(queryEnd)}`;
+  return mapRecordedUrlQueryValues(
+    url,
+    (raw) => markers.get(lowercasePercentEscapes(raw)) ?? raw,
+  );
 };
 
 const normalizePercentEscapesBytes = (value: Buffer): Buffer => {

@@ -120,6 +120,23 @@ describe("browser scenario cursor redaction", () => {
     });
   });
 
+  it("preserves recorded URL spelling and leaves malformed URL text alone", () => {
+    const secrets = resolveDeclared("a\nb");
+    const url =
+      "https://app.example.test/a/../%62?t=ab&&keep=one+%2f&t=ab&flag#raw";
+    expect(secrets.sanitizeUrl(url, "response")).toEqual({
+      url: "https://app.example.test/a/../%62?t=[REDACTED:session]&&keep=one+%2f&t=[REDACTED:session]&flag#raw",
+      origin: "https://app.example.test",
+      query_parameter_names: ["t", "keep", "t", "flag"],
+      redacted: true,
+    });
+    const malformed = "captured label?t=ab";
+    expect(secrets.sanitizeUrl(malformed)).toMatchObject({
+      url: malformed,
+      redacted: false,
+    });
+  });
+
   it("counts the browser-normalized query spelling against the saved-value limit", () => {
     const fits = BrowserScenarioSecrets.resolve(scenario, {});
     if (!fits.ok) throw fits.error;
