@@ -81,38 +81,83 @@ const releaseStepCommand = (
         ?.run,
     );
 
-it("validates the source before release creation and the prepared candidate before generation", async () => {
+it("validates the proposed PR head before generating and checking release docs", async () => {
   const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
-  const source = steps.findIndex(
-    (step) =>
-      step.name ===
-      "Validate checkpoint version and ancestry before release creation",
+  const named = (name: string) => {
+    const step = steps.find((entry) => entry.name === name);
+    if (!step) throw new Error(`Missing release step: ${name}`);
+    return step;
+  };
+  const source = named(
+    "Validate checkpoint version and ancestry before release creation",
   );
-  const proposal = steps.findIndex((step) => step.id === "proposal");
-  const candidate = steps.findIndex(
-    (step) =>
-      step.name === "Validate prepared release version and migration notes",
+  const proposal = steps.find((step) => step.id === "proposal");
+  if (!proposal) throw new Error("Missing release proposal");
+  const checkout = named("Check out release pull request");
+  const candidate = named(
+    "Validate prepared release version and migration notes",
   );
-  const generation = steps.findIndex(
-    (step) => step.name === "Regenerate release documentation",
-  );
-  expect(source).toBeGreaterThanOrEqual(0);
-  expect(source).toBeLessThan(proposal);
-  expect(steps[source]?.if).toBeUndefined();
-  expect(steps[source]?.run).toContain("--source-sha");
-  expect(candidate).toBeGreaterThan(proposal);
-  expect(candidate).toBeLessThan(generation);
-  expect(steps[candidate]?.if).toBe(
-    "inputs.phase == 'prepare' && steps.proposal.outputs.prs_created == 'true'",
-  );
-  expect(steps[candidate]?.run).toContain("--stage candidate");
-  for (const name of [
-    "Check out release controller and Git history",
-    "Check out release pull request",
-  ]) {
-    expect(
-      steps.find((step) => step.name === name)?.with?.["fetch-depth"],
-    ).toBe(0);
+  const generate = named("Regenerate release documentation");
+  const check = named("Validate generated release documentation");
+  const preparation = [
+    checkout,
+    named("Set up Node.js for generated documentation"),
+    named("Install dependencies"),
+    candidate,
+    generate,
+    check,
+  ];
+  const sequence = [source, proposal, ...preparation];
+  expect(steps.filter((step) => sequence.includes(step))).toEqual(sequence);
+  expect(source.run).toContain("--source-sha");
+  expect(candidate.run).toContain("--stage candidate");
+  expect(check.run).toBe("npm run docs:check && git diff --exit-code");
+  for (const step of [
+    named("Check out release controller and Git history"),
+    checkout,
+  ])
+    expect(step.with?.["fetch-depth"]).toBe(0);
+
+  const headBranchName = "bot/release-candidate";
+  const pr = JSON.stringify({ headBranchName });
+  expect(checkout.uses).toMatch(/^actions\/checkout@/u);
+  const ref = z.string().parse(checkout.with?.ref);
+  expect(ref).toMatch(/^\$\{\{.*\}\}$/su);
+  expect(
+    conditionValue(ref, {
+      fromJSON: JSON.parse,
+      github: { sha: "1".repeat(40) },
+      steps: { proposal: { outputs: { pr } } },
+    }),
+  ).toBe(headBranchName);
+
+  for (const step of sequence)
+    expect(step["continue-on-error"] ?? false, step.name).toBe(false);
+
+  // Also isolate the phase guard with a PR output that publish normally lacks.
+  for (const [phase, created, success] of [
+    ["prepare", "true", true],
+    ["prepare", "false", true],
+    ["publish", "", true],
+    ["publish", "true", true],
+    ["prepare", "true", false],
+  ] as const) {
+    const context = {
+      inputs: { phase },
+      always: () => true,
+      success: () => success,
+    };
+    const proposing = success && phase === "prepare";
+    expect(stepConditionValue(source.if ?? "true", context)).toBe(success);
+    expect(stepConditionValue(proposal.if ?? "true", context)).toBe(proposing);
+    const outputs = { prs_created: created, pr: created === "true" ? pr : "" };
+    const result = { ...context, steps: { proposal: { outputs } } };
+    for (const step of preparation) {
+      expect(
+        stepConditionValue(step.if ?? "true", result),
+        `${step.name}: ${phase}, prs_created=${created}, success=${success}`,
+      ).toBe(proposing && created === "true");
+    }
   }
 });
 
@@ -420,17 +465,10 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
   });
   const steps = workflow.jobs["release-please"].steps;
   const proposal = steps.find((step) => step.id === "proposal");
-  expect(proposal?.if).toBe("inputs.phase == 'prepare'");
   expect(proposal?.run).toContain("scripts/release-proposal.mjs");
   expect(proposal?.run).toContain('--target-branch "$RELEASE_BRANCH"');
   expect(proposal?.env?.SOURCE_SHA).toBe("${{ steps.branch.outputs.sha }}");
   expect(proposal?.run).toContain('--source-sha "$SOURCE_SHA"');
-  const catalogValidation = workflow.jobs["release-please"].steps.find(
-    (step) => step.name === "Validate generated release documentation",
-  );
-  expect(catalogValidation?.run).toBe(
-    "npm run docs:check && git diff --exit-code",
-  );
 });
 
 it.skipIf(process.platform === "win32").each([
@@ -628,21 +666,6 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
       ref: "${{ github.sha }}",
       "persist-credentials": false,
     });
-  }
-  const preparation = [
-    "Check out release pull request",
-    "Set up Node.js for generated documentation",
-    "Install dependencies",
-    "Regenerate release documentation",
-    "Validate generated release documentation",
-  ];
-  for (const name of preparation) {
-    expect(
-      workflow.jobs["release-please"].steps.find((step) => step.name === name)
-        ?.if,
-    ).toBe(
-      "inputs.phase == 'prepare' && steps.proposal.outputs.prs_created == 'true'",
-    );
   }
   const publishCommand = workflow.jobs.publish.steps.find(
     (step) => step.name === "Publish",
