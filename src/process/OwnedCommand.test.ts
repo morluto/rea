@@ -22,13 +22,14 @@ class CommandChild extends EventEmitter {
     super();
   }
 
-  complete(signal: NodeJS.Signals | null = null): void {
+  complete(signal: NodeJS.Signals | null = null, afterExit?: () => void): void {
     if (this.exitCode !== null || this.signalCode !== null) return;
     this.exitCode = signal === null ? 0 : null;
     this.signalCode = signal;
     this.stdout.end();
     this.stderr.end();
     this.emit("exit", this.exitCode, signal);
+    afterExit?.();
     this.emit("close", this.exitCode, signal);
   }
 }
@@ -54,38 +55,49 @@ const spawn = {
   runId: "authored-command-input",
 };
 
-it("reports the terminating signal alongside command diagnostics", async () => {
-  const fixture = ownedInput(null);
-  const failure: unknown = await runOwnedCommand(
-    spawn,
-    { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
-    {
-      launcher: async () => {
-        setImmediate(() => {
-          fixture.child.stderr.write("compiler diagnostic");
-          fixture.child.complete("SIGABRT");
-        });
-        return {
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        };
+it.each([false, true])(
+  "reports the terminating signal alongside command diagnostics (cancel before close: %s)",
+  async (cancelBeforeClose) => {
+    const fixture = ownedInput(null);
+    const controller = new AbortController();
+    const cancellation = { request: "cancel after exit" };
+    const failure: unknown = await runOwnedCommand(
+      spawn,
+      { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
+      {
+        signal: controller.signal,
+        launcher: async () => {
+          setImmediate(() => {
+            fixture.child.stderr.write("compiler diagnostic");
+            fixture.child.complete("SIGABRT", () => {
+              if (cancelBeforeClose) controller.abort(cancellation);
+            });
+          });
+          return {
+            process: fixture.child,
+            ownership: fixture.ownership,
+            cleanup: fixture.cleanup,
+          };
+        },
       },
-    },
-  ).catch((cause: unknown) => cause);
+    ).catch((cause: unknown) => cause);
 
-  if (!(failure instanceof OwnedCommandFailure)) throw failure;
-  expect(failure).toMatchObject({
-    reason: "process",
-    snapshot: {
-      exitCode: null,
-      signal: "SIGABRT",
-      stderr: { text: "compiler diagnostic" },
-    },
-  });
-  expect(failure.message).toBe("Command terminated by SIGABRT.");
-  expect(fixture.cleanup).toHaveBeenCalledOnce();
-});
+    if (!(failure instanceof OwnedCommandFailure)) throw failure;
+    expect(failure).toMatchObject({
+      reason: "process",
+      snapshot: {
+        exitCode: null,
+        signal: "SIGABRT",
+        stderr: { text: "compiler diagnostic" },
+      },
+    });
+    expect(failure.message).toBe("Command terminated by SIGABRT.");
+    expect(failure.cancellation?.reason).toBe(
+      cancelBeforeClose ? cancellation : undefined,
+    );
+    expect(fixture.cleanup).toHaveBeenCalledOnce();
+  },
+);
 
 it("captures synchronous EOF output after supervision and interprets it before cleanup", async () => {
   const stages: string[] = [];

@@ -344,7 +344,7 @@ const collectOwnedCommand = async (
             (event.code !== null && event.code !== 0 && !acceptedNonzeroExit)
           )
             processFailureBeforeInterruption ??= {
-              ...exitFailure,
+              ...exitFailure(event.signal),
               collectionFailure: false,
             };
         }
