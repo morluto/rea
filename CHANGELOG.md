@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Match HTML media types exactly when serving Markdown sidecars, including mixed-case headers with parameters. [#19243](https://github.com/morluto/rea/pull/19243). Thanks @ArianFouladfar.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.

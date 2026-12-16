@@ -69,9 +69,11 @@ export default {
     }
     const original = await env.ASSETS.fetch(probe);
     const url = new URL(request.url);
+    const contentType = original.headers.get("Content-Type");
     const isHtml =
-      original.headers.get("Content-Type")?.startsWith("text/html") ??
-      original.status === 304;
+      contentType === null
+        ? original.status === 304
+        : contentType.split(";", 1)[0].trim().toLowerCase() === "text/html";
     if (
       ![200, 206, 304].includes(original.status) ||
       !isHtml ||
