@@ -22,6 +22,7 @@ import {
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
@@ -229,7 +230,11 @@ cliTest(
       "ecdsa-p256",
     ]);
     await writeFile(path, image);
-    const call = await cli.sharedMcpCall!();
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    });
     let outputRoot: string | undefined;
     try {
       const opened = await call("open_binary", { path });
@@ -244,6 +249,7 @@ cliTest(
         signature_sector_offset: 4096,
         descriptor: { kind: "app", project_name: "rea_esp_fixture" },
       });
+      const mcpEspRoot = summary.summary.root_format_metadata;
       const view = await inspectRetainedOccurrences(
         call,
         summary.parent_evidence_id,
@@ -293,9 +299,9 @@ cliTest(
         format: "esp8266-image",
       });
       expect(named.isError, JSON.stringify(named)).not.toBe(true);
-      expect(
-        (await inspectInventorySummary(call)).summary.root_format_metadata,
-      ).toMatchObject({
+      const mcpEsp8266Root = (await inspectInventorySummary(call)).summary
+        .root_format_metadata;
+      expect(mcpEsp8266Root).toMatchObject({
         kind: "esp8266-image",
         header: { segment_count: 2 },
         checksum: { status: "valid" },
@@ -312,7 +318,7 @@ cliTest(
       ).toBe(0);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same root metadata for the same image.
+      // The CLI adapter reports the same root metadata for the same images.
       const cliRun = await cli.run({
         arguments: [
           "inspect-artifact",
@@ -326,12 +332,17 @@ cliTest(
       const cliRoot = graph.occurrences.find(
         (row) => row.logical_path === ".",
       )?.format_metadata;
-      expect(cliRoot).toMatchObject({
-        kind: "esp8266-image",
-        header: { segment_count: 2 },
-        checksum: { status: "valid" },
-        undescribed_trailing: [],
+      expect(cliRoot).toEqual(mcpEsp8266Root);
+
+      await writeFile(path, image);
+      const cliEspRun = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
       });
+      const cliEspGraph = readArtifactInspection(cliEspRun).graph;
+      expect(
+        cliEspGraph.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      ).toEqual(mcpEspRoot);
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
