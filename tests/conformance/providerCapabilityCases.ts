@@ -57,10 +57,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
   dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
   nativeToolchain: {
-    cases: [
-      "tests/acceptance/nativeToolchainCli.test.ts",
-      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-    ],
+    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],

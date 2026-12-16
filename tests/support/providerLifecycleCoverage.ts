@@ -1411,11 +1411,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/nativeToolchainCli.test.ts",
-        "identifies a toolchain through the public CLI",
-      ),
-      test(
-        "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-        "advertises identify_native_toolchain and identifies a toolchain",
+        "identifies a toolchain through CLI and MCP with the same Evidence",
       ),
     ),
     typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),

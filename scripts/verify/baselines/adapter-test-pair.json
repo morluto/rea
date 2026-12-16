@@ -29,7 +29,6 @@
   "tests/acceptance/machoFunctionStartsCli.test.ts + tests/boundary/mcp/machoFunctionStartsMcp.test.ts": 1,
   "tests/acceptance/mavenGradleMetadataCli.test.ts + tests/boundary/mcp/mavenGradleMetadataMcp.test.ts": 1,
   "tests/acceptance/nativeInitializersCli.test.ts + tests/boundary/mcp/nativeInitializersMcp.test.ts": 1,
-  "tests/acceptance/nativeToolchainCli.test.ts + tests/boundary/mcp/nativeToolchainMcp.test.ts": 1,
   "tests/acceptance/nodeSeaCli.test.ts + tests/boundary/mcp/nodeSeaMcp.test.ts": 1,
   "tests/acceptance/nugetNupkgCli.test.ts + tests/boundary/mcp/nugetNupkgMcp.test.ts": 1,
   "tests/acceptance/ociImageLayoutCli.test.ts + tests/boundary/mcp/ociImageLayoutMcp.test.ts": 1,
