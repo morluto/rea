@@ -1488,6 +1488,7 @@ it.each([
   ["scripts/website_i18n.py", { code: false, website: true, package: false }],
   ["scripts/read-authored-skill-manifest.mjs", { website: true }],
   ["src/domain/skillManifest.ts", { website: true }],
+  ["src/domain/safeNonNegativeInteger.ts", { website: true }],
   [
     "docs/readme/README_ja.md",
     { code: false, docs: true, website: true, package: false },

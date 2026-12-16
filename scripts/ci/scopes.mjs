@@ -996,6 +996,7 @@ export const CI_LANES = {
       ".agents/skills/reverse-engineer-anything/**",
       "scripts/lib/verifier-source-loader.mjs",
       "src/domain/skillManifest.ts",
+      "src/domain/safeNonNegativeInteger.ts",
       "src/domain/result.ts",
       "src/domain/strictUtf8.ts",
       "package.json",
