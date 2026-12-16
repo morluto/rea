@@ -18,7 +18,6 @@ export interface GodotPckMember {
 const pad4 = (bytes: Buffer): Buffer =>
   Buffer.concat([bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)]);
 
-/** Godot 3.5 exporter layout: 84-byte header, no flags, absolute member offsets. */
 export const buildGodotPck1 = (
   members: readonly GodotPckMember[],
   options: { carrierBytes?: number; fileCount?: number } = {},
@@ -64,12 +63,6 @@ export const buildGodotPck1 = (
   ]);
 };
 
-/**
- * Build a pack with the layout Godot's exporter writes (and GDRE Tools
- * reproduces): format 2 places the directory after a 96-byte header and
- * members after it. Formats 3 and 4 add an eight-byte directory offset to
- * the header and store members before the directory.
- */
 export const buildGodotPck = (
   version: 2 | 3 | 4,
   members: readonly GodotPckMember[],
@@ -80,9 +73,6 @@ export const buildGodotPck = (
   const memberBytes: Buffer[] = [];
   let dataBytes = 0;
   for (const member of members) {
-    // Member data is contiguous in real exporter packs; offsets track the
-    // exact declared sizes. dataGap models in-pack bytes the directory does
-    // not claim (after the directory in format 2, before members in 3/4).
     offsets.push((options.dataGap ?? 0) + dataBytes);
     const bytes = Buffer.from(member.data);
     memberBytes.push(bytes);
@@ -136,7 +126,6 @@ export const embedGodotPck = (pack: Buffer): Buffer =>
     Buffer.from("GDPC"),
   ]);
 
-/** Repeated physical ranges are valid aliases but multiply plaintext I/O per path. */
 export const buildAliasedGodotPck = (
   version: 2 | 3 | 4,
   count: number,

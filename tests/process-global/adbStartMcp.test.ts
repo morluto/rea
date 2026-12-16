@@ -14,7 +14,6 @@ vi.mock("../../src/adb/AdbProcess.js", async (importOriginal) => ({
   runAdbProcess: (await import("../support/adb/adbProcessDouble.js"))
     .runAdbProcessDouble,
 }));
-// A running adb server makes `adb start-server` a successful no-op.
 vi.mock("../../src/adb/AdbServer.js", () => ({
   startAdbServer: async () => ({
     ok: true,

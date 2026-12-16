@@ -33,7 +33,6 @@ const resolverFor = (source: string, indexMemberMutationFacts?: () => void) => {
   return { parsed, resolver };
 };
 
-/** Parse a fixture and collect the first argument of each inspect call. */
 const inspectFixture = (
   source: string,
   evaluate: (
@@ -104,8 +103,6 @@ it("bounds a late loader proof across 15,000 aliases", () => {
 });
 
 it("bounds a late loader proof across 15,000 expression nodes", () => {
-  // Build the accepted AST directly so this tests the resolver's depth bound
-  // independently of the source parser's own stack capacity.
   let initializer: t.Expression = t.identifier("value0");
   for (let index = 1; index < 15_000; index += 1)
     initializer = t.binaryExpression(
@@ -615,7 +612,6 @@ it.each(['args[0]="real"', 'args[2]="added"', "args.handled=true"])(
   },
 );
 
-// `delete` neither creates an element nor changes the array's length.
 it.each([
   ["an index deleted past its end", "delete args[2]"],
   ["an index both deleted and read past its end", "delete args[5]; args[5]"],
@@ -731,7 +727,6 @@ it("builds a parameter's written members once for every read and call", () => {
     overwrittenMembers: new Set(["outer"]),
   });
   expect(first?.overwrittenMembers).toEqual(new Set(["channel", "extra"]));
-  // Read-specific enumeration shares the same value-invalidation facts.
   expect(second?.overwrittenMembers).toBe(first?.overwrittenMembers);
   expect(other).not.toBe(first);
   expect(other?.overwrittenMembers).toBe(first?.overwrittenMembers);
@@ -773,10 +768,6 @@ it("keeps function declarations hoisted and checks closures at invocation", () =
   expect(inspected[2]).toEqual(externalCandidate("electron"));
 });
 
-// Compiled `enum Channel { Ping = "app:ping", Retries = 3 }` from tsc 7.0.2
-// (CommonJS), Babel 8.0.7 with its TypeScript and CommonJS transforms, esbuild
-// 0.28.2, and esbuild's minifier over tsc and Babel output. Whitespace and the
-// minified enum binding's name are normalized.
 const tscEnum = `var Channel;
 (function (Channel) {
     Channel["Ping"] = "app:ping";
@@ -787,7 +778,6 @@ const babelEnum = `var Channel = /*#__PURE__*/function (Channel) {
   Channel[Channel["Retries"] = 3] = "Retries";
   return Channel;
 }(Channel || {});`;
-// The same enums under `export enum`, stored on the CommonJS exports object.
 const exportedTscEnum = tscEnum.replace(
   "(Channel = {})",
   "(exports.Channel = Channel = {})",
@@ -1719,7 +1709,6 @@ it("bounds recursion with fresh arguments while preserving own stable members", 
       expect(stable).toMatchObject({ kind: "literal", value: 1 });
       expect(members).toContain("stable");
       expect(unknownMembers).toBeGreaterThan(0);
-      // A bounded recursive read must restore depth for a later independent read.
       expect(bindings.property(obj, "stable")).toMatchObject({
         kind: "literal",
         value: 1,

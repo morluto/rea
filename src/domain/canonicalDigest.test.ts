@@ -29,7 +29,6 @@ describe("incremental canonical digest", () => {
     const shared = { key: "value" };
     const sparse: unknown[] = [undefined, Symbol("omit"), () => undefined];
     sparse.length = 6;
-    // Frozen canonicalize 3 output for data outside the strict JSON profile.
     const fixtures: [unknown, string][] = [
       [
         { "\uE000": "BMP", "\u{10000}": "supplementary" },

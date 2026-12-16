@@ -239,3 +239,14 @@ it("refuses formula-leading column headers", () => {
     error: { _tag: "AnalysisInputError" },
   });
 });
+
+it("preserves nested big integers in dense Markdown cells and mixed arrays", () => {
+  const count = 9007199254740993n;
+  const rows = [{ detail: { count } }, { detail: [count] }];
+  const markdown = formatCliOutput(rows, "md");
+  expect(markdown).toContain('\\{"count"&#58;"9007199254740993"\\}');
+  expect(markdown).toContain('\\["9007199254740993"\\]');
+  expect(formatCliOutput([count, null], "md")).toBe(
+    '\\["9007199254740993",null\\]',
+  );
+});

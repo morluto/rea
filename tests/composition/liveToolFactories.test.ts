@@ -11,8 +11,6 @@ import { createFridaInstrumentationProvider } from "../../src/composition/frida.
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it("keeps Frida binding acquisition lazy and one owner's shutdown local", async () => {
-  // Only the binding boundary is simulated; neither native Frida nor a target
-  // is acquired in this factory/lifetime test.
   const load = vi.fn(async () => {
     throw new Error("Authored fixture has no native Frida binding");
   });

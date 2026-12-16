@@ -174,7 +174,6 @@ it("names the four semantic arguments on ceiling coverage", () => {
   );
   expect(nodes.limitation).toContain("1 to");
   expect(nodes.limitation).toContain(String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM));
-  // The producer records controls by contract field; adapters name options.
   expect(nodes.limitation).not.toContain("--");
   expect(nodes.controls).toEqual([
     {

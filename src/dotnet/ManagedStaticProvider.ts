@@ -52,7 +52,6 @@ import {
 } from "./ManagedSnapshot.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Execution-free managed PE/CLI auxiliary provider. */
 export class ManagedStaticProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[] =
     managedStaticCapabilities();
@@ -91,8 +90,6 @@ class ManagedStaticClient implements AnalysisClient {
           "Operation is not implemented by the managed static provider.",
         ),
       );
-    // A non-PE target is outside this operation's formats, not a missing
-    // provider capability; the unimplemented-operation refusal above is.
     if (this.target.format !== "pe")
       return err(
         unsupportedTarget(

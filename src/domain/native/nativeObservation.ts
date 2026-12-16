@@ -7,7 +7,6 @@ import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { nativeCallGraphSchema } from "./nativeCallGraph.js";
 
-/** Exact containing-procedure outcome; valid absence is distinct from unreadable output. */
 export const containingProcedureResolutionSchema = z.discriminatedUnion(
   "found",
   [
@@ -28,7 +27,6 @@ export type ContainingProcedureResolution = z.infer<
   typeof containingProcedureResolutionSchema
 >;
 
-/** A trace can retain a reference when its provider cannot resolve ownership. */
 export const traceContainingProcedureSchema = z.union([
   containingProcedureResolutionSchema,
   z.strictObject({
@@ -42,7 +40,6 @@ export type TraceContainingProcedure = z.infer<
   typeof traceContainingProcedureSchema
 >;
 
-/** Validate provider procedure facts before a workflow interprets absence. */
 export const parseContainingProcedureResolution = (
   value: JsonValue,
 ): Result<ContainingProcedureResolution, AnalysisOutputError> => {
@@ -74,7 +71,6 @@ export type NativeObservation = {
   };
 }[NativeObservationOperation];
 
-/** Parse the provider callee/caller address array. */
 export const parseRelatedAddresses = (
   value: JsonValue,
   relation: "callees" | "callers",

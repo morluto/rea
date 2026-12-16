@@ -327,7 +327,6 @@ it("wires changed-file typed lint into fast Static checks", async () => {
   const files = '["src/file.ts"]';
   for (const [tier, code, typedLintFiles, expected] of [
     ["fast", "true", files, true],
-    // The planner emits JSON null to request full lint when the list is too large.
     ["fast", "true", "null", true],
     ["fast", "true", "[]", false],
     ["fast", "false", files, false],
@@ -478,9 +477,7 @@ it("records the actual static task graph with explicit source identity and no am
     script: "check:ci:deep:tasks",
   });
   expect(deep.taskHashes.jscpd).toMatch(/^[a-f0-9]{16}$/u);
-  // Knip runs in the build job, after the workers it resolves exist.
   expect(deep.taskHashes).not.toHaveProperty("knip");
-  // The Python producer suite later in the deep job imports the runtime.
   expect(deep.taskHashes.compile).toMatch(/^[a-f0-9]{16}$/u);
   expect(deep.taskHashes).not.toHaveProperty("lint");
   await expect(
@@ -564,7 +561,6 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(step["continue-on-error"]).toBe(true);
 
   const id = z.string().min(1).parse(install.id);
-  // A hyphenated step ID needs bracket access in the JavaScript evaluator.
   const evaluate = (
     condition: string | undefined,
     context: Record<string, unknown>,
@@ -582,7 +578,6 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     [false, false, "success", false, false],
     [true, true, "success", false, false],
   ] as const) {
-    // A failed continue-on-error step still has a successful conclusion.
     const conclusion = outcome === "failure" ? "success" : outcome;
     const context = {
       steps: { [id]: { outcome, conclusion } },
@@ -702,7 +697,6 @@ it("merges source and built reports exactly once using the workflow's shard matr
       expect(blobs.has(filename)).toBe(false);
       blobs.set(filename, await readFile(join(root, ".vitest/blob", filename)));
     }
-    // Separate hosted jobs start with independent report directories.
     await rm(join(root, ".vitest/blob"), { recursive: true });
   }
   expect(blobs.size).toBe(runs.length);

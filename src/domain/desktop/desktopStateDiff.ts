@@ -1,7 +1,6 @@
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { DesktopStateChange } from "./desktopCapture.js";
 
-/** Metadata recorded for one path by a checkpoint's stat walk. */
 export interface DesktopPathState {
   readonly type: "file" | "directory" | "symlink" | "other";
   readonly size: number;
@@ -10,16 +9,12 @@ export interface DesktopPathState {
   readonly inode: string;
 }
 
-/** One stat walk and the places where it established what exists. */
 export interface DesktopWalk {
   readonly entries: ReadonlyMap<string, DesktopPathState>;
-  /** Directories whose every entry the walk recorded. */
   readonly listed: ReadonlySet<string>;
-  /** Roots whose presence or absence the walk established. */
   readonly roots: ReadonlySet<string>;
 }
 
-/** A difference between two walks before attribution and content are added. */
 export interface DesktopPathDifference {
   readonly path: string;
   readonly kind: DesktopStateChange["kind"];
@@ -27,7 +22,6 @@ export interface DesktopPathDifference {
   readonly after: DesktopPathState | null;
 }
 
-/** Directories only appear or disappear; their own size and time track their entries. */
 const sameContentIdentity = (
   before: DesktopPathState,
   after: DesktopPathState,
@@ -41,11 +35,6 @@ const sameContentIdentity = (
 const parentOf = (path: string): string =>
   path.includes("/") ? path.slice(0, Math.max(1, path.lastIndexOf("/"))) : "";
 
-/**
- * Whether the walk established this path's presence or absence: it is a
- * checked root, or its nearest ancestor present in the walk was either fully
- * listed or not a directory, which nothing can be inside.
- */
 const covers = (walk: DesktopWalk, path: string): boolean => {
   if (walk.roots.has(path)) return true;
   for (
@@ -62,11 +51,6 @@ const covers = (walk: DesktopWalk, path: string): boolean => {
   return false;
 };
 
-/**
- * Compare two walks of the same roots, in code-point order of path. A path
- * counts as created or deleted only where both walks checked its parent; the
- * rest are counted as unconfirmed rather than reported.
- */
 export const diffDesktopStates = (
   before: DesktopWalk,
   after: DesktopWalk,
@@ -110,7 +94,6 @@ export const diffDesktopStates = (
   };
 };
 
-/** Whether a path is one of the roots or lies beneath one. */
 export const isWithinAny = (path: string, roots: readonly string[]): boolean =>
   roots.some(
     (root) =>
