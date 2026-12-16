@@ -889,6 +889,42 @@ Coverage describes examined declarations and does not establish runtime behavior
 or full specification/operation validity. See [offline API contracts](../api-contracts.md)
 for source identities, parser allowances, supported scope and CLI publication.
 
+## Artifact canonicalization (antidote)
+
+`canonicalize_artifact` (CLI `rea antidote`) reduces one explicitly selected
+local file to bounded, structured facts, so an analyst does not have to ingest
+the raw decoys, padding or ambiguous structure of a hardened artifact. It is
+deterministic, reads through the shared stable artifact reader, and never
+executes, imports or mutates the file. It is not an active-target tool and starts
+no deep provider.
+
+`format` is `auto` by default, which recognizes the input from its bytes, or an
+explicit `wasm`, `asar` or `json`. `normalized_result` separates `core` facts from
+`collapsed` ones. Read each fact's `classification` too, because either list can
+hold `unverified` facts that the pass could not prove either way:
+
+| Format | `core`                                                                                             | `collapsed`                                                                                                |
+| ------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| WASM   | Core sections and link-relevant custom sections                                                    | Other custom sections, as `non-semantic-padding`; custom sections with an unreadable name, as `unverified` |
+| ASAR   | Entries reachable from the `package.json` `main` and `exports`, then other entries as `unverified` | Unreferenced entries with implausibly long paths, as `decoy-unreachable`                                   |
+| JSON   | Containers and values within the budgets                                                           | Structure beyond the budgets, as `unverified`                                                              |
+
+A fact's `sha256` covers a WASM custom section's bytes. For an ASAR entry or a
+JSON member it covers only a name that was shortened, never the contents;
+`value_sha256` covers a JSON value whose sample was shortened or folded to ASCII.
+The artifact's own `sha256` always identifies the exact file.
+
+`reductions` count what was collapsed and why, with a group digest for WASM and
+ASAR items beyond `max_facts`. `coverage` reports `complete` or `partial` with an
+explicit `truncated` flag. It describes how much structure was examined, not
+whether each entry's reachability is proven; `limitations` name those gaps.
+
+`max_file_bytes` bounds the read, `max_facts` the facts retained per collection
+and `max_depth` the JSON nesting. Fixed limits also bound the ASAR header, its
+`package.json` and JSON parsing. Input beyond a fixed limit is reported as
+unverified. A file above `max_file_bytes` is refused with the value it needs, or
+with the fixed maximum when no value would admit it.
+
 ## Offline Windows event log records
 
 `inspect_evtx_archive` lists the records of one local Windows Event Log

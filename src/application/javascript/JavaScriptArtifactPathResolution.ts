@@ -37,6 +37,11 @@ import {
 } from "../../domain/javascript/javascriptModuleSpecifier.js";
 import type { JavaScriptModuleResolutionMode } from "../../domain/javascript/javascriptModuleResolutionMode.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
+import {
+  forbiddenPackageTargetSegment,
+  isForbiddenPackageSegment,
+  isNumericConditionKey,
+} from "../../domain/nodePackageEntry.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
@@ -1950,25 +1955,8 @@ const invalidExportTarget = (
   limitation: `The package ${mapKind === "imports" ? "import" : "exports"} target ${JSON.stringify(value) ?? String(value)} ${reason}.`,
 });
 
-const decodedSegmentIsForbidden = (raw: string): boolean => {
-  const segment = raw.replace(/%[0-9a-f]{2}/giu, (encoded) =>
-    String.fromCharCode(Number.parseInt(encoded.slice(1), 16)),
-  );
-  return (
-    segment === "." ||
-    segment === ".." ||
-    segment.toLowerCase() === "node_modules"
-  );
-};
-
-const forbiddenExportSegment = (value: string): string | undefined =>
-  value
-    .slice(2)
-    .split(/[\\/]/u)
-    .find((raw) => decodedSegmentIsForbidden(raw));
-
 const forbiddenCapturedSegment = (capture: string): string | undefined =>
-  capture.split(/[\\/]/u).find((raw) => decodedSegmentIsForbidden(raw));
+  capture.split(/[\\/]/u).find((raw) => isForbiddenPackageSegment(raw));
 
 const selectStringPackageTarget = (
   value: string,
@@ -1985,7 +1973,7 @@ const selectStringPackageTarget = (
     if (target.kind !== "relative") return { kind: "non-relative", value };
   } else if (!value.startsWith("./"))
     return invalidExportTarget(value, 'must start with "./"', mapKind);
-  const forbidden = forbiddenExportSegment(value);
+  const forbidden = forbiddenPackageTargetSegment(value);
   if (forbidden !== undefined)
     return invalidExportTarget(
       value,
@@ -2124,8 +2112,7 @@ const selectExportTarget = (
       context.mapKind,
     );
   for (const key of Object.keys(value)) {
-    const numeric = Number(key);
-    if (String(numeric) === key && numeric >= 0 && numeric < 0xffff_ffff)
+    if (isNumericConditionKey(key))
       return {
         kind: "invalid-config",
         limitation: `The package exports configuration contains numeric condition key ${JSON.stringify(key)}.`,

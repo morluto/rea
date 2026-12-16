@@ -856,6 +856,18 @@ rea inspect-elf-dependencies /absolute/path/to/program --json
 The fields, coverage rules and delivery options are documented in
 [ELF dynamic dependencies](../elf-dependencies.md).
 
+Reduce a WASM, Electron `.asar` or JSON artifact that may be hardened against
+analysis to bounded facts, without executing it:
+
+```bash
+rea antidote /absolute/path/to/app.asar --json
+rea antidote /absolute/path/to/core.wasm --antidote-format wasm --json
+```
+
+`--antidote-format` selects how the input is read; the global `--format` still
+selects output rendering. See [artifact canonicalization](../reference/mcp-contracts.md#artifact-canonicalization-antidote)
+for what the pass keeps, collapses and leaves unverified, and for its budgets.
+
 List ELF and Mach-O initializer and finalizer functions without executing the
 image:
 

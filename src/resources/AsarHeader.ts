@@ -140,7 +140,7 @@ const ASAR_EXTENT_REFUSALS = {
 } as const satisfies Record<string, () => ArtifactReaderFailure>;
 type AsarExtentRefusal = keyof typeof ASAR_EXTENT_REFUSALS;
 
-const parseAsarHeaderExtents = (
+export const parseAsarHeaderExtents = (
   prefix: Uint8Array,
   archiveBytes?: number,
 ): Result<Omit<AsarHeaderExtents, "archiveBytes">, AsarExtentRefusal> => {
@@ -169,6 +169,10 @@ const parseAsarHeaderExtents = (
     return err("leaves-container");
   return ok({ headerBytes, jsonBytes });
 };
+
+export const asarExtentRefusal = (
+  refusal: AsarExtentRefusal,
+): ArtifactReaderFailure => ASAR_EXTENT_REFUSALS[refusal]();
 
 export interface AsarHeaderSignatureProbe {
   readonly admission: AsarHeaderAdmission;
@@ -413,7 +417,7 @@ export const admitAsarHeader = async (
           { integrityCheck: "read-coverage" },
         );
   const parsed = parseAsarHeaderExtents(prefix, observed.size);
-  if (!parsed.ok) throw ASAR_EXTENT_REFUSALS[parsed.error]();
+  if (!parsed.ok) throw asarExtentRefusal(parsed.error);
   if (parsed.value.headerBytes > admission.maximumBytes)
     throw asarHeaderAdmissionFailure(admission, parsed.value.headerBytes);
   return {
@@ -441,6 +445,10 @@ export const readAsarHeader = async (
       "ASAR JSON header read ended before its admitted extent",
       { integrityCheck: "read-coverage" },
     );
+  return parseAsarHeaderJson(bytes);
+};
+
+export const parseAsarHeaderJson = (bytes: Uint8Array): unknown => {
   let json: string;
   try {
     json = decodeStrictUtf8(bytes, "preserve");

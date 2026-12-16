@@ -383,6 +383,7 @@ const contractBuilt: ReadonlySet<string> = new Set(
 
 const RENAMED_CONTRACT_COMMANDS = [
   "analyze",
+  "antidote",
   "decompile",
   "function",
   "inspect",
