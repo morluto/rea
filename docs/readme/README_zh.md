@@ -96,6 +96,14 @@ npx rea-agents setup
 [阅读案例](https://rea.tools/zh-CN/showcase/th04/) ·
 [重建项目仓库](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — 查找 CapCut 项目草稿的引用
+
+查找 CapCut Desktop 9.8.0 在哪里引用本地草稿文件。调查在编辑器的库中发现了 `draft_info.json` 和
+`draft_content.json`。ReaCut 将 REA 的调查结果记录在应用的智能体库中。ReaCut 的演示展示了字幕制作流程。
+[阅读调查结果](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[观看字幕演示](https://reacut.app/#agent) ·
+[ReaCut 仓库](https://github.com/Xiangyu-CAS/ReaCut)
+
 [查看全部案例](https://rea.tools/zh-CN/showcase/)
 
 用 REA 分析过有趣的东西？欢迎通过 [issue](https://github.com/morluto/rea/issues) 或 [pull request](https://github.com/morluto/rea/pulls) 分享，说明目标、你的问题和你的发现。

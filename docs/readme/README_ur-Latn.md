@@ -129,6 +129,16 @@ player ki taraf kaise nishana banata hai.
 [Case study parhein](https://rea.tools/ur-Latn/showcase/th04/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — CapCut project drafts ke hawale dhoondhein
+
+Dekhein ke CapCut Desktop 9.8.0 local draft files ka hawala kahan deta hai. Jaanch mein
+editor ki library mein `draft_info.json` aur `draft_content.json` mile. ReaCut, REA ke
+nataij app ki agent library mein darj karta hai. ReaCut ka demo subtitles banane ka
+tareeqa dikhata hai.
+[Jaanch parhein](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Subtitles ka demo dekhein](https://reacut.app/#agent) ·
+[ReaCut repository](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Tamam case studies dekhein](https://rea.tools/ur-Latn/showcase/)
 
 REA ko kisi dilchasp cheez par use kiya? Target, apna sawal aur jo aapne paya,

@@ -122,6 +122,16 @@ Tìm cách trò chơi PC-98 này rải một vòng đạn và nhắm nó vào ng
 [Đọc bài nghiên cứu](https://rea.tools/vi/showcase/th04/) ·
 [Kho mã tái dựng](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Tìm các tham chiếu tới bản nháp dự án CapCut
+
+Tìm vị trí CapCut Desktop 9.8.0 tham chiếu tới các tệp bản nháp cục bộ. Cuộc điều tra
+tìm thấy `draft_info.json` và `draft_content.json` trong thư viện của trình biên tập.
+ReaCut lưu kết quả từ REA trong thư viện tác nhân của ứng dụng. Bản trình diễn ReaCut
+cho thấy quy trình tạo phụ đề.
+[Đọc kết quả điều tra](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Xem bản trình diễn phụ đề](https://reacut.app/#agent) ·
+[Kho mã ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Xem tất cả nghiên cứu điển hình](https://rea.tools/vi/showcase/)
 
 Bạn đã dùng REA cho điều gì đó thú vị? Hãy chia sẻ trong một

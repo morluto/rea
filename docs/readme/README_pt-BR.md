@@ -122,6 +122,16 @@ Descubra como o jogo de PC-98 distribui um anel de projéteis e o mira no
 jogador. [Leia o estudo de caso](https://rea.tools/pt-BR/showcase/th04/) ·
 [Repositório da reconstrução](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Encontrar referências a rascunhos de projetos do CapCut
+
+Descubra onde o CapCut Desktop 9.8.0 faz referência aos arquivos locais de rascunho. A
+investigação encontrou `draft_info.json` e `draft_content.json` na biblioteca do editor.
+O ReaCut registra as descobertas do REA na biblioteca de agentes do aplicativo. A
+demonstração do ReaCut mostra o fluxo de criação de legendas.
+[Leia a investigação](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Assista à demonstração de legendas](https://reacut.app/#agent) ·
+[Repositório do ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Ver todos os estudos de caso](https://rea.tools/pt-BR/showcase/)
 
 Usou o REA em algo interessante? Compartilhe em uma

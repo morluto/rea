@@ -124,6 +124,16 @@ Află cum distanțează jocul pentru PC-98 un inel de proiectile și cum îl în
 spre jucător. [Citește studiul de caz](https://rea.tools/ro/showcase/th04/) ·
 [Repository-ul reconstrucției](https://github.com/N0zoM1z0/th04)
 
+### ReaCut — Găsirea referințelor la schițele proiectelor CapCut
+
+Află unde face referire CapCut Desktop 9.8.0 la fișierele locale ale schițelor.
+Investigația a găsit `draft_info.json` și `draft_content.json` în biblioteca editorului.
+ReaCut consemnează rezultatele REA în biblioteca agentului din aplicație. Demonstrația
+ReaCut arată cum se creează subtitrările.
+[Citește investigația](https://github.com/Xiangyu-CAS/ReaCut/blob/main/docs/research/CAPCUT_DESKTOP_9_8.md) ·
+[Urmărește demonstrația cu subtitrări](https://reacut.app/#agent) ·
+[Depozitul ReaCut](https://github.com/Xiangyu-CAS/ReaCut)
+
 [Vezi toate studiile de caz](https://rea.tools/ro/showcase/)
 
 Ai folosit REA pentru ceva interesant? Povestește-ne într-un
