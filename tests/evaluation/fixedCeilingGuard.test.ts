@@ -36,16 +36,25 @@ it("finds each fixed-ceiling declaration by the allowance it names", () => {
   expect(found.get('"The inline allowance"')).toBe(4);
 });
 
+it("scans a transport refusal with default options and an incomplete call", () => {
+  const source = [
+    'new AnalysisResourceConstraintError(op, "transport", message, null);',
+    "new AnalysisResourceConstraintError();",
+  ].join("\n");
+  expect(fixedCeilingFacts(source, PATH).authoredOnlyRefusals).toBe(0);
+});
+
 it("counts refusals whose only recovery is authored prose", () => {
   const authored = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise max_entries." });',
     // A transport refusal without listener facts remains subject to the budget guard.
+    'new AnalysisResourceConstraintError(op, "transport", m, null, { diagnostics: { listener_failure: null }, remediationAction: "Raise the budget." });',
     'new AnalysisResourceConstraintError(op, "transport", m, {}, { remediationAction: "Retry the request." });',
     'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." });',
     // A conditional chooses between option objects; each branch counts.
     'parseLimitConstraint(op, "capacity", cause, entries ? { remediationAction: "Raise max_entries." } : fixedAllowanceOptions("x", "parser"));',
   ].join("\n");
-  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(4);
+  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(5);
   const owned = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { limit, remediationAction: "Raise it." });',
     'parseLimitConstraint(op, "memory", cause, { ...fixedAllowanceOptions("x", "parser") });',

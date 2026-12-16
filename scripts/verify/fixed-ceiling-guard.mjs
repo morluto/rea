@@ -77,12 +77,19 @@ const authoredOnly = (options) => {
 
 /** A listener failure has structured transport facts, not a caller-adjustable budget. */
 const hasStructuredListenerFailure = (options) => {
-  if (!ts.isObjectLiteralExpression(options)) return false;
+  if (options === undefined || !ts.isObjectLiteralExpression(options))
+    return false;
   const diagnostics = namedProperty(options, "diagnostics");
+  if (
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics.initializer)
+  )
+    return false;
+  const listener = namedProperty(diagnostics.initializer, "listener_failure");
   return (
-    diagnostics !== undefined &&
-    ts.isObjectLiteralExpression(diagnostics.initializer) &&
-    namedProperty(diagnostics.initializer, "listener_failure") !== undefined
+    listener !== undefined &&
+    ts.isObjectLiteralExpression(listener.initializer) &&
+    namedProperty(listener.initializer, "kind") !== undefined
   );
 };
 
@@ -131,6 +138,7 @@ export const fixedCeilingFacts = (content, path) => {
       const resource = node.arguments?.[1];
       const options = node.arguments?.[4];
       const structuredListenerFailure =
+        resource !== undefined &&
         ts.isStringLiteral(resource) &&
         resource.text === "transport" &&
         hasStructuredListenerFailure(options);
