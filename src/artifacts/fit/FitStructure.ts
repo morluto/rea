@@ -58,6 +58,12 @@ export interface FitInteriorGap {
   readonly start: number;
   /** Length of the unexamined range. */
   readonly bytes: number;
+  /**
+   * Whether mkimage writes a range of this length here: alignment padding
+   * before an image, or the `-p` fill before the first positioned image. Such
+   * a range is expected only when every byte in it is zero.
+   */
+  readonly mkimageFill: boolean;
 }
 
 export interface FitStructure {
@@ -507,23 +513,48 @@ const checkedFitExtent = (
     // starts past the store (or past the previous range) leaves the bytes
     // before it unexamined, so the extent must not silently absorb them.
     const gapStart = previous === undefined ? storeStart : end;
-    if (image.start > gapStart)
-      interiorGaps.push({ start: gapStart, bytes: image.start - gapStart });
+    if (image.start > gapStart) {
+      const bytes = image.start - gapStart;
+      interiorGaps.push({
+        start: gapStart,
+        bytes,
+        // mkimage -p seeks to the external offset before writing the first
+        // image, so the store reads as zeros up to it. Between images it pads
+        // the previous length to the next image's alignment, the same rule
+        // as the trailing padding below.
+        mkimageFill:
+          previous === undefined
+            ? image.metadata.data_source === "data-position"
+            : mkimagePaddingLengths(previous.size, image).includes(bytes),
+      });
+    }
     previous = image;
     end = image.start + image.size;
   }
-  // Older mkimage versions align all external images to four bytes. Newer
-  // versions use eight for flat_dt. The FIT header records no writer version.
-  const size = previous?.size ?? 0;
-  const padding4 = align4(size) - size;
   return {
     extent: end,
     trailingPaddingLengths:
-      previous?.metadata.type === "flat_dt"
-        ? [padding4, Math.ceil(size / 8) * 8 - size]
-        : [padding4],
+      previous === undefined
+        ? [0]
+        : mkimagePaddingLengths(previous.size, previous),
     interiorGaps,
   };
+};
+
+/**
+ * Padding lengths mkimage can write after `size` stored bytes when `aligned`
+ * sets the alignment. Older mkimage versions align all external images to four
+ * bytes. Newer versions use eight for flat_dt. The FIT header records no
+ * writer version.
+ */
+const mkimagePaddingLengths = (
+  size: number,
+  aligned: FitImageDeclaration,
+): readonly number[] => {
+  const padding4 = align4(size) - size;
+  return aligned.metadata.type === "flat_dt"
+    ? [padding4, Math.ceil(size / 8) * 8 - size]
+    : [padding4];
 };
 
 const fitConfiguration = (

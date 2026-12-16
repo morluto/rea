@@ -65,14 +65,38 @@ const unexposedTrailingBytes = async (
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
-/** Name every unexamined gap the covered extent jumped over, in file order. */
-const unexposedInteriorGaps = ({
-  interiorGaps,
-}: Pick<FitStructure, "interiorGaps">): readonly string[] =>
-  interiorGaps.map(
-    ({ start, bytes }) =>
-      `${String(bytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
-  );
+/** Whether every byte in `[start, start + bytes)` is zero. */
+const zeroFilled = async (
+  { handle, assertActive }: FitCarrierRead,
+  start: number,
+  bytes: number,
+): Promise<boolean> => {
+  for await (const chunk of readFileHandleChunks(handle, {
+    start,
+    end: start + bytes - 1,
+  }) as AsyncIterable<Buffer>) {
+    assertActive();
+    if (!chunk.every((byte) => byte === 0)) return false;
+  }
+  return true;
+};
+
+/**
+ * Name every unexamined gap the covered extent jumped over, in file order.
+ * Only zero bytes where mkimage writes padding or fill are accounted for.
+ */
+const unexposedInteriorGaps = async (
+  carrier: FitCarrierRead,
+  { interiorGaps }: Pick<FitStructure, "interiorGaps">,
+): Promise<readonly string[]> => {
+  const unexposed: string[] = [];
+  for (const { start, bytes, mkimageFill } of interiorGaps)
+    if (!mkimageFill || !(await zeroFilled(carrier, start, bytes)))
+      unexposed.push(
+        `${String(bytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+      );
+  return unexposed;
+};
 
 /**
  * Unreadable image fields and unexplained bytes inside or after the FIT both
@@ -90,7 +114,7 @@ const fitCoverage = async (
   for (const image of undecodable)
     for (const limitation of image.limitations)
       if (!limitations.includes(limitation)) limitations.push(limitation);
-  const interiorGaps = unexposedInteriorGaps(structure);
+  const interiorGaps = await unexposedInteriorGaps(carrier, structure);
   limitations.push(...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);

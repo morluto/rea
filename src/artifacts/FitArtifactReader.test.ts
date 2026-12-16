@@ -956,10 +956,13 @@ const GAP_DATA = Buffer.from("FIT-INTERIOR-GAP-PROBE", "latin1");
 
 /**
  * A position-mode FIT whose single image data starts `gap` bytes past the
- * aligned devicetree end. Cell values do not change the blob size, so a
- * placeholder build fixes the store position first.
+ * aligned devicetree end, with the gap filled by `fill`. Cell values do not
+ * change the blob size, so a placeholder build fixes the store position first.
  */
-const positionedKernel = (gap: number): { file: Buffer; store: number } => {
+const positionedKernel = (
+  gap: number,
+  fill = 0,
+): { file: Buffer; store: number } => {
   const build = (position: number) =>
     fitFixture({
       images: [
@@ -977,16 +980,16 @@ const positionedKernel = (gap: number): { file: Buffer; store: number } => {
   const store = Math.ceil(build(0).readUInt32BE(4) / 4) * 4;
   const position = store + gap;
   const placed = build(position);
-  const file = Buffer.alloc(position + GAP_DATA.length);
+  const file = Buffer.alloc(position + GAP_DATA.length, fill);
   placed.copy(file, 0, 0, store);
   GAP_DATA.copy(file, position);
   return { file, store };
 };
 
-/** Only image data flush with the store keeps the covered extent contiguous. */
-it("reports an interior gap before the image data as unknown coverage", async () => {
+/** Bytes mkimage never writes before positioned image data are unexamined. */
+it("reports a non-zero interior gap before the image data as unknown coverage", async () => {
   const gap = 4096;
-  const { file, store } = positionedKernel(gap);
+  const { file, store } = positionedKernel(gap, 0x5a);
   const snapshot = await scanCanonicalArtifactInventory(
     await writeFit("interior-gap.itb", file),
   );
@@ -1007,10 +1010,14 @@ it("reports an interior gap before the image data as unknown coverage", async ()
   );
 });
 
-it("keeps a position-mode FIT with flush image data complete", async () => {
-  const { file } = positionedKernel(0);
+/** `mkimage -p` seeks to the external offset, so the store reads as zeros up to it. */
+it.each([
+  ["flush image data", 0],
+  ["the zero fill mkimage -p leaves before the image data", 4096],
+])("keeps a position-mode FIT with %s complete", async (_name, gap) => {
+  const { file } = positionedKernel(gap);
   const snapshot = await scanCanonicalArtifactInventory(
-    await writeFit("flush-position.itb", file),
+    await writeFit("position.itb", file),
   );
   expect(snapshot.coverage).toMatchObject({ status: "complete" });
   expect(
@@ -1061,4 +1068,68 @@ it("reports a gap between two external images as unknown coverage", async () => 
   const paths = snapshot.occurrences.map((row) => row.logical_path);
   expect(paths).toContain("images/first.bin");
   expect(paths).toContain("images/second.bin");
+});
+
+/**
+ * Two positioned images laid out as mkimage writes them: the 19-byte first
+ * image is padded to the four-byte alignment of the second, with `padding`
+ * filling the alignment bytes.
+ */
+const alignedImagePair = (padding: number) => {
+  const first = Buffer.from("first image payload", "latin1");
+  const second = Buffer.from("second image payload", "latin1");
+  const build = (positions: [number, number]) =>
+    fitFixture({
+      images: [
+        {
+          name: "first",
+          data: first,
+          properties: {
+            "data-position": cells(positions[0]),
+            "data-size": cells(first.length),
+          },
+        },
+        {
+          name: "second",
+          data: second,
+          properties: {
+            "data-position": cells(positions[1]),
+            "data-size": cells(second.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build([0, 0]).readUInt32BE(4) / 4) * 4;
+  const aligned = Math.ceil((store + first.length) / 4) * 4;
+  const placed = build([store, aligned]);
+  const file = Buffer.alloc(aligned + second.length, padding);
+  placed.copy(file, 0, 0, store);
+  first.copy(file, store);
+  second.copy(file, aligned);
+  return {
+    file,
+    padStart: store + first.length,
+    padBytes: aligned - store - first.length,
+  };
+};
+
+it("keeps mkimage's zero alignment padding between external images complete", async () => {
+  const { file, padBytes } = alignedImagePair(0);
+  expect(padBytes).toBe(1);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("aligned-pair.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+});
+
+it("reports non-zero bytes in the alignment padding between external images", async () => {
+  const { file, padStart, padBytes } = alignedImagePair(0x5a);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("dirty-pair.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(
+    `${String(padBytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(padStart)}, were not exposed as entries.`,
+  );
 });
