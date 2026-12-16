@@ -58,3 +58,10 @@ it("does not place a using disposal after an instance field value read", () => {
     timingOf("class Box { value = (target = state.value); } new Box();"),
   ).toBe("unknown");
 });
+
+it.each([
+  ["a static field value", "class Box { static value = state.value; }"],
+  ["a computed instance field name", "class Box { [state.value] = 1; }"],
+])("places a using disposal after the read in %s", (_, body) => {
+  expect(timingOf(body)).toBe("after");
+});
