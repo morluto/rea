@@ -1,3 +1,4 @@
+import { isPrintableAsciiOrTab as isPrintable } from "../domain/printableAscii.js";
 import { createHash } from "node:crypto";
 import {
   MAX_INSPECT_V8_CODE_CACHE_STRING_BYTES,
@@ -78,9 +79,6 @@ const LIMITATIONS = [
 const MODULE_BITS = V8_CODE_CACHE_MODULE_BIT | V8_CODE_CACHE_LEGACY_MODULE_BIT;
 
 /** Printable ASCII and horizontal tab, the run alphabet of one observation. */
-const isPrintable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
-
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 
 interface ParsedV8Header {

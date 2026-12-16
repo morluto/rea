@@ -1,3 +1,4 @@
+import { isPrintableAsciiOrTab as printable } from "../../domain/printableAscii.js";
 import {
   imageSectionHoldsInstructions,
   type BinaryContainer,
@@ -42,9 +43,6 @@ interface NamedRange {
 }
 
 /** Printable ASCII and horizontal tab form one string run. */
-const printable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
-
 const sectionRanges = (container: BinaryContainer): NamedRange[] =>
   container.sections.flatMap((section) =>
     section.file_backed && section.size > 0 && section.name !== null
