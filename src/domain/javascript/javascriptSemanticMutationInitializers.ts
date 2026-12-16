@@ -351,8 +351,6 @@ const withinScopeExit = (
       }
       return !t.isLoop(scope);
     }
-    // A function body or instance field value runs later, on its own
-    // activation, even when it is written inside the disposing block.
     if (
       t.isFunction(node) ||
       t.isLoop(node) ||
