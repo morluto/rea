@@ -1,4 +1,7 @@
-import { addAbortListener } from "node:events";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
 import {
   bindSessionEvidenceExecution,
@@ -2101,23 +2104,10 @@ export class BinarySession
     signal: AbortSignal | undefined,
     transition: Promise<void>,
   ): Promise<Result<undefined, AnalysisCancelledError>> {
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
-    if (signal === undefined) {
-      await transition;
-      return ok(undefined);
-    }
-    return new Promise((resolve) => {
-      const onAbort = (): void => {
-        resolve(err(cancelledBy(operation, signal)));
-      };
-      const subscription = addAbortListener(signal, onAbort);
-      const finish = (): void => {
-        subscription[Symbol.dispose]();
-        resolve(
-          signal.aborted ? err(cancelledBy(operation, signal)) : ok(undefined),
-        );
-      };
-      transition.then(finish, finish);
-    });
+    const waited = await waitForAbortable(transition, signal);
+    if (waited instanceof AbortedWait)
+      return err(cancelledBy(operation, waited));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    return ok(undefined);
   }
 }
