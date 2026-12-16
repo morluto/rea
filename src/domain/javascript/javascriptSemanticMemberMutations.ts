@@ -1477,6 +1477,7 @@ export function* collectSemanticMemberMutationsSteps(
           const previous = selections.get(selectionIdentity);
           let excludedKeys = selector.excludedKeys;
           if (previous !== undefined) {
+            if (previous.length === 0) continue;
             const incoming = new Set(selector.excludedKeys);
             excludedKeys = previous.filter((key) => incoming.has(key));
           }
