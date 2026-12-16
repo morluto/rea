@@ -198,6 +198,7 @@
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
 - Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
+- Build warm package outputs on Linux ARM64 so main can populate the same build caches used by fast CI.
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
