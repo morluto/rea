@@ -395,6 +395,8 @@
 
 - Avoid building duplicate occurrence indexes during artifact inventory finalization.
 
+- Reuse validated inventory order for exact path and node-ID selectors without building full lookup maps.
+
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
