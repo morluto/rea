@@ -61,7 +61,9 @@ const listDirectory = async (
 ): Promise<boolean> => {
   const paths = names
     .map((name) => join(directory.path, name))
-    .filter((path) => !isWithinAny(path, excluded));
+    .filter(
+      (path) => !progress.entries.has(path) && !isWithinAny(path, excluded),
+    );
   let complete = true;
   for (let offset = 0; offset < paths.length; offset += LSTAT_CONCURRENCY) {
     assertArtifactReadActive(progress.signal);
@@ -69,8 +71,7 @@ const listDirectory = async (
     const stats = await Promise.all(batch.map(statPath));
     for (const [index, stat] of stats.entries()) {
       const path = batch[index];
-      if (path === undefined || stat === null || progress.entries.has(path))
-        continue;
+      if (path === undefined || stat === null) continue;
       if (stat === undefined) {
         progress.unreadablePaths += 1;
         complete = false;

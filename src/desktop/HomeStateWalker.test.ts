@@ -156,6 +156,7 @@ it("counts a selected subtree only once when the home root includes it", async (
   for (const roots of [
     [home, selected],
     [selected, home],
+    [home, selected, home],
   ]) {
     const walk = await walkHomeState(roots, [], 3);
     expect(walk.truncated).toBe(false);
