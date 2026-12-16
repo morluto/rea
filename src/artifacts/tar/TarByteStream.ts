@@ -2,14 +2,12 @@ import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
-import {
-  assertArtifactFileRange,
-  readArtifactFileBytes,
-} from "../ArtifactFileRange.js";
+import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
 import { hasGzipMagic, TAR_BLOCK_BYTES } from "../../domain/tarFormat.js";
 import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import {
   ParseFailureError,
   type ParseFailure,
@@ -78,8 +76,13 @@ export class PlainTarStream implements TarByteStream {
   async read(length: number, signal?: AbortSignal): Promise<Buffer> {
     const available = Math.min(length, this.size - this.#position);
     const buffered = this.#readEnd - this.#position;
-    if (this.#headers !== undefined && available > 0 && available <= buffered) {
-      assertArtifactFileRange("tar", this.#position, available, this.size);
+    if (
+      this.#headers !== undefined &&
+      buffered <= this.#headers.length &&
+      available > 0 &&
+      available <= buffered &&
+      isSafeByteRange(this.#position, available)
+    ) {
       assertArtifactReadActive(signal);
       const start = this.#headers.length - buffered;
       this.#position += available;
