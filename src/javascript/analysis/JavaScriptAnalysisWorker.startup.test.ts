@@ -66,8 +66,6 @@ const expectWorkerTimeout = async (
   );
   onTestFinished(() => worker.close());
 
-  // Hold the deadline clock until the worker is running or REA observes its
-  // parse phase. A slow process launch must not decide what this test covers.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   onTestFinished(() => {
     vi.useRealTimers();

@@ -8,7 +8,6 @@ import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** An ELF magic with nothing after it: every ELF-reading owner refuses it. */
 const truncatedElfHeader: TargetFailureCase = {
   name: "elf-magic-only",
   kind: "malformed",
@@ -28,8 +27,6 @@ const foreignElfHeader: TargetFailureCase = {
   kind: "unrecognized",
 };
 
-// Reproduce with Clang 19:
-// printf '.text\n.globl _answer\n_answer:\n  mov w0, #42\n  ret\n' | clang -target arm64-apple-macos11 -c -x assembler - -o answer.o
 const machoObject: TargetFailureCase = {
   name: "arm64-macho-object",
   kind: "unrecognized",
@@ -47,7 +44,6 @@ const machoObject: TargetFailureCase = {
   identity: true,
 };
 
-/** A managed PE whose first section's raw data starts past the end of the file. */
 const managedSectionPastEof = (): Buffer => {
   const bytes = buildManagedPeFixture();
   const pe = bytes.readUInt32LE(0x3c);
@@ -64,7 +60,6 @@ const universalMachoBytes = (): Buffer => {
   return Buffer.from(fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]));
 };
 
-/** A universal Mach-O whose first declared slice runs into the second. */
 const overlappingUniversalMacho = (): Buffer => {
   const bytes = universalMachoBytes();
   const first = bytes.readUInt32BE(8 + 8);
@@ -73,11 +68,9 @@ const overlappingUniversalMacho = (): Buffer => {
   return bytes;
 };
 
-/** A universal Mach-O cut off inside its FAT table: 20 of its 48 table bytes. */
 const truncatedUniversalMacho = (): Buffer =>
   universalMachoBytes().subarray(0, 20);
 
-/** A PE image whose first WIN_CERTIFICATE declares less than its own header. */
 const shortCertificateHeader = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
@@ -112,10 +105,6 @@ const overlappingSlices: TargetFailureCase = {
   identity: true,
 };
 
-/**
- * Selected-file readers whose format owner raises its parse failure once.
- * The selected file's bytes are at fault, not the request.
- */
 export default targetFailureReaders([
   ...[
     "inspect_python_pyc",
@@ -182,7 +171,6 @@ export default targetFailureReaders([
     cases: [
       truncatedElfHeader,
       {
-        // The JSON body ends inside its declared report object.
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),

@@ -239,7 +239,7 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
-const sqliteKeyIndexes = (
+export const sqliteKeyIndexes = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
 ): readonly number[] => {

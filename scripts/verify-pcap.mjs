@@ -25,8 +25,6 @@ if (args.includes("--help") || args.includes("-h")) {
 if (!(args.length === 0 || (args.length === 2 && args[0] === "--pcap")))
   throw new Error("Expected --pcap PATH");
 const path = args[1] === undefined ? null : resolve(args[1]);
-// This parent is shared by independent CLI/MCP owners. A leased Windows
-// runtime root would prevent their native admission of its directory handle.
 const fixture = await VerifierFixture.open({
   prefix: "rea-pcap-verifier-",
   private: false,
@@ -56,7 +54,6 @@ transport.stderr?.resume();
 fixture.releaseAfter(() => client.close());
 fixture.releaseAfter(() => transport.close());
 fixture.releaseAfter(() => resources.close());
-// The product releases what it created under TMPDIR; anything left fails.
 fixture.releaseAfter(async () =>
   assert.deepEqual(
     await readdir(root),
@@ -96,8 +93,6 @@ await withVerifierFixture(fixture, async () => {
         (entry) =>
           entry.response_address_count > entry.response_addresses.length,
       );
-    // Count discrepancies prove partial coverage, but matching counts do not
-    // rule out unresolved HTTP targets or unavailable DNS identity extraction.
     if (partial) assert.equal(result.coverage, "partial");
     assert.deepEqual(
       await hashVerifierFile(path, resources),

@@ -1011,8 +1011,6 @@ it.runIf(sep !== "/")(
     await mkdir(join(framework, "Versions", "A"), { recursive: true });
     const binary = join(framework, "Versions", "A", "Electron Framework");
     await writeFile(binary, thinFuseImage([0x31]).bytes);
-    // Windows accepts either separator for the same file; the fused target
-    // selected with forward slashes must not read as a symlink escape.
     const forwardPath = binary.split(sep).join("/");
     expect(forwardPath).not.toBe(binary);
     const report = await inspect(forwardPath);

@@ -9,47 +9,21 @@ import {
 } from "./optionFields.js";
 import { isNumericCore } from "./options.js";
 
-/**
- * REA's argv parser for one command: binds tokens to the command's
- * positionals and options, then validates them with the command's schemas.
- * The documented spelling is `--kebab-case` except for `--evidence_output`.
- * Previously accepted underscore flags remain aliases. Other known spelling
- * variants are refused with the documented flag as a suggestion.
- * A boolean option is set by its
- * bare flag and cleared by `--no-<flag>`; `--flag=value` and `--flag value`
- * both bind a value. An invalid boolean or number literal stays bound when
- * a later occurrence would replace it. An array option collects every
- * occurrence; a short alias may be stacked (`-ab`) when all but the last
- * are booleans or counts; a count option adds one per occurrence (`-vvv`).
- * `--` is not a separator here: after the command it is an unknown flag.
- * The messages and field errors match what REA has always printed (#11654).
- */
-
-/** One field that failed validation, as REA prints it. */
 export interface CliFieldError {
   readonly code: string;
-  /** The caller did not supply the field at all. */
   readonly missing: boolean;
-  /** Dotted path within the positionals or options. */
   readonly path: string;
   readonly expected: string;
   readonly received: string;
   readonly message: string;
 }
 
-/**
- * Why argv was refused: a token the parser cannot bind (an unknown flag or a
- * missing value), or bound positionals or options their schema refused.
- */
 export type CliArgvFailure =
   | { readonly kind: "parse"; readonly message: string }
   | {
-      /** An unsupported spelling of a known option. */
       readonly kind: "flag_spelling";
       readonly message: string;
-      /** The refused token's flag, such as `--maxRows` or `--no-dryRun`. */
       readonly flag: string;
-      /** The documented spelling of the same flag, such as `--max-rows`. */
       readonly documented: string;
     }
   | { readonly kind: "surplus"; readonly message: string }
@@ -58,7 +32,6 @@ export type CliArgvFailure =
       readonly kind: "validation";
       readonly message: string;
       readonly fieldErrors: readonly CliFieldError[];
-      /** Original parser facts for command-specific safe constraint projection. */
       readonly issues: readonly z.core.$ZodIssue[];
     };
 
@@ -66,10 +39,8 @@ const parseFailure = (message: string): Result<never, CliArgvFailure> =>
   err({ kind: "parse", message });
 
 export interface CliArgvSchemas {
-  /** Positionals in argv order; a final array field takes the rest. */
   readonly args?: z.ZodObject | undefined;
   readonly options?: z.ZodObject | undefined;
-  /** Short alias by option key, such as `{ yes: "y" }`. */
   readonly alias?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -93,7 +64,6 @@ const isBoolean = (schema: z.ZodObject | undefined, name: string): boolean => {
   );
 };
 
-/** A count option (`.meta({ count: true })`) adds one per occurrence. */
 const isCount = (schema: z.ZodObject | undefined, name: string): boolean => {
   const field = fieldOf(schema, name);
   return field !== undefined && isCountOption(field);
@@ -104,11 +74,6 @@ const isArray = (schema: z.ZodObject | undefined, name: string): boolean => {
   return field !== undefined && declaredOptionType(field) instanceof z.ZodArray;
 };
 
-/**
- * Number and boolean options arrive as text; the schema validates the result.
- * Text that is not a literal of the declared type stays text, so the schema
- * reports it instead of it silently becoming `false` or `0`.
- */
 const coerce = (value: unknown, schema: z.ZodObject, name: string): unknown => {
   const field = fieldOf(schema, name);
   if (field === undefined || typeof value !== "string") return value;
@@ -120,7 +85,6 @@ const coerce = (value: unknown, schema: z.ZodObject, name: string): unknown => {
   return value;
 };
 
-/** Decimal options are a union of a numeric core and a token pipe, not a bare number. */
 const isNumericOptionType = (type: z.ZodType): boolean => {
   if (isNumericCore(type)) return true;
   if (!(type instanceof z.ZodUnion)) return false;
@@ -129,11 +93,6 @@ const isNumericOptionType = (type: z.ZodType): boolean => {
   );
 };
 
-/**
- * Boolean and number text is a schema fact. A literal the field rejects must
- * stay bound: a later valid occurrence would otherwise replace it before
- * validation, and the caller's text would never be reported.
- */
 const rejectedScalarLiteral = (
   schema: z.ZodObject,
   name: string,
@@ -147,7 +106,6 @@ const rejectedScalarLiteral = (
   return !field.safeParse(coerce(value, schema, name)).success;
 };
 
-/** Whether the raw input holds the issue's whole path. */
 const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
   let current = data;
   for (const part of path) {
@@ -158,7 +116,6 @@ const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
   return true;
 };
 
-/** Validate with `schema`, reporting each issue as a field error. */
 export const validateCliInputs = (
   schema: z.ZodObject,
   data: Readonly<Record<string, unknown>>,
@@ -182,11 +139,9 @@ export const validateCliInputs = (
   });
 };
 
-/** Zod reports `expected` (and older issues `received`) as text when present. */
 const stringField = (issue: object, key: string): string =>
   (Reflect.get(issue, key) as string | undefined) ?? "";
 
-/** Refuse an unknown flag and suggest a known spelling when available. */
 const unknownFlagFailure = (
   flags: ReadonlyMap<string, string>,
   prefix: "--" | "--no-",
@@ -205,7 +160,6 @@ const unknownFlagFailure = (
   });
 };
 
-/** Bind and validate one command's argv. */
 export const parseCliArgv = (
   argv: readonly string[],
   schemas: CliArgvSchemas,
@@ -221,7 +175,6 @@ export const parseCliArgv = (
   const positionals: string[] = [];
   const options: Record<string, unknown> = {};
   let invalidDryRun = false;
-  /** Names whose rejected literal must survive a later occurrence. */
   const retainedInvalidLiteral = new Set<string>();
   const assignScalar = (name: string, value: unknown): void => {
     if (retainedInvalidLiteral.has(name)) return;
@@ -301,8 +254,6 @@ export const parseCliArgv = (
       positionals.push(token);
     }
   }
-  // `--dry-run` has its own error, reported before defaults or transforms.
-  // Other rejected boolean and number literals stay bound at assignment.
   if (invalidDryRun)
     return err({
       kind: "dry_run",
@@ -333,7 +284,6 @@ export const parseCliArgv = (
         rawArgs[key] = positionals[position];
     }
   }
-  // Positionals are validated first; their failure is reported alone.
   const parsedArgs =
     argsSchema === undefined ? ok({}) : validateCliInputs(argsSchema, rawArgs);
   if (!parsedArgs.ok) return parsedArgs;

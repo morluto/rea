@@ -76,11 +76,8 @@ import org.xml.sax.InputSource;
  */
 public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
   static final String REPORT_KEY = "REA RISC-V calling convention";
-  /** RISC-V floating-point registers by ABI name: ft0-ft11, fs0-fs11 and fa0-fa7. */
   private static final Pattern FLOAT_REGISTER = Pattern.compile("f[ast]\\d+");
-  /** The registers a policy that preserves floating-point registers keeps across calls. */
   private static final Pattern PRESERVED_FLOAT_REGISTER = Pattern.compile("fs\\d+");
-  /** A refusal names this many signatures, each cut to this many characters. */
   private static final int REFUSAL_EXAMPLES = 8;
   private static final int REFUSAL_EXAMPLE_LENGTH = 160;
 
@@ -107,7 +104,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
           new Policy("ilp32-prototype-v1", "__rea_ilp32", 0, false, false),
           new Policy("ilp32f-prototype-v1", "__rea_ilp32f", 4, true, true));
 
-  /** Storage classes the psABI and a prototype can give a first argument or a return value. */
   private enum Kind {
     INTEGER,
     REFERENCE,
@@ -115,28 +111,14 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     FLOAT_PAIR,
     FLOAT_INTEGER,
     OTHER,
-    /** The psABI's class cannot be known, so it matches no storage the prototype gives. */
     UNKNOWN,
-    /**
-     * Two fields in registers, one of which does not start a 4-byte part of the value. The psABI
-     * puts each field at bit 0 of its own register; the prototype's join gives each register the
-     * part as laid out in memory, so it shifts that field. It matches no storage the prototype
-     * gives.
-     */
     SHIFTED
   }
 
-  /** One flattened field: whether it is a float, and its first bit within the outer value. */
   private record Field(boolean floating, long bit) {}
 
   private static final int PART_BITS = 32;
 
-  /**
-   * The bytes a value's fields hold, and whether Ghidra left any untyped. Ghidra's DWARF import
-   * uses untyped types for an encoding it does not map, so `float _Complex`, which takes two float
-   * registers, shows as a `qword`. Fields of over 8 bytes in all pass by reference whatever they
-   * are, so only values within that limit have an unknown class.
-   */
   private record Held(long bytes, boolean untyped) {}
 
   private final Map<DataType, Held> heldFields = new HashMap<>();
@@ -146,13 +128,8 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
   private final Map<DataType, Kind> parameterKinds = new HashMap<>();
   private final Map<DataType, Kind> returnKinds = new HashMap<>();
   private final Map<DataType, Boolean> erasedUnions = new HashMap<>();
-  // Entry points of old-style C definitions, read from DWARF before any policy applies.
   private Set<Address> oldStyleEntries = Set.of();
 
-  /**
-   * DW_AT_language values of C, where a definition may be old-style (K&R); 0x2c is C17 and 0x3e
-   * C23, which Ghidra names no constant for.
-   */
   private static final Set<Integer> C_LANGUAGES =
       Set.of(
           DWARFSourceLanguage.DW_LANG_C89,
@@ -163,12 +140,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
           0x2c,
           0x3e);
 
-  /**
-   * DW_AT_language values whose functions follow the C psABI the policies model: C, and C++,
-   * whose Itanium ABI defers to the C psABI except for classes passed by hidden reference (a
-   * limitation REA reports), and assembly, whose functions declare no source types. 0x2a and 0x2b
-   * are C++17 and C++20, 0x31 is DWARF 6's DW_LANG_Assembly.
-   */
   private static final Set<Integer> PSABI_LANGUAGES = psabiLanguages();
 
   private static Set<Integer> psabiLanguages() {
@@ -187,7 +158,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return Set.copyOf(languages);
   }
 
-  /** Names of languages a refusal is likely to cite; any other is named by its value alone. */
   private static final Map<Integer, String> LANGUAGE_NAMES =
       Map.of(
           DWARFSourceLanguage.DW_LANG_Rust, "Rust",
@@ -216,8 +186,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
       throw new IllegalStateException(
           "REA " + policy.id() + " requires a 32-bit RISC-V program, not "
               + language.getLanguageID());
-    // Every policy models the C psABI, so functions compiled from another language refuse the
-    // image before any prototype is installed.
     String foreign = readDwarf();
     if (foreign != null) {
       refuse(policy, foreign);
@@ -237,7 +205,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     currentProgram.getFunctionManager().getFunctions(true).forEach(callables::add);
     currentProgram.getFunctionManager().getExternalFunctions().forEach(callables::add);
     for (Function function : callables) {
-      // A thunk's signature is its target's; the target is in this list.
       if (function.isThunk()) continue;
       if (function.hasCustomVariableStorage()) function.setCustomVariableStorage(false);
       function.setCallingConvention(policy.prototype());
@@ -245,8 +212,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
       storage.add(function.getReturn().getVariableStorage());
       for (Parameter parameter : function.getParameters())
         storage.add(parameter.getVariableStorage());
-      // An untyped function has no assigned storage yet; the decompiler applies the
-      // prototype when it recovers one.
       if (policy.floatEntryBytes() == 0)
         requireIntegerStorage(
             storage.toArray(VariableStorage[]::new), function.getName(true), true);
@@ -262,7 +227,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     Iterator<DataType> types = currentProgram.getDataTypeManager().getAllDataTypes();
     while (types.hasNext()) {
       DataType type = types.next();
-      // Definitions a pointer type refers to are the only ones an indirect call can use.
       if (type instanceof Pointer pointer
           && strip(pointer.getDataType()) instanceof FunctionDefinition target)
         pointed.add(target);
@@ -277,7 +241,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         return;
       }
     }
-    // Written last: any failure above leaves no report, and REA refuses the session.
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(
         REPORT_KEY,
         "{\"policy\":\"" + policy.id() + "\",\"functions\":" + functions
@@ -287,7 +250,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
             + " definitions=" + definitions);
   }
 
-  /** Written instead of the outcome: REA refuses the session with this reason. */
   private void refuse(Policy policy, String refusal) {
     JsonObject report = new JsonObject();
     report.addProperty("policy", policy.id());
@@ -296,15 +258,8 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     println("REA RISC-V " + policy.prototype() + " refused: " + refusal);
   }
 
-  /** Languages of the function definitions a refusal names: how many, and one of them. */
   private record Foreign(int functions, String example) {}
 
-  /**
-   * Read the image's DWARF once: the entry points of old-style C definitions, and the refusal for
-   * function definitions in a language whose ABI is not the C psABI, or null. A compile unit
-   * without DW_AT_language is not assumed to be C. An image without DWARF has nothing to read;
-   * REA reports that its functions' languages are unchecked.
-   */
   private String readDwarf() throws Exception {
     if (!DWARFProgram.hasDWARFData(currentProgram, monitor)) return null;
     Set<Address> entries = new HashSet<>();
@@ -353,7 +308,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return name == null ? value : name + " (" + value + ")";
   }
 
-  /** The default ilp32d prototype changed as the policy states. */
   private static String derive(
       PrototypeModel base, CompilerSpec spec, Language language, Policy policy) throws Exception {
     XmlEncode encoder = new XmlEncode();
@@ -389,8 +343,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     } else
       for (Element entry : floatEntries)
         entry.setAttribute("maxsize", Integer.toString(policy.floatEntryBytes()));
-    // Values over 2 x XLEN go by reference. Returns need no rule: a value that the return
-    // registers cannot hold already becomes a caller buffer passed in a0.
     input.insertBefore(rule(document, "any", "minsize", "9", "convert_to_ptr"), finalJoin(input));
     if (policy.splitsStructures())
       for (Element list : new Element[] {input, output}) {
@@ -427,7 +379,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return xml.toString();
   }
 
-  /** The installed prototype places each class of value as its policy states. */
   private void selfCheck(PrototypeModel model, Policy policy, Language language) {
     StructureDataType pair = new StructureDataType("rea_float_pair", 0);
     pair.add(FloatDataType.dataType);
@@ -484,16 +435,9 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
           "REA " + policy.prototype() + " preserves only " + preserved);
   }
 
-  /**
-   * Name the signatures whose types the prototype misplaces, or null when there are none. Each
-   * parameter and return type of every typed function and of every definition a pointer type
-   * refers to is compared, as a first argument or a return, with the storage class the psABI
-   * gives it after flattening.
-   */
   private String misplacedSignatures(
       PrototypeModel model, Policy policy, List<Function> callables, Set<FunctionDefinition> pointed)
       throws Exception {
-    // The counts cover every refusal; only the shown examples are kept.
     List<String> examples = new ArrayList<>();
     int functions = 0;
     for (Function function : callables) {
@@ -541,24 +485,10 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         : example.substring(0, REFUSAL_EXAMPLE_LENGTH - 3) + "...";
   }
 
-  /**
-   * Whether an old-style definition receives a parameter of this type promoted: the caller passes
-   * a float as a double, which ilp32f places in a0 and a1, not fa0.
-   */
   private static boolean promotedFloat(DataType type) {
     return strip(type) instanceof AbstractFloatDataType && type.getLength() == 4;
   }
 
-  /*
-   * Old-style (K&R) C definitions lack DW_AT_prototyped. Clang 19 passes their float parameters
-   * as doubles in a0 and a1, while DWARF still declares float. Ghidra's DWARF import drops the
-   * flag, so readDwarf reads it again. C++ and other languages never mark the attribute.
-   */
-
-  /**
-   * Whether a parameter of this type may take storage the prototype does not give it: another
-   * class, or a union that may be a transparent union.
-   */
   private boolean misplacedParameter(PrototypeModel model, DataType type) {
     return misplaced(model, type, false)
         || erasedUnions.computeIfAbsent(type, this::mayBeTransparentUnion);
@@ -586,7 +516,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return passed != Kind.INTEGER && passed != Kind.REFERENCE;
   }
 
-  /** Whether the prototype gives a first argument or return of this type another class. */
   private boolean misplaced(PrototypeModel model, DataType type, boolean returned) {
     if (strip(type) instanceof VoidDataType || type.getLength() <= 0) return false;
     Kind psabi = psabiKinds.computeIfAbsent(type, this::psabiKind);
@@ -596,7 +525,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return psabi != placed;
   }
 
-  /** The storage the prototype gives one value of this type as a first argument or return. */
   private Kind modelKind(PrototypeModel model, DataType type, boolean returned) {
     VariableStorage[] storage =
         model.getStorageLocations(
@@ -620,22 +548,14 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return Kind.OTHER;
   }
 
-  /** The psABI's storage class for a first argument or return of this type, after flattening. */
   private Kind psabiKind(DataType type) {
     Held held = held(type);
     if (held.bytes() <= 8 && held.untyped()) return Kind.UNKNOWN;
     List<Field> fields = new ArrayList<>();
-    // C passes no array by value, so an array here is a GNU vector, which Ghidra imports as one.
     DataType value = strip(type);
     if (!(value instanceof Union) && !(value instanceof Array) && flatten(type, 0, fields)) {
       long floats = fields.stream().filter(Field::floating).count();
-      // DWARF omits unnamed bit-fields of nonzero width, which the psABI still counts:
-      // `struct { float f; unsigned : 1; }` takes fa0 and a0, yet Ghidra sees one float.
-      // Bytes that natural alignment does not explain may hold one, so a float there has no
-      // known class. An unnamed bit-field inside a named one's storage unit leaves no trace.
       if (floats > 0 && unexplainedBytes(type)) return Kind.UNKNOWN;
-      // A C++ empty member before a field, a packed layout or a bit-field above bit 0 of its part
-      // moves a field off the start of its part, where the psABI's register holds it at bit 0.
       if (floats > 0 && !partAligned(fields)) return Kind.SHIFTED;
       if (fields.size() == 1 && floats == 1) return Kind.FLOAT;
       if (fields.size() == 2 && floats == 2) return Kind.FLOAT_PAIR;
@@ -644,10 +564,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return type.getLength() > 8 ? Kind.REFERENCE : Kind.INTEGER;
   }
 
-  /**
-   * Whether the fields that take registers start the 4-byte parts the prototype reads them from:
-   * one field at bit 0, or two fields that each start their own part.
-   */
   private static boolean partAligned(List<Field> fields) {
     if (fields.size() == 1) return fields.get(0).bit() == 0;
     if (fields.size() != 2) return true;
@@ -658,10 +574,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         && first / PART_BITS != second / PART_BITS;
   }
 
-  /**
-   * What a value's fields hold, worked out once per type because nested types can repeat each
-   * other many times over. Alignment can pad a structure past the bytes its fields hold.
-   */
   private Held held(DataType type) {
     DataType value = strip(type);
     Held known = heldFields.get(value);
@@ -717,9 +629,7 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         long start = bit + 8L * component.getOffset();
         if (component.getDataType() instanceof BitFieldDataType bitField) {
           if (bitField.getBitSize() == 0) continue;
-          // The width counts, not the declared type: `unsigned long long b : 1` is one word.
           if (bitField.getBitSize() > 32) return false;
-          // RISC-V is little-endian: the offset counts from the component's first byte.
           fields.add(new Field(false, start + bitField.getBitOffset()));
         } else if (!flatten(component.getDataType(), start, fields)) return false;
         if (fields.size() > 2) return false;
@@ -729,7 +639,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     if (type instanceof Array array) {
       int count = array.getNumElements();
       if (count == 0) return true;
-      // One element's fields stand for every element, so a long array costs one visit.
       List<Field> element = new ArrayList<>();
       if (!flatten(array.getDataType(), 0, element) || element.isEmpty()) return false;
       if (fields.size() + (long) count * element.size() > 2) return false;
@@ -761,13 +670,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return true;
   }
 
-  /**
-   * Whether a structure, or one nested in it, has bytes that neither a member nor the padding
-   * that natural alignment adds before a member or at the end accounts for. Over-alignment, such
-   * as `__attribute__((aligned(8)))`, counts too: it cannot be told apart from an omitted field.
-   * A C++ empty class, which Ghidra imports as a one-byte structure without components, is that
-   * byte of storage, not an omitted field: GCC and Clang ignore it as a member when they flatten.
-   */
   private boolean unexplainedBytes(DataType type) {
     type = strip(type);
     Boolean known = unexplained.get(type);
@@ -795,10 +697,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return result;
   }
 
-  /**
-   * C's alignment for a type, worked out from its members because Ghidra's DWARF import does not
-   * pack structures. Both results are kept per type, as nested types repeat each other.
-   */
   private long naturalAlignment(DataType type) {
     type = strip(type);
     Long known = alignments.get(type);
@@ -836,7 +734,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return (Element) lists.item(0);
   }
 
-  /** The list's final rule, which joins any value into integer registers and the stack. */
   private static Element finalJoin(Element list) {
     Element last = null;
     for (Node child = list.getFirstChild(); child != null; child = child.getNextSibling())
@@ -868,7 +765,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         && children.get(1).getTagName().equals("join");
   }
 
-  /** Whether a rule's action, at any depth, assigns floating-point storage. */
   private static boolean usesFloatStorage(Element element) {
     NodeList children = element.getChildNodes();
     for (int index = 0; index < children.getLength(); index += 1) {
@@ -896,7 +792,7 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
       if (item.isBadStorage() || (!allowUnassigned && item.isUnassignedStorage()))
         throw new IllegalStateException("REA RISC-V storage unresolved for " + owner);
       List<Register> registers = item.getRegisters();
-      if (registers == null) continue; // stack-only storage
+      if (registers == null) continue;
       for (Register register : registers) {
         if (FLOAT_REGISTER.matcher(register.getName()).matches())
           throw new IllegalStateException(

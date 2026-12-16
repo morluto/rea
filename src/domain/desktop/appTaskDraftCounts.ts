@@ -7,14 +7,11 @@ import { spellCondition } from "./viewSelector.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
-/** Count checks a file's draft suggests, and count guards it offers. */
 const MAX_COUNTS = 2;
 const MAX_COUNT_GUARDS = 1;
 
-/** A key naming what kind of element a member is, as Dia's `type="Flowchart - Box"`. */
 const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
 
-/** What counts read: a file's two ends, whether a list is decided by name and whole there, noise, and the pointers text checks cover. */
 export interface CountContext {
   readonly file: string;
   readonly ends: {
@@ -27,18 +24,15 @@ export interface CountContext {
   readonly coveredRun: (pointer: string, view: JsonValue | null) => boolean;
 }
 
-/** A list of members of one tag a count reads, and of one kind when the members changed are (`kindOf`). */
 interface Counted {
   readonly list: string;
   readonly tag: string;
   readonly kind?: { readonly key: string; readonly value: string };
 }
 
-/** The list an element's `children` member sits in. */
 const listOf = (pointer: string): string | undefined =>
   /^(?<list>.+\/children)\/[^/]+$/u.exec(pointer)?.groups?.list;
 
-/** The members of a tag, and kind, in a list, in a view. */
 const memberCount = (view: JsonValue | null, { list, tag, kind }: Counted) => {
   const items = resolvePointer(view, list, "xml");
   return Array.isArray(items)
@@ -51,7 +45,6 @@ const memberCount = (view: JsonValue | null, { list, tag, kind }: Counted) => {
     : 0;
 };
 
-/** Whether the members of a tag in a list each hold a different value of a key, as Tiled's objects a free-form `type` (`well`, `door`, `gate`): a label of each, not a kind several share. */
 const eachOwn = (items: JsonValue, tag: string, key: string) => {
   const values = (Array.isArray(items) ? items : []).flatMap((item) =>
     isXmlElement(item) && item.name === tag ? [item.attributes[key]] : [],
@@ -59,7 +52,6 @@ const eachOwn = (items: JsonValue, tag: string, key: string) => {
   return values.length > 1 && new Set(values).size === values.length;
 };
 
-/** The attribute naming a member's kind, as Dia's `type="Flowchart - Box"`, which a selector can carry; none when `before`, its seed version, holds another, or when every member of its tag in `items`, its list, holds its own (`eachOwn`). */
 const kindOf = (member: JsonValue, items: JsonValue, before?: JsonValue) => {
   if (!isXmlElement(member)) return undefined;
   const key = Object.keys(member.attributes).find((name) =>
@@ -76,11 +68,9 @@ const kindOf = (member: JsonValue, items: JsonValue, before?: JsonValue) => {
     : { key, value };
 };
 
-/** A counted list's key, by its list, tag and kind. */
 const keyOf = ({ list, tag, kind }: Counted) =>
   JSON.stringify([list, tag, kind?.key, kind?.value]);
 
-/** Whether a list's element holds text of its own at either end, so its elements are runs of that text. */
 const mixed = ({ ends }: CountContext, list: string) =>
   [ends.baseline, ends.final].some((view) => {
     const owner = resolvePointer(
@@ -96,11 +86,9 @@ const mixed = ({ ends }: CountContext, list: string) =>
     );
   });
 
-/** The selector a count matches: the tag, and the kind of the members that changed, as `[name=dia:object][@type=Flowchart - Box]`, so a member of another kind, as a connector, does not count. */
 const matchingOf = ({ tag, kind }: Counted) =>
   `[name=${tag}]${kind === undefined ? "" : spellCondition({ prefix: "@", ...kind })}`;
 
-/** A count of a list's members of a tag at one end, as a `member_count` writes it, where both ends hold the list whole by name. */
 const countAt = (
   context: CountContext,
   counted: Counted,
@@ -126,14 +114,6 @@ const depth = ({ list }: Counted) => list.split("/").length;
 
 type EditedCount = Counted & { readonly seed: number; readonly end: number };
 
-/**
- * The innermost list holding the edited element that a pointer goes through
- * by a member with like siblings at both ends, a record rather than a field
- * of one (`recordOfField`), as Dia's boxes in their layer, not the
- * attributes of the box, or Glade's buttons in their button box, not the
- * dialog's children above them: what "nothing was added or removed" counts
- * for an edit inside one.
- */
 const editedList = (
   { ends }: CountContext,
   pointer: string,
@@ -146,7 +126,6 @@ const editedList = (
     const local = isXmlElement(member)
       ? (member.name.split(":").at(-1) ?? member.name)
       : "";
-    // A formatting run, as Scribus's ITEXT or SVG's tspan, is not the frame the count guards.
     if (/^(?:itext|tspan|span)$/iu.test(local)) continue;
     if (
       !isXmlElement(member) ||
@@ -167,16 +146,6 @@ const editedList = (
   return undefined;
 };
 
-/**
- * `member_count` checks and guards for a file's change. Where members were
- * added or removed, a check that the list holds the end's number of members
- * of their tag (`matchingOf`), which fails at the seed since that number
- * changed, at most two, the shallowest first. Where members were only
- * edited, a guard that the list holding the edited record (`editedList`)
- * holds as many as it did, which the end holds too. Never
- * for noise, runs of a text check, an element in mixed content, or a list a
- * selector cannot name whole at both ends.
- */
 export const draftCounts = (
   context: CountContext,
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
@@ -186,7 +155,6 @@ export const draftCounts = (
   const note = (pointer: string, view: JsonValue | null) => {
     const list = listOf(pointer);
     const value = resolvePointer(view, pointer, "xml");
-    // A member of an element a text check reads is a run of that text.
     if (
       list === undefined ||
       !isXmlElement(value) ||
@@ -206,7 +174,6 @@ export const draftCounts = (
     .flatMap((counted) => {
       const seed = memberCount(ends.baseline, counted);
       const end = memberCount(ends.final, counted);
-      // A lone member, as a style an app adds for a run, makes no list.
       return seed !== end && Math.max(seed, end) > 1
         ? (countAt(context, counted, end) ?? [])
         : [];
@@ -227,7 +194,6 @@ export const draftCounts = (
     )
       edited.set(keyOf(counted), counted);
   }
-  // A guard holds at both ends: an edit that also added or removed such a member makes none.
   const guards = [...edited.values()]
     .toSorted((left, right) => depth(left) - depth(right))
     .filter(({ seed, end }) => seed === end)

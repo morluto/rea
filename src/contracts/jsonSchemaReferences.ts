@@ -10,7 +10,6 @@ type SchemaObject = Readonly<Record<string, unknown>>;
 type Dialect = "draft-07" | "draft-2020-12";
 const referenceKeywords = ["$ref", "$dynamicRef", "$recursiveRef"] as const;
 
-/** A fragment's resource and URI base are distinct facts. */
 export interface JsonSchemaScope {
   readonly root: SchemaObject;
   readonly baseUri: string | undefined;
@@ -49,11 +48,6 @@ const dialectOf = (
         ? "draft-2020-12"
         : undefined;
 
-/**
- * The fragment of a reference into the current resource: a bare fragment, or
- * a URI whose resolution against the resource's absolute base names that same
- * resource. Other resources are external.
- */
 const sameResourceFragment = (
   reference: string,
   baseUri: string | undefined,
@@ -105,7 +99,6 @@ const enqueueSchemaChildren = (
   }
 };
 
-/** Per-projection scope ownership; no external resource loading or dynamic-reference evaluation. */
 export class JsonSchemaReferences {
   readonly rootScope: JsonSchemaScope;
   readonly #scopes = new WeakMap<
@@ -141,8 +134,6 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    // Index resources before consumers resolve anything, so later duplicate IDs
-    // cannot invalidate facts that have already escaped from the owner.
     const pending: { value: unknown; scope: JsonSchemaScope }[] = [
       { value: root as unknown, scope: this.rootScope },
     ];
@@ -245,8 +236,6 @@ export class JsonSchemaReferences {
         // An opaque or unknown URI base must not be replaced with a guessed scope.
       }
     }
-    // Empty/fragment IDs can alias a resource or be legacy anchors. Keep them
-    // unresolved rather than resetting the pointer root to that subschema.
     cached.set(parent, scope);
     return scope;
   }
@@ -269,8 +258,6 @@ export class JsonSchemaReferences {
     scope: JsonSchemaScope | undefined,
     reference: string,
   ): LocalReference {
-    // Re-check ambiguity before reading #resolved: a scope resolved during
-    // construction may later be marked ambiguous when a sibling ID collides.
     if (scope === undefined || this.enter(scope.root, scope) === undefined)
       return { kind: "unresolved", reason: "scope" };
     let cachedByRef = this.#resolved.get(scope);

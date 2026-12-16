@@ -237,7 +237,6 @@ describe("Ogg Opus headers", () => {
 
   it("reports a cut-off later page as truncated coverage after OpusHead", async () => {
     const whole = oggOpusFixture();
-    // First page is complete; the second page header is cut mid-way.
     const first = 27 + whole[26]! + whole[27]!;
     const result = await read("ogg-opus", whole.subarray(0, first + 10));
     expect(result.metadata).toMatchObject({
@@ -625,7 +624,6 @@ describe("RIFF XMA2 headers", () => {
 
   it("treats a partial trailing chunk header inside the RIFF form as incomplete", async () => {
     const whole = riffXma2Fixture(64);
-    // Shrink the declared RIFF size so the file ends mid-header after fmt.
     const bytes = Buffer.from(whole.subarray(0, 20 + 52 + 4));
     bytes.writeUInt32LE(bytes.length - 8, 4);
     const result = await read("riff-xma2", bytes);
@@ -704,21 +702,19 @@ describe("RIFF chunk framing", () => {
 
 describe("Bink 2 header offsets", () => {
   it("reads header words at the offsets FFmpeg's Bink demuxer uses", async () => {
-    // Known-answer header written field by field at absolute offsets, so it
-    // does not share the fixture builder's field order.
     const bytes = Buffer.alloc(48 + 3 * 4 + 0x20);
     bytes.write("KB2j", 0, "latin1");
     bytes.writeUInt32LE(bytes.length - 8, 4);
-    bytes.writeUInt32LE(2, 8); // frame count
-    bytes.writeUInt32LE(0x11, 12); // largest frame size
-    bytes.writeUInt32LE(0xdead_beef, 16); // unnamed word
-    bytes.writeUInt32LE(640, 20); // width
-    bytes.writeUInt32LE(360, 24); // height
-    bytes.writeUInt32LE(24_000, 28); // fps numerator
-    bytes.writeUInt32LE(1001, 32); // fps denominator
-    bytes.writeUInt32LE(0x10, 36); // video flags
-    bytes.writeUInt32LE(0, 40); // audio tracks
-    bytes.writeUInt32LE(0xffff_ffff, 44); // revision j extra word
+    bytes.writeUInt32LE(2, 8);
+    bytes.writeUInt32LE(0x11, 12);
+    bytes.writeUInt32LE(0xdead_beef, 16);
+    bytes.writeUInt32LE(640, 20);
+    bytes.writeUInt32LE(360, 24);
+    bytes.writeUInt32LE(24_000, 28);
+    bytes.writeUInt32LE(1001, 32);
+    bytes.writeUInt32LE(0x10, 36);
+    bytes.writeUInt32LE(0, 40);
+    bytes.writeUInt32LE(0xffff_ffff, 44);
     const result = await read("bink2", bytes);
     expect(result.metadata).toMatchObject({
       frame_count: 2,
@@ -785,7 +781,6 @@ describe("Bink 2 headers", () => {
       { maxDecodedSize: 4096, sampleRate: 48_000, flags: 0x3000, trackId: 7 },
       { maxDecodedSize: 2048, sampleRate: 22_050, flags: 0x1000, trackId: 9 },
     ];
-    // Revision h has no extra word: 44 + 12 * 2 tracks.
     const bytes = bink2Fixture(3, { revision: "h", tracks });
     const result = await read("bink2", bytes);
     expect(result.metadata).toMatchObject({
@@ -862,8 +857,6 @@ describe("Bink 2 headers", () => {
   });
 
   it("reports truncated when tables do not fit a matching declared size", async () => {
-    // 10 frames need a 44-byte offset table ending at 92; a 64-byte file whose
-    // size field matches still cannot hold that table.
     const bytes = bink2Fixture(10).subarray(0, 64);
     bytes.writeUInt32LE(bytes.length - 8, 4);
     const result = await read("bink2", bytes);
@@ -879,9 +872,6 @@ describe("Bink 2 headers", () => {
   });
 
   it("does not treat bytes past the declared end as audio track facts", async () => {
-    // Revision j places tracks at 48; one track needs bytes 48..60. A size field
-    // that ends the container at 48 leaves those bytes outside the declaration
-    // even when the physical file still holds them.
     const bytes = bink2Fixture(1, {
       revision: "j",
       tracks: [
@@ -1075,8 +1065,6 @@ describe("incomplete media asset headers", () => {
 
 describe("Ogg packet boundaries", () => {
   it("does not read OpusHead fields from the next packet on the page", async () => {
-    // Lacing [8, 11]: the first packet is only the 8-byte signature; the
-    // version, channel and rate bytes belong to a second packet.
     const fields = opusHeadPacket().subarray(8);
     const page = oggPage(
       0,
@@ -1098,8 +1086,6 @@ describe("Ogg packet boundaries", () => {
   });
 
   it("does not read the OpusTags vendor from the next packet on the page", async () => {
-    // A 12-byte OpusTags packet declares a 4-byte vendor, but the next bytes
-    // on its page are a separate packet.
     const short = opusTagsPacket(Buffer.from("enc!")).subarray(0, 12);
     const other = Buffer.from("enc!\0\0\0\0", "latin1");
     const bytes = Buffer.concat([

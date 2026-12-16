@@ -19,7 +19,6 @@ const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
 const TIME_BUDGET_MS = 240_000;
 
-/** Collect a bounded recent sample of completed CI and Release attempts. */
 export async function collectJobTimingsBatch({
   repository,
   outputDirectory = OUTPUT_DIRECTORY,
@@ -112,7 +111,6 @@ export async function collectJobTimingsBatch({
           continue;
         }
         if (createdAtMs < cutoffMs) continue;
-        // The run and attempt own a single output directory across both workflows.
         const key = `${run.id}-${run.run_attempt}`;
         if (attempts.has(key)) {
           manifest.errors.push({
@@ -204,7 +202,6 @@ export async function collectJobTimingsBatch({
   return await writeManifest(outputDirectory, manifest, started, now, env);
 }
 
-// A successful classifier upload identifies an actual cap-only candidate.
 function selectionShadowCost(jobs) {
   const classifier = jobs.find((job) => job.name === "Classify changes");
   if (

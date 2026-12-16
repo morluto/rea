@@ -36,14 +36,12 @@ describe("YaraXMatchOutputParser on recorded yr output", () => {
             rule: "Hello",
             tags: ["tag1", "tag2"],
             meta: [
-              // yr writes a string with escapes as bytes; valid UTF-8 is text.
               {
                 identifier: "author",
                 type: "string",
                 value: 'me "quoted" \\ back',
               },
               { identifier: "num", type: "integer", value: -42 },
-              // Beyond Number.MAX_SAFE_INTEGER, kept exact as decimal text.
               { identifier: "big", type: "integer", value: "9007199254740993" },
               { identifier: "flag", type: "boolean", value: true },
               { identifier: "nflag", type: "boolean", value: false },
@@ -196,7 +194,6 @@ describe("YaraXMatchOutputParser refuses output outside yr's record form", () =>
     ],
     [
       "an unsafe offset",
-      // Raw text: a number literal would round to 2^53 before encoding.
       record([
         rule({ strings: [{ identifier: "$a", offset: 0, match: "a" }] }),
       ]).replace('"offset":0', '"offset":9007199254740993'),
@@ -284,7 +281,6 @@ describe("yaraXMatchLength", () => {
   });
 
   it("reads the suffix only after the printed limit", () => {
-    // A short match whose bytes spell yr's suffix is not shortened.
     expect(yaraXMatchLength(" ... 5 more bytes", 512)).toBe(17);
     expect(yaraXMatchLength("ab ... 5 more bytes", 2)).toBe(7);
     expect(yaraXMatchLength("ab", 2)).toBe(2);
