@@ -1,38 +1,7 @@
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 
-const describeScopeUrl = (
-  rawUrl: string | undefined,
-  allowedOrigins: ReadonlySet<string>,
-): string | undefined => {
-  if (rawUrl === undefined) return undefined;
-  const parsed = URL.parse(rawUrl);
-  if (parsed === null) return "unrecognized URL";
-  switch (parsed.protocol) {
-    case "http:":
-    case "https:":
-      return allowedOrigins.has(parsed.origin)
-        ? parsed.origin
-        : "HTTP(S) origin outside allowed_origins";
-    case "chrome-error:":
-      return "Chrome navigation error";
-    case "about:":
-    case "blob:":
-    case "data:":
-    case "file:":
-      return `${parsed.protocol} document`;
-    default:
-      return "unsupported URL scheme";
-  }
-};
-
-export interface CdpScopeRefusalFrame {
-  readonly allowedOrigins: ReadonlySet<string>;
-  readonly observedUrl: string | undefined;
-  readonly unreachableUrl?: string | undefined;
-}
-
-/** Report a scope refusal without quoting URLs from outside the caller's scope. */
+/** Use only after a CDP document is known to be outside its HTTP(S) scope. */
 export const cdpOriginScopeRefusal = (
   operation: BrowserObservationOperation,
   options?: {
@@ -67,3 +36,34 @@ export const cdpOriginScopeRefusal = (
       "Select a document within allowed_origins, or explicitly adjust allowed_origins if that document is intended, then retry.",
   });
 };
+
+const describeScopeUrl = (
+  rawUrl: string | undefined,
+  allowedOrigins: ReadonlySet<string>,
+): string | undefined => {
+  if (rawUrl === undefined) return undefined;
+  const parsed = URL.parse(rawUrl);
+  if (parsed === null) return "unrecognized URL";
+  switch (parsed.protocol) {
+    case "http:":
+    case "https:":
+      return allowedOrigins.has(parsed.origin)
+        ? parsed.origin
+        : "HTTP(S) origin outside allowed_origins";
+    case "chrome-error:":
+      return "Chrome navigation error";
+    case "about:":
+    case "blob:":
+    case "data:":
+    case "file:":
+      return `${parsed.protocol} document`;
+    default:
+      return "unsupported URL scheme";
+  }
+};
+
+export interface CdpScopeRefusalFrame {
+  readonly allowedOrigins: ReadonlySet<string>;
+  readonly observedUrl: string | undefined;
+  readonly unreachableUrl?: string | undefined;
+}
