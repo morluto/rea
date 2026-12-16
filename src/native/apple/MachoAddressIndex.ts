@@ -132,9 +132,7 @@ export const indexFileOffsets = (
         { point: start + BigInt(mapping.size), delta, step: -1 },
       ];
     })
-    .sort((left, right) =>
-      left.point < right.point ? -1 : left.point > right.point ? 1 : 0,
-    );
+    .sort((left, right) => compareBigInt(left.point, right.point));
   const bounds = uniqueSorted(events.map((event) => event.point));
   const active = new Map<bigint, number>();
   const values: (bigint | null)[] = [];
@@ -169,9 +167,7 @@ export const indexCoveredRanges = (
       { point: range.address, step: 1 },
       { point: range.address + range.size, step: -1 },
     ])
-    .sort((left, right) =>
-      left.point < right.point ? -1 : left.point > right.point ? 1 : 0,
-    );
+    .sort((left, right) => compareBigInt(left.point, right.point));
   const bounds = uniqueSorted(events.map((event) => event.point));
   const values: boolean[] = [];
   let depth = 0;
