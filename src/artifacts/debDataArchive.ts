@@ -1,10 +1,16 @@
 import type { FileHandle } from "node:fs/promises";
-import { constants, zstdDecompressSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { constants, createZstdDecompress } from "node:zlib";
 
 import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { Budget } from "../domain/budget.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
+import {
+  ZstandardFramingError,
+  zstandardFrameChunks,
+} from "../domain/compression/zstandardFrameChunks.js";
 import { debArchiveCompressionFromName } from "../domain/deb/debPackage.js";
 import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -23,6 +29,8 @@ import {
   TarStreamEnded,
   type TrailingCarrierBytes,
 } from "./tar/TarByteStream.js";
+
+const DECODE_CHUNK_BYTES = 64 * 1024;
 
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
@@ -85,32 +93,69 @@ const mapXzFailure = (
   );
 };
 
-const expandZstdData = (
-  name: string,
-  bytes: Uint8Array,
+const expandZstdData = async (
+  member: DebDataMemberRange,
+  handle: FileHandle,
   maxBytes: number,
-): Uint8Array => {
+  signal: AbortSignal | undefined,
+): Promise<Uint8Array> => {
+  assertArtifactReadActive(signal);
+  const budget = new Budget(maxBytes);
+  const end = member.start + member.size;
+  const read = createExactArtifactRead("deb", handle, end, signal);
+  const input = Readable.from(
+    (async function* () {
+      for (
+        let offset = member.start;
+        offset < end;
+        offset += DECODE_CHUNK_BYTES
+      )
+        yield await read(offset, Math.min(DECODE_CHUNK_BYTES, end - offset));
+    })(),
+    { objectMode: false },
+  );
   try {
-    const decoded = zstdDecompressSync(bytes, {
-      maxOutputLength: Math.max(1, maxBytes),
-      params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
-    });
-    if (decoded.length > maxBytes)
-      throw debExpandedBytesLimitFailure(maxBytes, decoded.length);
-    return decoded;
+    return await pipeline(
+      input,
+      zstandardFrameChunks,
+      createZstdDecompress({
+        params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
+      }),
+      async (output) => {
+        const chunks: Buffer[] = [];
+        for await (const value of output) {
+          assertArtifactReadActive(signal);
+          const chunk = value as Buffer;
+          budget.charge(chunk.length, () =>
+            debExpandedBytesLimitFailure(maxBytes),
+          );
+          chunks.push(chunk);
+        }
+        assertArtifactReadActive(signal);
+        return Buffer.concat(chunks, budget.used);
+      },
+      signal === undefined ? {} : { signal },
+    );
   } catch (cause: unknown) {
+    assertArtifactReadActive(signal);
     if (cause instanceof ArtifactReaderFailure) throw cause;
-    const code = (cause as { readonly code?: unknown }).code;
-    if (code === "ERR_BUFFER_TOO_LARGE")
-      throw debExpandedBytesLimitFailure(maxBytes);
+    const code =
+      cause instanceof Error && "code" in cause
+        ? String(cause.code)
+        : undefined;
     if (code === "ZSTD_error_frameParameter_windowTooLarge")
       throw artifactFixedLimitFailure(
         DEB_ZSTD_WINDOW_CEILING,
-        `${name} requires a Zstandard decoder window above the fixed ${String(ZSTD_WINDOW_MAX_BYTES / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
+        `${member.name} requires a Zstandard decoder window above the fixed ${String(ZSTD_WINDOW_MAX_BYTES / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
         "memory",
         { cause },
       );
-    throw malformedArtifact("deb", errorMessage(cause), { cause });
+    if (
+      cause instanceof ZstandardFramingError ||
+      code?.includes("ZSTD") === true
+    )
+      throw malformedArtifact("deb", errorMessage(cause), { cause });
+    throw cause;
   }
 };
 
@@ -170,7 +215,7 @@ const expandGzipData = async (
   try {
     const chunks: Buffer[] = [];
     for (;;) {
-      const chunk = await stream.read(64 * 1024, signal);
+      const chunk = await stream.read(DECODE_CHUNK_BYTES, signal);
       if (chunk.length === 0) break;
       chunks.push(chunk);
     }
@@ -204,12 +249,12 @@ export const expandDebDataArchive = async (
 ): Promise<ExpandedDebDataArchive> => {
   if (compression === "gzip")
     return expandGzipData(member, handle, maxBytes, signal);
+  if (compression === "zstd")
+    return { bytes: await expandZstdData(member, handle, maxBytes, signal) };
   const { name, start, size } = member;
   if (size > maxBytes) throw debExpandedBytesLimitFailure(maxBytes, size);
   const read = createExactArtifactRead("deb", handle, start + size, signal);
   const bytes = await read(start, size);
-  if (compression === "zstd")
-    return { bytes: expandZstdData(name, bytes, maxBytes) };
   if (compression === "xz")
     return { bytes: await expandXzData(name, bytes, maxBytes, signal) };
   throw unsupportedArtifact(

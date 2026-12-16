@@ -417,7 +417,7 @@ it.each([
   },
 );
 
-it("charges gzip plaintext equally across encodings and retains the selected entry", async () => {
+it("charges decoded tar bytes equally across gzip and Zstandard encodings", async () => {
   const payload = Buffer.from("package documentation", "utf8");
   const block = Buffer.alloc(512);
   payload.copy(block);
@@ -430,13 +430,25 @@ it("charges gzip plaintext equally across encodings and retains the selected ent
   const compressed = gzipSync(tar);
   expect(stored.length).toBeGreaterThan(tar.length);
   expect(compressed.length).toBeLessThan(tar.length);
-  for (const [index, gzip] of [compressed, stored].entries()) {
+  const zstd = zstdCompressSync(tar);
+  const metadata = Buffer.alloc(8 + tar.length);
+  metadata.writeUInt32LE(0x184d2a50, 0);
+  metadata.writeUInt32LE(tar.length, 4);
+  const paddedZstd = Buffer.concat([metadata, zstd]);
+  expect(paddedZstd.length).toBeGreaterThan(tar.length);
+  const encodings = [
+    { name: "data.tar.gz", bytes: compressed },
+    { name: "data.tar.gz", bytes: stored },
+    { name: "data.tar.zst", bytes: zstd },
+    { name: "data.tar.zst", bytes: paddedZstd },
+  ];
+  for (const [index, { name, bytes }] of encodings.entries()) {
     const packageBytes = Buffer.concat([
-      buildDebArchive("data.tar.gz", gzip),
+      buildDebArchive(name, bytes),
       arMember("metadata", "following ar member"),
     ]);
     const path = await createTestTempFile(
-      "rea-deb-gzip-budget-",
+      "rea-deb-compressed-budget-",
       `example-${String(index)}.deb`,
       packageBytes,
     );
