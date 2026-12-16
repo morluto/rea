@@ -380,7 +380,7 @@ const renderTable = (
 
 const markdownCell = (value: unknown): string =>
   value !== null && typeof value === "object"
-    ? JSON.stringify(value)
+    ? stringifyJson(value)
     : value === undefined
       ? ""
       : String(value);

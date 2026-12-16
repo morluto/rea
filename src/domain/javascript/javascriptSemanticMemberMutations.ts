@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { builtinResourceReleases } from "./javascriptBuiltinResourceMethods.js";
 import * as t from "@babel/types";
@@ -2832,17 +2833,16 @@ const storedSourceNodes = (
 ): ReadonlySet<t.Node> => {
   const nodes = new Set<t.Node>();
   const pending: IterationSourceValue[] = [];
-  for (const source of sources)
-    pending.push(
-      source,
-      ...(source.fallbackSources ?? []),
-      ...(source.requiredSources ?? []),
-    );
+  for (const source of sources) {
+    pending.push(source);
+    if (source.fallbackSources) appendAll(pending, source.fallbackSources);
+    if (source.requiredSources) appendAll(pending, source.requiredSources);
+  }
   for (let cursor = 0; cursor < pending.length; cursor++) {
     const value = pending[cursor];
     if (value === undefined || nodes.has(value.node)) continue;
     nodes.add(value.node);
-    pending.push(...(value.iterationSources ?? []));
+    if (value.iterationSources) appendAll(pending, value.iterationSources);
   }
   return nodes;
 };

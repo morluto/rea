@@ -19,6 +19,7 @@ import {
   callRenewal,
   unexplainedRenewals,
   renewedUuids,
+  renewedRule,
 } from "./environmentStateWriteGenerated.js";
 import {
   classifyWrite,
@@ -1352,3 +1353,24 @@ it.each([
     expect(body.accepted.includes("dateEnd")).toBe(editable);
   },
 );
+
+it("checks peer ownership only for a possible UUID renewal", () => {
+  let reads = 0;
+  const peer = {
+    get tasks() {
+      reads++;
+      return steps(2);
+    },
+  };
+  expect(
+    renewedRule("tasks", { before: steps(1), after: [] }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBe(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(2) }, [peer]),
+  ).toBeUndefined();
+  expect(reads).toBeGreaterThan(0);
+  expect(
+    renewedRule("tasks", { before: steps(1), after: steps(3) }, [peer]),
+  ).toMatchObject({ rule: "renewed", field: "tasks" });
+});
