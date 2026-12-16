@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   artifactContainerIntegrityDetails,
@@ -597,7 +598,7 @@ const digestArtifactEntry = async (
           cause,
           `signing explanation for ${logicalPath}`,
         );
-        if (context.signal?.aborted === true)
+        if (isAborted(context.signal))
           throw ArtifactReaderFailure.withCleanup(
             new ArtifactReaderFailure(
               "cancelled",

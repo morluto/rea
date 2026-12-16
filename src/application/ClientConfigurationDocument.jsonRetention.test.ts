@@ -218,3 +218,27 @@ it("retains wide launcher metadata and updates only the last command", () => {
     source.replace('"old-rea"', '"new-rea"'),
   );
 });
+
+it.each(["object", "array"])(
+  "retains unrelated source tokens across a wide %s child edit",
+  (parent) => {
+    const count = 131_072;
+    const wrap = (values: number[]) =>
+      parent === "object" ? { values } : [values];
+    const original = JSON.stringify(wrap(Array<number>(count).fill(0)));
+    const replacement = wrap(Array<number>(count).fill(1));
+    const source = `{"opaque":9007199254740993,"mcpServers":{"rea":{"command":"rea","data":${original}}}}`;
+    const parsed = expectResultValue(parseClientConfiguration(source, "json"));
+    const edited = withClientServers(
+      parsed,
+      { rea: { command: "rea", data: replacement } },
+      HOST_PLATFORM.platform,
+    );
+    const result = serializeClientConfiguration(edited, "json", source, [
+      clientServerPath(parsed, "rea"),
+    ]);
+    expect(expectResultValue(result)).toBe(
+      source.replace(original, JSON.stringify(replacement)),
+    );
+  },
+);

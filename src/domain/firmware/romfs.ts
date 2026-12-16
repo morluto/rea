@@ -1,3 +1,4 @@
+import { hasControlCharacter } from "../controlCharacter.js";
 import { win32 } from "node:path";
 
 import type {
@@ -167,14 +168,6 @@ interface PendingDirectory {
 
 const formatHex32 = (value: number): string =>
   `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
-
-const hasControlCharacter = (name: string): boolean => {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
 
 const isUnsafeSegment = (name: string): boolean =>
   name.length === 0 ||

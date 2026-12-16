@@ -28,7 +28,6 @@ it.each([new RangeError("unexpected range"), new TypeError("unexpected type")])(
   },
 );
 
-// The metadata target is already bound, so losing it is a change to that artifact rather than a new input error.
 it.each(["integrity", "path"] as const)(
   "reports a %s source-read refusal as a change to the bound target, not a provider failure",
   (reason) => {

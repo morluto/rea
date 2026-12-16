@@ -322,9 +322,6 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
     await writeFile(join(root, "z.txt"), "unchanged");
     const scenario = {
       executable: process.execPath,
-      // Delete the known file and overflow the remaining directory capacity.
-      // Incomplete enumeration still cannot prove its absence, regardless of
-      // which new entry the filesystem returns first.
       arguments: [
         "-e",
         "const fs=require('node:fs');fs.unlinkSync('z.txt');fs.writeFileSync('a.txt','added');fs.writeFileSync('b.txt','added');",
@@ -520,8 +517,6 @@ itWithCaptureCapability.each(["cli", "mcp"] as const)(
   "observes absence when selected roots lose their directory ancestor through %s",
   async (adapter) => {
     const runCapture = adapter === "cli" ? captureViaCli : captureViaMcp;
-    // A non-directory ancestor proves that no entry exists below it, for an
-    // initially absent root and through a symlink to a regular file alike.
     for (const replacement of [
       "fs.writeFileSync('state','regular file');",
       "fs.writeFileSync('target','regular file');fs.symlinkSync('target','state');",
@@ -595,8 +590,6 @@ it
       });
       const capture = parseProcessCapture(evidence.normalized_result);
       expect(capture.exit).toMatchObject({ code: 0, reason: "exited" });
-      // A denied lookup is not absence: the observed file's fate stays
-      // unknown, and each affected root records why it is incomplete.
       expect(capture.filesystem_effects).toEqual(
         ["root_0:.", "root_2:."].map((path) =>
           expect.objectContaining({

@@ -200,9 +200,6 @@ describe("lazy CLI execution", () => {
   processTest(
     "rejects each registrar's command the same way in a fresh lazy process",
     async ({ processes }) => {
-      // In-process comparisons share every module the complete CLI imported.
-      // A fresh process loads only the selected registrar, so it exposes one
-      // that relies on another module's import-time setup.
       const recorded = await recordedRegistrations();
       const firstNames = new Map<string, string>();
       for (const [name, id] of Object.entries(recorded))
@@ -212,7 +209,6 @@ describe("lazy CLI execution", () => {
       );
       const home = await createTestTempDirectory("rea-cli-lazy-fresh-");
       const complete = createCli(ENVIRONMENT);
-      // An unknown option is rejected before any command handler runs.
       const invocation = (name: string) => [
         name,
         "--rea-test-unknown-option",
@@ -250,7 +246,6 @@ describe("lazy CLI execution", () => {
             diagnostics.set(name, diagnostic);
           }),
         );
-      // The in-process fixture restores shared process.exitCode after each call.
       for (const name of names) {
         const expected = await serveInProcessCli(complete, invocation(name));
         expect(expected.exitCode, name).toBe(1);

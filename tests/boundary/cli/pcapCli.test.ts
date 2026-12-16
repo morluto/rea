@@ -12,7 +12,6 @@ import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
 it.each([
   ["inspect-pcap-client"],
   ["inspect-pcap-capture", "/nonexistent/capture.pcap"],
-  // The CLI resolves a relative capture against its working directory.
   ["inspect-pcap-capture", "nonexistent/capture.pcap"],
 ])("%s reports the first unmet prerequisite", async (...argv) => {
   const result = await serveCli([...argv, "--json"], {

@@ -11,7 +11,6 @@ const environment = {
   REA_ANALYSIS_PROVIDER: "auto",
 } as const;
 
-/** Copy a host program to serve as the evidence-identity artifact. */
 const evidenceTarget = async () => {
   const path = join(await createTestTempDirectory("rea-demangle-"), "tool");
   await copyFile("/usr/bin/true", path);
@@ -85,7 +84,6 @@ describe("Swift demangling CLI with line-terminator characters", () => {
           message: expect.stringMatching(/\S/),
         }),
       );
-      // Piped stdout must stay compact; Incur's Formatter always indents.
       expect(result.stdout).not.toContain("\n  ");
       expect(result.stdout).toBe(`${JSON.stringify(result.json)}\n`);
     },

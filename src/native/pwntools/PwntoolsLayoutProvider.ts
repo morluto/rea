@@ -12,7 +12,6 @@ import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import type { BinaryLayoutPort } from "../../ports/binaryDiagnostics/BinaryLayoutPort.js";
 import type { z } from "zod";
 
-/** ELF-specific projection around the shared owned pwntools decoder boundary. */
 export class PwntoolsLayoutProvider
   extends PwntoolsDecoder<
     InspectBinaryLayoutInput,

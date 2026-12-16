@@ -23,7 +23,6 @@ export const bigLstat = (path: string): Promise<BigIntStats> =>
 export const noFollowOpenSupported = (): boolean =>
   Number.isSafeInteger(constants.O_NOFOLLOW) && constants.O_NOFOLLOW !== 0;
 
-/** A directory's identity admission: its metadata, or why it was refused. */
 export type DirectoryValidation =
   | { readonly ok: true; readonly stats: BigIntStats }
   | {

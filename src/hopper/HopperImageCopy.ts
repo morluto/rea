@@ -18,7 +18,6 @@ export interface HopperImageCopyOptions {
 }
 const defaultFileSystem: HopperImageCopyFileSystem = { open };
 
-/** Bind ordinary executable opens to the selected digest before Hopper sees a path. */
 export const prepareHopperExecutableImage = async (
   sourcePath: string,
   sourceSha256: string,
@@ -84,7 +83,6 @@ interface HopperImageCopyFinalization {
   readonly retained: readonly HopperImageCleanupAttempt[];
 }
 
-/** Own source/output handles and copy finalization for every prepared executable layout. */
 export const copyHopperSource = async (options: {
   readonly sourcePath: string;
   readonly destination: string;

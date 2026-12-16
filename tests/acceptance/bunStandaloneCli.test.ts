@@ -202,7 +202,6 @@ cliTest(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("bun-standalone");
-    // The ELF carrier's readers follow the package reader.
     expectCarrierProbes(inspection.next_probes, "elf", ["extract_artifact"]);
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")

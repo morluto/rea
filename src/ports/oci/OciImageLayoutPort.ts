@@ -9,7 +9,6 @@ import type {
 } from "../../domain/oci/imageLayout.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable directory read of an OCI image layout, independent of a registry. */
 export interface OciImageLayoutPort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

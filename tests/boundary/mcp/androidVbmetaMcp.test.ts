@@ -44,7 +44,10 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
     const reply = await call("inspect_artifact", {});
     const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
-    expect(inventory.coverage.status).toBe("complete");
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(inventory.limitations.join(" ")).toContain(
+      `4 byte(s) starting at offset ${String(bytes.length - 4)}`,
+    );
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: ".",
@@ -63,7 +66,6 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
       throw new Error("Expected vbmeta root metadata");
     const summary = await call("inspect_artifact", { detail: "summary" });
     expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-    // The strict summary schema rejects a retained descriptor array.
     const summaryRoot = androidVbmetaSummaryMetadataSchema.parse(
       z
         .object({ summary: z.object({ root_format_metadata: z.unknown() }) })
@@ -105,6 +107,28 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
     }
     expect((await readFile(path)).equals(bytes)).toBe(true);
     await call("close_binary", {});
+    for (const trailing of [Buffer.alloc(0), Buffer.alloc(4096)]) {
+      const padded = Buffer.concat([bytes.subarray(0, -4), trailing]);
+      await writeFile(path, padded);
+      const opened = await call("open_binary", { path });
+      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+      const inspection = evidenceResult(
+        await call("inspect_artifact", {}),
+        artifactInspectionResultSchema,
+      );
+      const inventory = inspection.substeps[0]!.evidence.normalized_result;
+      expect(inventory.coverage.status).toBe("complete");
+      expect(
+        inventory.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      ).toMatchObject({
+        kind: "android-vbmeta",
+        trailing_bytes: trailing.length,
+        public_key_sha256: sha256Hex(SAMPLE_PUBLIC_KEY),
+        descriptor_failure: null,
+      });
+      expect((await call("close_binary", {})).isError).not.toBe(true);
+    }
   } finally {
     if (outputRoot !== undefined)
       await rm(outputRoot, { recursive: true, force: true });

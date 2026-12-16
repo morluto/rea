@@ -431,7 +431,6 @@ describe("discriminated union input issue projection", () => {
     ]);
     const input = { kind: "node-id", match: "invalid_match" };
     const projected = projectRejectedInput(schema, input);
-    // Should narrow to node-id branch only, ignoring missing 'route' from branch 2
     expect(projected).toEqual([
       {
         path: ["match"],
@@ -454,7 +453,6 @@ describe("discriminated union input issue projection", () => {
     ]);
     const input = { kind: "node", node_id: "jag_node_1" };
     const projected = projectRejectedInput(schema, input);
-    // Should NOT emit missing value, unknown node_id, or missing endpoint from non-matching branches
     expect(projected).toEqual([
       {
         path: ["kind"],
@@ -495,7 +493,6 @@ describe("discriminated union input issue projection", () => {
       { path: ["id"], reason: "missing_argument", expected: "string" },
       { path: ["endpoint"], reason: "unknown_argument" },
     ]);
-    // A field only the other alternative declares still selects it.
     expect(
       projectRejectedInput(schema, { detail: "bogus", operations: "q" }),
     ).toEqual([
@@ -540,7 +537,6 @@ describe("discriminated union input issue projection", () => {
         message: "Provide before and after, or left and right.",
       },
     ]);
-    // Another failure selects the alternative the input chose instead.
     expect(
       projectRejectedInput(schema, {
         sources: { members: 1 },
@@ -585,7 +581,6 @@ describe("discriminated union input issue projection", () => {
     expect(
       project({ left: "c", right: "d", rules: "e", before: "a", after: "b" }),
     ).toEqual([conflict]);
-    // The argument sets are charged against a bounded response allowance.
     const input = { pair: { before: "a", after: "b", left: "c", right: "d" } };
     const parsed = schema.safeParse(input);
     if (parsed.success) throw new Error("expected invalid input");
@@ -595,11 +590,9 @@ describe("discriminated union input issue projection", () => {
     expect(
       projectFlattenedIssueGroups(parsed.error.issues, input, 700),
     ).toBeUndefined();
-    // An argument no alternative declares stays an unknown argument.
     expect(project({ before: "a", after: "b", extra: "c" })).toEqual([
       { path: ["pair", "extra"], reason: "unknown_argument" },
     ]);
-    // An incomplete second set selects the complete one and refuses the rest.
     expect(project({ before: "a", after: "b", left: "c" })).toEqual([
       { path: ["pair", "left"], reason: "unknown_argument" },
     ]);

@@ -166,7 +166,12 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
   const fixture = await createFixture([
     { workflow_runs: [run] },
     { workflow_runs: [] },
-    [{ jobs }],
+    [
+      {
+        total_count: jobs.length,
+        jobs: jobs.map((job, index) => ({ ...job, id: index + 1 })),
+      },
+    ],
   ]);
   await runBatch(fixture);
   const manifest = await readBatchManifest(fixture.outputDirectory);
@@ -305,8 +310,10 @@ function completedJobs(
 ) {
   return [
     {
+      total_count: 1,
       jobs: [
         {
+          id: 1,
           run_id: runId,
           run_attempt: attempt,
           name,

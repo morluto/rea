@@ -7,8 +7,6 @@ import { Budget } from "../../domain/budget.js";
 
 const DW_AT_LOW_PC = 0x11;
 const DW_FORM_IMPLICIT_CONST = 0x21;
-// Admit one maximally sized table, including attribute terminators and its
-// final zero code. Cache eviction never replenishes this parsing allowance.
 const MAX_ABBREV_PARSE_STEPS =
   MAX_DWARF_ABBREV_ENTRIES * (MAX_DWARF_ABBREV_ATTRIBUTES + 2) + 1;
 
@@ -39,17 +37,11 @@ export type DwarfAbbrevTable =
   | {
       readonly kind: "ok";
       readonly entries: ReadonlyMap<number, DwarfAbbrevEntry>;
-      /** Section offset just past this table's terminating code. */
       readonly end: number;
     }
   | { readonly kind: "malformed"; readonly message: string }
   | { readonly kind: "budget"; readonly message: string };
 
-/**
- * Parse abbreviation tables. Failures are cached with successes. Retention is
- * bounded by eviction. A shared work allowance bounds reparsing across
- * evictions and failed tables; exhaustion produces an explicit budget result.
- */
 export class DwarfAbbrevCache {
   readonly #cache = new Map<number, DwarfAbbrevTable>();
   readonly #work: AbbrevWorkBudget = { remaining: MAX_ABBREV_PARSE_STEPS };
@@ -63,7 +55,6 @@ export class DwarfAbbrevCache {
   get(offset: number): DwarfAbbrevTable {
     const cached = this.#cache.get(offset);
     if (cached !== undefined) {
-      // Refresh LRU recency so hot shared abbreviation tables stay resident.
       this.#cache.delete(offset);
       this.#cache.set(offset, cached);
       return cached;
@@ -89,7 +80,6 @@ export class DwarfAbbrevCache {
     return parsed;
   }
 
-  /** True when the section is one table, which every unit must then select. */
   holdsOneTable(): boolean {
     const first = this.get(0);
     return first.kind === "ok" && first.end === this.bytes.length;

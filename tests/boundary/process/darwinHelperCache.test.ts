@@ -38,7 +38,6 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
-/** One cache over fixture sources and toolchain, plus a helper to publish. */
 const fixtureCache = async (
   prefix: string,
   { rootParent = "cache", stalledLookups = false } = {},
@@ -77,7 +76,6 @@ it.skipIf(!posix)(
     const keys = [await missKey(fixture.create())];
     await writeFile(fixture.source, "// helper source v2\n");
     keys.push(await missKey(fixture.create()));
-    // An in-place compiler or SDK update keeps paths but changes identity.
     await writeFile(fixture.xcrun.swiftc, "compiler v2 (longer)");
     keys.push(await missKey(fixture.create()));
     const later = new Date(Date.now() + 60_000);
@@ -128,7 +126,6 @@ it.skipIf(!posix)(
       expect(await fixture.create().lookup(), name).toEqual({
         kind: "unavailable",
       });
-      // Removal could race another process that verified this path.
       expect(await exists(join(fixture.root, key)), name).toBe(true);
       await chmod(join(fixture.root, key), 0o700);
       await rm(join(fixture.root, key), { recursive: true, force: true });
@@ -157,7 +154,6 @@ it.skipIf(!posix)(
     );
     expect(await readdir(loose.root)).toEqual([]);
 
-    // Another user could rename the verified entry out of a shared parent.
     const shared = await fixtureCache("rea-helper-cache-shared-parent-", {
       rootParent: "shared/cache",
     });
@@ -229,7 +225,6 @@ it("shares a helper only for the default toolchain and an absolute home", () => 
       ...overrides,
     });
   expect(select({})).toBe("/Users/analyst/Library/Caches/rea/process-helper");
-  // An empty module cache setting keeps the default, as documented.
   expect(select({ moduleCachePath: "" })).toBe(
     "/Users/analyst/Library/Caches/rea/process-helper",
   );
@@ -240,7 +235,6 @@ it("shares a helper only for the default toolchain and an absolute home", () => 
 });
 
 it("keeps the caller's home path segments instead of normalizing them", () => {
-  // A symlink followed by `..` must resolve on the filesystem, not lexically.
   expect(defaultDarwinHelperCacheDirectory("/Users/analyst/link/../home")).toBe(
     "/Users/analyst/link/../home/Library/Caches/rea/process-helper",
   );
@@ -366,7 +360,6 @@ it
           _tag: "ProcessOwnershipInspectionCancelled",
           reason,
         });
-      // Cancellation wins while both commands are held past their acknowledgement.
       expect(performance.now() - cancelledAt).toBeLessThan(5_000);
       expect(await xcrun.compilations()).toBe(0);
     } finally {
@@ -384,7 +377,6 @@ it("rejects only ACL entries that allow another principal to write", () => {
     [" 0: FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE allow write,append", true],
     [" 1: user:nobody inherited allow add_file,file_inherit", true],
   ] as const;
-  // Default macOS deny-delete entries must leave the cache available.
   for (const [entry, writable] of cases) {
     const listing = `drwx------+ 3 analyst  staff  96 31 Oct 09:00 /Users/analyst/x\n${entry}\n`;
     expect(aclListingGrantsWrite(listing), entry).toBe(writable);
@@ -427,7 +419,6 @@ it.skipIf(!onDarwin)(
       const cache = fixture.create();
       const key = await missKey(cache);
       expect(await cache.publish(key, fixture.compiled), name).toBeDefined();
-      // The default home ACL keeps sharing.
       await execFileAsync("/bin/chmod", [
         "+a",
         "group:everyone deny delete",
@@ -525,9 +516,7 @@ it.skipIf(!posix)(
     const second = create();
     try {
       expect(await second.prepare()).toBe(shared);
-      // The verified copy is refused at launch, as on a noexec volume.
       await chmod(shared, 0o600);
-      // Concurrent reads that both launched the shared copy both fall back.
       const reads = await Promise.all([
         second.read([fixtureProcess]),
         second.read([fixtureProcess]),
@@ -616,7 +605,6 @@ it.skipIf(!onDarwin)(
     expect(others).toEqual([]);
     const helper = join(cacheRoot, key ?? "", "reader");
     const published = await stat(helper);
-    // A compile would need a per-run root under TMPDIR; deny it.
     const noTemporary = join(home, "no-temporary");
     await mkdir(noTemporary, { mode: 0o500 });
     vi.stubEnv("TMPDIR", noTemporary);

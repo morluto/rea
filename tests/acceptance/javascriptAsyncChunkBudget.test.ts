@@ -11,8 +11,6 @@ import { cliTest } from "../support/cli/cliFixture.js";
 cliTest(
   "reports the complete-fact ceiling for wide async chunk metadata",
   async ({ cli }) => {
-    // This bounded public control exceeds the complete-fact allowance. The
-    // forked boundary regression separately owns call-argument capacity.
     const { source } = javascriptAsyncChunkCapacity(50_000);
     const root = await createTestTempDirectory("rea-async-chunk-budget-");
     await writeFile(join(root, "entry.cjs"), source);
@@ -31,7 +29,6 @@ cliTest(
         "--json",
       ],
     });
-    // Analysis retains the interrupted file rather than failing the command.
     expect(response.exitCode, `${response.stdout}\n${response.stderr}`).toBe(0);
     const result = javascriptApplicationAnalysisResultSchema.parse(
       parseEvidence(response.json).normalized_result,
