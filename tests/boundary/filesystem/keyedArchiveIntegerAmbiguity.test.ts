@@ -60,7 +60,6 @@ const fixture = async (scenario: (typeof scenarios)[number]) => {
       trailer + 8,
     );
   } else if (scenario === "binary-integer-collision") {
-    // Two int64 objects that round to the same number as an integral real.
     bytes = Buffer.from(
       buildBinary({
         ...source,
@@ -132,7 +131,6 @@ const verify = (
     expect(fields.second).toBe(9007199254740992);
     expect(precisionNote).toBe(true);
   } else if (scenario === "binary-integer-collision") {
-    // Each binary integer object holds its exact value, so neither is ambiguous.
     expect(fields.first).toEqual({
       $plist_type: "integer",
       decimal: "9007199254740992",
