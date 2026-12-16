@@ -781,3 +781,41 @@ it("retains an explicit alias budget so the recorded parameters rerun unchanged"
     await resources.close();
   }
 });
+
+it("keeps JSON Evidence identity independent of the YAML alias budget", async () => {
+  const doc = JSON.stringify({
+    openapi: "3.0.4",
+    info: { title: "Owned API", version: "1" },
+    paths: { "/a": { get: { operationId: "a" } } },
+  });
+  const root = await createTestTempDirectory("rea-api-contract-json-");
+  const path = join(root, "contract.json");
+  await writeFile(path, doc);
+  const resources = new ArtifactResourceScope();
+  try {
+    const imported = await inspectApiContractEvidence(
+      { path, detail: "complete" },
+      resources,
+    );
+    const withBudget = await inspectApiContractEvidence(
+      { path, detail: "complete", max_alias_expansions: 27 },
+      resources,
+    );
+    expect(imported.ok).toBe(true);
+    expect(withBudget.ok).toBe(true);
+    if (!imported.ok || !withBudget.ok) return;
+    const recorded = imported.value.parameters as Record<string, unknown>;
+    expect(recorded.format).toBe("openapi-json");
+    expect(recorded).not.toHaveProperty("max_alias_expansions");
+    expect(withBudget.value.evidence_id).toBe(imported.value.evidence_id);
+    const rerun = await inspectApiContractEvidence(
+      { ...recorded, path },
+      resources,
+    );
+    expect(rerun.ok).toBe(true);
+    if (rerun.ok)
+      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
+  } finally {
+    await resources.close();
+  }
+});
