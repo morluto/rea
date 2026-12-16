@@ -693,6 +693,8 @@ it("rejects incomplete live job evidence after a collector miss", async () => {
       token: "fixture-token",
       apiRequest: async () => page,
     });
-    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow();
+    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(
+      /total_count|duplicate job IDs|different workflow run or attempt/u,
+    );
   }
 });
