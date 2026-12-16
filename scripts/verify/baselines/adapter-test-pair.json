@@ -1,5 +1,4 @@
 {
-  "tests/acceptance/androidBootImageCli.test.ts + tests/boundary/mcp/androidBootImageMcp.test.ts": 1,
   "tests/acceptance/androidOtaPayloadCli.test.ts + tests/boundary/mcp/androidOtaPayloadMcp.test.ts": 1,
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
   "tests/acceptance/appleIpsCli.test.ts + tests/boundary/mcp/appleIpsMcp.test.ts": 1,
