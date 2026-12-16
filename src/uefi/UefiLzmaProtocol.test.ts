@@ -103,3 +103,19 @@ it("reports incomplete frames when disposed before the worker exit is observed",
     close();
   }
 });
+
+it("cancels a stalled frame without waiting for more worker bytes", async () => {
+  const { reader, close } = await openReader();
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  try {
+    const pending = reader.readExact(4, { signal: controller.signal });
+    const reason = new Error("stop stalled frame");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  } finally {
+    close();
+  }
+});
