@@ -91,6 +91,21 @@ describe("browser process startup", () => {
     });
   });
 
+  it("ignores nondecimal DevTools port text", async () => {
+    const activePortPath = join(await temporaryRoot(), "DevToolsActivePort");
+    await writeFile(activePortPath, "1e3\n/devtools/browser/fixture");
+    await expect(
+      waitForBrowserDevtoolsPort({
+        child: new ChildProcess(),
+        executable: process.execPath,
+        activePortPath,
+        stderr: () => "",
+        timeoutMs: 50,
+        pollIntervalMs: 5,
+      }),
+    ).rejects.toMatchObject({ failure: "timeout" });
+  });
+
   it("reports bounded timeout diagnostics", async () => {
     await expect(
       waitForBrowserDevtoolsPort({
