@@ -530,20 +530,21 @@ const released = (body: WriteBody, read: ReadonlySet<string>): WriteBody => {
     ({ member, sent }) => read.has(member) && emptyReference(sent, sent),
   );
   if (freed.length === 0) return body;
+  const releasedEntries = new Set(freed);
+  const blankMembers = new Set(body.blank?.map(({ member }) => member));
+  const acceptedMembers = new Set(body.accepted);
   return {
     ...body,
-    fixed: body.fixed.filter((entry) => !freed.includes(entry)),
+    fixed: body.fixed.filter((entry) => !releasedEntries.has(entry)),
     blank: [
       ...(body.blank ?? []),
-      ...freed.filter(
-        ({ member }) => !body.blank?.some((entry) => entry.member === member),
-      ),
+      ...freed.filter(({ member }) => !blankMembers.has(member)),
     ],
     accepted: [
       ...body.accepted,
       ...freed
         .map(({ member }) => member)
-        .filter((member) => !body.accepted.includes(member)),
+        .filter((member) => !acceptedMembers.has(member)),
     ],
   };
 };
