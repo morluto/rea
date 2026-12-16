@@ -46,7 +46,10 @@ import {
 
 import { CDP_ELECTRON_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  providerCleanupErrorFromFailures,
+} from "../domain/analysisErrorCleanup.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -148,10 +151,10 @@ export class CdpElectronProvider implements ElectronObservationPort {
         "list_electron_targets",
         { signal: options.signal, owner: this.#owner },
       );
+      discovery = endpoint.discovery;
       // Listing needs only discovery, so a browser socket closes here.
       if (endpoint.connection !== undefined)
         await this.#owner.finish(endpoint.connection);
-      discovery = endpoint.discovery;
       throwIfElectronOperationCancelled(
         options.signal,
         "list_electron_targets",
@@ -246,14 +249,23 @@ export class CdpElectronProvider implements ElectronObservationPort {
         },
       );
       if (fileFailure !== undefined) return err(fileFailure);
+      const failure = providerError(cause, "list_electron_targets");
+      if (options.signal?.aborted !== true) return err(failure);
+      const cancellation = cancelledBy(
+        "list_electron_targets",
+        options.signal,
+        {
+          diagnostics: { completed_prefix: completedPrefix },
+        },
+      );
       return err(
-        options.signal?.aborted === true
-          ? cancelledBy("list_electron_targets", options.signal, {
-              diagnostics: {
-                completed_prefix: completedPrefix,
-              },
-            })
-          : providerError(cause, "list_electron_targets"),
+        failure.cleanupIncomplete
+          ? analysisErrorWithCleanupDependencies(
+              cancellation,
+              failure,
+              "list_electron_targets",
+            )
+          : cancellation,
       );
     }
   }
