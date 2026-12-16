@@ -18,7 +18,9 @@ import { cleanupOwnedProcessGroup } from "../../dist/process/ProcessOwnership.js
 import {
   observeProcessStartIdentity,
   observeProcessStartIdentityExit,
+  systemProcessOwnershipHost,
 } from "../../dist/process/ProcessOwnershipObservation.js";
+import { readProcessRunToken } from "../../dist/process/ProcessRunTokenObservations.js";
 
 test("retains bounded producer diagnostics and a nonzero process outcome", async () => {
   await assert.rejects(
@@ -579,60 +581,207 @@ try {
   process.stdout.write(JSON.stringify({reason:error.reason,cleanupFailure:error.cleanupFailure})+'\\n');
   process.exitCode=error.reason==='timeout'&&error.cleanupFailure===null?0:1;
 }`;
-    let innerPid;
+    let child;
+    let closed;
+    let wrapperClosed = false;
+    let wrapperIdentity;
+    let started;
+    let innerOwnership;
+    let outerOwnership;
+    let innerIdentity;
+    let outerIdentity;
+    let innerSettled = false;
+    let outerSettled = false;
+    const observeExit = async (pid, identity) => {
+      const deadline = Date.now() + 5_000;
+      let exit = await observeProcessStartIdentityExit(pid, identity);
+      while (
+        (exit === "present" || exit === "exiting") &&
+        Date.now() < deadline
+      ) {
+        await delay(25);
+        exit = await observeProcessStartIdentityExit(pid, identity);
+      }
+      return exit;
+    };
+    const captureIdentity = async (pid, expectedRunId) => {
+      const observed = await observeProcessStartIdentity(
+        pid,
+        systemProcessOwnershipHost,
+        expectedRunId,
+      );
+      assert.equal(
+        observed?.state,
+        "readable",
+        `PID ${String(pid)} must be observable`,
+      );
+      return observed.identity;
+    };
+    const captureOuterOwnership = async (pid) => {
+      const token = await readProcessRunToken(systemProcessOwnershipHost, pid);
+      assert.equal(token.state, "readable");
+      assert.equal(typeof token.runId, "string");
+      assert(token.runId.length > 0);
+      return {
+        runId: token.runId,
+        leaderPid: pid,
+        processGroupId: pid,
+      };
+    };
     try {
-      const result = await new Promise((resolve, reject) => {
-        const child = spawn(
-          process.execPath,
-          ["--input-type=module", "-e", wrapper],
-          {
-            cwd: fileURLToPath(new URL("..", import.meta.url)),
-            stdio: ["ignore", "pipe", "pipe"],
-          },
-        );
-        let stdout = "";
-        let stderr = "";
-        child.stdout.on("data", (chunk) => {
+      child = spawn(process.execPath, ["--input-type=module", "-e", wrapper], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const childProcess = child;
+      let stdout = "";
+      let stderr = "";
+      closed = new Promise((resolve, reject) => {
+        childProcess.stdout.on("data", (chunk) => {
           stdout += chunk;
         });
-        child.stderr.on("data", (chunk) => {
+        childProcess.stderr.on("data", (chunk) => {
           stderr += chunk;
         });
-        child.once("error", reject);
-        child.once("close", (code, signal) =>
-          resolve({ code, signal, stdout, stderr }),
-        );
+        childProcess.once("error", reject);
+        childProcess.once("close", (code, signal) => {
+          wrapperClosed = true;
+          resolve({ code, signal, stdout, stderr });
+        });
       });
+      const wrapperObservation = await observeProcessStartIdentity(
+        childProcess.pid,
+      );
+      assert.equal(wrapperObservation?.state, "readable");
+      wrapperIdentity = wrapperObservation.identity;
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(ready)) {
+        assert.equal(
+          wrapperClosed,
+          false,
+          "wrapper exited before the nested tool started",
+        );
+        assert(Date.now() < deadline, "nested tool never started");
+        await delay(20);
+      }
+      started = JSON.parse(await readFile(ready, "utf8"));
+      assert(Number.isSafeInteger(started.inner) && started.inner > 0);
+      assert(Number.isSafeInteger(started.outer) && started.outer > 0);
+      innerOwnership = {
+        runId: "nested-command-tool",
+        leaderPid: started.inner,
+        processGroupId: started.inner,
+      };
+      outerOwnership = await captureOuterOwnership(started.outer);
+      innerIdentity = await captureIdentity(
+        started.inner,
+        "nested-command-tool",
+      );
+      outerIdentity = await captureIdentity(started.outer);
+      assert.equal(
+        await observeProcessStartIdentityExit(started.inner, innerIdentity),
+        "present",
+      );
+      const result = await closed;
       assert.equal(result.code, 0, result.stdout + result.stderr);
       assert.equal(result.signal, null, result.stdout + result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), {
         reason: "timeout",
         cleanupFailure: null,
       });
-      const started = JSON.parse(await readFile(ready, "utf8"));
-      innerPid = started.inner;
       assert.equal(await readFile(cleaned, "utf8"), "cleaned");
-      const deadline = Date.now() + 5_000;
-      let alive = true;
-      while (alive && Date.now() < deadline) {
+      assert.equal(
+        await observeExit(started.inner, innerIdentity),
+        "exited",
+        "nested tool still runs after cleanup",
+      );
+      innerSettled = true;
+      assert.equal(
+        await observeExit(started.outer, outerIdentity),
+        "exited",
+        "nested owner still runs after cleanup",
+      );
+      outerSettled = true;
+    } finally {
+      if (!wrapperClosed && child !== undefined && child.pid !== undefined) {
         try {
-          process.kill(innerPid, 0);
-          await delay(25);
-        } catch (cause) {
-          if (cause?.code !== "ESRCH") throw cause;
-          alive = false;
+          child.kill("SIGKILL");
+        } catch {}
+        if (closed !== undefined) await closed.catch(() => {});
+        wrapperClosed = true;
+      }
+      if (closed !== undefined) await closed.catch(() => {});
+      if (started === undefined && existsSync(ready)) {
+        started = JSON.parse(await readFile(ready, "utf8"));
+      }
+      if (started !== undefined) {
+        if (
+          innerOwnership === undefined &&
+          Number.isSafeInteger(started.inner) &&
+          started.inner > 0
+        ) {
+          innerOwnership = {
+            runId: "nested-command-tool",
+            leaderPid: started.inner,
+            processGroupId: started.inner,
+          };
+        }
+        if (
+          outerOwnership === undefined &&
+          Number.isSafeInteger(started.outer) &&
+          started.outer > 0
+        ) {
+          const observed = await observeProcessStartIdentity(started.outer);
+          if (observed?.state === "readable") {
+            outerOwnership = await captureOuterOwnership(started.outer);
+            outerIdentity ??= observed.identity;
+          }
         }
       }
-      assert.equal(alive, false, "nested tool still runs after cleanup");
-    } finally {
-      if (innerPid !== undefined) {
-        try {
-          process.kill(-innerPid, "SIGKILL");
-        } catch {}
-        try {
-          process.kill(innerPid, "SIGKILL");
-        } catch {}
+      if (innerOwnership !== undefined && !innerSettled) {
+        if (innerIdentity === undefined) {
+          const observed = await observeProcessStartIdentity(
+            innerOwnership.leaderPid,
+            systemProcessOwnershipHost,
+            innerOwnership.runId,
+          );
+          if (observed?.state === "readable") innerIdentity = observed.identity;
+        }
+        const cleanup = await cleanupOwnedProcessGroup(innerOwnership);
+        assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
+        if (innerIdentity !== undefined)
+          assert.equal(
+            await observeExit(innerOwnership.leaderPid, innerIdentity),
+            "exited",
+            "fallback cleanup must confirm the nested tool exited",
+          );
       }
+      if (outerOwnership !== undefined && !outerSettled) {
+        if (outerIdentity === undefined) {
+          const observed = await observeProcessStartIdentity(
+            outerOwnership.leaderPid,
+          );
+          if (observed?.state === "readable") outerIdentity = observed.identity;
+        }
+        const cleanup = await cleanupOwnedProcessGroup(outerOwnership);
+        assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
+        if (outerIdentity !== undefined)
+          assert.equal(
+            await observeExit(outerOwnership.leaderPid, outerIdentity),
+            "exited",
+            "fallback cleanup must confirm the nested owner exited",
+          );
+      }
+      if (
+        child !== undefined &&
+        child.pid !== undefined &&
+        wrapperIdentity !== undefined
+      )
+        assert.equal(
+          await observeExit(child.pid, wrapperIdentity),
+          "exited",
+          "wrapper process must exit before workspace cleanup",
+        );
       await rm(root, { recursive: true, force: true });
     }
   },
