@@ -1271,6 +1271,27 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   expect(docs.every((entry) => entry.uid === 7 && entry.gid === 7)).toBe(true);
 });
 
+it("decodes fixed-width tar owners as UTF-8 and still honors PAX overrides", async () => {
+  const owner = { uname: "José", gname: "研发", uid: 501, gid: 20 };
+  const report = await parseDataEntries([
+    { name: "./usr/share/doc/fixed", ...owner },
+    globalPaxHeader(paxRecord("uname", "builder")),
+    { name: "./usr/share/doc/override", ...owner },
+    globalPaxHeader(paxRecord("uname", "")),
+    { name: "./usr/share/doc/cleared", ...owner },
+    { name: "./usr/share/doc/empty", uname: "", gname: "" },
+  ]);
+  const docs = report.data_entries.filter((entry) =>
+    entry.path.startsWith("usr/share/doc/"),
+  );
+  expect(docs).toMatchObject([
+    { user: "José", group: "研发", uid: 501, gid: 20 },
+    { user: "builder", group: "研发" },
+    { user: "José", group: "研发" },
+    { user: null, group: null },
+  ]);
+});
+
 it("restores header owners when a later global PAX record clears the override", async () => {
   const report = await parseDataEntries([
     globalPaxHeader(paxRecord("uname", "alice")),
