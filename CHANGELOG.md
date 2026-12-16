@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Retain archive member bindings only for inventory consumers that read original members.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -394,6 +392,8 @@
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
 
 - Index only possible parents when assigning artifact inventory relationships.
+
+- Retain archive member bindings only for inventory consumers that read original members.
 
 - Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
 
