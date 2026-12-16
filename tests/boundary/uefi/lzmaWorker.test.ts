@@ -1,9 +1,14 @@
+import { getEventListeners } from "node:events";
 import { createRequire } from "node:module";
+import { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import { UefiLzmaSession } from "../../../src/uefi/UefiLzmaSession.js";
 import type { UefiDecodeResult } from "../../../src/uefi/UefiScanContext.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { testWaitDeadline } from "../../support/testWait.js";
 
 const { compressFile } = createRequire(import.meta.url)("lzma-purejs") as {
   compressFile(
@@ -212,4 +217,65 @@ it("applies the LZMA1 property bounds and reports a corrupt stream as malformed"
       reason: "malformed",
     });
   });
+});
+
+it("cancels a pending LZMA worker frame write when another abort listener stops propagation", async () => {
+  const plain = Buffer.from("UEFI LZMA stdin cancellation ".repeat(16));
+  const payload = Buffer.from(compressFile(plain));
+  const resources = new ArtifactResourceScope();
+  const session = new UefiLzmaSession(
+    workerPath,
+    "inspect_uefi_firmware",
+    resources,
+  );
+  onTestFinished(() => resources.close());
+
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      event.stopImmediatePropagation();
+    },
+    { once: true },
+  );
+  const reason = { phase: "lzma-stdin-write" };
+  const writeGate = phaseGate();
+  const originalWrite = Socket.prototype.write;
+  const writeSpy = vi
+    .spyOn(Socket.prototype, "write")
+    .mockImplementation(function (this: Socket, ...args: unknown[]) {
+      const [chunk] = args;
+      if (Buffer.isBuffer(chunk) && chunk.equals(payload)) {
+        void writeGate
+          .hold()
+          .then(() => Reflect.apply(originalWrite, this, args));
+        return false;
+      }
+      return Reflect.apply(originalWrite, this, args) as boolean;
+    } as typeof Socket.prototype.write);
+
+  const pending = resources
+    .run(() => session.decode(payload, "lzma", plain.length, controller.signal))
+    .catch((cause: unknown) => cause);
+
+  const waitController = new AbortController();
+  try {
+    await writeGate.reached(pending, "LZMA payload frame write");
+    controller.abort(reason);
+    const result = await Promise.race([
+      pending,
+      delay(testWaitDeadline(), "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(result).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    waitController.abort();
+    writeGate.release();
+    await pending;
+    await session.close();
+    writeSpy.mockRestore();
+  }
 });

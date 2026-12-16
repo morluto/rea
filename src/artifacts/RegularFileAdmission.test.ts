@@ -44,8 +44,6 @@ it("returns the original validated metadata snapshot with its actual descriptor"
     });
     return handle;
   });
-  // The test just wrote this file. Settling its fresh Windows ChangeTime would
-  // replace the first observation, so admit it as written on every host.
   const descriptor = await openRegularFile(path, {
     symlinks: "reject",
     changeTime: "as-written",
@@ -148,7 +146,6 @@ it.each([
   async (code, errno, outcome) => {
     const failure = Object.assign(new Error(`open ${code}`), { code, errno });
     mockOpen.mockRejectedValue(failure);
-    // The selected path itself is a directory that stat can still describe.
     const cause = await openRegularFile(tmpdir(), { symlinks: "follow" }).catch(
       (rejected: unknown) => rejected,
     );
@@ -161,7 +158,6 @@ it("preserves the non-regular admission failure when cancellation arrives during
   const controller = new AbortController();
   const cancellation = new Error("cancelled during probe");
   mockOpen.mockImplementation(async () => {
-    // The probe stats the path after this rejection; abort before it settles.
     queueMicrotask(() => controller.abort(cancellation));
     throw Object.assign(new Error("open ENXIO"), { code: "ENXIO", errno: -6 });
   });

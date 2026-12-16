@@ -11,11 +11,6 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
-/**
- * A client profile only its owner may read, such as fx's `~/.fx`: the folder
- * is 0700 and the configuration file 0600. Setup and `rea mcp add` publish it
- * through this one owner.
- */
 export const PRIVATE_PROFILE_MODES = {
   directory: 0o700,
   file: 0o600,
@@ -34,17 +29,11 @@ export type PrivateProfilePermissions =
       readonly aclVerification: "unavailable";
     };
 
-/**
- * Whether an existing private profile already has its modes. Windows ACLs
- * cannot be verified through mode bits, so only POSIX modes are compared.
- */
 export const privateProfileModesCurrent = async (
   configPath: string,
   platform: NodeJS.Platform,
 ): Promise<boolean> => {
   if (platform === "win32") return true;
-  // Setup and `rea mcp add` publish a linked profile at its canonical path,
-  // so the modes that count are those of the file and folder it names.
   const target = await realpath(configPath);
   const [file, directory] = await Promise.all([
     stat(target),
@@ -56,10 +45,8 @@ export const privateProfileModesCurrent = async (
   );
 };
 
-/** A refusal or retained cleanup from the private directory owner. */
 export class ClientPrivateProfileError extends ConfigurationError {}
 
-/** Apply the private folder mode through the selected directory descriptor. */
 export const securePrivateDirectory = async (
   path: string,
   home: string,
@@ -89,7 +76,6 @@ export const securePrivateDirectory = async (
       !named.isDirectory()
     )
       throw new RegularFileChangedError(path);
-    // A linked parent can make a profile path name the home folder itself.
     const homeFolder = await stat(home);
     if (homeFolder.dev === before.dev && homeFolder.ino === before.ino)
       throw new ClientPrivateProfileError(
@@ -138,7 +124,6 @@ export const securePrivateDirectory = async (
   return changed;
 };
 
-/** Mode requests cannot establish Windows ACL privacy on `platform`. */
 export const privateProfilePermissions = (
   platform: NodeJS.Platform,
 ): PrivateProfilePermissions =>

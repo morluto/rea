@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 
 import {
@@ -227,7 +228,8 @@ export class GhidraWire {
         })}\n`,
       );
     };
-    options.interrupt?.addEventListener("abort", onInterrupt, { once: true });
+    const subscription =
+      options.interrupt && addAbortListener(options.interrupt, onInterrupt);
     socket.write(`${payload}\n`, (cause) => {
       if (cause !== undefined && cause !== null)
         this.#options.pending.settle(
@@ -242,7 +244,7 @@ export class GhidraWire {
         );
     });
     const result = await response.finally(() => {
-      options.interrupt?.removeEventListener("abort", onInterrupt);
+      subscription?.[Symbol.dispose]();
       this.#inFlightReplyLimits.delete(id);
     });
     this.#options.logger[result.ok ? "debug" : "warn"](

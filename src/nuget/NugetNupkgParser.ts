@@ -1,17 +1,17 @@
+import { addAbortListener } from "node:events";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
-import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
+import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  malformedArtifact,
-  malformedArtifactFor,
+  RandomAccessZipReader,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -437,40 +437,6 @@ const findNuspec = (
   return undefined;
 };
 
-class RandomAccessZipReader extends Reader<undefined> {
-  readonly #source: PrefixedByteSource;
-  readonly #path: string;
-
-  constructor(source: PrefixedByteSource, path: string) {
-    super(undefined);
-    this.#source = source;
-    this.#path = path;
-    this.size = source.size;
-  }
-
-  override async readUint8Array(
-    index: number,
-    length: number,
-  ): Promise<Uint8Array> {
-    const readBytes = Math.min(length, this.size - index);
-    if (readBytes < 0)
-      throw malformedArtifactFor(
-        "zip",
-        "ZIP archive",
-      )(
-        `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
-      );
-    const bytes = await this.#source.readRange(index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.#path}`,
-        { integrityCheck: "read-coverage" },
-      );
-    return bytes;
-  }
-}
-
 /** Decode one bounded NuGet .nupkg without restore, execution, or network. */
 export const parseNugetNupkg = async (
   source: PrefixedByteSource,
@@ -507,7 +473,10 @@ export const parseNugetNupkg = async (
       }),
     );
   if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription =
+    signal === undefined || signal.aborted
+      ? undefined
+      : addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
     // Count while enumerating so an oversized directory stops at the budget
@@ -650,7 +619,7 @@ export const parseNugetNupkg = async (
       );
     return report(nuspec, decoded);
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };

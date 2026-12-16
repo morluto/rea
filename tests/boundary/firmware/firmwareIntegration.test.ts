@@ -910,6 +910,9 @@ it("cancels a waiting request promptly while keeping later launches behind the a
   );
   await expect.poll(() => fixture.launches.length).toBe(2);
   const queuedController = new AbortController();
+  queuedController.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const queued = fixture.service.execute(
     "inspect_firmware_regions",
     { path: fixture.path },

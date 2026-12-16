@@ -20,7 +20,6 @@ import {
   resolveArtifactSourcePath,
 } from "../../resources/index.js";
 
-/** Inventory one local artifact and return every graph collection inline. */
 export const inventoryArtifact = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
@@ -36,7 +35,6 @@ export const inventoryArtifact = async (
   });
 };
 
-/** Inventory under an admission the caller already holds on its scope. */
 export const inventoryArtifactInScope = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
@@ -45,7 +43,6 @@ export const inventoryArtifactInScope = async (
     await scanArtifactInventoryInScope(inputPath, options),
   );
 
-/** Inventory and pass live member readers to a scoped consumer before closing them. */
 export const withArtifactInventoryMembersInScope = async <T>(
   inputPath: string,
   options: ArtifactInventoryOptions,

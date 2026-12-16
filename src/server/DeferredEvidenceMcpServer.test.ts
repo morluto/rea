@@ -632,6 +632,37 @@ it("retains failed cleanup for retry without loading a replacement runtime", asy
   expect(f.loads()).toBe(1);
 });
 
+it("runs every deferred close hook and keeps failures available for retry", async () => {
+  const f = await fixture();
+  await f.server.ensureRuntime();
+  let failing = true;
+  const first = new Error("first close hook failed");
+  const second = new Error("second close hook failed");
+  const completed: string[] = [];
+  f.server.registerCloseHook(() => {
+    if (failing) throw first;
+    return Promise.resolve();
+  });
+  f.server.registerCloseHook(async () => {
+    await Promise.resolve();
+    completed.push("second");
+    if (failing) throw second;
+  });
+
+  const result: unknown = await f.server
+    .close()
+    .catch((cause: unknown) => cause);
+  failing = false;
+  await f.server.close();
+
+  expect(result).toBeInstanceOf(AggregateError);
+  expect((result as AggregateError).errors).toEqual([
+    expect.objectContaining({ errors: [first, second] }),
+  ]);
+  expect(completed).toEqual(["second", "second"]);
+  expect(f.loads()).toBe(1);
+});
+
 it("keeps startup failures redacted and owns partial cleanup", async () => {
   const f = await fixture({ failLoad: true });
   const result = await f.client.callTool({ name: "fixture", arguments: {} });

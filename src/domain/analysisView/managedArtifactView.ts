@@ -20,7 +20,6 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
-/** Original metadata rows; offsets count entries in the returned parent collection. */
 export const managedViewRequestSchema = z.strictObject({
   kind: z.literal("managed"),
   collection: z.enum(["references", "resources", "attributes"]),
@@ -34,7 +33,6 @@ export const managedViewItemSchema = z.union([
   managedArtifactInspectionSchema.shape.attributes,
 ]);
 
-/** Keep complete classification and coverage; unrequested inventories remain retained. */
 export const managedSummarySchema = managedArtifactInspectionSchema
   .omit({ references: true, resources: true, attributes: true })
   .extend({
@@ -55,7 +53,6 @@ export const managedViewContextSchema = z.strictObject({
   source_coverage: managedArtifactInspectionSchema.shape.coverage,
 });
 
-/** Token scope and identity limits shared by every managed metadata view. */
 export const managedViewIdentityUnknowns = (
   parent: AnalysisViewParent,
   mvid: string | null,
@@ -73,7 +70,6 @@ export const managedViewIdentityUnknowns = (
     : []),
 ];
 
-/** Project authenticated metadata without reading a path or invoking a provider. */
 export const projectManagedArtifactView = createReportProjector(
   managedArtifactInspectionSchema,
   ["summary", "managed"],

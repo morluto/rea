@@ -46,14 +46,7 @@ import {
   textBytes,
 } from "./webNetworkRouteTemplates.js";
 
-/**
- * Levels the state's own nesting adds above a recorded value: Evidence, a `data/get` reply and a
- * JSON-RPC response hold a body's members about ten levels down, so a body must leave this much
- * room under the JSON depth limit to be sealed and served.
- */
 const STATE_NESTING_DEPTH = 16;
-// Number.MIN_VALUE milliseconds needs this many decimal places in seconds;
-// this also covers the whole-second digits of every finite number duration.
 const DURATION_DIGITS = 3 - Math.floor(Math.log10(Number.MIN_VALUE));
 
 const parseStateJsonText = (text: string): JsonValue | undefined => {
@@ -64,7 +57,6 @@ const parseStateJsonText = (text: string): JsonValue | undefined => {
     : value;
 };
 
-/** Parsed state JSON for a body whose media type has already been admitted. */
 const parseStateBodyJson = (
   body: RecordedResponseBody,
 ): JsonValue | undefined => {
@@ -78,7 +70,6 @@ const parseStateBodyJson = (
   return parseStateJsonText(body.bodyText);
 };
 
-/** Interpret a serving exchange's raw media type before reading its state body. */
 export const stateBodyJson = (
   contentType: string | null,
   body: RecordedResponseBody,
@@ -100,7 +91,6 @@ type UnlocatedWriteLine = Omit<
   readonly targetExclusion: "url-redacted" | "url-unparseable";
 };
 
-/** Only a possible write without a usable target can bound the state timeline. */
 const unlocatedWriteLine = (
   reported: unknown,
   reason: RequestLineExclusion,
@@ -127,7 +117,6 @@ const unlocatedWriteLine = (
 
 interface RecordEntry {
   readonly facts: StateRecordFacts;
-  /** Null for a write without a usable URL: its unknown target bounds every type. */
   readonly origin: string | null;
   readonly targetExclusion?: "url-redacted" | "url-unparseable";
   readonly contentTypeEssence: string | null;
@@ -155,7 +144,6 @@ const UNKNOWNS = [
   },
 ];
 
-/** The manifest's grouping plus the record facts and bodies the init state is extracted from. */
 export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator {
   readonly #entries = new Map<number, RecordEntry>();
   readonly #bodyReleases: (() => void)[] = [];
@@ -167,7 +155,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     super(maximumBytes, true, rules, "Environment-state");
   }
 
-  /** The state publishes no body shapes. */
   protected override get reportsBodyShapes(): boolean {
     return false;
   }
@@ -184,7 +171,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     if (target === undefined) return ok(() => undefined);
     const started = startSchema.safeParse(record.reported);
     const duration = durationSchema.safeParse(record.reported);
-    // Admit normalization and fraction parsing before materializing their strings.
     if (
       started.success &&
       !this.scratch(
@@ -197,7 +183,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       ? readRecordedStart(started.data.startedDateTime)
       : undefined;
     const startInstant = reading?.instant;
-    // Keep the established millisecond interval policy independently of sorting.
     const startMs =
       startInstant === undefined
         ? undefined
@@ -207,8 +192,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       startMs === undefined || !duration.success
         ? undefined
         : startMs + duration.data.time;
-    // Exact completion keeps arbitrary source precision. Reserve digit-array and
-    // string expansion before the shared decimal addition allocates them.
     if (
       startInstant !== undefined &&
       duration.success &&
@@ -232,8 +215,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       end: endInstant,
       endMs: end !== undefined && Number.isFinite(end) ? end : undefined,
     };
-    // A fraction substring may retain its normalized timestamp's backing store,
-    // including trailing zeroes removed from the exact comparison value.
     const instantBytes =
       (started.success && startInstant !== undefined
         ? ENTRY_BYTES + textBytes(started.data.startedDateTime.length + 6)
@@ -241,7 +222,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       (endInstant !== undefined && endInstant !== startInstant
         ? ENTRY_BYTES + textBytes(endInstant.fraction.length)
         : 0);
-    // The entry keeps the admitted request facts and the borrowed record.
     if (
       !this.retain(
         ENTRY_BYTES * 8 +
@@ -277,17 +257,14 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     });
   }
 
-  /** Parse one retained response body as state JSON, charging its decoding and tree as temporary work. */
   #body(ordinal: number): ParsedBody | null {
     this.#bodyReleases.push(this.temporaryCheckpoint());
     const entry = this.#entries.get(ordinal);
-    // A body that is not JSON-like is refused before its decoding is charged.
     if (entry === undefined || !isJsonLike(entry.contentTypeEssence))
       return { kind: "unusable" };
     const declaration = readRecordedResponseDeclaration(entry.record.reported);
     const content = declaration?.content;
     if (typeof content?.text !== "string") return { kind: "unusable" };
-    // Larger bodies are never parsed; within the limit, decoding copies at most the retained text and the tree is linear in it.
     const length = content.text.length;
     if (length > base64PrefixChars(STATE_BODY_LIMIT_BYTES))
       return { kind: "unusable" };
@@ -303,7 +280,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     return value === undefined ? { kind: "unusable" } : { kind: "json", value };
   }
 
-  /** Parse one recorded request body as state JSON, as response bodies are admitted. */
   #withRequestBody<T>(
     ordinal: number,
     use: (body: ParsedRequestBody) => T,
@@ -341,7 +317,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
       return use({ kind: "unusable" });
     const release = this.temporaryCheckpoint();
     try {
-      // Request media is separate from the response type admitted with the line.
       if (!this.temporary(textBytes(mimeType.length))) return null;
       if (!isJsonLike(mediaTypeEssence(mimeType)))
         return use({ kind: "unusable" });
@@ -356,7 +331,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     }
   }
 
-  /** State inference accepts a 204 or known decoded empty content, independently of manifest eligibility. */
   #emptyResponse(ordinal: number): boolean {
     const entry = this.#entries.get(ordinal);
     if (entry === undefined) return false;
@@ -364,7 +338,6 @@ export class EnvironmentStateAccumulator extends EnvironmentManifestAccumulator 
     return recordedResponseBodyIsEmpty(entry.record);
   }
 
-  /** Project the init state of the manifest's primary origin; records keep timeline order. */
   finishState() {
     const manifest = this.finish();
     if (!manifest.ok) return manifest;

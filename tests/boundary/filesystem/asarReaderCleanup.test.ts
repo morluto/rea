@@ -288,6 +288,9 @@ it("forwards cancellation of an unconsumed packed member and closes its exact de
   try {
     const entry = await packedMember(reader);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const output = await reader.open(entry, controller.signal);
     const descriptor = latestHandle(opened);
     const failed = new Promise<Error>((resolve) =>

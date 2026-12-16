@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import { Readable } from "node:stream";
@@ -8,7 +9,6 @@ import { asarCancellationFailure, asarFailure } from "./AsarFailure.js";
 
 const ASAR_READ_CHUNK_BYTES = 256 * 1024;
 
-/** Stream one bounded packed ASAR member range via positional preads on an open handle. */
 export const readValidatedAsarRange = (
   handle: Pick<FileHandle, "read">,
   start: number,
@@ -51,7 +51,6 @@ export const readValidatedAsarRange = (
         ({ bytesRead } = await handle.read(buffer, 0, length, position));
         readState = "idle";
       } catch (cause: unknown) {
-        // Keep physical read errors primary even if cancellation arrives in flight.
         readState = "failed";
         if (output.destroyed) return;
         fail(cause);
@@ -83,7 +82,6 @@ export const readValidatedAsarRange = (
       if (!wantMore) break;
     }
   };
-  // Cancellation can precede the caller's first read while it prepares output.
   output.on("error", () => undefined);
   const onAbort = (): void => {
     if (readState === "idle" && !output.destroyed && !output.readableEnded) {
@@ -91,16 +89,15 @@ export const readValidatedAsarRange = (
       output.destroy(asarCancellationFailure(signal!.reason));
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
     ended = true;
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
   });
   if (signal?.aborted) onAbort();
   return output;
 };
 
-/** Validate and contextualize bytes read from one ASAR member source. */
 export const readValidatedAsarEntry = (
   source: FileHandleChunkStream,
   expectedBytes: number | undefined,
@@ -166,8 +163,6 @@ export const readValidatedAsarEntry = (
       }
     })(),
   );
-  // Cancellation can precede the caller's first read while it prepares output.
-  // Retain the stream error for that consumer without an unhandled error event.
   output.on("error", () => undefined);
   const onSourceError = (cause: unknown): void => {
     const completedCancellation =
@@ -195,9 +190,9 @@ export const readValidatedAsarEntry = (
       if (failure !== undefined) output.destroy(failure);
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     if (!source.destroyed) source.destroy();
   });
   if (signal?.aborted) onAbort();

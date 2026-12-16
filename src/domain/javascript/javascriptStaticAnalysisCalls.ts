@@ -1,5 +1,6 @@
 import {
   isBrowserNetworkRequest,
+  isNetworkRequestSpelling,
   isFetchCall,
   literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
@@ -748,16 +749,6 @@ const inspectLiteralEndpointCall = (
         : {}),
     });
 };
-
-const isNetworkRequestSpelling = (name: string): boolean =>
-  name === "fetch" ||
-  name === "WebSocket" ||
-  name === "EventSource" ||
-  name === "sendBeacon" ||
-  name === "window.fetch" ||
-  name === "globalThis.fetch" ||
-  name === "self.fetch" ||
-  name === "navigator.sendBeacon";
 
 /** Confirm that the call resolves to a built-in network API at this source site. */
 const networkRequestAuthority = (

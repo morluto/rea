@@ -148,6 +148,37 @@ describe("native dispatch availability at the public MCP boundary", () => {
       try {
         const inventory = await readInventory(mcp);
         const availability = dispatchAvailability(inventory);
+        if (
+          !scenario.capabilities.some(
+            ({ operation }) => operation === "list_names",
+          )
+        ) {
+          const classes = await mcp.callTool({
+            name: "get_objc_classes",
+            arguments: { pattern: "BuildViewController" },
+          });
+          const { error } = parseMcpToolError(classes);
+          expect(error).toMatchObject({
+            code: "capability_unavailable",
+            details: { operation: "list_names" },
+          });
+          if (scenario === directOnly) {
+            expect(error).toMatchObject({
+              details: { alternatives: ["inspect_native_dispatch_metadata"] },
+              remediation: {
+                action: expect.stringContaining(
+                  "Call inspect_native_dispatch_metadata on the open target for decoded dispatch metadata.",
+                ),
+              },
+            });
+          } else {
+            expect(error.details).not.toHaveProperty("alternatives");
+            expect(error.remediation.action).not.toContain(
+              "inspect_native_dispatch_metadata",
+            );
+          }
+          expect(calls).toEqual([]);
+        }
         const result = await mcp.callTool({
           name: "inspect_native_dispatch_metadata",
           arguments: { max_records: 10 },

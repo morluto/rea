@@ -182,9 +182,13 @@ main() {
     printf 'NOTE: bare rea resolves to %s instead of the new installation.\n' "$resolved_rea"
     printf 'Run %q to use the new version.\n' "$install_bin"
   fi
-  if [ "$start_setup" = true ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ] && [ -t 2 ]; then
+  # Inherited terminal streams do not guarantee a controlling terminal.
+  # Open it once and reuse that descriptor for setup if it is available.
+  if [ "$start_setup" = true ] && [ -t 1 ] && [ -t 2 ] &&
+    { exec 3<>/dev/tty; } 2>/dev/null; then
     printf 'Starting REA setup...\n'
-    "$install_bin" setup </dev/tty >/dev/tty
+    "$install_bin" setup <&3 >&3 3>&-
+    exec 3>&-
   else
     printf 'Run %q setup to configure Hopper and agents.\n' "$install_bin"
   fi

@@ -534,6 +534,7 @@ const PATH_SCOPES = {
   ],
   browser: [
     ".github/workflows/real-browser.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -749,6 +750,7 @@ const PATH_SCOPES = {
   ],
   web_runtime: [
     ".github/workflows/real-web-runtime.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
@@ -778,6 +780,7 @@ const PATH_SCOPES = {
   ],
   web_source_map: [
     ".github/workflows/real-web-source-map.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",

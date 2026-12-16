@@ -10,11 +10,6 @@ const SETTINGS = {
   command_timeout_ms: "yara.command_timeout_ms",
 } as const satisfies Record<keyof YaraScanSettings, string>;
 
-/**
- * Resolve each yara control: the caller's argument, then the accepted runtime
- * override, then the launch seed, then the default. An invalid seed is
- * refused rather than replaced by the default.
- */
 export const resolveYaraScanSettings = (
   request: Partial<Record<keyof YaraScanSettings, number>>,
   environment: Readonly<Record<string, string | undefined>>,

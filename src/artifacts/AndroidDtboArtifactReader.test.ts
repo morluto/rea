@@ -249,7 +249,6 @@ describe("AndroidDtboArtifactReader", () => {
   });
 
   it("charges every row of a shared payload against expanded_bytes", async () => {
-    // Three rows naming one 64-byte payload declare 192 readable bytes.
     const rows = 3;
     const payloadAt = 32 + rows * 32;
     const image = Buffer.alloc(payloadAt + 64);

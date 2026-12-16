@@ -640,3 +640,31 @@ it("reports partial coverage when phandle and linux,phandle disagree", () => {
   });
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES + 1);
 });
+
+it("discloses unexamined trailing bytes beyond the declared totalsize", () => {
+  const base = devicetreeFixture(undefined, 17);
+  const padded = Buffer.concat([base, Buffer.alloc(4096, 0xab)]);
+  const report = devicetreeSchema.parse(parse(padded));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.coverage.trailing_bytes).toBe(4096);
+  expect(report.coverage.examined_nodes).toBe(
+    devicetreeSchema.parse(parse(base)).coverage.examined_nodes,
+  );
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining(
+      `The FDT header declares totalsize ${String(report.header.totalsize)}; 4096 trailing bytes were not examined.`,
+    ),
+  );
+  // The declared extent still decodes normally.
+  expect(report.summary.compatible).toEqual(
+    devicetreeSchema.parse(parse(base)).summary.compatible,
+  );
+});
+
+it("keeps complete coverage when the artifact ends at the declared totalsize", () => {
+  const report = devicetreeSchema.parse(
+    parse(devicetreeFixture(undefined, 17)),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.coverage.trailing_bytes).toBeUndefined();
+});

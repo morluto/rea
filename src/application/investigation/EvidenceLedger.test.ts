@@ -363,7 +363,6 @@ it("reports actual duplicate metadata and preserves retained caller choices", ()
     ok: true,
     value: { disposition: "duplicate", replacements: [] },
   });
-  // Generic duplicate recording does not infer or erase historical provenance.
   expect(ledger.recordWithMetadata(original)).toEqual({
     ok: true,
     value: { disposition: "duplicate", replacements: [] },

@@ -51,7 +51,6 @@ interface Editable {
   };
 }
 
-/** The served state as a rea-state/v1 document, changed by `edit`. */
 const documentWith = (edit: (document: Editable) => void): Editable => {
   const document = structuredClone(
     new EnvironmentStateStore(state).snapshot(),
@@ -60,7 +59,6 @@ const documentWith = (edit: (document: Editable) => void): Editable => {
   return document;
 };
 
-/** The pointer and message of the first problem the store reports. */
 const firstProblem = (document: unknown) => {
   const store = new EnvironmentStateStore(state);
   const replaced = store.replace(document);
@@ -148,7 +146,6 @@ describe("loadEnvironmentState", () => {
         ],
       },
     });
-    // A manifest of another capture is refused by the parent check before any tool is compared.
     expect(
       loadEnvironmentState(fixture.state, environmentServeSource()).ok,
     ).toBe(false);
@@ -174,7 +171,6 @@ describe("served collection history", () => {
             remediationAction: expect.stringContaining("fewer distinct"),
           });
           expect(result.error.reason).toContain("accounting budget");
-          // Reset or data/add frees the budget, so this is not a fixed ceiling.
           expect(result.error.recovery).toMatchObject({
             measuredExhaustion: true,
           });
@@ -253,7 +249,6 @@ describe("served collection history", () => {
     expect(exhausted).toBe(true);
     expect(JSON.stringify(store.snapshot())).toBe(empty);
 
-    // Loaded and generated paths have the same accounting cost by type and length.
     for (const book of loaded) {
       expect(store.insert(book, 0).ok).toBe(true);
       expect(store.entity(book.type, book.collection, book.id)).toEqual(book);
@@ -386,7 +381,6 @@ describe("prepareServedState", () => {
 describe("admitServedState", () => {
   it("refuses a derived state data/get would write past what data/add loads back", () => {
     expect(admitServedState(state, "environment_serve").ok).toBe(true);
-    // A euro sign is one UTF-16 unit but three bytes as data/get writes it.
     const notes = "\u20ac".repeat(12_000_000);
     const [first] = state.entities;
     const large = {
@@ -545,7 +539,6 @@ describe("EnvironmentStateStore", () => {
   it("refuses a document that data/get would write back past what data/add loads", () => {
     const store = new EnvironmentStateStore(state);
     const { rea_state: held } = store.snapshot();
-    // Without the members data/get adds back, the document fits only until they return.
     const document = {
       rea_state: {
         version: held.version,

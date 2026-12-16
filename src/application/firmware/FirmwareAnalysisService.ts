@@ -17,7 +17,6 @@ import { analysisOperationInputErrorFromIssues } from "../../domain/inputIssuePr
 import { err, type Result } from "../../domain/result.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
-/** Shared CLI/MCP validation and Evidence composition for arbitrary firmware files. */
 export class FirmwareAnalysisService {
   constructor(readonly provider: FirmwareAnalysisPort) {}
 
@@ -25,7 +24,6 @@ export class FirmwareAnalysisService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Execute an explicit inspection or extraction and preserve its producing identity. */
   async execute(
     operation: FirmwareOperation,
     input: unknown,
@@ -53,8 +51,6 @@ export class FirmwareAnalysisService {
           "Firmware execution did not bind its source artifact",
         ),
       );
-    // Providers own normalized facts. Check only fresh execution metadata here,
-    // without reparsing/copying potentially large extraction inventories.
     const budget = firmwareExecutionBudgetSchema.safeParse(execution.result);
     if (
       !budget.success ||

@@ -452,6 +452,11 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  const attributes = gradleObject(value.attributes, "dependency.attributes");
+  const category = gradleStringField(
+    attributes?.["org.gradle.category"],
+    "dependency.attributes.org.gradle.category",
+  );
   // Gradle publishes artifact selectors on dependencies. Constraints only
   // describe version requirements.
   const selectorField = "thirdPartyCompatibility.artifactSelector";
@@ -490,6 +495,7 @@ const parseGradleDependency = <
     variant,
     bom_import: false,
     platform,
+    ...(category === null ? {} : { requested_category: category }),
   };
 };
 
