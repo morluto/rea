@@ -390,23 +390,36 @@ describe("managed comparison selected scope agreement", () => {
 
   it("reports a whole-assembly comparison unknown when one side examined no metadata", () => {
     const source = inspect(buildManagedPeFixture(), "/fixture/whole.dll");
-    const unavailable = structuredClone(source.result);
-    unavailable.metadata.status = "malformed";
-    unavailable.coverage.state = "unavailable";
-    unavailable.types = [];
-    unavailable.methods = [];
-    unavailable.fields = [];
-    unavailable.method_rows = null;
-    const sides = [source, { ...source, result: unavailable }] as const;
+    const unavailable = inspect(
+      buildManagedPeFixture({ corruptMetadataSignature: true }),
+      "/fixture/unavailable.dll",
+    );
+    expect(unavailable.result.coverage).toMatchObject({
+      state: "unavailable",
+      issues: [expect.objectContaining({ code: "invalid-metadata-root" })],
+    });
+    const [issue] = unavailable.result.coverage.issues;
+    if (issue === undefined)
+      throw new Error("Expected the metadata diagnostic");
+    const sides = [source, unavailable] as const;
     // Both selections are whole-assembly, so only the unavailable side, not
     // scope agreement, makes the result unknown; it wins beside the partial
     // method-row inventory, and in either order.
-    for (const [left, right] of [sides, [sides[1], sides[0]]] as const)
-      expect(compareManagedMembers(left, right).coverage).toEqual({
+    for (const [left, right] of [sides, [sides[1], sides[0]]] as const) {
+      const comparison = compareManagedMembers(left, right);
+      expect(comparison.coverage).toEqual({
         status: "unknown",
         left_status: left === source ? "complete" : "unavailable",
         right_status: right === source ? "complete" : "unavailable",
       });
+      const side = left === source ? "right" : "left";
+      expect(comparison.limitations).toContain(
+        `The ${side} managed member observation is unavailable. ${issue.detail}`,
+      );
+      expect(comparison.limitations).not.toContain(
+        "At least one managed member observation is partial.",
+      );
+    }
   });
 
   it("recognizes complete empty selected scopes despite different unmatched requests", () => {

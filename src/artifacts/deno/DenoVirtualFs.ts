@@ -77,6 +77,22 @@ export interface DenoVfsWalk {
   readonly members: readonly DenoVfsMember[];
 }
 
+/**
+ * The stored member extents a section byte account can use. Member offsets
+ * are relative to the file-data region, so each is rebased onto the section
+ * offset the caller passes; symlinks own no bytes and empty regions cover
+ * nothing.
+ */
+export const denoVfsMemberExtents = (
+  sectionOffset: number,
+  members: readonly DenoVfsMember[],
+): { readonly offset: number; readonly size: number }[] =>
+  members.flatMap((member) =>
+    member.offset === null || member.length === null
+      ? []
+      : [{ offset: sectionOffset + member.offset, size: member.length }],
+  );
+
 class UnsupportedVfsShape {
   readonly kind = "unsupported-vfs-shape" as const;
 }

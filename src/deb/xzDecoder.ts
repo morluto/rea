@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { createRequire } from "node:module";
 import { crc32 } from "node:zlib";
 
@@ -510,7 +511,7 @@ export const decodeXz = async (
   const onAbort = (): void => {
     void reader.cancel().catch(() => {});
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
@@ -536,7 +537,7 @@ export const decodeXz = async (
       return err({ kind: "truncated" });
     return err({ kind: "malformed", cause });
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     reader.releaseLock();
   }
 };

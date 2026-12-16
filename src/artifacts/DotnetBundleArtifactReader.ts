@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import { createInflateRaw } from "node:zlib";
@@ -173,6 +174,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
       let inputStream: Readable | undefined;
       let decodedStream: Readable | undefined;
       let finalizing = false;
+      let subscription: Disposable | undefined;
       const onFailure = (cause: unknown): void => {
         stream.destroy(
           this.#memberFailure(selected.file, decodedStream?.errored ?? cause),
@@ -185,8 +187,8 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
         if (decoded !== input) decoded.on("error", onFailure);
         // The descriptor owner observes abort first and retains in-flight I/O
         // failures, even while this iterator is suspended at a yield.
-        signal?.removeEventListener("abort", onAbort);
-        signal?.addEventListener("abort", onAbort, { once: true });
+        subscription?.[Symbol.dispose]();
+        subscription = signal && addAbortListener(signal, onAbort);
         if (signal?.aborted) onAbort();
       };
       const stream = Readable.from(
@@ -222,12 +224,12 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
       this.#streams.add(stream);
       stream.once("close", () => {
         this.#streams.delete(stream);
-        signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         inputStream?.removeListener("error", onFailure);
         if (decodedStream !== inputStream)
           decodedStream?.removeListener("error", onFailure);
       });
-      signal?.addEventListener("abort", onAbort, { once: true });
+      subscription = signal && addAbortListener(signal, onAbort);
       if (signal?.aborted) onAbort();
       return stream;
     });

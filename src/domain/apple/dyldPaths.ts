@@ -134,6 +134,24 @@ const COMPATIBLE_ARCHITECTURES: Readonly<Record<string, readonly string[]>> = {
   x86_64h: ["x86_64h", "x86_64"],
 };
 
+/**
+ * On Apple silicon Macs dyld itself is arm64e and starts every arm64 process
+ * with pointer-authentication keys off (DyldProcessConfig getMainArchs), so it
+ * grades that process's slices by load_arm64e_keysOff: arm64e, arm64e ABI v1,
+ * arm64, then arm64 v8 (mach_o/GradedArchitectures.cpp). An arm64 subtype
+ * matches only exactly, high byte included (Architecture::operator==), so an
+ * unversioned arm64e slice is not loadable there.
+ *
+ * Only macOS (1) and Mac Catalyst (6) processes establish that loader. Other
+ * platforms keep plain arm64 grading: the iOS simulator's dyld_sim is plain
+ * arm64, and iOS-family devices may be A11 or earlier.
+ */
+const ARM64_CPU_TYPE = 0x0100000c;
+const ARM64_KEYS_OFF_SUBTYPES: readonly number[] = [
+  0x80000002, 0x81000002, 0, 1,
+];
+const ARM64E_DYLD_PLATFORMS: ReadonlySet<number> = new Set([1, 6]);
+
 /** ARM32 subtype preference rows from dyld's CPU_SUBTYPE_ARM compatibility table. */
 const ARM32_CPU_TYPE = 12;
 const ARM32_SUBTYPE_PREFERENCES: Readonly<Record<number, readonly number[]>> = {
@@ -161,7 +179,8 @@ const knownSubtype = (
 
 export const compatibleSlice = (
   slices: readonly MachoSlice[],
-  process: Pick<MachoSlice, "architecture" | "cpu_type" | "cpu_subtype">,
+  process: Pick<MachoSlice, "architecture" | "cpu_type" | "cpu_subtype"> &
+    Partial<Pick<MachoSlice, "platforms">>,
 ):
   | { readonly kind: "selected"; readonly slice: MachoSlice }
   | { readonly kind: "missing" }
@@ -191,10 +210,34 @@ export const compatibleSlice = (
       ? { kind: "unknown" }
       : { kind: "missing" };
   const processFamily = machoArchitectureFamily(process.architecture);
+  const arm64 =
+    process.cpu_type === ARM64_CPU_TYPE && processFamily === "arm64";
+  const platforms = process.platforms ?? [];
+  const gradingUnknown = arm64 && platforms.length === 0;
+  const usesKeysOffGrading =
+    arm64 &&
+    platforms.length > 0 &&
+    platforms.every((platform) => ARM64E_DYLD_PLATFORMS.has(platform));
+  let keysOffSlice: MachoSlice | undefined;
+  if (usesKeysOffGrading || gradingUnknown) {
+    for (const subtype of ARM64_KEYS_OFF_SUBTYPES) {
+      keysOffSlice = slices.find(
+        (item) =>
+          item.cpu_type === ARM64_CPU_TYPE &&
+          item.cpu_subtype >>> 0 === subtype,
+      );
+      if (keysOffSlice !== undefined) break;
+    }
+    if (usesKeysOffGrading)
+      return keysOffSlice === undefined
+        ? { kind: unknownSlices ? "unknown" : "missing" }
+        : { kind: "selected", slice: keysOffSlice };
+  }
+  let compatible: MachoSlice | undefined;
   for (const architecture of COMPATIBLE_ARCHITECTURES[processFamily] ?? [
     processFamily,
   ]) {
-    const slice = slices.find(
+    compatible = slices.find(
       (item) =>
         knownSubtype(item) &&
         machoArchitectureFamily(item.architecture) === architecture &&
@@ -203,7 +246,10 @@ export const compatibleSlice = (
             machoCpuSubtypeBase(item.cpu_subtype) ===
               machoCpuSubtypeBase(process.cpu_subtype))),
     );
-    if (slice !== undefined) return { kind: "selected", slice };
+    if (compatible !== undefined) break;
   }
-  return { kind: unknownSlices ? "unknown" : "missing" };
+  if (gradingUnknown && compatible !== keysOffSlice) return { kind: "unknown" };
+  return compatible === undefined
+    ? { kind: unknownSlices ? "unknown" : "missing" }
+    : { kind: "selected", slice: compatible };
 };

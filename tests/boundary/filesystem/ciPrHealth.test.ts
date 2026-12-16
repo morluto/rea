@@ -554,7 +554,43 @@ it.each([
 );
 
 it.each([
+  { created_at: { toString: null } },
+  { run_attempt: 2, run_started_at: ["2026-10-13T20:00:00Z"] },
+])(
+  "keeps other PRs in the report when a run has malformed timing data %j",
+  async (overrides) => {
+    const first = run({
+      head_branch: "feature-42",
+      run_attempt: 1,
+      created_at: "2026-10-13T19:00:00Z",
+    });
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [
+          rawPull(42, { mergeable: true }),
+          rawPull(43, { mergeable: true }),
+        ];
+      return {
+        workflow_runs: [
+          first,
+          { ...first, id: 78, conclusion: "failure", ...overrides },
+          { ...first, id: 79, head_branch: "feature-43" },
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_order_unknown",
+      runs: [{ id: 77 }, { id: 78 }],
+    });
+    expect(report.pullRequests[1]?.ci.category).toBe("completed_success");
+  },
+);
+
+it.each([
   ["2026-10-13T01:00:00Z", "completed_failure"],
+  ["2026-10-12T20:30:00-04:00", "completed_failure"],
+  ["2026-11-31T01:00:00Z", "unknown"],
   ["2026-10-12T23:30:00Z", "completed_success"],
   ["2026-10-13T00:00:00Z", "unknown"],
   ["2026-10-12T23:00:00Z", "unknown"],

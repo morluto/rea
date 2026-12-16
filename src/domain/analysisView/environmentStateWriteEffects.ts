@@ -63,7 +63,7 @@ import {
   readSpelledClocks,
   restampedFields,
 } from "./environmentStateWriteStamps.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 import type { CreateEvidence } from "./environmentStateWriteExplain.js";
 import {
   noteAmpersands,
@@ -74,7 +74,7 @@ import {
   fittedClockFormat,
   matchesClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   actionItemPath,
   observationNeeds,

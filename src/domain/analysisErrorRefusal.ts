@@ -28,6 +28,12 @@ export const analysisErrorRefusal = (
       ceiling: error.fixedAllowance,
     };
   if (error instanceof AnalysisResourceConstraintError) {
+    if (error.hostCapacity !== undefined)
+      return {
+        kind: "host_capacity",
+        operation: error.operation,
+        capacity: error.hostCapacity,
+      };
     const { limit } = error;
     if (
       limit !== undefined &&

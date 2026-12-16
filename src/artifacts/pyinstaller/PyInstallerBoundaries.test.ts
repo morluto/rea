@@ -118,6 +118,14 @@ it.each(
     const payload = Buffer.from("buffered");
     const stored = compressed ? deflateSync(payload) : payload;
     const controller = new AbortController();
+    if (stop === "cancel")
+      controller.signal.addEventListener(
+        "abort",
+        (event) => {
+          event.stopImmediatePropagation();
+        },
+        { once: true },
+      );
     const member = pyInstallerMemberStream(
       Readable.from([stored], { objectMode: false }),
       {
@@ -146,7 +154,9 @@ it.each(
       );
       await setImmediate();
       expect(settled).toBe(false);
-      expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(
+        stop === "cancel" ? 2 : 1,
+      );
       if (stop === "consume") {
         expect((await buffer(member.output)).equals(payload)).toBe(true);
         await member.completion;

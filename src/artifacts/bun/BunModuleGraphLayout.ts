@@ -42,7 +42,8 @@ import {
   machoSegmentSectionTableFits,
   readMachoSegmentHeader,
 } from "../../domain/apple/machoSegmentHeader.js";
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../../domain/byteSource.js";
+import { readExactArtifactSource } from "../ArtifactFileRange.js";
 
 import {
   DEFAULT_BUN_READER_LIMITS,
@@ -125,8 +126,7 @@ export type BunStandaloneRecognition = BunStandaloneResult<{
 }>;
 
 interface BunProbeSource {
-  readonly handle: FileHandle;
-  readonly fileSize: number;
+  readonly input: ByteSource;
   readonly signal: AbortSignal | undefined;
   readonly limits: BunReaderLimits;
 }
@@ -158,17 +158,16 @@ type SectionObservation = SectionClaim | RejectedFatSlice;
  * an unsupported ambiguity.
  */
 export const probeBunStandaloneGraph = async (
-  handle: FileHandle,
-  fileSize: number,
+  input: ByteSource,
   signal?: AbortSignal,
   limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
 ): Promise<BunStandaloneProbe> => {
   abortIfNeeded(signal);
-  const source = { handle, fileSize, signal, limits };
+  const source = { input, signal, limits };
   let claims: readonly SectionObservation[];
   try {
     claims = [
-      ...(await machOClaims(source, 0, fileSize)),
+      ...(await machOClaims(source, 0, input.size)),
       ...(await peClaims(source)),
       ...(await elfClaims(source)),
     ];
@@ -212,7 +211,7 @@ export const probeBunStandaloneGraph = async (
 
 /** Read a probed payload once and validate its suffix against the claim. */
 export const loadBunStandaloneGraph = async (
-  handle: FileHandle,
+  input: ByteSource,
   claim: BunGraphClaim,
   signal?: AbortSignal,
   limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
@@ -223,7 +222,7 @@ export const loadBunStandaloneGraph = async (
       failure: bunPayloadBytesLimit(claim.payloadLength, limits),
     };
   const parsed = await readBunSuffix(
-    handle,
+    input,
     claim.payloadOffset,
     claim.payloadLength,
     signal,
@@ -235,7 +234,7 @@ export const loadBunStandaloneGraph = async (
     graph: {
       ...claim,
       data: new BunGraphRangeReader(
-        handle,
+        input,
         claim.payloadOffset,
         claim.payloadLength - BUN_GRAPH_SUFFIX_BYTES,
         signal,
@@ -258,7 +257,7 @@ class BunGraphRangeReader implements BunGraphData {
   readonly #retained = new Budget(METADATA_CACHE_BYTES);
   readonly #read: Budget;
   constructor(
-    private readonly handle: FileHandle,
+    private readonly input: ByteSource,
     private readonly start: number,
     readonly length: number,
     private readonly signal: AbortSignal | undefined,
@@ -302,7 +301,7 @@ class BunGraphRangeReader implements BunGraphData {
       ),
     );
     const bytes = await readExact(
-      this.handle,
+      this.input,
       this.start + offset,
       length,
       this.signal,
@@ -368,7 +367,7 @@ const evaluateSection = async (
   source: BunProbeSource,
   claim: SectionWindow,
 ): Promise<BunStandaloneProbe | { readonly status: "placeholder" }> => {
-  const { handle, signal, limits } = source;
+  const { input, signal, limits } = source;
   if (claim.truncated)
     return presentFailure(
       bunTruncatedFailure("section extends past the end of the file"),
@@ -376,7 +375,7 @@ const evaluateSection = async (
   if (claim.available < BUN_LENGTH_PREFIX_BYTES)
     return presentFailure(bunTruncatedFailure("trailer is truncated"));
   const prefix = new BinaryReader(
-    await readExact(handle, claim.fileOffset, BUN_LENGTH_PREFIX_BYTES, signal),
+    await readExact(input, claim.fileOffset, BUN_LENGTH_PREFIX_BYTES, signal),
     true,
     "bun-standalone",
   );
@@ -391,7 +390,7 @@ const evaluateSection = async (
       legacyLength + 4 <= claim.available
     ) {
       const suffix = await readBunSuffix(
-        handle,
+        input,
         claim.fileOffset + 4,
         legacyLength,
         signal,
@@ -412,7 +411,7 @@ const evaluateSection = async (
   const payloadOffset = claim.fileOffset + prefixBytes;
   // The legacy width is selected only after its suffix has been validated.
   if (prefixBytes === BUN_LENGTH_PREFIX_BYTES) {
-    const parsed = await readBunSuffix(handle, payloadOffset, length, signal);
+    const parsed = await readBunSuffix(input, payloadOffset, length, signal);
     if (!parsed.ok) return presentFailure(parsed.error);
   }
   if (claim.loadCommandsFailure !== undefined)
@@ -435,14 +434,15 @@ const evaluateAppendedTrailer = async (
   source: BunProbeSource,
   rejectedSlices: readonly FatSliceDeclaration[],
 ): Promise<BunStandaloneProbe> => {
-  const { handle, fileSize, signal, limits } = source;
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
   const outsideRejectedSlices = (start: number, end: number): boolean =>
     !rejectedSlices.some(
       (slice) => start < slice.offset + slice.size && slice.offset < end,
     );
   const readTrailer = async (end: number): Promise<Buffer | null> =>
     outsideRejectedSlices(end - BUN_GRAPH_SUFFIX_BYTES, fileSize)
-      ? readExact(handle, end - BUN_TRAILER_BYTES, BUN_TRAILER_BYTES, signal)
+      ? readExact(input, end - BUN_TRAILER_BYTES, BUN_TRAILER_BYTES, signal)
       : null;
   if (fileSize < BUN_GRAPH_SUFFIX_BYTES) return { status: "absent" };
   let graphEnd = fileSize;
@@ -452,7 +452,7 @@ const evaluateAppendedTrailer = async (
     graphEnd -= 8;
     trailer = await readTrailer(graphEnd);
     if (!trailer?.equals(BUN_TRAILER)) return { status: "absent" };
-    const length = await readExact(handle, graphEnd, 8, signal);
+    const length = await readExact(input, graphEnd, 8, signal);
     if (
       new BinaryReader(length, true, "bun-standalone").word(0, 64) !==
       BigInt(fileSize)
@@ -462,7 +462,7 @@ const evaluateAppendedTrailer = async (
       );
   }
   const offsets = await readExact(
-    handle,
+    input,
     graphEnd - BUN_GRAPH_SUFFIX_BYTES,
     BUN_OFFSETS_BYTES,
     signal,
@@ -497,13 +497,13 @@ const graphPayloadLength = (offsets: BinaryReader): bigint =>
 
 /** Validate framing before exposing the Offsets record at the end of a graph. */
 const readBunSuffix = async (
-  handle: FileHandle,
+  input: ByteSource,
   payloadOffset: number,
   payloadLength: number,
   signal?: AbortSignal,
 ): Promise<Result<BinaryReader, ArtifactReaderFailure>> => {
   const suffix = await readExact(
-    handle,
+    input,
     payloadOffset + payloadLength - BUN_GRAPH_SUFFIX_BYTES,
     BUN_GRAPH_SUFFIX_BYTES,
     signal,
@@ -536,11 +536,12 @@ const machOClaims = async (
   imageLimit: number,
   fat?: FatSliceDeclaration,
 ): Promise<readonly SectionObservation[]> => {
-  const { handle, fileSize, signal, limits } = source;
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
   if (imageOffset < 0 || imageOffset >= fileSize) return [];
   const imageSize = Math.min(fileSize - imageOffset, imageLimit);
   const imageEnd = imageOffset + imageSize;
-  const header = await tryRead(handle, imageOffset, 12, imageEnd, signal);
+  const header = await tryRead(input, imageOffset, 12, imageEnd, signal);
   if (header === null || header.length < 4) return [];
   const facts = readMachoHeaderPrefixFacts(header);
   if (facts.identity === null)
@@ -550,7 +551,7 @@ const machOClaims = async (
   const rejected: readonly RejectedFatSlice[] =
     fat !== undefined && identityIssue !== null ? [{ rejectedSlice: fat }] : [];
   const full = await tryRead(
-    handle,
+    input,
     imageOffset,
     Math.min(32, imageSize),
     imageEnd,
@@ -575,7 +576,7 @@ const machOClaims = async (
     );
   }
   const commands = await tryRead(
-    handle,
+    input,
     imageOffset + headerBytes,
     sizeofcmds,
     imageEnd,
@@ -685,11 +686,12 @@ const fatClaims = async (
   source: BunProbeSource,
   prefix: Buffer,
 ): Promise<readonly SectionObservation[]> => {
-  const { handle, fileSize, signal } = source;
+  const { input, signal } = source;
+  const fileSize = input.size;
   let parsed = readFatContainerHeader(prefix, fileSize);
   if (parsed.state === "needs-data") {
     const table = await tryRead(
-      handle,
+      input,
       0,
       parsed.requiredBytes,
       fileSize,
@@ -717,8 +719,9 @@ const fatClaims = async (
 const peClaims = async (
   source: BunProbeSource,
 ): Promise<readonly SectionWindow[]> => {
-  const { handle, fileSize, signal } = source;
-  const dos = await tryRead(handle, 0, 64, fileSize, signal);
+  const { input, signal } = source;
+  const fileSize = input.size;
+  const dos = await tryRead(input, 0, 64, fileSize, signal);
   if (dos === null || !hasDosMzMagic(dos)) return [];
   const probe = observePeCoffFrame(
     dos,
@@ -728,7 +731,7 @@ const peClaims = async (
   let frame = probe.next();
   while (!frame.done) {
     const { offset, size } = frame.value;
-    const bytes = await tryRead(handle, offset, size, fileSize, signal);
+    const bytes = await tryRead(input, offset, size, fileSize, signal);
     if (bytes === null) return [];
     frame = probe.next(bytes);
   }
@@ -750,7 +753,7 @@ const peClaims = async (
     sectionCount,
   );
   const table = await tryRead(
-    handle,
+    input,
     sectionTableOffset,
     sectionTableBytes,
     fileSize,
@@ -791,8 +794,9 @@ const MAX_SAFE_FILE_WORD = BigInt(Number.MAX_SAFE_INTEGER);
 const elfClaims = async (
   source: BunProbeSource,
 ): Promise<readonly SectionWindow[]> => {
-  const { handle, fileSize, signal, limits } = source;
-  const header = await tryRead(handle, 0, 64, fileSize, signal);
+  const { input, signal, limits } = source;
+  const fileSize = input.size;
+  const header = await tryRead(input, 0, 64, fileSize, signal);
   if (header === null) return [];
   const format = readElfHeaderFacts(header, fileSize);
   if (!format.ok) return [];
@@ -820,7 +824,7 @@ const elfClaims = async (
       tableBytes,
     );
   const table = await tryRead(
-    handle,
+    input,
     Number(offset),
     tableBytes,
     fileSize,
@@ -862,7 +866,7 @@ const elfClaims = async (
         nameOffset >= stringRange.size
           ? null
           : await tryRead(
-              handle,
+              input,
               stringRange.offset + nameOffset,
               Math.min(ELF_BUN_NAME.length + 1, stringRange.size - nameOffset),
               fileSize,
@@ -921,7 +925,7 @@ const exactName = (bytes: Buffer, text: string): boolean => {
 };
 
 const tryRead = async (
-  handle: FileHandle,
+  input: ByteSource,
   position: number,
   length: number,
   fileSize: number,
@@ -935,35 +939,20 @@ const tryRead = async (
     fileSize - position < length
   )
     return length === 0 ? Buffer.alloc(0) : null;
-  return readExact(handle, position, length, signal);
+  return readExact(input, position, length, signal);
 };
 
-const readExact = async (
-  handle: FileHandle,
+const readExact = (
+  input: ByteSource,
   position: number,
   length: number,
   signal?: AbortSignal,
-): Promise<Buffer> => {
-  const bytes = Buffer.alloc(length);
-  let offset = 0;
-  while (offset < length) {
-    abortIfNeeded(signal);
-    const read = await handle.read(
-      bytes,
-      offset,
-      length - offset,
-      position + offset,
-    );
-    abortIfNeeded(signal);
-    // Every caller checked the range against the measured file size, so a
-    // short read means the file changed underneath the read.
-    if (read.bytesRead === 0)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        "Bun standalone carrier ended before its measured extent",
-        { integrityCheck: "read-coverage" },
-      );
-    offset += read.bytesRead;
-  }
-  return bytes;
-};
+): Promise<Buffer> =>
+  readExactArtifactSource(
+    "Bun standalone",
+    input,
+    position,
+    length,
+    input.size,
+    signal,
+  );

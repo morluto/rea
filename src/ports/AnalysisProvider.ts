@@ -277,6 +277,10 @@ export function createAnalysisExecution(
 
 /** Provider-neutral application capability for one analysis operation. */
 export interface AnalysisOperationPort {
+  /** Availability on the admitted target's current provider route. */
+  readonly isOperationAvailable?:
+    | ((operation: AnalysisOperation) => boolean)
+    | undefined;
   /** The session retains workflow resources whose final cleanup failed. */
   readonly resourceScope?: RetainedResourceScope | undefined;
   execute(

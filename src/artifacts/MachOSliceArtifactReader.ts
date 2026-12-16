@@ -11,6 +11,7 @@ import {
   readArtifactFileChunks,
   ArtifactFileSource,
 } from "../resources/index.js";
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
@@ -588,9 +589,12 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         if (failure !== undefined) output.destroy(failure);
       }
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const abortListener =
+      signal === undefined || signal.aborted
+        ? undefined
+        : addAbortListener(signal, onAbort);
     output.once("close", () => {
-      signal?.removeEventListener("abort", onAbort);
+      abortListener?.[Symbol.dispose]();
       if (!sourceStream.destroyed) sourceStream.destroy();
     });
     if (signal?.aborted) onAbort();

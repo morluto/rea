@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   AnalysisCleanupLease,
@@ -245,9 +246,8 @@ export class CdpTargetSessionOwner {
         }, reject);
       };
       if (options.signal !== undefined) {
-        options.signal.addEventListener("abort", onAbort, { once: true });
-        waiter.detachAbort = () =>
-          options.signal?.removeEventListener("abort", onAbort);
+        const subscription = addAbortListener(options.signal, onAbort);
+        waiter.detachAbort = () => subscription[Symbol.dispose]();
       }
       activePending.waiters.add(waiter);
       if (options.signal?.aborted === true) {

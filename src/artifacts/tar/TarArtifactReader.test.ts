@@ -25,7 +25,11 @@ import type {
 import { TarArtifactReader } from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
 import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
-import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
+import {
+  GzipTarStream,
+  PlainTarStream,
+  TarStreamEnded,
+} from "./TarByteStream.js";
 import {
   gzipTarFixture,
   paxRecords,
@@ -885,17 +889,53 @@ describe("tar header edge cases", () => {
     expect(positions).toEqual([0]);
   });
 
-  it("raises cancellation from a gzip read that is waiting for output", async () => {
-    // A descriptor whose reads never complete keeps the inflater waiting.
-    const handle = { read: () => new Promise<never>(() => undefined) };
-    const stream = new GzipTarStream(handle, 1024, () => undefined);
+  it.each([
+    { label: "ordinary abort", suppress: false },
+    { label: "suppressed abort propagation", suppress: true },
+  ])("cancels a gzip output wait with $label", async ({ suppress }) => {
+    const contents = Buffer.from("tar bytes");
+    const carrier = gzipSync(contents);
+    const carrierRead = phaseGate();
+    const handle = {
+      read: (async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        at: number,
+      ) => {
+        await carrierRead.hold();
+        const bytesRead = carrier.copy(buffer, offset, at, at + length);
+        return { bytesRead, buffer };
+      }) as FileHandle["read"],
+    };
+    const stream = new GzipTarStream(handle, carrier.length, () => undefined);
     const controller = new AbortController();
+    if (suppress)
+      controller.signal.addEventListener(
+        "abort",
+        (event) => event.stopImmediatePropagation(),
+        { once: true },
+      );
+    const reason = new Error("caller cancelled");
+    const pending = stream.read(1, controller.signal);
     try {
-      const pending = stream.read(1, controller.signal);
-      controller.abort(new Error("caller cancelled"));
-      await expect(pending).rejects.toMatchObject({ reason: "cancelled" });
+      await carrierRead.reached(pending, "gzip carrier read");
+      controller.abort(reason);
+      await expect(
+        Promise.race([pending, setImmediate("still waiting")]),
+      ).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: reason,
+      });
+      expect(stream.position).toBe(0);
+
+      const resumed = stream.read(contents.length);
+      carrierRead.release();
+      expect((await resumed).equals(contents)).toBe(true);
     } finally {
       stream.close();
+      carrierRead.release();
+      await pending.catch(() => undefined);
     }
   });
 
@@ -1422,3 +1462,38 @@ describe("tar header edge cases", () => {
     ]);
   });
 });
+
+it.each([
+  ["plain", "skip"],
+  ["gzip", "skip"],
+  ["gzip", "read"],
+] as const)(
+  "keeps the %s tar cursor in place on a cancelled %s",
+  async (kind, operation) => {
+    const bytes = Buffer.from("abcd");
+    const carrier = kind === "gzip" ? gzipSync(bytes) : bytes;
+    const handle = await open(
+      await write("cancelled-cursor.tar", carrier),
+      "r",
+    );
+    const stream =
+      kind === "gzip"
+        ? new GzipTarStream(handle, carrier.length, () => {})
+        : new PlainTarStream(handle, carrier.length);
+    const reason = new Error("caller cancelled");
+    try {
+      expect((await stream.read(1)).equals(Buffer.from("a"))).toBe(true);
+      await expect(
+        stream[operation](1, AbortSignal.abort(reason)),
+      ).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: reason,
+      });
+      expect(stream.position).toBe(1);
+      expect((await stream.read(1)).equals(Buffer.from("b"))).toBe(true);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  },
+);

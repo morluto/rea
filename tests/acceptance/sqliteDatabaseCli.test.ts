@@ -937,10 +937,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-errors-public-");
     const path = join(root, "invalid.db");
+    const valid = join(root, "valid.db");
+    writeDatabaseFixture(
+      valid,
+      "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
+    );
+    const bytes = await readFile(valid);
+    const damaged = Buffer.from(bytes);
+    damaged.writeUInt16BE(3, 16); // The SQLite signature remains intact.
     const call = await parityMcp.session.call();
     // Distinct malformed selections each name their own selected path.
     for (const selected of [path, join(root, "other-invalid.db")]) {
-      await writeFile(selected, "not a SQLite database");
+      await writeFile(selected, damaged);
       const corrupt = await cli.run(sqliteCliInput(selected, "--json"));
       expect(corrupt.exitCode).toBe(1);
       expectNotADatabaseRefusal(corrupt.json, selected);
@@ -949,12 +957,6 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       });
       expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
     }
-    const valid = join(root, "valid.db");
-    writeDatabaseFixture(
-      valid,
-      "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
-    );
-    const bytes = await readFile(valid);
     const declaration = bytes.indexOf(Buffer.from("USING fts5"));
     if (declaration < 0) throw new Error("Virtual declaration missing");
     bytes.write("zzzz", declaration + Buffer.byteLength("USING "), "utf8");

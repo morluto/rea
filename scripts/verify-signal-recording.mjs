@@ -16,7 +16,7 @@ import { readFile, writeFile, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
@@ -79,15 +79,10 @@ const assertRejectedSelector = (
   assert.equal(error.details.captured_output.exit_code, expectedExitCode);
   return error;
 };
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+let transport;
 // The MCP server child reads files under the root until it has exited.
 root.releaseAfter(() => client.close());
-root.releaseAfter(() => transport.close());
+root.releaseAfter(() => transport?.close());
 root.releaseAfter(() => commands.close());
 let verifier;
 root.releaseAfter(async () => {
@@ -152,6 +147,14 @@ const discoveryMeasurements = [];
 
 await withVerifierFixture(root, async () => {
   await writeFile(path, source);
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   const advertised = (await client.listTools()).tools.find(
     ({ name }) => name === "decode_signal_recording",

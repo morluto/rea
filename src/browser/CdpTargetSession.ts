@@ -152,6 +152,14 @@ export interface CdpOpenedEndpoint {
   readonly reusableBrowserSocket?: boolean;
 }
 
+interface CdpEndpointOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly discoveryTimeoutMs?: number;
+  readonly commandTimeoutMs?: number;
+  readonly owner?: CdpTargetSessionOwner;
+  readonly reuseBrowserSocket?: boolean;
+}
+
 /**
  * Discover one passive browser endpoint through its selected transport. A
  * browser socket's handshake and discovery share one discovery deadline.
@@ -159,13 +167,14 @@ export interface CdpOpenedEndpoint {
 export const openCdpEndpoint = async (
   endpoint: BrowserObservationEndpoint,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  owner?: CdpTargetSessionOwner,
-  commandTimeoutMs?: number,
-  options?: { readonly reuseBrowserSocket?: boolean },
+  {
+    signal,
+    discoveryTimeoutMs = CDP_DISCOVERY_RESPONSE_TIMEOUT_MS,
+    commandTimeoutMs,
+    owner,
+    reuseBrowserSocket: requestReuse,
+  }: CdpEndpointOptions = {},
 ): Promise<CdpOpenedEndpoint> => {
-  const discoveryTimeoutMs = timeoutMs ?? CDP_DISCOVERY_RESPONSE_TIMEOUT_MS;
   if (endpoint.transport === "http_discovery")
     return {
       discovery: await discoverCdpEndpoint(
@@ -176,8 +185,7 @@ export const openCdpEndpoint = async (
       ),
       connection: undefined,
     };
-  const reuseBrowserSocket =
-    owner !== undefined && options?.reuseBrowserSocket === true;
+  const reuseBrowserSocket = owner !== undefined && requestReuse === true;
   // The browser-socket handshake and discovery commands stay on the discovery
   // deadline. The selected command deadline starts only after discovery returns.
   const discoveryGuardTimeoutMs = Math.min(

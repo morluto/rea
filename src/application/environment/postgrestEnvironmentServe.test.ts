@@ -12,7 +12,7 @@ import { EnvironmentStateStore } from "./environmentStateStore.js";
 import { environmentToolAnswer } from "./environmentToolAnswer.js";
 
 describe("PostgREST RPC serving through live environment state", () => {
-  it("serves POST /rest/v1/rpc/<fn> writes and answers subsequent PostgREST eq. and in.(...) filtered reads from live state", () => {
+  it("serves POST /rest/v1/rpc/<fn> writes and answers subsequent PostgREST eq. and in.(...) filtered reads from live state", async () => {
     const capture = timedCaptureEvidence([
       [
         "GET",
@@ -62,7 +62,7 @@ describe("PostgREST RPC serving through live environment state", () => {
     const source = loadEnvironmentSource(manifest.value, capture);
     if (!source.ok) throw source.error;
 
-    const prepared = prepareServedState(source.value, capture, {
+    const prepared = await prepareServedState(source.value, capture, {
       name: "supabase-app",
     });
     expect(prepared.report.served).toBe(true);
@@ -124,7 +124,7 @@ describe("PostgREST RPC serving through live environment state", () => {
 
 it.each([false, true])(
   "replays an exact rejected PostgREST filter after state learning: %s",
-  (learned) => {
+  async (learned) => {
     const rows: TimedCaptureRow[] = [
       [
         "GET",
@@ -166,7 +166,7 @@ it.each([false, true])(
     if (!manifest.ok) throw manifest.error;
     const source = loadEnvironmentSource(manifest.value, capture);
     if (!source.ok) throw source.error;
-    const prepared = prepareServedState(source.value, capture, {
+    const prepared = await prepareServedState(source.value, capture, {
       name: "postgrest-errors",
     });
     if (prepared.state === undefined) throw new Error("Expected state");
