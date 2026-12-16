@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { LosslessNumber } from "lossless-json";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { QlogCaptureFacts } from "../../domain/qlogCapture.js";
@@ -343,7 +344,7 @@ const summarizeStream = (stream: Stream): void => {
     .map(
       (c) => [BigInt(c.offset), BigInt(c.offset) + BigInt(c.length)] as const,
     )
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    .sort((a, b) => compareBigInt(a[0], b[0]));
   const merged: { start: bigint; end: bigint }[] = [];
   for (const [start, end] of spans) {
     if (start === end) continue;

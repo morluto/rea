@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
 import { readInitializerWord } from "./initializerWord.js";
 import { setImmediate as immediate } from "node:timers/promises";
@@ -607,9 +608,7 @@ const loadWrites = async (
   if (wanted.size === 0 || image.elf.dynamicSegments.length === 0)
     return { writes: new Map(), clobbered: new Set(), trustRaw: true };
   const word = wordOf(scan.bits);
-  const slots = [...wanted].sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
+  const slots = [...wanted].sort((left, right) => compareBigInt(left, right));
   const writes = new Map<bigint, ElfPointerWrite>();
   const clobbered = new Set<bigint>();
   const consider = (write: ElfPointerWrite): void => {
