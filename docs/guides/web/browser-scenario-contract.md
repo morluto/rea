@@ -620,197 +620,285 @@ id the application assigns:
   artifacts remain available; affected screenshot/aggregate completeness is
   partial and is not eligible for equality.
 - Saved URLs, structured queries, and expanded request JSON are admitted before
-  building their expanded strings or …5999 tokens truncated…n.js";
-import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import {
-  AnalysisCleanupLease,
-  AnalysisCleanupLeaseGroup,
-  ArtifactResourceScope,
-} from "../resources/index.js";
-import { registerCliScopeCleanup } from "./cliResources.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
-import { writeOutputParts, writeOutputText } from "./jsonOutput.js";
+  building their expanded strings or serializing. Their allowance is the smaller
+  of Node's string limit and one sixteenth of current V8 available heap bytes,
+  allowing for the expanded tree, serialization, Playwright transport and
+  browser-side copies. Size
+  accounting includes JSON escaping and repeated references; each distinct
+  saved value's size is measured once per request. An oversized request fails
+  before browser dispatch; the complete request envelope, including repeated
+  header values, is checked as well. URI-component and form-query sizes are
+  counted with their respective escaping rules before encoding; repeated equal
+  components reuse their measured size.
+  Reduce the payload/repetitions, or raise the parent
+  Node heap and restart; this is a conservative allocation estimate, not a
+  measurement or guarantee of browser/process-family memory.
+- Evidence records the current parsed request action, including `save: []`
+  when no values are saved. Its parameters and `scenario_sha256` use that
+  representation; new observations can have different identities from older
+  captures that omitted the empty list. Retained Evidence keeps its original
+  parameters and identity.
 
-const retainStage = registerCliScopeCleanup(
-  "toon-output",
-  "TOON staging cleanup failed",
-);
+## Network evidence
 
-export class ToonOutputCleanupFailure extends ProviderCleanupError {
-  constructor(
-    readonly outputFailure: { readonly cause: unknown } | undefined,
-    operation: string,
-    resources: readonly string[],
-    cleanupCause: unknown,
-  ) {
-    super(
-      "cli-toon-output",
-      resources,
-      {
-        reason:
-          cleanupCause instanceof Error
-            ? cleanupCause.message
-            : "Stage cleanup failed",
-      },
-      {
-        operation,
-        cause: new AggregateError(
-          [
-            ...(outputFailure === undefined ? [] : [outputFailure.cause]),
-            cleanupCause,
-          ],
-          "TOON output and cleanup failures",
-        ),
-      },
-    );
+`capture.events: ["network"]` retains request, response, completion, failure,
+and unfinished-request metadata. Select content independently:
+
+```json
+{
+  "browser": {
+    "mode": "launch",
+    "executable_path": "/absolute/path/to/chromium"
+  },
+  "start_url": { "url": "http://127.0.0.1:3000" },
+  "actions": [
+    {
+      "step_id": "run",
+      "action": "click",
+      "locator": { "kind": "css", "selector": "#start" },
+      "timeout_ms": 10000
+    },
+    {
+      "step_id": "ready",
+      "action": "wait_for",
+      "locator": { "kind": "css", "selector": "#done" },
+      "state": "visible",
+      "timeout_ms": 10000
+    }
+  ],
+  "capture": {
+    "network": {
+      "request_body": true,
+      "response_body": true,
+      "header_values": true
+    }
   }
 }
+```
 
-const cancellationStatuses = new WeakMap<AnalysisCancelledError, 130 | 143>();
+All three options default to `false`. Any selected network content also enables
+network metadata observation; listing `network` in `events` is then optional.
+Each observed request object receives a capture-scoped `transaction_id`.
+Each `request` event carries `observed_at`, the wall-clock time REA observed the
+request start. Playwright reports the browser's own start only once a request
+ends, so each `request-finished` or `request-failed` event carries `started_at`,
+the browser's wall-clock start, and `elapsed_ms`, its time from that start to
+the end of the response, when the browser reports them. The environment views
+time scenario records from these, as HAR entries are timed: the browser's start
+where it reported one, else `observed_at`, which trails it by up to tens of
+milliseconds while REA reads other responses. A duration is retained only from a
+unique terminal event that reports it; missing or ambiguous durations stay
+omitted, while an explicitly reported zero remains zero. Captures made before these fields existed lack them and
+are read in record order. REA versions before them refuse captures that carry
+them. Scenario comparisons ignore all three (`ignore_network_request_timing`).
+Requests sharing a URL remain distinct. Redirects link to the preceding
+transaction only when it was observed; a null predecessor does not establish
+that no earlier hop existed. Request events require both transaction fields;
+an absent ID is malformed capture data. `redirected_from_transaction_state`
+records `root` when Playwright observed no predecessor and `unknown` when a
+predecessor exists but was outside the capture. It is required when
+`redirected_from_transaction_id` is null and refused when the predecessor is
+linked; a request event that breaks either rule is malformed capture data.
 
-export const toonOutputCancellationStatus = (
-  cause: unknown,
-): 130 | 143 | undefined => {
-  const failure =
-    cause instanceof ToonOutputCleanupFailure
-      ? cause.outputFailure?.cause
-      : cause;
-  return failure instanceof AnalysisCancelledError
-    ? cancellationStatuses.get(failure)
-    : undefined;
-};
+`scenario.network_content` records the resolved content selection. Comparing
+captures with different selections reports network evidence as unknown with a
+recovery instruction.
+Capturing more data alone does not establish a website change.
 
-function* toonParts(value: object): Generator<string> {
-  for (const line of encodeLines(value)) {
-    yield line;
-    yield "\n";
-  }
-}
+`network-content` events reference the exact request or response event through
+`source_event_sequence`. They include independently typed headers and body
+states. Captured bodies retain base64 bytes, byte count, media type, and SHA-256
+of the retained bytes. Request bytes are those exposed by Playwright; a
+`not_exposed` request body does not prove absence or complete multipart file
+coverage. Response bytes are the result of Playwright's `Response.body()` API.
+Playwright may satisfy that API with a credentialed follow-up load of the
+request URL when CDP has no response body. Event and transaction references
+identify the associated Playwright response object, but do not verify that the
+retained bytes came from the original network transaction. Successful selected
+response bodies include this limitation in the capture. These bytes are not
+the compressed wire representation. Playwright body media types come from
+the duplicate-preserving header read and carry `media_type_source` set to
+`content-type-header`. Identical repeated declarations retain one value.
+Conflicting, unavailable or redacted declarations leave the type null.
+Selecting a body allows that lookup even when full header values are omitted
+from Evidence. Views use any retained type declarations to interpret captures
+that predate `media_type_source`. Earlier REA versions can reject captures
+that include the new field.
+Headers preserve producer order and duplicates. Authorization,
+Proxy-Authorization, Cookie, and Set-Cookie values are null with
+`redacted: true`; ordinary values remain intact. Declared UTF-8 secret values
+and their standard URI/form or JSON-escaped representations are replaced.
+Known binary bodies are redacted as bytes. For an unknown media type, a JSON
+redaction pass can remove decoded secret spellings without assigning a type.
+Other encodings are not interpreted. Digests describe the
+retained representation after redaction.
+The selected body-byte limit also bounds that retained representation after
+secret expansion, before base64 serialization. Credential header values are
+discarded before retained-header allocation accounting; their names and null
+projections still count. The transport/API has already materialized incoming
+bodies and headers, so these retained limits do not bound producer-side input
+allocation.
 
-export const writeToonOutput = async (
-  value: unknown,
-  destination: Writable,
-  beginOutput: () => void,
-  operation: string,
-): Promise<void> => {
-  if (typeof value !== "object" || value === null) {
-    const text = `${formatCliOutput(value, "toon")}\n`;
-    beginOutput();
-    await writeOutputText(destination, text);
-    return;
-  }
+Only completed responses are read. The producer-observed terminal state is
+recorded independently of whether its event metadata fit the retention budget. An omitted completion event cannot turn a
+finished transaction into an unfinished one. When the final step ends, observation
+stops; requests still in flight emit `request-unfinished`, and their observed
+responses have explicitly unavailable bodies. Already-admitted content reads
+drain before browser cleanup. At most 16 reads run at once; queued work is
+bounded by the selected network-transaction limit and by successful admission
+of its request or response event. Each provider API read has its own five-second
+timeout once it starts, so queue wait adds to total drain and cleanup time; this
+is not a five-second total capture cutoff. Cancellation interrupts active reads
+and queued jobs produce cancelled states without calling their provider APIs.
+This drain does not wait for long-lived unfinished streaming connections and
+does not refetch unfinished response bodies. Failed or unexposed reads retain
+per-content states and make selected event coverage incomplete. Body events can
+arrive during later steps or final drain; event bounds describe receipt during
+the step, while the source event reference establishes the transaction phase.
+Comparison attributes content, like every other event of its transaction, to
+the step that sent the request (the receipt step when that request was not
+observed) and excludes the sequence reference from normalization.
+Playwright scenario capture does not supply initiator stacks; passive CDP
+observation retains its own initiator evidence.
 
-  const parts = bufferedJsonParts(toonParts(value));
-  try {
-    const buffered: string[] = [];
-    let characters = 0;
-    let next = parts.next();
-    while (!next.done && characters + next.value.length <= 1024 * 1024) {
-      buffered.push(next.value);
-      characters += next.value.length;
-      next = parts.next();
-    }
-    if (next.done) {
-      beginOutput();
-      await writeOutputParts(
-        destination,
-        buffered.length === 0 ? ["\n"] : buffered,
-      );
-      return;
-    }
-    const firstStagedPart = next.value;
-    const cancellation = new CommandCancellationScope();
-    let retained = false;
-    const cancelled = () => {
-      const status = cancellation.exitStatus;
-      if (status === undefined) return undefined;
-      const failure = cancelledBy(operation, cancellation.signal);
-      cancellationStatuses.set(failure, status);
-      return failure;
-    };
-    const checkCancellation = () => {
-      const failure = cancelled();
-      if (failure !== undefined) throw failure;
-    };
-    try {
-      const root = await PrivateRuntimeRoot.create({ prefix: "rea-toon-" });
-      const directory = root.path;
-      const path = join(directory, "output");
-      const resources = new ArtifactResourceScope();
-      let owner: OwnedFileHandle | undefined;
-      const lease = new AnalysisCleanupLease(
-        async () => {
-          await owner?.close();
-          owner = undefined;
-          await root.close();
-          cancellation.close();
-        },
-        {
-          get cleanupResources() {
-            return owner === undefined ? [directory] : [path, directory];
-          },
-        },
-      );
-      let failure: { cause: unknown } | undefined;
-      try {
-        checkCancellation();
-        owner = new OwnedFileHandle(await open(path, "wx+", 0o600));
-        const file = owner.handle;
-        const stage = async (part: string) => {
-          checkCancellation();
-          await file.writeFile(part);
-          checkCancellation();
-        };
-        for (const part of buffered) await stage(part);
-        await stage(firstStagedPart);
-        for (const part of parts) await stage(part);
+## Storage value fingerprints
 
-        checkCancellation();
-        beginOutput();
-        // Early iterator return must not invalidate the descriptor behind its
-        // owner. The lease closes the handle after pending reads settle.
-        const chunks: AsyncIterable<string> = file
-          .createReadStream({
-            start: 0,
-            autoClose: false,
-            encoding: "utf8",
-          })
-          .iterator({ destroyOnReturn: false });
-        for await (const chunk of chunks) {
-          checkCancellation();
-          await writeOutputText(destination, chunk);
-          checkCancellation();
-        }
-      } catch (cause: unknown) {
-        failure = { cause };
-      }
-      const cleanup = await resources.release({
-        kind: "lease",
-        resource: directory,
-        lease,
-      });
-      const lateCancellation = cancelled();
-      if (failure === undefined && lateCancellation !== undefined)
-        failure = { cause: lateCancellation };
-      if (cleanup.kind === "failed") {
-        retainStage(resources);
-        retained = true;
-        const error = new ToonOutputCleanupFailure(
-          failure,
-          operation,
-          lease.cleanupResources ?? [directory],
-          cleanup.cause,
-        );
-        new AnalysisCleanupLeaseGroup(error, [lease]);
-        throw error;
-      }
-      if (failure !== undefined) throw failure.cause;
-    } finally {
-      cancellation.finish();
-      if (!retained) cancellation.close();
-    }
-  } finally {
-    parts.return(undefined);
-  }
-};
+New storage snapshots include `fingerprint_version: 2`. Non-secret, well-formed
+JavaScript strings retain their SHA-256 over UTF-8. Strings with unpaired UTF-16
+surrogates use SHA-256 over a raw `0xff` byte followed by their exact UTF-16LE
+code units; this prefix cannot occur in UTF-8. Declared secrets remain
+`redacted-secret` with a null digest, without a second or legacy digest.
+
+A missing version identifies legacy UTF-8 fingerprints, which replaced unpaired
+surrogates and cannot establish value identity. Storage containing any legacy
+hashed value is conservatively compared as `unknown`, including old-to-old
+comparisons; recapture both sides to compare reliably. This also conservatively
+withholds some otherwise provable legacy differences. Empty or entirely
+secret-redacted storage keeps its existing comparison semantics. The version is
+checked before normalization and excluded from content comparison: changing
+encoding metadata alone does not establish a website change. Existing captures
+and their completeness records are not rewritten.
+
+## Scenario comparison
+
+`compare_web_captures` and `compare-web-captures` also accept two complete
+browser scenario captures. Over MCP, each may instead be a retained Evidence
+reference to the capture or its summary; see
+[comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+Steps align only by exact, unique `step_id`.
+Duplicate IDs, missing counterparts, changed action kinds, and incompatible
+browser/origin capture context are returned as alignment failures. They prevent
+an unchanged claim; observed differences may still prove a changed result.
+
+The comparison records its full normalization commitment and SHA-256 digest.
+Built-in rules exclude step elapsed time and event sequence/index fields,
+compare screenshots by content digest, and compare DOM/accessibility captures
+by normalized text. Network events are grouped by transaction without their
+capture-local transaction IDs, attributed to the step that sent the request,
+and compared as an unordered collection after caller rules apply, because
+concurrent responses arrive in any order and can land in a later step; a
+redirect retains the complete predecessor ancestry, including each hop's own
+request, response outcome, and selected network content. Each transaction's
+capture-local IDs, sequence/index fields, content source-sequence anchor and
+request times (`observed_at`, `started_at`, `elapsed_ms`) are removed. Caller rules normalize retained strings before hashing. The
+`preserve_redirect_transaction_ancestry` built-in rule fingerprints each hop
+as canonical SHA-256 of `{ events, redirected_from }`: `events` is the sorted
+list of its normalized event SHA-256 digests, and `redirected_from` is its
+predecessor fingerprint or null for a root. Selected transaction fingerprints
+are sorted for the step's network comparison. Temporary numeric graph indices
+are lookup references only and do not enter the final digest. Missing or cyclic
+predecessor evidence yields unknown comparability instead of an unchanged claim.
+Other events keep receipt order. Optional caller rules are bounded exact-literal
+replacements over named artifact kinds. Rules and artifact-kind lists are
+sorted canonically before application, making the same policy reproducible
+regardless of input order. Rules operate only on already-redacted durable
+capture fields and are preserved in the result.
+
+Cookies, local storage, and session storage are compared as unordered inventories
+after caller literal rules apply. Enumeration order alone does not establish a
+storage change. Canonical ordering uses the complete entry, preserving cookie
+scope/flags, value fingerprints, and duplicate entries even when redaction or
+literal rules make names collide. Captured storage arrays retain their original
+order. The `compare_storage_entries_as_unordered_collection` built-in rule
+participates in the normalization commitment; new storage comparison digests
+therefore differ from earlier order-sensitive comparisons. The
+`ignore_network_request_timing` built-in rule likewise joins the commitment, so
+normalization digests differ from comparisons made before it, though captures
+with and without request times compare alike.
+
+Each aligned step reports changed, unchanged, or unknown. Changed and unknown
+action, screenshot, DOM, accessibility, URL, history, storage, and event
+artifacts carry their normalized before/after digests and capture states.
+Every changed or unknown artifact record is returned inline for each aligned
+step. Missing, truncated, or mismatched capture coverage remains unknown
+instead of being treated as equality.
+
+`scenario.event_families` records the sorted, de-duplicated `capture.events`
+selection. Captures with different selections report event evidence as unknown
+with a recovery instruction, even when no selected family emitted an event.
+Captures written before this field existed omit it, so their event evidence is
+also unknown.
+Retained-capture readers admit that omission without deriving a selection from
+observed events; other artifact families remain comparable. Current capture
+producers still require and publish the selected event families. Manifest,
+environment and script-export readers share the retained-capture admission
+rules and preserve the same missing fact.
+
+Network normalization also commits the removal of capture-local transaction IDs,
+attribution to the requesting step, and unordered transaction comparison. These
+built-in rule identities participate in the normalization digest.
+
+## Summary delivery and retained views
+
+`capture_browser_scenario` accepts `detail: "summary"` to retain the complete
+capture in the MCP session and return its summary. The default remains
+`complete`. Delivery detail does not change scenario parameters or identity.
+
+The summary reports each step's status, error, URL and captured/missing/truncated
+section names. It omits `not_requested` sections and repeated `before_url` values.
+The accessibility tree comes from the first unsuccessful step, or the final
+step on success; when that step captured no tree, its nearest earlier captured
+tree is identified explicitly. Event and network counts cover retained records,
+with capture omissions reported separately.
+
+For the one-shot CLI, save the complete Evidence before selecting a summary:
+
+```bash
+rea capture-browser-scenario scenario.json --detail summary --evidence_output /absolute/path/scenario-evidence.json --json
+```
+
+Use the returned `normalized_result.parent_evidence_id` with
+`inspect_analysis_view` source `{kind: "retained-evidence", evidence_id: "..."}`.
+For a CLI bundle, use an `evidence-file` source with its absolute path and the
+parent Evidence ID. Views read the recorded capture; they never replay actions.
+
+- `{kind: "summary"}` returns the same overview.
+- `{kind: "browser-scenario", collection: "steps", step_indices: [2], artifacts: ["accessibility"], offset: 0, limit: 1}` returns selected recorded steps and artifacts.
+- `{kind: "browser-scenario", collection: "events", event_kinds: ["response"], transaction_ids: ["request-2"], offset: 0, limit: 20}` pages selected events with original item indices.
+
+Omitted filters select all; empty arrays select none. Pagination counts matching
+retained rows. Exhausting a page does not establish capture completeness or
+current application state.
+
+Transaction pages use `{kind: "browser-scenario", collection: "transactions", limit: 20}`.
+Their stable identity is the parent Evidence ID plus `transaction_id`; each row
+keeps original event indices. Metadata events are returned by default. Select
+`event_kinds: ["network-content"]` for recorded bodies and header values, or
+`event_kinds: []` for identity and indices alone. A `step_indices` filter selects
+a whole transaction when any retained event belongs to a selected step; this
+is receipt attribution, not proof that the action caused the request.
+
+For a large retained tree, request `{kind: "browser-scenario", collection: "text",
+step_index: 10, artifact: "accessibility", offset: 0, limit: 2048}`. `dom` is also
+supported. Offsets and limits count UTF-16 code units. The full artifact digest
+and byte size remain attached to each page. Missing, truncated and unrequested
+text stay explicit; source truncation counts are preserved without treating an
+exhausted page as a complete capture.
+
+Network summary counts include every retained transaction identity, including
+those whose request event was dropped. Missing request events, conflicting
+metadata and observed request failures have separate counts. `transactions` is
+`null` when network observation was unrequested or its legacy selection is
+unknown and there are no retained transactions; an observed empty inventory is
+`0`. Full capture omissions remain available and each page carries source
+completeness, dropped-event counts and omitted-transaction accounting.
