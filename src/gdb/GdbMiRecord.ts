@@ -1,7 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** GDB MI result classes (GDB manual, "GDB/MI Result Records"). */
 export type GdbMiResultClass =
   | "done"
   | "running"
@@ -9,27 +8,23 @@ export type GdbMiResultClass =
   | "error"
   | "exit";
 
-/** One MI value. A C-string constant keeps the bytes its escapes encode. */
 export type GdbMiValue =
   | { readonly kind: "const"; readonly bytes: Uint8Array }
   | { readonly kind: "tuple"; readonly results: readonly GdbMiResult[] }
   | { readonly kind: "list"; readonly values: readonly GdbMiValue[] }
   | { readonly kind: "result-list"; readonly results: readonly GdbMiResult[] };
 
-/** `variable=value` inside a record, tuple or list. */
 export interface GdbMiResult {
   readonly name: string;
   readonly value: GdbMiValue;
 }
 
-/** A complete MI result record: `[token]^class(,result)*`. */
 export interface GdbMiResultRecord {
   readonly token: string | undefined;
   readonly resultClass: GdbMiResultClass;
   readonly results: readonly GdbMiResult[];
 }
 
-/** A stream record: `~` console, `@` target or `&` log output. */
 export interface GdbMiStreamRecord {
   readonly kind: "console" | "target" | "log";
   readonly value: GdbMiValue;
@@ -41,15 +36,12 @@ const STREAM_KINDS: Readonly<Record<string, GdbMiStreamRecord["kind"]>> = {
   "&": "log",
 };
 
-/** Why a line is not a well-formed MI result record. */
 export interface GdbMiRecordFailure {
   readonly kind: "malformed-mi-record";
   readonly reason: string;
-  /** UTF-16 offset in the line where parsing stopped. */
   readonly offset: number;
 }
 
-/** Bound parser recursion when a capped MI record contains extreme nesting. */
 const MAX_GDB_MI_NESTED_VALUE_FRAMES = 256;
 
 const SIMPLE_ESCAPES: Readonly<Record<string, number>> = {
@@ -72,11 +64,6 @@ const OCTAL_DIGITS = /[0-7]{1,3}/y;
 
 const HEADER = /^(\d*)\^(done|running|connected|error|exit)(?=,|$)/u;
 
-/**
- * Read only the token and class of a line shaped like a tokenized result
- * record. The stream dispatcher uses this to correlate replies; the record
- * body is parsed by `parseGdbMiResultRecord` where its results are consumed.
- */
 export const gdbMiResultHeader = (
   line: string,
 ):
@@ -187,7 +174,6 @@ class MiParser {
         ? ok({ kind: "tuple", results: results.value })
         : results;
     }
-    // A list holds only values or only results; the first item decides.
     const start = this.#cursor;
     const listOfResults = this.#name() !== undefined;
     this.#cursor = start;
@@ -220,10 +206,6 @@ class MiParser {
     }
   }
 
-  /**
-   * Decode one C-string; escapes produce bytes, other characters UTF-8. Runs
-   * of unescaped characters are validated in place and encoded once.
-   */
   #cString(): Result<GdbMiValue, GdbMiRecordFailure> {
     const line = this.#line;
     const chunks: Uint8Array[] = [];
@@ -308,20 +290,14 @@ class MiParser {
   }
 }
 
-/** Parse one complete MI result record line (without its newline). */
 export const parseGdbMiResultRecord = (
   line: string,
 ): Result<GdbMiResultRecord, GdbMiRecordFailure> => new MiParser(line).record();
 
-/** Parse one complete MI stream record line (without its newline). */
 export const parseGdbMiStreamRecord = (
   line: string,
 ): Result<GdbMiStreamRecord, GdbMiRecordFailure> => new MiParser(line).stream();
 
-/**
- * Parse a tokenized `^done` record. Any other class, an untokenized record and
- * a malformed record are refusals; the failure says which.
- */
 export const parseGdbMiDoneRecord = (
   line: string,
 ): Result<GdbMiResultRecord, GdbMiRecordFailure> => {
@@ -344,7 +320,6 @@ export const parseGdbMiDoneRecord = (
 
 const EMPTY_BYTES = new Uint8Array(0);
 
-/** The text of a C-string constant, or undefined if it is not strict UTF-8. */
 export const gdbMiConstText = (value: GdbMiValue): string | undefined =>
   value.kind === "const" && isUtf8(value.bytes)
     ? Buffer.from(
@@ -354,7 +329,6 @@ export const gdbMiConstText = (value: GdbMiValue): string | undefined =>
       ).toString("utf8")
     : undefined;
 
-/** Every result named `name` in a result sequence. */
 export const gdbMiResultsNamed = (
   results: readonly GdbMiResult[],
   name: string,

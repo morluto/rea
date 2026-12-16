@@ -130,8 +130,6 @@ try {
     ],
     { timeout: 30_000, maxBuffer: 1024 * 1024 },
   );
-  // A live limited child must retain its configured launcher's identity so
-  // timeout cleanup can still verify and terminate the entire owned group.
   await assert.rejects(
     runOwnedCommand(
       {
@@ -149,7 +147,6 @@ try {
     ),
     (error) => {
       assert.ok(error instanceof OwnedCommandFailure);
-      // This control exercises the real launcher's identity directly.
       const supervisor = error.cleanupOwner;
       if (supervisor !== undefined) {
         commands.adopt(
@@ -330,8 +327,6 @@ try {
             (name) => name.location !== null && name.bytes_base64 !== null,
           ),
         );
-        // Preserve the unchanged engine's section-dependent heuristic and its
-        // explicit coverage limitation, rather than inventing a stronger label.
         assert.equal(value.mitigations.relro, "Partial");
         assert.ok(
           value.limitations.some((item) =>
@@ -383,7 +378,6 @@ try {
       cases++;
     }
   }
-  // Cross profiles: cross-compiled, never executed, checked against GNU readelf.
   for (const [
     prefix,
     machine,
@@ -468,9 +462,6 @@ try {
         `readelf relocation count: ${name}`,
       );
       for (const [entryIndex, [, offset, info]] of rows.entries()) {
-        // ELF32 r_info packs an 8-bit type under a 24-bit symbol index;
-        // ELF64 packs a 32-bit type under a 32-bit index. readelf has already
-        // decoded the file's byte order.
         const decodedInfo = BigInt(`0x${info}`);
         const typeBits = bits === 32 ? 8n : 32n;
         expectedRelocations.push({
@@ -552,7 +543,6 @@ try {
     }
   }
   const protectedReport = reports.get("protected");
-  // Ordinary data markers are not a request to discover/decompress a kernel config.
   const markerBytes = Buffer.from(await readFile(join(root.path, "protected")));
   const markerOffset = markerBytes.indexOf(Buffer.from("source-owned"));
   assert.ok(markerOffset >= 0);
@@ -577,7 +567,6 @@ try {
     cases++;
   }
   assert.deepEqual(await readFile(markerPath), markerBytes);
-  // File-table offsets are validated before narrower dependency seek APIs.
   const overflowingTable = Buffer.from(markerBytes);
   overflowingTable.writeBigUInt64LE(0x8000000000000040n, 32);
   const overflowingTablePath = join(root.path, "overflowing-program-table");
@@ -613,9 +602,6 @@ try {
   assert.equal(protectedReport.mitigations.executable_stack_indicator, false);
   assert.equal(plain.mitigations.stack_canary_indicator, false);
   assert.equal(plain.mitigations.relro, null);
-  // CET images carry .plt, .plt.got and .plt.sec. Upstream emulates each in
-  // its own 1 GiB Unicorn instance; under the default address-space limit the
-  // .plt.sec stubs must still be recovered rather than dropped with a warning.
   const pltSections = new Map(
     protectedReport.sections.map((section) => [section.name.display, section]),
   );
@@ -767,8 +753,6 @@ try {
         !verifyLargeMcp
       )
         continue;
-      // Ordinary cases retain the SDK default. Only this complete 65,281-row
-      // case selects a larger receive budget; production data is not truncated.
       const value =
         fixture.expectation === "resolved" && mode === "mcp"
           ? await withLargeResultMcp(
@@ -811,7 +795,6 @@ try {
     }
     assert.deepEqual(await readFile(path), fixture.bytes);
   }
-  // Malformed references must fail before the decoder reads unrelated bytes.
   const neededTagOffsets = [];
   let stringSizeTagOffset;
   for (
@@ -877,7 +860,6 @@ try {
             ? other.index
             : protectedReport.sections.length + 100;
       if (problem === "undeclared-header") {
-        // Upstream can read an otherwise valid header beyond declared e_shnum.
         const end =
           Number(bytes.readBigUInt64LE(40)) +
           protectedReport.sections.length * bytes.readUInt16LE(58);
@@ -1213,8 +1195,6 @@ try {
   sectionHeavy.writeUInt16LE(sectionCount, 60);
   const sectionHeavyPath = join(root.path, "section-heavy.o");
   await writeFile(sectionHeavyPath, sectionHeavy);
-  // A structural report must retain a large virtual zero tail without allocating it.
-  // Bootstrap controls above retain genuine MemoryError/ENOMEM classification.
   const memoryHeavy = Buffer.from(await readFile(join(root.path, "protected")));
   const memoryPhOffset = Number(memoryHeavy.readBigUInt64LE(32));
   const memoryPhSize = memoryHeavy.readUInt16LE(54);
@@ -1236,8 +1216,6 @@ try {
   );
   const memoryHeavyPath = join(root.path, "memory-zero-tail");
   await writeFile(memoryHeavyPath, memoryHeavy);
-  // Resource limits are result-affecting inputs: upstream PLT emulation may be
-  // incomplete under this address-space budget. Compare adapters at that budget.
   const memoryEnvironment = limitedEnvironment("--as=100663296");
   const memoryClientOptions = {
     fixture: root,
@@ -1284,8 +1262,6 @@ try {
     }
     assert.deepEqual(await readFile(memoryHeavyPath), memoryHeavy);
   });
-  // Extended section numbering keeps this valid while providing enough work
-  // to reach the one-second CPU limit even on faster CI runners.
   const cpuSectionCount = 300000;
   const cpuHeavy = Buffer.alloc(sectionOffset + cpuSectionCount * sectionSize);
   sectionHeavy.copy(cpuHeavy);
@@ -1381,7 +1357,6 @@ try {
       assert.deepEqual(await readFile(sectionHeavyPath), sectionHeavy);
     });
   }
-  // EM_RISCV: AArch64 (183) is now an admitted profile.
   unsupported.writeUInt16LE(243, 18);
   const core = Buffer.from(object);
   core.writeUInt16LE(4, 16);
@@ -1602,7 +1577,6 @@ if (failures.length > 0) {
       failures,
       `Offline binary layout verification failed; retained workspace: ${root.path}`,
     ),
-    // The caller can retry the retained root from the final failure.
     root.released ? {} : { cleanupLeases: [root] },
   );
 }

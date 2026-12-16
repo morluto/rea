@@ -43,7 +43,6 @@ export const decompileAnalysisSelection = decompileAnalysisSchema
     "Select standalone analysis. independent_fresh requires independent_decompile. call_destination requires call_destination_decompile and an exact address.",
   );
 
-/** The contracts below that the CLI exposes as commands. */
 const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "annotate_native_function",
   "define_native_data_types",
@@ -85,7 +84,6 @@ const official = <
   } satisfies ToolContract<Name, typeof strictInputSchema>;
 };
 
-/** Bridge operations exposed without additional application composition. */
 export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "annotate_native_function",
@@ -101,7 +99,6 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   ),
   official(
     "define_native_data_types",
-    // Additive: an existing type is never replaced, so no data is discarded.
     toolEffects({
       mutatesTarget: true,
       mutatesSession: true,
@@ -432,5 +429,4 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Closed provider operation names exposed by direct analysis adapters. */
 export type OfficialToolName = (typeof OFFICIAL_TOOL_CONTRACTS)[number]["name"];

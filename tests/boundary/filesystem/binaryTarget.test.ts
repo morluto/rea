@@ -280,7 +280,6 @@ it("selects the preferred arm64 subtype when arm64e and a foreign slice are pres
   const directory = await createTestTempDirectory("rea-preferred-host-fat-");
   const path = join(directory, "image");
   const bytes = fat([0x0100000c, 0x0100000c, 0x01000007]);
-  // The earlier host-family slice is arm64e. Admission still selects arm64.
   bytes.writeUInt32BE(2, 8 + 4);
   bytes.writeUInt32BE(2, bytes.readUInt32BE(8 + 8) + 8);
   await writeFile(path, bytes);
@@ -389,7 +388,6 @@ it("rejects a file-backed FAT CPU mismatch in the selected slice and isolates un
     { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
   ]);
 
-  // Unselected x86_64 slice subtype mismatch is isolated when arm64 is selected.
   const unselectedMismatch = Buffer.from(base);
   unselectedMismatch.writeUInt32BE(99, 8 + 4);
   await writeFile(path, unselectedMismatch);
@@ -400,7 +398,6 @@ it("rejects a file-backed FAT CPU mismatch in the selected slice and isolates un
     value: { format: "mach-o-universal", architecture: "arm64" },
   });
 
-  // Selected arm64 slice subtype mismatch fails closed.
   const selectedMismatch = Buffer.from(base);
   selectedMismatch.writeUInt32BE(99, 8 + 20 + 4);
   await writeFile(path, selectedMismatch);
@@ -763,7 +760,6 @@ describe("binary target I/O: image classification", () => {
         reason: ESP8266_REFUSAL,
       },
     });
-    // Flash-encrypted bytes carry no magic; they stay unrecognized, not ESP.
     const unrecognized = await parseBinaryTarget(encrypted);
     expect(unrecognized.ok).toBe(false);
     expect(JSON.stringify(unrecognized)).not.toContain("ESP");
@@ -789,7 +785,6 @@ describe("binary target I/O: image classification", () => {
       ok: true,
       value: { kind: "archive", format: "esp8266-image" },
     });
-    // The caller's chip is kept, as esptool --chip esp8266 keeps it.
     expect(await parseBinaryTarget(esp32, selected)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "esp8266-image" },
@@ -849,7 +844,6 @@ describe("binary target I/O: firmware containers", () => {
       shortUf2: join(directory, "short.uf2"),
       noSuffix: join(directory, "no-suffix.dfu"),
     };
-    // The suffix CRC is checked by inventory, not by recognition.
     const badCrc = Buffer.from(dfu);
     badCrc.writeUInt32LE(0x1234_5678, badCrc.length - 4);
     await Promise.all([
@@ -981,7 +975,6 @@ describe("binary target I/O: ESP flash layouts", () => {
         },
       });
     }
-    // Ciphertext is not recognized as a layout: unknown, not malformed.
     expect(
       await parseBinaryTarget(noise, {
         loadSelection: { format: "esp-flash-image" },
@@ -1042,12 +1035,10 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       ok: true,
       value: { kind: "archive", format: "tar" },
     });
-  // A gzip stream that does not hold tar stays unrecognized.
   expect(await parseBinaryTarget(plainGzip)).toMatchObject({
     ok: false,
     error: { reason: "unsupported binary format" },
   });
-  // A ustar magic whose header fails its checksum is refused with that reason.
   const corrupt = tarFixture(RELEASE_TAR_MEMBERS);
   corrupt[148] = 0x39;
   await writeFile(stored, corrupt);
@@ -1068,7 +1059,6 @@ it("classifies DDS, GLB, KTX and KTX2 files as archive targets by their headers"
     ["ktx", ktxFixture()],
     ["ktx2", ktx2Fixture()],
   ] as const) {
-    // An unrelated extension: detection reads the header, not the name.
     const path = join(directory, `${format}.bin`);
     await writeFile(path, bytes);
     expect(await parseBinaryTarget(path)).toMatchObject({
@@ -1520,8 +1510,6 @@ describe("binary target I/O: executable headers", () => {
       architecture: "arm64",
     });
 
-    // The second command's header lies beyond the initial 4096-byte probe.
-    // Corrupting it must fail admission even though the prefix is unchanged.
     bytes.writeUInt32LE(0, 32 + firstCommand.length + 4);
     await writeFile(path, bytes);
     const malformed = await parseBinaryTarget(path, arm64Host(directory));
@@ -1542,7 +1530,6 @@ it("retains NB10 path bytes whose original ANSI code page is unavailable", async
     path,
     pe(0x014c, 64, 2, false, {
       type: "NB10",
-      // A valid UTF-8 byte sequence does not identify NB10's ANSI code page.
       pdbPath: Buffer.from("443a5cc3a92e706462", "hex"),
       age: 7,
     }),
@@ -1774,7 +1761,6 @@ describe("binary Info.plist app bundle targets", () => {
     "resolves the %s layout from a binary Info.plist on every host",
     async (layout) => {
       const directory = await createTestTempDirectory("rea-app-bplist-");
-      // Windows file names cannot hold a tab or end in a space.
       const names =
         process.platform === "win32" ? ["Ordinary"] : ["Ordinary", " App\t "];
       for (const [index, name] of names.entries()) {
@@ -2068,7 +2054,6 @@ it.each([
     const bytes = Buffer.alloc(1024);
     pe(0x8664, 64, 0x0002, false, { pdbPath: "app.pdb" }).copy(bytes);
     const sectionTable = 64 + 24 + 240;
-    // The virtual extent holds the debug directory but ends before the payload.
     bytes.writeUInt32LE(28, sectionTable + 8);
     bytes.writeUInt32LE(rawPointer, 512 + 24);
     await writeFile(path, bytes);

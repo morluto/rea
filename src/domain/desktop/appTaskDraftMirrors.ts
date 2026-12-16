@@ -10,31 +10,20 @@ import {
 } from "./viewPointer.js";
 import { zipEntryAt } from "./zipView.js";
 
-/** A file's views at its two ends. */
 interface Ends {
   readonly baseline: JsonValue | null;
   readonly final: JsonValue | null;
 }
 
-/** XML identifiers and field mirrors belong to one document, including within an archive. */
 const documentAt = (view: JsonValue | null, pointer: string) => {
   const entry = zipEntryAt(view, pointer);
   return typeof entry === "object" ? entry : view;
 };
 
-/**
- * Text an app shows of another field it keeps, which changed alike: a text
- * node whose element sits beside a field naming the key of another changed
- * text with the same value at both ends, as QElectroTech's
- * `<dynamic_elmt_text>` shows a component's label in its `<text>` beside
- * `<info_name>label</info_name>` while `elementInformation[@name=label]`
- * holds it.
- */
 export const mirrorsOf = (
   change: Pick<DesktopStateDifference, "changed">,
   ends: Ends,
 ) => {
-  // The keys of the changed texts' elements, by what each was and became.
   const keys = new Map<
     string,
     { pointer: string; key: string; document: ReturnType<typeof documentAt> }[]
@@ -89,18 +78,11 @@ export const mirrorsOf = (
   return (pointer: string) => mirrored.has(pointer);
 };
 
-/** An attribute that identifies a record, not a `name` two independent lists can share. */
 const isRecordId = (key: string) =>
   /^(?:[^:]*:)?(?:id|uid|uuid|guid|xid)$/iu.test(key);
 
-/** The tag a selector step names, as `element` for `[name=element][@uuid={1}]`. */
 const stepTag = (token: string) => /\[name=([^\][]+)/u.exec(token)?.[1];
 
-/**
- * Whether two pointers stay in one record. They may diverge into different
- * parts of that record. Two different members of the same list, such as two
- * components, are not one record.
- */
 const sameRecord = (left: string, right: string) => {
   const first = left.split("/");
   const second = right.split("/");
@@ -120,7 +102,6 @@ const sameRecord = (left: string, right: string) => {
   );
 };
 
-/** Whether an element holds nothing but one identifier, as Parley's lesson membership `<entry id="6"/>`. */
 export const isIdReference = (element: JsonValue | undefined): boolean => {
   if (!isXmlElement(element)) return false;
   const [key, ...more] = Object.keys(element.attributes);
@@ -134,12 +115,6 @@ export const isIdReference = (element: JsonValue | undefined): boolean => {
   );
 };
 
-/**
- * Elements a change added that hold nothing but an identifier of a record it
- * added elsewhere in the file (`isIdReference`), as Parley lists a new entry
- * in its lesson by `<entry id="6"/>`: a mirror of that record, never a check
- * or a count of its own.
- */
 export const idReferencesOf = (
   change: Pick<DesktopStateDifference, "added">,
   ends: Ends,

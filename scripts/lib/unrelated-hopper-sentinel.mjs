@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 
-/** Start a source-owned decoy whose process title exercises broad Hopper kills. */
 export const startUnrelatedHopperSentinel = async () => {
   const environment = { ...process.env };
   delete environment.REA_PROCESS_RUN_ID;

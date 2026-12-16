@@ -2,19 +2,14 @@ import type { JsonObject } from "../../src/domain/analysisView/environmentStateR
 import type { TimedCaptureRow } from "./analysisView.js";
 import { bookClock } from "./environmentStateWrites.js";
 
-/** How a capture of two task creates departs from Vikunja's. */
 interface TaskOptions {
-  /** Whether tasks carry a `created` clock of their own besides their subscription's. */
   readonly clocked?: boolean;
-  /** Whether each create sends the id the task then holds. */
   readonly sentId?: boolean;
   /** A third create, whose subscription names this task rather than its own. */
   readonly thirdSubscribes?: number;
   /** The first create's `identifier`, when not `#` and its index. */
   readonly firstIdentifier?: string;
-  /** Whether lists show each task's subscription, as item reads do. */
   readonly listsSubscriptions?: boolean;
-  /** A third create of its own task whose subscription shows a clock from before its request. */
   readonly staleThird?: boolean;
 }
 
@@ -28,7 +23,6 @@ const seed = (id: number, index: number, clocked: boolean): JsonObject => ({
   ...(clocked ? { created: "2026-10-01T09:00:00Z" } : {}),
 });
 
-/** Two task creates at a project path, numbered past tasks deleted before the capture and read back with the subscription the application made, then the list. */
 const taskRows = (options: TaskOptions = {}): TimedCaptureRow[] => {
   const clocked = options.clocked ?? true;
   const seeds = [seed(1, 1, clocked), seed(2, 2, clocked)];
@@ -106,7 +100,6 @@ const taskRows = (options: TaskOptions = {}): TimedCaptureRow[] => {
   ];
 };
 
-/** A third create, its read-back and the list after it. */
 const thirdRows = (
   third: JsonObject,
   read: JsonObject,
@@ -119,7 +112,6 @@ const thirdRows = (
   ["GET", "/api/tasks", [...before, listed(read)]],
 ];
 
-/** Vikunja's two task creates, each read back with a made subscription, then the list. */
 export const COUNTED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows();
 
 /** As COUNTED_TASK_ROWS, through a bulk path whose body and answer wrap the one task in `tasks`. */
@@ -136,32 +128,26 @@ export const BULK_TASK_ROWS: readonly TimedCaptureRow[] = COUNTED_TASK_ROWS.map(
       : row,
 );
 
-/** COUNTED_TASK_ROWS up to the first create's reads: one create alone shows no counter. */
 export const ONE_TASK_ROWS: readonly TimedCaptureRow[] =
   COUNTED_TASK_ROWS.slice(0, 5);
 
-/** Tasks with no clock of their own, so the subscription's is the only one the creates write. */
 export const UNCLOCKED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
   clocked: false,
 });
 
-/** Creates that send the id the task takes. */
 export const CHOSEN_ID_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
   sentId: true,
 });
 
-/** A third create whose subscription names the second task, not its own, in a capture whose lists show no subscription. */
 export const MISLINKED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
   thirdSubscribes: 21,
   listsSubscriptions: false,
 });
 
-/** A first create spelling its identifier `TASK-15`, where the second spells `#16`. */
 export const RESPELLED_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
   firstIdentifier: "TASK-15",
 });
 
-/** A third create read back with a subscription whose clock is from before its request. */
 export const STALE_MADE_TASK_ROWS: readonly TimedCaptureRow[] = taskRows({
   staleThird: true,
 });
