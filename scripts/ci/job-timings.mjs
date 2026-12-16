@@ -270,7 +270,9 @@ function normalizeStep(step) {
     costKey: cost?.key ?? null,
     duration: skipped
       ? unknownDuration("step was skipped")
-      : duration(step.started_at, step.completed_at),
+      : step.status !== undefined && step.status !== "completed"
+        ? unknownDuration("step is not completed")
+        : duration(step.started_at, step.completed_at),
   };
 }
 

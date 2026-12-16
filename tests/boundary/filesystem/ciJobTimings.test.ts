@@ -461,3 +461,23 @@ it("excludes rolled dates from queue and step metrics while retaining valid exec
   );
   expect(report.aggregates.queueSeconds.count).toBe(0);
 });
+
+it("does not charge install time for an unfinished step with placeholder timestamps", async () => {
+  const fixture = await completedJobFixture("Build", {
+    status: "in_progress",
+    steps: [
+      {
+        name: "Install dependencies (npm ci)",
+        status: "in_progress",
+        started_at: "2026-10-13T00:00:10Z",
+        completed_at: "2026-10-13T00:00:10Z",
+      },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0].steps[0].duration.seconds).toBeNull();
+  expect(report.stepCosts.npmCi[0].duration.seconds).toBeNull();
+});
