@@ -1373,7 +1373,9 @@ export const addSourceMapDirectives = (
     const declaredEnd =
       terminator === -1 ? commentSource.length : declaredStart + terminator;
     if (declaredEnd === declaredStart) continue;
-    const declared = commentSource.slice(declaredStart, declaredEnd);
+    const declared = removeTransportCredentials(
+      commentSource.slice(declaredStart, declaredEnd),
+    );
     const location = rangeForOffsets(source, start, start + declaredEnd);
     addFindingOnce(accumulator, `source-map\0${declared}`, () =>
       accumulator.sourceMaps.push({ declared_url: declared, location }),
