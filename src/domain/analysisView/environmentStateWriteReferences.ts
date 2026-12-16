@@ -11,31 +11,22 @@ import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 
 type ReferenceRule = Extract<FieldRule, { rule: "reference" }>;
 
-/** The fields of each entity of a type with an id the state holds, one per collection holding one. */
 export type ReferencedEntity = (
   type: string,
   id: string,
 ) => readonly JsonObject[];
 
-/** A member name with its trailing id dropped and lower case, to tie `parentId` to `parent`. */
 const stemOf = (name: string): string =>
   name
     .replace(/(?:Id|ID|_id|_ID|Ids|_ids)$/u, "")
     .toLowerCase()
     .replace(/[^a-z0-9]/gu, "");
 
-/** Whether every member of an object holds the value an entity holds there. */
 const projects = (object: JsonObject, fields: JsonObject): boolean =>
   Object.entries(object).every(
     ([key, value]) => Object.hasOwn(fields, key) && same(fields[key], value),
   );
 
-/**
- * A created or updated object field that repeats fields of the entity a sent member names, as the state holds it: a
- * parent beside `parentId`. Several members naming such entities resolve to the one named like the field; undefined
- * when none does, or when that leaves more than one. An id that names entities of one type in several collections
- * names none, since serving could not tell which.
- */
 export const referenceRule = (
   field: string,
   value: JsonValue | undefined,
@@ -72,18 +63,16 @@ export const referenceRule = (
     : undefined;
 };
 
-/**
- * A created or updated list field holding, in order, the entities a sent list of ids names, as the state holds them:
- * tags beside `tagIds`. The member is the one named like the field; every element must project one entity of one type.
- */
 const listReferenceRule = (
   field: string,
   value: readonly JsonValue[],
   body: JsonObject,
   named: (id: string) => readonly StateEntity[],
 ): ReferenceRule | undefined => {
-  if (value.length === 0 || !value.every(isObject)) return undefined;
-  // A list field is named for its items, as `tags` beside `tagIds`.
+  const first = value[0];
+  if (!isObject(first)) return undefined;
+  const recorded = Object.keys(first);
+  if (recorded.length === 0) return undefined;
   const stems = new Set([stemOf(field), stemOf(field).replace(/s$/u, "")]);
   const members = Object.entries(body).filter(
     ([member, sent]) =>
@@ -94,30 +83,23 @@ const listReferenceRule = (
   if (members.length !== 1) return undefined;
   const [member, sent] = members[0]! as [string, JsonValue[]];
   const types = new Set<string>();
+  let fieldSet: ReadonlySet<string> | undefined;
   for (const [index, element] of value.entries()) {
+    if (!isObject(element)) return undefined;
+    if (index > 0) {
+      // Compare only the enumerable own fields, keeping the first element's order.
+      const fields = Object.keys(element);
+      if (fields.length !== recorded.length) return undefined;
+      const expected = (fieldSet ??= new Set(recorded));
+      if (fields.some((name) => !expected.has(name))) return undefined;
+    }
     const id = scalarText(sent[index]);
     const held = id === undefined ? [] : named(id);
-    const match = held.filter((entity) =>
-      projects(element as JsonObject, entity.fields),
-    );
+    const match = held.filter((entity) => projects(element, entity.fields));
     if (match.length !== 1) return undefined;
     types.add(match[0]!.type);
   }
   if (types.size !== 1) return undefined;
-  // Every recorded element must list the same fields. A union would add a key one element omitted, and an empty object lists none.
-  const [recorded, ...rest] = value.map((element) =>
-    Object.keys(element as JsonObject),
-  );
-  if (
-    recorded === undefined ||
-    recorded.length === 0 ||
-    rest.some(
-      (fields) =>
-        fields.length !== recorded.length ||
-        fields.some((field) => !recorded.includes(field)),
-    )
-  )
-    return undefined;
   return {
     field,
     rule: "reference",
@@ -128,7 +110,6 @@ const listReferenceRule = (
   };
 };
 
-/** Whether a call's member and the entity's field show a reference to nothing: a `null` id and field, or empty lists. */
 export const emptyReference = (
   sent: JsonValue | undefined,
   stored: JsonValue | undefined,
@@ -139,7 +120,6 @@ export const emptyReference = (
     Array.isArray(stored) &&
     stored.length === 0);
 
-/** A reference's value for a call: the named entity's fields it lists, or undefined when the call does not send its member. */
 export const referencedValue = (
   rule: ReferenceRule,
   body: JsonObject,
@@ -148,7 +128,6 @@ export const referencedValue = (
 ): Result<JsonValue | undefined, string> => {
   if (!Object.hasOwn(body, rule.member)) return ok(undefined);
   const sent = body[rule.member]!;
-  // A call naming nothing stores nothing, as a recorded call that sent the member `null` did.
   if (
     sent === null &&
     blank?.some((entry) => entry.member === rule.member && entry.sent === null)

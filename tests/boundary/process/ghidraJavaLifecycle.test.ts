@@ -15,8 +15,6 @@ import { createInspectionResources } from "../../fixtures/inspectionResources.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
-// Real, idle Node processes stand in for Java. These controls exercise POSIX
-// process ownership and complete-output semantics, not a JVM or Ghidra.
 beforeAll(() => prepareProcessOwnershipInspection());
 const posix = it.skipIf(process.platform === "win32");
 type Launched = Awaited<ReturnType<typeof spawnOwnedProviderProcess>>;

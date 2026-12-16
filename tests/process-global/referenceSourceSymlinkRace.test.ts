@@ -106,8 +106,6 @@ it.skipIf(process.platform === "win32").each(["reader", "import"] as const)(
       await resources.close();
     }
 
-    // The hook establishes scheduling; this assertion verifies the host's real
-    // readlink syscall reports the replacement as EINVAL.
     expect(race.actualErrno).toBe("EINVAL");
     expect(thrown).toBeUndefined();
     expect(read?.ok ?? imported?.ok, JSON.stringify(imported)).toBe(true);

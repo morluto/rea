@@ -49,7 +49,6 @@ export const devicetreeSummarySchema = z.strictObject({
   coverage,
   ...counts,
 });
-/** Fixed-size page context; unbounded summary strings stay in the summary view. */
 export const devicetreePageContextSchema = z.strictObject({
   artifact,
   header,

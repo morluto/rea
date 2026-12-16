@@ -106,8 +106,6 @@ describe("MCP result encoding budget", () => {
         throw new Error("The remainder must not be read");
       },
     });
-    // Only an already-known first property is visited before exhausting the
-    // budget. The serializer's property discovery must not eagerly read values.
     expect(encodeToolResult(candidate, 1000)).toMatchObject({
       ok: false,
       constraint: "receive-buffer",

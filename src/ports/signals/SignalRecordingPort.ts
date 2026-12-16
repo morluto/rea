@@ -8,7 +8,6 @@ import type { DecodeSignalRecordingInput } from "../../domain/signals/signalReco
 import type { Result } from "../../domain/result.js";
 
 export interface SignalRecordingPort {
-  /** Release per-call resources before returning, or retain failed cleanup for close/retry. */
   decode(
     input: DecodeSignalRecordingInput,
     options?: ExecutionOptions,

@@ -60,7 +60,7 @@ mcpTest(
     await writeFile(
       blobPath,
       buildUImage({
-        arch: 2, // arm
+        arch: 2,
         compression: 0,
         loadAddress: 0x80008000,
         entryPoint: 0x80008000,
@@ -167,16 +167,14 @@ it("returns typed resource and cancellation failures", async () => {
   expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   expect(cancelled.error.cause).toBe("stop-scan");
 
-  // Mid-census cancellation retains already-completed uImage/ELF/Cortex-M observations rather than discarding them.
   const largePath = join(dir, "large-firmware.uimage");
   await writeFile(
     largePath,
     buildUImage({
       arch: 5, // IH_ARCH_MIPS
-      compression: 3, // lzma
+      compression: 3,
       loadAddress: 0x80010000,
       entryPoint: 0x80010400,
-      // Reach the census's first cooperative checkpoint after 1 MiB.
       payload: Buffer.alloc(1_048_640, 0),
     }),
   );

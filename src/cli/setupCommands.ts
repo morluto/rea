@@ -40,7 +40,6 @@ import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
 
-/** Register setup, doctor, uninstall, and update CLI commands. */
 export const registerSetupCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -178,23 +177,28 @@ const registerDoctorCommand = (
     }),
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "doctor", async () => {
-          const [{ runDoctorOwned }, { createSystemDoctorHost }] =
-            await Promise.all([
-              import("../application/Doctor.js"),
-              import("../doctorRuntime.js"),
-            ]);
-          return runDoctorOwned(
-            options.target,
-            createSystemDoctorHost(
-              environment,
-              signal,
-              HOST_PLATFORM,
-              savedDefaults,
-            ),
-            doctorScope(options),
-          );
-        }),
+        logCliCommand(
+          logger,
+          "doctor",
+          async () => {
+            const [{ runDoctorOwned }, { createSystemDoctorHost }] =
+              await Promise.all([
+                import("../application/Doctor.js"),
+                import("../doctorRuntime.js"),
+              ]);
+            return runDoctorOwned(
+              options.target,
+              createSystemDoctorHost(
+                environment,
+                signal,
+                HOST_PLATFORM,
+                savedDefaults,
+              ),
+              doctorScope(options),
+            );
+          },
+          (report) => (report.healthy ? false : "completedReport"),
+        ),
       ),
   });
 };
@@ -210,7 +214,7 @@ const registerMaintenanceCommands = (
       project: localPathStringSchema
         .optional()
         .describe(
-          "Remove owned Pi and OpenCode registrations in this directory only",
+          "Remove owned registrations from supported project configuration files in this directory only",
         ),
       purgeData: z
         .boolean()
@@ -334,10 +338,6 @@ const runSetupCommand = async (
       : undefined,
   );
   if (interactive) renderInteractiveSetupResult(result, environment, journey);
-  // Setup's output is agent-only, which the CLI hides when stdout is a
-  // terminal and no document was requested, so that terminal gets a rendered
-  // summary instead. A plan that was not applied is shown in full, because
-  // its remediation asks the reader to review it.
   else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
       renderSetupPlan(
@@ -364,7 +364,6 @@ const setupRunOptions = (
   interactive: boolean,
 ): SetupOptions => {
   const { options } = input;
-  // --install-agentenv implies --desktop-build.
   const desktopBuild = options.desktopBuild || options.installAgentenv;
   const hasSkillClients = options.skillClient.length > 0;
   const hasSelectedClients = options.client.length > 0 || hasSkillClients;

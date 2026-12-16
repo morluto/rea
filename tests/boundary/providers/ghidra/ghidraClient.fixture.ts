@@ -10,7 +10,6 @@ import type {
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import { phaseArrival } from "../../../support/lifecycleHarness.js";
 
-/** Shared real-socket producer for Ghidra client and public MCP regressions. */
 export const ghidraFixturePath = fileURLToPath(
   new URL("../../../fixtures/fakeGhidra.mjs", import.meta.url),
 );
@@ -77,7 +76,6 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
   readonly processes: ChildProcess[] = [];
   readonly requests: string[] = [];
   readonly packedPrograms: GhidraLaunchSession["packedProgram"][] = [];
-  /** The fixture child holds its checkpoint request open (an IPC event). */
   readonly checkpointHold = phaseArrival();
 
   constructor(

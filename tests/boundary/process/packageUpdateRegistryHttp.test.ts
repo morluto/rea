@@ -47,7 +47,6 @@ const httpRequest = (
     pending.end();
   });
 
-/** Exercise the actual HTTP owner without installing or launching a package. */
 const registryRequest = async (
   target: string,
   method = "GET",
@@ -70,8 +69,6 @@ const registryRequest = async (
   ]);
   const finished = new Error("HTTP observation completed");
   let reply: HttpReply | undefined;
-  // Assertions run after the owner settles: its retained upstream failure must
-  // never swallow a failed assertion inside the command callback.
   await expect(
     verifyPackageUpdate({
       prefix: join(root, "prefix"),

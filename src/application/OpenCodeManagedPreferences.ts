@@ -19,12 +19,10 @@ export const currentUser = (): string | undefined => {
   try {
     return userInfo().username;
   } catch {
-    // An account without a password entry has no per-user profile to name.
     return undefined;
   }
 };
 
-/** A preference domain holds OpenCode's configuration keys as property values. */
 const decode = (bytes: Buffer): string =>
   JSON.stringify(
     bytes.subarray(0, 6).toString("latin1") === "bplist"
@@ -32,7 +30,6 @@ const decode = (bytes: Buffer): string =>
       : parse(bytes.toString("utf8")),
   );
 
-/** The managed preference file OpenCode applies, as a configuration document. */
 export const readOpenCodeManagedPreferences = async (
   context: ClientPathContext,
 ): Promise<
@@ -53,7 +50,6 @@ export const readOpenCodeManagedPreferences = async (
       );
     } catch (cause: unknown) {
       if (isEnoentError(cause)) continue;
-      // Without a scope to retain it, the failure must carry its owner out.
       if (
         cause instanceof RegularFileCleanupFailure &&
         context.resources === undefined

@@ -663,7 +663,10 @@ roles or storage observations. Path `join`, `resolve`, and `fileURLToPath` use
 proven Node imports, as does a `worker_threads` Worker reached through a
 CommonJS or default-import module object; source-relative URL conversion
 additionally requires an unmodified global or proven Node `url.URL` constructor
-and `import.meta.url`.
+and `import.meta.url`. The source directory is an unmodified `__dirname` or
+`import.meta.dirname`, or a proven `path.dirname` of `__filename`,
+`import.meta.filename` or `fileURLToPath(import.meta.url)`; a visible write to
+that global or `import.meta` property keeps the expression unknown.
 Native constructor aliases retain that identity; their local spelling does not
 determine URL semantics, and replaced exports or local constructors remain unknown.
 Relative results of native path operations retain filesystem-expression context;
@@ -898,8 +901,9 @@ For `.node` bindings, member names mean “requested by JavaScript syntax.” A
 resolved add-on path does not convert them into verified native exports. Native
 symbol verification remains a separate deep-analysis claim.
 
-Exact endpoint values preserve useful local diagnostics, including query values
-and fragments, while removing URL username/password credentials when the value
+Exact endpoint values, and the renderer path an Electron `loadURL` call
+reports, preserve useful local diagnostics, including query values and
+fragments, while removing URL username/password credentials when the value
 parses as a URL, including a scheme-relative `//user:password@host/path` that a
 page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
 be resolved exactly, the endpoint's partial resolution retains the original

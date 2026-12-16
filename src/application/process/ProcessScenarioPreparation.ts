@@ -11,14 +11,8 @@ import { createProcessSensitiveOutput } from "../../process/capture/ProcessSensi
 import { resolveProcessScenarioRuntimePaths } from "../../process/capture/ProcessScenarioRuntimeValidation.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
-/** A scenario whose executable and observation paths are resolved for execution. */
 export type ResolvedProcessScenario = Omit<ProcessScenario, "dry_run">;
 
-/**
- * Resolve a scenario for a dry run. This applies the same executable, working
- * directory, path and platform admission checks as a capture, then stops
- * before any process is launched.
- */
 export const prepareProcessScenarioPlan = async (
   scenario: ProcessScenario,
   environment: Readonly<Record<string, string | undefined>>,

@@ -6,7 +6,7 @@ import { constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { isOwnershipPsExecution } from "./lib/ownership-ps-trace.mjs";
 import {
@@ -71,17 +71,20 @@ const root = await VerifierFixture.open({ prefix: "rea-evm-verifier-" });
 const client = completeEvidenceClient(
   new Client({ name: "evm-interface-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+let transport;
 const failures = [];
 /** @type {Awaited<ReturnType<typeof completeVerifierRun>> | undefined} */
 let verifier;
 let cases = 0;
 try {
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   const tools = await client.listTools();
   assert.ok(tools.tools.some(({ name }) => name === "inspect_evm_interface"));
@@ -180,8 +183,6 @@ try {
     if (mode === "mcp") assert.deepEqual(value.normalized_result, report);
     return report;
   };
-  // Ownership inventory runs ps from fixed system locations, so a caller PATH
-  // without ps neither hides nor replaces it and inspection still completes.
   const ownershipProbe = join(root.path, "ownership-prerequisite.hex");
   await writeFile(ownershipProbe, "0x00");
   const pathWithoutPs = await inspect("cli", ownershipProbe, "hex", undefined, {
@@ -337,7 +338,6 @@ try {
     const path = join(root.path, name);
     await writeFile(path, data);
     for (const mode of ["cli", "mcp"]) {
-      // An undecodable hex carrier is the target's bytes, not the request.
       const failure = await inspect(mode, path, "hex", "unsupported_target");
       assert.equal(failure.details.failure_kind, "malformed");
       assert.equal(failure.details.format, "evm-bytecode");
@@ -397,8 +397,6 @@ try {
     '#!/bin/sh\nprintf "launcher exit 76\\n" >&2\nexit 76\n',
     { mode: 0o700 },
   );
-  // Fixture-only launcher: run the actual Node/WASM worker with a one-byte
-  // file allowance, keeping the usual address-space, CPU and core budgets.
   await writeFile(
     fileLimiter,
     '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] || exit 64\nshift\nexec /usr/bin/prlimit --as=3221225472: --cpu=30: --fsize=1: --core=0: -- "$@"\n',
@@ -544,7 +542,7 @@ try {
 } finally {
   root.releaseAfter(() => commands.close());
   root.releaseAfter(() => client.close());
-  root.releaseAfter(() => transport.close());
+  root.releaseAfter(() => transport?.close());
   root.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);
     assertVerifierCleanupComplete(verifier.process_lineage);
@@ -580,7 +578,6 @@ if (failures.length !== 0)
       failures,
       "Offline EVM interface verification failed; cleanup failures retained.",
     ),
-    // The caller can retry the retained root from the final failure.
     root.released ? {} : { cleanupLeases: [root] },
   );
 
@@ -598,7 +595,6 @@ function permitsStdioSocketObservation(line, localDescriptors) {
     localDescriptors.add(name[1]);
     return true;
   }
-  // A failed descriptor query performs no request and identifies no socket.
   if (line.startsWith("getsockname(") && / = -1 ENOTSOCK/.test(line))
     return true;
   const metadata =
@@ -606,7 +602,5 @@ function permitsStdioSocketObservation(line, localDescriptors) {
       line,
     );
   const descriptor = metadata?.[1] ?? metadata?.[2] ?? metadata?.[3];
-  // Allow descriptor queries/buffer configuration only after observing a local
-  // stdio socket. Other socket creation, connection and data operations fail.
   return descriptor !== undefined && localDescriptors.has(descriptor);
 }

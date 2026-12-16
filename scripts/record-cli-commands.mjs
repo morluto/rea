@@ -3,9 +3,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Record which registrar defines each top-level CLI command. Run after `tsc`
-// and before bundling, so the record comes from the same compiled registration
-// table that one-shot commands load from.
 const compiled = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const read = (name) => import(pathToFileURL(join(compiled, name)).href);
 const [
@@ -20,7 +17,6 @@ const [
   read("cli/commandRegistry.js"),
 ]);
 
-// Registration is independent of the host account and user configuration.
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
 const recorded = {};
 try {

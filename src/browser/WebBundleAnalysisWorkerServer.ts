@@ -60,7 +60,6 @@ const send = async (input: WebBundleWorkerMessage): Promise<void> => {
   );
 };
 
-/** Serve sequential script jobs from the private root owned by the worker runtime. */
 export const serveWebBundleAnalysisWorker = async (
   analyze: WebBundleScriptAnalyzer,
 ): Promise<void> => {
@@ -159,8 +158,6 @@ const analyzeJob = async (
         `Web bundle analyzer returned an invalid result: ${errorMessage(cause)}`,
       );
     }
-    // A refused script crosses with its partial facts; the parent states the
-    // refusal from the allowance it sent.
     if (result.status !== "analyzed" && result.partial === undefined)
       throw new WebBundleWorkerOutputError(
         "Web bundle analyzer did not produce a completed per-script result",
@@ -230,7 +227,6 @@ const analyzeJob = async (
       cause instanceof ArtifactReaderFailure &&
       cause.cleanupLeases !== undefined &&
       cause.cleanupLeases.length > 0;
-    // The parent owns resource-error formatting; send the canonical reason.
     const rawMessage = refusal?.reason ?? errorMessage(cause);
     await send({
       kind: "failure",

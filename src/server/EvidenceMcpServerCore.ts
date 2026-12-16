@@ -62,7 +62,6 @@ import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
-/** Capture caller selections and issues at the canonical SDK validation boundary. */
 const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
   schema: Schema,
@@ -70,8 +69,6 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   record: () => EvidenceWriter["recordEvidence"] | undefined,
 ): Schema => {
   const standard = schema["~standard"];
-  // Zod issues feed field-level diagnostics; the delivery selection is
-  // captured for every vendor, since every admitted call has its own.
   const zod = standard.vendor === "zod";
   return {
     ...schema,
@@ -89,8 +86,6 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
-          // A refused call is captured too: its input error is delivered
-          // under the same agent result budget as any other failure.
           if (context?.tool === tool)
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
@@ -108,7 +103,6 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   } as Schema;
 };
 
-/** A Zod schema whose standard interface exposes a JSON Schema projection. */
 const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) return false;
   const standard = Reflect.get(value, "~standard");
@@ -121,7 +115,6 @@ const hasAdvertisedInputJsonSchema = (value: unknown): boolean => {
   );
 };
 
-/** Standard-schema registration boundary shared with deferred SDK bindings. */
 export interface StandardToolRegistration {
   readonly title?: string;
   readonly description?: string;
@@ -133,11 +126,8 @@ export interface StandardToolRegistration {
   readonly _meta?: Record<string, unknown>;
 }
 
-/** Lifecycle hook registered on {@link EvidenceMcpServerCore} for awaitable close. */
 export interface ServerCloseHookOptions {
-  /** Message used when wrapping failures in an {@link AggregateError}. */
   readonly failureMessage?: string | undefined;
-  /** Wrap even a single failure in an {@link AggregateError} with `failureMessage`. */
   readonly alwaysAggregate?: boolean | undefined;
 }
 
@@ -147,7 +137,6 @@ interface RegisteredCloseHook {
   readonly alwaysAggregate: boolean;
 }
 
-/** Bind oversized MCP error recovery to this server's Evidence ledger. */
 export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private readonly registrations = new Map<string, RegisteredTool>();
   private readonly closeHooks: RegisteredCloseHook[] = [];
@@ -158,25 +147,21 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private catalogChangeDepth = 0;
   private catalogChanged = false;
   analysisSettings: AnalysisSettings | undefined;
-  /** Transport-owned Evidence uses the same lifetime as application writes. */
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
-  /** Session admission, read when the SDK refuses a tool's arguments. */
   toolAdmission: ToolAdmission | undefined;
   private identity: ReturnType<typeof createCatalogIdentity> | undefined;
 
-  /** Register an awaitable cleanup hook settled during {@link close}. */
   registerCloseHook(
     close: () => Promise<void>,
     options: ServerCloseHookOptions = {},
   ): void {
     this.closeHooks.push({
-      close,
+      close: async () => close(),
       failureMessage: options.failureMessage,
       alwaysAggregate: options.alwaysAggregate === true,
     });
   }
 
-  /** Register a synchronous cleanup notification fired when the transport closes. */
   registerTransportCloseHook(onClose: () => void): void {
     this.transportCloseHooks.push(onClose);
     if (this.transportOncloseInstalled) return;
@@ -197,12 +182,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     };
   }
 
-  /** Close only the underlying MCP protocol/transport without running registered hooks. */
-  protected closeProtocol(): Promise<void> {
+  protected async closeProtocol(): Promise<void> {
     return super.close();
   }
 
-  /** Settle all registered close hooks without closing the underlying transport. */
   protected async closeRegisteredHooks(): Promise<void> {
     if (this.closeHooks.length === 0) return;
     await this.settleCloseTasks(this.closeHooks.map((hook) => hook.close()));
@@ -210,7 +193,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
 
   override async close(): Promise<void> {
     await this.settleCloseTasks([
-      super.close(),
+      this.closeProtocol(),
       ...this.closeHooks.map((hook) => hook.close()),
     ]);
   }
@@ -240,20 +223,15 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     throw new AggregateError(failures, message);
   }
 
-  /** Composition supplies identity without importing the canonical schema graph. */
   get catalogIdentity(): ReturnType<typeof createCatalogIdentity> {
     if (this.identity === undefined)
       throw new Error("MCP catalog identity has not been configured");
     return this.progressiveCatalog?.identity ?? this.identity;
   }
 
-  /** Install discovery after canonical registrations, before connecting. */
   enableProgressiveCatalog(): void {
     if (this.progressiveCatalog !== undefined) return;
     const { name, ...config } = DISCOVER_TOOLS;
-    // Transport discovery has no target or analysis lifecycle. Domain tools
-    // continue through registerTool and their original named handlers. Its
-    // advertisement still follows the selected input presentation.
     const adapter = super.registerTool(
       name,
       { ...config, ...this.presentInput(name, config) },
@@ -292,12 +270,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private evidenceLookup: EvidenceLookup | undefined;
   private servesRetainedEvidence = false;
 
-  /**
-   * Serve `rea://evidence/{evidence_id}` from the session ledger. The
-   * template is registered once, before connecting, so the resource
-   * capability is advertised; a deferred server registers it before its
-   * runtime, and its ledger lookup attaches with the runtime.
-   */
   serveRetainedEvidence(lookup: EvidenceLookup | undefined): void {
     if (lookup !== undefined) this.evidenceLookup = lookup;
     if (this.servesRetainedEvidence) return;
@@ -308,7 +280,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     }));
   }
 
-  /** Attach the process-owned session only after lazy runtime construction. */
   attachRuntime(
     recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
     delivery: ToolResultDelivery,
@@ -375,13 +346,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     this.identity = identity;
   }
 
-  /**
-   * Compact advertised input schemas and bound or omit output-schema
-   * advertisements. Canonical parsers and contracts remain registered; both
-   * output profiles validate successful structured results locally.
-   * The signatures mirror the SDK's registrations so call sites keep their
-   * inferred handler argument types.
-   */
   override registerTool<
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON | undefined = undefined,
@@ -462,10 +426,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
             ? invoke()
             : this.analysisSettings.run(invoke));
         } catch (cause: unknown) {
-          // The SDK flattens a thrown handler failure into one text block and
-          // JSON-RPC errors are for protocol faults, so a target failure that
-          // escapes a handler is still returned as a projected tool result.
-          // Its message can name target bytes, so it is marked as such.
           if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
           result = this.delivery.toErrorToolResult(cause, true);
         }
@@ -485,13 +445,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
-  /**
-   * The input schema and tool description this server advertises for one
-   * registration: the compact presentation, whose guidance joins the
-   * description. A registration without an input schema is unchanged. Every
-   * listed tool, including
-   * transport discovery, takes this one path.
-   */
   private presentInput<Schema>(
     name: string,
     config: { readonly description?: string; readonly inputSchema?: Schema },
@@ -530,10 +483,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     };
   }
 
-  /**
-   * The listed description: guidance the compact input schema omits follows
-   * the registered description. Reading it projects the schema.
-   */
   protected describeTool(
     _name: string,
     advertised: () => string | undefined,
@@ -542,12 +491,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return described === undefined ? {} : { description: described };
   }
 
-  /** Whether this process advertises one named operation. */
   advertisesTool(_name: string): boolean {
     return true;
   }
 
-  /** Provider probes consult the registration scope before doing work. */
   advertisesFamily(family: string): boolean {
     return (
       this.advertisedToolFamilies === undefined ||
@@ -569,7 +516,6 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
-  /** Snapshot currently enabled (advertised) tools for unknown-tool hints. */
   private advertisedToolCatalog(): AdvertisedToolCatalog {
     const tools: AdvertisedToolDescriptor[] = [];
     for (const [name, registered] of this.registrations) {
@@ -594,10 +540,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     };
   }
 
-  /** Preserve the SDK transport lifecycle while retaining oversized errors. */
   override connect(transport: Transport): Promise<void> {
-    // HTTP reuses the analysis server after draining the previous transport.
-    // Reset visibility while disconnected, before the next initialize/list.
     if (!this.isConnected()) this.progressiveCatalog?.reset();
     return super.connect(
       new ErrorEvidenceTransport(

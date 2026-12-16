@@ -36,7 +36,6 @@ const procedureRows = [
     procedure: { external: false, thunk: false, thunk_target: null },
   },
 ];
-// Symbols came from the source-owned PowerPC DOL capture; classification models the updated bridge output.
 const searchProcedureRows = [
   {
     address: "0x80003100",
@@ -450,7 +449,6 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
     normalized_result: result,
   });
 
-  // A session scope without inspect_analysis_view could not page a summary.
   const unpaged = await connectGhidraMcp(
     "native-inventory-size-aware-unpaged",
     () => Promise.resolve(ok(rows(600))),
@@ -469,8 +467,6 @@ it("inlines a small inventory, summarizes a large one, and keeps it complete whe
     operation: "list_procedures",
   });
 
-  // Without a retaining session there is no summary to page, so omitted
-  // detail keeps the complete Evidence whatever its size.
   const server = createServer({
     kind: "fixed",
     analysis: {

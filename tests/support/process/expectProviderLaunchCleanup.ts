@@ -1,7 +1,6 @@
 import { access } from "node:fs/promises";
 import { expect } from "vitest";
 
-/** Check that each recorded POSIX process group and working directory is absent. */
 export const expectProviderLaunchCleanup = async (
   launches: readonly {
     readonly pid: number | undefined;

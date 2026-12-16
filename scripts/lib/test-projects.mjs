@@ -3,7 +3,6 @@ import { matchesGlob } from "node:path";
 const groupedProjects = (group, projects) =>
   projects.map(({ name, ...settings }) => ({ name, group, ...settings }));
 
-/** Canonical file ownership shared by Vitest and development-test planning. */
 export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
   {
     name: "domain",
@@ -19,7 +18,7 @@ export const SOURCE_TEST_PROJECTS = groupedProjects("source", [
     name: "adapters",
     include: [
       "src/*.test.ts",
-      "src/{android,apkSignature,apktool,jeb,adb,artifacts,browser,compression,config,cutter,deb,desktop,dotnet,electron,erlang,evm,firmware,flutter,frida,pcap,ghidra,go,gpu,hopper,hopperPaths,ida,inspector,java,javascript,kuna,labview,main,native,nuget,oci,process,providers,python,reference,resources,rust,server,sqlite,uefi,v8,vsix,wasm,windows,yara}/**/*.test.ts",
+      "src/{android,apkSignature,apktool,jeb,adb,artifacts,browser,captures,compression,config,cutter,deb,desktop,dotnet,electron,erlang,evm,firmware,flutter,frida,pcap,ghidra,go,gpu,hopper,hopperPaths,ida,inspector,java,javascript,kuna,labview,main,native,nuget,oci,process,providers,python,reference,resources,rizin,rust,server,sqlite,uefi,v8,vsix,wasm,windows,yara}/**/*.test.ts",
     ],
   },
   {
@@ -79,7 +78,6 @@ export const BUILT_TEST_PROJECTS = groupedProjects("built", [
 
 const ALL_TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
 
-/** Return the unique Vitest owner for an exact repository-relative test path. */
 export const projectForTest = (testPath) => {
   if (
     typeof testPath !== "string" ||

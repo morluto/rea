@@ -94,8 +94,6 @@ describe("compact advertised output schema", () => {
       },
       100_000,
     );
-    // Nine untyped property nestings put the replaced node at depth 8.
-    // Pruning leaves that node as an empty schema.
     expect(schema).toEqual({
       type: "object",
       properties: {
@@ -202,9 +200,6 @@ describe("compact object-union output schemas", () => {
   });
 
   it("keeps an object-stamped union's alternatives when the canonical schema cannot inline", () => {
-    // SDK 2.4.0 stamps type:object on a root that is only a $ref union of
-    // objects. search_guidance is that shape and does not fit the compact
-    // budget once its definitions are expanded.
     const canonical = advertisedOutputJsonSchema(
       toolContract("search_guidance"),
     );
@@ -249,9 +244,6 @@ describe("compact object-union output schemas", () => {
   });
 
   it("keeps an already object-typed workflow union's alternatives", () => {
-    // guided_workflows declares an object root so older codecs do not wrap
-    // the result. That declaration has no root properties; the compact form
-    // still has to describe each action.
     const { schema, presentation } = compactAdvertisedOutputSchema(
       advertisedOutputJsonSchema(toolContract("guided_workflows")),
       COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,

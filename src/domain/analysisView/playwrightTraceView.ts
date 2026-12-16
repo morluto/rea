@@ -174,7 +174,6 @@ const candidateIndices = <Row extends object>(
     indexes.set(key, index);
   }
   if (filter.size === 1) return index.get(filter.values().next().value!) ?? [];
-  // A row belongs to one bucket for this field, and the filter keys are unique.
   const indices: number[] = [];
   for (const value of filter) {
     const positions = index.get(value);
@@ -210,7 +209,6 @@ const createIndexedRowSelector =
         const value = row[field];
         return value !== null && allowed.has(value);
       });
-    // Exact index hits already supply the total unless another filter applies.
     const needsFilter =
       first !== undefined && (candidates === undefined || filters.length > 1);
     return selectViewPageWithSingleRowFallback(
@@ -239,7 +237,6 @@ const createRowProjector = <Collection extends keyof typeof requiredFields>(
     keyof (typeof requiredFields)[Collection],
     keyof Row
   >;
-  // Validated trace rows contain every key in the collection's required mask.
   return (row: Row) => pickFields(row, fields) as Pick<Row, RequiredKey>;
 };
 
@@ -323,7 +320,6 @@ const selectEventText = (
   });
 };
 
-/** Counts do not materialize stream/member/event arrays into the initial agent response. */
 export const projectPlaywrightTraceView = createReportProjector(
   playwrightTraceSchema,
   ["summary", "playwright-trace"],

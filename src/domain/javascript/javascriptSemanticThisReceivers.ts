@@ -10,7 +10,6 @@ interface Receiver {
   readonly side?: "instance" | "static";
 }
 
-/** Class sides and possible local bases define candidates, never runtime equality. */
 export const createSemanticThisReceiverKey = (
   state: JavaScriptSemanticAnalysisState,
 ): ((node: t.ThisExpression) => string) => {
@@ -29,7 +28,6 @@ export const createSemanticThisReceiverKey = (
       pending.push(current);
       const parent = state.parentsByNode.get(current);
       if (t.isDecorator(current)) {
-        // Decorators, including parameter decorators, run at class definition.
         current = parent;
         while (current !== undefined && !t.isClass(current))
           current = state.parentsByNode.get(current);
@@ -96,7 +94,6 @@ const classReceiver = (
     : undefined;
 };
 
-/** External bases do not join classes; conditional local bases retain every candidate. */
 const candidateClassComponents = (state: JavaScriptSemanticAnalysisState) => {
   const parents = new Map<ClassNode, ClassNode>();
   const sizes = new Map<ClassNode, number>();
