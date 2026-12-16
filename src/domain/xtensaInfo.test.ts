@@ -3,9 +3,6 @@ import { describe, expect, it } from "vitest";
 import { elfNote } from "./elfRecords.fixture.js";
 import { parseXtensaInfo } from "./xtensaInfo.js";
 
-// `.xtensa.info` as GNU ld 2.43.1 (Espressif esp-14.2.0_20251107) writes it for
-// a windowed ESP32 link; Espressif's ESP32, ESP32-S2 and ESP32-S3 ROM ELFs carry
-// the same 56 bytes.
 const BINUTILS_WINDOWED = Buffer.from(
   "0c00000020000000010000005874656e73615f496e666f00" +
     "5553455f4142534f4c5554455f4c4954455241" +
@@ -16,7 +13,6 @@ const BINUTILS_WINDOWED = Buffer.from(
 const info = (descriptor: string, little = true): Buffer =>
   elfNote("Xtensa_Info", 1, Buffer.from(`${descriptor}\0`, "latin1"), little);
 
-/** What ESP-IDF's windowed builds declare. */
 const WINDOWED = {
   abi: { status: "declared", abi: "windowed" },
   literals: { status: "declared", literals: "pc-relative" },
@@ -58,7 +54,6 @@ describe(".xtensa.info declarations", () => {
     });
   });
 
-  // GNU as writes both keys; absent is kept for an image without the section.
   it("leaves a key the note omits unavailable, not either binutils value", () => {
     expect(
       parseXtensaInfo(info("USE_ABSOLUTE_LITERALS=0\n"), true, 4n),
@@ -88,7 +83,6 @@ describe(".xtensa.info declarations", () => {
   });
 
   it("pads notes as the section's declared alignment of 8 selects", () => {
-    // With 8-byte padding the empty-owner note ends at 24, not at 20.
     const contents = Buffer.concat([
       elfNote("", 3, Buffer.alloc(4), true, 8),
       elfNote(
@@ -183,7 +177,6 @@ describe(".xtensa.info declarations", () => {
 });
 
 describe("Xtensa_Info note alignment", () => {
-  // GNU ld writes sh_addralign 1; every REA note reader pads to 8 only for 8.
   it.each([0n, 1n, 4n, 16n])(
     "pads notes to 4 for a declared alignment of %s",
     (declared) => {

@@ -7,13 +7,11 @@ import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { evidenceInputSchema } from "./evidenceReference.js";
 
-/** Producers whose captures retain exportable script bytes. */
 export const WEB_SCRIPT_CAPTURE_PRODUCERS = [
   "inspect_web_page",
   "capture_browser_scenario",
 ] as const;
 
-/** Export already captured scripts into one absent, caller-selected directory. */
 export const exportWebScriptsInputSchema = z
   .strictObject({
     capture_path: absoluteLocalPathStringSchema
@@ -60,7 +58,6 @@ const sourceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Exact retained-source identity and publication outcome. */
 export const exportedWebScriptSchema = z.strictObject({
   source: sourceSchema,
   url: z.string(),
@@ -77,8 +74,6 @@ export const exportedWebScriptSchema = z.strictObject({
       representation: z.enum([
         "debugger-source-utf8",
         "playwright-response-body-bytes",
-        // Accept already-saved exports from before the response representation
-        // was narrowed to the Playwright API result.
         "browser-decoded-response-bytes",
       ]),
     }),
@@ -91,11 +86,8 @@ export const exportedWebScriptSchema = z.strictObject({
 });
 export type ExportedWebScript = z.output<typeof exportedWebScriptSchema>;
 
-/** Persisted manifest, also returned inline without duplicating script bytes. */
 export const webScriptExportManifestSchema = z.strictObject({
-  /** The selected capture file; null when the capture was Evidence input. */
   capture_path: z.string().min(1).nullable(),
-  /** That file's digest; source_evidence_id identifies Evidence input. */
   capture_sha256: digestSchema.nullable(),
   capture_kind: z.enum(["page-inspection", "browser-scenario"]),
   source_evidence_id: prefixedDigestSchema("ev").nullable(),
@@ -114,7 +106,6 @@ export const webScriptExportManifestSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Verified publication including the digest of the persisted manifest. */
 export const webScriptExportResultSchema = webScriptExportManifestSchema.extend(
   {
     manifest: artifactReportSourceSchema(z.int().min(0)),
@@ -124,13 +115,11 @@ export type WebScriptExportResult = z.output<
   typeof webScriptExportResultSchema
 >;
 
-/** Completed publication retained when cleanup fails after durable commit. */
 export interface WebScriptExportPartialObservation {
   readonly kind: "web-script-export";
   readonly result: WebScriptExportResult;
 }
 
-/** Adapter input to the provider-neutral path planner and publisher. */
 export interface CapturedWebScript {
   readonly source: ExportedWebScript["source"];
   readonly url: string;

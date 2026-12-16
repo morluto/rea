@@ -138,7 +138,6 @@ it.each([
 ])(
   "rejects malformed canonical metadata in the $operation ($pattern) inventory",
   async ({ operation, pattern }) => {
-    // The client validates each reply against its method contract.
     const search = new HopperRegexSearch({
       callTool: async (method, _arguments, options) =>
         parseHopperReply(

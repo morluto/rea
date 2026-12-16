@@ -27,7 +27,6 @@ import type { extractionGap } from "../domain/firmware/firmwareAnalysis.js";
 
 type ExtractionGap = z.infer<typeof extractionGap>;
 
-/** Static, truthful continuations that use already configured capabilities. */
 const GAP_CONTINUATIONS: Record<ExtractionGap["kind"], string> = {
   "missing-extractor-dependency":
     "REA installs nothing. Add the named dependency to your own environment and rerun extract_firmware on the same immutable input with a fresh output_directory to re-evaluate the affected region; otherwise it stays unextracted.",
@@ -62,8 +61,6 @@ const depthContinuation = (
       ? `This extraction already ran at the lane's maximum depth. To continue, rerun extract_firmware with path set to any eligible published child below this path and a fresh output directory; each child listed here restarts the depth budget: ${publishedChildPaths.map((path) => JSON.stringify(path)).join(", ")}.`
       : `This extraction already ran at the lane's maximum depth, and no published child under this path is both nonempty and within the ${FIRMWARE_LIMITS.inputBytes}-byte firmware input limit, so the depth budget cannot be restarted from this output. Treat the region below this path as unexamined.`;
 
-// Use a different analyzer on the actual published child; repeating the same
-// whole-child extraction with unchanged handlers would reproduce this gap.
 const nestedRegionContinuation = (
   publishedFile: { readonly path: string; readonly size: number } | undefined,
 ): string => {
@@ -93,7 +90,6 @@ const gapSortKey = (gap: ExtractionGap): string =>
     gap.relative_path ?? "",
   ].join("\u0000");
 
-/** Publish verified regular files, preserving links as metadata and rolling back failed writes. */
 export const publishFirmwareExtraction = async (context: {
   files: FirmwareFileAccess;
   workspacePath: string;
@@ -103,7 +99,6 @@ export const publishFirmwareExtraction = async (context: {
   entries: readonly FirmwareEntry[];
   normalized: ReturnType<typeof normalizeUnblobReport>;
   selection: { offset: number; length: number; sha256: string };
-  /** Caller-selected extraction depth, for boundary-aware continuations. */
   maxDepth: number;
   engine: z.infer<typeof firmwareResultSchemas.extract_firmware>["engine"];
   signal: AbortSignal;
@@ -342,15 +337,10 @@ export const publishFirmwareExtraction = async (context: {
   }
 };
 
-/** Derive explicit recovery rows from retained report facts; no new claims. */
-/** Gap rows for missing-dependency reports: chunk-nested rows keep their owning chunk. */
 const dependencyExtractionGaps = (
   normalized: ReturnType<typeof normalizeUnblobReport>,
   continuation: (instruction: string) => string,
 ): ExtractionGap[] => {
-  // Chunk-nested dependency reports name the chunk that could not extract;
-  // task-wide reports (standalone or multi-file) attach to the task.
-  // One index over the chunk list keeps dependency-row resolution linear.
   const chunksByKey = new Map(
     normalized.chunks.map((chunk) => [
       JSON.stringify([chunk.input_path, chunk.provider_id]),
@@ -403,7 +393,6 @@ const dependencyExtractionGaps = (
       .map(({ input_path, provider_id, handler, dependencies }) =>
         dependencyGap(input_path, dependencies, { handler, provider_id }),
       ),
-    // Standalone reports name only the task; do not borrow another stage's id.
     ...normalized.missing_dependencies.map(({ input_path, dependencies }) =>
       dependencyGap(input_path, dependencies),
     ),
@@ -420,8 +409,6 @@ const extractionGaps = (
   normalized: ReturnType<typeof normalizeUnblobReport>,
   maxDepth: number,
 ) => {
-  // Intern before row construction: N gaps retain N identities, while K unique
-  // recovery instructions consume prose only K times in the public result.
   const instructions = new Map<string, string>();
   const continuation = (instruction: string): string => {
     const known = instructions.get(instruction);
@@ -458,9 +445,6 @@ const extractionGaps = (
           ? nestedContinuationId(chunk.input_path)
           : continuation(GAP_CONTINUATIONS[kind]),
     }));
-  // A depth ceiling can only be re-rooted through a published child that a
-  // fresh firmware input could actually accept; the index is only needed
-  // when a depth row will actually consult it.
   const ceilingReached =
     maxDepth >= MAX_FIRMWARE_EXTRACTION_DEPTH &&
     normalized.depth_limited_paths.length > 0;
@@ -471,8 +455,6 @@ const extractionGaps = (
     )) {
       const size = file.size;
       if (size <= 0 || size > FIRMWARE_LIMITS.inputBytes) continue;
-      // The published file itself can re-root a fresh run; so can every
-      // directory containing it.
       const segments = filePath.split("/");
       while (segments.length > 1) {
         const ancestor = segments.join("/");

@@ -8,7 +8,6 @@ export type ElfSectionHeader = Extract<
 export const elfSectionHeaderWidth = (bits: 32 | 64): 40 | 64 =>
   bits === 64 ? 64 : 40;
 
-/** Fixed ELF32/ELF64 section declarations; consumers own names, numbering and mapping admission. */
 export const readElfSectionHeader = (
   bytes: Uint8Array,
   bits: 32 | 64,

@@ -33,7 +33,6 @@ const xmlEntry = (
 const completeXmlArchive = (entries: readonly ReturnType<typeof xmlEntry>[]) =>
   zipView(entries, entries.length);
 
-/** A spreadsheet's save: where the cursor was, its cells, and what the app stamps on the file. */
 const workbook = (save: {
   cursor: string;
   march: string;
@@ -52,7 +51,6 @@ const SEED = {
   saved: "1793870431",
   date: "2026-11-05T23:45:25Z",
 } as const;
-/** The save after the edit: the app also moved the cursor, renumbered the shared formulas and stamped the file anew. */
 const EDITED = {
   cursor: "3",
   march: "437.8",
@@ -85,7 +83,6 @@ describe("draftTaskFiles noise", () => {
         `${SELECTIONS}/children/[name=Selection]/attributes/startCol`,
       ].toSorted(),
     );
-    // The attribute name alone does not prove its value is generated.
     expect(noted("renumbered")).toEqual([]);
     expect(noted("volatile")).toEqual([
       "/root/children/[name=meta]/attributes/saved",
@@ -94,7 +91,6 @@ describe("draftTaskFiles noise", () => {
     expect(noted("timestamp")).toEqual([
       "/root/children/[name=meta]/children/[name=date]/children/0",
     ]);
-    // The edit leads, noise last.
     expect(file.values[0]?.note).toBeUndefined();
     expect(file.notes).toEqual([]);
   });
@@ -208,7 +204,6 @@ describe("draftTaskFiles noise", () => {
 });
 
 describe("draftTaskFiles noise named in values and metadata", () => {
-  /** A spreadsheet saved as ODF keeps it: view and printer settings named by a `name` value, edit time and counts, a stamped header time. */
   const saved = (save: {
     duration: string;
     cycles: string;
@@ -275,7 +270,6 @@ describe("draftTaskFiles noise named in values and metadata", () => {
 });
 
 describe("draftTaskFiles noise in the app's own state", () => {
-  /** A note as Gnote keeps it: its text, the times it stamps and where the cursor was. */
   const note = (text: string, changed: string, cursor: string) =>
     `<note version="0.3"><title>Shopping List</title><text><note-content>${text}</note-content></text><last-change-date>${changed}</last-change-date><cursor-position>${cursor}</cursor-position></note>`;
 
@@ -407,7 +401,6 @@ describe("draftTaskFiles layout beside a text edit", () => {
 describe("draftTaskFiles for a presentation whose save after a reload rewrote its styles", () => {
   const NS =
     'xmlns:office="o" xmlns:draw="d" xmlns:presentation="p" xmlns:text="t" xmlns:style="s"';
-  /** Slides as Impress keeps them: frames by class, each with an automatic style it shares and renumbers. */
   const slides = (title: string) =>
     `<office:document-content ${NS}><office:automatic-styles><text:list-style style:name="L2"><style:list-level-properties text:space-before="0.6cm"/></text:list-style></office:automatic-styles><office:body><office:presentation>${[
       "Welcome",
@@ -418,7 +411,6 @@ describe("draftTaskFiles for a presentation whose save after a reload rewrote it
           `<draw:page draw:name="${page}"><draw:frame presentation:style-name="pr1" presentation:class="title"><draw:text-box><text:p>${page === "Schedule" ? title : "Welcome"}</text:p></draw:text-box></draw:frame><draw:frame presentation:style-name="pr4" presentation:class="outline"><draw:text-box><text:p>Tomatoes</text:p></draw:text-box></draw:frame></draw:page>`,
       )
       .join("")}</office:presentation></office:body></office:document-content>`;
-  /** Master pages' fields, wrapped or not in an automatic text style, beside many such pages. */
   const masters = (wrapped: boolean, spacing: string) =>
     `<office:document-styles ${NS}><office:automatic-styles><text:list-style style:name="L2"><style:list-level-properties text:space-before="${spacing}"/></text:list-style></office:automatic-styles><office:master-styles>${Array.from(
       { length: 12 },
@@ -462,7 +454,6 @@ describe("draftTaskFiles for a presentation whose save after a reload rewrote it
 });
 
 describe("draftTaskFiles for an animation whose app keeps what is current", () => {
-  /** A Pencil2D project: the frame, colour, layer and view the app has current, and its layers. */
   const project = (current: string, bitmap: string) =>
     `<document><projectdata><currentFrame value="1"/><currentColor r="0" b="0" g="0" a="255"/><currentLayer value="${current}"/><currentView m11="1" dx="0"/><fps value="12"/></projectdata><object><layer id="1" name="Camera Layer" type="5"/><layer id="2" name="Vector Layer" type="2"/><layer id="3" name="${bitmap}" type="1"/><layer id="4" name="Ground" type="1"/></object></document>`;
 
@@ -491,7 +482,6 @@ describe("draftTaskFiles for an animation whose app keeps what is current", () =
 describe("draftTaskFiles for a mind map, as VYM saves one", () => {
   const branch = (uuid: string, heading: string) =>
     `<branch hideLink="false" uuid="{${uuid}}"><heading textMode="plainText">${heading}</heading></branch>`;
-  /** A map: its branch count, branches each with a GUID VYM makes, a view setting, and the saved selection. */
   const map = (count: string, added: string, selected: string) =>
     `<vymmap version="2.6.11" branchCount="${count}"><mapcenter uuid="{4b6e7612-970d-4d72-8fae-8ebaf02511c9}"><heading>Team Offsite</heading>${branch("d1e07ab2-1ecd-4c39-aa93-e7b70576a029", "Venue")}<branch hideLink="false" uuid="{4cdcd61f-90fb-4965-91a1-849509829d26}"><heading>Agenda</heading>${branch("d47c1733-7117-42b7-b45b-9ac244bc3d67", "Kickoff talk")}${branch("8e689d15-a04a-4c60-81ad-6317a3b5874f", "Strategy workshop")}${added}</branch></mapcenter>${added === "" ? "" : '<setting key="/treeeditor/visible">false</setting>'}<select>${selected}</select></vymmap>`;
   const SEED = map("4", "", "mc:0,bo:2");
@@ -578,7 +568,6 @@ describe("draftTaskFiles counts an app keeps of its records", () => {
   });
 
   it("suggests no check of the count a new element keeps of its members, as FreeCAD's ObjectDeps of its Deps", () => {
-    /** Objects as FreeCAD saves them: each one's dependencies, by name, then the objects. */
     const model = (count: string, deps: string, objects: string) =>
       `<Document><Objects Count="${count}" Dependencies="1"><ObjectDeps Name="Plate" Count="0"/>${deps}<Object type="Part::Box" name="Plate" id="1324"/>${objects}</Objects></Document>`;
 
@@ -591,7 +580,6 @@ describe("draftTaskFiles counts an app keeps of its records", () => {
       ),
     );
 
-    // Count="2" counts the two Deps it holds; Count="0" another object's none, which no tag tallies.
     expect(file.suggested.map(pointerOf)).not.toContain(
       "/root/children/[name=Objects]/children/[name=ObjectDeps][@Name=PlateWithHole]/attributes/Count",
     );
@@ -600,7 +588,6 @@ describe("draftTaskFiles counts an app keeps of its records", () => {
 
 describe("draftTaskFiles styles a user applies", () => {
   const NS = 'xmlns:office="o" xmlns:text="t" xmlns:style="s"';
-  /** A Writer document: its automatic styles, and named sections each holding a paragraph in a named style. */
   const minutes = (quote: string, next: string) =>
     `<office:document-content ${NS}><office:automatic-styles><style:style style:name="P1" style:family="paragraph"/></office:automatic-styles><office:body><office:text><text:h text:style-name="Heading_20_1">Minutes</text:h><text:section text:name="Quote"><text:p text:style-name="${quote}">Ship it, said Ana.</text:p></text:section><text:section text:name="Next"><text:p text:style-name="Standard">${next}</text:p></text:section></office:text></office:body></office:document-content>`;
 
@@ -617,7 +604,6 @@ describe("draftTaskFiles styles a user applies", () => {
         (check) => "value" in check && check.value === "Quotations",
       ),
     ).toBe(true);
-    // A solve that edits the date alone fails.
     expect(
       passing(
         FILE,
