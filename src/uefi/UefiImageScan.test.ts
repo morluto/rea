@@ -678,7 +678,6 @@ it("names a declared FFS length the image does not contain malformed-length", as
     typeCode: 0x07,
     payload: buildSection(0x19, Buffer.from("short")),
   });
-  // Inflate the compact declared size past the bytes the volume contains.
   file.writeUIntLE(file.readUIntLE(20, 3) + 8192, 20, 3);
   const summary = await scanUefiImage(
     buildFv({ files: [file] }).buffer,
