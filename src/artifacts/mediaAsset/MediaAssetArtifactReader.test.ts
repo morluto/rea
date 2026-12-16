@@ -141,6 +141,29 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it.each([
+    [opusHeadPacket(0), "zero output channels"],
+    [opusHeadPacket(3), "mono or stereo"],
+    [opusHeadPacket(9, 1, [5, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]), "eight channels"],
+    [opusHeadPacket(1, 255, [0, 0, 255]), "zero streams"],
+    [opusHeadPacket(1, 255, [1, 2, 0]), "more coupled streams"],
+    [opusHeadPacket(1, 255, [255, 1, 0]), "exceeds 255"],
+    [opusHeadPacket(2, 255, [1, 0, 0, 1]), "output 1 selects index 1"],
+  ] as const)("reports routing %s (%s)", async (head, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, head, 2),
+        oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({
+      channel_count: head[9],
+      vendor: "enc",
+    });
+  });
+
   it("reports the stream routing declared by a 5.1 OpusHead", async () => {
     const packet = opusHeadPacket(6, 1, [4, 2, 0, 4, 1, 2, 3, 5]);
     const result = await read(
@@ -243,6 +266,93 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage[0]?.status).toBe("unknown");
     expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
   });
+
+  it.each([
+    [2, 2, 0, "expected Ogg page sequence 1"],
+    [2, 1, 1, "continued-packet flag"],
+    [2, 1, 2, "Unexpected beginning-of-stream"],
+    [6, 1, 0, "stream ends on OpusHead"],
+    [3, 1, 0, "continuing a previous packet"],
+  ] as const)("stops at %i/%i/%i (%s)", async (flags, seq, next, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, opusHeadPacket(), flags),
+        oggPage(seq, 0n, opusTagsPacket(Buffer.from("enc")), next),
+        oggPage(3, 960n, Buffer.from([1]), 4),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it.each([
+    [1n, 0n, "OpusHead granule"],
+    [0n, 1n, "OpusTags granule"],
+  ] as const)("reports granules %s and %s (%s)", async (head, tags, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, head, opusHeadPacket(), 2),
+        oggPage(1, tags, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: "enc" });
+  });
+
+  it.each([0, 1, 236])(
+    "requires an isolated OpusHead packet (%i extra bytes)",
+    async (size) => {
+      const head = opusHeadPacket();
+      const extra = Buffer.alloc(size);
+      const page = oggPage(0, 0n, Buffer.concat([head, extra]), 2, {
+        segmentSizes: head.length + size === 255 ? [255] : [head.length, size],
+      });
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          page,
+          oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+          oggPage(2, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+      expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
+  it.each([true, false])(
+    "does not cross the OpusTags stream end (split: %s)",
+    async (split) => {
+      const tags = opusTagsPacket(
+        Buffer.from("enc"),
+        split ? [Buffer.alloc(300)] : [],
+      );
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          oggPage(0, 0n, opusHeadPacket(), 2),
+          oggPage(1, split ? -1n : 0n, tags.subarray(0, 255), 4),
+          ...(split ? [oggPage(2, 0n, tags.subarray(255), 1)] : []),
+          oggPage(3, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expectCoverageLimitation(result, "stream ends");
+      expect(result.metadata).toMatchObject({
+        vendor: split ? null : "enc",
+        pages_read: 2,
+      });
+      expect([...result.contents.keys()]).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+      ]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
 
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
@@ -396,6 +506,24 @@ describe("Ogg Opus headers", () => {
 });
 
 describe("RIFF XMA2 headers", () => {
+  it.each([
+    [2, 0, "zero channels"],
+    [4, 0, "zero sample rate"],
+    [18, 0, "zero streams"],
+    [18, 3, "one or two channels"],
+    [2, 3, "one or two channels"],
+    [32, 32_769, "playback starts beyond"],
+    [36, 32_769, "playback ends beyond"],
+  ] as const)("reports fmt[%i] = %i (%s)", async (at, value, reason) => {
+    const bytes = riffXma2Fixture();
+    if (at === 2 || at === 18) bytes.writeUInt16LE(value, 20 + at);
+    else bytes.writeUInt32LE(value, 20 + at);
+    const result = await read("riff-xma2", bytes);
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
+  });
+
   it("reports fmt tag 0x166 fields, XMA2 extras and chunk regions", async () => {
     const result = await read("riff-xma2", riffXma2Fixture());
     expect(result.metadata).toMatchObject({

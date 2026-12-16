@@ -272,30 +272,31 @@ it.each(["comparison", "descriptor close", "failed descriptor close"] as const)(
     const yieldToEventLoop = scheduler.yield.bind(scheduler);
     const pause = vi.spyOn(scheduler, "yield");
     const openFile = vi.mocked(open);
-    if (stage === "comparison") {
-      pause.mockImplementationOnce(async () => {
-        await yieldToEventLoop();
-        controller.abort(reason);
-      });
-    } else {
-      const real =
-        await vi.importActual<typeof import("node:fs/promises")>(
-          "node:fs/promises",
-        );
-      openFile.mockImplementation(async (...args) => {
-        const handle = await real.open(...args);
-        if (args[0] === candidatePath) {
-          const close = handle.close.bind(handle);
-          vi.spyOn(handle, "close").mockImplementationOnce(async () => {
-            if (!closeFailed) await close();
+    const real =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    openFile.mockImplementation(async (...args) => {
+      const handle = await real.open(...args);
+      if (args[0] === candidatePath) {
+        const close = handle.close.bind(handle);
+        vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+          if (!closeFailed) await close();
+          if (closing) {
             controller.abort(reason);
             if (closeFailed)
               throw new Error("candidate descriptor not released");
-          });
-        }
-        return handle;
-      });
-    }
+          } else {
+            // The image can yield too. Arm cancellation after the candidate read.
+            pause.mockImplementationOnce(async () => {
+              await yieldToEventLoop();
+              controller.abort(reason);
+            });
+          }
+        });
+      }
+      return handle;
+    });
     try {
       const result = await service.inspect(parameters, {
         signal: controller.signal,
