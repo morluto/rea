@@ -522,6 +522,8 @@ async function listPages(limit, readRows, parseRows) {
 
 async function listOpenPullRequests({ requestGet, identity }) {
   let completeDates = true;
+  const seen = new Set();
+  const repeated = new Set();
   const inventory = await listPages(
     MAX_PULL_REQUEST_PAGES,
     async (page) => {
@@ -535,15 +537,19 @@ async function listOpenPullRequests({ requestGet, identity }) {
     (rows) =>
       rows.map((raw) => {
         const pull = normalizePullRequest(raw, identity);
+        if (seen.has(pull.number)) repeated.add(pull.number);
+        seen.add(pull.number);
         const createdAtMs = parseGitHubTimestamp(pull.createdAt);
         if (!Number.isFinite(createdAtMs)) completeDates = false;
         return { pull, createdAtMs };
       }),
   );
-  return completeDates
+  return completeDates && repeated.size === 0
     ? inventory
     : {
         ...inventory,
+        // Neither observation is authoritative if a head or draft state changed between pages.
+        items: inventory.items.filter(({ pull }) => !repeated.has(pull.number)),
         complete: false,
         error: inventory.error ?? "pull_request_page_malformed",
       };
