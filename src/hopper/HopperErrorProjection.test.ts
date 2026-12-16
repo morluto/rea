@@ -191,6 +191,24 @@ describe("analysis error projection: Hopper provider failures", () => {
     }
   });
 
+  it("preserves the rejected Hopper address and observed segment bounds", () => {
+    const message =
+      "Address 0x2000 is outside every segment. Overall segment bounds are [0x1000, 0x3100). " +
+      "Choose a mapped Hopper analysis address.";
+    const projected = projectAnalysisError(
+      new HopperRemoteError(7, message, {
+        diagnosticType: "invalid_request",
+        operation: "read_bytes",
+      }),
+    );
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      message: expect.stringContaining(message),
+      details: { diagnostic_type: "invalid_request", operation: "read_bytes" },
+    });
+  });
+
   it("still names list_documents for a generic Hopper invalid_request", () => {
     expect(
       projectAnalysisError(

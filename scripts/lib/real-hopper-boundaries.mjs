@@ -14,7 +14,10 @@ import {
 } from "./mcp-verifier-results.mjs";
 import { verifyHopperCliSelectors } from "./real-hopper-cli-selectors.mjs";
 import { verifyLinuxHopperLaunchIsolation } from "./real-hopper-session-isolation.mjs";
-import { verifyHopperNavigationAndText } from "./real-hopper-navigation.mjs";
+import {
+  unmappedHopperAddressMessage,
+  verifyHopperNavigationAndText,
+} from "./real-hopper-navigation.mjs";
 import { verifyHopperWorkflows } from "./real-hopper-workflows.mjs";
 import {
   verifyHopperSearch,
@@ -292,7 +295,7 @@ export async function verifyHopperBoundaryContracts(
     await invalid(
       "read_bytes",
       { address: "0x0", length: 8 },
-      /Address is outside every segment/u,
+      unmappedHopperAddressMessage("0x0"),
     );
     await invalid(
       "procedure_info",
