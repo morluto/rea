@@ -217,6 +217,8 @@
 
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
 
+- Run historical web network capture verification on GitHub-hosted Linux ARM64 to reduce runner waits.
+
 - Cancel superseded native MCP registration runs for the same pull request.
 
 - Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.
