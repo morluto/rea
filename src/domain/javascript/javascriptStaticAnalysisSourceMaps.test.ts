@@ -64,8 +64,6 @@ describe("source map directives", () => {
     ]);
   });
 
-  // A page resolves a relative directive against the script URL, so a
-  // scheme-relative authority carries the same credentials.
   it.each([
     [
       "https://fixture:placeholder@cdn.example.test:443/app.js.map?v=1#map",

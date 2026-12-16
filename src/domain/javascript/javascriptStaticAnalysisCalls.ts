@@ -1487,7 +1487,6 @@ export const addSourceMapDirectives = (
     const declaredEnd =
       terminator === -1 ? commentSource.length : declaredStart + terminator;
     if (declaredEnd === declaredStart) continue;
-    // A map fetched from this URL authenticates with its userinfo.
     const declared = removeTransportCredentials(
       commentSource.slice(declaredStart, declaredEnd),
     );
