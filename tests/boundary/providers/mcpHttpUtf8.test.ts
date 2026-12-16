@@ -26,6 +26,7 @@ const startFixture = async (format: "json" | "sse") => {
   let fault: "valid" | "invalid" | "truncated" | "stalled" = "valid";
   let faultMethod = "tools/call";
   const methods: string[] = [];
+  let toolHeaders: NodeJS.Dict<string[]> = {};
   let announceStalled!: () => void;
   let stalled = Promise.resolve();
   let release!: () => void;
@@ -46,6 +47,8 @@ const startFixture = async (format: "json" | "sse") => {
         JSON.parse(Buffer.concat(chunks).toString("utf8")),
       );
       methods.push(message.method);
+      if (message.method === "tools/call")
+        toolHeaders = request.headersDistinct;
       if (message.id === undefined) {
         response.writeHead(202).end();
         return;
@@ -116,6 +119,9 @@ const startFixture = async (format: "json" | "sse") => {
   return {
     endpoint: `http://127.0.0.1:${address.port}/mcp`,
     methods,
+    get toolHeaders() {
+      return toolHeaders;
+    },
     setFault: (value: typeof fault, method = "tools/call") => {
       fault = value;
       faultMethod = method;
@@ -138,11 +144,12 @@ const startFixture = async (format: "json" | "sse") => {
 const createConnection = (
   provider: "ida" | "jeb" | "binary-ninja",
   endpoint: string,
+  headers: Record<string, string> = {},
 ) => {
   if (provider === "binary-ninja") {
     const connection = createBinaryNinjaMcpConnection({
       url: endpoint,
-      headers: {},
+      headers,
       timeoutMs: 1_000,
       maxInputBytes: 1024,
     });
@@ -158,7 +165,7 @@ const createConnection = (
     const connection = createIdaMcpConnection(
       {
         url: endpoint,
-        headers: {},
+        headers,
         mode: "attached",
         protocol: "native",
         timeoutMs: 1_000,
@@ -184,6 +191,26 @@ const createConnection = (
       connection.call("get_client_information", {}, signal),
   };
 };
+
+it.each(["ida", "binary-ninja"] as const)(
+  "sends every registered %s header over HTTP",
+  async (provider) => {
+    const fixture = await startFixture("json");
+    const connection = createConnection(provider, fixture.endpoint, {
+      "X-Analysis": "control",
+      ["__proto__"]: "selected",
+    });
+    try {
+      await connection.connect();
+      await connection.call();
+      expect(fixture.toolHeaders["x-analysis"]).toEqual(["control"]);
+      expect(fixture.toolHeaders["__proto__"]).toEqual(["selected"]);
+    } finally {
+      await connection.close();
+      await fixture.close();
+    }
+  },
+);
 
 it.each(
   (["ida", "jeb", "binary-ninja"] as const).flatMap((provider) =>

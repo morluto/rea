@@ -88,7 +88,7 @@ const startServer = async (
     else
       result = {
         content: [{ type: "text", text: '{"bytesRead":0}' }],
-        structuredContent: { bytesRead: 0 },
+        structuredContent: { bytesRead: 0, ["__proto__"]: { observed: true } },
       };
     response.writeHead(200, {
       "Content-Type": "application/json",
@@ -129,9 +129,9 @@ describe("Binary Ninja MCP connection", () => {
       name: "binaryninja_ui_mcp",
       version: "0.1.0",
     });
-    expect(await connection.call("bn_memory_read", {})).toEqual({
+    expect(await connection.call("bn_memory_read", {})).toStrictEqual({
       text: '{"bytesRead":0}',
-      structured: { bytesRead: 0 },
+      structured: { bytesRead: 0, ["__proto__"]: { observed: true } },
     });
     const failure = await connection
       .call("bn_function_info", { function: "0x1" })
@@ -205,7 +205,9 @@ describe("Binary Ninja tool results", () => {
   });
 
   it("redacts both a header value and a bare bearer token", () => {
-    const redact = createBinaryNinjaRedactor({ Authorization: "Bearer abc" });
+    const redact = createBinaryNinjaRedactor(
+      new Headers({ Authorization: "Bearer abc" }),
+    );
     expect(redact("sent Bearer abc and abc")).toBe(
       "sent [redacted] and [redacted]",
     );

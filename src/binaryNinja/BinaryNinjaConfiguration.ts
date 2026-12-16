@@ -1,4 +1,6 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { jsonRecordSchema } from "../domain/jsonRecord.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { readProviderRegistration } from "../providers/ReadProviderRegistration.js";
 import { z } from "zod";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
@@ -29,7 +31,7 @@ const registrationSchema = z
         loopbackUrl,
         "Binary Ninja MCP must use a 127.0.0.1 or [::1] HTTP endpoint without URL credentials, query, or fragment",
       ),
-    headers: z.record(z.string(), z.string()).default({}),
+    headers: jsonRecordSchema(z.string()).default({}),
     timeoutMs: z
       .number()
       .int()
@@ -48,10 +50,6 @@ const registrationSchema = z
 /** A GUI MCP server registration: endpoint, optional authorization header, and REA limits. */
 export type BinaryNinjaConfiguration = z.infer<typeof registrationSchema>;
 
-const envelopeSchema = z.object({
-  mcpServers: z.record(z.string(), z.unknown()),
-});
-
 /** Read one explicit registration without starting or installing a provider. */
 export const readBinaryNinjaConfiguration = (
   path: string,
@@ -65,10 +63,10 @@ export const readBinaryNinjaConfiguration = (
     label: "Binary Ninja MCP",
     operation: "binary-ninja:registration",
     parse: (input) => {
-      const envelope = envelopeSchema.safeParse(input);
-      const servers = envelope.success
-        ? Object.values(envelope.data.mcpServers)
-        : [input];
+      const servers =
+        isRecord(input) && isRecord(input.mcpServers)
+          ? Object.values(input.mcpServers)
+          : [input];
       if (servers.length !== 1)
         return err(
           binaryNinjaConfigurationError(
@@ -84,7 +82,9 @@ export const readBinaryNinjaConfiguration = (
           ),
         );
       try {
-        const headers = Object.fromEntries(new Headers(parsed.data.headers));
+        const headers = Object.fromEntries(
+          new Headers(Object.entries(parsed.data.headers)),
+        );
         return ok({ ...parsed.data, headers });
       } catch {
         // Fetch's exception can contain the rejected name/value, including

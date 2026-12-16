@@ -1,16 +1,18 @@
 import { ellipsisExcerpt } from "../domain/excerpt.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import {
-  Client,
+  cancelledBy,
+  carriedReason,
+  AnalysisProtocolError,
+  AnalysisTimeoutError,
+} from "../domain/analysisErrorCore.js";
+import {
   SdkError,
   SdkErrorCode,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { z } from "zod";
-import {
-  AnalysisProtocolError,
-  AnalysisTimeoutError,
-} from "../domain/analysisErrorCore.js";
+import { mcpRequestHeaderEntries } from "../providers/McpRequestHeaders.js";
+import { mcpToolResultSchema } from "../providers/McpToolResult.js";
+import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
   jsonObjectSchema,
@@ -59,23 +61,13 @@ export class BinaryNinjaToolError extends AnalysisProtocolError {
   }
 }
 
-const toolResultSchema = z.object({
-  isError: z.boolean().optional(),
-  structuredContent: z.record(z.string(), z.unknown()).optional(),
-  content: z.array(
-    z.object({ type: z.string(), text: z.string().optional() }).passthrough(),
-  ),
-});
-
 const MAX_DIAGNOSTIC_CHARACTERS = 4096;
 
 /** Redact authentication values as Fetch sends them, preserving non-secret headers. */
 export const createBinaryNinjaRedactor = (
-  headers: Readonly<Record<string, string>> | Headers,
+  headers: Headers,
 ): ((text: string) => string) => {
-  const normalized =
-    headers instanceof Headers ? headers : new Headers(headers);
-  const secrets = [...normalized.entries()]
+  const secrets = [...headers.entries()]
     .filter(([name]) =>
       ["authorization", "proxy-authorization", "cookie"].includes(name),
     )
@@ -100,7 +92,7 @@ export const decodeBinaryNinjaToolResult = (
   input: unknown,
   redact: (text: string) => string = (text) => text,
 ): BinaryNinjaToolReply => {
-  const result = toolResultSchema.parse(input);
+  const result = mcpToolResultSchema.parse(input);
   if (result.content.some((block) => block.type !== "text"))
     throw new AnalysisProtocolError(
       `Binary Ninja ${tool} returned non-text content.`,
@@ -143,11 +135,11 @@ export const decodeBinaryNinjaToolResult = (
 export const createBinaryNinjaMcpConnection = (
   config: BinaryNinjaConfiguration,
 ): BinaryNinjaMcpConnection => {
-  const client = new Client({
+  const client = new StructuredContentMcpClient({
     name: "rea-binary-ninja-provider",
     version: "1",
   });
-  const headers = new Headers(config.headers);
+  const headers = new Headers(mcpRequestHeaderEntries(config.headers));
   const redact = createBinaryNinjaRedactor(headers);
   let httpResponseFailure: McpHttpResponseFailure | undefined;
   const transport = new StreamableHTTPClientTransport(new URL(config.url), {

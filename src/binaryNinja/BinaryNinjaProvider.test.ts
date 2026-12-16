@@ -65,33 +65,42 @@ describe("Binary Ninja registration", () => {
       timeoutMs: 300_000,
       headers: {},
     });
-    const envelope = await readBinaryNinjaConfiguration(
+    const gui = {
+      url: "http://[::1]:24642/mcp",
+      headers: { Authorization: "Bearer t" },
+    };
+    for (const name of ["binaryninja-gui", "__proto__"]) {
+      const envelope = await readBinaryNinjaConfiguration(
+        await registration({ mcpServers: { [name]: gui } }),
+        { resourceScope },
+      );
+      expect(envelope.ok && envelope.value.url).toBe(gui.url);
+    }
+  });
+
+  it.each(["b", "__proto__"])("counts %s as a second server", async (name) => {
+    const result = await readBinaryNinjaConfiguration(
       await registration({
         mcpServers: {
-          "binaryninja-gui": {
-            url: "http://[::1]:24642/mcp",
-            headers: { Authorization: "Bearer t" },
-          },
+          a: { url: "http://127.0.0.1:1/mcp" },
+          [name]: { url: "http://127.0.0.1:2/mcp" },
         },
       }),
       { resourceScope },
     );
-    expect(envelope.ok).toBe(true);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("exactly one") },
+    });
   });
 
-  it("rejects non-loopback hosts, URL credentials, queries and ambiguous envelopes", async () => {
+  it("rejects non-loopback hosts, URL credentials, queries and extra commands", async () => {
     for (const value of [
       { url: "http://192.168.1.2:24642/mcp" },
       { url: "http://localhost:24642/mcp" },
       { url: "http://user:pass@127.0.0.1:24642/mcp" },
       { url: "http://127.0.0.1:24642/mcp?token=x" },
       { url: "http://127.0.0.1:24642/mcp", command: "binaryninja_mcp" },
-      {
-        mcpServers: {
-          a: { url: "http://127.0.0.1:1/mcp" },
-          b: { url: "http://127.0.0.1:2/mcp" },
-        },
-      },
     ])
       expect(
         (

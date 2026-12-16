@@ -48,6 +48,7 @@ describe("Binary Ninja registration ownership", () => {
   it.each([
     { "bad name": "secret-header-value" },
     { "": "secret-header-value" },
+    { ["__proto__"]: "secret-header-value\ninvalid" },
     { Authorization: "Bearer secret-header-value\r\ninjected: true" },
     { Authorization: "Bearer secret-header-value\u0100" },
   ])(
@@ -74,6 +75,23 @@ describe("Binary Ninja registration ownership", () => {
     },
   );
 
+  it("validates the value of a header named __proto__ before Fetch can coerce it", async () => {
+    const { path } = await fixture();
+    await writeFile(
+      path,
+      JSON.stringify({
+        url: "http://127.0.0.1:24642/mcp",
+        headers: { ["__proto__"]: 42 },
+      }),
+    );
+    expect(
+      await readBinaryNinjaConfiguration(path, { resourceScope }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "ConfigurationError" },
+    });
+  });
+
   it("normalizes Fetch header names and values before returning a registration", async () => {
     const { path } = await fixture();
     await writeFile(
@@ -83,18 +101,16 @@ describe("Binary Ninja registration ownership", () => {
         headers: {
           Authorization: "  Bearer test-token \t",
           "X-Analysis": " ordinary text ",
+          ["__proto__"]: " selected ",
         },
       }),
     );
     const result = await readBinaryNinjaConfiguration(path, { resourceScope });
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        headers: {
-          authorization: "Bearer test-token",
-          "x-analysis": "ordinary text",
-        },
-      },
+    if (!result.ok) throw result.error;
+    expect(result.value.headers).toStrictEqual({
+      authorization: "Bearer test-token",
+      "x-analysis": "ordinary text",
+      ["__proto__"]: "selected",
     });
   });
 
