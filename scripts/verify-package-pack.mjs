@@ -8,7 +8,6 @@ import { parseTarListing } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
-  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "./lib/plugin-package.mjs";
@@ -73,10 +72,10 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   // npm ci filters foreign-platform optional packages. Include the exact locked
   // native archives every supported host needs (PTY, XZ decoder, ...), without
   // re-resolving the installed dependency tree.
-  const missing = [];
+  const platformPackages = pluginPlatformPackages(shrinkwrap);
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
-  for (const locked of pluginPlatformPackages(shrinkwrap)) {
+  for (const locked of platformPackages) {
     const destination = join(stagingDirectory, locked.path);
     if (
       await access(destination).then(
@@ -88,19 +87,29 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       )
     )
       continue;
-    missing.push(locked);
-  }
-  const archives = await packPluginPlatforms(
-    missing,
-    platformDirectory,
-    commands,
-  );
-  for (const { path, filename } of archives) {
-    const destination = join(stagingDirectory, path);
+    const [archive] = JSON.parse(
+      (
+        await commands.execNpm(
+          [
+            "pack",
+            "--ignore-scripts",
+            "--json",
+            "--pack-destination",
+            platformDirectory,
+            `${locked.name}@${locked.version}`,
+          ],
+          { cwd: platformDirectory },
+        )
+      ).stdout,
+    );
+    if (archive.integrity !== locked.integrity)
+      throw new Error(
+        `Plugin platform archive differs from the lock: ${locked.name}`,
+      );
     await mkdir(destination, { recursive: true });
     await commands.exec("tar", [
       "-xzf",
-      join(platformDirectory, filename),
+      join(platformDirectory, archive.filename),
       "-C",
       destination,
       "--strip-components=1",
