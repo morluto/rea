@@ -7,7 +7,10 @@ import {
   isExecutableFileSync,
   isRegularFileSync,
 } from "../filesystem/regularFileProbe.js";
-import { posixPathCandidates } from "../process/executableSearch.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../process/executableSearch.js";
 import {
   resolveWindowsProviderExecutable,
   type WindowsExecutableLookup,
@@ -99,14 +102,23 @@ const resolvePosixProviderCommand = (
 };
 
 /**
- * Whether Windows can launch a resolved command path. libuv tries the path
- * itself when it names an extension and then appends `.com` and `.exe`, so a
- * path that names none of those files cannot start.
+ * The file Windows would launch for a resolved command path: the path itself
+ * when it names an executable extension, otherwise the path with `.com` or
+ * `.exe` appended, as src/process/WindowsExecutable resolves it. Owned launches
+ * hand this path to `CreateProcessW`, which never appends an extension, so the
+ * matching file is returned rather than the path as written.
  */
 const windowsLaunchableFile = (
   path: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
   isFile: (path: string) => boolean,
-): boolean => [path, `${path}.com`, `${path}.exe`].some(isFile);
+): Result<string | undefined, { readonly extension: string }> => {
+  const candidates = windowsPathCandidates(path, environment);
+  if (!candidates.ok) return candidates;
+  for (const candidate of candidates.value)
+    if (isFile(candidate.path)) return ok(candidate.path);
+  return ok(undefined);
+};
 
 /** Resolve one command for the host, as the launch would find it. */
 const resolveProviderCommand = (
@@ -131,13 +143,20 @@ const resolveProviderCommand = (
   if (resolved.ok) {
     // A path-qualified command is resolved without a search; check it here,
     // as the POSIX path does, so a stale path never costs staged copies.
-    if (
-      windowsLaunchableFile(
-        resolved.value,
-        windowsLookup.isFile ?? isRegularFileSync,
-      )
-    )
-      return resolved;
+    const launched = windowsLaunchableFile(
+      resolved.value,
+      environment,
+      windowsLookup.isFile ?? isRegularFileSync,
+    );
+    if (!launched.ok)
+      return err({
+        kind: "refused",
+        error: commandUnavailable(
+          identity,
+          `PATHEXT contains an invalid extension (${launched.error.extension}).`,
+        ),
+      });
+    if (launched.value !== undefined) return ok(launched.value);
     return err({
       kind: "refused",
       error: commandUnavailable(

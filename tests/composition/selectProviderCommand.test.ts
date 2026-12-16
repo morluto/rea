@@ -63,17 +63,57 @@ describe("selectProviderCommand on Windows", () => {
       "C:\\tools\\capa",
       "C:\\tools\\capa.exe",
     ],
+    [
+      "a path Windows completes with .com",
+      "C:\\tools\\capa",
+      "C:\\tools\\capa.com",
+    ],
     ["a relative path", "bin\\capa.exe", "C:\\work\\bin\\capa.exe"],
-  ])("accepts %s", (_name, command, file) => {
+    [
+      "a relative path without extension",
+      "bin\\capa",
+      "C:\\work\\bin\\capa.exe",
+    ],
+  ])(
+    "accepts %s and returns the file the launcher starts",
+    (_name, command, file) => {
+      const result = selectProviderCommand(
+        IDENTITY,
+        { REA_CAPA_COMMAND: command },
+        "win32",
+        windowsLookup([file]),
+      )();
+      // CreateProcessW never appends an extension, so the selection must name
+      // the file itself; PATHEXT may spell its extension in another case.
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.toLowerCase()).toBe(file.toLowerCase());
+    },
+  );
+
+  it("refuses an extensionless path that is only a non-executable file", () => {
     const result = selectProviderCommand(
       IDENTITY,
-      { REA_CAPA_COMMAND: command },
+      { REA_CAPA_COMMAND: "C:\\tools\\capa" },
       "win32",
-      windowsLookup([file]),
+      windowsLookup(["C:\\tools\\capa", "C:\\tools\\capa.bat"]),
     )();
-    expect(result).toEqual({
-      ok: true,
-      value: win32.resolve("C:\\work", command),
-    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain(
+      "The capa command C:\\tools\\capa was not found or is not a file.",
+    );
+  });
+
+  it("returns the PATH match with its extension for a bare name", () => {
+    const result = selectProviderCommand(
+      IDENTITY,
+      { PATH: "C:\\tools", PATHEXT: ".COM;.EXE" },
+      "win32",
+      windowsLookup(["C:\\tools\\capa.exe"]),
+    )();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.toLowerCase()).toBe("c:\\tools\\capa.exe");
   });
 });
