@@ -3,7 +3,8 @@ import type {
   GpuLocation,
 } from "../domain/gpu/gpuCodeObjects.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import { amdCount, amdRecord, amdString } from "./AmdGpuMetadata.js";
+import { amdCount, amdRecord } from "./AmdGpuMetadata.js";
+import { stringOrNull as amdString } from "../domain/stringOrNull.js";
 import { rejectGpu } from "./GpuSource.js";
 
 type Pipeline = GpuAmdPalMetadata["pipelines"][number];

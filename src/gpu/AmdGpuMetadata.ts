@@ -300,5 +300,3 @@ export const amdCount = (value: unknown): number | null => {
     ? value
     : null;
 };
-export const amdString = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;

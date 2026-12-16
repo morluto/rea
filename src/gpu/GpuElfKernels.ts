@@ -1,3 +1,4 @@
+import { stringOrNull as amdString } from "../domain/stringOrNull.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import {
@@ -56,7 +57,6 @@ import {
   AmdMetadataValueBudget,
   amdCount,
   amdRecord,
-  amdString,
   readAmdMetadata,
 } from "./AmdGpuMetadata.js";
 const sectionBytes = (
