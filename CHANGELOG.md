@@ -180,8 +180,6 @@
 
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
-- Run Apple artifact verification and macOS-gated tests in parallel when runners are available.
-
 - Cancel superseded native MCP registration runs for the same pull request.
 
 - Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
@@ -430,6 +428,8 @@
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
 
 - Avoid queuing literal values while tracing references in wide JavaScript return arrays. [#19869](https://github.com/morluto/rea/pull/19869). Thanks @ShuaixinHuang.
+
+- Run Apple artifact verification and macOS-gated tests in parallel when runners are available.
 
 - Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
 
