@@ -632,7 +632,12 @@ export class EnvironmentStateExtraction {
     const initial = this.#initRecordingsOf(candidate);
     if (initial === undefined) return;
     // Beside a line showing whole entities, one asking for some fields only is replayed and proves nothing; one asking for all is whole.
-    const whole = initial.filter((record) => !selectsSomeFields(record.query));
+    const whole: StateRecordFacts[] = [];
+    const projected: number[] = [];
+    for (const record of initial) {
+      if (selectsSomeFields(record.query)) projected.push(record.ordinal);
+      else whole.push(record);
+    }
     const recordings = whole.length > 0 ? whole : initial;
     const proved = this.#identity.get(type)?.field;
     const fieldsOf = (items: readonly JsonObject[]): string[] =>
@@ -685,9 +690,7 @@ export class EnvironmentStateExtraction {
       this.#identity.set(type, { field, basis: "field-name" });
     this.#retain(ENTRY_BYTES * (initial.length - recordings.length));
     this.#addPlan(candidate, pointer, recordings, {
-      projected: initial
-        .filter((record) => !recordings.includes(record))
-        .map((record) => record.ordinal),
+      projected: whole.length > 0 ? projected : [],
     });
   }
 
