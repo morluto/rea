@@ -32,6 +32,8 @@
 
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
+- Identify desktop crash reporting, analytics and update markers from shipped paths, with runtime presence kept unknown. [#16821](https://github.com/morluto/rea/pull/16821). Thanks @thehobbit85.
+
 - Use YARA-X for local artifact scans when classic YARA is unavailable, while honoring explicit command selection. [#19531](https://github.com/morluto/rea/pull/19531). Thanks @cameronaaron.
 
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.

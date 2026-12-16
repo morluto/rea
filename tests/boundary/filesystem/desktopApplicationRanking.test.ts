@@ -98,6 +98,11 @@ it("names shipped crash-reporting, analytics and update services by their file c
   await put(root, "win/update.exe", nativePe());
   await put(root, "win/sentry-notes.txt", "notes");
   await put(root, "win/app-update.yml", "not under resources");
+  await put(
+    root,
+    "placeholder/resources/app-update.yml/item.txt",
+    "directory named like update configuration",
+  );
   const report = await inspect(root);
   const services = report.components.filter(({ category }) =>
     ["crash-reporting", "analytics", "auto-update"].includes(category),
@@ -110,7 +115,7 @@ it("names shipped crash-reporting, analytics and update services by their file c
     ["Firebase Analytics", "analytics"],
     ["Sparkle", "auto-update"],
     ["WinSparkle", "auto-update"],
-    ["electron-updater", "auto-update"],
+    ["electron-updater configuration", "auto-update"],
   ]);
   const basis = (name: string) =>
     pathsOf(
@@ -125,7 +130,7 @@ it("names shipped crash-reporting, analytics and update services by their file c
     "win/BsSndRpt64.exe",
     "win/BugSplat64.dll",
   ]);
-  expect(basis("electron-updater")).toEqual([
+  expect(basis("electron-updater configuration")).toEqual([
     `${app}/Resources/app-update.yml`,
   ]);
   for (const service of services)
@@ -158,7 +163,7 @@ const SERVICE_FILES = [
   ["Mixpanel", "analytics", "Mixpanel.framework"],
   ["Sparkle", "auto-update", "Sparkle.framework"],
   ["WinSparkle", "auto-update", "WinSparkle.dll"],
-  ["electron-updater", "auto-update", "resources/app-update.yml"],
+  ["electron-updater configuration", "auto-update", "resources/app-update.yml"],
 ] as const;
 
 it.each(SERVICE_FILES)(

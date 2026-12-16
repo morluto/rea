@@ -119,9 +119,10 @@ const COMPONENT_MARKERS = [
     category: "auto-update" as const,
   },
   {
-    // electron-builder writes this feed configuration only when publishing.
+    // Electron-builder puts the packaged update feed configuration in resources.
     expression: /(?:^|\/)resources\/app-update\.yml$/iu,
-    name: "electron-updater",
+    name: "electron-updater configuration",
+    fileKind: "file" as const,
     category: "auto-update" as const,
   },
 ] as const;
@@ -272,9 +273,14 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       for (const group of matchedGroups) group.push(file);
       matchedGroups.clear();
     }
-    for (let i = 0; i < COMPONENT_MARKERS.length; i++)
-      if (COMPONENT_MARKERS[i]!.expression.test(file.path))
+    for (let i = 0; i < COMPONENT_MARKERS.length; i++) {
+      const marker = COMPONENT_MARKERS[i]!;
+      if (
+        (!("fileKind" in marker) || marker.fileKind === file.kind) &&
+        marker.expression.test(file.path)
+      )
         classified.markerBasis[i]!.push(file);
+    }
   }
 
   return classified;
