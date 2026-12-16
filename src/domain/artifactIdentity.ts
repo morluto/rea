@@ -12,36 +12,22 @@ import type {
   IntegrityContradiction,
 } from "./artifactGraph.js";
 
-/** NFC spelling of a logical archive path. Inventory and path joins share it. */
 export const logicalPathNfc = (value: string): string => value.normalize("NFC");
 
-/**
- * Lexical join against an inventoried logical path. The result is NFC.
- * `"."` is the archive root. A path that escapes the root, or that contains
- * NUL, is left in a form the caller can report; `logicalPathEscapesRoot`
- * is then true.
- */
 export const normalizeJoinedLogicalPath = (value: string): string => {
   if (value.includes("\0")) return value;
   return logicalPathNfc(posix.normalize(value).replace(/^\.\//u, ""));
 };
 
-/** Whether a joined logical path leaves the archive root. */
 export const logicalPathEscapesRoot = (path: string): boolean =>
   path.includes("\0") ||
   path === ".." ||
   path.startsWith("../") ||
   path.startsWith("/");
 
-/** Content-address an artifact independently of where it was observed. */
 export const artifactIdForContent = (sha256: string): string =>
   `art_${digestCanonicalValue({ sha256 }, "Artifact")}`;
 
-/**
- * Identify a node by its digest and representation. A virtual directory's
- * digest covers REA's canonical listing JSON, and a regular file may contain
- * exactly those bytes, so virtual nodes take a separate identity domain.
- */
 export const artifactIdForNode = (
   node: Pick<ArtifactNode, "sha256" | "content_state">,
 ): string =>
@@ -49,7 +35,6 @@ export const artifactIdForNode = (
     ? `art_${digestCanonicalValue({ sha256: node.sha256, content_state: "virtual" }, "Artifact")}`
     : artifactIdForContent(node.sha256);
 
-/** Identify an occurrence by its root and exact logical location. */
 export const occurrenceIdForLocation = (input: {
   readonly rootArtifactId: string;
   readonly logicalPath: string;
@@ -70,7 +55,6 @@ export const occurrenceIdForLocation = (input: {
         "Artifact",
       )}`;
 
-/** Commit to graph members in the ordering established by the inventory owner. */
 export const artifactGraphDigest = (input: {
   readonly nodes: readonly ArtifactNode[];
   readonly occurrences: readonly ArtifactOccurrence[];
@@ -87,7 +71,6 @@ export const artifactGraphDigest = (input: {
     "Artifact",
   );
 
-/** Bind a root artifact to its graph commitment. */
 export const artifactManifestId = (
   rootArtifactId: string,
   graphSha256: string,
@@ -97,7 +80,6 @@ export const artifactManifestId = (
     "Artifact",
   )}`;
 
-/** Identify one integrity disagreement at its observed logical path. */
 export const artifactContradictionId = (input: {
   readonly rootArtifactId: string;
   readonly logicalPath: string;
@@ -112,10 +94,6 @@ export const artifactContradictionId = (input: {
     "Artifact",
   )}`;
 
-/**
- * Identify an edge by its semantic relationship and exact occurrence. The
- * child artifact and logical path come from that occurrence.
- */
 export const artifactEdgeId = (
   edge: Pick<ArtifactEdge, "parent_artifact_id" | "relation" | "occurrence_id">,
   occurrence: Pick<ArtifactOccurrence, "artifact_id" | "logical_path">,

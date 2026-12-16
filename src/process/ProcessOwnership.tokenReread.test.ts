@@ -12,7 +12,6 @@ import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { TOKEN_READ_RETRY_ATTEMPTS } from "./ProcessOwnershipObservation.js";
 
 const RUN_ID = "verifier-run";
-// The verifier's packaged CLI leader has exited; its child stays in the group.
 const LEADER = 100;
 
 const member = (pid: number): ProcessTableEntry => ({
@@ -25,10 +24,6 @@ const member = (pid: number): ProcessTableEntry => ({
 
 const PATH_PADDING = "malformed_procargs_path_padding";
 
-/**
- * Darwin host whose members stay in the leader's group until it is signaled.
- * `token` decides each member's run-token read by the 1-based batch number.
- */
 const darwinHost = (options: {
   readonly members: readonly number[];
   readonly token: (pid: number, batch: number) => ProcessRunTokenObservation;
@@ -79,7 +74,6 @@ const darwinHost = (options: {
   return { host, signalGroup, tokenReads };
 };
 
-// A verifier command sweeps with one evidence owner for its whole lifetime.
 const ownership = (sweep: boolean): OwnedProcessGroup => {
   const group = { runId: RUN_ID, leaderPid: LEADER, processGroupId: LEADER };
   return sweep
@@ -98,8 +92,6 @@ const unreadable: ProcessRunTokenObservation = {
   reason: PATH_PADDING,
 };
 
-// With a full sweep, batch 1 is the sweep and batch 2 the pre-signal group
-// check. Without one, the group check reads first.
 it.each([
   { sweep: false, groupCheck: 1 },
   { sweep: true, groupCheck: 2 },
@@ -133,7 +125,6 @@ it.each([false, true])(
 
     expect(result).toEqual({
       cleaned: false,
-      // The summary names the candidate from the native facts it carries.
       reason: expect.stringContaining(
         `live candidates 101=${PATH_PADDING} (name "node", ppid 100, pgid 100, identity start-101)`,
       ),
@@ -155,7 +146,6 @@ it.each([false, true])(
       ],
     });
     expect(signalGroup).not.toHaveBeenCalled();
-    // One read plus the bounded re-reads for the sweep and the group check.
     expect(tokenReads).toHaveLength(
       (1 + TOKEN_READ_RETRY_ATTEMPTS) * (sweep ? 2 : 1),
     );
@@ -204,14 +194,11 @@ it("accepts native absence after an unreadable token", async () => {
 
 it.each([
   {
-    // The re-read's bracket straddles PID reuse; its own reads disagree.
     reuse: "during the re-read",
     replacement: () => (_pid: number, batch: number) =>
       batch >= 2 ? "start-101-reused" : undefined,
   },
   {
-    // The PID is reused before the re-read starts, so both of its identity
-    // reads agree; only the first-read generation can reject its token.
     reuse: "before the re-read",
     replacement: () => {
       let readsAfterFirstToken = 0;
@@ -241,9 +228,6 @@ it.each([
 );
 
 it("keeps a PID reuse found by the first read unresolved across token re-reads", async () => {
-  // Linux reports the vanished token with ESRCH, and the first read's exit
-  // check already sees a zombie replacement. That known change must not be
-  // re-read into the replacement's exited facts.
   let tokenReads = 0;
   let identityReadsAfterToken = 0;
   const signalGroup = vi.fn();
@@ -296,8 +280,6 @@ it("keeps a PID reuse found by the first read unresolved across token re-reads",
 });
 
 it("keeps a readable member that changes groups while another member's token is re-read", async () => {
-  // 101 is readable and owned on the first read; 102 needs one re-read.
-  // While cleanup waits for 102, 101 moves to group 200 and must not escape.
   const MOVED_GROUP = 200;
   const groups = new Map([
     [101, LEADER],
@@ -380,7 +362,6 @@ it("reports only the persistent member when group members have mixed token outco
 });
 
 it("re-reads a member whose refresh turns unreadable within the same bound", async () => {
-  // 102 needs a re-read; 101's own second read, its refresh, is transient.
   let reads101 = 0;
   const { host, signalGroup } = darwinHost({
     members: [101, 102],

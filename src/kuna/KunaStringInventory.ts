@@ -51,7 +51,6 @@ const DOCUMENT = {
           ),
         ),
         addresses: new Set(["address"]),
-        // Rows are scanned with --no-xrefs, so `functions` must be empty.
         empty: new Set(["functions"]),
         nulls: new Set<string>(),
       },
@@ -98,7 +97,6 @@ const parseStringRow = (
   return parseKunaRow(row, "string", fields);
 };
 
-/** JSON text omits terminators; native lengths describe the encoded source. */
 const validateStringFacts = (entry: StringRow): void => {
   const { text, encoding } = entry;
   const isAscii = encoding === "ascii";
@@ -146,14 +144,12 @@ const validateStringFacts = (entry: StringRow): void => {
 export type KunaStringItem = z.infer<typeof analysisStringSchema>;
 
 export interface KunaStringInventory {
-  /** Canonical address order, then encoding; identities are unique. */
   readonly items: readonly KunaStringItem[];
   readonly sha256: string;
   readonly bytes: number;
   readonly scanned: "sections" | "segments";
 }
 
-/** Locate every encoding at a canonical address without copying an index. */
 export const kunaStringsAtAddress = (
   inventory: KunaStringInventory,
   address: string,
@@ -172,7 +168,6 @@ export const kunaStringsAtAddress = (
   return items.slice(start, end);
 };
 
-/** Validates `kuna strings --json` row by row as Kuna writes it. */
 export class KunaStringInventoryReader extends KunaJsonDocumentReader<KunaStringInventory> {
   readonly #items: KunaStringItem[] = [];
   readonly #identities = new Map<string, number>();

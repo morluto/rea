@@ -145,7 +145,6 @@ cliTest(
         trust: "observed-untrusted",
       }),
     ]);
-    // Extraction applies the same default policy and leaves no output behind.
     const refused = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },

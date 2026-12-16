@@ -1,13 +1,10 @@
 import { err, ok, type Result } from "../result.js";
 
-/** ":" + count + address + type + 255 data bytes + checksum, excluding EOL. */
 const INTEL_HEX_MAX_LINE_CHARS = 521;
-/** "S" + type + count + 255 counted bytes, excluding EOL. */
 const SREC_MAX_LINE_CHARS = 514;
 
 export type HexRecordEncoding = "intel-hex" | "srec";
 
-/** One checksum-valid record; `type` is "00".."05" or "S0".."S9". */
 export interface HexRecord {
   readonly type: string;
   readonly address: number;
@@ -30,13 +27,11 @@ const SREC_ADDRESS_BYTES: readonly (number | undefined)[] = [
   3,
   2,
 ];
-/** Highest address each S-record data type can reach. */
 export const SREC_DATA_LIMITS: Readonly<Record<string, number>> = {
   S1: 0xffff,
   S2: 0xff_ffff,
   S3: 0xffff_ffff,
 };
-/** File variant implied by each data and termination record type. */
 export const SREC_WIDTH_OF: Readonly<Record<string, "S19" | "S28" | "S37">> = {
   S1: "S19",
   S2: "S28",
@@ -148,7 +143,6 @@ const parseIntelRecord = (
       `record type ${type} requires ${String(fixed)} data bytes, found ${String(count)}`,
     );
   const address = readBigEndian(bytes.subarray(1, 3));
-  // Extended/start address records reserve this field; their values are in data.
   if (typeCode >= 2 && address !== 0)
     return err(
       `record type ${type} requires address 0x0000, found 0x${hex(address, 4)}`,

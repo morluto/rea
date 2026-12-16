@@ -1,4 +1,3 @@
-/** A two-function field query reply, as the Ghidra bridge returns it. */
 export const sessionMaskReferences = () => ({
   type: { id: "/rea_caller_defined/session", name: "session", kind: "struct" },
   field: "mask",
@@ -37,7 +36,6 @@ export const sessionMaskReferences = () => ({
   limitations: ["Type discovery did not run."],
 });
 
-/** A syntactically valid token for adapter tests; only the bridge validates its binding. */
 export const TYPE_REFERENCE_CURSOR = `tr1:${"a".repeat(64)}:${"b".repeat(64)}:1`;
 
 export const interruptedSessionMaskReferences = () => {

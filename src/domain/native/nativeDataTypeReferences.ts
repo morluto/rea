@@ -11,12 +11,10 @@ import {
 } from "../analysisResourceLimits.js";
 import { nativeDataTypeSchema } from "./nativeDataType.js";
 
-/** Opaque continuation bound to one session, revision, query, controls and observed result. */
 export const nativeTypeReferenceCursorSchema = z
   .string()
   .regex(/^tr1:[0-9a-f]{64}:[0-9a-f]{64}:(?:0|[1-9][0-9]{0,8})$/u);
 
-/** Select one database type, optionally one member, and how far to look for its uses. */
 export const nativeDataTypeReferencesInputSchema = z.strictObject({
   type: z
     .string()
@@ -92,7 +90,6 @@ export const nativeTypeReferenceSourceSchema = z.enum([
   "decompiler-discovered",
 ]);
 
-/** Uses of one type or field within the reported coverage; absence outside it stays unknown. */
 export const nativeDataTypeReferencesSchema = z
   .strictObject({
     type: z.strictObject({
@@ -247,7 +244,6 @@ export const nativeDataTypeReferencesSchema = z
       });
   });
 
-/** Collected facts from an interrupted search, not a resumable page or a complete result. */
 export const nativeTypeReferencesPartialSchema = z
   .strictObject({
     kind: z.literal("native-type-reference-partial"),

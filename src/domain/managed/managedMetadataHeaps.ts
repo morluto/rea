@@ -16,7 +16,6 @@ import {
   ManagedReaderFailure,
 } from "./managedReaderFailure.js";
 
-/** Cursor for checked fixed-width metadata row decoding. */
 export class MetadataRowCursor {
   #offset: number;
   readonly #reader: BinaryReader;
@@ -112,7 +111,6 @@ export const readManagedCompressedUnsigned = (
   return ok({ value, width, minimal: value >= (width === 2 ? 0x80 : 0x4000) });
 };
 
-// Issue code and label for the heap item a compressed length prefixes.
 const PREFIXED_ITEMS = {
   blob: {
     code: "invalid-blob",
@@ -146,7 +144,6 @@ const compressedLength = (
   return decoded.value;
 };
 
-/** Read one UTF-8 value from #Strings within its PE/CLI stream extent. */
 export const readMetadataString = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -193,7 +190,6 @@ export const readMetadataString = (
   }
 };
 
-/** Read a required row name; nil and a nonzero index of an empty string are invalid. */
 export const readRequiredMetadataName = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -215,13 +211,11 @@ export const readRequiredMetadataName = (
   return name;
 };
 
-/** File coordinate used when reporting a budget for decoded blob facts. */
 export const metadataBlobOffset = (layout: ManagedMetadataLayout): number =>
   layout.blob?.kind === "available"
     ? layout.blob.stream.offset
     : layout.rootOffset;
 
-/** Read one #Blob item while validating its encoded extent against the heap. */
 export const readMetadataBlob = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -285,7 +279,6 @@ export const readMetadataUserString = (
 ): {
   readonly offset: number;
   readonly value: string;
-  /** Conformance differences observed beside the readable literal. */
   readonly issues: readonly ManagedParseIssue[];
 } => {
   const { token, row: index } = reference;
@@ -319,10 +312,6 @@ export const readMetadataUserString = (
   if (content > heap.offset + heap.size - length)
     throw invalidUserString("User string leaves #US");
   const budget = managedDecodeBudget(layout);
-  // A wider length prefix than the value needs still reads unambiguously, so
-  // it is reported like the flag rather than discarding the literal. It is
-  // admitted only on paths that return the literal, so a fatal item leaves
-  // no budget behind.
   const conformance = (): ManagedParseIssue[] => {
     if (minimal) return [];
     budget.reserve(512, start);
@@ -349,8 +338,6 @@ export const readMetadataUserString = (
       "User string length is not UTF-16 code units plus one terminal flag byte",
     );
   const units = (length - 1) / 2;
-  // Admit the literal before scanning it: JSON spends at most six bytes per
-  // UTF-16 code unit.
   budget.reserveString(units, start);
   // Check the serialized flag independently of literal decoding. A difference
   // from ECMA-335 is observable metadata, not proof of runtime rejection.
@@ -389,7 +376,6 @@ export const readMetadataUserString = (
   };
 };
 
-/** A zero index denotes absence; undefined denotes an ambiguous heap. */
 export const readMetadataGuid = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -410,11 +396,9 @@ export const readMetadataGuid = (
   return formatBinaryGuid(new BinaryReader(bytes, true, "managed"), offset);
 };
 
-/** Format one metadata table/row pair as an exact build-local token. */
 export const metadataToken = (table: number, row: number): string =>
   `0x${(table * 0x01_00_00_00 + row).toString(16).padStart(8, "0")}`;
 
-/** Full-token coordinates do not establish that a table row or heap item exists. */
 export interface MetadataTokenFact {
   readonly raw: number;
   readonly table: number;
@@ -428,7 +412,6 @@ export const metadataTokenFact = (raw: number): MetadataTokenFact => {
   return { raw, table, row, token: metadataToken(table, row) };
 };
 
-/** Create a cursor bounded to one admitted metadata table row. */
 export const metadataRowCursor = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -444,8 +427,6 @@ export const metadataRowCursor = (
       "Metadata table is absent",
       start,
     );
-  // Temporary cursors may revisit a row while resolving owners or references.
-  // Bind fixed retained bookkeeping to that row's identity, not each lookup.
   managedDecodeBudget(layout).reserveRow(table, row, start);
   return new MetadataRowCursor(
     bytes,
@@ -455,7 +436,6 @@ export const metadataRowCursor = (
   );
 };
 
-/** Format coordinates do not establish that the selected metadata row exists. */
 export interface MetadataCodedIndexCoordinate {
   readonly table: number | undefined;
   readonly row: number;
@@ -485,7 +465,6 @@ export type ManagedCodedIndex =
       readonly row: number;
     };
 
-/** Decode and validate a metadata coded index without signed row coercion. */
 export const decodeMetadataCodedIndex = (
   raw: number,
   bits: number,

@@ -445,8 +445,6 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     assert.equal(fieldRead, true);
     assert.equal(fieldWrite, true);
     assert.equal(signedRead, true);
-    // Ghidra can lower a register-backed struct return to untyped arithmetic.
-    // Keep its typed declarations, and report the missing named field as unknown.
     assert.ok(
       typed.references.some((row) =>
         row.procedure?.name.endsWith("write_local"),
@@ -467,7 +465,6 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     });
     assert.equal(bounded.coverage.complete, false);
     assert.ok(bounded.coverage.functions_skipped_budget > 0);
-    // The retained-row budget bounds bridge memory and reports partial coverage.
     const retained = await call("find_native_type_references", {
       type: bitType.id,
       field: "low",
@@ -566,10 +563,6 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
   }
   await call("close_binary");
   assert.equal(await sha256File(target), digest);
-  // Discovery adds callers of signature users. A caller in an ELF -fPIC
-  // shared library reaches its typed callee through a PLT thunk, which
-  // getCallingFunctions omits; discovery must still examine it. Mach-O dylibs
-  // bind those calls directly, so this check needs a Linux ELF toolchain.
   if (process.platform === "linux") {
     const thunkSource = join(root, "thunk-members.c"),
       thunkTarget = join(root, "libthunk-members.so");

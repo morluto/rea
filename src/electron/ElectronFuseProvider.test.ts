@@ -105,8 +105,6 @@ it("preserves the hidden ARM64 marker through fuse scanning and reporting", asyn
     "rea-electron-fuses-hidden-arm64-",
   );
   const universal = universalFuseImage();
-  // Model Apple's ARM32/hidden-ARM64 layout: keep both physical FAT rows,
-  // but declare only the visible ARM32 row in nfat_arch.
   universal.bytes.writeUInt32BE(1, 4);
   universal.bytes.writeUInt32BE(12, 8);
   universal.bytes.writeUInt32BE(9, 12);
@@ -762,8 +760,6 @@ describe("absolute Electron Framework symlinks", () => {
       "rea-electron-fuses-absolute-cycle-",
     );
     const current = join(framework, "Versions", "Current");
-    // A valid A binary exists, so this also proves the failed Current walk is
-    // not mistaken for absence and silently replaced by the fallback.
     await symlink(current, current);
 
     await expectHopLimit(app);
@@ -1007,7 +1003,6 @@ it("retains the identity of a directory removed by a terminal parent segment", a
   ).rejects.toBeInstanceOf(RegularFileChangedError);
 });
 
-// Only Windows distinguishes the two spellings; elsewhere "/" is the separator.
 it.runIf(sep !== "/")(
   "accepts a forward-slash spelling of the same framework target",
   async () => {
@@ -1016,8 +1011,6 @@ it.runIf(sep !== "/")(
     await mkdir(join(framework, "Versions", "A"), { recursive: true });
     const binary = join(framework, "Versions", "A", "Electron Framework");
     await writeFile(binary, thinFuseImage([0x31]).bytes);
-    // Windows accepts either separator for the same file; the fused target
-    // selected with forward slashes must not read as a symlink escape.
     const forwardPath = binary.split(sep).join("/");
     expect(forwardPath).not.toBe(binary);
     const report = await inspect(forwardPath);

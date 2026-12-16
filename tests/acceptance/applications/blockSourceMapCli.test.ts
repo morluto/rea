@@ -23,7 +23,6 @@ cliTest(
       JSON.stringify({ version: 3, sources: [], names: [], mappings: "" }),
     );
     const archive = join(root, "app.asar");
-    // ASAR logical names can contain '*' even when the host disallows it.
     const header = asarHeaderBytes(
       JSON.stringify({
         files: {

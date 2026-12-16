@@ -45,7 +45,6 @@ it("returns field uses in both annotated functions with their access kinds", asy
         coverage: { discovery: "not-requested", complete: true },
       },
     });
-    // Omitted options reach the bridge as their defaults.
     expect(requests).toEqual([
       {
         document: null,
@@ -166,7 +165,6 @@ it("forwards max_references and reports a reached row budget as partial coverage
         },
       },
     });
-    // A reached budget cannot be reported as complete coverage.
     output = jsonValueSchema.parse({
       ...base,
       references: base.references.slice(0, 1),

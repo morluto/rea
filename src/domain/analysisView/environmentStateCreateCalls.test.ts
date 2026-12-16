@@ -122,6 +122,21 @@ describe("merging a later create into a plan", () => {
     ...overrides,
   });
 
+  it("preserves earlier defaults and member order across a wide repeated create", () => {
+    const names = Array.from({ length: 2048 }, (_, i) => "field" + i);
+    const defaults = names.map((member) => ({ member, value: "initial" }));
+    const fields = Object.fromEntries(names.map((name) => [name, "initial"]));
+    const rules = names.map((field) => ({ field, rule: "echo" as const }));
+    const contract = { ...body(names, []), defaults };
+    const result = mergedCreatePlan({ rules, body: contract }, fields, {
+      entity: fields,
+      body: fields,
+      rules,
+      contract,
+    });
+    expect(result?.body.accepted).toEqual(names);
+    expect(result?.body.defaults).toEqual(defaults);
+  });
   it("refuses a field neither call rules that holds another value, or a member one fixes and the other accepts", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later({ rules: plan.rules })),

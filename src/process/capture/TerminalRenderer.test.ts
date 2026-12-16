@@ -53,7 +53,6 @@ it("omits trailing blank cells from visible lines without losing rows", async ()
   );
   const [frame] = frames;
   expect(frame?.lines).toEqual(["left  right", "", "  indented", ""]);
-  // Fixed-width rows remain recoverable from the recorded column count.
   expect(frame?.lines.map((line) => line.padEnd(frame.columns, " "))).toEqual([
     "left  right         ",
     " ".repeat(20),
@@ -103,7 +102,6 @@ it("trims only after normalization sees the full-width row", async () => {
 
 it.each([
   { data: "界", cells: 2 },
-  // The pinned xterm Unicode table treats this emoji as one cell.
   { data: "😀", cells: 1 },
   { data: "e\u0301", cells: 1 },
   { data: "ab", cells: 2 },

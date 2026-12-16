@@ -69,7 +69,6 @@ describe("native data type reference coverage", () => {
     expect(nativeDataTypeReferencesSchema.safeParse(failed(1, 1)).success).toBe(
       true,
     );
-    // Every failure is counted; only the first 16 are named.
     expect(
       nativeDataTypeReferencesSchema.safeParse(failed(20, 16)).success,
     ).toBe(true);
