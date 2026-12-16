@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,8 +9,6 @@ import { once } from "node:events";
 import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { CdpBrowserProvider } from "../../dist/browser/CdpBrowserProvider.js";
 import { listBrowserTargetsInputSchema } from "../../dist/domain/browserObservation.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
@@ -28,7 +30,6 @@ import {
   triggerRuntimeFixtureAction,
   isolatedFixtureUrl,
 } from "./browser-runtime-world-e2e.mjs";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
 
 // Arming, progress delivery, isolated-world proof and the page action cross
 // separate transports. Leave time for their round trips on shared CI runners;
@@ -99,15 +100,8 @@ export async function verifyBrowserRuntime(
       parseEvidence(JSON.parse(cliExecution)),
       site,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = completeEvidenceClient(
-      new Client({ name: "web-runtime-real-e2e", version: "1" }),
-    );
+    const transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("web-runtime-real-e2e");
     await client.connect(transport);
     const invalidSelectors = await verifyRuntimeInvalidSelectors(
       client,

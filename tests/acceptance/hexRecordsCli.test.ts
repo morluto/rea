@@ -1,19 +1,15 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   INTEL_HEX_I32_GAP,
   intelHexRecord,
 } from "../../src/domain/firmware/hexRecords.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
 
 const cases = [
   {
@@ -70,13 +66,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(encoding);
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -150,13 +140,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     for (const [path, bytes] of Object.entries(regions))
       expect(

@@ -27,6 +27,15 @@ export const DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION = 64;
 export const DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES = 12_000;
 /** Bridge counters and p-code input indices are Java signed integers. */
 export const MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS = 2_147_483_647;
+/**
+ * Analyzed instructions one search_instructions page examines by default.
+ * Each costs a Listing read and operand decoding without the decompiler, so a
+ * page of this size completes in seconds for typical executables; larger
+ * programs continue from next_cursor.
+ */
+export const DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS = 1_000_000;
+/** The bridge counts examined instructions in a Java signed integer. */
+export const MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS = 2_147_483_647;
 /** Ghidra 12.1.4 shifts MiB by 20 into a signed Java int response capacity. */
 export const MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB = 2_047;
 
@@ -358,6 +367,13 @@ export const DEFAULT_AGENT_RESULT_BUDGET_BYTES = 32_768;
 export const MINIMUM_AGENT_RESULT_BUDGET_BYTES = 4_096;
 /** The stdio frame floor (10 MiB); the transport limit applies above it. */
 export const MAXIMUM_AGENT_RESULT_BUDGET_BYTES = 10 * 1024 * 1024;
+
+/**
+ * The smallest MCP response REA delivers: the SDK's default stdio
+ * receive-buffer size, which REA_MCP_MAX_RESPONSE_BYTES may raise but not
+ * lower. Conformance verifies it against the pinned SDK.
+ */
+export const MINIMUM_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 /**
  * Default byte allowance for armed `observe_web_session` timeline rows.

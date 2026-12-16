@@ -932,6 +932,176 @@ it("resolves a site-determined constant channel in place of its dynamic observat
     0,
   );
 });
+// Compiled `enum Channel { Ping = "app:ping" }` from tsc 7.0.2, the same output
+// minified by esbuild 0.28.2, and Babel 8.0.7 with its TypeScript transform.
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+  [
+    "minified tsc",
+    `var Channel;(function(e){e.Ping="app:ping"})(Channel||(Channel={})),contextBridge.exposeInMainWorld("desktop",{ping:()=>ipcRenderer.send(Channel.Ping)});`,
+  ],
+  [
+    "Babel",
+    `var Channel = /*#__PURE__*/function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+])(
+  "resolves a %s enum member channel in place of its dynamic observation",
+  (_emitter, preload) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${preload}
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        side: "renderer",
+        operation: "send",
+        channel: "app:ping",
+        resolution_basis: "wrapper-substitution",
+      }),
+    ]);
+    expect(result.electron.call_paths).toContainEqual(
+      expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+    );
+    // The CommonJS require is a candidate loader in a source of unknown
+    // runtime context, as for a literal channel.
+    expect(result.parse_status).toBe("partial");
+  },
+);
+it("resolves an enum member channel in a bundle module factory", () => {
+  const result = analyzeJavaScriptStaticSource(
+    bundle(
+      `const Channel=function(e){return e.Ping="app:ping",e}({});
+       electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`,
+    ),
+  );
+  expect(result.electron.call_paths).toContainEqual(
+    expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+  );
+});
+// tsc and Babel output for `export enum Channel`. Storing the object on an
+// export receiver may call a setter that changes its members, as one defined
+// on the original CommonJS exports object, so each store keeps the channel
+// unknown.
+const exportedEnums = [
+  `let Channel=exports.Channel=function(e){return e.Ping="app:ping",e}({});`,
+  `var Channel;(function(e){e.Ping="app:ping"})(Channel||(exports.Channel=Channel={}));`,
+];
+const exportsSetter = `Object.defineProperty(exports,"Channel",{set(value){Object.defineProperty(value,"Ping",{get:()=>runtimeChannel,set(){}})}});`;
+const pingThroughChannel = `electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`;
+const commonJs = (body: string) =>
+  `const electron=require("electron");${body}${pingThroughChannel}`;
+const replacedModuleExports = (enumeration: string) =>
+  `module.exports={set Channel(value){value.Ping=runtimeChannel}};${enumeration.replace("exports.Channel", "module.exports.Channel")}`;
+it.each([
+  ["the CommonJS exports object", commonJs],
+  [
+    "the CommonJS exports object with a setter",
+    (enumeration: string) => commonJs(`${exportsSetter}${enumeration}`),
+  ],
+  [
+    "a bundle factory's exports",
+    (enumeration: string) => bundle(`${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a bundle factory's exports with a setter",
+    (enumeration: string) =>
+      bundle(`${exportsSetter}${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a replaced module.exports",
+    (enumeration: string) => commonJs(replacedModuleExports(enumeration)),
+  ],
+  [
+    "a replaced module.exports in a bundle factory",
+    (enumeration: string) =>
+      bundle(`${replacedModuleExports(enumeration)}${pingThroughChannel}`),
+  ],
+  [
+    "a parameter of an unknown function",
+    (enumeration: string) =>
+      `const electron=require("electron");(function(module,exports){${enumeration}${pingThroughChannel}})({},{set Channel(value){value.Ping=runtimeChannel}});`,
+  ],
+])("keeps an enum stored on %s unresolved", (_receiver, source) => {
+  for (const enumeration of exportedEnums) {
+    const result = analyzeJavaScriptStaticSource(source(enumeration));
+    expect(result.electron.ipc).toContainEqual(
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    );
+    expect(result.electron.ipc).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+    expect(result.electron.call_paths ?? []).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+  }
+});
+it("keeps an enum member channel unresolved after another member write", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const {contextBridge,ipcRenderer}=require("electron");
+    var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    Channel.Ping = runtimeChannel;
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+  `);
+  expect(result.electron.ipc).toEqual([
+    expect.objectContaining({
+      channel: null,
+      channel_expression: "Channel.Ping",
+    }),
+  ]);
+  expect(result.parse_status).toBe("partial");
+});
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));`,
+  ],
+  [
+    "Babel",
+    `var Channel = function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});`,
+  ],
+])(
+  "keeps a %s enum member channel unresolved after a function receives the enum",
+  (_emitter, enumeration) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${enumeration}
+      function mutate(value) { value.Ping = runtimeChannel; }
+      mutate(Channel);
+      contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    ]);
+    expect(result.electron.call_paths ?? []).toEqual([]);
+    expect(result.parse_status).toBe("partial");
+  },
+);
 it("resolves a site-determined registration whose handler is a named local", () => {
   const result = analyzeJavaScriptStaticSource(`
     const {contextBridge,ipcRenderer}=require("electron");
@@ -2579,3 +2749,231 @@ it.each([false, true])(
     );
   },
 );
+
+// Webpack 5's runtime helpers, `d` (export getters) and `o` (own-property
+// check), each installed by its own statement before the entry call.
+const DEFINE_GETTERS = `__webpack_require__.d = (exports, definition) => {
+  for (var key in definition) {
+    if (__webpack_require__.o(definition, key) && !__webpack_require__.o(exports, key)) {
+      Object.defineProperty(exports, key, { enumerable: true, get: definition[key] });
+    }
+  }
+};`;
+const OWN_PROPERTY = `__webpack_require__.o = (obj, prop) => (Object.prototype.hasOwnProperty.call(obj, prop));`;
+const MINIFIED_RUNTIME = `__webpack_require__.d=(e,t)=>{for(var r in t)__webpack_require__.o(t,r)&&!__webpack_require__.o(e,r)&&Object.defineProperty(e,r,{enumerable:!0,get:t[r]})};
+  __webpack_require__.o=(e,t)=>Object.prototype.hasOwnProperty.call(e,t);`;
+const FUNCTION_RUNTIME = `__webpack_require__.d = function(exports, definition) {
+  for (var key in definition) if (__webpack_require__.o(definition, key) && !__webpack_require__.o(exports, key)) Object.defineProperty(exports, key, { enumerable: true, get: definition[key] });
+};
+__webpack_require__.o = function(obj, prop) { return Object.prototype.hasOwnProperty.call(obj, prop); };`;
+const DEFINE_HANDLE =
+  "__webpack_require__.d(__webpack_exports__, { handle: () => (handle) });";
+const harmonyBundle = ({
+  exports = DEFINE_HANDLE,
+  runtime = `${DEFINE_GETTERS}\n${OWN_PROPERTY}`,
+  entry = "__webpack_require__(3);",
+}: {
+  readonly exports?: string;
+  readonly runtime?: string;
+  readonly entry?: string;
+} = {}) => `(() => {
+  "use strict";
+  var __webpack_modules__ = {
+    1: (module) => { module.exports = require("electron"); },
+    2: (__unused_module, __webpack_exports__, __webpack_require__) => {
+      ${exports}
+      var electron = __webpack_require__(1);
+      function handle(channel, fn) { electron.ipcMain.handle(channel, fn); }
+    },
+    3: (__unused_module, __webpack_exports__, __webpack_require__) => {
+      var ipc = __webpack_require__(2);
+      (0, ipc.handle)("app:ping", () => 1);
+    },
+  };
+  var __webpack_module_cache__ = {};
+  function __webpack_require__(moduleId) {
+    var cached = __webpack_module_cache__[moduleId];
+    if (cached !== undefined) return cached.exports;
+    var module = (__webpack_module_cache__[moduleId] = { exports: {} });
+    __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  ${runtime}
+  ${entry}
+})();`;
+const pingRegistrations = (source: string) =>
+  analyzeJavaScriptStaticSource(source).electron.ipc.filter(
+    ({ channel }) => channel === "app:ping",
+  );
+
+describe("Webpack harmony export getters", () => {
+  it.each([
+    ["the readable runtime", {}],
+    ["the minified runtime", { runtime: MINIFIED_RUNTIME }],
+    [
+      "function-expression helpers and getters",
+      {
+        runtime: FUNCTION_RUNTIME,
+        exports:
+          "__webpack_require__.d(__webpack_exports__, { handle: function() { return handle; } });",
+      },
+    ],
+    [
+      "the last getter of a repeated key",
+      {
+        exports:
+          "__webpack_require__.d(__webpack_exports__, { handle: () => () => {}, handle: () => (handle) });",
+      },
+    ],
+    [
+      "a CommonJS export (control)",
+      { exports: "__webpack_exports__.handle = handle;" },
+    ],
+    [
+      "a replacement object without the key",
+      {
+        exports: `__unused_module.exports = { other: () => {} };\n__webpack_exports__ = __unused_module.exports;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "an exports alias that writes another key",
+      {
+        exports: `const out = __webpack_exports__;\nout.other = () => {};\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "a replacement after an old exports alias wrote the key",
+      {
+        exports: `const out = __webpack_exports__;\nout.handle = () => {};\n__unused_module.exports = { other: () => {} };\n__webpack_exports__ = __unused_module.exports;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "module.exports reconnected to the exports object",
+      {
+        exports: `__unused_module.exports = {};\n__unused_module.exports = __webpack_exports__;\n${DEFINE_HANDLE}`,
+      },
+    ],
+  ] as const)("substitutes a wrapper exported through %s", (_name, parts) => {
+    expect(pingRegistrations(harmonyBundle(parts))).toEqual([
+      expect.objectContaining({
+        channel: "app:ping",
+        side: "main",
+        resolution_basis: "wrapper-substitution",
+      }),
+    ]);
+  });
+
+  it.each([
+    [
+      "a replaced definition helper",
+      {
+        runtime: `${DEFINE_GETTERS}\n${OWN_PROPERTY}\n__webpack_require__.d = (exports, definition) => {};`,
+      },
+    ],
+    [
+      "a helper that copies the getter functions",
+      {
+        runtime: `__webpack_require__.d = (exports, definition) => { for (var key in definition) exports[key] = definition[key]; };\n${OWN_PROPERTY}`,
+      },
+    ],
+    ["a missing own-property helper", { runtime: DEFINE_GETTERS }],
+    [
+      "an own-property helper that always matches",
+      { runtime: `${DEFINE_GETTERS}\n__webpack_require__.o = () => true;` },
+    ],
+    [
+      "a patched Object.defineProperty",
+      {
+        runtime: `${DEFINE_GETTERS}\n${OWN_PROPERTY}\nObject.defineProperty = () => {};`,
+      },
+    ],
+    [
+      "a patched hasOwnProperty.call",
+      {
+        runtime: `${DEFINE_GETTERS}\n${OWN_PROPERTY}\nObject.prototype.hasOwnProperty.call = () => false;`,
+      },
+    ],
+    [
+      "a patched Function.prototype.call",
+      {
+        runtime: `${DEFINE_GETTERS}\n${OWN_PROPERTY}\nFunction.prototype.call = () => true;`,
+      },
+    ],
+    [
+      "helpers installed after the entry call",
+      {
+        runtime: `__webpack_require__(3);\n${DEFINE_GETTERS}\n${OWN_PROPERTY}`,
+        entry: "",
+      },
+    ],
+    [
+      "a key assigned before its definition",
+      {
+        exports: `__webpack_exports__.handle = () => {};\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "a key assigned after its definition",
+      { exports: `${DEFINE_HANDLE}\n__webpack_exports__.handle = handle;` },
+    ],
+    [
+      "a key defined twice",
+      {
+        exports: `__webpack_require__.d(__webpack_exports__, { handle: () => () => {} });\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "a repeated key whose last getter returns another function",
+      {
+        exports:
+          "__webpack_require__.d(__webpack_exports__, { handle: () => (handle), handle: () => () => {} });",
+      },
+    ],
+    ["a conditional definition", { exports: `if (enabled) ${DEFINE_HANDLE}` }],
+    [
+      "a replacement object that already owns the key",
+      {
+        exports: `__unused_module.exports = { handle: () => {} };\n__webpack_exports__ = __unused_module.exports;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "an exports alias that already owns the key",
+      {
+        exports: `const out = __webpack_exports__;\nout.handle = () => {};\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "an alias of the replacement that already owns the key",
+      {
+        exports: `__unused_module.exports = { other: () => {} };\n__webpack_exports__ = __unused_module.exports;\nconst out = __webpack_exports__;\nout.handle = () => {};\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "a reused replacement that an earlier exports alias wrote",
+      {
+        exports: `const replacement = { other: () => {} };\n__unused_module.exports = replacement;\n__webpack_exports__ = __unused_module.exports;\nconst out = __webpack_exports__;\nout.handle = () => {};\n__unused_module.exports = replacement;\n__webpack_exports__ = __unused_module.exports;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "an old exports alias that wrote the key before a reconnect",
+      {
+        exports: `const out = __webpack_exports__;\nout.handle = () => {};\n__unused_module.exports = {};\n__unused_module.exports = __webpack_exports__;\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "a reconnected exports object that already owns the key",
+      {
+        exports: `__unused_module.exports = {};\n__unused_module.exports = __webpack_exports__;\n__webpack_exports__.handle = () => {};\n${DEFINE_HANDLE}`,
+      },
+    ],
+    [
+      "an unproven loader alias",
+      {
+        exports:
+          "var load = __webpack_require__; load.d(__webpack_exports__, { handle: () => handle });",
+      },
+    ],
+  ] as const)("keeps a getter export unresolved after %s", (_name, parts) => {
+    expect(pingRegistrations(harmonyBundle(parts))).toEqual([]);
+  });
+});

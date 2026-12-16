@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
+import { printableAscii } from "./printableAscii.js";
 import type {
   N64RomEntryMetadata,
   N64RomMetadata,
@@ -460,16 +461,6 @@ const DESTINATION_NAMES: Readonly<Record<number, N64DestinationName>> = {
   0x37: "Beta",
 };
 
-const renderBytes = (bytes: Uint8Array, blank: string): string => {
-  let text = "";
-  for (const byte of bytes)
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : blank;
-  return text;
-};
-
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
-
 const fieldBytes = (
   header: Uint8Array,
   [start, end]: readonly [number, number],
@@ -590,12 +581,10 @@ export const parseN64Rom = (
       `IPL3 CRC32 ${hex32(ipl3Crc32 ?? 0)} matches none of the known CIC variants 6101, 6102/7101, 6103/7103, 6105/7105 and 6106/7106. The cartridge CRC pair stays unchecked.`,
     );
 
-  const declaredCrc1 = readBe(normalized, N64_HEADER_FIELD.crc1);
-  const declaredCrc2 = readBe(normalized, N64_HEADER_FIELD.crc2);
-  let crc: N64RomMetadata["crc"] = {
+  const crc: N64RomMetadata["crc"] = {
     status: "not-checked",
-    declared_crc1: declaredCrc1,
-    declared_crc2: declaredCrc2,
+    declared_crc1: readBe(normalized, N64_HEADER_FIELD.crc1),
+    declared_crc2: readBe(normalized, N64_HEADER_FIELD.crc2),
     computed_crc1: null,
     computed_crc2: null,
   };
@@ -606,17 +595,14 @@ export const parseN64Rom = (
       );
     const computed = n64CartridgeCrc(normalized, variant);
     const matches =
-      computed.crc1 === declaredCrc1 && computed.crc2 === declaredCrc2;
-    crc = {
-      status: matches ? "match" : "mismatch",
-      declared_crc1: declaredCrc1,
-      declared_crc2: declaredCrc2,
-      computed_crc1: computed.crc1,
-      computed_crc2: computed.crc2,
-    };
+      computed.crc1 === crc.declared_crc1 &&
+      computed.crc2 === crc.declared_crc2;
+    crc.status = matches ? "match" : "mismatch";
+    crc.computed_crc1 = computed.crc1;
+    crc.computed_crc2 = computed.crc2;
     if (!matches)
       limitations.push(
-        `Declared CRC1 ${hex32(declaredCrc1)} and CRC2 ${hex32(declaredCrc2)} differ from computed CRC1 ${hex32(computed.crc1)} and CRC2 ${hex32(computed.crc2)} for CIC ${variant.id}.`,
+        `Declared CRC1 ${hex32(crc.declared_crc1)} and CRC2 ${hex32(crc.declared_crc2)} differ from computed CRC1 ${hex32(computed.crc1)} and CRC2 ${hex32(computed.crc2)} for CIC ${variant.id}.`,
       );
   }
 
@@ -636,13 +622,13 @@ export const parseN64Rom = (
     ipl3_crc32: ipl3Crc32,
     cic: variant?.id ?? "unknown",
     title_raw_hex: hexBytes(title),
-    title_ascii: renderBytes(title, "."),
+    title_ascii: printableAscii(title, "."),
     media_byte: mediaByte,
     media_name: MEDIA_NAMES[mediaByte] ?? null,
-    cartridge_id: renderBytes(cartridge, "?"),
+    cartridge_id: printableAscii(cartridge),
     cartridge_id_hex: hexBytes(cartridge),
     destination_byte: destinationByte,
-    destination_code: renderBytes(Uint8Array.of(destinationByte), "?"),
+    destination_code: printableAscii(Uint8Array.of(destinationByte)),
     destination_name: DESTINATION_NAMES[destinationByte] ?? null,
     version: normalized[N64_HEADER_FIELD.version] ?? 0,
   } satisfies N64RomMetadata;

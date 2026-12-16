@@ -1,36 +1,29 @@
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
-  machoSelectionAnswersArchitecture,
-  metadataReportSubjectFormat,
+  metadataReportAnswersSelection,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { RustBinaryPort } from "../../ports/rust/RustBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { rustBinarySchema } from "../../domain/rust/rustBinary.js";
 import { inspectRustBinaryRequestSchema } from "../../domain/rust/rustBinaryQuery.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_rust_binary";
 
-/** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
-export class RustBinaryService {
-  constructor(readonly provider: RustBinaryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
-  /** Inspect one explicitly selected file without acquiring a binary session. */
+export class RustBinaryService extends ArtifactProviderService<RustBinaryPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectRustBinaryRequestSchema,
@@ -47,14 +40,8 @@ export class RustBinaryService {
               ? { kind: "summary" }
               : { kind: "rust", ...view }
             : undefined,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          machoSelectionAnswersArchitecture(
-            report.selected_slice,
-            parameters.architecture,
-          ),
+        validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
-          const architecture = binaryMetadataArchitecture(value.architecture);
           const section = value.auditable_metadata;
           return observedFileEvidence(
             value,
@@ -64,16 +51,12 @@ export class RustBinaryService {
             section === null
               ? []
               : [
-                  {
-                    kind: "file-offset-range",
-                    start: section.file_offset,
-                    end: section.file_offset + section.section_bytes,
-                  },
+                  fileOffsetRangeLocation(
+                    section.file_offset,
+                    section.file_offset + section.section_bytes,
+                  ),
                 ],
-            {
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+            metadataReportSubjectFacts(value),
           );
         },
       },

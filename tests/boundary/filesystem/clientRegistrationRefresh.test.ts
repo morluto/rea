@@ -27,7 +27,7 @@ it.each([90, 120])(
       await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "configured" });
     const refreshed = await readFile(configPath, "utf8");
-    expect(parseToml(refreshed, { integersAsBigInt: true })).toMatchObject({
+    expect(parseToml(refreshed, { integersAsBigInt: true })).toEqual({
       mcp_servers: {
         rea: {
           ...ownedPackageRegistration,

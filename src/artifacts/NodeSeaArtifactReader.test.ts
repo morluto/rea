@@ -1313,8 +1313,7 @@ it.each([8, 1024 * 1024])(
     const reader = createReader(path, "node-sea", {});
     if (reader === undefined) throw new Error("Missing Node SEA reader");
     try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
+      const entries = await collectEntries(reader);
       const entry = entries[0];
       if (entry === undefined) throw new Error("Missing main script");
       const stream = await reader.open(entry);

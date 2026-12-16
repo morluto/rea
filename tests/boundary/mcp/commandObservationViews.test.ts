@@ -18,6 +18,7 @@ import { TestReverseEngineeringService } from "../../support/reverseEngineeringS
 import { ownedOutput } from "../../support/reverseEngineeringCompositionFixtures.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const capture = {
@@ -141,8 +142,6 @@ it("delivers ordered GDB records once and queries their retained parent after cl
     source_provider: gdbEvidence().provider,
     source_parameters: gdbEvidence().parameters,
     summary: {
-      // The console stream record is reported by size; asynchronous,
-      // unrecognized and result records keep their order.
       records: ['=thread-created,id="1"', "unrecognized 🧪 record", "7^done"],
       mi: capture.mi,
       completion_status: "unknown",
@@ -161,10 +160,7 @@ it("delivers ordered GDB records once and queries their retained parent after cl
   expect(selected.normalized_result).not.toHaveProperty("summary.console");
   expect(selected.normalized_result).not.toHaveProperty("summary.target");
   expect(selected.normalized_result).not.toHaveProperty("summary.log");
-  await client.callTool({
-    name: "close_gdb_session",
-    arguments: { session_id: sessionId },
-  });
+  await callOk(client, "close_gdb_session", { session_id: sessionId });
   const queried = await client.callTool(
     {
       name: "inspect_analysis_view",
@@ -286,8 +282,6 @@ it.each([true, false, null])(
   "summarizes opaque objdump capture by its size and keeps unknown/change facts (%s)",
   async (changed) => {
     const report = {
-      // A whole-binary disassembly can be megabytes; its summary reports only
-      // the output size.
       stdout: "opaque output 🧪\n".repeat(64 * 1024),
       stderr: "diagnostic",
       exit_code: "ETIMEDOUT",

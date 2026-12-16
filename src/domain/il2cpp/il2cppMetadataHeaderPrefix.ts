@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { IL2CPP_METADATA_MAGIC } from "./il2cppMetadata.js";
 
 export const IL2CPP_METADATA_PREFIX_BYTES = 8;
@@ -26,44 +26,24 @@ export type Il2cppMetadataHeaderPrefix =
       readonly version: number | null;
     };
 
+const unavailableVersion = { rawVersion: null, version: null } as const;
+
 /** Parse the shared magic/version prefix once, retaining incomplete identity explicitly. */
 export const observeIl2cppMetadataHeaderPrefix = (
   bytes: Uint8Array,
 ): Il2cppMetadataHeaderPrefix => {
   if (bytes.byteLength < 4)
-    return {
-      kind: "unavailable-magic",
-      magic: null,
-      rawVersion: null,
-      version: null,
-    };
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "il2cpp-metadata",
-  );
+    return { kind: "unavailable-magic", magic: null, ...unavailableVersion };
+  const reader = new BinaryReader(bufferView(bytes), true, "il2cpp-metadata");
   const magic = reader.u32(0);
   if (magic !== IL2CPP_METADATA_MAGIC)
-    return {
-      kind: "other-magic",
-      magic,
-      rawVersion: null,
-      version: null,
-    };
-  if (bytes.byteLength < IL2CPP_METADATA_PREFIX_BYTES)
-    return {
-      kind: "il2cpp",
-      magic: IL2CPP_METADATA_MAGIC,
-      rawVersion: null,
-      version: null,
-    };
-  const rawVersion = reader.u32(4);
+    return { kind: "other-magic", magic, ...unavailableVersion };
+  const rawVersion =
+    bytes.byteLength < IL2CPP_METADATA_PREFIX_BYTES ? null : reader.u32(4);
   return {
     kind: "il2cpp",
-    magic: IL2CPP_METADATA_MAGIC,
+    magic,
     rawVersion,
-    version: rawVersion | 0,
+    version: rawVersion === null ? null : rawVersion | 0,
   };
 };

@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   admitWitnessStage,
-  stageVerdict,
+  assessWitnessStage,
   type WitnessActionLog,
   type WitnessStageRecord,
 } from "./buildWitness.js";
 import type { ComputerAction } from "./computerActions.js";
+
+const stageVerdict = (...args: Parameters<typeof assessWitnessStage>) =>
+  assessWitnessStage(...args).verdict;
 
 type Logged = {
   readonly action: ComputerAction;
@@ -209,15 +212,15 @@ describe("build witness reset compared with an unreadable seed", () => {
     const seed = [{ ...staged("seed", 0), results: [unread, failing] }];
     const passed = { id: "note", passed: true, description: "" };
     const eggsPass = { id: "eggs", passed: true, description: "" };
-    expect(stageVerdict("after_reset", [passed, failing], seed)).toBe(
-      "undecided",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, failing], seed),
+    ).toMatchObject({ verdict: "undecided", unreadSeed: ["note"] });
     expect(stageVerdict("after_reset", [unread, failing], seed)).toBe(
       "undecided",
     );
-    expect(stageVerdict("after_reset", [passed, eggsPass], seed)).toBe(
-      "not_held",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, eggsPass], seed),
+    ).toMatchObject({ verdict: "not_held", unrestored: ["eggs"] });
   });
 });
 

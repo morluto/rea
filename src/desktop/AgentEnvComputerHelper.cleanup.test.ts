@@ -6,7 +6,10 @@ import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.j
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { agentEnvInterpreter } from "./AgentEnvComputerHelper.js";
+import {
+  agentEnvInterpreter,
+  ComputerHelper,
+} from "./AgentEnvComputerHelper.js";
 
 it("retains a failed runner descriptor close for retry by the caller", async () => {
   const directory = await createTestTempDirectory("rea-agentenv-close-");
@@ -31,7 +34,6 @@ it("retains a failed runner descriptor close for retry by the caller", async () 
     expect(resources.cleanupResources).toContain(path);
     await resources.retryCleanup();
     expect(resources.cleanupResources).toEqual([]);
-    // The reported failure shares the retained lease, so the retry resolves it.
     expect(
       failure instanceof ArtifactFileCleanupFailure &&
         failure.cleanupLease.released,
@@ -54,3 +56,32 @@ it("retains a failed runner descriptor close for retry by the caller", async () 
     await resources.retryCleanup();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "stops waiting for a silent helper before its process exits",
+  async () => {
+    const directory = await createTestTempDirectory("rea-helper-handshake-");
+    const runner = join(directory, "agent-env");
+    const interpreter = join(directory, "python3");
+    await writeFile(runner, "#!/usr/bin/env python3\n");
+    await writeFile(interpreter, "#!/bin/sh\nexec cat\n", { mode: 0o700 });
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
+    const helper = await ComputerHelper.spawn({
+      bundle: directory,
+      environment: { ...process.env, REA_AGENT_ENV_COMMAND: runner },
+      signal: new AbortController().signal,
+      operation: "check_build_task",
+    });
+    try {
+      const waiting = helper.handshake(controller.signal);
+      const reason = new Error("stop waiting");
+      controller.abort(reason);
+      await expect(waiting).rejects.toBe(reason);
+    } finally {
+      await helper.release();
+    }
+  },
+);

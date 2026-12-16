@@ -16,9 +16,15 @@ export const ghidraProjectHistoryEvidence = (
     ...(info.disabled_analyzers === undefined
       ? {}
       : { disabled_analyzers: info.disabled_analyzers }),
+    ...(info.analyzer_options === undefined
+      ? {}
+      : { analyzer_options: info.analyzer_options }),
     ...(info.mips_soft_float_storage === undefined
       ? {}
       : { mips_soft_float_storage: info.mips_soft_float_storage }),
+    ...(info.xtensa_calling_convention === undefined
+      ? {}
+      : { xtensa_calling_convention: info.xtensa_calling_convention }),
     ...(info.riscv_calling_convention === undefined
       ? {}
       : { riscv_calling_convention: info.riscv_calling_convention }),

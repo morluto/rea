@@ -17,7 +17,7 @@ import {
   unsupportedVolumeBodyReason,
   type FirmwareVolumeHeader,
 } from "./FirmwareVolume.js";
-import { imageRegion } from "./UefiBytes.js";
+import { hexOffset as hex, imageRegion } from "./UefiBytes.js";
 import {
   ArtifactReaderFailure,
   sameArtifactEntry,
@@ -29,8 +29,8 @@ import {
   readArtifactFileChunks,
   streamChunkToBuffer,
 } from "../resources/index.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const volumePath = (offset: number): string => `firmware-volume-${hex(offset)}`;
 
 const IMAGE_TRUNCATION_LIMITATION =
@@ -42,7 +42,6 @@ const volumeLimitation = (header: FirmwareVolumeHeader): string =>
     ? unsupportedVolumeBodyReason(header)
     : `Firmware volume at ${hex(header.absoluteBase)} declares PI firmware file system ${header.fileSystem === "ffs2" ? "2 (FFS2)" : "3 (FFS3)"}; inspect_uefi_firmware maps its sections and compression.`;
 
-/** Read-only FV/FFS level adapter over one PI flash image. */
 export class UefiArtifactReader implements ArtifactReader {
   readonly format = "uefi" as const;
   #source: StableRegularFileDescriptor | undefined;
@@ -51,7 +50,7 @@ export class UefiArtifactReader implements ArtifactReader {
   readonly #entries = new Map<string, ArtifactEntry>();
   readonly #ownsSource: boolean;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     private readonly path: string,
@@ -190,7 +189,6 @@ export class UefiArtifactReader implements ArtifactReader {
     });
   }
 
-  /** One FFS file occurrence per parseable header; erased tails end the walk. */
   async *#volumeFiles(
     header: FirmwareVolumeHeader,
     image: Buffer,
@@ -393,17 +391,12 @@ export class UefiArtifactReader implements ArtifactReader {
   }
 
   provenance(): readonly ArtifactCommand[] {
-    // A pure TypeScript parser runs no native commands.
     return [];
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#closeSource().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeSource());
   }
 
   async #closeSource(): Promise<void> {
@@ -471,7 +464,6 @@ export class UefiArtifactReader implements ArtifactReader {
     );
   }
 
-  /** Whole-image read bounded by the admission limit; the parsers need bytes. */
   async #readImage(
     source: StableRegularFileDescriptor,
     signal?: AbortSignal,

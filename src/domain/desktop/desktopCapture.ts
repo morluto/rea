@@ -1,8 +1,9 @@
 import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { runtimeFile } from "./runtimeFiles.js";
-import { namedInTitles } from "./stateRoles.js";
+import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const milliseconds = z.int().min(0);
@@ -126,15 +127,21 @@ export const checkpointTaken = (
   selectedPaths: readonly string[] = [],
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
-  const relative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path;
+  const relative = (path: string) => relativeHomePath(path, home) ?? path;
+  const selected = new Set(selectedPaths);
+  const singleRootPrefix =
+    selectedPaths.length === 1 ? selectedPaths[0]?.concat("/") : undefined;
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
-    if (selectedPaths.includes(change.path)) return 1;
+    if (selected.has(change.path)) return 1;
     if (runtimeFile(relative(change.path)) !== undefined) return 6;
     if (change.opened_by_application) return 2;
-    if (selectedPaths.some((root) => change.path.startsWith(`${root}/`)))
-      return 3;
+    const underSelectedFolder =
+      singleRootPrefix === undefined
+        ? selected.size > 0 &&
+          slashPrefixes(change.path).some((prefix) => selected.has(prefix))
+        : change.path.startsWith(singleRootPrefix);
+    if (underSelectedFolder) return 3;
     return change.in_state_directory ? 4 : 5;
   };
   const files = checkpoint.changes
@@ -144,8 +151,7 @@ export const checkpointTaken = (
       (left, right) =>
         left.rank - right.rank ||
         (left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
-    )
-    .map(({ path }) => relative(path));
+    );
   const changedFiles = boundedList(files, MAX_ACKNOWLEDGED_FILES);
   return {
     kind: "checkpoint",
@@ -159,7 +165,7 @@ export const checkpointTaken = (
       (sum, file) => sum + file.size,
       0,
     ),
-    changed_files: [...changedFiles.items],
+    changed_files: changedFiles.items.map(({ path }) => relative(path)),
     more_changed_files: changedFiles.omitted,
   };
 };
@@ -229,6 +235,10 @@ const packageFileSchema = z.strictObject({
   /** Each Depends entry as the file declares it, alternatives and version constraints included. */
   depends: z.array(z.string()),
   pre_depends: z.array(z.string()),
+  /** The installed packages that provided each dependency the host had no package of, by the dependency's name; absent when dpkg-query did not say, and from captures written before it was recorded. */
+  dependency_providers: z.record(z.string(), z.array(z.string())).optional(),
+  /** Why the providers of the dependencies are unknown. */
+  dependency_providers_reason: z.string().optional(),
 });
 export type DesktopPackageFile = z.infer<typeof packageFileSchema>;
 

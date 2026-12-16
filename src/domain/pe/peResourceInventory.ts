@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
@@ -15,7 +16,7 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { ArtifactLimitBoundary } from "../artifactOperationError.js";
 import { BinaryReader } from "../binaryContainer.js";
-import { jsonParts } from "../jsonSerialization.js";
+import { jsonByteLength } from "../jsonSerialization.js";
 import {
   PE_RESOURCE_METADATA_BUDGET,
   type InspectPeResourcesInput,
@@ -51,15 +52,6 @@ export const peResourceLimitBoundary = (
     : limit.name === PE_RESOURCE_ENTRY_LIMIT
       ? "capacity"
       : undefined;
-/** Count bytes through the canonical bounded JSON writer. */
-const jsonBytes = (value: unknown, maximum: number): number => {
-  let size = 0;
-  for (const part of jsonParts(value)) {
-    size += Buffer.byteLength(part, "utf8");
-    if (size > maximum) return size;
-  }
-  return size;
-};
 const identityKey = (id: PeResourceIdentity): string =>
   id.kind === "id" ? `id:${String(id.id)}` : `name:${id.utf16le_hex}`;
 
@@ -152,7 +144,7 @@ const parsePeResourceInventory = async (
   };
   const account = (value: unknown): void => {
     // Rows are retained in arrays; reserve a separator along with each row.
-    accountBytes(jsonBytes(value, metadataBudget - metadataBytes - 1) + 1);
+    accountBytes(jsonByteLength(value, metadataBudget - metadataBytes - 1) + 1);
   };
   const reserveDecodedName = (utf16Units: number): void => {
     // A JSON string can need six ASCII bytes per UTF-16 code unit (for example,
@@ -405,7 +397,7 @@ const boundedResourceResult = <Report extends PeResourceInventory>(
   metadataBudget: number,
 ): Report => {
   signal?.throwIfAborted();
-  if (jsonBytes(report, metadataBudget) > metadataBudget)
+  if (jsonByteLength(report, metadataBudget) > metadataBudget)
     limit(
       `PE resource result exceeds max_metadata_bytes (${String(metadataBudget)}).`,
       METADATA_LIMIT,
@@ -446,9 +438,7 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    const candidates = imagesById.get(resource.name.id) ?? [];
-    candidates.push(resource);
-    imagesById.set(resource.name.id, candidates);
+    appendToMapList(imagesById, resource.name.id, resource);
   }
   const groups: PeResources["icon_groups"] = [];
   for (const group of resources) {

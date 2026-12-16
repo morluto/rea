@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { constants, zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
@@ -16,9 +17,6 @@ import {
   ZSTD_MAX_FRAMES_ENVIRONMENT,
   ZSTD_MAX_FRAMES_SETTING,
 } from "./zstandardFrameAllowance.js";
-
-const rawFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
 
 const repeat = (frame: Buffer, count: number): Buffer => {
   const bytes = Buffer.alloc(frame.length * count);
@@ -44,7 +42,7 @@ it("yields again after the last frame-by-frame decode before success", async () 
   let pauses = 0;
   const controller = new AbortController();
   const pending = decodeZstandardFramesCooperative(
-    rawFrame(0x61),
+    zstdByteFrame(0x61),
     {},
     async () => {
       pauses += 1;
@@ -67,7 +65,7 @@ it("observes cancellation while admitting a multi-block frame", async () => {
     repeat(Buffer.of(0x08, 0, 0, 0x61), 32),
     Buffer.of(0x09, 0, 0, 0x61),
   ]);
-  const bytes = Buffer.concat([first, rawFrame(0x62)]);
+  const bytes = Buffer.concat([first, zstdByteFrame(0x62)]);
   const options = { allowance: allowance(1, "runtime") };
   const stopped = new Error("cancelled");
   await expect(
@@ -88,8 +86,8 @@ it("observes cancellation while admitting a multi-block frame", async () => {
 
 describe("exact Zstandard frames", () => {
   it("accepts concatenated frames and skippable frames", () => {
-    const first = rawFrame(0x61);
-    const second = rawFrame(0x62);
+    const first = zstdByteFrame(0x61);
+    const second = zstdByteFrame(0x62);
     const skip = skippable(Buffer.from("skip"), 0x184d2a5f);
     const bytes = Buffer.concat([
       skip,
@@ -117,7 +115,7 @@ describe("exact Zstandard frames", () => {
     ],
     ["block", (frame: Buffer) => frame.subarray(0, -1), "truncated_block"],
   ] as const)("rejects a truncated %s", (_label, trim, reason) => {
-    expect(decodeZstandardFrames(trim(rawFrame(0x61)))).toMatchObject({
+    expect(decodeZstandardFrames(trim(zstdByteFrame(0x61)))).toMatchObject({
       ok: false,
       reason,
       offset: expect.any(Number),
@@ -144,7 +142,7 @@ describe("exact Zstandard frames", () => {
   });
 
   it("rejects trailing garbage and a partial next-frame magic", () => {
-    const frame = rawFrame(0x61);
+    const frame = zstdByteFrame(0x61);
     expect(
       decodeZstandardFrames(Buffer.concat([frame, Buffer.from("CCOB")])),
     ).toMatchObject({
@@ -165,7 +163,7 @@ describe("exact Zstandard frames", () => {
   });
 
   it("stops a prefix at the first non-frame byte and reports inputExhausted", async () => {
-    const frame = rawFrame(0x61);
+    const frame = zstdByteFrame(0x61);
     const suffix = Buffer.from("CCOB");
     const input = Buffer.concat([frame, suffix]);
     const options = { mode: "prefix" } as const;
@@ -253,7 +251,7 @@ describe("exact Zstandard frames", () => {
 
   it("refuses 65536 productive frames on the work allowance", () => {
     const count = 65_536;
-    const frame = rawFrame(0x61);
+    const frame = zstdByteFrame(0x61);
     const bytes = repeat(frame, count);
     expect(
       decodeZstandardFrames(bytes, {

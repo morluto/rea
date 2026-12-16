@@ -11,9 +11,23 @@ import {
 import { join } from "node:path";
 import { expect } from "vitest";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+
+const openCodeUninstallOptions = (home: string, directory: string) => ({
+  arguments: ["uninstall", "--json"],
+  cwd: home,
+  environment: {
+    HOME: home,
+    USERPROFILE: home,
+    OPENCODE_CONFIG_DIR: directory,
+  },
+});
 
 cliTest(
   "Windsurf and Devin share the Cascade user registration",
@@ -172,7 +186,7 @@ cliTest(
         servers: {
           rea: {
             type: "local",
-            command: [PRODUCT_IDENTITY.cliBinary, "mcp"],
+            command: ownedPackageCommand,
             disabled: false,
           },
         },
@@ -182,20 +196,11 @@ cliTest(
     await writeFile(upper, native);
     const claudeOriginal = JSON.stringify({
       mcpServers: {
-        rea: { command: PRODUCT_IDENTITY.cliBinary, args: ["mcp"] },
+        rea: ownedPackageRegistration,
       },
     });
     await writeFile(claude, claudeOriginal);
-    const run = () =>
-      cli.run({
-        arguments: ["uninstall", "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          OPENCODE_CONFIG_DIR: directory,
-        },
-      });
+    const run = () => cli.run(openCodeUninstallOptions(home, directory));
     const refused = await run();
     expect(refused.exitCode, refused.stderr).toBe(1);
     expect(refused.json).toMatchObject({
@@ -217,12 +222,11 @@ cliTest(
     await expect(access(`${upper}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A foreign later fragment can inherit fields from an owned V1 entry.
     const ownedLegacy = JSON.stringify({
       mcp: {
         rea: {
           type: "local",
-          command: [PRODUCT_IDENTITY.cliBinary, "mcp"],
+          command: ownedPackageCommand,
           enabled: true,
         },
       },
@@ -273,16 +277,7 @@ cliTest(
     await writeFile(first, original);
     await writeFile(second, original);
     await mkdir(`${second}.rea.backup`);
-    const run = () =>
-      cli.run({
-        arguments: ["uninstall", "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          OPENCODE_CONFIG_DIR: directory,
-        },
-      });
+    const run = () => cli.run(openCodeUninstallOptions(home, directory));
 
     const failed = await run();
     expect(failed.exitCode, failed.stderr).toBe(1);
@@ -387,8 +382,6 @@ const groups = [
     ? []
     : [
         {
-          // XDG also changes OpenCode's global config layers. Exercise this
-          // override independently of either OpenCode scenario.
           name: "Devin XDG profile",
           cases: [
             {
@@ -401,8 +394,6 @@ const groups = [
         },
       ]),
   {
-    // Devin's XDG override changes OpenCode's default root, so keep this
-    // empty-override scenario in its own home and environment.
     name: "default OpenCode profile",
     cases: [
       {
@@ -470,7 +461,6 @@ for (const group of groups) {
       for (const testCase of group.cases)
         for (const [key, value] of Object.entries(testCase.env))
           environment[key] = value === "profile" ? join(home, value) : value;
-      // OMP's relative override is relative to the caller, not silently ignored.
       if (group.cases.some(({ client }) => client === "omp"))
         environment.PI_CODING_AGENT_DIR = "profile";
       const profiles = group.cases.map((testCase) => ({

@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
@@ -486,7 +487,6 @@ describe("one-shot documentless read snapshots", () => {
       expect(first.value.limitations).not.toContainEqual(
         expect.stringContaining("Not saved for snapshot replay"),
       );
-      // The replay is the committed record itself, so it keeps its identity.
       expect(await query()).toEqual(first);
       expect(fixture.starts).toHaveLength(1);
       expect(fixture.calls.filter((name) => name === operation)).toHaveLength(
@@ -533,7 +533,6 @@ describe("one-shot documentless read snapshots", () => {
       saved.value.evidence_bundle.records.map(({ operation }) => operation),
     ).toContain("search_procedures");
 
-    // Without --snapshot nothing was asked, so nothing is reported.
     const unsaved = await runDirectAnalysis(
       dependencies,
       fixture.path,
@@ -1305,7 +1304,6 @@ describe("Ghidra composed workflow runtime-budget admission", () => {
             ),
           ).toHaveLength(2);
       } else if (process.platform === "win32") {
-        // The first provider call in a new CLI session admits its source.
         expect(fixture.starts).toHaveLength(2);
         expect(fixture.calls.length).toBeGreaterThan(initialCalls.length);
       } else {
@@ -1409,9 +1407,6 @@ describe("binary overview snapshot replay", () => {
       )?.caller_input_path,
     ).toBe(fixture.path);
 
-    // Historical observations remain importable data without a replay binding.
-    // Retain the primitive entries and one current-profile historical overview,
-    // but omit its workflow entry and the bound current overview record.
     const historicalOnly = withEarlierHistoricalEvidence(
       loaded.value,
       fixture.path,
@@ -1531,8 +1526,6 @@ it.skipIf(process.platform === "win32")(
       true,
     );
 
-    // A file saved before caller_input_path existed still authenticates and
-    // supplies the current request's spelling without rewriting history.
     const legacy = structuredClone(saved.value);
     for (const record of legacy.evidence_bundle.records)
       Reflect.deleteProperty(record, "caller_input_path");
@@ -1615,8 +1608,6 @@ describe("preview and active route policies", () => {
         if (!preview.ok) throw preview.error;
         const opened = await session.openResolvedTarget(preview.value);
         if (!opened.ok) throw opened.error;
-        // An enhanced operation has no exact descriptor here. Both stages must
-        // attribute it to the selected deep provider rather than the composite.
         expect(
           routeProviderIdentity(preview.value.route, "analyze_function"),
         ).toEqual(IDENTITY);
@@ -1923,13 +1914,14 @@ describe("workflow snapshot profile and cancellation binding", () => {
 
 const expectReaderBindingMismatch = (
   error: AnalysisError,
+  snapshotVersion: string,
   selectedVersion: string,
   snapshotDigest: string,
 ): void => {
   expect(projectAnalysisError(error).details).toMatchObject({
     binding_mismatch: {
       provider: {
-        snapshot: { version: "apple-metadata-reader-2" },
+        snapshot: { version: snapshotVersion },
         selected: { version: selectedVersion },
       },
       profile_digest: { snapshot: snapshotDigest },
@@ -1967,28 +1959,33 @@ const expectProfilelessWorkflowSnapshotRejections = async (
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;
     const readerIdentity = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.provider;
-    const wrongReader = structuredClone(snapshot);
-    // Reader v2 could discard owners when their adopted-protocol list was unreadable.
-    const otherReaderProfile = createAnalysisProfile(
-      { ...readerIdentity, version: "apple-metadata-reader-2" },
-      {
-        operation: "inspect_native_dispatch_metadata",
-        reader: "apple-dispatch-metadata",
-        revision: 2,
-      },
-    );
-    wrongReader.binding = {
-      provider: otherReaderProfile.provider,
-      analysis_profile: otherReaderProfile,
-    };
-    const rejectedReader = session.importAnalysisSnapshot(wrongReader);
-    expect(rejectedReader.ok).toBe(false);
-    if (!rejectedReader.ok) {
-      expectReaderBindingMismatch(
-        rejectedReader.error,
-        readerIdentity.version,
-        otherReaderProfile.digest,
+    for (const revision of [2, 6, 7]) {
+      const wrongReader = structuredClone(snapshot);
+      const otherReaderProfile = createAnalysisProfile(
+        {
+          ...readerIdentity,
+          version: `apple-metadata-reader-${String(revision)}`,
+        },
+        {
+          operation: "inspect_native_dispatch_metadata",
+          reader: "apple-dispatch-metadata",
+          revision,
+        },
       );
+      wrongReader.binding = {
+        provider: otherReaderProfile.provider,
+        analysis_profile: otherReaderProfile,
+      };
+      const rejectedReader = session.importAnalysisSnapshot(wrongReader);
+      expect(rejectedReader.ok).toBe(false);
+      if (!rejectedReader.ok) {
+        expectReaderBindingMismatch(
+          rejectedReader.error,
+          otherReaderProfile.provider.version,
+          readerIdentity.version,
+          otherReaderProfile.digest,
+        );
+      }
     }
 
     expectProfilelessOperationMismatch(session, snapshot);
@@ -2104,15 +2101,7 @@ it("retains a native dispatch workflow snapshot without a deep provider profile"
       available: true,
       reason: null,
       cachePolicy: "snapshot",
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     },
   ];

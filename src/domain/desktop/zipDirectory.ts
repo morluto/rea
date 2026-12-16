@@ -8,21 +8,24 @@ import {
   ZIP_EOCD_BYTES,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
 } from "../zipEndOfCentralDirectory.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
-import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+import {
+  ZIP_CENTRAL_HEADER,
+  readZipCentralExtent,
+} from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
+import type { ZipLocalRecord } from "../zip/zipMemberRegion.js";
 
 const UTF8_NAME = 0x800;
 const UNIX_TYPE = 0o170000;
 const UNIX_DIRECTORY = 0o040000;
 const MSDOS_DIRECTORY = 0x10;
-const STRICT_UTF8 = strictUtf8Decoder("preserve");
-
 /** An archive's central directory read a record at a time, bounded to the records it keeps. */
 export interface ZipDirectory {
   /** Where the directory begins; the bytes before it hold the entries. */
@@ -31,8 +34,16 @@ export interface ZipDirectory {
   readonly declaredOffset: number;
   /** The first file entries' records, as stored, in directory order. */
   readonly records: readonly Uint8Array[];
-  /** File entries the directory lists, directories left out. */
+  /** Entries the caller keeps. An empty directory is left out, and a directory that carries bytes counts only when requested. */
   readonly count: number;
+  /** Count of all central records, including empty directories. */
+  readonly centralRecordCount: number;
+  /** Present only when a complete member scan was requested and fits the record budget. */
+  readonly memberCoverage?: {
+    readonly locals: readonly ZipLocalRecord[];
+    /** A local extent needs Zip64 metadata this reader does not expand. */
+    readonly zip64: boolean;
+  };
 }
 
 /** Where the directory ends, how long it is and the offset it declares, from the end record and any Zip64 one. */
@@ -55,13 +66,7 @@ const directoryEnd = (reader: BinaryReader) => {
   // Like Python's zipfile, follow a locator whether or not the classic record defers to it.
   const locator = readZip64Locator(reader, locatorOffset);
   if (locator === undefined) return classic;
-  const declared = locator.recordOffset;
-  const fallback = locatorOffset - ZIP64_END.fixedBytes;
-  // Keep the fixed-record fallback for archives with an unadjusted prepended offset.
-  for (const at of [
-    declared <= BigInt(fallback) ? Number(declared) : -1,
-    fallback,
-  ]) {
+  for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorOffset)) {
     const record = readZip64DirectoryRecord(reader, at, locatorOffset);
     if (!record.ok || record.value.end !== locatorOffset) continue;
     if (
@@ -140,11 +145,7 @@ const endsInSlash = (
       : bytes.subarray(record.name, record.extra));
   if (utf8 === undefined)
     return record.extra > record.name && bytes[record.extra - 1] === 0x2f;
-  try {
-    return STRICT_UTF8.decode(utf8).endsWith("/");
-  } catch {
-    return undefined;
-  }
+  return decodeUtf8PreservingBomOrNull(utf8)?.endsWith("/");
 };
 
 /**
@@ -157,19 +158,22 @@ const endsInSlash = (
 export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
+  options?: { readonly payloadDirectories?: boolean },
 ): ZipDirectory | undefined => {
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
+  const payloadDirectories = options?.payloadDirectories === true;
+  const reader = BinaryReader.fromView(bytes, true, "zip");
   const located = directoryEnd(reader);
   if (located === undefined) return undefined;
   const start = located.end - located.size;
   if (start < 0) return undefined;
   const records: Uint8Array[] = [];
+  const locals: ZipLocalRecord[] | undefined = payloadDirectories
+    ? []
+    : undefined;
+  let zip64 = false;
   let count = 0;
   let seen = 0;
+  const zip64Sentinel = 0xffffffff;
   for (let at = start; at < located.end;) {
     const extent = readZipCentralExtent(reader, at, located.end);
     if (!extent.ok) return undefined;
@@ -186,7 +190,34 @@ export const scanZipDirectory = (
       slash ||
       ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
       (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0);
-    if (!directory) {
+    // A directory mark does not mean the record is empty. The state view
+    // still skips those records. A scan that must see their bytes asks to keep
+    // one whose compressed or uncompressed size is not zero.
+    const compressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.compressedSizeOffset,
+    );
+    const uncompressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.uncompressedSizeOffset,
+    );
+    if (locals !== undefined && locals.length < keep) {
+      const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
+      if (
+        compressedSize === zip64Sentinel ||
+        uncompressedSize === zip64Sentinel ||
+        localOffset === zip64Sentinel
+      )
+        zip64 = true;
+      locals.push({
+        offset: localOffset,
+        compressedSize,
+        uncompressedSize,
+        crc32: reader.u32(at + 16),
+        zip64: false,
+        dataDescriptor: (reader.u16(at + 8) & 0x8) !== 0,
+      });
+    }
+    const carriesBytes = compressedSize !== 0 || uncompressedSize !== 0;
+    if (!directory || (payloadDirectories && carriesBytes)) {
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
     }
@@ -194,7 +225,14 @@ export const scanZipDirectory = (
     at = next;
   }
   if (BigInt(seen) !== located.entries) return undefined;
-  return { start, declaredOffset: located.declaredOffset, records, count };
+  return {
+    start,
+    declaredOffset: located.declaredOffset,
+    records,
+    count,
+    centralRecordCount: seen,
+    ...(locals?.length === seen ? { memberCoverage: { locals, zip64 } } : {}),
+  };
 };
 
 /** The kept records and an end record for them alone, which follow the entries in the archive a reader is given. */

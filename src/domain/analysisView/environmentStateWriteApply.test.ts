@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { numberedUuid as RENEW_ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
@@ -21,7 +22,7 @@ import type {
   WriteCall,
   WriteResponse,
 } from "./environmentStateWriteRules.js";
-import type { ClockFormat } from "./environmentStateWriteValues.js";
+import type { ClockFormat } from "../environment/environmentStateWriteValues.js";
 
 const SECONDS: ClockFormat = {
   kind: "iso",
@@ -40,7 +41,6 @@ const callWith = (
   body,
 });
 
-/** Generated values the store would supply, recording which rules asked. */
 const generator = () => {
   const asked: GeneratedRule[] = [];
   const values = {
@@ -621,9 +621,6 @@ it("learns own stored JSON member kinds without inheriting prototype members", (
   expect(storedKinds(["constructor", "toString"], {}, {})).toEqual([]);
 });
 
-const RENEW_ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
 it("renews the UUIDs at the renewed pointers alone, and keeps every other value", () => {
   const renewed = renewUuids(
     {
@@ -795,3 +792,17 @@ it.each(["__proto__", "constructor"])(
     }
   },
 );
+
+it("validates a wide generated body in caller order and reports the first unknown field", () => {
+  const accepted = Array.from({ length: 4096 }, (_, i) => "field" + String(i));
+  const sent = Object.fromEntries(
+    accepted.toReversed().map((field) => [field, "ok"]),
+  );
+  const contract = { ...CONTRACT, accepted, required: accepted };
+  expect(bodyProblem(contract, callWith(sent), { entity: {} })).toBeUndefined();
+  expect(
+    bodyProblem(contract, callWith({ ...sent, extra: true, other: true }), {
+      entity: {},
+    }),
+  ).toContain("Member extra ");
+});

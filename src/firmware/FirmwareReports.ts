@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { z } from "zod";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import {
@@ -6,7 +7,10 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { digestSchema } from "../domain/digests.js";
-import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  uniqueSorted,
+} from "../domain/canonicalOrdering.js";
 import { firmwareLogicalPath } from "./FirmwareFiles.js";
 
 const integer = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -541,11 +545,8 @@ export const normalizeUnblobReport = (
   const reachable = new Set(["$input"]);
   const pending = ["$input"];
   const childrenByParent = new Map<string, string[]>();
-  for (const edge of derivations) {
-    const children = childrenByParent.get(edge.parent_path) ?? [];
-    children.push(edge.child_path);
-    childrenByParent.set(edge.parent_path, children);
-  }
+  for (const edge of derivations)
+    appendToMapList(childrenByParent, edge.parent_path, edge.child_path);
   while (pending.length > 0) {
     const parent = pending.pop();
     for (const child of childrenByParent.get(parent ?? "") ?? []) {
@@ -568,13 +569,10 @@ export const normalizeUnblobReport = (
     root_file_range: { offset: number; length: number } | null;
   }[] = [];
   const chunksByPath = new Map<string, (typeof chunks)[number][]>();
-  for (const chunk of chunks) {
-    const owned = chunksByPath.get(chunk.input_path) ?? [];
-    owned.push(chunk);
-    chunksByPath.set(chunk.input_path, owned);
-  }
+  for (const chunk of chunks)
+    appendToMapList(chunksByPath, chunk.input_path, chunk);
   for (const [path, size] of [...sizes].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
+    compareUtf16Strings(left, right),
   )) {
     if (!files.has(path)) continue;
     let coveredEnd = 0;

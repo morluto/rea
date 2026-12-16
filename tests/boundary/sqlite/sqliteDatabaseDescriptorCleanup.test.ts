@@ -56,7 +56,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         descriptorCleanup.handles.push(handle);
         const close = handle.close.bind(handle);
         handle.close = async () => {
-          // FileHandle.close also asks attached streams to close the invalidated handle.
           if (handle.fd < 0) {
             await close();
             return;
@@ -386,8 +385,6 @@ it("retains reply-read cancellation and retries the failed reply descriptor clos
       },
     },
   };
-  // Windows cannot remove a private root while the reply descriptor is open;
-  // the retained cancellation is then reported as the root cleanup's cause.
   expect(projectAnalysisError(result.error)).toMatchObject(
     process.platform === "win32"
       ? {

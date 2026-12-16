@@ -52,7 +52,8 @@ These are malformed-input errors: a declared size that exceeds the input file
 or excludes its header, directory or data blocks; node paths outside the block
 stream; and counts that cannot fit their table. Directory and data ranges use
 the declared bundle extent, so appended carrier bytes neither replace an
-end-positioned directory nor become members.
+end-positioned directory nor become members. Coverage is then unknown, and a
+limitation gives their length and starting offset.
 
 ## Resource bounds
 

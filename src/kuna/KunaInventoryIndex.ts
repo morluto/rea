@@ -1,4 +1,5 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
+import { reduceProcedureAliases } from "../domain/procedureAliases.js";
 import { z } from "zod";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -54,41 +55,13 @@ export interface KunaResolvedEntry {
 
 const procedureSelectorSchema = z.string().min(1);
 
-const indexInventoryEntryNames = (
+const indexInventoryAlias = (
   byName: Map<string, KunaInventoryFunction[]>,
+  alias: string,
   entry: KunaInventoryFunction,
-): void => {
-  appendToMapList(byName, entry.name, entry);
-  const { aliases } = entry;
-  if (aliases.length === 0) return;
-  if (aliases.length === 1) {
-    const alias = aliases[0]!;
-    if (alias !== entry.name) appendToMapList(byName, alias, entry);
-    return;
-  }
-  if (aliases.length <= 8) {
-    for (let i = 0; i < aliases.length; i += 1) {
-      const alias = aliases[i]!;
-      if (alias === entry.name) continue;
-      let duplicate = false;
-      for (let j = 0; j < i; j += 1) {
-        if (aliases[j] === alias) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (!duplicate) appendToMapList(byName, alias, entry);
-    }
-    return;
-  }
-  const seen = new Set<string>([entry.name]);
-  for (let i = 0; i < aliases.length; i += 1) {
-    const alias = aliases[i]!;
-    if (!seen.has(alias)) {
-      seen.add(alias);
-      appendToMapList(byName, alias, entry);
-    }
-  }
+): Map<string, KunaInventoryFunction[]> => {
+  appendToMapList(byName, alias, entry);
+  return byName;
 };
 
 /** Build address and name lookups over one classified inventory. */
@@ -101,7 +74,14 @@ export const buildKunaInventoryIndex = (
   const byName = new Map<string, KunaInventoryFunction[]>();
   for (const entry of inventory) {
     byAddress.set(entry.address, entry);
-    indexInventoryEntryNames(byName, entry);
+    appendToMapList(byName, entry.name, entry);
+    reduceProcedureAliases(
+      entry.name,
+      entry.aliases,
+      byName,
+      entry,
+      indexInventoryAlias,
+    );
   }
   return {
     inventory,

@@ -10,28 +10,22 @@ import {
 } from "./UpdateMaintenance.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Global npm installation that owns the running package and its entry point. */
 export interface NpmInstallation {
   readonly manager: "npm";
   readonly prefix: string;
   readonly packageRoot: string;
 }
 
-/** Bun global installation that owns the running package and its entry point. */
 export interface BunInstallation {
   readonly manager: "bun";
-  /** Bun's global project directory, which owns `node_modules/rea-agents`. */
   readonly globalDirectory: string;
   readonly packageRoot: string;
 }
 
-/** Global package-manager installation that owns the running package. */
 export type UpdateInstallation = NpmInstallation | BunInstallation;
 
-/** Output policy for the package manager subprocess. */
 export type UpdateOutput = "human" | "structured";
 
-/** Why release lookup failed before a version could be compared. */
 export type ReleaseLookupFailure =
   | { readonly kind: "unavailable"; readonly detail: string }
   | {
@@ -42,7 +36,6 @@ export type ReleaseLookupFailure =
   | { readonly kind: "unsupported-package-manager"; readonly detail: string }
   | { readonly kind: "invalid-metadata"; readonly detail: string };
 
-/** Effects used to update and verify one identified REA installation. */
 export interface UpdateHost {
   installation(): Promise<UpdateInstallation | undefined>;
   latestVersion(
@@ -65,7 +58,6 @@ export interface UpdateHost {
   close?(): Promise<string | undefined>;
 }
 
-/** Verified update outcome, separate from the unapplied integration plan. */
 export type UpdateResult = (
   | {
       readonly status: "current";
@@ -99,7 +91,6 @@ export type UpdateResult = (
     }
 ) & { readonly cleanupFailure?: string };
 
-/** Resolve the exact package-manager command for the identified installation and release. */
 export const updateInstallCommand = (
   installation: UpdateInstallation,
   version: string,
@@ -118,7 +109,6 @@ export const updateInstallCommand = (
         release,
       ];
     case "bun":
-      // The host pins Bun's global directory and working directory for this command.
       return ["bun", "add", "--global", "--ignore-scripts", release];
     default: {
       const exhaustive: never = manager;
@@ -156,7 +146,6 @@ const versionCheckRemediation = (
   }
 };
 
-/** Identify, resolve, install, and verify REA without applying setup changes. */
 export const runUpdate = async (
   currentVersion: string,
   host: UpdateHost,

@@ -154,11 +154,11 @@ mcpTest(
       { path, max_needed: 1024 },
     ]);
 
-    // The named binding type must accept a summary only for a detail-aware
-    // contract and must make handler variants mutually exclusive.
     type Operation = () => Promise<never>;
     type Devicetree = NonNullable<ContractToolBindings["inspect_devicetree"]>;
-    type PeImports = NonNullable<ContractToolBindings["inspect_pe_imports"]>;
+    type PeCertificates = NonNullable<
+      ContractToolBindings["inspect_pe_certificates"]
+    >;
     expectTypeOf<{
       admission: "application";
       summary: Operation;
@@ -171,13 +171,13 @@ mcpTest(
     expectTypeOf<{
       admission: "sdk";
       summary: Operation;
-    }>().not.toExtend<PeImports>();
+    }>().not.toExtend<PeCertificates>();
     expectTypeOf<{
       admission: "sdk";
       session: never;
       derive: () => never;
       run: Operation;
-    }>().not.toExtend<PeImports>();
+    }>().not.toExtend<PeCertificates>();
   },
 );
 

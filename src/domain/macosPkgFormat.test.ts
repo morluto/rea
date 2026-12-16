@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 
+import { hasXarMagic } from "./binaryContainer.js";
 import {
   MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
   MACOS_PKG_MAX_CPIO_MEMBERS,
   MACOS_PKG_MAX_TOC_PATH_BYTES,
-  hasXarMagic,
   macosPkgCpioBudget,
 } from "./macosPkgFormat.js";
 

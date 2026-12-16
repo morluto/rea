@@ -25,119 +25,74 @@ const GPU_HIP_BUNDLE_ID_BYTES_LIMIT = "hip-bundle-id-bytes";
 const GPU_HIP_BUNDLE_DIRECTORY_BYTES_LIMIT = "hip-bundle-directory-bytes";
 const GPU_AMD_METADATA_VALUES_LIMIT = "amdgpu-metadata-values";
 
+const gpuBudget = (
+  maximum: number,
+  unit: AnalysisParameterLimit["unit"],
+  description: string,
+) => {
+  const limit = { minimum: 1, maximum, default_value: maximum, unit };
+  const field = z
+    .number()
+    .int()
+    .min(limit.minimum)
+    .max(limit.maximum)
+    .optional()
+    .describe(
+      `${description} (default ${String(limit.default_value)}, up to ${String(limit.maximum)})`,
+    );
+  return { limit, field };
+};
+
 const GPU_CODE_OBJECTS_BUDGETS = {
-  max_object_bytes: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_OBJECT_BYTES,
-    default_value: DEFAULT_GPU_OBJECT_BYTES,
-    unit: "bytes",
-  },
-  max_work_bytes: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_WORK_BYTES,
-    default_value: DEFAULT_GPU_WORK_BYTES,
-    unit: "bytes",
-  },
-  max_report_bytes: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_REPORT_BYTES,
-    default_value: DEFAULT_GPU_REPORT_BYTES,
-    unit: "bytes",
-  },
-  max_metadata_bytes: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_METADATA_BYTES,
-    default_value: DEFAULT_GPU_METADATA_BYTES,
-    unit: "bytes",
-  },
-  max_parser_entries: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_PARSER_ENTRIES,
-    default_value: DEFAULT_GPU_PARSER_ENTRIES,
-    unit: "count",
-  },
-  max_parser_visits: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_PARSER_VISITS,
-    default_value: DEFAULT_GPU_PARSER_VISITS,
-    unit: "count",
-  },
-  max_token_bytes: {
-    minimum: 1,
-    maximum: DEFAULT_GPU_TOKEN_BYTES,
-    default_value: DEFAULT_GPU_TOKEN_BYTES,
-    unit: "bytes",
-  },
+  max_object_bytes: gpuBudget(
+    DEFAULT_GPU_OBJECT_BYTES,
+    "bytes",
+    "Maximum bytes for one GPU object buffer read or decoded payload, legacy CCOB v1 recovery scan, or cumulative CUDA ELF metadata reads",
+  ),
+  max_work_bytes: gpuBudget(
+    DEFAULT_GPU_WORK_BYTES,
+    "bytes",
+    "Maximum aggregate payload input, decoded output, native-section, and AMDGPU note/structure read bytes per inspection",
+  ),
+  max_report_bytes: gpuBudget(
+    DEFAULT_GPU_REPORT_BYTES,
+    "bytes",
+    "Maximum bytes for retained GPU report facts, standalone or embedded PTX text, Clang offload bundle directories, and CUDA temporary indexes",
+  ),
+  max_metadata_bytes: gpuBudget(
+    DEFAULT_GPU_METADATA_BYTES,
+    "bytes",
+    "Maximum AMDGPU ELF note discovery and MessagePack metadata bytes",
+  ),
+  max_parser_entries: gpuBudget(
+    DEFAULT_GPU_PARSER_ENTRIES,
+    "count",
+    "Maximum entries per Clang offload bundle directory, PTX kernel/parameter list, or AMDGPU MessagePack container",
+  ),
+  max_parser_visits: gpuBudget(
+    DEFAULT_GPU_PARSER_VISITS,
+    "count",
+    "Maximum aggregate CUDA ELF metadata record/symbol visits or AMDGPU MessagePack values per code object",
+  ),
+  max_token_bytes: gpuBudget(
+    DEFAULT_GPU_TOKEN_BYTES,
+    "bytes",
+    "Maximum bytes for one Clang offload bundle ID, PTX token, or AMDGPU MessagePack string/binary scalar",
+  ),
 } as const;
 
 type GpuCodeObjectsBudgetParameter = keyof typeof GPU_CODE_OBJECTS_BUDGETS;
 
 /** Optional per-call budget fields for `inspect_gpu_code_objects`. */
 export const gpuCodeObjectsBudgetFields = {
-  max_object_bytes: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_object_bytes.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_object_bytes.maximum)
-    .optional()
-    .describe(
-      `Maximum bytes for one GPU object buffer read or decoded payload, legacy CCOB v1 recovery scan, or cumulative CUDA ELF metadata reads (default ${String(DEFAULT_GPU_OBJECT_BYTES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_object_bytes.maximum)})`,
-    ),
-  max_work_bytes: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_work_bytes.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_work_bytes.maximum)
-    .optional()
-    .describe(
-      `Maximum aggregate payload input, decoded output, native-section, and AMDGPU note/structure read bytes per inspection (default ${String(DEFAULT_GPU_WORK_BYTES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_work_bytes.maximum)})`,
-    ),
-  max_report_bytes: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_report_bytes.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_report_bytes.maximum)
-    .optional()
-    .describe(
-      `Maximum bytes for retained GPU report facts, standalone or embedded PTX text, Clang offload bundle directories, and CUDA temporary indexes (default ${String(DEFAULT_GPU_REPORT_BYTES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_report_bytes.maximum)})`,
-    ),
-  max_metadata_bytes: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_metadata_bytes.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_metadata_bytes.maximum)
-    .optional()
-    .describe(
-      `Maximum AMDGPU ELF note discovery and MessagePack metadata bytes (default ${String(DEFAULT_GPU_METADATA_BYTES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_metadata_bytes.maximum)})`,
-    ),
+  max_object_bytes: GPU_CODE_OBJECTS_BUDGETS.max_object_bytes.field,
+  max_work_bytes: GPU_CODE_OBJECTS_BUDGETS.max_work_bytes.field,
+  max_report_bytes: GPU_CODE_OBJECTS_BUDGETS.max_report_bytes.field,
+  max_metadata_bytes: GPU_CODE_OBJECTS_BUDGETS.max_metadata_bytes.field,
   max_structure_bytes: maxStructureBytesSchema,
-  max_parser_entries: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_parser_entries.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_parser_entries.maximum)
-    .optional()
-    .describe(
-      `Maximum entries per Clang offload bundle directory, PTX kernel/parameter list, or AMDGPU MessagePack container (default ${String(DEFAULT_GPU_PARSER_ENTRIES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_parser_entries.maximum)})`,
-    ),
-  max_parser_visits: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_parser_visits.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_parser_visits.maximum)
-    .optional()
-    .describe(
-      `Maximum aggregate CUDA ELF metadata record/symbol visits or AMDGPU MessagePack values per code object (default ${String(DEFAULT_GPU_PARSER_VISITS)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_parser_visits.maximum)})`,
-    ),
-  max_token_bytes: z
-    .number()
-    .int()
-    .min(GPU_CODE_OBJECTS_BUDGETS.max_token_bytes.minimum)
-    .max(GPU_CODE_OBJECTS_BUDGETS.max_token_bytes.maximum)
-    .optional()
-    .describe(
-      `Maximum bytes for one Clang offload bundle ID, PTX token, or AMDGPU MessagePack string/binary scalar (default ${String(DEFAULT_GPU_TOKEN_BYTES)}, up to ${String(GPU_CODE_OBJECTS_BUDGETS.max_token_bytes.maximum)})`,
-    ),
+  max_parser_entries: GPU_CODE_OBJECTS_BUDGETS.max_parser_entries.field,
+  max_parser_visits: GPU_CODE_OBJECTS_BUDGETS.max_parser_visits.field,
+  max_token_bytes: GPU_CODE_OBJECTS_BUDGETS.max_token_bytes.field,
 } as const;
 
 /** Effective per-inspection GPU budgets after applying defaults to omitted fields. */
@@ -212,7 +167,7 @@ export const gpuCodeObjectsBudgetLimit = (
   control_kind: "parameter",
   parameter,
   effective_value: effectiveValue,
-  ...GPU_CODE_OBJECTS_BUDGETS[parameter],
+  ...GPU_CODE_OBJECTS_BUDGETS[parameter].limit,
   applies_at: "next_call",
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });

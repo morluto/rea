@@ -368,15 +368,15 @@ export const cyclicDependencyIndices = (
   const order = dependencyPostorder(edges);
   const reversed = reversedDependencyEdges(edges);
   const seen = new Uint8Array(edges.length);
-  const cyclic = new Set<number>();
+  const cyclic: number[] = [];
   for (let cursor = order.length - 1; cursor >= 0; cursor -= 1) {
     const start = order[cursor];
     if (start === undefined || seen[start] === 1) continue;
     const component = dependencyComponent(start, reversed, seen);
-    if (dependencyComponentInCycle(component, edges))
-      for (const index of component) cyclic.add(index);
+    if (component.length > 1 || edges[start]?.includes(start))
+      for (const index of component) cyclic.push(index);
   }
-  return [...cyclic].sort((left, right) => left - right);
+  return cyclic.sort((left, right) => left - right);
 };
 
 interface DependencyWalkFrame {
@@ -441,15 +441,6 @@ const dependencyComponent = (
     }
   }
   return component;
-};
-
-const dependencyComponentInCycle = (
-  component: readonly number[],
-  edges: readonly (readonly number[])[],
-): boolean => {
-  if (component.length > 1) return true;
-  const only = component[0];
-  return only !== undefined && (edges[only]?.includes(only) ?? false);
 };
 
 const checkSlice = (report: RustBinary, context: z.RefinementCtx): void => {

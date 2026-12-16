@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   javaScriptRuntime,
+  reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_RANGE,
   supportsJavaScriptRuntime,
 } from "./runtimeVersion.js";
@@ -47,14 +48,7 @@ export const versionReport = (host: VersionReportHost): VersionReport => {
   return {
     name: host.packageName,
     version: host.packageVersion,
-    runtime:
-      runtime.id === "node"
-        ? { id: "node", version: runtime.version }
-        : {
-            id: "bun",
-            version: runtime.version,
-            node_compatibility_version: runtime.nodeCompatibilityVersion,
-          },
+    runtime: reportedRuntimeVersion(runtime),
     platform: host.platform,
     architecture: host.architecture,
     supported_runtime: {

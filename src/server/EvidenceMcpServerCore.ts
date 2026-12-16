@@ -39,7 +39,10 @@ import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
-import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+import type {
+  ToolAdmission,
+  WithAdmittedAnalysis,
+} from "./analysisAdmission.js";
 import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
@@ -86,7 +89,9 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
-          if (result.issues === undefined && context?.tool === tool)
+          // A refused call is captured too: its input error is delivered
+          // under the same agent result budget as any other failure.
+          if (context?.tool === tool)
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
@@ -155,6 +160,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   analysisSettings: AnalysisSettings | undefined;
   /** Transport-owned Evidence uses the same lifetime as application writes. */
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
+  /** Session admission, read when the SDK refuses a tool's arguments. */
+  toolAdmission: ToolAdmission | undefined;
   private identity: ReturnType<typeof createCatalogIdentity> | undefined;
 
   /** Register an awaitable cleanup hook settled during {@link close}. */
@@ -163,7 +170,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     options: ServerCloseHookOptions = {},
   ): void {
     this.closeHooks.push({
-      close,
+      close: async () => close(),
       failureMessage: options.failureMessage,
       alwaysAggregate: options.alwaysAggregate === true,
     });
@@ -191,7 +198,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   }
 
   /** Close only the underlying MCP protocol/transport without running registered hooks. */
-  protected closeProtocol(): Promise<void> {
+  protected async closeProtocol(): Promise<void> {
     return super.close();
   }
 
@@ -203,7 +210,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
 
   override async close(): Promise<void> {
     await this.settleCloseTasks([
-      super.close(),
+      this.closeProtocol(),
       ...this.closeHooks.map((hook) => hook.close()),
     ]);
   }
@@ -598,6 +605,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.recordEvidence,
         () => this.delivery,
         () => this.withAdmittedAnalysis,
+        () => this.toolAdmission,
         this.presentation.output,
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,

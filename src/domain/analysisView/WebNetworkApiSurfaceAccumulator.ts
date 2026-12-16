@@ -8,6 +8,11 @@ import {
   type WebNetworkCaptureRecord,
 } from "../webNetworkCapture.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  createRowByteBudget,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { z } from "zod";
 import { apiSurfaceFields } from "./apiSurfaceSchema.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
@@ -59,6 +64,21 @@ interface HeaderNames {
   readonly cookie: Names;
   readonly setCookie: Names;
 }
+const HEADER_NAME_SURFACES = ["request", "cookie", "setCookie"] as const;
+
+/** One ordinal per selected name, plus text storage only for new names in its surface. */
+const retainedNameBytes = (
+  selected: ReadonlySet<string>,
+  existing: Names | undefined,
+): number => {
+  let bytes = 0;
+  for (const name of selected) {
+    bytes += ENTRY_BYTES;
+    if (!existing?.has(name)) bytes += ENTRY_BYTES + textBytes(name.length);
+  }
+  return bytes;
+};
+
 type Buckets = Map<string, Map<string, Map<string, Map<string, GroupState>>>>;
 
 /** Borrowed group facts; exact membership retains whole paths, never segment products. */
@@ -196,25 +216,13 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
       bytes += ENTRY_BYTES + textBytes(mime.length);
     if (queryNames !== undefined) {
       if (group === undefined) bytes += CAPTURE_CONTAINER_BYTES;
-      for (const name of queryNames) {
-        bytes += ENTRY_BYTES; // This name's source ordinal, once per record.
-        if (!group?.queryNames?.has(name))
-          bytes += ENTRY_BYTES + textBytes(name.length);
-      }
+      bytes += retainedNameBytes(queryNames, group?.queryNames);
     }
     if (headers !== undefined) {
-      if (group === undefined) bytes += CAPTURE_CONTAINER_BYTES * 3;
-      for (const [surface, names] of [
-        ["request", headers.request],
-        ["cookie", headers.cookie],
-        ["setCookie", headers.setCookie],
-      ] as const) {
-        for (const name of names) {
-          bytes += ENTRY_BYTES; // This name's source ordinal, once per record.
-          if (!group?.headers?.[surface].has(name))
-            bytes += ENTRY_BYTES + textBytes(name.length);
-        }
-      }
+      if (group === undefined)
+        bytes += CAPTURE_CONTAINER_BYTES * HEADER_NAME_SURFACES.length;
+      for (const surface of HEADER_NAME_SURFACES)
+        bytes += retainedNameBytes(headers[surface], group?.headers?.[surface]);
     }
     // Reserve the whole mutation while route scratch is still live. No sets,
     // map entries, arrays or new observed values are retained before admission.
@@ -272,14 +280,9 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
       }
     }
     if (group.headers !== undefined && headers !== undefined)
-      for (const [names, selected] of [
-        [group.headers.request, headers.request],
-        [group.headers.cookie, headers.cookie],
-        [group.headers.setCookie, headers.setCookie],
-      ] as const)
-        for (const name of selected) {
-          appendToMapList(names, name, ordinal);
-        }
+      for (const surface of HEADER_NAME_SURFACES)
+        for (const name of headers[surface])
+          appendToMapList(group.headers[surface], name, ordinal);
     return ok(undefined);
   }
 
@@ -312,16 +315,47 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
     };
   }
 
-  page(offset: number, limit: number) {
+  page(
+    offset: number,
+    limit: number,
+    envelopeContext: Readonly<Record<string, unknown>> = {},
+  ) {
     this.#groups.sort(
       (a, b) =>
         compare(a.origin, b.origin) ||
         compare(a.path_template, b.path_template) ||
         compare(a.method, b.method),
     );
-    const groups = this.#groups
-      .slice(offset, offset + limit)
-      .map((group): Group => ({
+    const templated_groups = this.#groups.reduce(
+      (count, group) => count + (group.segments.length > 0 ? 1 : 0),
+      0,
+    );
+    const excluded_records = [...this.#excluded];
+    const limitations = this.sortedLimitations();
+    const unknowns = [
+      ...(this.#unavailableResponse
+        ? [
+            "Some retained records have unavailable status or content type values.",
+          ]
+        : []),
+      ...(this.#unreadableHeaderMember ? [UNREADABLE_HEADER_NAMES] : []),
+    ];
+    const envelope = {
+      ...envelopeContext,
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
+      groups: [],
+      templated_groups,
+      excluded_records,
+      limitations,
+      unknowns,
+    } as unknown as JsonValue;
+    const budget = createRowByteBudget(envelope, "retain");
+    const groups: Group[] = [];
+    const start = Math.min(offset, this.#groups.length);
+    const end = Math.min(this.#groups.length, start + limit);
+    for (let index = start; index < end && budget.canAdmitMore(); index += 1) {
+      const group = this.#groups[index]!;
+      const projected: Group = {
         method: group.method,
         origin: group.origin,
         path_template: group.path_template,
@@ -353,24 +387,17 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
             ? ["mixed-content-types" as const]
             : []),
         ],
-      }));
+      };
+      if (budget.admit(projected as unknown as JsonValue))
+        groups.push(projected);
+    }
     return {
       coverage: pageViewCoverage(offset, groups.length, this.#groups.length),
       groups,
-      templated_groups: this.#groups.reduce(
-        (count, group) => count + (group.segments.length > 0 ? 1 : 0),
-        0,
-      ),
-      excluded_records: [...this.#excluded],
-      limitations: this.sortedLimitations(),
-      unknowns: [
-        ...(this.#unavailableResponse
-          ? [
-              "Some retained records have unavailable status or content type values.",
-            ]
-          : []),
-        ...(this.#unreadableHeaderMember ? [UNREADABLE_HEADER_NAMES] : []),
-      ],
+      templated_groups,
+      excluded_records,
+      limitations,
+      unknowns,
     };
   }
 }

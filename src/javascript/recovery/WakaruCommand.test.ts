@@ -47,6 +47,26 @@ it("names the Wakaru configuration requirement when it is not configured", async
   });
 });
 
+it("refuses an unsupported host before reading the Wakaru configuration", async () => {
+  const refusal: unknown = await resolveWakaruCommand(
+    { REA_WAKARU_COMMAND: "/opt/wakaru" },
+    { platform: "darwin", architecture: "arm64" },
+  ).catch((cause: unknown) => cause);
+
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  // Setting REA_WAKARU_COMMAND cannot help on this host.
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    message:
+      "Wakaru recovery runs only on Linux x64; this host is darwin arm64.",
+    remediation: {
+      action:
+        "Run recover_javascript_sources on Linux x64 with REA_WAKARU_COMMAND set, or analyze an externally recovered modules directory on this host with analyze_javascript_application. See docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows.",
+    },
+  });
+});
+
 it("projects the fixed Wakaru deadline without an editable setting", async () => {
   const refusal: unknown = await runWakaruCommand({
     resources: createTestArtifactResourceScope(),

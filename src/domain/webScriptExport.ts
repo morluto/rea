@@ -2,18 +2,42 @@ import { z } from "zod";
 
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserScenarioCompletenessSchema } from "./browserScenarioCaptureValues.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
+import { evidenceInputSchema } from "./evidenceReference.js";
+
+/** Producers whose captures retain exportable script bytes. */
+export const WEB_SCRIPT_CAPTURE_PRODUCERS = [
+  "inspect_web_page",
+  "capture_browser_scenario",
+] as const;
 
 /** Export already captured scripts into one absent, caller-selected directory. */
-export const exportWebScriptsInputSchema = z.strictObject({
-  capture_path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to saved inspect_web_page or capture_browser_scenario JSON, normalized result or complete Evidence",
-  ),
-  output_directory: absoluteLocalPathStringSchema.describe(
-    "Absolute absent filesystem directory for verified scripts and manifest; parent directory must exist",
-  ),
-});
+export const exportWebScriptsInputSchema = z
+  .strictObject({
+    capture_path: absoluteLocalPathStringSchema
+      .describe(
+        "Absolute filesystem path to saved inspect_web_page or capture_browser_scenario JSON, normalized result or complete Evidence. Supply this or capture.",
+      )
+      .optional(),
+    capture: evidenceInputSchema
+      .describe(
+        "Complete inspect_web_page or capture_browser_scenario Evidence, or a retained-evidence reference to it or to its inspect_analysis_view summary. Supply this or capture_path.",
+      )
+      .optional(),
+    output_directory: absoluteLocalPathStringSchema.describe(
+      "Absolute absent filesystem directory for verified scripts and manifest; parent directory must exist",
+    ),
+  })
+  .refine(
+    (input) =>
+      (input.capture_path === undefined) !== (input.capture === undefined),
+    {
+      message: "Supply exactly one of capture_path or capture",
+      path: ["capture"],
+    },
+  );
 export type ExportWebScriptsInput = z.output<
   typeof exportWebScriptsInputSchema
 >;
@@ -69,8 +93,10 @@ export type ExportedWebScript = z.output<typeof exportedWebScriptSchema>;
 
 /** Persisted manifest, also returned inline without duplicating script bytes. */
 export const webScriptExportManifestSchema = z.strictObject({
-  capture_path: z.string().min(1),
-  capture_sha256: digestSchema,
+  /** The selected capture file; null when the capture was Evidence input. */
+  capture_path: z.string().min(1).nullable(),
+  /** That file's digest; source_evidence_id identifies Evidence input. */
+  capture_sha256: digestSchema.nullable(),
   capture_kind: z.enum(["page-inspection", "browser-scenario"]),
   source_evidence_id: prefixedDigestSchema("ev").nullable(),
   capture_completeness: z.union([
@@ -91,11 +117,7 @@ export const webScriptExportManifestSchema = z.strictObject({
 /** Verified publication including the digest of the persisted manifest. */
 export const webScriptExportResultSchema = webScriptExportManifestSchema.extend(
   {
-    manifest: z.strictObject({
-      path: z.string().min(1),
-      sha256: digestSchema,
-      bytes: z.int().min(0),
-    }),
+    manifest: artifactReportSourceSchema(z.int().min(0)),
   },
 );
 export type WebScriptExportResult = z.output<

@@ -4,7 +4,7 @@ import {
 } from "../../domain/artifactReadBudget.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   assertArtifactReadActive,
   ArtifactResourceScope,
@@ -34,8 +34,8 @@ export class PeLoadConfigProvider implements PeLoadConfigPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_LOAD_CONFIG_PROVIDER,
       OPERATION,
     );

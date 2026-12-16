@@ -2,19 +2,18 @@
  * ISO 9660 directory members: the records of one file or directory grouped,
  * their identifiers decoded, and the path segments inventory lists them by.
  */
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { win32 } from "node:path";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { unpairedSurrogateIndex } from "../../kernel/hasUnpairedSurrogate.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
-import { BinaryReader } from "../binaryContainer.js";
-import { admitsCanonicalPathSyntax } from "../artifactPathSyntax.js";
 import type { ParseFailureError } from "../parseFailure.js";
 import {
   extentOf,
   ISO9660_DIRECTORY_RECORD_HEADER_BYTES,
   ISO9660_FLAG_DIRECTORY,
   ISO9660_FLAG_MULTI_EXTENT,
-  ISO9660_FORMAT,
   ISO9660_MANDATORY_RECORDS,
   ISO9660_SECTOR_BYTES,
   iso9660Malformed,
@@ -56,6 +55,7 @@ export interface Iso9660Member {
   readonly identifier: string;
   /** The identifier without its version suffix or empty extension dot. */
   readonly name: string;
+  readonly rockRidgeName?: string;
   readonly directory: boolean;
   readonly flags: number;
   readonly recordingDate: string | null;
@@ -77,11 +77,6 @@ export interface Iso9660Member {
   readonly identifierCharset: "ascii" | "ucs-2" | "undeclared";
 }
 
-const isHighSurrogate = (unit: number): boolean =>
-  unit >= 0xd800 && unit <= 0xdbff;
-const isLowSurrogate = (unit: number): boolean =>
-  unit >= 0xdc00 && unit <= 0xdfff;
-
 /**
  * Joliet names are big-endian UCS-2. A well-formed surrogate pair is read as
  * the UTF-16 character mastering tools write for it; an unpaired surrogate
@@ -95,42 +90,15 @@ const decodeJolietIdentifier = (record: Iso9660DirectoryRecord): string => {
       record.offset + 32,
       "identifier_length",
     );
-  const units = new BinaryReader(identifier, false, ISO9660_FORMAT);
-  for (let at = 0; at < identifier.length; at += 2) {
-    const unit = units.u16(at);
-    if (
-      isHighSurrogate(unit) &&
-      at + 2 < identifier.length &&
-      isLowSurrogate(units.u16(at + 2))
-    ) {
-      at += 2;
-      continue;
-    }
-    if (isHighSurrogate(unit) || isLowSurrogate(unit))
-      throw iso9660Malformed(
-        "Joliet identifier contains an unpaired surrogate code unit",
-        record.offset + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + at,
-        "file_identifier",
-      );
-  }
-  return Buffer.from(identifier).swap16().toString("utf16le");
-};
-
-const decodeIdentifier = (
-  record: Iso9660DirectoryRecord,
-  joliet: boolean,
-): Pick<Iso9660Member, "identifier" | "identifierCharset"> => {
-  if (joliet)
-    return {
-      identifier: decodeJolietIdentifier(record),
-      identifierCharset: "ucs-2",
-    };
-  return {
-    identifier: record.identifier.toString("latin1"),
-    identifierCharset: record.identifier.some((byte) => byte > 0x7f)
-      ? "undeclared"
-      : "ascii",
-  };
+  const name = Buffer.from(identifier).swap16().toString("utf16le");
+  const invalidUnit = unpairedSurrogateIndex(name);
+  if (invalidUnit !== -1)
+    throw iso9660Malformed(
+      "Joliet identifier contains an unpaired surrogate code unit",
+      record.offset + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + 2 * invalidUnit,
+      "file_identifier",
+    );
+  return name;
 };
 
 const memberName = (identifier: string, directory: boolean): string => {
@@ -163,6 +131,46 @@ const extentLayout = (
   return layout;
 };
 
+const SUSP_SP = Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef]);
+
+/** XA discs can reserve 14 bytes before SP in the primary root self record. */
+const iso9660SuspSkip = (systemUse: Buffer): number | undefined => {
+  for (const offset of [0, 14]) {
+    if (
+      systemUse.subarray(offset, offset + 6).equals(SUSP_SP) &&
+      offset + 6 < systemUse.length
+    )
+      return systemUse[offset + 6];
+  }
+  return undefined;
+};
+
+const inlineAlternateName = (
+  area: Buffer,
+  skip: number,
+): string | undefined => {
+  const parts: Buffer[] = [];
+  for (let at = skip; at + 4 <= area.length;) {
+    const signature = area.toString("latin1", at, at + 2);
+    const length = area[at + 2]!;
+    if (length < 4 || at + length > area.length || signature === "ST") break;
+    if (signature === "NM") {
+      const flags = area[at + 4];
+      if (area[at + 3] !== 1 || length < 5 || (flags !== 0 && flags !== 1))
+        return undefined;
+      parts.push(area.subarray(at + 5, at + length));
+      if (flags === 0) {
+        const name = decodeUtf8PreservingBomOrNull(Buffer.concat(parts));
+        return name && !name.includes("/") && !name.includes("\0")
+          ? name
+          : undefined;
+      }
+    }
+    at += length;
+  }
+  return undefined;
+};
+
 const memberOf = (
   first: Iso9660DirectoryRecord,
   joliet: boolean,
@@ -170,13 +178,27 @@ const memberOf = (
   dataLength: number,
   layout: Iso9660ExtentLayout,
   dataLengthDisagreements: readonly Iso9660DataLengthDisagreement[],
+  suspSkip: number | undefined,
 ): Iso9660Member => {
-  const decoded = decodeIdentifier(first, joliet);
+  const identifier = joliet
+    ? decodeJolietIdentifier(first)
+    : first.identifier.toString("latin1");
+  const identifierCharset = joliet
+    ? "ucs-2"
+    : first.identifier.some((byte) => byte > 0x7f)
+      ? "undeclared"
+      : "ascii";
+  const alternate =
+    suspSkip !== undefined && first.systemUse
+      ? inlineAlternateName(first.systemUse, suspSkip)
+      : undefined;
   const directory = (first.flags & ISO9660_FLAG_DIRECTORY) !== 0;
   return {
     recordOffset: first.offset,
-    ...decoded,
-    name: memberName(decoded.identifier, directory),
+    identifier,
+    identifierCharset,
+    name: memberName(identifier, directory),
+    ...(alternate === undefined ? {} : { rockRidgeName: alternate }),
     directory,
     flags: first.flags,
     recordingDate: first.recordingDate,
@@ -212,7 +234,9 @@ export function* groupIso9660Members(
     disagreement: Iso9660DataLengthDisagreement,
     role: "." | "..",
   ) => void,
-): Generator<Iso9660Member | undefined> {
+  systemUse?: number | "primary-root",
+): Generator<Iso9660Member | undefined, number | undefined> {
+  let suspSkip = typeof systemUse === "number" ? systemUse : undefined;
   let first: Iso9660DirectoryRecord | undefined;
   let extents: Iso9660Extent[] = [];
   let dataLength = 0;
@@ -234,6 +258,8 @@ export function* groupIso9660Members(
             bigEndian: record.dataLengthBigEndian,
           };
     if (position++ < ISO9660_MANDATORY_RECORDS) {
+      if (position === 1 && systemUse === "primary-root" && record.systemUse)
+        suspSkip = iso9660SuspSkip(record.systemUse);
       if (disagreement !== undefined)
         observeDirectoryDisagreement?.(
           disagreement,
@@ -265,7 +291,15 @@ export function* groupIso9660Members(
       yield undefined;
       continue;
     }
-    yield memberOf(first, joliet, extents, dataLength, layout, disagreements);
+    yield memberOf(
+      first,
+      joliet,
+      extents,
+      dataLength,
+      layout,
+      disagreements,
+      suspSkip,
+    );
     first = undefined;
     extents = [];
     dataLength = 0;
@@ -274,6 +308,7 @@ export function* groupIso9660Members(
   }
   if (first !== undefined)
     throw unterminatedMultiExtent(extents.at(-1)!.recordOffset);
+  return suspSkip;
 }
 
 /** The last section read still sets the multi-extent flag. */
@@ -305,8 +340,8 @@ const unsafeSegment = (name: string): boolean =>
   name === "." ||
   name === ".." ||
   name.includes("/") ||
-  hasControlCharacter(name) ||
-  !admitsCanonicalPathSyntax(name);
+  name.includes("\\") ||
+  hasControlCharacter(name);
 
 /**
  * A path segment for one member. Names with a separator, NUL or control

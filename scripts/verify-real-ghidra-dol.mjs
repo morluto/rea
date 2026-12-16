@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { withVerifierArtifactScope } from "./lib/verifier-artifact-scope.mjs";
 import { AnalysisResourceConstraintError } from "../dist/domain/analysisErrorCore.js";
@@ -37,9 +38,8 @@ import {
 } from "./lib/verifier-run.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
@@ -54,28 +54,15 @@ const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
 // Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("dol");
-const workspaceFixture = await VerifierFixture.open({
-  prefix: "rea-dol-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
-  private: false,
-});
-const workspace = workspaceFixture.path;
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const baseEnv = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined)
-    baseEnv[setting] = process.env[setting];
-}
+const {
+  workspaceFixture,
+  workspace,
+  env: baseEnv,
+} = await openGhidraVerifierWorkspace(
+  "rea-dol-proof-",
+  installation,
+  run.run_id,
+);
 // The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 
@@ -104,19 +91,11 @@ async function runPass({ fixture, languageOverride, label, layout }) {
   const env = { ...baseEnv };
   if (languageOverride !== undefined)
     env.REA_GHIDRA_LANGUAGE_ID = languageOverride;
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+    entrypoint,
     env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "rea-real-dol-proof", version: "1" }),
+    "rea-real-dol-proof",
   );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
   const call = createGhidraVerifierMcpOperations(client, {
     timeout: 180000,
   }).decodedCall(requireMcpOperationResult);
@@ -216,9 +195,12 @@ async function runPass({ fixture, languageOverride, label, layout }) {
       }
     }, [() => client.close(), () => transport.close()]);
   } catch (cause) {
-    throw new Error(`GameCube DOL ${label} failed; MCP stderr: ${stderr}`, {
-      cause,
-    });
+    throw new Error(
+      `GameCube DOL ${label} failed; MCP stderr: ${readStderr()}`,
+      {
+        cause,
+      },
+    );
   }
   if (languageOverride === undefined) {
     // CLI path through the same stock lane, not a private injected provider.

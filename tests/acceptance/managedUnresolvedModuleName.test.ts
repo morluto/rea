@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { MANAGED_MEMBER_SCOPE_GUIDANCE } from "../../src/domain/analysisView/managedMemberView.js";
 import { managedMemberInspectionSchema } from "../../src/domain/managed/managedArtifact.js";
 import {

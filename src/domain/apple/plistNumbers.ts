@@ -1,31 +1,27 @@
 import { copyPlistUidIdentity, plistUidValue } from "./plistUid.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** Source element types needed to distinguish large integers from integral reals. */
 export interface PlistNumberLiterals {
   readonly integers: ReadonlyMap<number, ReadonlySet<string>>;
   readonly reals: ReadonlySet<number>;
-  /** Integer literals in the original serialized plist, not decoded graph slots. */
   readonly unsafeIntegerLiterals: number;
-  /** Source numeric facts could not all be established. */
   readonly incomplete: boolean;
 }
 
 export const incompletePlistNumberLimitation =
   "Property-list number metadata could not be completely observed; decoded numbers may lose integer precision and exact integer/real association is unavailable.";
 
-/** Collect facts at the decoder boundary before integer values are rounded. */
+export const isSafePlistInteger = (value: bigint): boolean =>
+  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  value <= BigInt(Number.MAX_SAFE_INTEGER);
+
 export const createPlistNumberCollector = () => {
   const integers = new Map<number, Set<string>>();
   const reals = new Set<number>();
   let unsafeIntegerLiterals = 0;
   return {
     integer: (exact: bigint) => {
-      if (
-        exact >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        exact <= BigInt(Number.MAX_SAFE_INTEGER)
-      )
-        return;
+      if (isSafePlistInteger(exact)) return;
       unsafeIntegerLiterals++;
       const rounded = Number(exact);
       integers.set(
@@ -45,17 +41,27 @@ export const createPlistNumberCollector = () => {
   };
 };
 
-/** One association established from source literals, before adapter projection. */
+export const withoutDecodedPlistIntegers = (
+  literals: PlistNumberLiterals,
+  decimals: Iterable<string>,
+): PlistNumberLiterals => {
+  const integers = new Map(
+    [...literals.integers].map(([rounded, set]) => [rounded, new Set(set)]),
+  );
+  for (const decimal of decimals) {
+    const rounded = Number(BigInt(decimal));
+    const candidates = integers.get(rounded);
+    candidates?.delete(decimal);
+    if (candidates?.size === 0) integers.delete(rounded);
+  }
+  return { ...literals, integers };
+};
+
 type PlistNumberSource =
   | { readonly kind: "integer"; readonly decimal: string }
   | { readonly kind: "real" }
   | { readonly kind: "unknown" };
 
-/**
- * Associate a decoded number with its source type. A retained JSON literal can
- * narrow integer candidates that otherwise collide after numeric rounding.
- * Missing or incomplete metadata never establishes a source type.
- */
 export const resolvePlistNumberSource = (
   value: number,
   literals: PlistNumberLiterals | undefined,
@@ -77,7 +83,6 @@ export const resolvePlistNumberSource = (
     : { kind: "integer", decimal };
 };
 
-/** Preserve unambiguous exact integers; disclose rounded or unclassified numbers. */
 export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
@@ -98,7 +103,6 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
       const marker = plistUidValue(item);
       const reference = marker !== undefined;
       if (reference) {
-        // Keep malformed numeric reference markers recognizable by the graph reader.
         if (
           typeof marker === "number" &&
           !Number.isSafeInteger(marker) &&
@@ -117,17 +121,17 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
   };
   return {
     project: map,
-    limitations: () => [
+    limitations: (decodedExactIntegers = 0) => [
       ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
       ...(literals.unsafeIntegerLiterals === 0
         ? []
         : [
             `${String(literals.unsafeIntegerLiterals)} observed integer literal(s) in the original archive exceed the exact range of a JSON number. Decoded numbers may lose integer precision unless represented as { "$plist_type": "integer", "decimal": "<exact digits>" }; the original archive bytes retain those literals.`,
           ]),
-      ...(exactIntegerCount === 0
+      ...(exactIntegerCount + decodedExactIntegers === 0
         ? []
         : [
-            `${String(exactIntegerCount)} unambiguous integer value(s) are reported with exact decimal text as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
+            `${String(exactIntegerCount + decodedExactIntegers)} unambiguous integer value(s) are reported with exact decimal text as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
           ]),
       ...(ambiguousNumberCount === 0
         ? []

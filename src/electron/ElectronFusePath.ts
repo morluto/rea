@@ -6,6 +6,7 @@ import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, sep } from "node:path";
 
 import { isPathWithinRoot } from "../domain/localPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
 const FRAMEWORK_NAME = "Electron Framework.framework";
 const BINARY_NAME = "Electron Framework";
@@ -205,7 +206,7 @@ const resolveInside = async (
     try {
       metadata = await lstat(absolute, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause)) return { kind: "absent" };
+      if (isMissingPathError(cause)) return { kind: "absent" };
       throw cause;
     }
     if (metadata.isSymbolicLink()) {
@@ -297,7 +298,7 @@ const requireRealDirectories = async (
     try {
       metadata = await lstat(current, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause))
+      if (isMissingPathError(cause))
         throw new ElectronFusePathFailure(
           "invalid_value",
           `Electron Framework binary was not found inside ${selectedPath}.`,
@@ -356,22 +357,24 @@ const frameworkRootOf = (path: string): string | null => {
 };
 
 const relativeInside = (root: string, path: string): string | null => {
+  // Windows accepts either separator in a caller-selected path; compare both
+  // sides in the platform form so a forward-slash spelling of the same file
+  // stays inside instead of reading as a symlink escape.
+  const platformRoot = root.split("/").join(sep);
+  const platformPath = path.split("/").join(sep);
   // Keep dot segments until resolveInside has followed preceding symlinks.
   // Lexical normalization would select a different file for link/../ paths.
-  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  if (!path.startsWith(prefix)) return null;
-  const value = path.slice(prefix.length);
+  const prefix = platformRoot.endsWith(sep)
+    ? platformRoot
+    : `${platformRoot}${sep}`;
+  if (!platformPath.startsWith(prefix)) return null;
+  const value = platformPath.slice(prefix.length);
   return value === "" ? null : value.split(sep).join("/");
 };
 
 /** Append known components without normalizing a caller-selected parent path. */
 const appendPath = (parent: string, ...segments: readonly string[]): string =>
   `${parent}${parent.endsWith(sep) ? "" : sep}${segments.join(sep)}`;
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));
 
 /**
  * Preserve a link target's terminal separator as a directory requirement.

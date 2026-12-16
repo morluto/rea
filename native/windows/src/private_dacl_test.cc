@@ -20,10 +20,10 @@ using AceMatch = std::pair<bool, bool>;
 
 rea::PrivateDaclTrusteeOutcome evaluate(
     rea::PrivateDaclReadback readback,
-    std::initializer_list<AceMatch> aces) {
+    std::initializer_list<AceMatch> aces, bool root = false) {
   rea::PrivateDaclTrusteeVerifier verifier(readback);
-  if (const auto countOutcome = verifier.verifyAceCount(); !countOutcome.ok)
-    return countOutcome;
+  if (const auto admission = verifier.verifyAdmission(root); !admission.ok)
+    return admission;
   for (const auto& [isUser, isSystem] : aces) {
     if (const auto step = verifier.observeAce(isUser, isSystem); !step.ok)
       return step;
@@ -32,7 +32,7 @@ rea::PrivateDaclTrusteeOutcome evaluate(
 }
 
 void testValidUserAndSystemPass() {
-  const auto forward = evaluate({true, 2, true, false}, {{true, false}, {false, true}});
+  const auto forward = evaluate({true, 2, true, false}, {{true, false}, {false, true}}, true);
   expect(forward.ok && forward.win32Code == 0 && forward.constraint.empty(),
          "current user + SYSTEM passes in forward order");
 
@@ -61,8 +61,17 @@ void testUnexpectedAceCountRefusals() {
   const auto absent = evaluate({false, 0, false, false}, {});
   expect(!absent.ok && absent.win32Code == rea::kPrivateDaclAccessDenied &&
              absent.constraint ==
-                 "Private DACL contains unexpected trustees; ace_count=absent protected=0 token_user_equals_system=0",
+                 "Private object requires a present DACL; ace_count=absent protected=0 token_user_equals_system=0",
          "null DACL reports ace_count=absent with ERROR_ACCESS_DENIED");
+}
+
+void testUnprotectedRootRefusal() {
+  const auto unprotected = evaluate({true, 2, false, false},
+                                    {{true, false}, {false, true}}, true);
+  expect(!unprotected.ok && unprotected.win32Code == rea::kPrivateDaclAccessDenied &&
+             unprotected.constraint ==
+                 "Private root DACL allows inheritance; ace_count=2 protected=0 token_user_equals_system=0",
+         "an unprotected root reports the observed protection state even with both required trustees");
 }
 
 void testUnrelatedPrincipalRefusal() {
@@ -98,6 +107,7 @@ void testMissingExpectedTrusteeRefusal() {
 int main() {
   testValidUserAndSystemPass();
   testUnexpectedAceCountRefusals();
+  testUnprotectedRootRefusal();
   testUnrelatedPrincipalRefusal();
   testMissingExpectedTrusteeRefusal();
   if (failures != 0) {

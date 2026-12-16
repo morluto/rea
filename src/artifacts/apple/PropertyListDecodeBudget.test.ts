@@ -4,13 +4,29 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { parsePlistXmlSource } from "../../native/parsers/plist.js";
 import { preflightPropertyListDecode } from "../../domain/apple/propertyListDecodeBudget.js";
 
+const NATIVE_DECODE_BUDGET_BYTES = 64 * 1024 * 1024;
+
+const expectDecodeBudgetRefusal = (source: Buffer, error: unknown): void => {
+  expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(error).toMatchObject({
+    resource: "memory",
+    reason: "plist representation exceeds the native plist decode budget",
+    reportedLimits: {
+      boundary: "plist-decode-bytes",
+      maximum: NATIVE_DECODE_BUDGET_BYTES,
+    },
+  });
+  expect(
+    preflightPropertyListDecode(source, Number.MAX_SAFE_INTEGER).estimatedBytes,
+  ).toBeGreaterThan(NATIVE_DECODE_BUDGET_BYTES);
+};
+
 const xmlPlist = (body: string): Buffer =>
   Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n${body}</plist>\n`,
   );
 
 it("refuses an XML plist whose DOM exceeds the native decode budget", () => {
-  // Real decode peaks near 110 MiB: about 1,100 bytes per element and text node.
   const parsed = parsePlistXmlSource(
     xmlPlist(`<array>\n${"<true/>\n".repeat(100_000)}</array>\n`),
   );
@@ -19,28 +35,25 @@ it("refuses an XML plist whose DOM exceeds the native decode budget", () => {
   expect(parsed.error.message).toContain("native plist decode budget");
 });
 
-// Saxes accepts any XML NameStartChar, and the DOM holds every element
-// before the plist decoder rejects an unknown tag.
 it.each(["é", "_", ":", "雪", "\u{1d4b3}"])(
   "refuses 100,000 elements whose names start with %s before building the DOM",
   (name) => {
-    const parsed = parsePlistXmlSource(
-      xmlPlist(`<array>${`<${name}/>`.repeat(100_000)}</array>`),
-    );
+    const source = xmlPlist(`<array>${`<${name}/>`.repeat(100_000)}</array>`);
+    const parsed = parsePlistXmlSource(source);
     if (parsed.ok) throw new Error("Expected a decode budget refusal");
-    expect(parsed.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expectDecodeBudgetRefusal(source, parsed.error);
   },
 );
 
 it("refuses text whose entity references exceed the decode budget", () => {
-  const parsed = parsePlistXmlSource(
-    xmlPlist(`<array><string>${"&amp;".repeat(1_000_000)}</string></array>`),
+  const source = xmlPlist(
+    `<array><string>${"&amp;".repeat(1_000_000)}</string></array>`,
   );
+  const parsed = parsePlistXmlSource(source);
   if (parsed.ok) throw new Error("Expected a decode budget refusal");
-  expect(parsed.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expectDecodeBudgetRefusal(source, parsed.error);
 });
 
-// Opaque sections hold literal ampersands, not references the parser expands.
 it.each([
   ["a CDATA string", `<string><![CDATA[${"&".repeat(1_000_000)}]]></string>`],
   ["a comment", `<!--${"&".repeat(1_000_000)}--><true/>`],
@@ -58,7 +71,6 @@ it("charges references only in text and attribute values", () => {
   const estimate = (body: string) =>
     preflightPropertyListDecode(xmlPlist(body), Number.MAX_SAFE_INTEGER)
       .estimatedBytes;
-  // Same length and nodes without any "&": only the three references differ.
   expect(estimate(mixed) - estimate(mixed.replaceAll("&", "x"))).toBe(3 * 64);
 });
 

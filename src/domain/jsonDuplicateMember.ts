@@ -1,3 +1,5 @@
+import { asRecord } from "../kernel/isRecord.js";
+
 /**
  * What a JSON parser in `src/` does when an object declares the same member
  * name more than once:
@@ -116,11 +118,6 @@ export const parseLastWinsJson = (
   reviver?: JsonReviver,
 ): unknown => JSON.parse(text, reviver) as unknown;
 
-const objectRecord = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
 const decimalMemberPrefix = String.raw`:[\t\r\n ]*-?\d+[.Ee]`;
 // A match inside a string can do extra scanning, but cannot hide a numeric member.
 const mayHaveDecimalMember = new RegExp(decimalMemberPrefix, "u");
@@ -132,7 +129,7 @@ class JsonNumberSourceCursor {
   #next: Record<string, unknown> | undefined;
 
   constructor(private readonly observation: JsonNumberObservation) {
-    this.#next = objectRecord(observation.root);
+    this.#next = asRecord(observation.root);
   }
 
   enter(object: boolean): void {
@@ -148,7 +145,7 @@ class JsonNumberSourceCursor {
     const owner = this.#objects.at(-1);
     if (owner === undefined) return;
     const value = owner[name];
-    this.#next = objectRecord(value);
+    this.#next = asRecord(value);
     if (name !== this.observation.name || typeof value !== "number") return;
     decimalMemberValue.lastIndex = end;
     const raw = decimalMemberValue.exec(source)?.[1];

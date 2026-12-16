@@ -18,6 +18,9 @@ it.each([
   // Overlapping declarations redact as one span, leaving no fragment between.
   ["secretable context", ["secret", "able", "table"], "[REDACTED] context"],
   ["secretsecret context", ["secret", "…", "REDACTED"], " context"],
+  // The marker's last character joins the following text to spell the
+  // declaration again, so nothing is kept.
+  ["x]zz", ["]z"], ""],
 ] as const)(
   "keeps declared literals out of replacement text: %s",
   (input, values, expected) => {

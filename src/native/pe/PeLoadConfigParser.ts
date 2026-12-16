@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -47,6 +48,7 @@ import {
   type PeLoadConfigRawField,
   type PeLoadConfigTls,
 } from "../../domain/native/peLoadConfig.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const PE_TLS_DIRECTORY = 9;
 const PE_LOAD_CONFIG_DIRECTORY = 10;
@@ -67,8 +69,6 @@ const optionalFileOffset = (lookup: () => number): number | null => {
 /** The parser-owned allowances an image can exhaust. */
 export const PE_LOAD_CONFIG_LIMITS = ["callbacks"] as const;
 export type PeLoadConfigLimit = (typeof PE_LOAD_CONFIG_LIMITS)[number];
-
-const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
 
 type DirectorySpan = PeLoadConfigTls["directory"];
 
@@ -115,17 +115,12 @@ const sectionIndex = (
     });
   }
   return (rva) => {
-    let low = 0;
-    let high = segments.length - 1;
-    let found: SectionSegment | undefined;
-    while (low <= high) {
-      const middle = (low + high) >>> 1;
-      const segment = segments[middle]!;
-      if (segment.start <= rva) {
-        found = segment;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
+    const index =
+      partitionPoint(
+        segments.length,
+        (middle) => segments[middle]!.start <= rva,
+      ) - 1;
+    const found = index < 0 ? undefined : segments[index];
     if (found === undefined || found.owners === 0) return null;
     if (found.owners > 1)
       throw new BinaryMappingFailure(

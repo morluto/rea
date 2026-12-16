@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { z } from "zod";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  type ResourceConstraintRecovery,
+} from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 
@@ -72,22 +76,14 @@ export const javaScriptTransferByteBudget = (
     Math.max(TRANSFER_BYTES, Math.floor(resultBudgetBytes / 8)),
   );
 
-/**
- * The record ceiling and the 2 GiB file maximum are fixed. The effective file
- * ceiling follows the parent offered result budget and can rise until that maximum.
- */
-export const javaScriptTransferCeilingRemediation = (
+/** Recovery for an effective file ceiling below the fixed maximum. */
+const effectiveTransferCeilingRemediation = (
   transferFileBytes: number | undefined,
 ): string => {
   const recordBytes = String(JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES);
   const maximumBytes = String(MAX_TRANSFER_BYTES);
   const fixed = `The ${recordBytes}-byte transfer record ceiling and the ${maximumBytes}-byte transfer file maximum have no runtime override. Raising max_heap_mb does not raise either fixed ceiling. A request that exceeds the record ceiling or that maximum fails the same way when repeated unchanged.`;
   const adjustable = `${JAVASCRIPT_PARENT_HEAP_NODE_OPTIONS} to raise the effective file ceiling up to ${maximumBytes} bytes. Selecting fewer source_paths can also raise this effective file allowance, because earlier retained results and the reserve for remaining sources reduce the offered budget. Neither change raises the record ceiling or the maximum.`;
-  if (
-    transferFileBytes !== undefined &&
-    transferFileBytes >= MAX_TRANSFER_BYTES
-  )
-    return `${fixed} The effective transfer file ceiling is the ${maximumBytes}-byte maximum. Selecting fewer source_paths does not raise the record ceiling or that maximum.`;
   const effective =
     transferFileBytes === undefined
       ? "The effective transfer file ceiling follows the parent offered result budget, which follows the CLI/MCP process heap, and can be lower than the maximum."
@@ -95,17 +91,60 @@ export const javaScriptTransferCeilingRemediation = (
   return `${fixed} ${effective} ${adjustable}`;
 };
 
-/** Reattach transfer recovery after a worker protocol frame drops remediation. */
-export const javaScriptForwardedTransferRemediation = (
+/**
+ * Recovery for the ceiling that refused a transfer. The record ceiling and the
+ * 2 GiB file maximum are fixed. Below that maximum the file ceiling follows the
+ * parent's offered result budget, which retained results and the parent heap
+ * determine, so it is measured exhaustion.
+ */
+const javaScriptTransferRecovery = (
+  recordBytes: number | undefined,
+  transferFileBytes: number | undefined,
+): ResourceConstraintRecovery => {
+  if (recordBytes !== undefined && recordBytes > FRAME_BYTES)
+    return fixedAllowanceOptions(
+      "The JavaScript transfer record allowance",
+      "bytes",
+      {
+        limit: FRAME_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Analyze a source whose largest single fact fits one record; raising max_heap_mb or the CLI/MCP process heap, or selecting fewer source_paths, does not admit this fact.",
+      },
+    );
+  if (
+    transferFileBytes !== undefined &&
+    transferFileBytes >= MAX_TRANSFER_BYTES
+  )
+    return fixedAllowanceOptions(
+      "The JavaScript transfer file allowance",
+      "bytes",
+      {
+        limit: MAX_TRANSFER_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Analyze a smaller source whose complete facts fit the file; raising max_heap_mb or the CLI/MCP process heap, or selecting fewer source_paths, does not raise this maximum.",
+      },
+    );
+  return {
+    measuredExhaustion: true,
+    remediationAction: effectiveTransferCeilingRemediation(transferFileBytes),
+  };
+};
+
+/** Reattach transfer recovery after a worker protocol frame drops it. */
+export const javaScriptForwardedTransferRecovery = (
   limits: Readonly<Record<string, JsonValue>> | null,
-): string | undefined => {
+): ResourceConstraintRecovery | undefined => {
+  const recordBytes = limits?.record_bytes;
   const transferFileBytes = limits?.transfer_file_bytes;
   if (
     typeof limits?.transfer_record_bytes !== "number" &&
     typeof transferFileBytes !== "number"
   )
     return undefined;
-  return javaScriptTransferCeilingRemediation(
+  return javaScriptTransferRecovery(
+    typeof recordBytes === "number" ? recordBytes : undefined,
     typeof transferFileBytes === "number" ? transferFileBytes : undefined,
   );
 };
@@ -150,9 +189,7 @@ const encodeTransferRecord = (
         record_bytes: size,
         transfer_bytes_at_least: previousBytes + size,
       },
-      {
-        remediationAction: javaScriptTransferCeilingRemediation(transferBytes),
-      },
+      javaScriptTransferRecovery(size, transferBytes),
     );
   return { line, size, kind: record.kind };
 };
@@ -169,6 +206,87 @@ function* moduleTransferRecords(
   for (const value of module.callables) yield { kind: "callable", value };
   for (const value of module.moduleLinks) yield { kind: "module-link", value };
 }
+
+function* projectionTransferRecords(
+  projection: JavaScriptSemanticFileProjection,
+): Generator<unknown> {
+  yield {
+    kind: "projection-header",
+    value: {
+      roots: projection.roots,
+      nodesTruncated: projection.nodesTruncated,
+      ...(projection.omittedUnknownOccurrences === undefined
+        ? {}
+        : {
+            omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
+          }),
+    },
+  };
+  for (const value of projection.evidenceContexts)
+    yield { kind: "evidence-context", value };
+  for (const value of projection.nodes) yield { kind: "node", value };
+  for (const value of projection.relations) yield { kind: "relation", value };
+  for (const value of projection.unknowns) {
+    const occurrences = projection.unknownEmissionCounts?.[value.unknown_id];
+    yield {
+      kind: "unknown",
+      value,
+      ...(occurrences === undefined ? {} : { occurrences }),
+    };
+  }
+  for (const value of projection.fingerprints)
+    yield { kind: "fingerprint", value };
+}
+
+const isModuleTransferKind = (kind: string): boolean =>
+  kind === "module-header" ||
+  kind === "scope" ||
+  kind === "binding" ||
+  kind === "callable" ||
+  kind === "module-link";
+
+/** Measure validated module and graph transfer rows using exact NDJSON framing without writing a file. */
+export const measureJavaScriptAnalysisTransfer = (
+  module: JavaScriptModuleSemanticIr | null,
+  projection: JavaScriptSemanticFileProjection | null,
+  transferBytes = MAX_TRANSFER_BYTES,
+): {
+  readonly moduleBytes: number;
+  readonly moduleRecords: number;
+  readonly graphBytes: number;
+  readonly graphRecords: number;
+} => {
+  assertTransferByteBudget(transferBytes);
+  let bytes = 0;
+  let moduleBytes = 0;
+  let moduleRecords = 0;
+  let graphBytes = 0;
+  let graphRecords = 0;
+  const countRecord = (input: unknown): void => {
+    const { size, kind } = encodeTransferRecord(input, bytes, transferBytes);
+    bytes += size;
+    if (isModuleTransferKind(kind)) {
+      moduleBytes += size;
+      moduleRecords += 1;
+    } else {
+      graphBytes += size;
+      graphRecords += 1;
+    }
+  };
+  const projectionRecords =
+    projection === null ? undefined : projectionTransferRecords(projection);
+  if (projectionRecords !== undefined) {
+    const first = projectionRecords.next();
+    if (!first.done) countRecord(first.value);
+  }
+  if (module !== null) {
+    for (const record of moduleTransferRecords(module)) countRecord(record);
+  }
+  if (projectionRecords !== undefined) {
+    for (const record of projectionRecords) countRecord(record);
+  }
+  return { moduleBytes, moduleRecords, graphBytes, graphRecords };
+};
 
 /** Measure actual validated module rows before allocating an unadmittable graph. */
 export const measureJavaScriptModuleTransfer = (
@@ -225,11 +343,7 @@ export const writeJavaScriptAnalysisTransfer = async (
     );
     bytes += size;
     records += 1;
-    if (
-      ["module-header", "scope", "binding", "callable", "module-link"].includes(
-        kind,
-      )
-    ) {
+    if (isModuleTransferKind(kind)) {
       moduleBytes += size;
       moduleRecords += 1;
     } else {
@@ -241,28 +355,11 @@ export const writeJavaScriptAnalysisTransfer = async (
     if (batchBytes >= BATCH_BYTES) await flush();
   };
   return withOwnedFileHandle(path, owner, {}, async () => {
-    await append({
-      kind: "projection-header",
-      value: {
-        roots: projection.roots,
-        nodesTruncated: projection.nodesTruncated,
-        ...(projection.omittedUnknownOccurrences === undefined
-          ? {}
-          : {
-              omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
-            }),
-      },
-    });
+    const projectionRecords = projectionTransferRecords(projection);
+    const first = projectionRecords.next();
+    if (!first.done) await append(first.value);
     for (const record of moduleTransferRecords(module)) await append(record);
-    for (const value of projection.evidenceContexts)
-      await append({ kind: "evidence-context", value });
-    for (const value of projection.nodes) await append({ kind: "node", value });
-    for (const value of projection.relations)
-      await append({ kind: "relation", value });
-    for (const value of projection.unknowns)
-      await append({ kind: "unknown", value });
-    for (const value of projection.fingerprints)
-      await append({ kind: "fingerprint", value });
+    for (const record of projectionRecords) await append(record);
     await flush();
     return {
       bytes,
@@ -276,16 +373,18 @@ export const writeJavaScriptAnalysisTransfer = async (
   });
 };
 
+type TransferRead<Projection> = {
+  readonly module: JavaScriptModuleSemanticIr;
+  readonly projection: Projection;
+};
+
 /** Decode producer records into realm-local, source-bound facts; sealing follows in the consumer. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
   source: Pick<JavaScriptArtifactFile, "path" | "sha256">,
   signal?: AbortSignal,
-): Promise<{
-  readonly module: JavaScriptModuleSemanticIr;
-  readonly projection: JavaScriptSemanticFileProjection;
-}>;
+): Promise<TransferRead<JavaScriptSemanticFileProjection>>;
 /** Validate the transfer while retaining only module facts when graph admission fails. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
@@ -293,10 +392,7 @@ export function readJavaScriptAnalysisTransfer(
   source: Pick<JavaScriptArtifactFile, "path" | "sha256">,
   signal: AbortSignal | undefined,
   capacity: JavaScriptSemanticProjectionCapacity | null,
-): Promise<{
-  readonly module: JavaScriptModuleSemanticIr;
-  readonly projection: JavaScriptSemanticFileProjection | null;
-}>;
+): Promise<TransferRead<JavaScriptSemanticFileProjection | null>>;
 export async function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
@@ -306,10 +402,7 @@ export async function readJavaScriptAnalysisTransfer(
     nodes: JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
     unknowns: JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM,
   },
-): Promise<{
-  readonly module: JavaScriptModuleSemanticIr;
-  readonly projection: JavaScriptSemanticFileProjection | null;
-}> {
+): Promise<TransferRead<JavaScriptSemanticFileProjection | null>> {
   if (
     capacity !== null &&
     [capacity.nodes, capacity.unknowns].some(
@@ -336,6 +429,7 @@ export async function readJavaScriptAnalysisTransfer(
   const nodes: JavaScriptSemanticFileProjection["nodes"][number][] = [];
   const relations: JavaScriptSemanticFileProjection["relations"][number][] = [];
   const unknowns: JavaScriptSemanticFileProjection["unknowns"][number][] = [];
+  const unknownEmissionCounts = new Map<string, number>();
   const fingerprints: JavaScriptSemanticFileProjection["fingerprints"][number][] =
     [];
   let projectionHeader:
@@ -356,6 +450,19 @@ export async function readJavaScriptAnalysisTransfer(
         `Duplicate JavaScript transfer ${kind} identity: ${identifier}`,
       );
     seen.add(identifier);
+  };
+  const retainUnknown = (
+    unknown: JavaScriptSemanticFileProjection["unknowns"][number],
+    occurrences: number | undefined,
+  ): void => {
+    retainIdentity("unknown", unknown.unknown_id);
+    if (capacity !== null && unknowns.length >= capacity.unknowns)
+      throw new TypeError(
+        "JavaScript transfer unknowns exceed the offered capacity",
+      );
+    unknowns.push(unknown);
+    if (occurrences !== undefined)
+      unknownEmissionCounts.set(unknown.unknown_id, occurrences);
   };
   let records = 0;
   let moduleBytes = 0;
@@ -492,12 +599,7 @@ export async function readJavaScriptAnalysisTransfer(
               relations.push(record.value);
               break;
             case "unknown":
-              retainIdentity(record.kind, record.value.unknown_id);
-              if (capacity !== null && unknowns.length >= capacity.unknowns)
-                throw new TypeError(
-                  "JavaScript transfer unknowns exceed the offered capacity",
-                );
-              unknowns.push(record.value);
+              retainUnknown(record.value, record.occurrences);
               break;
             case "fingerprint":
               retainIdentity(record.kind, record.value.fingerprint_id);
@@ -543,6 +645,13 @@ export async function readJavaScriptAnalysisTransfer(
             nodes,
             relations,
             unknowns,
+            ...(unknownEmissionCounts.size > 0
+              ? {
+                  unknownEmissionCounts: Object.fromEntries(
+                    unknownEmissionCounts,
+                  ),
+                }
+              : {}),
             fingerprints,
           }
         : null,

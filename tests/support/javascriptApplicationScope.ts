@@ -47,11 +47,6 @@ const closeRetainedScopes = async (
     throw new AggregateError(failures, "JavaScript test scope cleanup failed");
 };
 
-/**
- * Resolve per-file state by current Vitest `testPath`, re-registering `afterAll`
- * for each test file even in `isolate: false` projects (`mcp-boundary`,
- * `cli-boundary`) that share module state across files.
- */
 const ensureFileState = (
   testPath = expect.getState().testPath ?? "__default__",
   registerTeardown: (fn: () => Promise<void>) => void = afterAll,
@@ -80,11 +75,6 @@ const ensureFileState = (
   return state;
 };
 
-/**
- * Reuse one parked JavaScript worker per test file for uncancelled analyses,
- * matching production CLI/MCP session reuse while keeping any scope whose
- * cleanup failed in `state.retained` until a retry succeeds.
- */
 export const withReusableJavaScriptScopeForTest = <T>(
   operation: (scope: ArtifactResourceScope) => Promise<T>,
   hooks?: {
@@ -96,7 +86,6 @@ export const withReusableJavaScriptScopeForTest = <T>(
   const state = ensureFileState(hooks?.testPath, hooks?.registerTeardown);
   const run = async (): Promise<T> => {
     if (state.active === undefined && state.retained.size > 0) {
-      // Finish any previously failed cleanup before starting a replacement worker.
       await closeRetainedScopes(state);
     }
     let scope = state.active;
@@ -140,7 +129,6 @@ export const withReusableJavaScriptScopeForTest = <T>(
   return scheduled;
 };
 
-/** Read a fixture's nested containers with an awaited cleanup owner. */
 export const readJavaScriptArtifactFiles = (
   reader: ArtifactReader,
   snapshot: ArtifactInventorySnapshot,
@@ -151,7 +139,6 @@ export const readJavaScriptArtifactFiles = (
     readOwned(reader, snapshot, scope, signal, sourcePaths),
   );
 
-/** Run a JavaScript analysis with an awaited, test-owned artifact scope. */
 export const analyzeJavaScriptApplication = (
   input: unknown,
   options: Omit<JavaScriptApplicationOptions, "sourceAnalysis"> = {},
@@ -170,7 +157,14 @@ export const analyzeJavaScriptApplication = (
         }),
       );
 
-/** Reconstruct a fixture with an awaited, test-owned artifact scope. */
+export const analyzeJavaScriptFixture = async (root: string) => {
+  const result = await analyzeJavaScriptApplication({
+    input_path: root,
+  });
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
 export const reconstructJavaScriptArtifact = (
   rawInput: unknown,
   signal?: AbortSignal,

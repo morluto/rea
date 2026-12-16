@@ -1,3 +1,4 @@
+import { failNextLeaseRelease } from "../../../fixtures/ownedLease.js";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { waitFor } from "../../../support/testWait.js";
@@ -6,13 +7,14 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   access,
   chmod,
+  mkdir,
   readFile,
   readdir,
   rm,
   writeFile,
 } from "node:fs/promises";
 
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import { createAnalysisProfile } from "../../../../src/domain/analysisProfile.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
@@ -95,16 +97,30 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     expect((await f.client.close()).ok).toBe(true);
     for (const root of f.launcher.runtimeRoots)
-      await expect(access(root)).rejects.toThrow();
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 const profile = createAnalysisProfile(
   { id: "ghidra", name: "Ghidra", version: "12.1.4" },
   { checkpoint_test: true },
 );
+const writeCompanionDsym = async (targetPath: string, bytes: string) => {
+  const dwarf = join(
+    `${targetPath}.dSYM`,
+    "Contents",
+    "Resources",
+    "DWARF",
+    basename(targetPath),
+  );
+  await mkdir(dirname(dwarf), { recursive: true });
+  await writeFile(dwarf, bytes);
+};
+
 async function fixture(
   mode: ConstructorParameters<typeof GhidraFixtureLauncher>[0] = "checkpoint",
   bridgeMaxReplyBytes?: BridgeMaxReplyBytes,
+  companionBytes?: string,
+  checkpointing = true,
 ) {
   const root = await createTestTempDirectory("rea-checkpoint-lifecycle-");
   const targetPath = join(root, "target");
@@ -112,10 +128,23 @@ async function fixture(
   const sha256 = createHash("sha256")
     .update("source target bytes")
     .digest("hex");
+  const companionDsymSha256 =
+    companionBytes === undefined
+      ? null
+      : createHash("sha256").update(companionBytes).digest("hex");
+  if (companionBytes !== undefined)
+    await writeCompanionDsym(targetPath, companionBytes);
+  const selectedProfile =
+    companionDsymSha256 === null
+      ? profile
+      : createAnalysisProfile(profile.provider, {
+          ...profile.parameters,
+          companion_dsym_sha256: companionDsymSha256,
+        });
   const selection = await resolveGhidraCheckpoint(
     root,
     sha256,
-    profile,
+    selectedProfile,
     new ArtifactResourceScope(),
   );
   const launcher = new GhidraFixtureLauncher(mode);
@@ -124,9 +153,10 @@ async function fixture(
     launcher,
     targetPath,
     targetSha256: sha256,
+    companionDsymSha256,
     providerVersion: "12.1.4",
-    profileDigest: profile.digest,
-    checkpoint: selection,
+    profileDigest: selectedProfile.digest,
+    ...(checkpointing ? { checkpoint: selection } : {}),
     startupTimeoutMs: 10_000,
     ...(bridgeMaxReplyBytes === undefined ? {} : { bridgeMaxReplyBytes }),
   });
@@ -173,6 +203,81 @@ const rename = (client: GhidraClient) =>
   client.callTool("set_address_name", { address: "0x1000", name: "changed" });
 const programs = async (directory: string) =>
   (await readdir(directory)).filter((name) => name.endsWith(".gzf"));
+
+it.skipIf(process.platform === "win32")(
+  "starts with the companion dSYM committed by checkpoint selection",
+  async () => {
+    const f = await fixture("checkpoint", undefined, "committed companion");
+    expect((await f.client.start()).ok).toBe(true);
+    expect(f.client.checkpointRestore()).toBeNull();
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "refuses a companion dSYM added after checkpoint selection",
+  async () => {
+    const f = await fixture();
+    await writeCompanionDsym(f.targetPath, "companion added after selection");
+    const started = await f.client.start();
+    if (started.ok) throw new Error("Expected the changed companion to refuse");
+    expect(started.error.kind).toBe("checkpoint");
+    expect(started.error.message).toMatch(
+      /sibling dSYM changed after analysis profile selection/,
+    );
+    expect(f.launcher.processes).toHaveLength(0);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "refuses a companion dSYM added after the default analysis profile selection",
+  async () => {
+    const f = await fixture("checkpoint", undefined, undefined, false);
+    await writeCompanionDsym(f.targetPath, "companion added after selection");
+    const started = await f.client.start();
+    if (started.ok) throw new Error("Expected the changed companion to refuse");
+    expect(started.error.kind).toBe("start");
+    expect(started.error.message).toMatch(
+      /sibling dSYM changed after analysis profile selection/,
+    );
+    expect(f.launcher.processes).toHaveLength(0);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "starts an existing-project session without staging or admitting its sibling dSYM",
+  async () => {
+    const root = await createTestTempDirectory("rea-existing-project-dsym-");
+    const targetPath = join(root, "target");
+    await writeFile(targetPath, "source target bytes");
+    const sha256 = createHash("sha256")
+      .update("source target bytes")
+      .digest("hex");
+    await writeCompanionDsym(targetPath, "companion beside saved program");
+    const launcher = new GhidraFixtureLauncher("success", true);
+    launchers.push(launcher);
+    const client = new GhidraClient({
+      launcher,
+      targetPath,
+      targetSha256: sha256,
+      // The existing-project profile commits no companion digest: the saved
+      // Program is opened with -process instead of importing the snapshot.
+      companionDsymSha256: null,
+      existingProject: true,
+      providerVersion: "12.1.4",
+      profileDigest: profile.digest,
+      startupTimeoutMs: 10_000,
+    });
+    clients.push(client);
+    const started = await client.start();
+    if (!started.ok) throw started.error;
+    const runtimeRoot = launcher.runtimeRoots[0];
+    if (runtimeRoot === undefined) throw new Error("Expected one launch");
+    await expect(
+      access(join(runtimeRoot, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await client.close()).ok).toBe(true);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "saves completed initial analysis, leaves an unchanged checkpoint alone, and releases its lease",
@@ -403,7 +508,7 @@ it.skipIf(process.platform === "win32")(
     expect(refused.error.cleanupResources).toEqual([]);
     for (const launcher of launchers)
       for (const root of launcher.runtimeRoots)
-        await expect(access(root)).rejects.toThrow();
+        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     // A reopened session restores the winner's generation.
     const reopened = await peer(f);
     expect(reopened.selection.state.kind).toBe("retained");
@@ -423,27 +528,7 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     const manifest = join(f.selection.directory, "current.json");
     const published = await readFile(manifest, "utf8");
-    const leases = await vi.importActual<
-      typeof import("../../../../src/process/OwnedLease.js")
-    >("../../../../src/process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await leases.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     const refused = await stale.client.close();
     if (refused.ok) throw new Error("the stale save unexpectedly succeeded");
     // Still the refusal, with the lease failure reported beside it.
@@ -587,27 +672,7 @@ it.skipIf(process.platform === "win32")(
         );
         await writer.publish(await packed(f.root, "edited by another session"));
         // The late session's own publication lease then fails to release once.
-        const leases = await vi.importActual<
-          typeof import("../../../../src/process/OwnedLease.js")
-        >("../../../../src/process/OwnedLease.js");
-        vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-          const result = await leases.acquireOwnedLease(input);
-          if (!result.acquired) return result;
-          let failed = false;
-          return {
-            acquired: true,
-            lease: {
-              ...result.lease,
-              release: async () => {
-                if (!failed) {
-                  failed = true;
-                  throw new Error("controlled lease release failure");
-                }
-                await result.lease.release();
-              },
-            },
-          };
-        });
+        await failNextLeaseRelease();
         return analyzing.launch(session);
       },
     };
@@ -686,7 +751,9 @@ it.skipIf(process.platform === "win32").each([false, true])(
         const edited = join(f.root, "edited.gzf");
         await writeFile(edited, "edited by another session");
         await writer.publish(edited);
-        await expect(access(session.packedProgram!.path)).rejects.toThrow();
+        await expect(access(session.packedProgram!.path)).rejects.toMatchObject(
+          { code: "ENOENT" },
+        );
         return err(
           new GhidraLaunchError(
             "Ghidra checkpoint changed before its private import; reopen the target.",
@@ -836,10 +903,14 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     const manifestPath = join(f.selection.directory, "current.json");
     const before = await readFile(manifestPath, "utf8");
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const actual =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
@@ -897,9 +968,9 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     await expect(
       access(join(f.selection.directory, "current.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
     for (const root of f.launcher.runtimeRoots)
-      await expect(access(root)).rejects.toThrow();
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   },
 );
@@ -945,13 +1016,36 @@ it
         ),
       );
     const started = Date.now();
-    controller.abort(new Error("caller stopped waiting"));
+    const reason = new Error("caller stopped waiting");
+    controller.abort(reason);
     const [cancelled, closed] = await Promise.all([active, closing]);
     await restoreLeases();
     expect(Date.now() - started).toBeLessThan(10_000);
-    expect(cancelled).toMatchObject({ ok: false });
+    expect(cancelled).toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    if (cancelled.ok) throw new Error("request unexpectedly succeeded");
+    expect(cancelled.error.cause).toBe(reason);
     // The graceful close did not publish; the forced stop released the session.
-    expect(closed).toMatchObject({ ok: false });
+    expect(closed).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+    if (closed.ok) throw new Error("close unexpectedly succeeded");
+    // Once the save polls the lease, the cancelled checkpoint ends the close.
+    // An immediate stop may land before the export replies, and the forced
+    // stop then ends the pending export itself; either cause is correct.
+    const causes =
+      timing === "while the save polls the lease"
+        ? ["Analysis operation was cancelled: checkpoint_program"]
+        : [
+            "Analysis operation was cancelled: checkpoint_program",
+            "Ghidra close escalated to a forced stop",
+          ];
+    expect(causes).toContain(
+      closed.error.cause instanceof Error ? closed.error.cause.message : null,
+    );
     expect(
       JSON.parse(
         await readFile(join(f.selection.directory, "current.json"), "utf8"),
@@ -968,10 +1062,14 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const f = await fixture("checkpoint_hold_close_hang_tool");
     expect((await f.client.start()).ok).toBe(true);
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const controller = new AbortController();
     const active = f.client.callTool(
       "list_documents",
@@ -986,9 +1084,24 @@ it.skipIf(process.platform === "win32")(
     await f.launcher.checkpointHold.reached(closing, "final checkpoint");
     // The final checkpoint never answers either. The caller's cancellation
     // must escalate to a forced stop instead of queueing behind it.
-    controller.abort(new Error("caller stopped waiting"));
-    const [cancelled] = await Promise.all([active, closing]);
-    expect(cancelled).toMatchObject({ ok: false });
+    const reason = new Error("caller stopped waiting");
+    controller.abort(reason);
+    const [cancelled, closed] = await Promise.all([active, closing]);
+    expect(cancelled).toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    if (cancelled.ok) throw new Error("request unexpectedly succeeded");
+    expect(cancelled.error.cause).toBe(reason);
+    // The forced stop ended the close and left nothing owned behind.
+    expect(closed).toMatchObject({
+      ok: false,
+      error: { cleanupIncomplete: false, cleanupResources: [] },
+    });
+    if (closed.ok) throw new Error("close unexpectedly succeeded");
+    expect(closed.error.cause).toMatchObject({
+      message: "Ghidra close escalated to a forced stop",
+    });
     const child = f.launcher.processes[0]!;
     if (child.exitCode === null && child.signalCode === null)
       await once(child, "exit");

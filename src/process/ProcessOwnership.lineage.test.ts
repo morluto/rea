@@ -43,6 +43,23 @@ const nativeIdentity = (
   },
 });
 
+const detachedRunTokens =
+  (
+    detached: ProcessTableEntry,
+  ): NonNullable<ProcessOwnershipHost["runTokens"]> =>
+  async (rows) =>
+    new Map(
+      rows.map(({ pid }) => [
+        pid,
+        pid === detached.pid
+          ? { state: "unavailable" as const, reason: "token denied" }
+          : {
+              state: "readable" as const,
+              runId: pid === launcher.pid ? "run" : "foreign",
+            },
+      ]),
+    );
+
 it.each(
   [false, true].flatMap((native) =>
     ([undefined, "foreign"] as const).map((runId) => ({ native, runId })),
@@ -822,18 +839,7 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
       listProcesses: async () =>
         phase === "observing" ? [launcher, child, detached] : [],
       environment: async () => ({}),
-      runTokens: async (rows) =>
-        new Map(
-          rows.map(({ pid }) => [
-            pid,
-            pid === detached.pid
-              ? { state: "unavailable" as const, reason: "token denied" }
-              : {
-                  state: "readable" as const,
-                  runId: pid === launcher.pid ? "run" : "foreign",
-                },
-          ]),
-        ),
+      runTokens: detachedRunTokens(detached),
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(
@@ -865,8 +871,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
                       }
                     : nativeIdentity(row),
               ];
-            // This unrelated relation belongs to a new or unproven generation.
-            // It cannot disprove the old ancestry of the surviving descendant.
             return [
               row.pid,
               {
@@ -887,9 +891,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
     const lineage = await observeOwnedProcessLineage(ownership, host);
     const retained = evidenceOwner.candidates;
     phase = "omitted";
-    // The original ancestor has exited, but its replacement and detached
-    // descendant stay alive. Only the descendant remains in this run's scope.
-    // Losing that descendant would falsely certify cleanup from an empty table.
     await expect(
       cleanupOwnedProcessGroup(ownership, host),
     ).resolves.toMatchObject({
@@ -1119,18 +1120,7 @@ it.each(["absent", "zombie", "dead"] as const)(
       listProcesses: async () =>
         phase === "observing" ? [launcher, child, detached] : [replacement],
       environment: async () => ({}),
-      runTokens: async (rows) =>
-        new Map(
-          rows.map(({ pid }) => [
-            pid,
-            pid === detached.pid
-              ? { state: "unavailable" as const, reason: "token denied" }
-              : {
-                  state: "readable" as const,
-                  runId: pid === launcher.pid ? "run" : "foreign",
-                },
-          ]),
-        ),
+      runTokens: detachedRunTokens(detached),
       processIdentities: async (rows) => {
         identityReads += 1;
         return new Map(

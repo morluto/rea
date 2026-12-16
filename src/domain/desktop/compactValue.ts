@@ -39,13 +39,8 @@ export const previewWriter = (max: number) => {
   };
   const jsonString = (text: string): boolean => {
     if (!push('"')) return false;
-    for (let index = 0; index < text.length; index += 1) {
-      const code = text.codePointAt(index);
-      const width = code !== undefined && code > 0xffff ? 2 : 1;
-      const encoded = JSON.stringify(text.slice(index, index + width));
-      if (!push(encoded.slice(1, -1))) return false;
-      index += width - 1;
-    }
+    for (const character of text)
+      if (!push(JSON.stringify(character).slice(1, -1))) return false;
     return push('"');
   };
   const startTag = (

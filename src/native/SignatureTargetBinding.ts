@@ -147,7 +147,6 @@ export const withSignatureTarget = async (
         ),
         resource: root.path,
       };
-      let completed: InspectSignature | undefined;
       const finalized = await runOwned(
         async (): Promise<Result<InspectSignature, AnalysisError>> => {
           let binding: Result<SignatureTargetBinding, AnalysisError>;
@@ -182,10 +181,7 @@ export const withSignatureTarget = async (
           providerId: NATIVE_MACOS_PROVIDER_IDENTITY.id,
           operation: "inspect_signature",
           signal,
-          inspectPrimary: (primary) => {
-            if (primary.ok) completed = primary.value;
-          },
-          close: async () => {
+          close: async (primary) => {
             const cleanup = await resources.release(owner);
             if (cleanup.kind === "failed")
               throw signatureCleanupFailure(
@@ -193,7 +189,7 @@ export const withSignatureTarget = async (
                 [root.path],
                 cleanup.cause,
                 "cleanup",
-                completed,
+                primary.ok ? primary.value : undefined,
               );
           },
           cleanupLeases: [owner.lease],

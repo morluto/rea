@@ -10,13 +10,14 @@ export const zipMemberSize = (value: number | undefined): number | null =>
 export const isZipFileEntry = (entry: Entry): entry is FileEntry =>
   !entry.directory && "getData" in entry;
 
-/** Refuse expansion past the metadata budget before buffering more output. */
+export type ZipMemberBudgetExceeded = (required?: number) => Error;
+
 class BoundedUint8ArrayWriter extends Uint8ArrayWriter {
   readonly #budget: Budget;
 
   constructor(
     maximum: number,
-    private readonly exceeded: (required: number) => Error,
+    private readonly exceeded: ZipMemberBudgetExceeded,
   ) {
     super();
     this.#budget = new Budget(maximum);
@@ -29,19 +30,16 @@ class BoundedUint8ArrayWriter extends Uint8ArrayWriter {
   }
 
   override async writeUint8Array(array: Uint8Array): Promise<void> {
-    this.#budget.charge(array.length, () =>
-      this.exceeded(this.#budget.used + array.length),
-    );
+    this.#budget.charge(array.length, () => this.exceeded());
     await super.writeUint8Array(array);
   }
 }
 
-/** Bound the declared and emitted bytes of one buffered member. */
 export const readBoundedZipMember = (
   entry: FileEntry,
   signal: AbortSignal | undefined,
   maximum: number,
-  exceeded: (required: number) => Error,
+  exceeded: ZipMemberBudgetExceeded,
 ): Promise<Uint8Array> => {
   const declared = zipMemberSize(entry.uncompressedSize);
   if (declared !== null && declared > maximum) throw exceeded(declared);

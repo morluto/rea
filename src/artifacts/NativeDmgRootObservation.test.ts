@@ -2,14 +2,18 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "plist";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import {
   NativeDmgArtifactReader,
   type NativeDmgHost,
 } from "./NativeDmgArtifactReader.js";
-import { translateArtifactFailure } from "../resources/index.js";
+import {
+  ArtifactResourceScope,
+  translateArtifactFailure,
+} from "../resources/index.js";
+import { scanCanonicalWithMemberAccessInScope } from "./inventory/scanCanonical.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
 it.each(["same", "other", "missing-path", "no-path", "empty-group"] as const)(
@@ -119,3 +123,62 @@ it.each(["same", "other", "missing-path", "no-path", "empty-group"] as const)(
     expect(calls).not.toContain("detach");
   },
 );
+
+it("rejects a scoped DMG mount refusal with root facts instead of completing its consumer", async () => {
+  const root = await createTestTempDirectory("rea-dmg-scoped-refusal-");
+  const path = join(root, "image.dmg");
+  const bytes = Buffer.alloc(1024);
+  bytes.write("koly", bytes.length - 512, "ascii");
+  await writeFile(path, bytes);
+  const commands: string[] = [];
+  const host: NativeDmgHost = {
+    run: async (args) => {
+      commands.push(args[0] ?? "");
+      if (args[0] === "verify") return { stdout: "", exitCode: 0 };
+      if (args[0] === "info")
+        return { stdout: build({ images: [] }), exitCode: 0 };
+      if (args[0] === "attach")
+        return { stdout: "", stderr: "mount refused", exitCode: 1 };
+      throw new Error("Unexpected fixture command");
+    },
+  };
+  const scope = new ArtifactResourceScope();
+  const consume = vi.fn(async () => "consumed");
+  try {
+    await expect(
+      scanCanonicalWithMemberAccessInScope(
+        path,
+        { resourceScope: scope, retainRootSource: true },
+        consume,
+        () => new NativeDmgArtifactReader(path, {}, host),
+      ),
+    ).rejects.toMatchObject({
+      reason: "unavailable",
+      partialObservation: {
+        kind: "artifact-inventory",
+        inventory: {
+          manifest: {
+            root_sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+          coverage: { status: "unknown" },
+        },
+      },
+    });
+    expect(consume).not.toHaveBeenCalled();
+    expect(commands).not.toContain("detach");
+    expect(scope.hasPending).toBe(false);
+
+    const plain = join(root, "input.bin");
+    await writeFile(plain, "plain root");
+    expect(
+      await scanCanonicalWithMemberAccessInScope(
+        plain,
+        { resourceScope: scope, retainRootSource: true },
+        consume,
+      ),
+    ).toBe("consumed");
+    expect(consume).toHaveBeenCalledTimes(1);
+  } finally {
+    await scope.close();
+  }
+});

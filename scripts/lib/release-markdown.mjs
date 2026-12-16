@@ -32,6 +32,18 @@ function inlineFacts(tokens) {
       else if (text) parts.push({ text });
       if (token.type === "code_inline" || token.type === "html_inline")
         wording.push({ kind: token.type, content: token.content });
+      else if (token.type === "image")
+        wording.push({
+          kind: "image",
+          content: JSON.stringify([
+            token.attrGet("src"),
+            parser.renderer.renderInlineAsText(
+              token.children ?? [],
+              parser.options,
+              {},
+            ),
+          ]),
+        });
       else if (text) wording.push(text);
     }
   }

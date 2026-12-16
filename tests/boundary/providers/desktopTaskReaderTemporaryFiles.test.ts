@@ -100,13 +100,9 @@ print("REA " + json.dumps({"received": received.decode(), "socket": address,
 it.skipIf(process.platform === "win32")(
   "keeps Unix sockets usable in the nested local-export scratch layout",
   async () => {
-    // The host's Darwin ownership helper lives for the test process. Prepare it
-    // before selecting the reader's temporary root whose cleanup we assert.
     await prepareOwnedCommand();
     vi.stubEnv("TMPDIR", "/tmp");
     try {
-      // The runner resolves its folder, so budget the socket path from the
-      // canonical root (macOS /tmp is /private/tmp).
       const root = await realpath(await createTestTempDirectory("ipc-"));
       const length = process.platform === "darwin" ? 49 : 52;
       const inherited = join(
@@ -155,8 +151,10 @@ it.skipIf(process.platform === "win32")(
       expect(Buffer.byteLength(view.socket)).toBeLessThan(
         process.platform === "darwin" ? 104 : 108,
       );
-      await expect(access(owned)).rejects.toThrow();
-      await expect(access(view.socket)).rejects.toThrow();
+      await expect(access(owned)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(view.socket)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(await readdir(inherited)).toEqual([]);
       expect(await readFile(source, "utf8")).toBe("original document");
     } finally {
@@ -191,8 +189,10 @@ it.skipIf(process.platform === "win32")(
         JSON.stringify(lease),
       ]);
     }
-    await expect(access(report.scratch)).rejects.toThrow();
-    await expect(access(lease.path)).rejects.toThrow();
+    await expect(access(report.scratch)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(access(lease.path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -203,7 +203,6 @@ it.skipIf(process.platform === "win32")(
     const [python = "", ...argv] = readerCommand(reader, source, work);
     const { stdout } = await execute(python, argv, { env });
     const report = reportOf(stdout);
-    // The runner works in the named folder itself; its caller removes it.
     const owned = await realpath(work);
     expect(dirname(dirname(report.copy))).toBe(owned);
     expectOwnedTemporary(report, owned);

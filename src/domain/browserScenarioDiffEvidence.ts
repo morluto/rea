@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import type {
   BrowserScenarioCompleteness,
   BrowserScenarioCompletenessSection,
@@ -154,19 +155,15 @@ export const prepareScenarioEvents = (
   for (const { sequence: _sequence, step_index, ...event } of capture.events
     .items) {
     if ("transaction_id" in event) continue;
-    const events = eventsByStep.get(step_index) ?? [];
-    events.push(event);
-    eventsByStep.set(step_index, events);
+    appendToMapList(eventsByStep, step_index, event);
   }
   const nodes = scenarioNetworkTransactions(capture);
   const fingerprints = fingerprintScenarioNetworkTransactions(nodes, rules);
   const networkByStep = new Map<number, string[]>();
   for (const [index, node] of nodes.entries()) {
-    const step = networkByStep.get(node.step_index) ?? [];
     const fingerprint = fingerprints[index];
     if (fingerprint === undefined) throw new ScenarioNetworkFingerprintError();
-    step.push(fingerprint);
-    networkByStep.set(node.step_index, step);
+    appendToMapList(networkByStep, node.step_index, fingerprint);
   }
   for (const fingerprintsForStep of networkByStep.values())
     fingerprintsForStep.sort();

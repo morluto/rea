@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "plist";
 
+import { deepestDictionaryValue } from "../../tests/fixtures/keyedArchiveXmlNesting.js";
+
 import { PlistNestingLimitError } from "./apple/plistValue.js";
 import { parseXmlPropertyList as parseWithNumbers } from "./propertyListKeys.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "./xmlDocument.js";
@@ -216,20 +218,6 @@ it("preserves OpenStep compound keys that coerce to __proto__", () => {
   });
 });
 
-/** The single-member chain of a nested dictionary, down to its deepest value. */
-const deepestValue = (value: unknown): unknown => {
-  let cursor = value;
-  while (
-    cursor !== null &&
-    typeof cursor === "object" &&
-    !Array.isArray(cursor) &&
-    "k" in cursor
-  ) {
-    cursor = (cursor as Record<string, unknown>).k;
-  }
-  return cursor;
-};
-
 /** The single-member chain of a nested array, down to its deepest value. */
 const deepestEntry = (value: unknown): unknown => {
   let cursor = value;
@@ -300,7 +288,7 @@ it("refuses an XML plist past the syntax depth ceiling before the plist walk", (
 
 it("decodes XML property lists exactly at the projection nesting limit", () => {
   expect(
-    deepestValue(parseXmlPropertyList(nestedDictionaries(128)).value),
+    deepestDictionaryValue(parseXmlPropertyList(nestedDictionaries(128)).value),
   ).toBe("x");
   expect(deepestEntry(parseXmlPropertyList(nestedArrays(128)).value)).toBe("x");
   expect(

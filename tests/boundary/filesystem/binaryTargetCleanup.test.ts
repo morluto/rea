@@ -270,9 +270,6 @@ it("retries target and provider owners independently through the same MCP connec
       await nativeClose.call(this);
     });
   try {
-    // Opening a composed session checks only already-instantiated children.
-    // Invoke the selected operation to acquire the provider owner before the
-    // next target admission creates its independently retained descriptor.
     const acquired = await harness.client.callTool({
       name: "address_name",
       arguments: { address: "0x1000", document: "fixture" },

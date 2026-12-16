@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte } from "../../domain/printableAscii.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -17,8 +18,12 @@ import {
 } from "../../domain/native/kernelBuildConfig.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
-import { bufferByteSource, type ByteSource } from "../../domain/byteSource.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  bufferByteSource,
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 interface ByteSpan {
   readonly size: number;
@@ -31,9 +36,7 @@ const sourceSpan = (source: ByteSource): ByteSpan => ({
     if (offset < 0 || length <= 0 || offset >= source.size)
       return Buffer.alloc(0);
     const clamped = Math.min(length, source.size - offset);
-    if (source.prefix !== undefined && offset + clamped <= source.prefix.length)
-      return source.prefix.subarray(offset, offset + clamped);
-    const bytes = await source.readRange(offset, clamped);
+    const bytes = await readByteSourceSlice(source, offset, clamped);
     if (bytes.length !== clamped)
       throw new ArtifactReaderFailure(
         "integrity",
@@ -270,7 +273,6 @@ const inflateGzipMember = async (
   return { kind: "member", output, end: trailer + 8 };
 };
 
-const decoder = strictUtf8Decoder("strip-signature");
 /** C0 controls other than tab, LF and CR, plus DEL. */
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
@@ -285,7 +287,7 @@ const decodeText = async (
 ): Promise<string | null> => {
   let text: string;
   try {
-    text = decoder.decode(bytes);
+    text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return null;
   }
@@ -617,8 +619,6 @@ const absentBanner = (status: "absent" | "unknown"): Report["banner"] => ({
   trust: UNTRUSTED,
 });
 
-const isPrintable = (value: number): boolean => value >= 0x20 && value <= 0x7e;
-
 /**
  * Text up to and including `#` when the banner's `UTS_VERSION` lacks a build
  * number or a timestamp, otherwise null. Since Linux 6.1, kbuild compiles
@@ -696,7 +696,7 @@ const findBanner = async (
       let stopped = false;
       for (let i = 0; i < chunk.length; i += 1) {
         const byte = chunk[i] ?? 0;
-        if (!isPrintable(byte)) {
+        if (!isPrintableAsciiByte(byte)) {
           end += i;
           terminatorByte = byte;
           stopped = true;

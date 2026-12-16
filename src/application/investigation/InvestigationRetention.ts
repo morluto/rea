@@ -102,6 +102,7 @@ export const admitInvestigationRetention = (
             maximum_representation_bytes: maximumBytes,
           },
           {
+            measuredExhaustion: true,
             remediationAction:
               "Export the retained investigation and start a new investigation, or increase the parent Node process heap before starting it. Retention never evicts existing Evidence or Unknown history.",
           },

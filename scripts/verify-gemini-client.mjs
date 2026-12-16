@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -5,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { toolContract } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
@@ -13,7 +14,7 @@ import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -36,6 +37,14 @@ const { geminiUnsupportedLiteral } = await importVerifierSource(
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [{ toolContract }, { contractsForToolFamilies }] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolFamilies.js", [
+    "contractsForToolFamilies",
+  ]),
+]);
 const command = process.env.REA_VERIFY_GEMINI_COMMAND ?? "gemini";
 const mode = process.argv[2] ?? "call";
 // npm installs of Gemini CLI provide a JavaScript entry point; on Windows only a gemini.cmd shim reaches
@@ -50,7 +59,7 @@ assert(
   ["chat", "scoped-chat", "call"].includes(mode),
   "Usage: verify-gemini-client.mjs [chat|scoped-chat|call]",
 );
-const catalogFixture = clientCatalogFixture(mode);
+const catalogFixture = clientCatalogFixture(mode, contractsForToolFamilies);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-gemini-client-",
@@ -87,10 +96,7 @@ await withVerifierCleanup(async () => {
       mkdir(workspace),
       mkdir(join(profile, ".gemini"), { recursive: true }),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     await writeFile(join(lab, "system-settings.json"), "{}\n");
     await writeFile(join(lab, "system-defaults.json"), "{}\n");
     const environment = {
@@ -223,9 +229,7 @@ await withVerifierCleanup(async () => {
     expectedSkillBody = (frontmatter[2] ?? "").trim();
     assert(expectedSkillBody.length > 0);
 
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -303,6 +307,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");

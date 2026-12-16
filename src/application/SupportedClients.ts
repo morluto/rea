@@ -22,6 +22,7 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   type ClientRootFailure,
+  joinClientPath,
   vscodeUserDirectory,
   xdgConfigHomeOrDefault,
 } from "./ClientConfigRoots.js";
@@ -53,7 +54,6 @@ import {
   geminiSettings,
   devinDirectory,
   clineSettingsDirectory,
-  clineVscodeSettingsDirectory,
   zedLocation,
   mcporterLocation,
   MCPORTER_URL_FIELDS,
@@ -69,10 +69,12 @@ import {
   kiloLayeredLocation,
   kiloCandidatePaths,
   kiloDiscoveryPaths,
+  vibeLocation,
   MASTRA_CODE_CONFIGURATION_PATH,
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
+import type { ClientDeadline } from "./ClientDeadlines.js";
 /** One supported client configuration location. */
 export interface SetupClient {
   readonly name: string;
@@ -171,6 +173,8 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "muse"
+    | "vibe"
     | "unsupported";
 }
 
@@ -216,19 +220,12 @@ export interface ClientSystemPaths {
  * A user-scope location decided by which configuration layers exist, which
  * only an asynchronous probe can observe.
  */
-export interface ClientLayeredLocation {
-  readonly configPath: string;
+export interface ClientLayeredLocation extends Pick<
+  SetupClient,
+  "configPath" | "inlineConfiguration" | "readUpperLayers" | "readOnlyFiles"
+> {
   /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
-  readonly inlineConfiguration?: ClientInlineConfiguration;
-  /** Reads file-backed upper layers again, since they can change after selection. */
-  readonly readUpperLayers?: (
-    resources?: ArtifactResourceScope,
-  ) => Promise<
-    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
-  >;
-  /** Files no write target may reach, whether or not they exist yet. */
-  readonly readOnlyFiles?: readonly string[];
 }
 
 /** One resolved configuration location and its detection evidence. */
@@ -285,6 +282,12 @@ export interface ClientDefinitionBase {
   readonly name: string;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly displayName: string;
+  /**
+   * Deadlines this client applies to REA's server, from its own source or
+   * documentation. Setup and doctor derive every timeout decision from them;
+   * a client without verified facts has none.
+   */
+  readonly deadlines?: readonly ClientDeadline[];
   readonly mcpAdd?: McpAddExposure;
   readonly discoveryPaths?: (context: ClientPathContext) => readonly string[];
   readonly registrationOwner?: string;
@@ -297,6 +300,12 @@ export interface ClientDefinitionBase {
   readonly readOnlyLowerLayers?: true;
   readonly format: NonNullable<SetupClient["format"]>;
   readonly quitBeforeSetup?: boolean;
+  /**
+   * On macOS the client starts MCP servers through a helper that disclaims TCC
+   * responsibility, so macOS attributes their Apple Events to REA's runtime
+   * rather than to the client.
+   */
+  readonly disclaimsMcpServerTccResponsibility?: true;
   readonly zcodeFallbackPath?: (context: ClientPathContext) => string;
   readonly skillPath?: ClientPath;
   readonly configPaths?: (context: ClientPathContext) => readonly string[];
@@ -325,10 +334,15 @@ const traeUserDirectory = ({
   env,
 }: ClientPathContext): string => {
   if (platform === "win32")
-    return join(windowsAppDataRoots(home, env).roaming, "Trae", "User");
+    return joinClientPath(
+      windowsAppDataRoots(home, env).roaming,
+      platform,
+      "Trae",
+      "User",
+    );
   if (platform === "darwin")
-    return join(home, "Library", "Application Support", "Trae", "User");
-  return join(xdgConfigHomeOrDefault({ home, env }), "Trae", "User");
+    return posix.join(home, "Library", "Application Support", "Trae", "User");
+  return posix.join(xdgConfigHomeOrDefault({ home, env }), "Trae", "User");
 };
 
 /** Windows packaging decides which file Claude Desktop reads; see its resolver. */
@@ -339,10 +353,10 @@ const claudeDesktopLocation = (
     return resolveWindowsClaudeDesktopLocation(context.home, context.env);
   const directory =
     context.platform === "linux"
-      ? join(xdgConfigHomeOrDefault(context), "Claude")
-      : join(context.home, "Library", "Application Support", "Claude");
+      ? posix.join(xdgConfigHomeOrDefault(context), "Claude")
+      : posix.join(context.home, "Library", "Application Support", "Claude");
   return ok({
-    configPath: join(directory, "claude_desktop_config.json"),
+    configPath: posix.join(directory, "claude_desktop_config.json"),
     markerPath: directory,
   });
 };
@@ -530,9 +544,11 @@ export const registrationPersistenceDetail = (
   const packageDetail =
     msix === undefined
       ? undefined
-      : client.configPath === msix.privateConfigPath
-        ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this package-private file instead of ${msix.appDataConfigPath}.`
-        : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${msix.privateConfigPath}.`;
+      : client.configPath === msix.dataConfigPath
+        ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which keeps its data in ${dirname(msix.dataConfigPath)} and reads this file instead of ${msix.privateConfigPath} or ${msix.appDataConfigPath}.`
+        : client.configPath === msix.privateConfigPath
+          ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this package-private file instead of ${msix.appDataConfigPath}.`
+          : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${msix.privateConfigPath}.`;
   const quitDetail =
     client.quitBeforeSetup === true
       ? `Quit ${name} fully before approving; closing its window is not enough. A running ${name} can rewrite this file from memory and drop the registration. Start it again after setup.`
@@ -541,6 +557,18 @@ export const registrationPersistenceDetail = (
     (detail): detail is string => detail !== undefined,
   );
   return details.length === 0 ? undefined : details.join(" ");
+};
+
+/**
+ * What a person must do before approving a change to this client's file, in
+ * plain words; the action detail keeps the full explanation.
+ */
+export const quitBeforeSetupPrerequisite = (
+  client: Pick<SetupClient, "name" | "displayName" | "quitBeforeSetup">,
+): string | undefined => {
+  if (client.quitBeforeSetup !== true) return undefined;
+  const name = client.displayName ?? client.name;
+  return `Quit ${name} fully before you approve (closing its window isn't enough), then start it again after setup.`;
 };
 
 /**
@@ -568,12 +596,17 @@ export const registrationWriteBlocker = (
   if (msix === undefined || msix.processView === "direct") return undefined;
   const name = client.displayName ?? client.name;
   if (msix.processView === "redirected")
-    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
-  // Registration writes the configuration the app reads; uninstall cleans both files.
+    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.dataConfigPath ?? msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
+  // Registration writes the configuration the app reads; uninstall cleans every file it can read.
+  const readable = [
+    ...(msix.dataConfigPath === undefined ? [] : [msix.dataConfigPath]),
+    msix.privateConfigPath,
+    msix.appDataConfigPath,
+  ];
   const manualEdit =
     operation !== "uninstall"
       ? `Add REA's entry to ${client.configPath} by hand`
-      : `Remove REA's entry by hand from each of ${msix.privateConfigPath} and ${msix.appDataConfigPath} that has one`;
+      : `Remove REA's entry by hand from each of ${readable.slice(0, -1).join(", ")} and ${readable.at(-1) ?? ""} that has one`;
   return `REA cannot tell whether ${name}'s MSIX package ${msix.packageFamilyName} started this process, because no private file under ${dirname(dirname(msix.privateConfigPath))} could be compared with ${dirname(dirname(msix.appDataConfigPath))}, and a ${name} that started it would overwrite the change from memory. ${manualEdit} while ${name} is fully quit, or rerun ${operation} from a terminal that ${name} did not start once REA can compare a private file there.`;
 };
 
@@ -598,7 +631,16 @@ const defineClient = <const Definition extends ClientDefinitionInput>(
 };
 
 const cortexConfigPath = (context: ClientPathContext): string =>
-  join(devinDirectory(context), "mcp_config.json");
+  joinClientPath(devinDirectory(context), context.platform, "mcp_config.json");
+
+const typeAndUrlMcpConnection = {
+  kind: "flat",
+  fields: ["type", "url"],
+  stdio: [
+    { kind: "optional-enum", field: "type", values: ["stdio"] },
+    { kind: "present", field: "url" },
+  ],
+} as const satisfies ClientRegistrationConnectionProfile;
 
 const cortexMcpConnection = {
   kind: "flat",
@@ -613,19 +655,50 @@ const cortexMcpConnection = {
 const windsurfDiscoveryDirectory = ({ home }: ClientPathContext): string =>
   join(home, ".codeium", "windsurf");
 
+/** Every Cline client resolves `timeout` through one shared module. */
+const CLINE_DEADLINES = [
+  {
+    covers: "tool_call",
+    settings: [{ key: "timeout", unit: "seconds" }],
+    defaultMs: 60_000,
+    maximumMs: 3_600_000,
+    progressResets: "unknown",
+    source:
+      "cline/cline sdk/packages/shared/src/mcp.ts: DEFAULT_MCP_TIMEOUT_SECONDS = 60, clamped to 1-3600",
+  },
+] as const satisfies readonly ClientDeadline[];
+
+const clineEditorClient = <
+  const Name extends string,
+  const DisplayName extends string,
+>(
+  name: Name,
+  displayName: DisplayName,
+  editor: string,
+) => {
+  const markerPath = clineSettingsDirectory(editor);
+  return defineClient({
+    name,
+    deadlines: CLINE_DEADLINES,
+    registrationConnection: { kind: "cline" },
+    displayName,
+    configPath: (context: ClientPathContext) =>
+      joinClientPath(
+        markerPath(context),
+        context.platform,
+        "cline_mcp_settings.json",
+      ),
+    markerPath,
+    format: "json",
+  });
+};
+
 /** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "claude_code",
     mcpAdd: { projectPaths: [".mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Claude Code",
     skillPath: (context: ClientPathContext) =>
       join(claudeCodeMarkerDirectory(context), "skills"),
@@ -645,10 +718,34 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Claude Desktop",
     location: claudeDesktopLocation,
     quitBeforeSetup: true,
+    // Observed on macOS: Contents/Helpers/disclaimer --pgroup -- <server>.
+    disclaimsMcpServerTccResponsibility: true,
     format: "json",
   }),
   defineClient({
     name: "codex",
+    deadlines: [
+      {
+        covers: "startup",
+        // Codex reads seconds when present, otherwise milliseconds. Its
+        // built-in value has changed between releases, so none is recorded.
+        settings: [
+          { key: "startup_timeout_sec", unit: "seconds" },
+          { key: "startup_timeout_ms", unit: "milliseconds" },
+        ],
+        progressResets: "unknown",
+        source:
+          "https://developers.openai.com/codex/config-reference/#mcp_servers",
+      },
+      {
+        covers: "tool_call",
+        settings: [{ key: "tool_timeout_sec", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: "unknown",
+        source:
+          "openai/codex codex-rs/codex-mcp/src/rmcp_client.rs: DEFAULT_TOOL_TIMEOUT = 300 s",
+      },
+    ],
     mcpAdd: { projectPaths: [".codex/config.toml"] },
     registrationConnection: {
       kind: "flat",
@@ -664,14 +761,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "cursor",
     mcpAdd: { projectPaths: [".cursor/mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Cursor",
     configPath: [".cursor", "mcp.json"],
     markerPath: [".cursor"],
@@ -693,6 +783,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     // Cline discovers the shared ~/.agents/skills directory. Keep REA's
     // existing shared destination instead of managing another skill copy.
     name: "cline",
+    deadlines: CLINE_DEADLINES,
     mcpAdd: {},
     registrationConnection: { kind: "cline" },
     displayName: "Cline CLI",
@@ -714,6 +805,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "gemini_cli",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "milliseconds" }],
+        defaultMs: 600_000,
+        progressResets: "unknown",
+        source:
+          "google-gemini/gemini-cli packages/core/src/tools/mcp-client.ts: MCP_DEFAULT_TIMEOUT_MSEC = 10 min",
+      },
+    ],
     mcpAdd: { aliases: ["gemini"], projectPaths: [".gemini/settings.json"] },
     registrationConnection: {
       kind: "flat",
@@ -725,23 +826,37 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Gemini CLI",
     geminiSettings,
-    configPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".gemini", "settings.json"),
-    markerPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".gemini"),
+    configPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(
+        env.GEMINI_CLI_HOME || home,
+        platform,
+        ".gemini",
+        "settings.json",
+      ),
+    markerPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(env.GEMINI_CLI_HOME || home, platform, ".gemini"),
     // Antigravity keeps its configuration under the same .gemini directory,
     // so the directory alone does not show Gemini CLI. Its own settings,
     // trusted-folder records and session state do.
     discoveryPaths: (context: ClientPathContext) => {
-      const root = join(context.env.GEMINI_CLI_HOME || context.home, ".gemini");
+      const root = joinClientPath(
+        context.env.GEMINI_CLI_HOME || context.home,
+        context.platform,
+        ".gemini",
+      );
       return [
-        join(root, "settings.json"),
+        joinClientPath(root, context.platform, "settings.json"),
         geminiSettings(context).trustedFoldersPath,
-        join(root, "tmp"),
+        joinClientPath(root, context.platform, "tmp"),
       ];
     },
-    skillPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".agents", "skills"),
+    skillPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(
+        env.GEMINI_CLI_HOME || home,
+        platform,
+        ".agents",
+        "skills",
+      ),
     format: "json",
   }),
   defineClient({
@@ -794,6 +909,17 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "antigravity",
+    deadlines: [
+      {
+        // A positive value replaces both the 180 s tool-call and the 300 s
+        // connection limit.
+        covers: "startup_and_tool_call",
+        settings: [{ key: "timeoutSeconds", unit: "seconds" }],
+        defaultMs: 180_000,
+        progressResets: "unknown",
+        source: "https://antigravity.google/docs/mcp",
+      },
+    ],
     mcpAdd: {
       projectPaths: [".agents/mcp_config.json"],
       verifyEffectiveProject: true,
@@ -829,7 +955,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "GitHub Copilot",
     configPath: (context: ClientPathContext) =>
-      join(copilotDirectory(context), "mcp-config.json"),
+      joinClientPath(
+        copilotDirectory(context),
+        context.platform,
+        "mcp-config.json",
+      ),
     markerPath: copilotDirectory,
     discoveryPaths: (context) => [
       copilotDirectory(context),
@@ -842,7 +972,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: { kind: "commandcode" },
     displayName: "Command Code",
     configPath: (context: ClientPathContext) =>
-      join(commandCodeDirectory(context), "mcp.json"),
+      joinClientPath(
+        commandCodeDirectory(context),
+        context.platform,
+        "mcp.json",
+      ),
     markerPath: commandCodeDirectory,
     format: "commandcode",
   }),
@@ -865,6 +999,20 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "kimi",
+    deadlines: [
+      {
+        covers: "startup",
+        settings: [{ key: "startupTimeoutMs", unit: "milliseconds" }],
+        progressResets: "unknown",
+        source: "Kimi Code MCP configuration documentation",
+      },
+      {
+        covers: "tool_call",
+        settings: [{ key: "toolTimeoutMs", unit: "milliseconds" }],
+        progressResets: "unknown",
+        source: "Kimi Code MCP configuration documentation",
+      },
+    ],
     mcpAdd: { aliases: ["kimi"], projectPaths: [".kimi-code/mcp.json"] },
     registrationConnection: {
       kind: "flat",
@@ -897,7 +1045,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "VS Code (Local harness)",
     registrationApplicability: true,
     configPath: (context: ClientPathContext) =>
-      join(vscodeUserDirectory(context), "mcp.json"),
+      joinClientPath(
+        vscodeUserDirectory(context),
+        context.platform,
+        "mcp.json",
+      ),
     markerPath: vscodeUserDirectory,
     format: "vscode",
   }),
@@ -911,7 +1063,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Trae",
     skillPath: [".trae", "skills"],
     configPath: (context: ClientPathContext) =>
-      join(traeUserDirectory(context), "mcp.json"),
+      joinClientPath(traeUserDirectory(context), context.platform, "mcp.json"),
     markerPath: traeUserDirectory,
     format: "json",
   }),
@@ -937,6 +1089,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "grok_build",
+    deadlines: [
+      {
+        covers: "startup",
+        settings: [{ key: "startup_timeout_sec", unit: "seconds" }],
+        progressResets: "unknown",
+        source: "https://docs.x.ai/build/features/mcp-servers",
+      },
+    ],
     mcpAdd: { aliases: ["grok"], projectPaths: [".grok/config.toml"] },
     registrationConnection: {
       kind: "flat",
@@ -959,7 +1119,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "OMP",
     configPath: (context: ClientPathContext) => {
       const directory = ompAgentDirectory(context);
-      return directory.ok ? ok(join(directory.value, "mcp.json")) : directory;
+      return directory.ok
+        ? ok(joinClientPath(directory.value, context.platform, "mcp.json"))
+        : directory;
     },
     markerPath: ompAgentDirectory,
     format: "omp",
@@ -983,7 +1145,9 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Pi",
     configPath: (context: ClientPathContext) =>
-      (context.platform === "win32" ? win32 : { join }).join(
+      // piAgentDirectory already normalizes overrides (including relative ones)
+      // for the target platform, so join mcp.json with the target rules too.
+      (context.platform === "win32" ? win32 : posix).join(
         piAgentDirectory(context),
         "mcp.json",
       ),
@@ -993,6 +1157,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "hermes",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: "unknown",
+        source:
+          "NousResearch/hermes-agent tools/mcp/common.py: _DEFAULT_TOOL_TIMEOUT = 300, per-server mcp_servers.<name>.timeout",
+      },
+    ],
     mcpAdd: { aliases: ["hermes-agent"] },
     registrationConnection: {
       kind: "flat",
@@ -1036,14 +1210,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       aliases: ["droid", "factory"],
       projectPaths: [".factory/mcp.json"],
     },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Factory Droid",
     skillPath: (context: ClientPathContext) =>
       join(factoryDirectory(context), "skills"),
@@ -1054,14 +1221,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "zcode",
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     zcodeFallbackPath: ({ home }: ClientPathContext) =>
       join(home, ".agents", "mcp.json"),
     displayName: "ZCode",
@@ -1075,6 +1235,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "dsh",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "toolCallTimeoutMs", unit: "milliseconds" }],
+        defaultMs: 60_000,
+        progressResets: "unknown",
+        source:
+          "@deepseek-ai/dsh-mcp-client: a 60000 ms tool-call default without toolCallTimeoutMs",
+      },
+    ],
     registrationConnection: {
       kind: "flat",
       fields: ["url"],
@@ -1091,14 +1261,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "freebuff",
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "FreeBuff",
     // FreeBuff discovers personal skills in the shared user agents directory.
     skillPath: ({ home }: ClientPathContext) => join(home, ".agents", "skills"),
@@ -1114,75 +1277,22 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     sharedRegistration: true,
     format: "json",
   }),
-  defineClient({
-    name: "cline_vscode",
+  {
+    ...clineEditorClient("cline_vscode", "Cline VS Code extension", "Code"),
     mcpAdd: { aliases: ["cline-vscode"] },
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline VS Code extension",
-    configPath: (context: ClientPathContext) =>
-      join(clineVscodeSettingsDirectory(context), "cline_mcp_settings.json"),
-    markerPath: clineVscodeSettingsDirectory,
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_vscode_insiders",
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VS Code Insiders",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Code - Insiders")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Code - Insiders"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_vscodium",
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VSCodium",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("VSCodium")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("VSCodium"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_cursor",
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Cursor",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Cursor")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Cursor"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_windsurf",
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Windsurf",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Windsurf")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Windsurf"),
-    format: "json",
-  }),
+  },
+  clineEditorClient(
+    "cline_vscode_insiders",
+    "Cline in VS Code Insiders",
+    "Code - Insiders",
+  ),
+  clineEditorClient("cline_vscodium", "Cline in VSCodium", "VSCodium"),
+  clineEditorClient("cline_cursor", "Cline in Cursor", "Cursor"),
+  clineEditorClient("cline_windsurf", "Cline in Windsurf", "Windsurf"),
   defineClient({
     name: "kiro",
     mcpAdd: { aliases: ["kiro"], projectPaths: [".kiro/settings/mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     // The IDE, CLI and web clients share the user file.
     displayName: "Kiro",
     location: kiroLocation,
@@ -1206,6 +1316,17 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "zed",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 60_000,
+        maximumMs: 600_000,
+        progressResets: "unknown",
+        source:
+          "zed-industries/zed crates/settings_content/src/project.rs (timeout defaults to 60 s); crates/project/src/context_server_store.rs MAX_TIMEOUT_SECS = 600",
+      },
+    ],
     mcpAdd: { projectPaths: [".zed/settings.json"] },
     registrationConnection: {
       kind: "flat",
@@ -1276,7 +1397,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Junie",
     location: junieLocation,
     junieSettings: (context: ClientPathContext, { markerPath }) => ({
-      userConfigPath: join(markerPath, "config.json"),
+      userConfigPath: joinClientPath(
+        markerPath,
+        context.platform,
+        "config.json",
+      ),
       ...(context.env.JUNIE_MCP_DEFAULT_LOCATIONS === undefined
         ? {}
         : { mcpDefaultLocations: context.env.JUNIE_MCP_DEFAULT_LOCATIONS }),
@@ -1293,6 +1418,16 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "goose",
+    deadlines: [
+      {
+        covers: "tool_call",
+        settings: [{ key: "timeout", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: false,
+        source:
+          "aaif-goose/goose crates/goose/src/config/extensions.rs: DEFAULT_EXTENSION_TIMEOUT = 300, a fixed per-call timer",
+      },
+    ],
     mcpAdd: {},
     registrationConnection: {
       kind: "flat",
@@ -1324,6 +1459,57 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kilo",
   }),
   defineClient({
+    name: "muse",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["type", "transport", "url"],
+      stdio: [
+        { kind: "optional-enum", field: "type", values: ["stdio"] },
+        {
+          kind: "optional-enum",
+          field: "transport",
+          values: ["stdio"],
+          preserveOnRewrite: false,
+        },
+        { kind: "present", field: "url" },
+        {
+          kind: "all",
+          conditions: [
+            { kind: "present", field: "type" },
+            { kind: "present", field: "transport" },
+          ],
+        },
+      ],
+    },
+    displayName: "Muse Code",
+    mcpAdd: { aliases: ["muse-code"], projectPaths: [".mcp.json"] },
+    // Muse Code documents only the XDG location: `$XDG_CONFIG_HOME/muse/settings.json`,
+    // defaulting to `~/.config/muse/settings.json`. Its settings carry `schema_version`,
+    // which the writer preserves.
+    configPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse", "settings.json"),
+    markerPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse"),
+    format: "muse",
+  }),
+  defineClient({
+    // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills
+    // directory (as well as ~/.vibe/skills). Keep REA's existing shared
+    // destination instead of managing another skill copy.
+    name: "vibe",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["url"],
+      stdio: [
+        { kind: "required-enum", field: "transport", values: ["stdio"] },
+        { kind: "present", field: "url" },
+      ],
+    },
+    displayName: "Mistral Vibe CLI",
+    location: vibeLocation,
+    format: "vibe",
+  }),
+  defineClient({
     name: "grok_bot",
     registrationConnection: {
       kind: "unavailable",
@@ -1340,6 +1526,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
 export type SupportedClientName =
   (typeof SUPPORTED_CLIENT_DEFINITIONS)[number]["name"];
 
+const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
+const definitionsByName: ReadonlyMap<string, ClientDefinition> = new Map(
+  definitions.map((definition) => [definition.name, definition]),
+);
+
+export const clientDisplayName = (id: string): string =>
+  definitionsByName.get(id)?.displayName ?? id;
+
 /** One client's row, for selection surfaces such as `rea mcp add` that project it. */
 export const supportedClientDefinition = (
   name: SupportedClientName,
@@ -1347,11 +1541,31 @@ export const supportedClientDefinition = (
   ClientDefinition,
   "name" | "displayName" | "format" | "registrationProfile" | "mcpAdd"
 > => {
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
-  const definition = definitions.find((candidate) => candidate.name === name);
+  const definition = definitionsByName.get(name);
   if (definition === undefined)
     throw new Error(`No supported client definition for ${name}`);
   return definition;
+};
+
+/** The deadlines a client's definition declares; none for an unknown client. */
+export const clientDeadlines = (
+  client: Pick<SetupClient, "name">,
+): readonly ClientDeadline[] =>
+  definitionsByName.get(client.name)?.deadlines ?? [];
+
+/**
+ * The display name of a client whose MCP servers macOS holds responsible for
+ * their own Apple Events, or undefined when the client keeps that responsibility.
+ */
+export const tccDisclaimingClientDisplayName = (
+  name: string,
+): string | undefined => {
+  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
+  return definitions.find(
+    (definition) =>
+      definition.name === name &&
+      definition.disclaimsMcpServerTccResponsibility === true,
+  )?.displayName;
 };
 
 /**
@@ -1460,22 +1674,23 @@ export const supportedClients = (
   only?: SupportedClientName,
 ): readonly SetupClient[] => {
   const context = { home, platform, env, systemPaths };
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
-  const selected =
-    only === undefined
-      ? definitions
-      : definitions.filter(({ name }) => name === only);
-  return selected.map((definition) => {
+  const describe = (definition: ClientDefinition): SetupClient => {
+    const pathErrorRow = (
+      configPath: string,
+      configPathError: string,
+    ): SetupClient => ({
+      name: definition.name,
+      registrationProfile: definition.registrationProfile,
+      displayName: definition.displayName,
+      format: definition.format,
+      configPath,
+      configPathError,
+    });
     try {
       const location = resolveLocation(definition, context);
       if (!location.ok)
         return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: location.error.path,
-          configPathError: location.error.message,
+          ...pathErrorRow(location.error.path, location.error.message),
           ...(location.error.msixPackage === undefined
             ? {}
             : { msixPackage: location.error.msixPackage }),
@@ -1489,14 +1704,7 @@ export const supportedClients = (
             )
           : undefined;
       if (kiroAgents !== undefined && !kiroAgents.ok)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: kiroAgents.error.path,
-          configPathError: kiroAgents.error.detail,
-        };
+        return pathErrorRow(kiroAgents.error.path, kiroAgents.error.detail);
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
@@ -1569,25 +1777,17 @@ export const supportedClients = (
       };
     } catch (cause: unknown) {
       if (cause instanceof HermesClientPathError)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: cause.path,
-          configPathError: cause.message,
-        };
+        return pathErrorRow(cause.path, cause.message);
       if (definition.name !== "pi") throw cause;
-      return {
-        name: definition.name,
-        registrationProfile: definition.registrationProfile,
-        displayName: definition.displayName,
-        format: definition.format,
-        configPath: env.PI_CODING_AGENT_DIR ?? "",
-        configPathError: `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
-      };
+      return pathErrorRow(
+        env.PI_CODING_AGENT_DIR ?? "",
+        `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
+      );
     }
-  });
+  };
+  if (only === undefined) return definitions.map(describe);
+  const definition = definitionsByName.get(only);
+  return definition === undefined ? [] : [describe(definition)];
 };
 
 /**
@@ -1608,13 +1808,10 @@ export const resolveSupportedClients = async (
     systemPaths,
     ...(resources === undefined ? {} : { resources }),
   };
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
   const rows = supportedClients(home, platform, env, systemPaths);
   return Promise.all(
     rows.map(async (row) => {
-      const resolve = definitions.find(
-        ({ name }) => name === row.name,
-      )?.layeredLocation;
+      const resolve = definitionsByName.get(row.name)?.layeredLocation;
       if (resolve === undefined || row.configPathError !== undefined)
         return row;
       const location = await resolve(context);
@@ -1650,7 +1847,6 @@ export const clientSkillDirectories = (
   }[];
 } => {
   const unresolved: { client: string; path: string; detail: string }[] = [];
-  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
   const selected =
     clientIds === undefined
       ? [
@@ -1665,7 +1861,7 @@ export const clientSkillDirectories = (
   const sharedDirectory = appendCallerPath(home, ".agents/skills", platform);
   const destinations = new Map<string, { client: string; directory: string }>();
   for (const client of selected) {
-    const definition = definitions.find(({ name }) => name === client);
+    const definition = definitionsByName.get(client);
     if (definition === undefined && client !== "shared") {
       unresolved.push({
         client,

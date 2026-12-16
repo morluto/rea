@@ -1,13 +1,20 @@
+import { deflateSync } from "node:zlib";
+import { pngFromIdat } from "../../tests/fixtures/pngChunk.js";
+import type { WebScreenshotRegion } from "./screenshotRegion.js";
+import { completeCapture } from "./browserCompleteness.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { createEvidence, type Evidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
+  compareWebScreenshotsInputSchema,
   createWebScreenshotArtifact,
   webScreenshotSchema,
+  type WebScreenshotDiff,
 } from "./webScreenshot.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { verifyReconstruction } from "./reconstructionVerification.js";
+import { comparePngScreenshots } from "./pngVisualDiff.js";
 import { reconstructionVerificationResultSchema } from "./reconstructionVerificationSchemas.js";
 
 const browserProvider = {
@@ -57,23 +64,10 @@ const screenshot = (
       viewport: { width, height: 1 },
       artifact: createWebScreenshotArtifact(Buffer.from(bytes, "base64")),
       completeness: {
+        ...completeCapture(),
         status: limited ? "attach_limited" : "complete_within_window",
         conditions: [limited ? "attach_limited" : "complete_within_window"],
-        policy_filtered_sections: [],
         attach_limited_sections: limited ? ["screenshot"] : [],
-        truncated_sections: [],
-        unavailable_sections: [],
-        excluded: [],
-        dropped_events: {
-          scripts: 0,
-          network_requests: 0,
-          console_events: 0,
-          websocket_connections: 0,
-          websocket_frames: 0,
-          webmcp_tools: 0,
-          timeline_events: 0,
-          total: 0,
-        },
       },
       limitations: limited ? [unverifiedDocument] : [],
     },
@@ -86,6 +80,11 @@ const comparison = (
   after: Evidence,
   status: "identical" | "different" | "dimension_mismatch",
   threshold = 0,
+  spatial?: {
+    readonly regions?: readonly WebScreenshotRegion[];
+    readonly max_region_pixel_visits?: number;
+    readonly result?: Partial<WebScreenshotDiff>;
+  },
 ): Evidence =>
   createEvidence(unknownTarget("not-observed"), browserProvider, {
     predicateType: "rea.web-screenshot-diff",
@@ -97,6 +96,12 @@ const comparison = (
       after_artifact_sha256: webScreenshotSchema.parse(after.normalized_result)
         .artifact.sha256,
       channel_threshold: threshold,
+      ...(spatial?.regions === undefined ? {} : { regions: spatial.regions }),
+      ...(spatial?.max_region_pixel_visits === undefined
+        ? {}
+        : {
+            max_region_pixel_visits: spatial.max_region_pixel_visits,
+          }),
     },
     result: {
       before: { width: 1, height: 1 },
@@ -130,6 +135,7 @@ const comparison = (
               maximum_channel_delta: null,
               mean_absolute_channel_delta: null,
             }),
+      ...(spatial?.result ?? {}),
     },
     confidence: "derived",
     authority: "analyst-inference",
@@ -164,10 +170,10 @@ describe("visual reconstruction evidence", () => {
   it("accepts a screenshot comparison and matches its source artifacts", () => {
     const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
     const after = screenshot(samePng, "2026-01-01T00:00:01.000Z");
-    const result = verify(comparison(before, after, "identical"), [
-      before,
-      after,
-    ]);
+    const historical = comparison(before, after, "identical");
+    expect(historical.normalized_result).not.toHaveProperty("changed_bounds");
+    expect(historical.normalized_result).not.toHaveProperty("region_diffs");
+    const result = verify(historical, [before, after]);
 
     expect(result.claims.items).toMatchObject([
       { kind: "visual", status: "pass", observed_status: "unchanged" },
@@ -213,6 +219,119 @@ describe("visual reconstruction evidence", () => {
         );
     },
   );
+});
+
+describe("spatial reconstruction evidence", () => {
+  it("replays ordered regions and rejects changed region parameters or metrics", () => {
+    const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+    const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+    const region = { x: 0, y: 0, width: 1, height: 1 };
+    const row = {
+      region,
+      status: "identical" as const,
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1,
+      changed_bounds: null,
+    };
+    const result = { changed_bounds: null, region_diffs: [row] };
+    const current = comparison(before, after, "identical", 1, {
+      regions: [region],
+      result,
+    });
+    expect(verify(current, [before, after]).claims.items).toMatchObject([
+      { status: "pass" },
+    ]);
+    for (const changed of [
+      { regions: [], result },
+      {
+        regions: [region],
+        result: {
+          ...result,
+          region_diffs: [{ ...row, mean_absolute_channel_delta: 0.5 }],
+        },
+      },
+    ]) {
+      const forged = comparison(before, after, "identical", 1, changed);
+      expect(verify(forged, [before, after]).claims.items).toMatchObject([
+        {
+          status: "unknown",
+          observed_status: "unchanged",
+          limitations: expect.arrayContaining([
+            "Retained screenshot pixels do not corroborate the recorded comparison.",
+          ]),
+        },
+      ]);
+    }
+  });
+
+  it("rejects internally consistent bounds contradicted by retained pixels", () => {
+    const image = (red: number) =>
+      pngFromIdat(
+        2,
+        1,
+        6,
+        deflateSync(Buffer.from([0, red, 0, 0, 255, 0, 0, 0, 255])),
+      ).toString("base64");
+    const before = screenshot(image(0), "2026-01-01T00:00:00.000Z", {
+      width: 2,
+    });
+    const after = screenshot(image(1), "2026-01-01T00:00:01.000Z", {
+      width: 2,
+    });
+    const region = { x: 0, y: 0, width: 2, height: 1 };
+    const bounds = { x: 0, y: 0, width: 1, height: 1 };
+    const row = {
+      region,
+      status: "different" as const,
+      compared_pixels: 2,
+      changed_pixels: 1,
+      changed_ratio: 0.5,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1 / 8,
+      changed_bounds: bounds,
+    };
+    const result = {
+      before: { width: 2, height: 1 },
+      after: { width: 2, height: 1 },
+      compared_pixels: 2,
+      changed_pixels: 1,
+      changed_ratio: 0.5,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1 / 8,
+      changed_bounds: bounds,
+      region_diffs: [row],
+    };
+    expect(
+      verify(
+        comparison(before, after, "different", 0, {
+          regions: [region],
+          max_region_pixel_visits: 2,
+          result,
+        }),
+        [before, after],
+      ).claims.items,
+    ).toMatchObject([{ status: "fail", observed_status: "changed" }]);
+    const wrongBounds = { ...bounds, x: 1 };
+    const forged = comparison(before, after, "different", 0, {
+      regions: [region],
+      result: {
+        ...result,
+        changed_bounds: wrongBounds,
+        region_diffs: [{ ...row, changed_bounds: wrongBounds }],
+      },
+    });
+    expect(verify(forged, [before, after]).claims.items).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          "Retained screenshot pixels do not corroborate the recorded comparison.",
+        ]),
+      },
+    ]);
+  });
 });
 
 describe("visual reconstruction capture identity", () => {
@@ -380,6 +499,94 @@ describe("visual reconstruction coverage and corroboration", () => {
       verify(comparison(before, after, "identical", 1), [before, after]).status,
     ).toBe("pass");
   });
+  it("replays recorded changed regions and diff pixels across PNG encodings", () => {
+    const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+    const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+    const recorded = comparePngScreenshots(
+      compareWebScreenshotsInputSchema.parse({
+        before: webScreenshotSchema.parse(before.normalized_result).artifact,
+        after: webScreenshotSchema.parse(after.normalized_result).artifact,
+        include_diff_image: true,
+      }),
+    );
+    if (recorded.status !== "different") throw new Error("Expected a change");
+    const withRegions = (result: object, includeDiffImage = true) => {
+      const base = comparison(before, after, "different");
+      return createEvidence(unknownTarget("not-observed"), browserProvider, {
+        predicateType: "rea.web-screenshot-diff",
+        operation: "compare_web_screenshots",
+        parameters: {
+          ...(base.parameters as object),
+          region_cell_pixels: 16,
+          max_regions: 32,
+          include_diff_image: includeDiffImage,
+        },
+        result,
+        confidence: "derived",
+        authority: "analyst-inference",
+      });
+    };
+    expect(verify(withRegions(recorded), [before, after]).status).toBe("fail");
+    const reencoded = createWebScreenshotArtifact(
+      pngFromIdat(1, 1, 6, deflateSync(Buffer.from([0, 255, 0, 0, 255]))),
+    );
+    expect(
+      verify(withRegions({ ...recorded, diff_image: reencoded }), [
+        before,
+        after,
+      ]).status,
+    ).toBe("fail");
+    const wrongImage = webScreenshotSchema.parse(
+      before.normalized_result,
+    ).artifact;
+    expect(
+      verify(withRegions({ ...recorded, diff_image: wrongImage }), [
+        before,
+        after,
+      ]).claims.items[0]?.status,
+    ).toBe("unknown");
+    expect(
+      verify(withRegions(recorded, false), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
+    const { diff_image: _image, ...missingImage } = recorded;
+    expect(
+      verify(withRegions(missingImage), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
+    const moved = {
+      ...recorded,
+      changed_regions: {
+        ...recorded.changed_regions!,
+        items: [{ ...recorded.changed_regions!.items[0]!, width: 2 }],
+      },
+    };
+    const [claim] = verify(withRegions(moved), [before, after]).claims.items;
+    expect(claim?.status).toBe("unknown");
+    expect(claim?.limitations).toContain(
+      "Retained screenshot pixels do not corroborate the recorded comparison.",
+    );
+    // Regions recorded without their settings cannot be replayed.
+    const base = comparison(before, after, "different");
+    const unsettled = createEvidence(
+      unknownTarget("not-observed"),
+      browserProvider,
+      {
+        predicateType: "rea.web-screenshot-diff",
+        operation: "compare_web_screenshots",
+        parameters: base.parameters as object,
+        result: moved,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    const [unsettledClaim] = verify(unsettled, [before, after]).claims.items;
+    expect(unsettledClaim?.status).toBe("unknown");
+    expect(unsettledClaim?.limitations).toContain(
+      "Recorded changed regions cannot be replayed: the comparison does not record region_cell_pixels.",
+    );
+  });
+
   it.each([
     ["invalid signature", "bm90LWEtcG5n", "Invalid PNG signature"],
     ["preset dictionary", dictionaryPng, "Invalid PNG image data"],
@@ -421,4 +628,45 @@ describe("visual reconstruction coverage and corroboration", () => {
       ]);
     },
   );
+});
+
+it("replays automatic and selected regions together with nondefault controls", () => {
+  const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+  const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+  const regions = [{ x: 0, y: 0, width: 1, height: 1 }];
+  const result = comparePngScreenshots(
+    compareWebScreenshotsInputSchema.parse({
+      before: webScreenshotSchema.parse(before.normalized_result).artifact,
+      after: webScreenshotSchema.parse(after.normalized_result).artifact,
+      regions,
+      region_cell_pixels: 4,
+      max_regions: 1,
+      include_diff_image: true,
+    }),
+  );
+  const base = comparison(before, after, "different");
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    browserProvider,
+    {
+      predicateType: "rea.web-screenshot-diff",
+      operation: "compare_web_screenshots",
+      parameters: {
+        ...(base.parameters as object),
+        regions,
+        region_cell_pixels: 4,
+        max_regions: 1,
+        include_diff_image: true,
+      },
+      result,
+      confidence: "derived",
+      authority: "analyst-inference",
+    },
+  );
+  const replayed = verify(evidence, [before, after]);
+  expect(replayed.status).toBe("fail");
+  expect(replayed.claims.items[0]).toMatchObject({
+    status: "fail",
+    observed_status: "changed",
+  });
 });

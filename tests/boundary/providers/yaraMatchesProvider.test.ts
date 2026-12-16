@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmod,
+  copyFile,
   mkdir,
   open,
   readFile,
@@ -34,10 +36,17 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   interpreterLauncher,
   writeYaraStub,
+  writeYaraXStub,
   YARA_STUB_RULE as RULE,
   YARA_STUB_SAMPLE as SAMPLE,
   yaraStubService as stubService,
 } from "../../fixtures/yara/yaraStub.js";
+import {
+  YARA_X_RECORDED_RULES,
+  YARA_X_RECORDINGS,
+  type YaraXRecording,
+} from "../../fixtures/yara/yaraXRecordings.js";
+import { yaraImplementationOf } from "../../../src/yara/YaraProviderIdentity.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 
 const it = test.skipIf(process.platform === "win32");
@@ -1385,26 +1394,67 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     }
   });
 
-  it("reports a missing yara command as unavailable with remediation", async () => {
-    const { root, sample, rule } = await fixture("match");
-    const service = createYaraMatchesService({
-      ...process.env,
-      REA_YARA_COMMAND: join(root, "missing-yara"),
-    });
-    const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-    expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
-  });
+  it.each([
+    {
+      name: "a missing configured path",
+      environment: (root: string) => ({
+        ...process.env,
+        REA_YARA_COMMAND: join(root, "missing-yara"),
+      }),
+      reason: "was not found or is not an executable file",
+    },
+    {
+      name: "a configured file without execute permission",
+      environment: (root: string) => ({
+        ...process.env,
+        REA_YARA_COMMAND: join(root, "packers.yar"),
+      }),
+      reason: "was not found or is not an executable file",
+    },
+    {
+      name: "a bare name missing from PATH",
+      environment: (root: string) => ({ PATH: root }),
+      reason:
+        "Neither the yara command nor the YARA-X yr command was found on PATH.",
+    },
+    {
+      // An empty PATH names only the child's working directory, the root.
+      name: "a bare name with an explicitly empty PATH",
+      environment: () => ({ PATH: "", REA_YARA_COMMAND: "true" }),
+      reason: "The yara command true was not found on PATH.",
+    },
+  ])(
+    "refuses $name before copying any selected file",
+    async ({ environment, reason }) => {
+      const { root, sample, rule } = await fixture("match");
+      const createRuntime = vi.spyOn(PrivateRuntimeRoot, "create");
+      try {
+        const service = createYaraMatchesService(environment(root));
+        const result = await service.inspect({
+          path: sample,
+          rule_paths: [rule],
+        });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(createRuntime).not.toHaveBeenCalled();
+        expect(result.error.partialObservation).toBeUndefined();
+        expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
+        expect(result.error.message).toContain(reason);
+        expect(result.error.userMessage).toContain("REA_YARA_COMMAND");
+        expect(result.error.userMessage).toContain("brew install yara-x");
+      } finally {
+        createRuntime.mockRestore();
+      }
+    },
+  );
 
-  it("reports yara missing from PATH as unavailable", async () => {
-    const { root, sample, rule } = await fixture("match");
-    const service = createYaraMatchesService({ PATH: root });
+  it("searches Node's default /usr/bin:/bin for a bare name when PATH is unset", async () => {
+    const { sample, rule } = await fixture("match");
+    // `true` ignores yara's arguments and prints no matches; it exists in
+    // /usr/bin on every supported POSIX host.
+    const service = createYaraMatchesService({ REA_YARA_COMMAND: "true" });
     const result = await service.inspect({ path: sample, rule_paths: [rule] });
-    expect(!result.ok && result.error._tag).toBe(
-      "AnalysisCapabilityUnavailableError",
-    );
+    expect(result.ok, JSON.stringify(result)).toBe(true);
   });
 
   it("refuses a missing rule file before launching yara", async () => {
@@ -1676,5 +1726,279 @@ describe("inspect_yara_matches with a yara stand-in", () => {
       });
     }
     expect(launcher).not.toHaveBeenCalled();
+  });
+});
+
+/** A `yr` stand-in replaying `recording`, with the recorded rule sources. */
+const yaraXFixture = async (
+  recording: YaraXRecording,
+  rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
+) => {
+  const root = await createTestTempDirectory("rea-yara-x-provider-");
+  const command = await writeYaraXStub(root);
+  const sample = join(root, "sample.bin");
+  await writeFile(sample, SAMPLE);
+  const rulePaths: string[] = [];
+  for (const name of rules) {
+    const path = join(root, `${name}.yar`);
+    await writeFile(path, YARA_X_RECORDED_RULES[name]);
+    rulePaths.push(path);
+  }
+  const args = join(root, "args.json");
+  const service = stubService(command, {
+    ...process.env,
+    YR_STUB_RECORDING: JSON.stringify(recording),
+    YR_STUB_RULES: JSON.stringify(rules.map((name) => `/snapshot/${name}.yar`)),
+    YARA_STUB_ARGS: args,
+  });
+  return { root, command, sample, rulePaths, args, service };
+};
+
+const recordedArgs = async (args: string): Promise<string[]> =>
+  (JSON.parse(await readFile(args, "utf8")) as { args: string[] }).args;
+
+describe("inspect_yara_matches with a YARA-X yr stand-in", () => {
+  it("runs yr scan for ndjson records and labels the Evidence as YARA-X", async () => {
+    const { sample, rulePaths, args, service } = await yaraXFixture(
+      YARA_X_RECORDINGS.matches,
+      ["matches"],
+    );
+    const result = await service.inspect({
+      path: sample,
+      rule_paths: rulePaths,
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const argv = await recordedArgs(args);
+    expect(argv.slice(0, 6)).toEqual([
+      "scan",
+      "--output-format=ndjson",
+      "--print-strings=512",
+      "--print-meta",
+      "--print-tags",
+      "--disable-console-logs",
+    ]);
+    expect(argv[6]).toMatch(/^rea:.+rule-0\.yar$/u);
+    expect(argv).toHaveLength(8);
+    expect(result.value.provider).toEqual({
+      id: "yara.command",
+      name: "YARA-X yr command",
+      version: null,
+    });
+    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    expect(report.implementation).toBe("yara-x");
+    expect(report.matches.map(({ rule }) => rule)).toEqual([
+      "Hello",
+      "NoMeta",
+      "NoStrings",
+    ]);
+    expect(report.matches[0]!.meta).toContainEqual({
+      identifier: "f",
+      type: "float",
+      value: 3.5,
+    });
+    expect(report.coverage).toEqual({
+      status: "complete",
+      matched_rules: 3,
+      string_matches: 6,
+      listed_string_matches: 6,
+    });
+    // yr names the snapshot it compiled; the warning names the caller's file.
+    expect(report.warnings).toEqual([
+      expect.stringContaining(`--> ${rulePaths[0]!}:26:42`),
+    ]);
+    expect(report.limitations[0]).toContain("YARA-X (yr)");
+  });
+
+  it("passes fast_scan as --fast-scan", async () => {
+    const { sample, rulePaths, args, service } = await yaraXFixture(
+      YARA_X_RECORDINGS.matches,
+      ["matches"],
+    );
+    const result = await service.inspect({
+      path: sample,
+      rule_paths: rulePaths,
+      fast_scan: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(await recordedArgs(args)).toContain("--fast-scan");
+  });
+
+  it("fails a scan yr reports an error for even though yr exits 0", async () => {
+    const { sample, rulePaths, service } = await yaraXFixture(
+      YARA_X_RECORDINGS.unreadable,
+      ["matches"],
+    );
+    const result = await service.inspect({
+      path: sample,
+      rule_paths: rulePaths,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("ProviderAdapterError");
+    expect(result.error.diagnostics).toMatchObject({
+      exit_code: 0,
+      reported_errors: [expect.stringContaining(`scanning "${sample}"`)],
+      scan_errors: [
+        `can not open \`${sample}\`: Permission denied (os error 13)`,
+      ],
+    });
+    expect(
+      (result.error.partialObservation as { matches?: unknown } | undefined)
+        ?.matches,
+    ).toBeUndefined();
+  });
+
+  it("maps yr compile errors to the selected rule files", async () => {
+    const { sample, rulePaths, service } = await yaraXFixture(
+      YARA_X_RECORDINGS.two,
+      ["syntax", "undefined"],
+    );
+    const result = await service.inspect({
+      path: sample,
+      rule_paths: rulePaths,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["rule_paths", 0],
+          message: `${rulePaths[0]!}(2): syntax error: expecting operator or \`}\`, found end of file`,
+        },
+        {
+          path: ["rule_paths", 1],
+          message: `${rulePaths[1]!}(1): unknown identifier \`foo\`: this identifier has not been declared`,
+        },
+      ],
+    });
+    expect(result.error.userMessage).toMatch(/^yr could not compile/u);
+    expect(result.error.diagnostics).toMatchObject({
+      compile_errors: [{ kind: "syntax" }, { kind: "undefined" }],
+    });
+  });
+
+  it("refuses output that is not yr's record form", async () => {
+    const { sample, rulePaths, service } = await yaraXFixture(
+      { ...YARA_X_RECORDINGS.matches, stdout: "Hello /snapshot/matches.bin\n" },
+      ["matches"],
+    );
+    const result = await service.inspect({
+      path: sample,
+      rule_paths: rulePaths,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(result.error.message).toContain(
+      "yr stdout record 1 is not a documented match record: stdout is not a sequence of JSON records.",
+    );
+  });
+
+  it("refuses an include only YARA-X acts on before yr starts", async () => {
+    // yara 4.x needs a space between include and the path; YARA-X does not.
+    const source = 'rule A { condition: true }\ninclude"other.yar"\n';
+    const yaraX = await yaraXFixture(YARA_X_RECORDINGS.matches, []);
+    const rule = join(yaraX.root, "glued.yar");
+    await writeFile(rule, source);
+    const refused = await yaraX.service.inspect({
+      path: yaraX.sample,
+      rule_paths: [rule],
+    });
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error.diagnostics).toMatchObject({
+      include_directives: [
+        {
+          rule_path_index: 0,
+          total: 1,
+          listed: [{ line: 2, column: 1, path: "other.yar" }],
+        },
+      ],
+    });
+    await expect(readFile(yaraX.args)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const yara = await fixture("resolve");
+    const classic = join(yara.root, "glued.yar");
+    await writeFile(classic, source);
+    const launched = await yara.service.inspect({
+      path: yara.sample,
+      rule_paths: [classic],
+    });
+    expect(launched.ok, JSON.stringify(launched)).toBe(true);
+  });
+});
+
+describe("selecting the YARA implementation", () => {
+  /** A directory holding a copy of `true` under each name; `true` prints no matches. */
+  const commandDirectory = async (names: readonly string[]) => {
+    const root = await createTestTempDirectory("rea-yara-select-");
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    for (const name of names) {
+      const path = join(bin, name);
+      await copyFile("/usr/bin/true", path).catch(() =>
+        copyFile("/bin/true", path),
+      );
+      await chmod(path, 0o755);
+    }
+    const sample = join(root, "sample.bin");
+    await writeFile(sample, SAMPLE);
+    const rule = join(root, "rule.yar");
+    await writeFile(rule, RULE);
+    return { bin, sample, rule };
+  };
+
+  it.each([
+    { names: ["yr"], implementation: "yara-x", name: "YARA-X yr command" },
+    { names: ["yara", "yr"], implementation: "yara", name: "yara command" },
+    { names: ["yara"], implementation: "yara", name: "yara command" },
+  ] as const)(
+    "with $names on PATH, runs $implementation",
+    async ({ names, implementation, name }) => {
+      const { bin, sample, rule } = await commandDirectory(names);
+      const service = createYaraMatchesService({ PATH: bin });
+      const result = await service.inspect({
+        path: sample,
+        rule_paths: [rule],
+      });
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      if (!result.ok) return;
+      expect(
+        yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+      ).toBe(implementation);
+      expect(result.value.provider.name).toBe(name);
+      await service.close();
+    },
+  );
+
+  it("runs REA_YARA_COMMAND named yr as YARA-X, ahead of yara on PATH", async () => {
+    const { bin, sample, rule } = await commandDirectory(["yara", "yr"]);
+    const service = createYaraMatchesService({
+      PATH: bin,
+      REA_YARA_COMMAND: join(bin, "yr"),
+    });
+    const result = await service.inspect({ path: sample, rule_paths: [rule] });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    expect(
+      yaraMatchesSchema.parse(result.value.normalized_result).implementation,
+    ).toBe("yara-x");
+    await service.close();
+  });
+
+  test.each([
+    ["yr", "linux", "yara-x"],
+    ["/opt/homebrew/bin/yr", "darwin", "yara-x"],
+    ["/usr/bin/yara", "linux", "yara"],
+    ["/usr/local/bin/yr.exe", "linux", "yara"],
+    ["/usr/local/bin/yrx", "linux", "yara"],
+    ["C:\\tools\\YR.EXE", "win32", "yara-x"],
+    ["C:\\tools\\yr.cmd", "win32", "yara-x"],
+    ["C:\\tools\\yara64.exe", "win32", "yara"],
+  ] as const)("%s on %s runs %s", (command, platform, implementation) => {
+    expect(yaraImplementationOf(command, platform)).toBe(implementation);
   });
 });

@@ -1,17 +1,18 @@
 import { boundedList, describeBoundedList } from "../boundedList.js";
+import { parentPath } from "../inventoryParentPath.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   STATE_PATH_INPUTS,
   STATE_PATH_INPUTS_MARKDOWN,
 } from "./buildCapture.js";
 import { versionAt, type DesktopStatePath } from "./desktopState.js";
-import { isWithinAny } from "./desktopStateDiff.js";
 import {
   isLockName,
   siblingLockTargets,
   runtimeFile,
   type RuntimeFileKind,
 } from "./runtimeFiles.js";
-import { stateDirectoryOf } from "./stateRoles.js";
+import { relativeHomePath, stateDirectoryOf } from "./stateRoles.js";
 
 /** The most paths a limitation or README line names before counting the rest. */
 const MAX_LISTED = 8;
@@ -24,16 +25,6 @@ const SHARED_PARENTS = [
   ".cache",
   ".local",
 ];
-
-const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
-
-/** The folders a home path lies in, outermost first: `a` and `a/b` for `a/b/c`. */
-const ancestorsOf = (path: string): readonly string[] => {
-  const ancestors: string[] = [];
-  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1))
-    ancestors.push(path.slice(0, at));
-  return ancestors;
-};
 
 /**
  * A home file's top state folder: its folder in a shared folder, such as
@@ -48,7 +39,7 @@ const topFolder = (file: string): string => {
   const [first = file] = rest;
   if (rest.length === 1) return file;
   if (shared !== undefined) return `${shared}/${first}`;
-  return first.startsWith(".") ? first : folderOf(file);
+  return first.startsWith(".") ? first : parentPath(file);
 };
 
 /**
@@ -67,11 +58,11 @@ export const unownedChangedFolders = (
   const ownedPaths = new Set(owned);
   // The owned paths and every folder holding one.
   const holdingOwned = new Set(
-    owned.flatMap((path) => [path, ...ancestorsOf(path)]),
+    owned.flatMap((path) => [path, ...slashPrefixes(path)]),
   );
   const isOwned = (home: string) =>
     ownedPaths.has(home) ||
-    ancestorsOf(home).some((folder) => ownedPaths.has(folder));
+    slashPrefixes(home).some((folder) => ownedPaths.has(folder));
   const folders = new Set<string>();
   for (const [home, path] of files) {
     if (
@@ -82,14 +73,14 @@ export const unownedChangedFolders = (
     )
       continue;
     folders.add(
-      [topFolder(home), folderOf(home)].find(
+      [topFolder(home), parentPath(home)].find(
         (folder) => folder.length > 0 && !holdingOwned.has(folder),
       ) ?? home,
     );
   }
   return [...folders]
     .filter(
-      (folder) => !ancestorsOf(folder).some((other) => folders.has(other)),
+      (folder) => !slashPrefixes(folder).some((other) => folders.has(other)),
     )
     .sort();
 };
@@ -123,7 +114,7 @@ export const isLockFile = (
 ): boolean => {
   if (isLockName(file)) return true;
   const name = file.split("/").at(-1) ?? "";
-  const folder = folderOf(file);
+  const folder = parentPath(file);
   const besideItsFile = siblingLockTargets(file).some((locked) =>
     recorded.has(folder.length === 0 ? locked : `${folder}/${locked}`),
   );
@@ -171,22 +162,10 @@ export const counted = (names: readonly string[]): string =>
 const listed = (paths: readonly string[], markdown: boolean): string =>
   counted(paths.map((path) => (markdown ? `\`~/${path}\`` : `~/${path}`)));
 
-/** An absolute path relative to the home: empty for the home itself, undefined outside it. */
-const underHome = (path: string, home: string): string | undefined =>
-  path === home
-    ? ""
-    : path.startsWith(`${home}/`)
-      ? path.slice(home.length + 1)
-      : undefined;
-
 /** An absolute path as a limitation spells it: `~` and `~/<path>` in the home, else as it is. */
 const fromHome = (path: string, home: string): string => {
-  const relative = underHome(path, home);
-  return relative === undefined
-    ? path
-    : relative === ""
-      ? "~"
-      : `~/${relative}`;
+  const relative = path === home ? "" : relativeHomePath(path, home);
+  return relative === null ? path : relative === "" ? "~" : `~/${relative}`;
 };
 
 /**
@@ -195,6 +174,7 @@ const fromHome = (path: string, home: string): string => {
  * file's folder is not one, since a lock holds nothing to retain, so
  * Poedit's `~/poedit.lock` does not make the home such a folder.
  */
+
 export const unretainedOpenedDirectories = (
   opened: readonly string[],
   {
@@ -207,21 +187,20 @@ export const unretainedOpenedDirectories = (
     readonly stateDirectories: readonly string[];
   },
 ): readonly string[] => {
-  const homeRelative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : undefined;
+  const retained = withinRoots(contentRoots);
   const relativeStates = stateDirectories
-    .map(homeRelative)
-    .filter((path): path is string => path !== undefined);
+    .map((path) => relativeHomePath(path, home))
+    .filter((path): path is string => path !== null);
   const isLock = (path: string) => {
-    const relative = homeRelative(path);
-    return relative !== undefined && isLockFile(relative, relativeStates);
+    const relative = relativeHomePath(path, home);
+    return relative !== null && isLockFile(relative, relativeStates);
   };
   return [
     ...new Set(
       opened
         .filter((path) => !isLock(path))
         .map((path) => path.slice(0, path.lastIndexOf("/")) || "/")
-        .filter((folder) => !isWithinAny(folder, contentRoots)),
+        .filter((folder) => !retained(folder)),
     ),
   ];
 };
@@ -246,10 +225,9 @@ export const heldOpenLimitation = (
   seedFiles: readonly { readonly seed: string; readonly source: string }[],
 ): string | undefined => {
   if (directories.length === 0) return undefined;
+  const held = withinRoots(directories);
   const there = seedFiles
-    .filter((file) =>
-      directories.some((folder) => isWithinAny(file.source, [folder])),
-    )
+    .filter((file) => held(file.source))
     .map((file) => file.seed);
   return `The application held files open in ${counted(directories.map((directory) => fromHome(directory, home)))}, whose content from before the capture was not retained: a file there is seeded only when the capture retained it, such as one written during the capture; the seed holds ${there.length === 0 ? "none" : listed(there, false)} from there.`;
 };
@@ -332,17 +310,15 @@ export const leftOutFiles = (
   selectedFiles: readonly string[] = [],
 ) => {
   const recorded = new Set(files.keys());
+  const selected = new Set(selectedFiles);
   const besideRecordedFile = (home: string) => {
-    const folder = folderOf(home);
+    const folder = parentPath(home);
     return siblingLockTargets(home).some((locked) =>
       recorded.has(folder.length === 0 ? locked : `${folder}/${locked}`),
     );
   };
   const isLeftOut = (home: string) => {
-    if (
-      !isLockFile(home, stateDirectories, recorded) ||
-      selectedFiles.includes(home)
-    )
+    if (!isLockFile(home, stateDirectories, recorded) || selected.has(home))
       return false;
     // A lock named for a file beside it is the app's, even when a title made it a document. A document that merely ends in `.lock` stays.
     return besideRecordedFile(home) || files.get(home)?.role !== "document";
@@ -395,3 +371,13 @@ export const unownedReadmeNotes = (
   ]
     .map((line) => `\n${line}`)
     .join("");
+
+/** Index exact roots and both spellings of slash boundaries for repeated containment queries. */
+const withinRoots = (roots: readonly string[]) => {
+  const exact = new Set(roots);
+  return (path: string) =>
+    exact.has(path) ||
+    slashPrefixes(path).some(
+      (prefix) => exact.has(prefix) || exact.has(prefix + "/"),
+    );
+};

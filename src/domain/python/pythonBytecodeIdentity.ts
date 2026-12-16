@@ -65,11 +65,7 @@ export const observePythonBytecodePrefix = (
   const magic =
     prefix.byteLength < 2
       ? null
-      : new BinaryReader(
-          Buffer.from(prefix.buffer, prefix.byteOffset, prefix.byteLength),
-          true,
-          "python-bytecode",
-        ).u16(0);
+      : BinaryReader.fromView(prefix, true, "python-bytecode").u16(0);
   if (prefix.byteLength < 4 || magic === null)
     return { state: "incomplete", prefix, magic, identity: null };
   if (prefix[2] !== 0x0d || prefix[3] !== 0x0a)

@@ -1,3 +1,4 @@
+import { NATIVE_INVENTORY_OPERATIONS } from "./nativeOperations.js";
 import { z } from "zod";
 import { nativeSymbolMetadataSchema } from "./nativeSymbol.js";
 import { analysisStringSchema } from "./nativeString.js";
@@ -40,25 +41,9 @@ export const nativeInventoryRowsSchemas = {
   strings: z.array(analysisStringSchema),
 };
 
-export const NATIVE_INVENTORY_OPERATIONS = [
-  "list_procedures",
-  "search_procedures",
-  "list_strings",
-  "search_strings",
-  "list_names",
-] as const;
-
 export const nativeInventoryOperationSchema = z.enum(
   NATIVE_INVENTORY_OPERATIONS,
 );
-export type NativeInventoryOperation = z.infer<
-  typeof nativeInventoryOperationSchema
->;
-
-export const isNativeInventoryOperation = (
-  operation: string,
-): operation is NativeInventoryOperation =>
-  NATIVE_INVENTORY_OPERATIONS.some((supported) => supported === operation);
 
 export interface AddressedName {
   readonly address: string;

@@ -17,6 +17,7 @@ import {
   analysisViewCaptureFixture,
 } from "../../fixtures/analysisView.js";
 import {
+  environmentExportArguments,
   environmentServeFixture,
   writeEnvironmentServeFiles,
 } from "../../fixtures/environmentServe.js";
@@ -35,14 +36,7 @@ cliTest(
     );
     const directory = join(root, "bundle");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        directory,
-        "--json",
-      ],
+      arguments: environmentExportArguments(files, directory),
       environment: {
         NODE_OPTIONS: `--import=${preload} --max-old-space-size=768`,
         NODE_DISABLE_COMPILE_CACHE: "1",
@@ -87,16 +81,7 @@ cliTest(
     ] as const) {
       const directory = join(root, `bundle-${name}`);
       const result = await cli.run({
-        arguments: [
-          "environment-export",
-          files.manifestPath,
-          "--evidence",
-          files.capturePath,
-          directory,
-          "--name",
-          name,
-          "--json",
-        ],
+        arguments: environmentExportArguments(files, directory, "--name", name),
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -129,14 +114,10 @@ cliTest(
     ) as { name: string; version: string };
     const directory = join(root, "bundle");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        manifestPath,
-        "--evidence",
-        capturePath,
+      arguments: environmentExportArguments(
+        { manifestPath, capturePath },
         directory,
-        "--json",
-      ],
+      ),
     });
     expect(result.stderr).toBe("");
     expect(result.exitCode).toBe(0);
@@ -144,7 +125,6 @@ cliTest(
       status: "exported",
       directory,
       name: "grafana-example",
-      // The served read tools of the state the export derived, as the bundle's server serves them.
       tool_count: 14,
       evidence_id: capture.evidence_id,
       manifest_evidence_id: manifest.evidence_id,
@@ -244,14 +224,7 @@ cliTest(
     await mkdir(directory);
     await writeFile(join(directory, "notes.txt"), "keep");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        directory,
-        "--json",
-      ],
+      arguments: environmentExportArguments(files, directory),
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
@@ -285,14 +258,10 @@ cliTest(
     );
     const directory = join(root, "bundle");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        other,
+      arguments: environmentExportArguments(
+        { manifestPath: files.manifestPath, capturePath: other },
         directory,
-        "--json",
-      ],
+      ),
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
@@ -317,14 +286,7 @@ cliTest.skipIf(process.platform === "win32")(
     await writeFile(preload, "process.umask(0o400);\n");
     const directory = join(root, "bundle");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        directory,
-        "--json",
-      ],
+      arguments: environmentExportArguments(files, directory),
       environment: {
         NODE_OPTIONS: `--import=${preload} --max-old-space-size=768`,
         NODE_DISABLE_COMPILE_CACHE: "1",
@@ -360,16 +322,12 @@ cliTest.skipIf(process.platform === "win32")(
     const directory = `${root}/link/../bundle`;
     const packagePath = `${root}/link/../package.tgz`;
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
+      arguments: environmentExportArguments(
+        files,
         directory,
         "--package-tarball",
         packagePath,
-        "--json",
-      ],
+      ),
     });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.json).toMatchObject({
@@ -403,7 +361,6 @@ cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
       await createTestTempDirectory("rea-export-long-path-"),
     );
     const files = await writeEnvironmentServeFiles(root);
-    // Shorter bundle paths fit; the 41-byte nested verifier path reaches the host limit.
     const length = limit - 40;
     let parent = join(root, "long");
     while (Buffer.byteLength(parent) + 1 + 200 < length - 1)
@@ -416,14 +373,7 @@ cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
     expect(Buffer.byteLength(directory)).toBe(length);
     const failed = join(directory, "artifacts/check_grafana-example/verify.py");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
-        directory,
-        "--json",
-      ],
+      arguments: environmentExportArguments(files, directory),
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({

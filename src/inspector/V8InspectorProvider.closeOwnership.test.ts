@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,31 +28,7 @@ const inspectorCloseFixture = async () => {
   const scriptPath = join(root, "target.js");
   await writeFile(scriptPath, "globalThis.fixture = true;\n");
   const scriptUrl = pathToFileURL(scriptPath).href;
-  let endpoint = "";
-  const server = createServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (request.url === "/json/version")
-      response.end(
-        JSON.stringify({
-          Browser: "Node.js/v24.18.0",
-          "Protocol-Version": "1.3",
-          "V8-Version": "fixture",
-        }),
-      );
-    else if (request.url === "/json/list")
-      response.end(
-        JSON.stringify([
-          {
-            id: "fixture",
-            type: "node",
-            url: scriptUrl,
-            attached: false,
-            webSocketDebuggerUrl: endpoint.replace("http:", "ws:") + "/fixture",
-          },
-        ]),
-      );
-    else response.writeHead(404).end();
-  });
+  const { server, listen } = createInspectorDiscoveryFixture(scriptUrl);
   const sockets = new WebSocketServer({ server, path: "/fixture" });
   let acceptedConnections = 0;
   const connectionWaiters = new Map<number, () => void>();
@@ -111,11 +87,7 @@ const inspectorCloseFixture = async () => {
       },
     ]);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Inspector fixture did not bind a TCP port");
-  endpoint = `http://127.0.0.1:${String(address.port)}`;
+  const endpoint = await listen();
   const input = observeJavaScriptRuntimeInputSchema.parse({
     inspector_endpoint: endpoint,
     target_id: "fixture",

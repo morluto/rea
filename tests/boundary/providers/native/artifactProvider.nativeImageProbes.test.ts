@@ -22,8 +22,6 @@ import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 
-// Universal Mach-O slice inventory reads the host platform at call time, so a
-// test can select the macOS or another host's reader availability.
 const host = vi.hoisted(() => ({ platform: process.platform }));
 vi.mock("../../../../src/platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({
@@ -36,9 +34,6 @@ vi.mock("../../../../src/platform/HostPlatform.js", () => ({
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
-// The complete execution-free reader list each native format proposes before
-// a deep provider. Consumer tests assert carrier ordering through
-// tests/fixtures/nativeCarrierProbes.ts instead of repeating these lists.
 const STATIC_READERS = {
   elf: [
     "inspect_elf_dependencies",
@@ -118,7 +113,6 @@ it.each([
       rootNode: [format, architecture],
       hypotheses: [],
     });
-    // No package or CLI header is declared, so only native readers apply.
     expect(operations(inspected.probes)).toEqual([
       ...STATIC_READERS[format],
       "open_binary",
@@ -134,7 +128,13 @@ it.each([
 );
 
 it("leads with managed inspection only when the PE declares a CLI header", async () => {
-  const inspected = await inspect("Fixture.dll", buildManagedPeFixture());
+  const managed = buildManagedPeFixture();
+  const cli = managed.indexOf(
+    Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0),
+  );
+  managed.writeUInt32LE(0, cli + 24);
+  managed.writeUInt32LE(0, cli + 28);
+  const inspected = await inspect("Fixture.dll", managed);
 
   expect(inspected.subject).toMatchObject({ architecture: "x86" });
   expect(operations(inspected.probes)).toEqual([
@@ -142,7 +142,6 @@ it("leads with managed inspection only when the PE declares a CLI header", async
     ...STATIC_READERS.pe,
     "open_binary",
   ]);
-  // A pure managed assembly needs no deep native provider.
   expect(inspected.nextProbes.at(-1)).toEqual({
     operation: "open_binary",
     rationale:
@@ -153,7 +152,6 @@ it("leads with managed inspection only when the PE declares a CLI header", async
 
 it("names each archived image's header architecture and keeps an undecoded machine unknown", async () => {
   const arm64 = arm64Pe();
-  // IMAGE_FILE_MACHINE_LOONGARCH64 frames as PE, but REA does not decode it.
   const loong = peWithoutImportTableFixture(64);
   loong.writeUInt16LE(0x6264, loong.readUInt32LE(0x3c) + 4);
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -218,8 +216,6 @@ const universalInspection = async (platform: NodeJS.Platform) => {
   const inventory = inspection.substeps[0]!.evidence.normalized_result;
   const nodeOf = (artifactId: string | null) =>
     inventory.nodes.find(({ artifact_id }) => artifact_id === artifactId);
-  // The header selects the host's slice without a slice reader, and the
-  // static readers apply either way.
   expect(evidence.subject?.identity).toMatchObject({
     format: "mach-o-universal",
     architecture: process.arch === "arm64" ? "arm64" : "x86_64",
@@ -230,7 +226,6 @@ const universalInspection = async (platform: NodeJS.Platform) => {
   ]);
   return {
     coverage: inventory.coverage,
-    // The container holds several CPU families, so its own node names none.
     occurrences: inventory.occurrences
       .map(({ entry_kind, artifact_id }) => [
         entry_kind,
@@ -240,7 +235,6 @@ const universalInspection = async (platform: NodeJS.Platform) => {
   };
 };
 
-// Slice inventory runs native lipo, so it is observable only on a macOS host.
 it.runIf(process.platform === "darwin")(
   "names each universal slice's architecture on macOS",
   async () => {
@@ -270,15 +264,12 @@ it("keeps the carrier's architecture on its bytes, not on the embedded package s
     Buffer.from("GDPC"),
   ]);
 
-  // The subject names the package inventory read; the root node names the
-  // stored bytes, which are the x86-64 ELF carrier.
   const inspected = await inspect("engine", bytes);
   expect(inspected).toMatchObject({
     format: "godot-pck",
     subject: { format: "godot-pck", architecture: null },
     rootNode: ["elf", "x86_64"],
   });
-  // The file is both a package and an ELF, so the carrier's readers remain.
   expect(operations(inspected.probes)).toEqual([
     ...STATIC_READERS.elf,
     "open_binary",

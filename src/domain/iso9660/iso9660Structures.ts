@@ -20,7 +20,7 @@ import {
  * volume descriptor parser. Both-endian fields are decoded from both halves
  * and must agree, except a directory record's data length, whose
  * little-endian half is used and whose disagreeing big-endian copy is kept.
- * Rock Ridge (SUSP) system-use fields are not decoded.
+ * System Use bytes remain available to the selected tree's name reader.
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
@@ -50,50 +50,41 @@ type Iso9660LimitSpec = LimitRef & {
   readonly unit: "bytes" | "count";
 };
 
-/** Descriptors read before the set terminator; real images use a handful. */
-const DESCRIPTOR_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 volume descriptor count",
-  parameter: "artifact_limits.iso9660.descriptor_count",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.descriptor_count,
-  unit: "count",
-};
-const DEPTH_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory depth",
-  parameter: "artifact_limits.iso9660.directory_depth",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.directory_depth,
-  unit: "count",
-};
-const RECORD_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory record count",
-  parameter: "artifact_limits.iso9660.record_count",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.record_count,
-  unit: "count",
-};
-/** Directory extents are read whole; their sum bounds retained record bytes. */
-const DIRECTORY_BYTES_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory extent bytes",
-  parameter: "artifact_limits.iso9660.directory_bytes",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.directory_bytes,
-  unit: "bytes",
-};
-
-/**
- * Every entry retains its full path and source path, so a deep tree of short
- * records expands far past its directory bytes; the UTF-8 sum is bounded.
- */
-const PATH_BYTES_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 expanded path bytes",
-  parameter: "artifact_limits.iso9660.path_bytes",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.path_bytes,
-  unit: "bytes",
-};
+const limitSpec = (
+  field: keyof typeof DEFAULT_ISO9660_READER_LIMITS,
+  name: string,
+  unit: Iso9660LimitSpec["unit"],
+): Iso9660LimitSpec => ({
+  name,
+  parameter: `artifact_limits.iso9660.${field}`,
+  maximum: DEFAULT_ISO9660_READER_LIMITS[field],
+  unit,
+});
 
 export const ISO9660_LIMITS = {
-  descriptors: DESCRIPTOR_LIMIT,
-  depth: DEPTH_LIMIT,
-  records: RECORD_LIMIT,
-  directoryBytes: DIRECTORY_BYTES_LIMIT,
-  pathBytes: PATH_BYTES_LIMIT,
+  /** Descriptors read before the set terminator; real images use a handful. */
+  descriptors: limitSpec(
+    "descriptor_count",
+    "ISO 9660 volume descriptor count",
+    "count",
+  ),
+  depth: limitSpec("directory_depth", "ISO 9660 directory depth", "count"),
+  records: limitSpec(
+    "record_count",
+    "ISO 9660 directory record count",
+    "count",
+  ),
+  /** Directory extents are read whole; their sum bounds retained record bytes. */
+  directoryBytes: limitSpec(
+    "directory_bytes",
+    "ISO 9660 directory extent bytes",
+    "bytes",
+  ),
+  /**
+   * Every entry retains its full path and source path, so a deep tree of short
+   * records expands far past its directory bytes; the UTF-8 sum is bounded.
+   */
+  pathBytes: limitSpec("path_bytes", "ISO 9660 expanded path bytes", "bytes"),
 } as const;
 
 /**
@@ -126,6 +117,7 @@ export interface Iso9660DirectoryRecord {
   readonly interleaveGapSize: number;
   readonly volumeSequenceNumber: number;
   readonly identifier: Buffer;
+  readonly systemUse?: Buffer;
 }
 
 export type Iso9660ExtentLayout = "contiguous" | "fragmented" | "interleaved";
@@ -314,6 +306,7 @@ export const iso9660DirectoryRecordAt = (
       base + at + 1,
       "extended_attribute_length",
     );
+  const systemUseStart = identifierEnd + (padded ? 1 : 0);
   const dataLength = bothEndianHalves(bytes, at + 10, 4);
   return {
     offset: base + at,
@@ -332,6 +325,9 @@ export const iso9660DirectoryRecordAt = (
       base,
       "volume_sequence_number",
     ),
+    ...(systemUseStart < at + length
+      ? { systemUse: bytes.subarray(systemUseStart, at + length) }
+      : {}),
     identifier: Buffer.from(
       bytes.subarray(at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES, identifierEnd),
     ),

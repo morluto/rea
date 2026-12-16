@@ -11,6 +11,7 @@ import {
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -30,7 +31,6 @@ const buildActiveNvsPage = (
     page[byteIdx] = page[byteIdx]! & ~(1 << shift);
   };
 
-  // Slot 0: namespace -> id 1
   const s0 = page.subarray(64, 96);
   s0.fill(0xff);
   s0[0] = 0;
@@ -62,6 +62,33 @@ const buildActiveNvsPage = (
   return page;
 };
 
+const connectNvsClient = async (
+  name: string,
+  environment: NodeJS.ProcessEnv = {},
+) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("No deep provider should start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { environment, logger: silentLogger },
+  );
+  const client = new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  onTestFinished(async () => {
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+};
+
 describe("inspect_esp_nvs CLI and MCP parity", () => {
   it("decodes an NVS slice inside a flash dump with CLI and advertised MCP parity", async () => {
     const dir = await createTestTempDirectory("rea-esp-nvs-");
@@ -71,26 +98,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
 
     await writeFile(flashPath, Buffer.concat([prefix, page]));
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectNvsClient("esp-nvs-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_esp_nvs",
@@ -108,6 +116,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
           namespace: string | null;
           key: string;
           value_integer: string | null;
+          file_offset: number;
         }[];
       };
     };
@@ -117,7 +126,12 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       partition_bytes: 4096,
     });
     expect(mcpStructured.normalized_result.entries).toMatchObject([
-      { namespace: "cfg", key: "baud", value_integer: "115200" },
+      {
+        namespace: "cfg",
+        key: "baud",
+        value_integer: "115200",
+        file_offset: prefix.length + 64 + 32,
+      },
     ]);
 
     let cliStdout = "";
@@ -152,6 +166,33 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     );
   });
 
+  it("counts all decoded entries when a capped result is summarized over budget", async () => {
+    const dir = await createTestTempDirectory("rea-esp-nvs-budget-");
+    const path = join(dir, "settings.bin");
+    const entries = Array.from({ length: 125 }, (_, index) => ({
+      key: `key${index}`,
+      value: index,
+    }));
+    await writeFile(path, buildActiveNvsPage("sys", entries));
+    const client = await connectNvsClient("esp-nvs-budget-test", {
+      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+    });
+    const result = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path, max_entries: 100 },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(clientProjections(result)).toMatchObject({
+      summary: {
+        normalized_result: {
+          kind: "summary",
+          summary: { entry_count: 125 },
+        },
+      },
+      delivery: { budget_bytes: 8192 },
+    });
+  });
+
   it("retains complete NVS entries for inspect_analysis_view and --evidence-output when max_entries or summary bounds inline output", async () => {
     const dir = await createTestTempDirectory("rea-esp-nvs-retained-");
     const nvsPath = join(dir, "settings.bin");
@@ -165,28 +206,25 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ]);
     await writeFile(nvsPath, page);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-retained-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectNvsClient("esp-nvs-retained-test");
 
-    // 1. Inline max_entries=2 bounds inline delivery while retaining all 5 entries in parent Evidence.
+    const exact = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path: nvsPath, max_entries: 5 },
+    });
+    expect(exact.isError).not.toBe(true);
+    expect(exact.structuredContent).toMatchObject({
+      parameters: { path: nvsPath, max_entries: 5 },
+      evidence_links: [],
+      normalized_result: {
+        coverage: {
+          status: "complete",
+          retained_entries: 5,
+          omitted_entries: 0,
+        },
+      },
+    });
+
     const boundedRes = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: { path: nvsPath, max_entries: 2 },
@@ -214,7 +252,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     const parentId = boundedEvidence.evidence_links[0];
     expect(parentId).toMatch(/^ev_[0-9a-f]{64}$/u);
 
-    // Recover omitted entries via inspect_analysis_view kind "esp-nvs"
     const viewPageRes = await client.callTool({
       name: "inspect_analysis_view",
       arguments: {
@@ -238,7 +275,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       { key: "k4", value_integer: "50", source_index: 4 },
     ]);
 
-    // Recover complete parent Evidence via inspect_analysis_view kind "evidence-json"
     const jsonViewRes = await client.callTool({
       name: "inspect_analysis_view",
       arguments: {
@@ -262,7 +298,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       "k4",
     ]);
 
-    // 2. Summary detail also retains the complete 5-entry Evidence in the session.
     const summaryRes = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: { path: nvsPath, detail: "summary" },
@@ -281,7 +316,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       summary: { entry_count: 5 },
     });
 
-    // 3. CLI --max-entries 2 --evidence_output preserves complete 5-entry Evidence in the bundle.
     let cliStdout = "";
     let cliExitCode = 0;
     await createCli({}).serve(
@@ -326,7 +360,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       exportedComplete?.normalized_result.entries.map((e) => e.key),
     ).toEqual(["k0", "k1", "k2", "k3", "k4"]);
 
-    // 4. CLI --detail summary --max-entries 2 --evidence_output keeps all 5 entries in both summary and bundle.
     const summaryBundlePath = join(dir, "settings-summary.evidence.json");
     let summaryCliStdout = "";
     let summaryCliExitCode = 0;
@@ -382,7 +415,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
         ?.normalized_result.entries.map((e) => e.key),
     ).toEqual(["k0", "k1", "k2", "k3", "k4"]);
 
-    // 5. Mid-decode AbortSignal cancellation interrupts a multi-page partition before later batches run.
     const largePath = join(dir, "many-pages.bin");
     await writeFile(
       largePath,
@@ -419,11 +451,8 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     if (!cancelledRes.ok) {
       expect(cancelledRes.error._tag).toBe("AnalysisCancelledError");
     }
-    // 32 pages * 2 written slots/page = 64 slots total; cooperative yield after
-    // 16 pages (32 slots) lets setImmediate abort before pages 16..31 decode.
     expect(decodedSlots).toBe(32);
 
-    // 6. Explicit partition_bytes extending past EOF fails closed instead of silently clamping to complete.
     const shortSelectionRes = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: {
@@ -440,7 +469,6 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     expect(errorBlock.text).toContain("partition_bytes");
     expect(errorBlock.text).toContain("12288");
 
-    // 7. Dense decoded representations refuse with max_decoded_bytes adjustable_budget recovery.
     const decodedLimitRes = await client.callTool({
       name: "inspect_esp_nvs",
       arguments: {

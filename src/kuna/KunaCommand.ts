@@ -7,6 +7,7 @@ import {
   type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
 import { Deadline } from "../domain/deadline.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisOutputError,
@@ -643,7 +644,15 @@ const commandFailure = (
       { output_limit_bytes: request.outputBytes },
       {
         ...details,
-        remediationAction: `REA buffers at most ${String(request.outputBytes)} bytes of kuna ${subcommand} output, so repeating this request for this target fails the same way. Use another provider for it.`,
+        ...fixedAllowanceOptions(
+          `The kuna ${subcommand} output buffer`,
+          "capture",
+          {
+            limit: request.outputBytes,
+            unit: "bytes",
+            narrowing: "Use another provider for this target.",
+          },
+        ),
       },
     );
   else {

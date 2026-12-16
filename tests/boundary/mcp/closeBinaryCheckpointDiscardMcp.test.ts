@@ -21,6 +21,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 
 const discarded: EngineCloseReport = {
@@ -31,7 +32,6 @@ const discarded: EngineCloseReport = {
   },
 };
 
-/** An engine whose next close releases edits a superseded save refused. */
 const discardingProvider = (): AnalysisProvider => {
   const provider = createCacheProvider([]);
   return {
@@ -62,22 +62,17 @@ it("reports a close that released refused checkpoint edits, with and without a s
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const call = async (name: string, arguments_: Record<string, unknown>) => {
-    const result = await client.callTool({ name, arguments: arguments_ });
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    return result.structuredContent;
-  };
+  const call = async (name: string, arguments_: Record<string, unknown>) =>
+    (await callOk(client, name, arguments_)).structuredContent;
   const closeResult = (value: unknown) =>
     toolContract("close_binary").outputSchema.parse(value).result;
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    // The engine starts with the first analysis, not at open.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     expect(closeResult(await call("close_binary", {}))).toEqual(discarded);
 
-    // A snapshot saved before the close keeps its receipt beside the report.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     const snapshot = join(dirname(target), "snapshot.json");
@@ -102,12 +97,18 @@ it("keeps an ordinary close result null", async () => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.callTool({ name: "open_binary", arguments: { path: target } });
+    await callOk(client, "open_binary", { path: target });
+    expect(
+      (await callOk(client, "binary_session")).structuredContent,
+    ).toMatchObject({ result: { open: true } });
     const closed = await client.callTool({
       name: "close_binary",
       arguments: {},
     });
     expect(closed.structuredContent).toEqual({ result: null });
+    expect(
+      (await callOk(client, "binary_session")).structuredContent,
+    ).toMatchObject({ result: { open: false } });
   } finally {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   }
@@ -151,7 +152,6 @@ it("refuses to replace a session whose edits would be released unsaved, until cl
         action: expect.stringMatching(/^Call close_binary first/),
       },
     });
-    // The refused open kept the session and its engine.
     expect(
       (await call("address_name", { address: "0x1000" })).isError,
     ).not.toBe(true);
@@ -192,7 +192,6 @@ it("reports released edits on a close whose process-capture cleanup fails", asyn
 
 it("reports a GhidraProvider close's discard through its deferred client, on success and on a cleanup failure", async () => {
   const closes = [
-    // The JVM stopped and released the edits, then a runtime root remained.
     err(
       retainCloseOutcome(
         new ProviderCleanupError("ghidra", ["/runtime/root"], {
@@ -217,7 +216,6 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
       arguments: arguments_,
     }) as Promise<CallToolResult>;
   try {
-    // The engine starts with the first analysis, not at open.
     expect(
       (await call("address_name", { address: "0x401000" })).isError,
     ).not.toBe(true);
@@ -226,7 +224,6 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
     expect(
       parseMcpToolError(failed).error.details?.partial_observation,
     ).toEqual(discarded);
-    // The retry releases the rest and does not report the discard again.
     expect((await call("close_binary", {})).structuredContent).toEqual({
       result: null,
     });

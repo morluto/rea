@@ -28,7 +28,10 @@ import { snapshotEnvironment } from "../../../src/process/snapshotEnvironment.js
 
 import { ok } from "../../../src/domain/result.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
@@ -117,7 +120,7 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
         command: "npx",
         args: ["-y", "rea-agents@6.6.0", "mcp"],
         env: environment,
-        startupTimeoutMs: MCP_STARTUP_POLICY.kimiStartupTimeoutMs,
+        startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
         toolTimeoutMs: 450_000,
       },
     },
@@ -162,7 +165,6 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
     ),
   ).toEqual({ status: "already_current" });
   providerTimeoutMs = 1_000_000;
-  // Revalidate the budget while preserving the caller's positive timeout.
   expect(
     await inspectClientConfiguration(
       client,
@@ -170,7 +172,7 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
       staleOwnedCommand,
       resolveBudget,
     ),
-  ).toEqual({ status: "already_current" });
+  ).toEqual({ status: "update", backupPath: `${configPath}.rea.backup` });
   expect(observedBudgets.has(providerTimeoutMs)).toBe(true);
   expect(await readFile(configPath, "utf8")).toBe(original);
   await expect(access(`${configPath}.rea.backup`)).rejects.toMatchObject({
@@ -429,12 +431,7 @@ it.skipIf(process.platform !== "win32")(
     });
     await writeFile(configPath, original);
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath,
-      },
+      cursorJsonClient(configPath),
       {},
       staleOwnedCommand,
     );
@@ -683,7 +680,29 @@ it.each(
     );
     if (!overridden.ok) throw overridden.error;
     expect(overridden.value.unresolvedSettings.size).toBe(0);
-    expect(overridden.value.timeoutInputs).toBeDefined();
+    const defaults = {
+      analysisProvider: "auto",
+      ghidraStartupTimeoutMs: 330_000,
+      hopperStartupTimeoutMs: 120_000,
+    };
+    expect(overridden.value.timeoutInputs).toEqual(
+      {
+        REA_ANALYSIS_PROVIDER: { ...defaults, analysisProvider: "ghidra" },
+        REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: {
+          ...defaults,
+          ghidraDecompileTimeoutMs: 17_000_000,
+        },
+        REA_GHIDRA_STARTUP_TIMEOUT_MS: {
+          ...defaults,
+          ghidraStartupTimeoutMs: 17_000,
+        },
+        REA_HOPPER_STARTUP_TIMEOUT_MS: {
+          ...defaults,
+          hopperStartupTimeoutMs: 17_000,
+        },
+        REA_JEB_MCP_TIMEOUT_MS: { ...defaults, jebMcpTimeoutMs: 17_000 },
+      }[setting],
+    );
   },
 );
 
@@ -1032,12 +1051,7 @@ it.each([
     await mkdir(directory);
     const original = registrationWithEnvironment(env);
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(
       await inspectClientConfiguration(client, {}, staleOwnedCommand),
     ).toMatchObject({
@@ -1111,12 +1125,9 @@ it("treats a variable-expanding client's recorded expression as unresolved", () 
     HOST_PLATFORM.platform,
   );
   if (!qwen.ok) throw qwen.error;
-  // Qwen expands the expression from its own environment, so REA records the
-  // name as unresolved rather than treating the literal text as the value.
   expect(qwen.value.unresolvedSettings).toEqual(new Set(["PATH"]));
   expect(qwen.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 
-  // A client that does not expand expressions keeps the same text as a value.
   const cursor = clientRegistrationEnvironmentDetails(
     parsed,
     {

@@ -112,6 +112,7 @@ it("uses declared roots and interface/inline-fragment type scopes", () => {
   expect(report.types.find((row) => row.name === "User")?.interfaces).toEqual([
     "Node",
   ]);
+  expect(report.references.length).toBeGreaterThan(0);
   expect(report.references.every((row) => row.state === "resolved")).toBe(true);
 });
 
@@ -343,5 +344,6 @@ it("matches full SDK field scope while pruning variable defaults, arguments and 
       row.result_type,
     ]),
   ).toEqual(expected);
+  expect(report.references.length).toBeGreaterThan(0);
   expect(report.references.every((row) => row.state === "resolved")).toBe(true);
 });

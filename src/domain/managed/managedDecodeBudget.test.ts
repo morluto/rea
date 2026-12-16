@@ -73,6 +73,31 @@ describe("managed decoding bounds", () => {
     budget.releaseTransient();
     expect(() => budget.admitTransient(bound, null)).not.toThrow();
   });
+
+  it("keeps an outer transient charge live across a nested transient scope", () => {
+    const budget = new ManagedDecodeBudget(1000);
+
+    budget.admitTransient(600, null);
+    budget.withTransientScope(() => {
+      budget.admitTransient(300, null);
+      // Outer (600) + inner (300) leaves only 100 bytes.
+      expect(() => budget.admitTransient(200, null)).toThrow(
+        ManagedReaderFailure,
+      );
+      budget.reserve(100, null);
+    });
+
+    // Inner transient (300) was refunded, but outer (600) and retained (100) stay charged.
+    expect(() => budget.admitTransient(400, null)).toThrow(
+      ManagedReaderFailure,
+    );
+    expect(() => budget.admitTransient(300, null)).not.toThrow();
+
+    budget.releaseTransient();
+    // Only the 100 retained bytes remain charged.
+    expect(() => budget.reserve(900, null)).not.toThrow();
+    expect(() => budget.reserve(1, null)).toThrow(ManagedReaderFailure);
+  });
 });
 
 // Callers admit these allowances through their input schemas, so a value

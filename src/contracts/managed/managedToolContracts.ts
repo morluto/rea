@@ -9,22 +9,19 @@ import { distinctItems } from "../../domain/schemaConstraints.js";
 import { analysisDetailSchema } from "../analysisDetail.js";
 import { managedInspectionBudgetShape } from "../../domain/managed/managedInspectionLimits.js";
 
-/** Exact caller boundary for execution-free PE/CLI triage and identity. */
 export const managedTargetInputSchema = z.strictObject({
   ...managedInspectionBudgetShape,
   path: absoluteLocalPathStringSchema
     .describe(
-      "Explicit absolute managed PE/CLI path; omit to reuse the previously selected managed target",
+      "Explicit absolute managed PE/CLI path; omit to read the open target when it is a managed PE",
     )
     .optional(),
 });
 
-/** Delivery selection belongs to artifact and member inspection, not native queries. */
 export const managedArtifactInputSchema = managedTargetInputSchema.extend({
   detail: analysisDetailSchema,
 });
 
-/** Member inspection may select declaring types before members are decoded. */
 export const managedMembersInputSchema = managedArtifactInputSchema.extend({
   type_names: distinctItems(
     z
@@ -58,7 +55,6 @@ const nativeBoundaryOutputSchema = requireOutputSchema(
   "inspect_managed_native_boundaries",
 );
 
-/** Read-only managed artifact contracts. */
 export const MANAGED_TOOL_CONTRACTS = [
   {
     name: "inspect_managed_artifact",
@@ -66,7 +62,7 @@ export const MANAGED_TOOL_CONTRACTS = [
     retainedSummary: { evidenceParameters: "omit-detail" },
     ...toolContractMetadata("inspect_managed_artifact", evidenceEffects),
     description:
-      "Inspect PE/CLI identity, classification and metadata inventories from an explicit path or selected managed target without loading or executing code. Omitted detail returns all producer facts within the agent result budget, else the retained summary; detail summary retains them and returns identity, assembly/MVID, frameworks, coverage and counts. Page references/resources/attributes with inspect_analysis_view kind managed and normalized_result.parent_evidence_id. Counts cover returned rows; partial, malformed and unavailable metadata stay explicit. Tokens are build-local. Use inspect_managed_members for methods, signatures and CIL anchors.",
+      "Inspect PE/CLI identity, classification and metadata inventories from an explicit path, or the open target when it is a managed PE, without loading or executing code. Omitted detail returns all producer facts within the agent result budget, else the retained summary; detail summary retains them and returns identity, assembly/MVID, frameworks, coverage and counts. Page references/resources/attributes with inspect_analysis_view kind managed and normalized_result.parent_evidence_id. Counts cover returned rows; partial, malformed and unavailable metadata stay explicit. Tokens are build-local. Use inspect_managed_members for methods, signatures and CIL anchors.",
     kind: "managed-provider",
     inputSchema: managedArtifactInputSchema,
     outputSchema,
@@ -135,9 +131,7 @@ export const MANAGED_TOOL_CONTRACTS = [
   },
 ] as const satisfies readonly ToolContract[];
 
-/** Names of execution-free managed static operations. */
 export type ManagedToolName = (typeof MANAGED_TOOL_CONTRACTS)[number]["name"];
 
-/** Parse whether an analysis operation belongs to the managed static tools. */
 export const isManagedToolName = (name: string): name is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some((contract) => contract.name === name);

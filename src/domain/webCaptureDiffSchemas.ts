@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { emptyArraySchema } from "./emptyArraySchema.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import { presentCompleteObservation } from "./schemaAnnotations.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { webMcpDiscoverySchema } from "./webMcpDiscovery.js";
@@ -80,14 +81,9 @@ export const webCaptureDiffSchema = z
     limitations: z.array(z.string()),
   })
   .superRefine((comparison, context) => {
-    const statuses = Object.values(comparison.dimensions).map(
-      ({ status }) => status,
+    const expected = comparisonStatusForRows(
+      Object.values(comparison.dimensions),
     );
-    const expected = statuses.includes("changed")
-      ? "changed"
-      : statuses.includes("unknown")
-        ? "unknown"
-        : "unchanged";
     if (comparison.overall_status !== expected)
       context.addIssue({
         code: "custom",

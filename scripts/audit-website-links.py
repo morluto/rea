@@ -161,7 +161,7 @@ def external_links(root):
 
     def add(value, source):
         if re.match(r"\s*https?:", value, re.IGNORECASE):
-            references.setdefault(value, []).append(str(source.relative_to(root)))
+            references.setdefault(value, []).append(source.relative_to(root).as_posix())
 
     for path in sorted((root / "website/public").rglob("*.html")):
         for value in html_references(path.read_text(encoding="utf-8")):

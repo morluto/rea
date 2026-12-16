@@ -6,7 +6,6 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 
 const digest = (character: string) => character.repeat(64);
 
-/** An extraction whose cleanup left `count` long residual paths behind. */
 const extraction = (count: number) =>
   artifactExtractionResultSchema.parse({
     manifest: {
@@ -54,17 +53,17 @@ const parent = createEvidence(
 );
 
 it("bounds each summary sample by bytes and pages the rest", async () => {
+  const residualPaths = extraction(16).cleanup.residual_paths;
   const summary = await inspectAnalysisView({
     source: { kind: "inline", evidence: parent },
     view: { kind: "summary" },
   });
   if (!summary.ok) throw summary.error;
-  // Each path is about 1 KB, so four fit the 4096-byte sample.
   expect(summary.value.normalized_result).toMatchObject({
     summary: {
       cleanup: {
         verified: false,
-        residual_paths: { items: expect.any(Array), omitted: 12 },
+        residual_paths: { items: residualPaths.slice(0, 4), omitted: 12 },
       },
     },
   });
@@ -78,6 +77,7 @@ it("bounds each summary sample by bytes and pages the rest", async () => {
   });
   if (!paged.ok) throw paged.error;
   expect(paged.value.normalized_result).toMatchObject({
+    items: residualPaths,
     coverage: { total: 16, exhausted: true },
   });
 });

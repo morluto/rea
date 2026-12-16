@@ -1,3 +1,6 @@
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
+import { kunaProjectDeadline } from "./KunaConfiguration.js";
+import type { KunaInstallation } from "./KunaInstallation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -185,5 +188,75 @@ export class KunaQueryWork {
     )
       return result;
     return signal?.aborted ? err(cancelledBy(operation, signal)) : ok(null);
+  }
+}
+
+/** Keep one validated scan or deterministic buffer failure for a session. */
+export class KunaSessionScan<Value> {
+  #retained: Result<Value, AnalysisError> | undefined;
+  #pending: KunaPendingQuery<Value> | undefined;
+
+  constructor(
+    private readonly work: KunaQueryWork,
+    private readonly request: Pick<
+      KunaTargetCommandRequest,
+      "operation" | "arguments"
+    > & {
+      readonly reader: () => KunaJsonDocumentReader<Value>;
+    },
+  ) {}
+
+  async load(
+    installation: KunaInstallation,
+    operation: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Result<Value, AnalysisError>> {
+    if (this.#retained !== undefined)
+      return this.#retained.ok
+        ? ok(this.#retained.value)
+        : err(this.#retained.error);
+    if (this.#pending?.signal.aborted === true) {
+      const retired = await this.work.retire(this.#pending, signal, operation);
+      if (!retired.ok) return retired;
+      return this.load(installation, operation, signal);
+    }
+    if (this.#pending === undefined) {
+      // Read in the requesting operation's snapshot, refused as a value.
+      const deadline = readRuntimeSetting(() =>
+        kunaProjectDeadline(installation.configuration),
+      );
+      if (!deadline.ok) return deadline;
+      const pending = this.work.start<Value>(
+        (producerSignal) =>
+          this.work.scan(
+            {
+              installation,
+              operation: this.request.operation,
+              arguments: this.request.arguments,
+              deadline: deadline.value,
+            },
+            this.request.reader(),
+            producerSignal,
+            (failure) => {
+              this.#retained = err(failure);
+            },
+          ),
+        (value) => {
+          this.#retained = ok(value);
+        },
+      );
+      this.#pending = pending;
+      const release = () => {
+        if (this.#pending === pending) this.#pending = undefined;
+      };
+      void pending.promise.then(release, release);
+    }
+    return this.work.wait(this.#pending, signal, operation);
+  }
+
+  /** Drop retained facts only after session-owned work has drained. */
+  clear(): void {
+    this.#retained = undefined;
+    this.#pending = undefined;
   }
 }

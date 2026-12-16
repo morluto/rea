@@ -59,10 +59,6 @@ export const dwarfDecompressedLimit = (effectiveValue: number) =>
 export const MAX_INSPECT_DWARF_UNITS_LIMIT = 256;
 /** Default page size. */
 export const DEFAULT_INSPECT_DWARF_UNITS_LIMIT = 32;
-/** Maximum unit index a caller may request. */
-export const MAX_DWARF_UNIT_OFFSET = 100_000;
-/** Walk cap. A stop at this count is not a complete census when bytes remain. */
-export const MAX_DWARF_UNITS = 100_000;
 /** Abbreviations admitted from one table, and retained across cached tables. */
 export const MAX_DWARF_ABBREV_ENTRIES = 8192;
 /** Attributes admitted on one abbreviation. */
@@ -282,7 +278,7 @@ export const inspectDwarfUnitsInputSchema = z.strictObject({
     .number()
     .int()
     .min(0)
-    .max(MAX_DWARF_UNIT_OFFSET)
+    .max(Number.MAX_SAFE_INTEGER)
     .default(0)
     .describe("Index of the first compile unit to return"),
   limit: z
@@ -327,8 +323,13 @@ export const dwarfUnitsSchema = z
     units: z.array(unitSchema).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
     total_units: safeInt,
     page: z.strictObject({
-      offset: z.number().int().min(0).max(MAX_DWARF_UNIT_OFFSET),
+      offset: safeInt,
       limit: z.number().int().min(1).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
+      next_offset: safeInt
+        .nullable()
+        .describe(
+          "Offset of the next page of framed units, or null when this page reaches total_units",
+        ),
     }),
     coverage: z.strictObject({
       status: coverageStatusSchema,
@@ -337,46 +338,45 @@ export const dwarfUnitsSchema = z
     limitations: z.array(z.string().min(1)).min(1),
   })
   .superRefine((report, context) => {
+    const reportIssue = (field: keyof typeof report, message: string): void => {
+      context.addIssue({ code: "custom", path: [field], message });
+    };
     const debugInfo = uniqueKeyed(
       keyedBy(report.sections, (section) => section.role),
       ".debug_info",
     );
     if (!debugInfo.ok)
-      context.addIssue({
-        code: "custom",
-        path: ["sections"],
-        message: "A report names one .debug_info section",
-      });
+      reportIssue("sections", "A report names one .debug_info section");
     const info = debugInfo.ok ? debugInfo.value : undefined;
     const pageCount = Math.min(
       report.page.limit,
       Math.max(0, report.total_units - report.page.offset),
     );
     if (report.units.length !== pageCount)
+      reportIssue(
+        "units",
+        "Unit page length does not match offset, limit, and total_units",
+      );
+    const pageEnd = report.page.offset + report.units.length;
+    if (
+      report.page.next_offset !==
+      (pageEnd < report.total_units ? pageEnd : null)
+    )
       context.addIssue({
         code: "custom",
-        path: ["units"],
-        message:
-          "Unit page length does not match offset, limit, and total_units",
+        path: ["page", "next_offset"],
+        message: "next_offset must follow this page while units remain",
       });
     if (
       report.coverage.status !== "complete" &&
       report.coverage.reason === null
     )
-      context.addIssue({
-        code: "custom",
-        path: ["coverage"],
-        message: "Incomplete coverage requires a reason",
-      });
+      reportIssue("coverage", "Incomplete coverage requires a reason");
     if (
       report.coverage.status === "complete" &&
       report.coverage.reason !== null
     )
-      context.addIssue({
-        code: "custom",
-        path: ["coverage"],
-        message: "Complete coverage has no stop reason",
-      });
+      reportIssue("coverage", "Complete coverage has no stop reason");
     if (report.debug_info === "absent") {
       if (
         report.coverage.status !== "complete" ||
@@ -384,12 +384,10 @@ export const dwarfUnitsSchema = z
         report.units.length !== 0 ||
         info !== undefined
       )
-        context.addIssue({
-          code: "custom",
-          path: ["debug_info"],
-          message:
-            "Absent debug info is complete, with no .debug_info section and no units",
-        });
+        reportIssue(
+          "debug_info",
+          "Absent debug info is complete, with no .debug_info section and no units",
+        );
     }
     const slice = report.selected_slice;
     if (
@@ -400,27 +398,18 @@ export const dwarfUnitsSchema = z
         report.architecture ?? undefined,
       )
     )
-      context.addIssue({
-        code: "custom",
-        path: ["selected_slice"],
-        message: "Selected Mach-O slice does not agree with the report",
-      });
+      reportIssue(
+        "selected_slice",
+        "Selected Mach-O slice does not agree with the report",
+      );
     for (const section of report.sections) {
       if (section.offset + section.size > report.artifact.bytes)
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: "Section range is outside the artifact",
-        });
+        reportIssue("sections", "Section range is outside the artifact");
       if (
         section.compression === "none" &&
         section.uncompressed_size !== section.size
       )
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: "An uncompressed section changed size",
-        });
+        reportIssue("sections", "An uncompressed section changed size");
       if (
         slice !== undefined &&
         !machoSelectionContainsRange(
@@ -430,33 +419,23 @@ export const dwarfUnitsSchema = z
           section.size,
         )
       )
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: "Section range is outside the selected Mach-O slice",
-        });
+        reportIssue(
+          "sections",
+          "Section range is outside the selected Mach-O slice",
+        );
     }
     if (info === undefined) return;
     for (const unit of report.units) {
       if (unit.offset + unit.length > info.uncompressed_size)
-        context.addIssue({
-          code: "custom",
-          path: ["units"],
-          message: "Unit range is outside decompressed .debug_info",
-        });
+        reportIssue("units", "Unit range is outside decompressed .debug_info");
       if (info.compression === "none") {
         if (unit.file_offset !== info.offset + unit.offset)
-          context.addIssue({
-            code: "custom",
-            path: ["units"],
-            message: "Unit file_offset does not match .debug_info",
-          });
+          reportIssue("units", "Unit file_offset does not match .debug_info");
       } else if (unit.file_offset !== null)
-        context.addIssue({
-          code: "custom",
-          path: ["units"],
-          message: "Compressed .debug_info has no per-unit file_offset",
-        });
+        reportIssue(
+          "units",
+          "Compressed .debug_info has no per-unit file_offset",
+        );
       if (
         unit.file_offset !== null &&
         (unit.file_offset + unit.length > report.artifact.bytes ||
@@ -468,11 +447,7 @@ export const dwarfUnitsSchema = z
               unit.length,
             )))
       )
-        context.addIssue({
-          code: "custom",
-          path: ["units"],
-          message: "Unit file range is outside the artifact",
-        });
+        reportIssue("units", "Unit file range is outside the artifact");
     }
   });
 

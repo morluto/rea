@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -96,11 +97,7 @@ const importSchema = z.strictObject({
   arity: uint,
 });
 
-const lambdaSchema = z.strictObject({
-  function_index: uint,
-  function: z.string().nullable(),
-  arity: uint,
-  label: uint,
+const lambdaSchema = exportSchema.extend({
   index: uint,
   free_vars: uint,
   old_unique: uint,
@@ -119,11 +116,7 @@ const chunkSchema = z.strictObject({
 
 /** Observed BEAM IFF form; missing optional tables stay null rather than empty-everywhere. */
 export const erlangBeamSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   form: z.strictObject({
     location: range,
     size: uint,

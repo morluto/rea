@@ -1,6 +1,7 @@
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 import { z } from "zod";
 import {
+  analysisSettingDefinition,
   analysisSettingIds,
   analysisSettingIdSchema,
   analysisSettingValueSchema,
@@ -38,14 +39,28 @@ const settingChangeSchema = z.discriminatedUnion("action", [
   z.discriminatedUnion("setting", setSettingChangeSchemas),
   resetSettingChangeSchema,
 ]);
-// Keep canonical JSON Schema flat so advertised input stays within the 10-level depth cap.
-const flatSettingChangeUnion = z.union([
-  ...setSettingChangeSchemas,
-  resetSettingChangeSchema,
-]);
+const nullableSettingIds = analysisSettingIds.filter(
+  (setting) => analysisSettingValueSchema(setting).safeParse(null).success,
+);
+const jsonSettingChangeSchema = z.strictObject({
+  setting: analysisSettingIdSchema,
+  action: z.enum(["set", "reset"]),
+  value: z
+    .number()
+    .int()
+    .min(
+      Math.min(
+        ...analysisSettingIds.map(
+          (setting) => analysisSettingDefinition(setting).minimum,
+        ),
+      ),
+    )
+    .nullable()
+    .optional(),
+});
 settingChangeSchema._zod.toJSONSchema = () => {
   const { $schema: _schema, ...schema } = z.toJSONSchema(
-    flatSettingChangeUnion,
+    jsonSettingChangeSchema,
     { target: "draft-2020-12", io: "input", reused: "inline" },
   );
   return schema;
@@ -133,8 +148,7 @@ export const ANALYSIS_SETTINGS_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true }),
     ),
     kind: "application",
-    description:
-      "Atomically set or reset editable runtime defaults for new work. Changes survive target close/open but disappear on REA restart; reset restores launch configuration. Follow an error's named setting/bounds directly, then retry after work and cleanup settle; no inspection is needed when they are supplied. Does not change active work, edit files, restart providers, raise client limits or override explicit per-call arguments.",
+    description: `Atomically set or reset editable runtime defaults for new work. A set needs a value within that setting's minimum and maximum, as inspect_analysis_settings reports; a reset takes no value; only ${nullableSettingIds.join(" and ")} accept null. Changes survive target close/open but disappear on REA restart; reset restores launch configuration. Follow an error's named setting/bounds directly, then retry after work and cleanup settle; no inspection is needed when they are supplied. Does not change active work, edit files, restart providers, raise client limits or override explicit per-call arguments.`,
     inputSchema: updateAnalysisSettingsInputSchema,
     outputSchema: updateAnalysisSettingsResultSchema,
     examples: [

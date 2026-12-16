@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import {
+  graphComparisonInput,
   artifactEvidence,
   graphForNode,
   fixtureNode,
@@ -72,20 +73,9 @@ const endpoint = (options: {
 };
 
 const compare = (left: ApplicationNode, right: ApplicationNode) => {
-  return compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: `ev_${"1".repeat(64)}`,
-      rootArtifactSha256: "a".repeat(64),
-      graph: graphForNode(left),
-    },
-    right: {
-      evidenceId: `ev_${"2".repeat(64)}`,
-      rootArtifactSha256: "b".repeat(64),
-      graph: graphForNode(right),
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
+  return compareJavaScriptApplicationVersions(
+    graphComparisonInput(graphForNode(left), graphForNode(right)),
+  );
 };
 
 it.each(["moved-partial", "exact", "candidate"] as const)(

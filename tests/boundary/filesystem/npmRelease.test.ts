@@ -227,12 +227,12 @@ it("distinguishes absence from failed or malformed registry responses", async ()
   ).rejects.toThrow("HTTP 503");
   await expect(
     readNpmRelease("6.5.0", async () => Response.json({})),
-  ).rejects.toThrow();
+  ).rejects.toThrow("Unexpected npm package name");
   await expect(
     readNpmRelease("6.5.0", async () =>
       Response.json(metadata("6.5.0", "", { latest: "6.5.0" })),
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow("Invalid published npm identity or integrity");
 });
 
 it("refuses to report absence when exact-version lookup fails", async () => {
@@ -308,20 +308,27 @@ it.each([
   {
     name: "array versions",
     value: { name: "rea-agents", versions: [], "dist-tags": {} },
+    error: "Invalid npm registry metadata",
   },
   {
     name: "invalid tag facts",
     value: { name: "rea-agents", versions: {}, "dist-tags": { latest: 42 } },
+    error: "Invalid npm dist-tags",
   },
   {
     name: "different package",
     value: { name: "other", versions: {}, "dist-tags": {} },
+    error: "Unexpected npm package name",
   },
-  { name: "null registry response", value: null },
-])("does not turn $name into publication absence", async ({ value }) => {
+  {
+    name: "null registry response",
+    value: null,
+    error: "Invalid npm registry metadata",
+  },
+])("does not turn $name into publication absence", async ({ value, error }) => {
   await expect(
     readNpmRelease("6.5.0", async () => Response.json(value)),
-  ).rejects.toThrow();
+  ).rejects.toThrow(error);
 });
 
 it("keeps the 75-minute visibility budget and the per-request cap", async () => {

@@ -1,3 +1,5 @@
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
+
 export const WIN_CERTIFICATE_HEADER_BYTES = 8;
 export const WIN_CERTIFICATE_ALIGNMENT = 8;
 
@@ -55,13 +57,7 @@ export const admitPeSecurityDirectory = (
   if (size === 0 || offset < headerSize)
     return malformed("empty-or-in-headers");
   if (offset % WIN_CERTIFICATE_ALIGNMENT !== 0) return malformed("unaligned");
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize - size
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize - size)
     return malformed("outside-artifact");
   if (
     size < WIN_CERTIFICATE_HEADER_BYTES ||

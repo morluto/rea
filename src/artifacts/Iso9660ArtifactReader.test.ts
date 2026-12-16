@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { classifyArtifactContent } from "./inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
@@ -46,8 +47,7 @@ const files: readonly Iso9660FixtureFile[] = [
 const listing = async (path: string) => {
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const contents = new Map<string, Buffer>();
     for (const entry of entries)
       if (entry.kind === "file")
@@ -70,6 +70,86 @@ it("classifies an image by its sector 16 descriptor, not its name, when streamed
       bytes.length,
     ),
   ).toMatchObject({ kind: "container", format: "iso9660" });
+});
+
+it("reports an in-record Rock Ridge alternate name only when System Use is enabled", async () => {
+  const name = "installer-release-notes.txt";
+  const nmField = (text: string | Buffer, flags: number) => {
+    const data = typeof text === "string" ? Buffer.from(text) : text;
+    return Buffer.concat([
+      Buffer.from([0x4e, 0x4d, 5 + data.length, 1, flags]),
+      data,
+    ]);
+  };
+  const continuation = Buffer.alloc(28);
+  Buffer.from([0x43, 0x45, 28, 1]).copy(continuation);
+  const joined = Buffer.concat([
+    nmField("installer-", 1),
+    nmField("release-notes.txt", 0),
+  ]);
+  for (const [enabled, fields, expected] of [
+    [true, nmField(name, 0), name],
+    [true, joined, name],
+    [
+      true,
+      Buffer.concat([
+        nmField("installer-", 1),
+        continuation,
+        nmField("release-notes.txt", 0),
+      ]),
+      name,
+    ],
+    [false, joined, undefined],
+    [true, nmField("installer-", 1), undefined],
+    [true, nmField(name, 2), undefined],
+    [true, Buffer.concat([nmField("installer-", 1), continuation]), undefined],
+    [true, Buffer.concat([nmField(name, 0), continuation]), name],
+    [true, nmField(Buffer.from([0xc3, 0x28]), 0), undefined],
+  ] as const) {
+    const continuationBytes =
+      expected === name
+        ? Buffer.from([0x53, 0x54, 4, 1])
+        : nmField("release-notes.txt", 0);
+    const { bytes, layout } = buildIso9660Image({
+      files: [{ path: "INSTALLE.TXT", bytes: continuationBytes }],
+    });
+    const root = bytes.readUInt32LE(layout.primaryDescriptor + 158) * SECTOR;
+    // Add SP to the root self record and NM to the last record. Each record
+    // starts on an even offset and the rest of the sector is padding.
+    const selfLength = bytes[root]!;
+    if (enabled) {
+      bytes.copyWithin(
+        root + selfLength + 8,
+        root + selfLength,
+        root + SECTOR - 8,
+      );
+      Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef, 0, 0]).copy(
+        bytes,
+        root + selfLength,
+      );
+      bytes[root] = selfLength + 8;
+    }
+    const at = layout.primaryRecords.get("INSTALLE.TXT")! + (enabled ? 8 : 0);
+    const length = bytes[at]!;
+    fields.copy(bytes, at + length);
+    const ce = fields.indexOf(continuation);
+    if (ce >= 0) {
+      // The fixture uses the file's data sector for the continuation area.
+      const pointer = at + length + ce;
+      const sector = bytes.readUInt32LE(at + 2);
+      bytes.writeUInt32LE(sector, pointer + 4);
+      bytes.writeUInt32BE(sector, pointer + 8);
+      bytes.writeUInt32LE(continuationBytes.length, pointer + 20);
+      bytes.writeUInt32BE(continuationBytes.length, pointer + 24);
+    }
+    bytes[at] = length + fields.length + (fields.length % 2);
+    const { entries } = await listing(await writeCarrier("names.iso", bytes));
+    const file = entries.find((entry) => entry.kind === "file")!;
+    expect(file.formatMetadata).toMatchObject({ identifier: "INSTALLE.TXT;1" });
+    if (expected !== undefined)
+      expect(file.formatMetadata).toHaveProperty("rock_ridge_name", expected);
+    else expect(file.formatMetadata).not.toHaveProperty("rock_ridge_name");
+  }
 });
 
 it("lists the same tree from primary and Joliet names, with Joliet spellings winning", async () => {
@@ -236,8 +316,7 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
   );
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const byPath = new Map(entries.map((entry) => [entry.path, entry]));
     expect(
       (await buffer(await reader.open(byPath.get("big.bin")!))).equals(big),
@@ -325,8 +404,7 @@ it("serves the first section's own carrier range when a later section is interle
     await writeCarrier("mixed.iso", bytes),
   );
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const entry = entries.find(({ path }) => path === "mixed.bin")!;
     expect(entry).toMatchObject({
       byteOffset: layout.fileOffsets.get("mixed.bin"),

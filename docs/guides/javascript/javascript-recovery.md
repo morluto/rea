@@ -49,6 +49,11 @@ Both give the same binary (SHA-256
 
 ## Recover and analyze
 
+The integrated `recover_javascript_sources` / `recover-javascript-sources` flow
+below is available only on supported hosts (Linux x64 with a configured Wakaru
+engine and `prlimit`). For other hosts, see
+[Unsupported hosts and manual recovery](#unsupported-hosts-and-manual-recovery-example-windows).
+
 ```sh
 rea recover-javascript-sources /tmp/web-scripts/app.js /tmp/recovered-app --json
 rea analyze-javascript-application /tmp/recovered-app/modules --json
@@ -151,4 +156,24 @@ operation and do not claim aggregate host containment across concurrent callers.
 
 See [source recovery verification](../../testing-lanes.md#javascript-source-recovery) for the focused real
 Wakaru CLI/MCP lane and its source-owned compiler fixtures. Other host platforms
-and Bun/Vue recovery are not claimed by this adapter.
+and Bun/Vue recovery are not claimed by this adapter; for an unsupported-host
+workflow, see
+[Unsupported hosts and manual recovery](#unsupported-hosts-and-manual-recovery-example-windows).
+
+## Unsupported hosts and manual recovery (example: Windows)
+
+To use REA's integrated recovery from Windows, run it on a Linux x64 host with
+Wakaru and `prlimit` configured as described in [Install Wakaru](#install-wakaru).
+
+If you already have a directory of modules recovered with an external tool,
+you can analyze it locally. Use the directory that contains the recovered
+modules as the input:
+
+```powershell
+rea analyze-javascript-application 'C:\path\to\recovered\modules' --json
+```
+
+In MCP, call `analyze_javascript_application` with that directory's absolute
+`input_path`. This reads the recovered files statically. Keep the original
+bundle, the recovery tool's version, and any source mappings you want to
+use as provenance.

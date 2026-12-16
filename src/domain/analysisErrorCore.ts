@@ -1,7 +1,11 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { SelectorRecovery } from "./selectorRecovery.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
-import type { AmbiguousSelector } from "./analysisRefusal.js";
+import type {
+  AmbiguousSelector,
+  HostCapacityAdmission,
+} from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
 import {
   TARGET_FAILURE_PROJECTIONS,
@@ -13,6 +17,7 @@ import {
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
 /**
@@ -127,7 +132,7 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions &
+    options?: ExclusiveLimitOrRemediation &
       ResourceConstraintRecovery & { readonly requestSent?: boolean },
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
@@ -149,6 +154,11 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     return this.recovery.fixedAllowance;
   }
 
+  /** Launch-derived host admission facts, preserved through reattribution. */
+  get hostCapacity(): HostCapacityAdmission | undefined {
+    return this.recovery.hostCapacity;
+  }
+
   /**
    * Projection of `recovery`. Whether retrying the same request can succeed.
    * A caller-selected bound is deterministic for the same input, so it is not
@@ -160,9 +170,35 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+/** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
+export const measuredHeapConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      measuredExhaustion: true,
+      remediationAction,
+    },
+  );
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
+  if (options?.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...options.hostCapacity,
+        derivation: { ...options.hostCapacity.derivation },
+      },
+      retryable: false,
+    };
   if (options?.fixedAllowance !== undefined)
     return {
       fixedAllowance: options.fixedAllowance,
@@ -191,7 +227,7 @@ const resourceConstraintRecoveryFrom = (
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit">,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -201,8 +237,6 @@ export const reattributedResourceConstraint = (
     {
       ...options,
       ...resourceConstraintRecovery(error),
-      ...(error.limit === undefined ? {} : { limit: error.limit }),
-
       ...(error.related === undefined ? {} : { related: error.related }),
       ...(error.requestSent === undefined
         ? {}
@@ -281,6 +315,28 @@ export const parameterFileSizeConstraint = (
 };
 
 /**
+ * Refuse while shared host capacity, such as open file descriptors, is
+ * occupied. It clears when other work releases it, so the unchanged request
+ * is retryable; the producer names how to free it.
+ */
+export const occupiedHostCapacityConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit?: undefined;
+    readonly remediationAction: string;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    reportedLimits,
+    { ...options, retryable: true, measuredExhaustion: true },
+  );
+
+/**
  * Refuse at a session setting the caller can change. The structured limit is
  * that setting. A parser limit still goes through `parseLimitConstraint`.
  */
@@ -289,11 +345,11 @@ export const sessionSettingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>> | null,
-  options: Omit<AnalysisErrorOptions, "limit"> &
-    ResourceConstraintRecovery & {
-      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
-      readonly requestSent?: boolean;
-    },
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+    readonly remediationAction?: never;
+    readonly requestSent?: boolean;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -307,36 +363,62 @@ export const sessionSettingConstraint = (
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,
-): ResourceConstraintRecovery => {
+): ExclusiveLimitOrRemediation & ResourceConstraintRecovery => {
   const recovery = error.recovery;
-  return recovery.fixedAllowance !== undefined
-    ? {
-        fixedAllowance: {
-          ...recovery.fixedAllowance,
-          name: text(recovery.fixedAllowance.name),
-          ...(recovery.fixedAllowance.narrowing === undefined
-            ? {}
-            : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+  if (recovery.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...recovery.hostCapacity,
+        derivation: {
+          ...recovery.hostCapacity.derivation,
+          source: text(recovery.hostCapacity.derivation.source),
         },
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      }
-    : {
-        ...(recovery.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(recovery.remediationAction) }),
-        ...(recovery.measuredExhaustion === undefined
-          ? {}
-          : { measuredExhaustion: recovery.measuredExhaustion }),
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      };
+      },
+      retryable: false,
+    };
+  const mapped =
+    recovery.fixedAllowance !== undefined
+      ? {
+          fixedAllowance: {
+            ...recovery.fixedAllowance,
+            name: text(recovery.fixedAllowance.name),
+            ...(recovery.fixedAllowance.narrowing === undefined
+              ? {}
+              : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+          },
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
+  const limit = error.limit;
+  if (limit === undefined) return mapped;
+  if ("control_kind" in limit && limit.control_kind === "environment")
+    return { ...mapped, limit };
+  return {
+    limit,
+    ...("measuredExhaustion" in recovery &&
+    recovery.measuredExhaustion !== undefined
+      ? { measuredExhaustion: recovery.measuredExhaustion }
+      : {}),
+    ...(recovery.retryable === undefined
+      ? {}
+      : { retryable: recovery.retryable }),
+  };
 };
 
 /**
- * Producer-specific recovery, or a fixed allowance whose recovery is derived.
+ * Producer-specific recovery, a fixed allowance, or a launch-derived host admission.
  * `measuredExhaustion` declares an observed runtime exhaustion or occupied
  * admission rather than a refusal, so recovery follows the resource kind.
  */
@@ -344,19 +426,68 @@ export type ResourceConstraintRecovery =
   | {
       readonly remediationAction?: string;
       readonly fixedAllowance?: never;
+      readonly hostCapacity?: never;
       readonly measuredExhaustion?: true;
       readonly retryable?: boolean;
     }
   | {
       readonly fixedAllowance: FixedAllowance;
+      readonly hostCapacity?: never;
       readonly remediationAction?: never;
       readonly retryable?: boolean;
+    }
+  | {
+      readonly hostCapacity: HostCapacityAdmission;
+      readonly limit?: undefined;
+      readonly fixedAllowance?: never;
+      readonly remediationAction?: never;
+      readonly measuredExhaustion?: never;
+      readonly retryable?: false;
     };
 
 /** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
 }
+
+/**
+ * How an input refusal relates to the advertised input contract.
+ *
+ * A contract violation (missing, unknown, mistyped or malformed arguments)
+ * may leave recovery to the shared schema guidance. A refusal whose arguments
+ * conform cannot be corrected by re-reading the schema, so its producer must
+ * name the outcome and the next step; an ambiguous selection's refusal names
+ * its own recovery.
+ */
+export type AnalysisInputErrorOptions = AnalysisErrorOptions &
+  (
+    | {
+        readonly conformsToInputContract?: false;
+        readonly userMessage?: string;
+        /** Refusal-specific correction beside the input-contract advice. */
+        readonly remediationAction?: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly selectorRecovery: SelectorRecovery;
+        readonly remediationAction?: never;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract?: true;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector: AmbiguousSelector;
+      }
+  );
 
 /** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
@@ -375,12 +506,7 @@ export class AnalysisInputError extends AnalysisError {
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions & {
-      readonly userMessage?: string;
-      readonly remediationAction?: string;
-      readonly conformsToInputContract?: boolean;
-      readonly ambiguousSelector?: AmbiguousSelector;
-    },
+    options?: AnalysisInputErrorOptions,
     readonly issues: readonly AnalysisInputIssue[] = [],
   ) {
     super(`Invalid analysis input for ${operation}`, options);
@@ -450,19 +576,22 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly siblingOperations: readonly string[] | undefined;
   readonly siblingReasons: Readonly<Record<string, string>> | undefined;
   /**
-   * Incomplete cleanup must settle before the operation can be retried, so this
-   * follows the live cleanup state: an error built while cleanup was pending
-   * reports retryable once that owner releases.
+   * Whether the capability can become available: `same_call` when the
+   * condition may clear by itself, `change_first` when the caller must act
+   * first (such as settling a debugger inferior), `never` when the provider
+   * does not support the operation. Incomplete cleanup is applied once, by
+   * the projection.
    */
+  readonly retry: "same_call" | "change_first" | "never";
+  /** The unchanged request may succeed once the condition clears. */
   get retryable(): boolean {
-    return this.#requestedRetryable && !this.cleanupIncomplete;
+    return this.retry === "same_call" && !this.cleanupIncomplete;
   }
   /**
    * Operations the caller can run now that observe part of what this one
    * would answer; the remediation states what they do not establish.
    */
   readonly alternatives: readonly string[];
-  readonly #requestedRetryable: boolean;
 
   constructor(
     readonly providerId: string,
@@ -474,7 +603,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
       readonly fallbackRemediationAction?: string;
       readonly siblingOperations?: readonly string[];
       readonly siblingReasons?: Readonly<Record<string, string>>;
-      readonly retryable?: boolean;
+      readonly retry?: "same_call" | "change_first" | "never";
       readonly alternatives?: readonly string[];
     },
   ) {
@@ -487,7 +616,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     this.fallbackRemediationAction = options?.fallbackRemediationAction;
     this.siblingOperations = options?.siblingOperations;
     this.siblingReasons = options?.siblingReasons;
-    this.#requestedRetryable = options?.retryable === true;
+    this.retry = options?.retry ?? "never";
     this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }

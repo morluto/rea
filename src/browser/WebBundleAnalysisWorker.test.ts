@@ -1,5 +1,5 @@
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { javaScriptRuntime } from "../domain/runtimeVersion.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
@@ -42,6 +43,7 @@ import {
   javaScriptMemberMutationRefusal,
 } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const sourceWorkerProgram = (
   hangMarker?: string,
@@ -292,6 +294,40 @@ const waitForExit = async (child: ProviderProcessHandle): Promise<void> => {
   });
 };
 
+it("keeps Swift setup recovery when preparing web script analysis", async () => {
+  const cause = new DarwinProcessOwnershipInspectionError(
+    "macOS process ownership helper compilation failed via xcrun",
+    {
+      capturedOutput: {
+        stdout: "",
+        stderr: "missing Swift",
+        truncated: false,
+        exit_code: 1,
+        signal: null,
+      },
+    },
+  );
+  const prepare = vi
+    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+    .mockRejectedValue(cause);
+  const worker = new WebBundleAnalysisWorker();
+  try {
+    const error = failureOf(await worker.analyze(makeScript("0"), 5_000));
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput).toEqual(cause.capturedOutput);
+    expect(projectAnalysisError(error)).toMatchObject({
+      message: cause.message,
+      remediation: {
+        action: ownershipObservation.DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+      },
+      details: { diagnostics: { stage: "ownership_preparation" } },
+    });
+  } finally {
+    prepare.mockRestore();
+    await worker.close();
+  }
+});
+
 it.each([false, true])(
   "preserves physical ownership inspection failure when cancellation follows (same reason: %s)",
   async (sameReason) => {
@@ -455,7 +491,7 @@ it("keeps a refused script's syntax facts and states the allowance the host sent
       reason: "resource_constraint",
       detail: expect.stringContaining("more than 8 alias states"),
       limit: refusal.limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       partial: {
         refused_phase: "member-mutations",
         parse_status: "parsed",
@@ -958,8 +994,11 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
         processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
       });
       expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
+      const action = projectAnalysisError(error).remediation.action;
+      if (exhaustion.kind === "bun-allocation")
+        expect(action).toBe(webBundleHeapExhaustedRemediation(exhaustion));
+      else expect(action).toContain("max_heap_mb");
       expect(error).toMatchObject({
-        remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
         ...(exhaustion.kind === "bun-allocation"
           ? {}
           : {
@@ -1126,7 +1165,7 @@ it("contains child heap exhaustion and reuses the host for a later script", asyn
     expect(roots[0]).toBe(roots[1]);
     await access(roots[0]!);
     await worker.close();
-    await expect(access(roots[0]!)).rejects.toThrow();
+    await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await worker.close();
   }
@@ -1172,7 +1211,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
     await worker.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(resolvedAnalysisError(error).cause).toBe(reason);
-    await expect(access(children[0]?.root ?? "")).rejects.toThrow();
+    await expectRemoved(children[0]?.root);
     await waitForExit(children[0]!.process);
   } finally {
     if (
@@ -1328,7 +1367,7 @@ it("retries independent browser workers once while an earlier exact owner remain
     expect(errors.every((error) => error.cleanupIncomplete)).toBe(true);
     expect(attempts).toEqual([1, 1]);
     failures[1] = false;
-    await expect(cleanup.retry()).rejects.toThrow();
+    await expect(cleanup.retry()).rejects.toThrow(ProviderCleanupError);
     expect(attempts).toEqual([2, 2]);
     expect(errors[0]?.cleanupIncomplete).toBe(true);
     expect(errors[1]?.cleanupIncomplete).toBe(false);

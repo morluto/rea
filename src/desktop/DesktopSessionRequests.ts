@@ -5,10 +5,6 @@ import type { SessionRequest } from "../ports/DesktopApplicationSession.js";
 const QUEUE_PAUSE = 16;
 const QUEUE_RESUME = 4;
 
-/**
- * `stop` ends the session. An empty line, `checkpoint` or `checkpoint <name>`
- * requests a checkpoint; any other line names one.
- */
 const parseSessionRequest = (line: string): SessionRequest => {
   const text = line.trim();
   if (text === "stop") return { kind: "stop" };
@@ -16,11 +12,6 @@ const parseSessionRequest = (line: string): SessionRequest => {
   return { kind: "checkpoint", name: name.length === 0 ? undefined : name };
 };
 
-/**
- * Requests read line by line. The end of input counts as `stop`, so a driver
- * must keep its input open between checkpoints. Reading pauses while many
- * requests are queued, so a fast driver cannot grow the queue without bound.
- */
 export class SessionRequestQueue {
   readonly #requests: SessionRequest[] = [];
   #paused = false;

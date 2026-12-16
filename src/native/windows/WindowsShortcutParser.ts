@@ -265,11 +265,68 @@ const driveType = (
   name: DRIVE_TYPES[raw] ?? null,
 });
 
-const extensionOf = (path: string, ansi: boolean): string | null => {
+/**
+ * The final segment as Win32 opens it.
+ *
+ * Win32 strips trailing spaces and periods from a name before it opens the file, so
+ * `app.exe.` and `app.exe ` both open `app.exe`, while `report.` opens `report`. A
+ * `\\?\` path skips that pass, and an unexpanded `%VAR%` may expand to one, so both
+ * keep their text.
+ */
+const fileNameSegment = (path: string): string => {
+  // A device prefix fixes the normalization mode whatever the rest expands to, and a
+  // fixed drive prefix keeps Win32 as the only reader; only text that may itself turn
+  // into a `\\?\` path through expansion keeps its bytes.
+  if (DEVICE_PATH.test(path) || SLASH_DEVICE_PATH.test(path)) return path;
+  if (hasUnexpandedVariable(path) && !DRIVE_PREFIXED_PATH.test(path))
+    return path;
+  const at = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1;
+  const name = trimTrailingNamePadding(path.slice(at));
+  return name === "" ? path : `${path.slice(0, at)}${name}`;
+};
+
+/** The interpretations supported by a recorded name's source and prefix. */
+type PathNameSemantics = "win32" | "literal" | "ambiguous";
+
+/** One-letter schemes and forward-slash shares also admit Windows path readings. */
+const pathNameSemantics = (path: string): PathNameSemantics => {
+  if (/^[A-Za-z]:\\/u.test(path)) return "win32";
+  if (/^[A-Za-z]:/u.test(path)) return "ambiguous";
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(path)) return "literal";
+  return path.startsWith("//") ? "ambiguous" : "win32";
+};
+
+const extensionOf = (
+  path: string,
+  ansi: boolean,
+  semantics: PathNameSemantics = "win32",
+): string | null => {
   if (path.length === 0) return null;
+  if (semantics === "ambiguous") {
+    // Report a fact only when both possible interpretations agree.
+    const literal = extensionOf(path, ansi, "literal");
+    return literal === extensionOf(path, ansi, "win32") ? literal : null;
+  }
   const normalized = path.replaceAll("/", "\\");
-  const slash = normalized.lastIndexOf("\\");
-  const name = slash === -1 ? normalized : normalized.slice(slash + 1);
+  const named =
+    semantics === "win32" ? fileNameSegment(normalized) : normalized;
+  const trimmed = named.replace(/^[a-z]:/iu, "");
+  const slash = trimmed.lastIndexOf("\\");
+  const name = slash === -1 ? trimmed : trimmed.slice(slash + 1);
+  // An unexpanded variable leaves the normalization mode unknown *for a source that
+  // Win32 would open*: the same text opens through Win32, which strips a trailing
+  // space, or through a `\\?\` verbatim path, which keeps it. A source that never
+  // takes the Win32 pass has no such ambiguity — a shell item's `%ROOT%.exe ` is
+  // literal identity — so the guard applies only where that pass would. The device
+  // prefix is tested on the folded value: a producer may spell it with forward
+  // slashes, and both forms reach Windows verbatim.
+  if (
+    semantics === "win32" &&
+    hasUnexpandedVariable(path) &&
+    !DEVICE_PATH.test(normalized) &&
+    name.endsWith(" ")
+  )
+    return null;
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return null;
   const extension = name.slice(dot);
@@ -317,6 +374,23 @@ const isFullPath = (path: string): boolean =>
 const hasUnexpandedVariable = (path: string): boolean =>
   /%[^%\\/]+%/u.test(path);
 
+/** A drive designator with a backslash fixes Win32 as the reader of the name. */
+const DRIVE_PREFIXED_PATH = /^[A-Za-z]:\\/u;
+
+/** The device form spelled with forward slashes reaches Windows verbatim as well. */
+const SLASH_DEVICE_PATH = /^[\\/]{2}[?.][\\/]/u;
+
+/**
+ * Namen padding Win32 strips from the end. Scanned from the end rather than matched
+ * with `/[. ]+$/u`, whose search retries at every position and turns a long run of
+ * periods followed by other text into quadratic work on caller-supplied bytes.
+ */
+const trimTrailingNamePadding = (name: string): string => {
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === "." || name[end - 1] === " ")) end--;
+  return end === name.length ? name : name.slice(0, end);
+};
+
 /**
  * A recorded path and where its text came from. All-ASCII strings agree across
  * ANSI code pages, but an ASCII-valued trail byte in a multibyte string need not
@@ -346,13 +420,17 @@ type TargetPathUncertainty = {
 const isAscii = (text: string): boolean =>
   [...text].every((char) => char <= "\u007f");
 
-const recorded = (path: string, ansi: boolean) => {
+const recorded = (
+  path: string,
+  ansi: boolean,
+  semantics: PathNameSemantics = "win32",
+) => {
   const nonAscii = !isAscii(path);
   return {
     path,
     ansi: ansi && nonAscii,
     unicode: !ansi && nonAscii,
-    extension: extensionOf(path, ansi),
+    extension: extensionOf(path, ansi, semantics),
   };
 };
 
@@ -424,18 +502,14 @@ const linkInfoTargets = (
   // comparable Unicode part.
   const withSuffix = (base: ReturnType<typeof recorded>): RecordedPath => {
     if (suffix === null) return base;
-    if (base.ansi || suffix.ansi)
-      return {
-        path: null,
-        ansi: base.ansi || suffix.ansi,
-        unicode: base.unicode || suffix.unicode,
-        extension: suffix.extension,
-      };
+    const joined = `${base.path.replace(/\\$/u, "")}\\${suffix.path.replace(/^\\/u, "")}`;
     return {
-      path: `${base.path.replace(/\\$/u, "")}\\${suffix.path.replace(/^\\/u, "")}`,
+      // An opaque ANSI part still prevents publishing a joined path. Its
+      // recorded prefix can, however, establish the suffix's name semantics.
+      path: base.ansi || suffix.ansi ? null : joined,
       ansi: base.ansi || suffix.ansi,
       unicode: base.unicode || suffix.unicode,
-      extension: suffix.extension,
+      extension: extensionOf(joined, suffix.ansi),
     };
   };
   const values: RecordedPath[] = [];
@@ -472,7 +546,14 @@ const targetPaths = (
       : linkInfoTargets(report.link_info, uncertainty);
   const relative = report.string_data.relative_path;
   if (relative !== null)
-    values.push(recorded(relative.value, relative.encoding === "ansi"));
+    // A shell item carries a namespace identity, so its name is never trimmed.
+    values.push(
+      recorded(
+        relative.value,
+        relative.encoding === "ansi",
+        pathNameSemantics(relative.value),
+      ),
+    );
   if (report.id_list !== null) {
     const lastFile = [...report.id_list.items]
       .reverse()
@@ -480,7 +561,11 @@ const targetPaths = (
     // Type bit 0x04 marks a UTF-16LE name; otherwise the name is ANSI.
     if (lastFile?.kind === "file_entry")
       values.push(
-        recorded(lastFile.short_name, (lastFile.type_byte & 0x04) === 0),
+        recorded(
+          lastFile.short_name,
+          (lastFile.type_byte & 0x04) === 0,
+          "literal",
+        ),
       );
   }
   // A stored literal target, never expanded: `%VAR%` text stays as written.
@@ -658,102 +743,99 @@ const fits = (bytes: Buffer, offset: number, size: number): boolean =>
   offset <= bytes.length &&
   size <= bytes.length - offset;
 
-const readAnsiAt = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "ANSI string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = slice.indexOf(0);
-  if (end === -1) {
-    note(
-      walk,
-      "malformed_structure",
-      base + offset,
-      "ANSI string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("latin1");
+const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
+  const unicode = encoding === "utf16le";
+  const label = unicode ? "Unicode" : "ANSI";
+  return (
+    view: Buffer,
+    base: number,
+    offset: number,
+    field: number,
+    walk: Walk,
+    minimum = 0,
+  ): string | null => {
+    if (offset === 0) return null;
+    if (offset < minimum || offset >= view.length) {
+      note(
+        walk,
+        "malformed_structure",
+        base + field,
+        `${label} string offset is outside the data area`,
+      );
+      return null;
+    }
+    const slice = view.subarray(offset);
+    const end = unicode ? utf16TerminatorOf(slice) : slice.indexOf(0);
+    if (end === -1) {
+      note(
+        walk,
+        unicode && slice.length % 2 === 1
+          ? "odd_unicode_length"
+          : "malformed_structure",
+        base + offset,
+        `${label} string has no NUL terminator inside its structure`,
+      );
+      return null;
+    }
+    charge(walk, end);
+    return slice.subarray(0, end).toString(encoding);
+  };
 };
 
-const readUtf16At = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "Unicode string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = utf16TerminatorOf(slice);
-  if (end === -1) {
-    note(
-      walk,
-      slice.length % 2 === 1 ? "odd_unicode_length" : "malformed_structure",
-      base + offset,
-      "Unicode string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("utf16le");
-};
+const readAnsiAt = linkInfoStringReader("latin1");
+const readUtf16At = linkInfoStringReader("utf16le");
 
-const parseVolume = (
+const LINK_INFO_BLOCKS = {
+  VolumeID: { field: 12, minimum: 16 },
+  CommonNetworkRelativeLink: { field: 20, minimum: 20 },
+} as const;
+
+const linkInfoBlock = (
   linkInfo: BinaryReader,
-  base: number,
-  offset: number,
-  field: number,
   walk: Walk,
-): NonNullable<WindowsShortcut["link_info"]>["volume"] => {
+  offset: number,
+  label: keyof typeof LINK_INFO_BLOCKS,
+): BinaryReader | null => {
   if (offset === 0) return null;
-  const view = linkInfo.bytes;
-  if (!fits(view, offset, 16)) {
+  const { field, minimum } = LINK_INFO_BLOCKS[label];
+  const { bytes, little, format } = linkInfo;
+  const base = walk.offset;
+  if (!fits(bytes, offset, minimum)) {
     note(
       walk,
       "truncated",
-      offset < view.length ? base + offset : base + field,
-      "VolumeID is truncated",
+      base + (offset < bytes.length ? offset : field),
+      `${label} is truncated`,
     );
     return null;
   }
   const size = linkInfo.u32(offset);
-  if (size < 16 || !fits(view, offset, size)) {
+  if (size < minimum || !fits(bytes, offset, size)) {
     note(
       walk,
       "block_size_overrun",
       base + offset,
-      "VolumeID size overruns LinkInfo",
+      `${label} size overruns LinkInfo`,
     );
     return null;
   }
-  const volume = view.subarray(offset, offset + size);
-  const reader = new BinaryReader(volume, linkInfo.little, linkInfo.format);
+  return new BinaryReader(
+    bytes.subarray(offset, offset + size),
+    little,
+    format,
+  );
+};
+
+const parseVolume = (
+  linkInfo: BinaryReader,
+  offset: number,
+  walk: Walk,
+): NonNullable<WindowsShortcut["link_info"]>["volume"] => {
+  const reader = linkInfoBlock(linkInfo, walk, offset, "VolumeID");
+  if (reader === null) return null;
+  const { bytes: volume } = reader;
+  const size = volume.length;
+  const base = walk.offset + offset;
   const labelOffset = reader.u32(12);
   // MS-SHLLINK 2.3.1: exactly 0x14 selects VolumeLabelOffsetUnicode, and that
   // field exists for no other value. The two label encodings never coexist.
@@ -762,7 +844,7 @@ const parseVolume = (
     note(
       walk,
       "truncated",
-      base + offset + 16,
+      base + 16,
       "VolumeID ends before VolumeLabelOffsetUnicode",
     );
   return {
@@ -770,46 +852,31 @@ const parseVolume = (
     serial: reader.u32(8).toString(16).toUpperCase().padStart(8, "0"),
     label: hasUnicodeLabel
       ? null
-      : readAnsiAt(volume, base + offset, labelOffset, 12, walk, 16),
+      : readAnsiAt(volume, base, labelOffset, 12, walk, 16),
     label_unicode:
       hasUnicodeLabel && size >= 20
-        ? readUtf16At(volume, base + offset, reader.u32(16), 16, walk, 20)
+        ? readUtf16At(volume, base, reader.u32(16), 16, walk, 20)
         : null,
   };
 };
 
 const parseNetwork = (
   linkInfo: BinaryReader,
-  base: number,
   offset: number,
-  field: number,
   walk: Walk,
 ): NonNullable<
   WindowsShortcut["link_info"]
 >["common_network_relative_link"] => {
-  if (offset === 0) return null;
-  const view = linkInfo.bytes;
-  if (!fits(view, offset, 20)) {
-    note(
-      walk,
-      "truncated",
-      offset < view.length ? base + offset : base + field,
-      "CommonNetworkRelativeLink is truncated",
-    );
-    return null;
-  }
-  const size = linkInfo.u32(offset);
-  if (size < 20 || !fits(view, offset, size)) {
-    note(
-      walk,
-      "block_size_overrun",
-      base + offset,
-      "CommonNetworkRelativeLink size overruns LinkInfo",
-    );
-    return null;
-  }
-  const block = view.subarray(offset, offset + size);
-  const reader = new BinaryReader(block, linkInfo.little, linkInfo.format);
+  const reader = linkInfoBlock(
+    linkInfo,
+    walk,
+    offset,
+    "CommonNetworkRelativeLink",
+  );
+  if (reader === null) return null;
+  const { bytes: block } = reader;
+  const size = block.length;
+  const base = walk.offset + offset;
   // MS-SHLLINK 2.3.2: DeviceNameOffset (and its Unicode twin) are only
   // meaningful when ValidDevice is set; otherwise the fields are ignored.
   const flags = reader.u32(4);
@@ -822,7 +889,7 @@ const parseNetwork = (
     note(
       walk,
       "truncated",
-      base + offset + 20,
+      base + 20,
       "CommonNetworkRelativeLink ends before its declared Unicode offsets",
     );
   const unicode = declaresUnicode && size >= 0x1c;
@@ -832,17 +899,10 @@ const parseNetwork = (
   // fixed header while the existing truncation issue marks coverage partial.
   const dataOffset = unicode ? 0x1c : 0x14;
   const result = {
-    net_name: readAnsiAt(
-      block,
-      base + offset,
-      netNameOffset,
-      8,
-      walk,
-      dataOffset,
-    ),
+    net_name: readAnsiAt(block, base, netNameOffset, 8, walk, dataOffset),
     net_name_unicode: readUtf16At(
       block,
-      base + offset,
+      base,
       netNameOffsetUnicode,
       20,
       walk,
@@ -850,7 +910,7 @@ const parseNetwork = (
     ),
     device_name: readAnsiAt(
       block,
-      base + offset,
+      base,
       deviceNameOffset,
       12,
       walk,
@@ -858,7 +918,7 @@ const parseNetwork = (
     ),
     device_name_unicode: readUtf16At(
       block,
-      base + offset,
+      base,
       deviceNameOffsetUnicode,
       24,
       walk,
@@ -933,9 +993,7 @@ const parseLinkInfo = (
       common_network_relative_link_and_path_suffix: (flags & 0x2) !== 0,
     },
     volume:
-      (flags & 0x1) !== 0
-        ? parseVolume(reader, walk.offset, volumeOffset, 12, walk)
-        : null,
+      (flags & 0x1) !== 0 ? parseVolume(reader, volumeOffset, walk) : null,
     local_base_path:
       (flags & 0x1) !== 0
         ? readAnsiAt(view, walk.offset, localOffset, 16, walk, stringOffset)
@@ -952,9 +1010,7 @@ const parseLinkInfo = (
           )
         : null,
     common_network_relative_link:
-      (flags & 0x2) !== 0
-        ? parseNetwork(reader, walk.offset, networkOffset, 20, walk)
-        : null,
+      (flags & 0x2) !== 0 ? parseNetwork(reader, networkOffset, walk) : null,
     common_path_suffix: readAnsiAt(
       view,
       walk.offset,

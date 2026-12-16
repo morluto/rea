@@ -67,7 +67,6 @@ describe.each(["vscode", "copilot_cli", "opencode", "commandcode"])(
         );
         const updated = await readFile(client.configPath, "utf8");
         if (client.format === "copilot_cli") {
-          // Copilot consumes strict JSON: source comments/BOM are grammar, not metadata.
           expect(() => JSON.parse(updated)).not.toThrow();
         } else {
           expect(
@@ -242,7 +241,12 @@ it.each(["", "\n  \n", "\uFEFF"])(
       backupPath: `${client.configPath}.rea.backup`,
     });
     expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual({
-      mcpServers: { rea: clientRegistrationEntry(client.format, command, {}) },
+      mcpServers: {
+        rea: {
+          ...clientRegistrationEntry(client.format, command, {}),
+          timeoutSeconds: 450,
+        },
+      },
     });
     expect(await inspectClientConfiguration(client, {}, command)).toEqual({
       status: "already_current",

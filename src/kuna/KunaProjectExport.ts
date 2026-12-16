@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   type AnalysisCleanupLease,
   type ArtifactResourceScope,
@@ -154,11 +155,6 @@ export interface KunaExportRequest {
   /** Deadline accepted when the export started. Later setting changes do not rewrite it. */
   readonly deadline: KunaDeadline;
 }
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
 
 const projectCacheFailure = (cause: unknown) =>
   new ProviderAdapterError(KUNA_PROVIDER_ID, KUNA_EXPORT_OPERATION, {
@@ -373,7 +369,7 @@ export const exportKunaProject = async (
   ][]) {
     const path = join(request.output, name);
     const status = await lstat(path).catch((cause: unknown) => {
-      if (isMissing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     });
     if (status === undefined || !status.isFile())

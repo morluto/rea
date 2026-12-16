@@ -1,3 +1,4 @@
+import type { AnalysisErrorOptions } from "./analysisErrorBase.js";
 import { BinaryTargetError } from "./configurationErrors.js";
 
 /**
@@ -13,12 +14,29 @@ export const classifyBinaryTargetFilesystemFailure = (
 ): BinaryTargetError | undefined =>
   classifyTargetFilesystemFailure(path, cause, "read");
 
+/** A selected read temporarily refused by the host. */
+export const classifyBusyTargetRead = (
+  path: string,
+  cause: unknown,
+  options: AnalysisErrorOptions = {},
+): BinaryTargetError | undefined =>
+  cause instanceof Error && filesystemErrorCode(cause) === "EBUSY"
+    ? new BinaryTargetError(path, "The selected file is busy (EBUSY).", {
+        ...options,
+        cause,
+        constraint: "target_in_use",
+      })
+    : undefined;
+
 /** Project a filesystem failure at `stage` as the target's admission error. */
 export const classifyTargetFilesystemFailure = (
   path: string,
   cause: unknown,
   stage: TargetFilesystemStage,
 ): BinaryTargetError | undefined => {
+  const busy =
+    stage === "read" ? classifyBusyTargetRead(path, cause) : undefined;
+  if (busy !== undefined) return busy;
   if (!(cause instanceof Error)) return undefined;
   const code = filesystemErrorCode(cause);
   return code === undefined

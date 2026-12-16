@@ -13,7 +13,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Decode request with its delivery selection, which never reaches Apktool. */
 export const decodeAndroidResourcesRequestSchema =
   apktoolInputSchemas.decode_android_resources
     .extend({
@@ -34,7 +33,6 @@ export const decodeAndroidResourcesRequestSchema =
         });
     });
 
-/** Apktool resource decoding served by a caller-supplied launcher. */
 export const APKTOOL_TOOL_CONTRACTS = [
   {
     name: "inspect_apktool_client",

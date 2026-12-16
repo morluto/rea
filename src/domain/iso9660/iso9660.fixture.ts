@@ -67,15 +67,15 @@ const directoryAt = (root: DirectoryNode, path: string): DirectoryNode => {
   return node;
 };
 
-const bothEndian32 = (target: Buffer, at: number, value: number): void => {
+export function bothEndian32(target: Buffer, at: number, value: number): void {
   target.writeUInt32LE(value, at);
   target.writeUInt32BE(value, at + 4);
-};
+}
 
-const bothEndian16 = (target: Buffer, at: number, value: number): void => {
+export function bothEndian16(target: Buffer, at: number, value: number): void {
   target.writeUInt16LE(value, at);
   target.writeUInt16BE(value, at + 2);
-};
+}
 
 const encodeIdentifier = (identifier: string, joliet: boolean): Buffer =>
   joliet

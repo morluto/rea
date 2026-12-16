@@ -123,28 +123,17 @@ describe("duration shard allocation", () => {
   );
 
   it("keeps tied path, project, pool, and new-file entries deterministic", () => {
+    const timedSharedFile = (id: string, project: string, pool: string) => ({
+      id,
+      path: "tests/shared.test.ts",
+      project,
+      pool,
+      duration: 10,
+    });
     const items = [
-      {
-        id: "a",
-        path: "tests/shared.test.ts",
-        project: "alpha",
-        pool: "forks",
-        duration: 10,
-      },
-      {
-        id: "b",
-        path: "tests/shared.test.ts",
-        project: "beta",
-        pool: "forks",
-        duration: 10,
-      },
-      {
-        id: "c",
-        path: "tests/shared.test.ts",
-        project: "beta",
-        pool: "threads",
-        duration: 10,
-      },
+      timedSharedFile("a", "alpha", "forks"),
+      timedSharedFile("b", "beta", "forks"),
+      timedSharedFile("c", "beta", "threads"),
       {
         id: "new",
         path: "tests/new.test.ts",

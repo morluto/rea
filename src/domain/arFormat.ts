@@ -14,8 +14,12 @@ export const arArchiveKind = (
   return undefined;
 };
 
-const numberField = (text: string, radix: 8 | 10): number | null => {
-  const pattern = radix === 8 ? /^[0-7]+$/u : /^\d+$/u;
+const numberField = (
+  text: string,
+  radix: 8 | 10,
+  signed = false,
+): number | null => {
+  const pattern = radix === 8 ? /^[0-7]+$/u : signed ? /^-?\d+$/u : /^\d+$/u;
   const value = pattern.test(text) ? Number.parseInt(text, radix) : NaN;
   return Number.isSafeInteger(value) ? value : null;
 };
@@ -49,10 +53,12 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF_64 SORTED",
 ]);
 
-/** Only the fixed header's trailing ASCII spaces are padding. */
+const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+
 export const readArHeader = (
   bytes: Uint8Array,
   archiveKind: "regular" | "thin" = "regular",
+  allowCoffEcIndex = false,
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -68,8 +74,12 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
+  )
     name = { kind: "symbol-table", value: rawName };
+  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
@@ -96,14 +106,13 @@ export const readArHeader = (
   return ok({
     name,
     size,
-    mtime: numberField(field(16, 28), 10),
+    mtime: numberField(field(16, 28), 10, true),
     uid: numberField(field(28, 34), 10),
     gid: numberField(field(34, 40), 10),
     mode: numberField(field(40, 48), 8),
   });
 };
 
-/** BSD inline names may have trailing NUL padding, but not interior NULs. */
 export const arInlineName = (bytes: Buffer): Buffer | null => {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0) end -= 1;
@@ -113,11 +122,17 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
 
 type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 
-/** Each admitted table owns its parsed entries, including malformed ones. */
+const GNU_NAME_TERMINATOR = Buffer.from("/\n", "ascii");
+const COFF_NAME_TERMINATOR = Buffer.of(0);
+
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
+  readonly #terminator: Buffer;
 
-  constructor(private readonly table: Buffer) {}
+  constructor(private readonly table: Buffer) {
+    const final = table.at(-1) === 0x0a ? table.at(-2) : table.at(-1);
+    this.#terminator = final === 0 ? COFF_NAME_TERMINATOR : GNU_NAME_TERMINATOR;
+  }
 
   resolve(
     offset: number,
@@ -127,24 +142,32 @@ export class ArNameTable {
     | { readonly kind: "reference" }
     | { readonly kind: "limit"; readonly required: number }
   > {
+    const terminatorStart = offset - this.#terminator.length;
     if (
       offset >= this.table.length ||
-      (offset > 0 && this.table[offset - 1] !== 0x0a)
+      (offset !== 0 &&
+        (terminatorStart < 0 ||
+          !this.table
+            .subarray(terminatorStart, offset)
+            .equals(this.#terminator)))
     )
       return err({ kind: "reference" });
     let entry = this.#entries.get(offset);
     if (entry === undefined) {
-      const end = this.table.indexOf(0x0a, offset);
-      entry =
-        end <= offset || this.table[end - 1] !== 0x2f
-          ? err({ kind: "reference" })
-          : ok(this.table.subarray(offset, end - 1));
+      entry = this.#entry(offset);
       this.#entries.set(offset, entry);
     }
     if (!entry.ok) return entry;
     if (entry.value.length > maximum)
       return err({ kind: "limit", required: entry.value.length });
     return entry;
+  }
+
+  #entry(offset: number): ArNameLookup {
+    const end = this.table.indexOf(this.#terminator, offset);
+    return end > offset
+      ? ok(this.table.subarray(offset, end))
+      : err({ kind: "reference" });
   }
 }
 
@@ -162,7 +185,7 @@ export const arEntryMetadataSchema = z.strictObject({
   mode: z.int().nonnegative().nullable(),
   uid: z.int().nonnegative().nullable(),
   gid: z.int().nonnegative().nullable(),
-  mtime: z.int().nonnegative().nullable(),
+  mtime: z.int().nullable(),
   external: z.boolean(),
   nested_member_offset: z.int().nonnegative().exactOptional(),
 });

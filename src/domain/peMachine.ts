@@ -90,10 +90,12 @@ export interface PeHeaderFailure {
 
 /** Decode machine identity only when its optional header supplies the required proof. */
 export const readPeOptionalHeader = (
-  optionalHeader: Buffer,
+  optionalHeader: Buffer | PeOptionalHeaderStructure,
   machineType: number,
 ): Result<PeOptionalHeaderFacts, PeHeaderFailure> => {
-  const parsed = readPeOptionalHeaderStructure(optionalHeader);
+  const parsed = Buffer.isBuffer(optionalHeader)
+    ? readPeOptionalHeaderStructure(optionalHeader)
+    : ok(optionalHeader);
   if (!parsed.ok)
     return err({ kind: parsed.error.kind, message: parsed.error.message });
   const facts = parsed.value;

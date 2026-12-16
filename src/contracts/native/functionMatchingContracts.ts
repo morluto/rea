@@ -4,14 +4,9 @@ import {
   borrowEvidenceArray,
 } from "../../domain/evidenceReference.js";
 
-// Borrow inline payloads until application admission; advertise the exact public
-// Evidence/reference union without a pre-admission recursive SDK clone.
 const input = borrowEvidenceInput();
-// Borrow the outer selections too: admission must account for their width before
-// any array traversal/copy. The owner authenticates each selected carrier later.
 const observations = borrowEvidenceArray();
 
-/** Inventories stay portable; optional observations avoid all-function decompilation. */
 export const matchNativeFunctionsInputSchema = z.strictObject({
   left: input.describe(
     "Left list_procedures Evidence or exact retained reference",

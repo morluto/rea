@@ -53,45 +53,71 @@ it("retains an unshadowed function name in parameter defaults", () => {
   expect(ir.callSites[0]?.calleeCallableIds).toEqual([own?.callableId]);
 });
 
-it("names callables assigned to prototype, member, object, and class properties while leaving computed keys unnamed", () => {
-  const ir = analyzeJavaScriptSemantics(`
-    function plain() {}
-    const fromVar = function () {};
-    Foo.prototype.memberFn = function () {};
-    Foo.prototype.memberArrow = () => {};
-    obj.plainProp = function () {};
-    obj["literalMember"] = () => {};
-    obj[dynamicKey] = () => {};
-    const objLit = {
-      propFn: function () {},
-      propArrow: () => {},
-      ["literalProp"]: () => {},
-      [dynamicProp]: () => {},
-      methodShort() {},
-    };
-    class Holder {
-      fieldArrow = () => {};
-      #privateArrow = () => {};
-    }
-    export default function () {}
-  `);
+it.each([
+  ["Foo.prototype.run = function () {};", "run"],
+  ["obj[''] = () => {};", ""],
+  ["obj[42] = () => {};", "42"],
+  ["const obj = { task: function () {} };", "task"],
+  ["const obj = { ['fixed']: () => {} };", "fixed"],
+  ["obj.task = function explicit() {};", "explicit"],
+  ["obj[key] = () => {};", null],
+  ["const obj = { [key]: function () {} };", null],
+  ["const obj = { [() => {}]: 1 };", null],
+  ["obj.task = wrap(() => {});", null],
+  ["obj.task += function () {};", null],
+  ["export default function () {};", null],
+] as const)(
+  "uses the directly assigned static key in %s",
+  (source, expected) => {
+    const { callables } = analyzeJavaScriptSemantics(source);
+    expect(callables.map(({ name }) => name)).toEqual([expected]);
+  },
+);
 
-  expect(ir.callables.map(({ kind, name }) => ({ kind, name }))).toEqual([
-    { kind: "function", name: "plain" },
-    { kind: "function", name: "fromVar" },
-    { kind: "function", name: "memberFn" },
-    { kind: "arrow", name: "memberArrow" },
-    { kind: "function", name: "plainProp" },
-    { kind: "arrow", name: "literalMember" },
-    { kind: "arrow", name: null },
-    { kind: "function", name: "propFn" },
-    { kind: "arrow", name: "propArrow" },
-    { kind: "arrow", name: "literalProp" },
-    { kind: "arrow", name: null },
-    { kind: "method", name: "methodShort" },
-    { kind: "class", name: "Holder" },
-    { kind: "arrow", name: "fieldArrow" },
-    { kind: "arrow", name: "#privateArrow" },
-    { kind: "function", name: null },
-  ]);
-});
+it.each([
+  ["let task; task = () => {};", [{ kind: "function", name: "task" }]],
+  [
+    "class Holder { task = () => {}; #privateTask = function () {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "task" },
+      { kind: "function", name: "#privateTask" },
+    ],
+  ],
+  [
+    "class Holder { [''] = () => {}; [dynamic] = () => {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "" },
+      { kind: "function", name: null },
+    ],
+  ],
+  [
+    "class Holder { #task; reset() { this.#task = () => {}; } }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "method", name: "reset" },
+      { kind: "function", name: "#task" },
+    ],
+  ],
+  [
+    "let task; task = function explicit() {};",
+    [{ kind: "function", name: "explicit" }],
+  ],
+  [
+    "class Holder { task = function explicit() {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "explicit" },
+    ],
+  ],
+  ["let task; task += function () {};", [{ kind: "function", name: null }]],
+] as const)(
+  "projects callable kind and the known name in %s",
+  (source, expected) => {
+    const { callables } = analyzeJavaScriptSemantics(source);
+    expect(callables.map(({ kind, name }) => ({ kind, name }))).toEqual(
+      expected,
+    );
+  },
+);

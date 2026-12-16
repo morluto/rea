@@ -1,4 +1,5 @@
 import { desktopPathConventions } from "../domain/nativeConvention.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { basename, isAbsolute } from "node:path";
 import {
   ArtifactReaderFailure,
@@ -401,7 +402,7 @@ const scanDirectory = async (
       );
     }
   }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => compareUtf16Strings(a.path, b.path));
   omissions.sort((a, b) =>
     a.path < b.path
       ? -1
@@ -506,8 +507,15 @@ const pathConventions = (path: string, rootName: string) => {
       offset: null,
       value: { backup_directory: conventions.unityIl2cppBackupDirectory },
     });
-  if (conventions.electronArchive)
-    facts.push({ kind: "electron-asar-convention", offset: null, value: path });
+  if (conventions.electronApplication !== null)
+    facts.push({
+      kind:
+        conventions.electronApplication.layout === "asar"
+          ? "electron-asar-convention"
+          : "electron-app-directory-convention",
+      offset: null,
+      value: path,
+    });
   if (conventions.unrealContainer)
     facts.push({
       kind: "unreal-container-convention",
@@ -529,10 +537,11 @@ const pathConventions = (path: string, rootName: string) => {
 /**
  * Files whose headers are read. Besides host executable marking, which
  * Windows cannot apply to ELF or Mach-O files, a bundle's `Contents/MacOS/`
- * entries and extensionless files at the root name conventional Unix mains.
+ * entries, extensionless files at the root, and extensionless files in a
+ * root `bin/` or `usr/bin/` directory name conventional Unix mains.
  */
 const probeSelected = (entry: DirectoryArtifactEntry): boolean =>
   entry.executable ||
-  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^[^/.]+)$/iu.test(
+  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d|deps\.json)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^(?:usr\/)?bin\/[^/.]+|^[^/.]+)$/iu.test(
     entry.path,
   );

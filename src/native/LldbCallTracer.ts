@@ -1,3 +1,4 @@
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   bindArtifactFileCleanup,
@@ -237,7 +238,7 @@ const ATTACH_REMEDIATION =
 /** Production tracer: `lldb --batch` running the REA LLDB bridge. */
 export class LldbCallTracer implements NativeCallTracer {
   private readonly environment: NodeJS.ProcessEnv;
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   #pendingCleanup: RetainedLldbResources | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
   /** Resolver supervisors owned by this tracer, distinct from the shared Darwin reader. */
@@ -261,7 +262,7 @@ export class LldbCallTracer implements NativeCallTracer {
     request: Parameters<NativeCallTracer["trace"]>[0],
     signal?: AbortSignal,
   ): Promise<Result<NativeCallTrace, AnalysisError>> {
-    return this.#serialize(() => this.#trace(request, signal));
+    return this.#operations.run(() => this.#trace(request, signal));
   }
 
   async #trace(
@@ -289,7 +290,6 @@ export class LldbCallTracer implements NativeCallTracer {
       targetStopped: true,
       identityInspections: [],
     };
-    let primaryFailure: AnalysisError | undefined;
     const finalized = await runOwned(
       async (): Promise<Result<NativeCallTrace, AnalysisError>> => {
         try {
@@ -331,10 +331,8 @@ export class LldbCallTracer implements NativeCallTracer {
         providerId: PROVIDER,
         operation: OPERATION,
         signal,
-        inspectPrimary: (primary) => {
-          if (!primary.ok) primaryFailure = primary.error;
-        },
-        close: async () => {
+        close: async (primary) => {
+          const primaryFailure = primary.ok ? undefined : primary.error;
           if (owner.files.hasPending) this.#pendingCleanup = owner;
           if (this.#pendingCleanup === owner) {
             // A primary that already reports this cleanup keeps owning it;
@@ -413,7 +411,7 @@ export class LldbCallTracer implements NativeCallTracer {
 
   /** Retry retained LLDB cleanup without abandoning its process or runtime owner. */
   async close(): Promise<Result<null, AnalysisError>> {
-    return this.#serialize(() => this.#close());
+    return this.#operations.run(() => this.#close());
   }
 
   async #close(): Promise<Result<null, AnalysisError>> {
@@ -429,15 +427,6 @@ export class LldbCallTracer implements NativeCallTracer {
       );
     if (resolverCleanup !== undefined) return err(resolverCleanup);
     return failure === undefined ? ok(null) : err(failure);
-  }
-
-  #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const call = this.#tail.then(operation, operation);
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async #retryPendingCleanup(): Promise<AnalysisError | undefined> {

@@ -25,6 +25,19 @@ export const PROVIDER_RETRY_ACTIONS = [
 /** Recovery choice for a provider operation failure. */
 export type ProviderRetryAction = (typeof PROVIDER_RETRY_ACTIONS)[number];
 
+/**
+ * Whether the caller of a provider's active serial request still waits for
+ * it, or stopped waiting because it was cancelled or reached its deadline.
+ */
+export const PROVIDER_REQUEST_CALLER_STATES = [
+  "waiting",
+  "cancelled",
+  "timed_out",
+] as const;
+
+export type ProviderRequestCallerState =
+  (typeof PROVIDER_REQUEST_CALLER_STATES)[number];
+
 /** Stage that was in progress when the provider operation failed. */
 export const PROVIDER_FAILURE_STAGES = [
   "launch",

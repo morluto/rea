@@ -403,7 +403,8 @@ a catalog may therefore be refused even when its compact JSON is smaller.
 This was calibrated with 1500 query fields and eight concurrent SDK discovery
 requests (183,798-byte card, 507.27 MiB sampled process-family RSS). Over-capacity
 catalogs return `resource_constraint`, retain complete input Evidence, and require
-a smaller capture or manifest. Fields and tools are never silently omitted.
+a smaller capture or manifest. `details.refusal` names the reservation as a
+fixed allowance. Fields and tools are never silently omitted.
 Served from the state, each description is longer and the card declares the
 data plane, so a catalog replay admits can exceed the reservation; the state
 is then unavailable and the server serves replay instead (see
@@ -728,7 +729,8 @@ naming the entity, collection or document path, or `{"source": "recording",
 "reason": …}` with the view's reason, `no-view`, `unrecorded-request`, `page-exceeded` (a call naming a page of a whole list that the collection has outgrown), `projection` (a call to an item or list tool with replayed reads asking for a selection of fields the checked lines do not show, or leaving out a projection parameter every checked line names) or `variant` (a call matching another `projected_query_keys` key: a parameter, or a value of one, only lines showing the entities in another representation named, or leaving out a parameter every other line named). A `projection` or `variant` answer is a recording, so it does not show served writes. A
 state answer carries the base record's status, content type and `replay`
 provenance with `truncated: false`; one whose JSON would exceed 256 KiB is
-refused as a `resource_constraint` tool error rather than cut. Extraction does
+refused as a `resource_constraint` tool error rather than cut, and
+`details.refusal` names that size as a fixed allowance. Extraction does
 not state-back a document whose rendered JSON exceeds 256 KiB; that read stays
 recorded (`rendered-oversize`) and replays the captured body. Query `POST`s,
 and `POST` tools the capture shows only reading (a lookup answering as a `GET`

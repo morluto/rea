@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { AnalysisTargetFailureError } from "./analysisErrorCore.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
+import { analysisErrorCatalogue } from "./analysisErrorClassification.js";
+import { analysisErrorWithCleanupFailure } from "./analysisErrorCleanup.js";
+import { ProviderCleanupError } from "./providerCleanupError.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import {
   TARGET_FAILURE_KINDS,
   targetFailureDetails,
@@ -48,15 +52,15 @@ describe("target failure projection", () => {
   it.each(TARGET_FAILURE_KINDS)(
     "derives the public contract of %s from its kind",
     (kind) => {
-      const { code, category, retry } = TARGET_FAILURE_CONTRACT[kind];
+      const { code, category, retry_class } = TARGET_FAILURE_CONTRACT[kind];
       const failure = failureOf(kind);
       const projected = project(failure);
       expect(projected).toMatchObject({
         code,
         category,
-        retry,
+        retry_class,
         // `retryable` keeps its contract meaning: the unchanged request may succeed.
-        retryable: retry === "backoff",
+        retryable: retry_class === "same_call",
         remediation: {
           action: targetFailureRecovery("inspect_elf_notes", failure),
         },
@@ -70,12 +74,50 @@ describe("target failure projection", () => {
         },
       });
       expect(projected).not.toHaveProperty("recovery");
+      expect(projected).not.toHaveProperty("retry");
+      // The generated catalogue row states the same retry contract.
+      expect(
+        analysisErrorCatalogue().find(
+          (row) =>
+            row.tag === "AnalysisTargetFailureError" &&
+            row.discriminant === `kind=${kind}`,
+        ),
+      ).toMatchObject({
+        code,
+        category,
+        retry: projected.retry_class,
+        retryableByDefault: projected.retryable,
+      });
       // Every kind's projection satisfies the schema CLI and MCP advertise.
       expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(
         true,
       );
     },
   );
+
+  it("does not invite a retry while a changed target's cleanup is incomplete", () => {
+    const composed = analysisErrorWithCleanupFailure(
+      new AnalysisTargetFailureError(
+        "inspect_elf_notes",
+        "/tmp/t",
+        failureOf("changed"),
+      ),
+      new ProviderCleanupError(
+        "elf",
+        ["/tmp/runtime"],
+        { reason: "close failed" },
+        { operation: "inspect_elf_notes" },
+      ),
+      "inspect_elf_notes",
+    );
+    const projected = projectAnalysisError(composed);
+    releaseOwnedCleanup(composed);
+    expect(projected).toMatchObject({
+      code: "cleanup_incomplete",
+      retryable: false,
+    });
+    expect(projected.retry_class).not.toBe("same_call");
+  });
 
   it("gives no two kinds with unrelated caller actions one code", () => {
     const actions = new Map<string, Set<string>>();
@@ -91,14 +133,14 @@ describe("target failure projection", () => {
     ).toEqual([["unrecognized", "unsupported", "malformed", "truncated"]]);
   });
 
-  it("refines an io failure's retry hint from its errno fact", () => {
+  it("refines an io failure's retry class from its errno fact", () => {
     expect(project(failureOf("io"))).toMatchObject({
-      retry: "none",
+      retry_class: "never",
       retryable: false,
     });
     expect(
       project({ ...failureOf("io"), kind: "io", transient: true }),
-    ).toMatchObject({ retry: "backoff", retryable: true });
+    ).toMatchObject({ retry_class: "same_call", retryable: true });
   });
 
   it("reports measured extents for a truncated structure", () => {

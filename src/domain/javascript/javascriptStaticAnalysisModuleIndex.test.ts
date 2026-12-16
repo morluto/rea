@@ -311,6 +311,199 @@ it("only attributes bootstrap entries to the recovered loader binding", () => {
   ]);
 });
 
+// Startup entries need a dispatch on the recovered loader.
+const queuedWebpackEntry =
+  'var __webpack_exports__ = __webpack_require__.O(undefined, ["vendors"], () => (__webpack_require__(17)));';
+const drainedWebpackEntry = `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`;
+const webpackStartupFunction = `__webpack_require__.x = () => {
+    ${drainedWebpackEntry}
+    return __webpack_exports__;
+  };`;
+
+it.each([
+  ["an onChunksLoaded callback followed by a drain", drainedWebpackEntry, true],
+  [
+    "the dispatched startup function",
+    `${webpackStartupFunction}
+    var __webpack_exports__ = __webpack_require__.x();`,
+    true,
+  ],
+  [
+    "a startup function dispatched after runtime helpers",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.d = (exports, getters) => {}; })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    true,
+  ],
+  // Webpack's startup chunk dependencies module wraps the startup function.
+  ...[
+    "return next();",
+    "return __webpack_require__.e(96).then(next);",
+    "return Promise.all([__webpack_require__.e(96), __webpack_require__.e(97)]).then(next);",
+  ].map(
+    (delegation) =>
+      [
+        `a startup function wrapped with ${delegation}`,
+        `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { ${delegation} };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+        true,
+      ] as const,
+  ),
+  [
+    "an onChunksLoaded callback queued before another entry",
+    `${queuedWebpackEntry}
+    __webpack_require__.O(undefined, ["vendors"], () => {});
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+    true,
+  ],
+  [
+    "a startup function assigned and dispatched in a comma expression",
+    "__webpack_require__.x = () => __webpack_require__(17), __webpack_require__.x();",
+    true,
+  ],
+  [
+    "an onChunksLoaded result drained within a comma expression",
+    `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__), globalThis.result = __webpack_exports__;`,
+    true,
+  ],
+  [
+    "an onChunksLoaded registration and drain in separate initializers",
+    'var queued = __webpack_require__.O(undefined, ["vendors"], () => __webpack_require__(17)), drained = __webpack_require__.O(queued);',
+    true,
+  ],
+  [
+    "a comma expression dispatch before assignment",
+    "__webpack_require__.x(), __webpack_require__.x = () => __webpack_require__(17);",
+    false,
+  ],
+  [
+    "a conditional dispatch after startup assignment",
+    "__webpack_require__.x = () => __webpack_require__(17), flag && __webpack_require__.x();",
+    false,
+  ],
+  [
+    "a comma expression replacement before dispatch",
+    '__webpack_require__.x = () => __webpack_require__(17), Reflect.set(__webpack_require__, "x", () => {}), __webpack_require__.x();',
+    false,
+  ],
+  [
+    "a startup wrapper that never reaches its delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { if (false) return next(); };
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a dispatch statement after the bootstrap has returned",
+    `${webpackStartupFunction}
+    return;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function dispatched as the bootstrap return value",
+    `${webpackStartupFunction}
+    return __webpack_require__.x();`,
+    true,
+  ],
+  ["registration without a drain", queuedWebpackEntry, false],
+  ["a startup function without dispatch", webpackStartupFunction, false],
+  [
+    "a startup function replaced before dispatch",
+    `${webpackStartupFunction}
+    __webpack_require__.x = () => {};
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced by a helper before dispatch",
+    `${webpackStartupFunction}
+    (() => { __webpack_require__.x = () => {}; })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function deleted before dispatch",
+    `${webpackStartupFunction}
+    delete __webpack_require__.x;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function wrapped without delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => {};
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function passed to an observer by its wrapper",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      var observed;
+      var observe = (startup) => { observed = startup; };
+      __webpack_require__.x = () => { observe(next); };
+    })();
+    var __webpack_exports__ = __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function replaced through Reflect.set before dispatch",
+    `${webpackStartupFunction}
+    Reflect.set(__webpack_require__, "x", () => {});
+    var __webpack_exports__ = __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "an onChunksLoaded runtime replaced before the drain",
+    `${queuedWebpackEntry}
+    __webpack_require__.O = () => {};
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
+    false,
+  ],
+] as const)(
+  "tracks webpack startup entries from %s",
+  (_label, startup, runs) => {
+    const analysis = analyzeJavaScriptStaticSource(`(() => {
+    var __webpack_modules__ = {
+      17: (module) => { module.exports = require("electron"); }
+    };
+    var __webpack_module_cache__ = {};
+    function __webpack_require__(moduleId) {
+      var cachedModule = __webpack_module_cache__[moduleId];
+      if (cachedModule !== undefined) return cachedModule.exports;
+      var module = __webpack_module_cache__[moduleId] = { exports: {} };
+      __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
+      return module.exports;
+    }
+    __webpack_require__.helper = (id) => __webpack_require__(id);
+    var runtime = {};
+    runtime.x = (id) => __webpack_require__(id);
+    ${startup}
+  })();`);
+    expect(analysis.bundler_registrations).toMatchObject([
+      {
+        runtime_require_name: "__webpack_require__",
+        entry_module_keys: runs ? ["17"] : [],
+        unknown_entry_module_keys: 0,
+      },
+    ]);
+  },
+);
+
 it("preserves first insertion precedence and inclusive interval bounds", () => {
   const nested = new JavaScriptModuleRangeIndex(100);
   expect(nested.find(0)).toBeUndefined();

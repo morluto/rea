@@ -179,18 +179,18 @@ export const validateElfSectionTableFields = (tables: {
   return ok(null);
 };
 
-interface TableDeclarationsWithObservation {
+export interface ElfTableDeclarationsObservation {
   readonly declarations: ElfTableDeclarations;
   readonly sectionTruncation?: ElfSectionTruncation;
 }
 
-function* readElfTableDeclarationsWithPolicy(
+export function* readElfTableDeclarationsWithPolicy(
   bytes: Buffer,
   fileSize: number,
   sectionRanges: ElfSectionRangePolicy,
 ): Generator<
   ElfDeclarationRead,
-  Result<TableDeclarationsWithObservation, string>,
+  Result<ElfTableDeclarationsObservation, string>,
   Buffer
 > {
   const fixed = readElfFixedHeader(bytes, fileSize);
@@ -292,6 +292,24 @@ function* readElfTableDeclarationsWithPolicy(
   });
 }
 
+/** Work batches for an admitted table; the byte size is not an admission limit. */
+export function* elfHeaderTableBatches(
+  table: ElfDeclaredTable,
+): Generator<
+  ElfDeclarationRead & { readonly index: number; readonly count: number }
+> {
+  const perRead = Math.max(1, Math.floor((64 * 1024) / table.width));
+  for (let index = 0; index < table.count; index += perRead) {
+    const count = Math.min(perRead, table.count - index);
+    yield {
+      index,
+      count,
+      offset: Number(table.offset) + index * table.width,
+      size: count * table.width,
+    };
+  }
+}
+
 /** Canonical table declarations, including extended counts in inactive section zero. */
 export function* readElfTableDeclarations(
   bytes: Buffer,
@@ -314,24 +332,13 @@ function* inspectTableRanges(
   sectionRanges: ElfSectionRangePolicy = "strict",
 ): Generator<
   ElfDeclarationRead,
-  Result<
-    {
-      readonly hasInterpreter: boolean;
-      readonly sectionTruncation?: ElfSectionTruncation;
-    },
-    string
-  >,
+  Result<ElfDeclaredRangeFacts, string>,
   Buffer
 > {
+  if (table.count === 0) return ok({ hasInterpreter: false });
   let hasInterpreter = false;
-  const perRead = Math.max(1, Math.floor((64 * 1024) / table.width));
-  for (let index = 0; index < table.count; index += perRead) {
-    const count = Math.min(perRead, table.count - index);
-    const size = count * table.width;
-    const bytes = yield {
-      offset: Number(table.offset) + index * table.width,
-      size,
-    };
+  for (const { index, count, offset, size } of elfHeaderTableBatches(table)) {
+    const bytes = yield { offset, size };
     if (bytes.length !== size) return err(`truncated ELF ${kind} header table`);
     for (let item = 0; item < count; item++) {
       const at = item * table.width;
@@ -407,36 +414,28 @@ export function* validateElfDeclaredRanges(
   );
   if (!resolved.ok) return resolved;
   const { header, programs, sections } = resolved.value.declarations;
-  let hasInterpreter = false;
-  let sectionTruncation = resolved.value.sectionTruncation;
-  if (programs.count > 0) {
-    const inspected = yield* inspectTableRanges(
-      "program",
-      programs,
-      header,
-      fileSize,
-      "strict",
-    );
-    if (!inspected.ok) return inspected;
-    hasInterpreter = inspected.value.hasInterpreter;
-  }
+  const programFacts = yield* inspectTableRanges(
+    "program",
+    programs,
+    header,
+    fileSize,
+  );
+  if (!programFacts.ok) return programFacts;
   // Inspect every complete captured section header even when the table is
   // truncated so an out-of-file section payload still overrides table-only
   // truncation and prevents admission.
-  if (sections.count > 0) {
-    const inspected = yield* inspectTableRanges(
-      "section",
-      sections,
-      header,
-      fileSize,
-      sectionRanges,
-    );
-    if (!inspected.ok) return inspected;
-    if (inspected.value.sectionTruncation !== undefined)
-      sectionTruncation = inspected.value.sectionTruncation;
-  }
+  const sectionFacts = yield* inspectTableRanges(
+    "section",
+    sections,
+    header,
+    fileSize,
+    sectionRanges,
+  );
+  if (!sectionFacts.ok) return sectionFacts;
+  const sectionTruncation =
+    sectionFacts.value.sectionTruncation ?? resolved.value.sectionTruncation;
   return ok({
-    hasInterpreter,
+    hasInterpreter: programFacts.value.hasInterpreter,
     ...(sectionTruncation === undefined ? {} : { sectionTruncation }),
   });
 }

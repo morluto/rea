@@ -114,8 +114,6 @@ it.each(["cwd", "pythonpath", "sitecustomize"] as const)(
       "../../../scripts/verify-packed-bridge.mjs",
       import.meta.url,
     ).href;
-    // A separate Node process owns cwd/environment changes; the Vitest worker
-    // and its other subprocess fixtures retain their original environment.
     const result = await exec(
       process.execPath,
       [

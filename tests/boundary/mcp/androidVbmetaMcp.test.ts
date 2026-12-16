@@ -8,6 +8,7 @@ import { androidVbmetaSummaryMetadataSchema } from "../../../src/domain/analysis
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 import { DEFAULT_ANDROID_VBMETA_READER_LIMITS } from "../../../src/domain/artifactReaderLimits.js";
 import {
@@ -41,10 +42,7 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
       },
     });
     const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.coverage.status).toBe("complete");
     expect(inventory.occurrences).toContainEqual(
@@ -65,7 +63,6 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
       throw new Error("Expected vbmeta root metadata");
     const summary = await call("inspect_artifact", { detail: "summary" });
     expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-    // The strict summary schema rejects a retained descriptor array.
     const summaryRoot = androidVbmetaSummaryMetadataSchema.parse(
       z
         .object({ summary: z.object({ root_format_metadata: z.unknown() }) })
@@ -84,10 +81,7 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
       descriptor_failure: null,
     });
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.containment_verified).toBe(true);
     expect(sha256Hex(await readFile(join(outputRoot, "public_key")))).toBe(
@@ -166,8 +160,8 @@ it("refuses descriptors past the default count and admits them on retry through 
     expect((await call("open_binary", { path })).isError).not.toBe(true);
     const { error } = parseMcpToolError(await call("inspect_artifact", {}));
     expect(error).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {

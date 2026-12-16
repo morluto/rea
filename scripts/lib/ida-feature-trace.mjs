@@ -26,7 +26,11 @@ export function assertFeatureTrace(trace, procedure) {
     const { containing_procedure: containing } = reference;
     if (containing.found)
       assert.equal(typeof containing.procedure.address, "string");
-    else assert.ok(NEGATIVE_REASONS.has(containing.reason));
+    else
+      assert.ok(
+        NEGATIVE_REASONS.has(containing.reason),
+        `A reference from ${containing.query_address} has no containing procedure and an unknown reason: ${containing.reason}.`,
+      );
   }
 }
 

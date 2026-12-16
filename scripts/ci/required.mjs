@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { win32 } from "node:path";
+
 import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
 import { recordQualification } from "./qualification.mjs";
 
@@ -93,6 +96,57 @@ for (const [name, job] of Object.entries(jobs)) {
 }
 if (failed.length)
   throw new Error(`CI lanes did not pass: ${failed.join(", ")}`);
+const pendingWindowsTests = jobs.test?.outputs?.windows_test_files;
+if (pendingWindowsTests) {
+  if (
+    testMode !== "selected" ||
+    outputs.package !== "true" ||
+    jobs["windows-curated"]?.result !== "success"
+  )
+    throw new Error(
+      "Windows test coverage requires a successful selected lane",
+    );
+  const expected = JSON.parse(pendingWindowsTests);
+  if (!Array.isArray(expected) || !expected.length)
+    throw new Error("Missing selected Windows test files");
+  const report = JSON.parse(
+    readFileSync(".cache/ci-windows-test-report/test-timings.json", "utf8"),
+  );
+  if (
+    report.version !== 1 ||
+    report.success !== true ||
+    (report.reason !== undefined && report.reason !== "passed") ||
+    (report.unhandledErrors !== undefined && report.unhandledErrors !== 0) ||
+    typeof report.root !== "string" ||
+    !win32.isAbsolute(report.root) ||
+    !Array.isArray(report.files) ||
+    report.files.some(
+      (file) =>
+        typeof file?.name !== "string" ||
+        file.name.length === 0 ||
+        !["passed", "skipped"].includes(file.state),
+    )
+  )
+    throw new Error("Invalid Windows test coverage report");
+  const statesByPath = new Map();
+  for (const { name, state } of report.files) {
+    const path = win32
+      .relative(report.root, win32.resolve(report.root, name))
+      .replaceAll("\\", "/");
+    if (statesByPath.has(path))
+      throw new Error(
+        "Duplicate Windows test coverage for " + JSON.stringify(path),
+      );
+    statesByPath.set(path, state);
+  }
+  const missing = expected.filter(
+    (file) => statesByPath.get(file) !== "passed",
+  );
+  if (missing.length)
+    throw new Error(
+      "Selected tests did not pass on Windows: " + missing.join(", "),
+    );
+}
 console.log("Every selected CI lane passed");
 if (reused)
   console.log(

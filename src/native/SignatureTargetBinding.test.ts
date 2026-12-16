@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -26,7 +25,6 @@ import {
   XcrunCommandRunner,
   type NativeCommandRunner,
 } from "../providers/NativeCommandRunner.js";
-import { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import type { NativeCallTracer } from "./LldbCallTracer.js";
 import { NativeMacOSProvider } from "./NativeMacOSProvider.js";
 import {
@@ -42,7 +40,10 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
-import { signatureInspectionFixture } from "../../tests/fixtures/nativeCommands.js";
+import {
+  exitedNativeCommandCleanupFixture,
+  signatureInspectionFixture,
+} from "../../tests/fixtures/nativeCommands.js";
 
 const unusedInspection = async (): Promise<never> => {
   throw new Error("Inspection must not run after failed target binding");
@@ -941,28 +942,9 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     const target = await createTarget("registered source bytes");
     const controller = new AbortController();
     const reason = { request: "cancel after native command failure" };
-    const process = Object.assign(new EventEmitter(), {
-      exitCode: 1,
-      signalCode: null,
-      stdout: null,
-      stderr: null,
-      kill: () => {
-        throw new Error("Exited fixture must not be signalled");
-      },
-    });
-    let mayClean = false;
-    let cleanupAttempts = 0;
-    const owner = new ProviderProcessSupervisor({
-      process,
-      ownsProcessLifetime: true,
-      cleanup: async () => {
-        cleanupAttempts++;
-        return mayClean
-          ? { cleaned: true, signaled: false }
-          : { cleaned: false, reason: "codesign worker remains owned" };
-      },
-    });
-    process.emit("close", 1, null);
+    const { owner, cleanup } = exitedNativeCommandCleanupFixture(
+      "codesign worker remains owned",
+    );
     const failure = new NativeCommandFailure(
       "codesign",
       "io",
@@ -994,7 +976,7 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
       createRoot,
     ).createClient(target);
     onTestFinished(async () => {
-      mayClean = true;
+      cleanup.allowed = true;
       expect((await client.close()).ok).toBe(true);
     });
     const result = await client.execute(
@@ -1032,10 +1014,10 @@ it.each(["unchanged", "cancelled", "changed"] as const)(
     );
     expect((await client.close()).ok).toBe(false);
     expect(result.error.cleanupIncomplete).toBe(true);
-    expect(cleanupAttempts).toBe(1);
-    mayClean = true;
+    expect(cleanup.attempts).toBe(1);
+    cleanup.allowed = true;
     expect((await client.close()).ok).toBe(true);
-    expect(cleanupAttempts).toBe(2);
+    expect(cleanup.attempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
   },

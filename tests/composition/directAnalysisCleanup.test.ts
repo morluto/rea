@@ -224,8 +224,6 @@ it.each([false, true])(
               operation === "inspect_artifact" && caller_input_path === archive,
           );
         controller.abort(reason);
-        // A controlled refusal retains the actual static session for finally
-        // cleanup; successful cleanup runs its native owner here.
         return closeFails ? err(cleanupError) : nativeClose();
       });
     const unexpectedSession = () => {
@@ -432,6 +430,8 @@ describe("one-shot finalization cancellation", () => {
       ).then(projectCliAnalysisResult);
       expect(result).toMatchObject({
         code: closeFails ? "cleanup_incomplete" : "provider_timeout",
+        retryable: !closeFails,
+        retry_class: closeFails ? "change_first" : "same_call",
         message: projectAnalysisError(failure).message,
         details: {
           captured_output: failure.capturedOutput,
@@ -461,6 +461,8 @@ describe("one-shot finalization cancellation", () => {
     expect(result).toMatchObject({
       code: "cleanup_incomplete",
       category: "cancelled",
+      retryable: false,
+      retry_class: "change_first",
       details: {
         execution_failure: "cancelled",
         resources: ["fixture-provider-process"],

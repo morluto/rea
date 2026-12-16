@@ -1,5 +1,5 @@
 /** Receipt for an atomically published analysis snapshot. */
-export interface SavedAnalysisSnapshot {
+export type SavedAnalysisSnapshot = {
   readonly path: string;
   readonly bytes: number;
   /** Eligible primitive query bindings. */
@@ -8,4 +8,4 @@ export interface SavedAnalysisSnapshot {
   readonly workflow_entries: number;
   /** Includes retained observations without a replay binding. */
   readonly evidence_records: number;
-}
+};

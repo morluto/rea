@@ -17,8 +17,7 @@ import {
 } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
@@ -548,48 +547,13 @@ if (hopperCleanupFailure !== undefined)
           [primaryFailure, hopperCleanupFailure],
           "Hopper FAT verification and Hopper cleanup both failed",
         );
-let commandCleanupFailure;
-try {
-  await workspace.closeEarly([() => commands.close()]);
-} catch (cause) {
-  commandCleanupFailure = cause;
-}
-if (commandCleanupFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper FAT command cleanup failed; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? commandCleanupFailure
-          : new AggregateError(
-              [primaryFailure, commandCleanupFailure],
-              "Hopper FAT verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspace.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper FAT verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper FAT verification failed; retained workspace: ${directory}`,
-    { cause: primaryFailure },
-  );
-await workspace.release();
+await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspace,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Hopper FAT",
+});
 console.log(
   JSON.stringify(
     {

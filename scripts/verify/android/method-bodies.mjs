@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const initializers = [
   {
@@ -151,25 +147,13 @@ export const verifyAndroidMethodBodies = async ({
     );
     cli.set(scenario, check(JSON.parse(response.stdout), scenario));
   }
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const mcpOptions = {
+    entrypoint,
     cwd: repository,
     env: environment,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "rea-real-android-method-bodies",
-      version: "1",
-    }),
-  );
-  try {
-    await client.connect(transport, { timeout: 30_000 });
+    name: "rea-real-android-method-bodies",
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     for (const scenario of cases) {
       const response = await client.callTool(
         {
@@ -200,12 +184,7 @@ export const verifyAndroidMethodBodies = async ({
       assert.deepEqual(evidence.provider, cli.get(scenario).provider);
     }
     await client.ping();
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  });
   assert.equal(
     await sha256File(apk),
     digest,
