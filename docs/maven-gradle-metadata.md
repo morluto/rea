@@ -105,7 +105,10 @@ The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
 variant attributes are not interpreted.
 A variant whose category is `platform` or `enforced-platform`
-marks its constraints `platform: true`. `available-at` is not fetched. URL
+marks its constraints `platform: true`. When a dependency declares its own
+`org.gradle.category`, its row preserves that value as `requested_category`.
+For example, a library variant can request a BOM with category `platform`.
+`available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.
