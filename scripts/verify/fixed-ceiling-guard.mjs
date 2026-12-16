@@ -34,17 +34,6 @@ const propertyName = (property) =>
     ? property.name.text
     : undefined;
 
-const normalized = (node, source) =>
-  node.getText(source).replace(/\s+/gu, " ").trim();
-
-const namedProperty = (literal, name) =>
-  literal.properties.find(
-    (property) =>
-      ts.isPropertyAssignment(property) && propertyName(property) === name,
-  );
-
-// Listener recovery describes a classified transport failure owned by the
-// cause. Keep counting authored remediation for transport budgets.
 const forwardsListenerRecovery = (resource, options) => {
   if (
     resource === undefined ||
@@ -79,6 +68,15 @@ const forwardsListenerRecovery = (resource, options) => {
     namedProperty(diagnostics, "listener_phase") !== undefined
   );
 };
+
+const normalized = (node, source) =>
+  node.getText(source).replace(/\s+/gu, " ").trim();
+
+const namedProperty = (literal, name) =>
+  literal.properties.find(
+    (property) =>
+      ts.isPropertyAssignment(property) && propertyName(property) === name,
+  );
 
 /** The allowance a declaration names: the helper's first argument or the literal's `name`. */
 const allowanceText = (node, source) => {
