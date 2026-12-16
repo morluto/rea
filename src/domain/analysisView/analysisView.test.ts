@@ -2298,7 +2298,8 @@ it("pages retained direct importers in module order for mutable and sealed Evide
   const asset = nodeForTag("asset-a-1");
   const firstModule = nodeForTag("mod-b-1");
   const secondModule = nodeForTag("mod-d-1");
-  if (!asset || !firstModule || !secondModule)
+  const nonImporter = nodeForTag("asset-b-2");
+  if (!asset || !firstModule || !secondModule || !nonImporter)
     throw new Error("missing expected module fixtures");
   const importEdge = (
     source: typeof firstModule,
@@ -2323,7 +2324,7 @@ it("pages retained direct importers in module order for mutable and sealed Evide
         importEdge(firstModule, asset, "one binding"),
         importEdge(firstModule, asset, "another binding"),
         importEdge(asset, firstModule, "other target"),
-        importEdge(asset, asset, "another relation", "calls"),
+        importEdge(nonImporter, asset, "another relation", "calls"),
       ],
     }),
   );
