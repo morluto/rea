@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 /** One half-open address range `[start, end)` and the value it names. */
@@ -6,9 +7,6 @@ export interface AddressRange<T> {
   readonly end: bigint;
   readonly value: T;
 }
-
-const compareBigInt = (left: bigint, right: bigint): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 /** Minimal binary heap; `before(a, b)` is true when `a` belongs on top. */
 const heap = <T>(before: (left: T, right: T) => boolean) => {
