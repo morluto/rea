@@ -228,23 +228,6 @@ export interface JsonObjectMemberReader {
   readonly reject: (cause: unknown) => void;
 }
 
-export interface JsonObjectFileReadOptions {
-  /** Opt in when the readers have independent, disjoint state. */
-  readonly combineScans?: boolean;
-}
-
-const combinedReaders = (
-  scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
-): ReadonlyMap<string, JsonObjectMemberReader> | undefined => {
-  const combined = new Map<string, JsonObjectMemberReader>();
-  for (const scan of scans)
-    for (const [key, reader] of scan) {
-      if (combined.has(key)) return undefined;
-      combined.set(key, reader);
-    }
-  return combined;
-};
-
 /** Scan selected members without retaining skipped subtrees or prior array items. */
 export const readJsonObjectFile = (
   path: string,
@@ -405,7 +388,6 @@ export const readJsonObjectFile = (
           },
           physicalRead,
         )) {
-          // Verification rereads every byte while the first scan owns parsing.
         }
         if (verification.digest("hex") !== previousDigest)
           throw new RegularFileChangedError(path);
@@ -417,6 +399,22 @@ export const readJsonObjectFile = (
       ...(resources === undefined ? {} : { resources }),
     },
   );
+
+export interface JsonObjectFileReadOptions {
+  readonly combineScans?: boolean;
+}
+
+const combinedReaders = (
+  scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
+): ReadonlyMap<string, JsonObjectMemberReader> | undefined => {
+  const combined = new Map<string, JsonObjectMemberReader>();
+  for (const scan of scans)
+    for (const [key, reader] of scan) {
+      if (combined.has(key)) return undefined;
+      combined.set(key, reader);
+    }
+  return combined;
+};
 
 const memberConsumer = (
   member: JsonObjectMemberReader,

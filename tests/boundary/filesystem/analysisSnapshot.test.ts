@@ -48,6 +48,8 @@ import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularF
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 
+vi.mock("node:v8", { spy: true });
+
 const snapshotFixture = (): AnalysisSnapshot => {
   const target = snapshotTarget(TARGET);
   const binding = snapshotBinding(PROFILE);
@@ -371,12 +373,7 @@ describe("analysis snapshot file ownership", () => {
     expect((await readFile(path, "utf8")).trim()).toBe('{"value":2}');
   });
 
-  it
-    .skipIf(
-      getHeapStatistics().total_available_size <
-        nativeJsonParseRequiredBytes(9 * 1024 * 1024 + 64, true),
-    )
-    .each(["changed bytes", "cancellation"] as const)(
+  it.each(["changed bytes", "cancellation"] as const)(
     "rejects %s during the combined scan's verification read",
     async (failure) => {
       const directory = await createTestTempDirectory(
@@ -384,7 +381,17 @@ describe("analysis snapshot file ownership", () => {
       );
       const path = join(directory, "input.json");
       const document = '{"entries":[1],"target":2}';
-      await writeFile(path, document + " ".repeat(9 * 1024 * 1024));
+      const padding = 9 * 1024 * 1024;
+      const heap = vi.mocked(getHeapStatistics);
+      heap.mockReturnValue({
+        ...heap(),
+        total_available_size: nativeJsonParseRequiredBytes(
+          document.length + padding,
+          true,
+        ),
+      });
+      onTestFinished(() => heap.mockReset());
+      await writeFile(path, document + " ".repeat(padding));
       const probe = await open(path, "r");
       const prototype = Object.getPrototypeOf(probe) as {
         read(
