@@ -7,6 +7,7 @@ import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEn
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
+import type { FirmwareRegisterBitfieldsService } from "../application/binaryDiagnostics/FirmwareRegisterBitfieldsService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
@@ -351,4 +352,10 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   firmwareVectorTable: ((service) => ({
     inspect_firmware_vector_table: applicationSummary(service),
   })) satisfies Bind<FirmwareVectorTableService>,
+  firmwareRegisterBitfields: ((service) => ({
+    inspect_firmware_register_bitfields: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareRegisterBitfieldsService>,
 } as const;

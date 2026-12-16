@@ -71,6 +71,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_erlang_beam: AGENT_BUDGET,
   inspect_devicetree: AGENT_BUDGET,
   inspect_esp_nvs: AGENT_BUDGET,
+  inspect_firmware_register_bitfields: AGENT_BUDGET,
   inspect_firmware_mmio: AGENT_BUDGET,
   inspect_firmware_vector_table: AGENT_BUDGET,
   inspect_labview_artifact: AGENT_BUDGET,
