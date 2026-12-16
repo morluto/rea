@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { chmod, mkdir, open, rm, rmdir } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -418,6 +419,7 @@ const readOwner = (
   new Promise((resolveOwner, rejectOwner) => {
     const socket = createConnection(socketPath);
     socket.setEncoding("utf8");
+    let listener: ReturnType<typeof addAbortListener> | undefined;
     let response = "";
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
@@ -427,7 +429,7 @@ const readOwner = (
     );
     const stopWaiting = (): void => {
       clearTimeout(timer);
-      probe?.signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const reject = (reason: string, cause?: unknown): void => {
       if (settled) return;
@@ -444,7 +446,8 @@ const readOwner = (
       return;
     }
     timer = setTimeout(() => reject(LEASE_OWNER_RESPONSE_TIMED_OUT), timeoutMs);
-    probe?.signal?.addEventListener("abort", onAbort, { once: true });
+    if (probe?.signal !== undefined)
+      listener = addAbortListener(probe.signal, onAbort);
     const finish = (owner: LeaseOwner | "missing" | "stale"): void => {
       if (settled) return;
       settled = true;

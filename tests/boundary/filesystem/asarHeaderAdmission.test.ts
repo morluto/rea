@@ -164,9 +164,10 @@ it("checks the exact default and selected header limits before reading JSON", as
 
 it("names the default header admission budget and its setting when source selection cannot bypass it", async () => {
   const recovery = asarHeaderAdmissionRecovery(DEFAULT_ASAR_HEADER_ADMISSION);
+  const requiredHeaderBytes = DEFAULT_ASAR_MAX_HEADER_BYTES + 4;
   const root = await createTestTempDirectory("rea-asar-header-recovery-");
   const archive = join(root, "app.asar");
-  await writeSparseHeaderArchive(archive, DEFAULT_ASAR_MAX_HEADER_BYTES + 4);
+  await writeSparseHeaderArchive(archive, requiredHeaderBytes);
   let inventoryFailure: unknown;
   try {
     await inventoryArtifact(archive);
@@ -193,7 +194,11 @@ it("names the default header admission budget and its setting when source select
   expect(inventory).toMatchObject({
     code: "partial",
     message: recovery,
-    remediation: { action: recovery },
+    remediation: {
+      action: expect.stringContaining(
+        "Raise asar.max_header_bytes with update_analysis_settings",
+      ),
+    },
     details: {
       reason: "limit",
       truncated: true,
@@ -205,6 +210,7 @@ it("names the default header admission budget and its setting when source select
       limit: {
         setting: "asar.max_header_bytes",
         effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
+        required_value: requiredHeaderBytes,
         unit: "bytes",
         minimum: 1,
         maximum: MAXIMUM_ASAR_MAX_HEADER_BYTES,
@@ -239,13 +245,19 @@ it("names the default header admission budget and its setting when source select
     throw new Error("ASAR header admission succeeded");
   expect(projectAnalysisError(selected.error).message).toBe(recovery);
   expect(projectAnalysisError(unselected.error).message).toBe(recovery);
-  for (const failure of [selected.error, unselected.error])
-    expect(projectAnalysisError(failure).details?.limit).toEqual(
-      inventory.details?.limit,
-    );
-  expect(projectAnalysisError(selected.error).remediation.action).toBe(
-    recovery,
+  expect(inventory.remediation.action).toContain(
+    `at least ${requiredHeaderBytes} bytes; range 1..${MAXIMUM_ASAR_MAX_HEADER_BYTES} bytes`,
   );
+  for (const failure of [selected.error, unselected.error]) {
+    const projected = projectAnalysisError(failure);
+    expect(projected.details?.limit).toEqual(inventory.details?.limit);
+    expect(projected.remediation.action).toContain(
+      "Raise asar.max_header_bytes with update_analysis_settings",
+    );
+    expect(projected.remediation.action).toContain(
+      `at least ${requiredHeaderBytes} bytes; range 1..${MAXIMUM_ASAR_MAX_HEADER_BYTES} bytes`,
+    );
+  }
 });
 
 it("keeps unrelated artifact limit recovery distinct from header admission", () => {

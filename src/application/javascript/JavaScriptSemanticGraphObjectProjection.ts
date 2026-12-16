@@ -21,7 +21,6 @@ import {
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 import { semanticPropertySlot } from "./JavaScriptSemanticGraphValueProjection.js";
 
-/** Project static object reads, writes, spreads, and destructuring. */
 export function* projectSemanticObjects(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {

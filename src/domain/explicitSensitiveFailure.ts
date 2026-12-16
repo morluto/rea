@@ -5,6 +5,7 @@ import {
   EvidenceFileError,
   hardlinkPublicationRecovery,
 } from "./evidenceErrors.js";
+import { withProjectedCleanupResources } from "./analysisErrorCleanup.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
@@ -250,14 +251,21 @@ const redactFailure = (
           },
         }),
   };
-  if (error instanceof BrowserObservationError)
+  if (error instanceof BrowserObservationError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new BrowserObservationError(error.operation, error.reason, {
-      ...context,
-      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
-      ...(error.remediationAction === undefined
+      ...restContext,
+      ...(error.deadlineRecoveryContext === undefined
         ? {}
-        : { remediationAction: text(error.remediationAction) }),
+        : { deadlineRecoveryContext: text(error.deadlineRecoveryContext) }),
+      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
+      ...(error.limit !== undefined
+        ? { limit: error.limit }
+        : error.remediationAction === undefined
+          ? {}
+          : { remediationAction: text(error.remediationAction) }),
     });
+  }
   if (error instanceof EvidenceFileError) {
     const identity = (value: string | undefined): string | undefined =>
       value !== undefined && text(value) !== value ? undefined : value;
@@ -392,16 +400,16 @@ const redactFailure = (
         retry: error.retry,
       },
     );
-  if (error instanceof AnalysisResourceConstraintError)
+  if (error instanceof AnalysisResourceConstraintError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new AnalysisResourceConstraintError(
       error.operation,
       error.resource,
       text(error.reason),
       error.reportedLimits === null ? null : diagnostics(error.reportedLimits),
       {
-        ...context,
+        ...restContext,
         ...resourceConstraintRecovery(error, text),
-        ...(error.limit === undefined ? {} : { limit: error.limit }),
 
         ...(error.related === undefined ? {} : { related: error.related }),
         ...(error.requestSent === undefined
@@ -409,6 +417,7 @@ const redactFailure = (
           : { requestSent: error.requestSent }),
       },
     );
+  }
   if (error instanceof ProviderCleanupError)
     return new ProviderCleanupError(
       error.providerId,
@@ -437,7 +446,7 @@ const mirrorCleanup = <Value extends AnalysisError>(
   redacted: Value,
   redact: (value: string) => string,
 ): Value =>
-  redacted.bindCleanupDependencies([source], {
+  withProjectedCleanupResources(redacted, source, {
     get cleanupResources(): readonly string[] {
       return source.cleanupResources.map(redact);
     },

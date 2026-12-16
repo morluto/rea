@@ -150,21 +150,40 @@ export const idReferencesOf = (
       ? [{ pointer, element, document: documentAt(ends.final, pointer) }]
       : [];
   });
-  const mirrors = added.flatMap(({ pointer, element, document }) => {
-    const [key = ""] = Object.keys(element.attributes);
-    return isIdReference(element) &&
-      added.some(
-        (record) =>
-          record.document === document &&
-          record.element !== element &&
-          !isIdReference(record.element) &&
-          record.element.attributes[key] === element.attributes[key],
-      )
-      ? [pointer]
-      : [];
-  });
-  return (pointer: string) =>
-    mirrors.some(
-      (mirror) => pointer === mirror || pointer.startsWith(`${mirror}/`),
-    );
+  // Index only identifier attributes requested by references. Equal IDs in
+  // different archive documents must never resolve to one another.
+  const records = new Map<
+    ReturnType<typeof documentAt>,
+    Map<string, Set<unknown>>
+  >();
+  for (const { element, document } of added) {
+    if (!isIdReference(element)) continue;
+    const key = Object.keys(element.attributes)[0]!;
+    const fields = records.get(document) ?? new Map<string, Set<unknown>>();
+    if (!fields.has(key)) fields.set(key, new Set());
+    records.set(document, fields);
+  }
+  for (const { element, document } of added) {
+    const fields = records.get(document);
+    if (fields === undefined || isIdReference(element)) continue;
+    for (const [key, value] of Object.entries(element.attributes))
+      fields.get(key)?.add(value);
+  }
+  const mirrors = new Set<string>();
+  for (const { pointer, element, document } of added) {
+    if (!isIdReference(element)) continue;
+    const key = Object.keys(element.attributes)[0]!;
+    if (records.get(document)?.get(key)?.has(element.attributes[key]))
+      mirrors.add(pointer);
+  }
+  return (pointer: string) => {
+    if (mirrors.has(pointer)) return true;
+    for (
+      let at = pointer.indexOf("/");
+      at >= 0;
+      at = pointer.indexOf("/", at + 1)
+    )
+      if (mirrors.has(pointer.slice(0, at))) return true;
+    return false;
+  };
 };

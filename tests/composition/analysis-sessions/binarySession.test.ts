@@ -1524,6 +1524,9 @@ it.each(["direct", "composed"] as const)(
     });
     await awaitAcknowledgement(loading.promise, opening, "snapshot load");
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { request: "cancel queued call" };
     const call =
       entry === "direct"

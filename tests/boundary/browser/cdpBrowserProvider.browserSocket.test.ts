@@ -110,6 +110,42 @@ describe("CdpBrowserProvider: browser socket without HTTP discovery", () => {
   });
 });
 
+it("detaches a screenshot without waiting for an unused domain to disable", async () => {
+  const browser = await startFakeCdpBrowser({
+    hangOnMethod: "Network.disable",
+  });
+  trackBrowser(browser);
+  const provider = new CdpBrowserProvider();
+  try {
+    const screenshot = await provider.captureScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+      }),
+    );
+    if (!screenshot.ok) throw screenshot.error;
+    expect(
+      browser.commands
+        .map(({ method }) => method)
+        .filter(
+          (method) =>
+            method.endsWith(".disable") || method === "Target.detachFromTarget",
+        ),
+    ).toEqual(["Page.disable", "Target.detachFromTarget"]);
+    expect(browser.activeConnectionCount()).toBe(1);
+
+    const targets = await provider.listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: browser.browserWebSocketUrl,
+      }),
+    );
+    if (!targets.ok) throw targets.error;
+    expect(browser.openedConnectionCount()).toBe(1);
+  } finally {
+    await provider.close();
+  }
+});
+
 describe("CdpBrowserProvider: browser socket eviction and per-call scoping", () => {
   it("evicts a dropped browser socket and reconnects cleanly on the next call", async () => {
     const browser = await startFakeCdpBrowser();
@@ -455,8 +491,7 @@ const expectDiscoveryTimeout = async (
   const opening = openCdpEndpoint(
     browserObservationEndpointSchema.parse(url),
     "list_browser_targets",
-    controller.signal,
-    50,
+    { signal: controller.signal, discoveryTimeoutMs: 50 },
   );
   try {
     await reached.reached(opening, "discovery producer request");

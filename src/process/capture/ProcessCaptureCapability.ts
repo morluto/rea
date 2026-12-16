@@ -39,6 +39,8 @@ const processCaptureHostUnavailableReason = (
 ): string | undefined => {
   if (platform === "win32")
     return "Windows PTY process capture is unavailable because this adapter does not yet verify descendant cleanup. Use Linux (including WSL for Linux commands) or macOS. Reinstalling the PTY backend does not enable native Windows capture.";
+  if (platform !== "linux" && platform !== "darwin")
+    return `Process capture does not support ${platform}. Use Linux or macOS to capture a new scenario. You can still compare saved captures here.`;
   if (
     platform === "linux" &&
     (HOST_PLATFORM.platform === "linux" || readRuntimeReport !== undefined)

@@ -70,14 +70,12 @@ const ASSETUTIL_TIMEOUT_MS = 60_000;
 const OPERATION = "inspect_asset_catalog";
 const MAX_CATALOG_BYTES = 64 * 1024 * 1024;
 
-/** Launches assetutil under owned supervision; tests substitute a stand-in process. */
 export type AssetUtilLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
 type ReadAssetCatalog = (path: string, signal?: AbortSignal) => Promise<string>;
 
-/** Inspect compiled asset catalog metadata without extracting rendition bytes. */
 export const analyzeAppleAssetCatalogs = async (input: {
   readonly bundlePath: string;
   readonly targetSha256: string | null;
@@ -86,11 +84,9 @@ export const analyzeAppleAssetCatalogs = async (input: {
   readonly page?: unknown;
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
-  /** Produce one catalog's metadata without a process; tests of parsing only. */
   readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
   readonly analyzeInterfaceBuilder?: typeof analyzeInterfaceBuilderBundle;
-  /** The host whose assetutil runs; tests select macOS on another host. */
   readonly platform?: NodeJS.Platform;
 }) => {
   if (
@@ -103,9 +99,6 @@ export const analyzeAppleAssetCatalogs = async (input: {
     );
   const page = appleAssetCatalogInputSchema.parse(input.page ?? {});
   const resources = input.resources ?? new ArtifactResourceScope();
-  // The Interface Builder graph only supplies resource keys for the join. Its
-  // bundle walk is independent of the catalog walk, so both run together; a
-  // catalog failure cancels it and is reported as the sequential order would.
   const interfaceBuilderCancel = new AbortController();
   const interfaceBuilderAnalysis = (
     input.analyzeInterfaceBuilder ?? analyzeInterfaceBuilderBundle
@@ -162,8 +155,6 @@ export const analyzeAppleAssetCatalogs = async (input: {
         (joined.error instanceof AnalysisError &&
           joined.error.cleanupIncomplete))
     ) {
-      // A defect still owns the outcome; it becomes the adapter failure the
-      // provider boundary would report, so the reader's cleanup can join it.
       const primary =
         cause instanceof InternalInvariantError
           ? new ProviderAdapterError(
@@ -231,8 +222,6 @@ export const analyzeAppleAssetCatalogs = async (input: {
     limitations: [
       ...result.limitations,
       ...traversal.limitations,
-      // An app without a compiled catalog is an observed empty inventory, not
-      // a missing host tool.
       ...(catalogs.length === 0
         ? [
             "No compiled Assets.car catalog was found among the app bundle's regular files (symlinks are not followed); any resource keys are reported as unmatched.",
@@ -256,13 +245,11 @@ export const analyzeAppleAssetCatalogs = async (input: {
 const isAssetCatalogPath = (path: string): boolean =>
   path === "Assets.car" || path.endsWith("/Assets.car");
 
-/** Inspect every regular Assets.car in the bundle; non-file entries are listed. */
 const collectAssetCatalogs = async (input: {
   readonly bundlePath: string;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly signal?: AbortSignal;
   readonly resources: ArtifactResourceScope;
-  /** The selected producer_limits.output_bytes: per stream and across catalogs. */
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
   readonly runAssetUtil?: ReadAssetCatalog;
@@ -303,8 +290,6 @@ const collectAssetCatalogs = async (input: {
           uninspected.push(`${entry.path} (${entry.kind})`);
           continue;
         }
-        // Every catalog's JSON is retained, so each run may capture only the
-        // stdout the earlier catalogs left of the one selected budget.
         const stdoutBytes = outputBytes - retainedOutputBytes;
         const inspected = await inspectAssetCatalogEntry({
           reader,
@@ -331,15 +316,11 @@ const collectAssetCatalogs = async (input: {
   );
   if (symlinks > 0)
     traversal.record({
-      // Source entries are represented even when their link targets were not
-      // inspected. Keep that inventory scope separate from catalog discovery.
       status: "complete",
       limitations: [
         `Asset catalog discovery did not follow ${symlinks} symlink(s); catalogs beneath them may remain uninspected. First path: ${JSON.stringify(firstSymlink)}.`,
       ],
     });
-  // Without any readable catalog, unmatched resource keys would overstate an
-  // absence that a skipped catalog entry may contradict.
   if (catalogs.length === 0 && uninspected.length > 0)
     throw new ArtifactReaderFailure(
       "path",
@@ -445,7 +426,6 @@ const inspectAssetCatalogEntry = async (input: {
   }
 };
 
-/** Return only explicit image or asset fields from decoded resource objects. */
 export const collectInterfaceBuilderResourceKeys = (
   nodes: readonly {
     readonly id: string;
@@ -477,12 +457,6 @@ export const collectInterfaceBuilderResourceKeys = (
     ]);
   });
 
-/**
- * Run assetutil under owned supervision and return its complete output. The
- * macOS ownership helper is prepared first, under its own compile allowance,
- * so a cold helper build does not spend assetutil's deadline. stdout keeps
- * what remains of the selected output budget; stderr keeps the whole budget.
- */
 const runAssetUtil = async (
   path: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -510,11 +484,6 @@ const runAssetUtil = async (
   return snapshot.stdout.text;
 };
 
-/**
- * Classify one assetutil run through the shared command outcome owner, and
- * transfer any unresolved process or helper cleanup to the caller's scope,
- * which retries it before the next inspection and on close.
- */
 const assetUtilFailure = (
   cause: unknown,
   entry: ArtifactEntry,
@@ -537,7 +506,6 @@ const assetUtilFailure = (
   );
 };
 
-/** What an assetutil outcome means; owner-observed facts are shared. */
 const assetUtilOutcomeContext = (
   entry: ArtifactEntry,
   outputBytes: number,
@@ -552,7 +520,6 @@ const assetUtilOutcomeContext = (
     reason: `assetutil output exceeds producer_limits.output_bytes (${String(outputBytes)} bytes)`,
     limits: { maximum_output_bytes: outputBytes },
     limit: outputLimit,
-    // Capture stops at the budget, so the output it needs is unmeasured.
     recovery: { retryable: false },
   },
   launchUnavailable: (failure, details) =>
@@ -565,9 +532,6 @@ const assetUtilOutcomeContext = (
       details,
     ),
   dialect: (outcome, details) => {
-    // assetutil's explicit input rejection is distinct from unusable tool
-    // output. Match its complete diagnostic for this exact selected path;
-    // other text, interrupted runs and incomplete captures establish no cause.
     const stderr = outcome.output?.snapshot.stderr.text ?? "";
     const rejectsCatalog = [
       `carutil: error:\n    ${entry.adapterKey} is not a valid AssetCatalog`,

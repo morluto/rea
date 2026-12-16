@@ -7,14 +7,8 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/** Bound concurrent file ranges, gzip inflaters, and UnityFS block buffers per reader. */
 const MAX_MEMBER_STREAMS = 4;
 
-/**
- * Stream an iterator's chunks and retire the stream on cancellation, including
- * while backpressure leaves the iterator unread. An outstanding iterator read
- * owns its failure; a successful read observes cancellation before yielding.
- */
 export const cancellableArtifactChunks = (
   chunks: AsyncIterable<Buffer>,
   {
@@ -66,7 +60,6 @@ export const cancellableArtifactChunks = (
   return output;
 };
 
-/** Keeps a reader's member iterators owned through every pending read and stream close. */
 export class OwnedAsyncArtifactStreams {
   readonly #streams = new Map<Readable, AbortController>();
 
@@ -88,7 +81,6 @@ export class OwnedAsyncArtifactStreams {
       );
     const controller = new AbortController();
     const chunks = readChunks(controller.signal);
-    // Abort the member's reads before the stream retires its iterator.
     const abortChunks = (): void => controller.abort(signal?.reason);
     let listener: Disposable | undefined;
     if (signal?.aborted === true) abortChunks();

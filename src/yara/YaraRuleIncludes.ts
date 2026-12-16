@@ -25,9 +25,35 @@
  * string or regex), the scanner returns to the initial state. yara never
  * reaches the text after that error, so the scanner can only report more
  * directives than yara would act on, never fewer.
+ *
+ * YARA-X (`yr`, checked at v1.25.0 `parser/src/tokenizer/mod.rs` and
+ * `parser/src/parser/mod.rs`) tokenizes differently, so `"yara-x"` selects
+ * its rules:
+ *
+ * - `include` is a reserved keyword token, and an include statement is that
+ *   token followed by a string literal with any whitespace, line breaks or
+ *   comments between them (`include"a"`, `include\n"a"` and
+ *   `include /* c *\/ "a"` all open `a`). Every `include` token outside a
+ *   string, regular expression or comment is reported, whatever follows:
+ *   anywhere other than an include statement the keyword is a syntax error,
+ *   so no rule file that compiles is refused for it.
+ * - `"""` opens a multi-line string closed by `"""`; it holds no unescaped
+ *   `"` and may span lines.
+ * - A regular expression takes up to two ASCII letters as modifiers, and
+ *   numbers may contain `_`.
+ *
+ * Text outside these tokens that YARA-X cannot tokenize is a syntax error,
+ * and a rule file that does not compile is never scanned, so the scanner
+ * needs to agree with YARA-X only on rule files that compile. Unlike yara
+ * 4.x, yr recovers from a syntax error and still opens includes after it:
+ * after `"""x "" y"""`, which does not compile, yr 1.25.0 opened a following
+ * include that this scanner treats as string text. Such a file fails as a
+ * compile error, so no match is attributed to unhashed rules, but yr may have
+ * read the included file and its diagnostics may quote it.
  */
 
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
+import type { YaraImplementation } from "../domain/yara/yaraMatches.js";
 
 /** One directive, located in the rule file's bytes. */
 export interface YaraIncludeDirective {
@@ -81,9 +107,25 @@ type LexState =
   | "regex_flag_i"
   | "regex_flag_s"
   | "include_space"
-  | "include_path";
+  | "include_path"
+  | "include_path_escape"
+  // YARA-X only.
+  | "include_trivia"
+  | "include_trivia_slash"
+  | "include_line_comment"
+  | "include_block_comment"
+  | "include_block_comment_star"
+  | "quote_1"
+  | "quote_2"
+  | "multiline_string"
+  | "multiline_string_escape"
+  | "multiline_close_1"
+  | "multiline_close_2"
+  | "regex_modifier_1"
+  | "regex_modifier_2";
 
 const LF = 0x0a;
+const CR = 0x0d;
 const SPACE = 0x20;
 const TAB = 0x09;
 const QUOTE = 0x22;
@@ -113,7 +155,10 @@ const INCLUDE = [0x69, 0x6e, 0x63, 0x6c, 0x75, 0x64, 0x65]; // "include"
 const decodePath = (bytes: readonly number[]): string | null =>
   decodeUtf8PreservingBomOrNull(Uint8Array.from(bytes));
 
-export const createYaraIncludeScanner = (): YaraIncludeScanner => {
+export const createYaraIncludeScanner = (
+  implementation: YaraImplementation = "yara",
+): YaraIncludeScanner => {
+  const yaraX = implementation === "yara-x";
   let state: LexState = "initial";
   let line = 1;
   let column = 0;
@@ -166,11 +211,28 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
       return;
     }
     if (byte === QUOTE) {
-      state = "string";
+      state = yaraX ? "quote_1" : "string";
       return;
     }
     state = "initial";
   };
+
+  /** A YARA-X `include` token ended; the byte after it is `byte`. */
+  const includeKeyword = (byte: number): void => {
+    pending = { line: wordLine, column: wordColumn };
+    state = "include_trivia";
+    step(byte);
+  };
+
+  /** Is `byte` separator text YARA-X skips between `include` and its path? */
+  const isYaraXTrivia = (byte: number): boolean =>
+    byte === SPACE ||
+    byte === TAB ||
+    byte === LF ||
+    byte === CR ||
+    // Non-ASCII spaces such as U+00A0; any other non-ASCII byte here is not
+    // a token YARA-X accepts, so the file cannot compile.
+    byte >= 0x80;
 
   /** Starting an identifier on a letter that ended a number. */
   const identifierFrom = (byte: number): void => {
@@ -190,6 +252,10 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
         if (isIdentifierChar(byte)) {
           if (word.length < 8) word.push(byte);
           wordLength += 1;
+          return;
+        }
+        if (yaraX && isIncludeWord()) {
+          includeKeyword(byte);
           return;
         }
         if ((byte === SPACE || byte === TAB) && isIncludeWord()) {
@@ -223,6 +289,8 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
           wordLength += 1;
           return;
         }
+        // YARA-X numbers may separate digits with `_` after the first one.
+        if (yaraX && byte === 0x5f && wordLength > 0) return;
         if (wordLength === 0) {
           // No digit after `0x`/`0o`: the number was `0`, and the letter
           // starts an identifier that the current byte continues.
@@ -236,7 +304,7 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
         return;
       }
       case "digits":
-        if (isDigit(byte)) return;
+        if (isDigit(byte) || (yaraX && byte === 0x5f)) return;
         if (byte === 0x4d || byte === 0x4b) {
           // `MB` or `KB` completes the number; otherwise the letter begins
           // an identifier.
@@ -263,7 +331,7 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
         step(byte);
         return;
       case "fraction_start":
-        if (isDigit(byte)) {
+        if (isDigit(byte) || (yaraX && byte === 0x5f)) {
           state = "fraction";
           return;
         }
@@ -271,7 +339,7 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
         initial(byte);
         return;
       case "fraction":
-        if (isDigit(byte)) return;
+        if (isDigit(byte) || (yaraX && byte === 0x5f)) return;
         initial(byte);
         return;
       case "slash":
@@ -305,7 +373,8 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
         return;
       case "regex":
         if (byte === BACKSLASH) state = "regex_escape";
-        else if (byte === SLASH) state = "regex_flag_i";
+        else if (byte === SLASH)
+          state = yaraX ? "regex_modifier_1" : "regex_flag_i";
         else if (byte === LF) state = "initial";
         return;
       case "regex_escape":
@@ -338,11 +407,102 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
           state = "initial";
           return;
         }
-        if (pathBytes.length < MAX_RETAINED_PATH_BYTES) pathBytes.push(byte);
-        else pathOverflow = true;
+        if (yaraX && byte === LF) {
+          // An unterminated YARA-X string literal does not compile.
+          record(null);
+          state = "initial";
+          return;
+        }
+        if (yaraX && byte === BACKSLASH) state = "include_path_escape";
+        keepPathByte(byte);
+        return;
+      case "include_path_escape":
+        state = "include_path";
+        keepPathByte(byte);
+        return;
+      case "include_trivia":
+        if (isYaraXTrivia(byte)) return;
+        if (byte === SLASH) {
+          state = "include_trivia_slash";
+          return;
+        }
+        if (byte === QUOTE) {
+          state = "include_path";
+          pathBytes = [];
+          pathOverflow = false;
+          return;
+        }
+        // The keyword alone is still reported; see the YARA-X notes above.
+        record(null);
+        initial(byte);
+        return;
+      case "include_trivia_slash":
+        if (byte === SLASH) state = "include_line_comment";
+        else if (byte === STAR) state = "include_block_comment";
+        else {
+          record(null);
+          state = "regex";
+          step(byte);
+        }
+        return;
+      case "include_line_comment":
+        if (byte === LF) state = "include_trivia";
+        return;
+      case "include_block_comment":
+        if (byte === STAR) state = "include_block_comment_star";
+        return;
+      case "include_block_comment_star":
+        if (byte === SLASH) state = "include_trivia";
+        else if (byte !== STAR) state = "include_block_comment";
+        return;
+      case "quote_1":
+        if (byte === QUOTE) {
+          state = "quote_2";
+          return;
+        }
+        state = "string";
+        step(byte);
+        return;
+      case "quote_2":
+        if (byte === QUOTE) {
+          state = "multiline_string";
+          return;
+        }
+        // `""` was an empty string.
+        initial(byte);
+        return;
+      case "multiline_string":
+        if (byte === BACKSLASH) state = "multiline_string_escape";
+        else if (byte === QUOTE) state = "multiline_close_1";
+        return;
+      case "multiline_string_escape":
+        state = "multiline_string";
+        return;
+      case "multiline_close_1":
+      case "multiline_close_2":
+        if (byte === QUOTE) {
+          state =
+            state === "multiline_close_1" ? "multiline_close_2" : "initial";
+          return;
+        }
+        // A lone `"` inside `"""` does not compile; scan on as code.
+        initial(byte);
+        return;
+      case "regex_modifier_1":
+      case "regex_modifier_2":
+        if (isLetter(byte)) {
+          state = state === "regex_modifier_1" ? "regex_modifier_2" : "initial";
+          return;
+        }
+        initial(byte);
         return;
     }
   };
+
+  function keepPathByte(byte: number): void {
+    if (pathBytes.length < MAX_RETAINED_PATH_BYTES) pathBytes.push(byte);
+    else pathOverflow = true;
+  }
 
   return {
     push(chunk: Uint8Array): void {
@@ -357,7 +517,17 @@ export const createYaraIncludeScanner = (): YaraIncludeScanner => {
     },
     finish(): YaraIncludeScan {
       // A directive whose path never closed was still started by yara's lexer.
-      if (state === "include_path") record(null);
+      if (
+        state === "include_path" ||
+        state === "include_path_escape" ||
+        (yaraX && pending !== undefined)
+      )
+        record(null);
+      else if (state === "identifier" && yaraX && isIncludeWord()) {
+        // A YARA-X file may end on the keyword itself.
+        pending = { line: wordLine, column: wordColumn };
+        record(null);
+      }
       state = "initial";
       return { directives: [...directives], total };
     },

@@ -192,8 +192,7 @@ export const createServer = (
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    host,
   });
   const {
     evmInterface,
@@ -238,6 +237,7 @@ export const createServer = (
     electronFuses,
     releaseExposure,
     nugetNupkg,
+    pythonWheel,
     vsixPackage,
     ociImageLayout,
     yaraMatches,
@@ -475,6 +475,7 @@ export const createServer = (
         il2cppMetadata,
         rustBinary,
         nugetNupkg,
+        pythonWheel,
         vsixPackage,
         ociImageLayout,
         yaraMatches,

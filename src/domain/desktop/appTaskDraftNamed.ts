@@ -50,14 +50,22 @@ import {
   type CheckTree,
 } from "./appTaskDraftTree.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
 /** Pointers without a listed descendant: a container listed with its members is suggested through them. */
-export const innermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => other.startsWith(`${pointer}/`)),
-  );
+export const innermost = (pointers: readonly string[]): readonly string[] => {
+  if (pointers.length < 2) return pointers.slice();
+  const parents = new Set<string>();
+  const listed = new Set(pointers);
+  for (const pointer of listed) {
+    for (const prefix of slashPrefixes(pointer)) {
+      if (listed.has(prefix)) parents.add(prefix);
+    }
+  }
+  return pointers.filter((pointer) => !parents.has(pointer));
+};
 
 /** Whether a check at a pointer is decided by name: no object or array reached by position, no array searched that the view may cut. */
 const byName = (view: JsonValue | null, pointer: string, tree: CheckTree) => {

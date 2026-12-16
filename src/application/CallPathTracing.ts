@@ -88,7 +88,6 @@ interface DiscoveredEdge {
   readonly discoveryDepth: number;
 }
 
-/** Trace direct caller/callee relationships until the graph is exhausted or the goal is reached. */
 export const traceCallPath = async (
   call: AnalysisCall,
   callRelationship: CallRelationshipObserver,
@@ -222,7 +221,6 @@ const expandAddress = async (
       relation,
     );
   }
-  // A provider failure delivered with cancellation remains the selected outcome.
   if (
     read.status === "stopped" ||
     (read.status === "unavailable" && isAborted(signal))
@@ -296,7 +294,6 @@ const expandAddress = async (
   return ok(false);
 };
 
-/** Only the selected goal needs a path; each discovered node owns one parent link. */
 const reconstructPath = (goal: TraceNode): string[] => {
   const path: string[] = [];
   for (let node: TraceNode | undefined = goal; node; node = node.parent)

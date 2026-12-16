@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { sameFileStatStamp } from "../filesystem/FileStatStamp.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import type { BigIntStats } from "node:fs";
@@ -18,10 +19,7 @@ import {
   filesystemFailureDetail,
   safeSize,
 } from "./ReferenceSourceReaderErrors.js";
-import {
-  isAborted,
-  validateDirectory,
-} from "./ReferenceSourceReaderValidate.js";
+import { validateDirectory } from "./ReferenceSourceReaderValidate.js";
 import type { ReferenceSourceEntry } from "./ReferenceSourceReaderTypes.js";
 import type { StableFileRequest } from "./ReferenceSourceReaderTraversal.js";
 

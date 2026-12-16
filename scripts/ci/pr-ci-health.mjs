@@ -2,7 +2,11 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createGhApiRequest, validateRepository } from "./github-api.mjs";
+import {
+  createGhApiRequest,
+  parseGitHubTimestamp,
+  validateRepository,
+} from "./github-api.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
@@ -96,15 +100,16 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
     requestGet,
     identity,
   });
-  const candidates = pulls.items.filter(
-    (pull) =>
-      !pull.draft &&
-      Number.isFinite(Date.parse(pull.createdAt ?? "")) &&
-      Date.parse(pull.createdAt ?? "") >= cutoff &&
-      pull.base.ref === identity.defaultBranch &&
-      (identity.repositoryId === null ||
-        pull.base.repositoryId === identity.repositoryId),
-  );
+  const candidates = pulls.items
+    .filter(
+      ({ pull, createdAtMs }) =>
+        !pull.draft &&
+        createdAtMs >= cutoff &&
+        pull.base.ref === identity.defaultBranch &&
+        (identity.repositoryId === null ||
+          pull.base.repositoryId === identity.repositoryId),
+    )
+    .map(({ pull }) => pull);
   const runs = await listRecentWorkflowRuns({
     requestGet,
     identity,
@@ -128,7 +133,9 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
 
 function classifyPullRequests(snapshot) {
   const { candidates, pulls, runs } = snapshot;
-  const identityCounts = countHeadIdentities(pulls.items);
+  const identityCounts = countHeadIdentities(
+    pulls.items.map(({ pull }) => pull),
+  );
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
@@ -466,14 +473,14 @@ function compareRunEvidence(left, right) {
 
 function attemptTime(run) {
   const attempt = positiveInteger(run.run_attempt);
-  const created = Date.parse(run.created_at ?? "");
+  const created = parseGitHubTimestamp(run.created_at);
   if (attempt === 1) return created;
   // Retried runs retain their original creation time. Use the newer start
   // only after the retry has begun, otherwise the API may still describe
   // the previous execution.
   if (attempt === null || !["in_progress", "completed"].includes(run.status))
     return NaN;
-  const started = Date.parse(run.run_started_at ?? "");
+  const started = parseGitHubTimestamp(run.run_started_at);
   return started > created ? started : NaN;
 }
 
@@ -513,8 +520,9 @@ async function listPages(limit, readRows, parseRows) {
   return { items, pages, complete: false, error: null };
 }
 
-function listOpenPullRequests({ requestGet, identity }) {
-  return listPages(
+async function listOpenPullRequests({ requestGet, identity }) {
+  let completeDates = true;
+  const inventory = await listPages(
     MAX_PULL_REQUEST_PAGES,
     async (page) => {
       const response = await requestGet(
@@ -524,19 +532,27 @@ function listOpenPullRequests({ requestGet, identity }) {
         throw new Error("pull_request_page_malformed");
       return response;
     },
-    (rows) => {
-      const pulls = rows.map((raw) => normalizePullRequest(raw, identity));
-      if (
-        pulls.some((pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")))
-      )
-        throw new Error("pull_request_page_malformed");
-      return pulls;
-    },
+    (rows) =>
+      rows.map((raw) => {
+        const pull = normalizePullRequest(raw, identity);
+        const createdAtMs = parseGitHubTimestamp(pull.createdAt);
+        if (!Number.isFinite(createdAtMs)) completeDates = false;
+        return { pull, createdAtMs };
+      }),
   );
+  return completeDates
+    ? inventory
+    : {
+        ...inventory,
+        complete: false,
+        error: inventory.error ?? "pull_request_page_malformed",
+      };
 }
 
-function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  return listPages(
+async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  let expected;
+  let countError;
+  const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
@@ -545,6 +561,20 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
+      const count = response.total_count;
+      if (count !== undefined) {
+        if (
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        ) {
+          countError ??= "workflow_run_page_malformed";
+        } else {
+          expected ??= count;
+          if (expected !== count)
+            countError ??= "workflow_run_inventory_incomplete";
+        }
+      }
       return response.workflow_runs;
     },
     (rows) => {
@@ -552,6 +582,21 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       return rows;
     },
   );
+  if (countError !== undefined)
+    return {
+      ...inventory,
+      complete: false,
+      error: inventory.error ?? countError,
+    };
+  if (!inventory.complete || expected === undefined) return inventory;
+  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  return ids.has(null) || ids.size !== expected
+    ? {
+        ...inventory,
+        complete: false,
+        error: "workflow_run_inventory_incomplete",
+      }
+    : inventory;
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -630,6 +675,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }

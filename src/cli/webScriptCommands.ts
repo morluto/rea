@@ -9,7 +9,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register the local captured-script export CLI workflow. */
 export const registerWebScriptCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -144,7 +144,7 @@ it("passes through successful data, unbound operations and unknown error values"
 it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
   const context = commandProjectionContext("inspect-pe-resources");
   const spelling = cliRefusalSpelling(context);
-  const refusal = (remediationAction?: string) =>
+  const refusal = () =>
     new AnalysisResourceConstraintError(
       "inspect_pe_resources",
       "capacity",
@@ -163,7 +163,6 @@ it("renders a generated per-call budget recovery in the command's spelling and k
           applies_at: "next_call",
           required_value: 5000,
         },
-        ...(remediationAction === undefined ? {} : { remediationAction }),
       },
     );
   const action = (error: AnalysisResourceConstraintError) =>
@@ -181,7 +180,17 @@ it("renders a generated per-call budget recovery in the command's spelling and k
   );
   const authored =
     "Producer note. Pass a larger max_file_bytes on the next inspect_pe_resources call.";
-  expect(action(refusal(authored))).toBe(authored);
+  expect(
+    action(
+      new AnalysisResourceConstraintError(
+        "inspect_pe_resources",
+        "capacity",
+        "Reads exceed max_file_bytes.",
+        null,
+        { retryable: false, remediationAction: authored },
+      ),
+    ),
+  ).toBe(authored);
 });
 
 it("spells an input refusal with the CLI command and drops the MCP catalog clause", () => {

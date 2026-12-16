@@ -40,7 +40,6 @@ const readJudgeAnswer = (stdout: string): Awaited<ReturnType<ScreenJudge>> => {
   };
 };
 
-/** A failure whose cleanup completes when its owner's lease is released. */
 interface Retained {
   readonly lease: AnalysisCleanupLease;
   readonly failure: ProviderCleanupError;
@@ -56,7 +55,6 @@ const retained = (
   return { lease, failure };
 };
 
-/** Own the judge, its descendants and the screenshot until cleanup is confirmed. */
 export class ScreenJudgeProcess {
   readonly #retained = new Set<Retained>();
 
@@ -212,7 +210,6 @@ export class ScreenJudgeProcess {
     return failure;
   }
 
-  /** Retry unconfirmed process and screenshot cleanup before releasing the computer. */
   async close(): Promise<ComputerRelease> {
     const failures: string[] = [];
     const resources: string[] = [];

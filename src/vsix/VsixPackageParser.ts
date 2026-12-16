@@ -1,3 +1,4 @@
+import { nonBlankString as commandTitleText } from "../domain/nonBlankString.js";
 import { posix } from "node:path";
 import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
@@ -180,9 +181,6 @@ const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
 class InvalidCommandTitleCatalog extends SyntaxError {}
 
 // VS Code checks the first and last characters of the original title for '%'.
-const commandTitleText = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
-
 const commandTitleKey = (title: string | null): string | undefined =>
   title !== null &&
   title.length > 2 &&

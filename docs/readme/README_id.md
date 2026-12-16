@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="../assets/rea-logo.png" alt="Logo REA: Rekayasa Balik Apa Pun" width="200">
+<img src="../assets/rea-logo.png" alt="Logo REA: Reverse Engineer Anything" width="200">
 
-# REA: Rekayasa Balik Apa Pun
+# REA: Reverse Engineer Anything
 
-**Melihat fitur yang Anda sukai? Pahami cara kerjanya hingga ke tingkat biner.**
+**Suka dengan sebuah fitur? Pahami cara kerjanya sampai ke level biner.**
 
-Tanyakan kepada agen coding Anda tentang sebuah aplikasi, gim, atau situs web. REA membantunya melihat ke dalam,<br />
-menjelaskan cara kerja sebuah fitur, menunjukkan buktinya, dan membuat versinya untuk proyek Anda.
+Tanyakan kepada agen coding Anda tentang sebuah aplikasi, game, atau situs web. REA membantunya membedah isinya,<br />
+menjelaskan cara kerja sebuah fitur, menunjukkan buktinya, dan membuat versi serupa untuk proyek Anda.
 
 [![Bintang GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
 [![Unduhan npm bulanan](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
@@ -20,18 +20,18 @@ menjelaskan cara kerja sebuah fitur, menunjukkan buktinya, dan membuat versinya 
 
 <br />
 
-<img src="../assets/readme/hero.jpg" alt="Agen coding Anda bertanya kepada REA apa yang dilakukan /usr/bin/true. REA membukanya di Hopper, menemukan titik masuk di 0x100000368, dan menunjukkan dua instruksinya: mov w0, #0x0 dan ret. Program melaporkan berhasil lalu keluar." width="1000" />
+<img src="../assets/readme/hero.jpg" alt="Agen coding Anda bertanya kepada REA apa yang dilakukan /usr/bin/true. REA membukanya di Hopper, menemukan titik masuk di 0x100000368, dan menunjukkan dua instruksi mesinnya: mov w0, #0x0 dan ret. Program melaporkan berhasil lalu keluar." width="1000" />
 
-<sub>REA membuka program sungguhan di Hopper untuk sebuah agen. Jawabannya disertai instruksi yang mendasarinya.</sub>
+<sub>REA membuka program sungguhan di Hopper untuk sebuah agen. Jawabannya disertai instruksi mesin yang mendasarinya.</sub>
 
 </div>
 
 ## Apa yang dilakukan REA
 
-Melihat fitur dalam suatu aplikasi yang ingin Anda hadirkan di produk sendiri?
+Ada fitur di sebuah aplikasi yang ingin Anda hadirkan di produk sendiri?
 Minta agen Anda menyelidikinya dengan REA. Agen dapat memeriksa aplikasi tanpa
 kode sumbernya, menjelaskan cara kerja fitur tersebut, menunjukkan buktinya, dan
-membuat versinya untuk proyek Anda.
+membuat versi serupa untuk proyek Anda.
 
 REA menghubungkan agen Anda dengan alat untuk memeriksa biner native, aplikasi
 JavaScript dan Electron, assembly .NET, serta situs web. Anda juga dapat memakai
@@ -42,7 +42,7 @@ hasilnya mencakup bukti serta keterbatasan di balik setiap kesimpulan.
 
 **[Ikuti panduan penyiapan di rea.tools](https://rea.tools/id/get-started/)**.
 Panduan ini menjelaskan setiap langkah untuk komputer dan agen Anda, serta
-memberi Anda teks perintah yang bisa ditempel agar agen Anda menyiapkan REA
+memberi Anda prompt siap tempel agar agen Anda bisa menyiapkan REA
 untuk Anda.
 
 Belum pernah memakai agen AI? Mulai dengan [panduan untuk pemula](https://rea.tools/id/guides/new-to-ai-agents/). Baru mendengar istilahnya? Baca [apa itu rekayasa balik](https://rea.tools/id/guides/what-is-reverse-engineering/).
@@ -73,18 +73,18 @@ agen lain yang mendukung server MCP lokal dapat menggunakan
 [Panduan instalasi](../getting-started/installation.md) juga membahas pembaruan
 dan pemecahan masalah.
 
-## Contoh Penggunaan
+## Studi Kasus
 
 Setiap contoh berawal dari satu pertanyaan kepada agen. Baca studi kasusnya
 untuk melihat bukti yang dikembalikan REA dan bagaimana hasilnya diperiksa.
 
-### Gim dinosaurus: ubah kecepatannya
+### Game dinosaurus: ubah kecepatannya
 
-<a href="https://rea.tools/id/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Gim dinosaurus yang dibuat ulang sedang melompat, dengan penggeser kecepatan, di samping jawaban agen: kecepatan dimulai dari 6 dan bertambah 0,001 setiap pembaruan, selama masih di bawah 13." width="800" /></a>
+<a href="https://rea.tools/id/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Game dinosaurus yang dibuat ulang sedang melompat, dengan slider kecepatan, di samping jawaban agen: kecepatan dimulai dari 6 dan bertambah 0,001 setiap pembaruan, selama masih di bawah 13." width="800" /></a>
 
-Temukan aturan yang membuat gim makin cepat, lalu buat ulang gimnya dengan
-penggeser kecepatan.
-[Mainkan gim yang dibuat ulang](https://rea.tools/id/examples/dino-lab/)
+Temukan aturan yang membuat game makin cepat, lalu buat ulang game-nya dengan
+slider kecepatan.
+[Mainkan game yang dibuat ulang](https://rea.tools/id/examples/dino-lab/)
 
 ### Notion: ikuti proses salin dari halaman ke clipboard
 
@@ -94,37 +94,37 @@ Telusuri bagaimana aplikasi desktop Notion menyalin teks dan HTML, langkah demi
 langkah, beserta kode di setiap langkah.
 [Baca studi kasus](https://rea.tools/id/showcase/notion/)
 
-### Aegis: buat ulang kode masuk aplikasi Android
+### Aegis: buat ulang kode OTP aplikasi Android
 
 <a href="https://rea.tools/id/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Demo yang mengubah waktu jam menjadi blok 30 detik dan kode enam digit, di samping jawaban agen: aplikasi mencampur nomor blok dengan kunci akun." width="800" /></a>
 
-Temukan cara autentikator Aegis membuat kode masuk enam digitnya, lalu buat ulang
+Temukan cara autentikator Aegis membuat kode OTP enam digitnya, lalu buat ulang
 perhitungannya dengan jam yang bisa Anda geser.
 [Baca studi kasus](https://rea.tools/id/showcase/aegis/)
 
-### DX-Ball: pulihkan arah suara dalam gim
+### DX-Ball: ungkap arah suara dalam game
 
-<a href="https://rea.tools/id/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Perhitungan arah suara DX-Ball, dari fungsi di 0x00406400 hingga kode C terpelihara yang diperiksa terhadap 3.205 kasus asli." width="800" /></a>
+<a href="https://rea.tools/id/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Perhitungan arah suara DX-Ball, dari fungsi di 0x00406400 hingga kode C hasil rekonstruksi yang dirawat dan diperiksa terhadap 3.205 kasus asli." width="800" /></a>
 
-Pulihkan bagaimana posisi sebuah bata menentukan dari arah mana Anda mendengar
+Ungkap bagaimana posisi sebuah bata menentukan dari arah mana Anda mendengar
 benturannya, lalu periksa kode C hasil rekonstruksi terhadap aslinya dalam
 3.205 kasus.
 [Baca studi kasus](https://rea.tools/id/showcase/dx-ball/) ·
 [Repositori rekonstruksi](https://github.com/N0zoM1z0/dx-ball)
 
-### CTF: pecahkan pemeriksa flag
+### CTF: pecahkan soal flag checker
 
-<a href="https://rea.tools/id/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Salah satu mask pemeriksa flag yang memilih satu posisi, di samping jawaban agen: 26 mask menghasilkan 26 persamaan, dan menyelesaikannya menghasilkan flag." width="800" /></a>
+<a href="https://rea.tools/id/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Salah satu mask flag checker yang memilih satu posisi, di samping jawaban agen: 26 mask menghasilkan 26 persamaan, dan menyelesaikannya menghasilkan flag." width="800" /></a>
 
 Temukan pemeriksaan dalam tantangan masked squares DownUnderCTF, ubah menjadi
-persamaan, lalu pastikan flag-nya dengan program aslinya.
+persamaan, lalu verifikasi flag-nya dengan program aslinya.
 [Baca studi kasus](https://rea.tools/id/showcase/ctf/)
 
-### TH04: pulihkan cincin peluru gim DOS
+### TH04: ungkap pola peluru melingkar di game DOS
 
-<a href="https://rea.tools/id/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Dua cincin berisi 16 peluru, satu tetap dan satu diarahkan ke pemain, berjarak 16 satuan sudut." width="800" /></a>
+<a href="https://rea.tools/id/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Dua formasi melingkar berisi 16 peluru, satu tetap dan satu diarahkan ke pemain, berjarak 16 satuan sudut." width="800" /></a>
 
-Temukan cara gim PC-98 ini mengatur jarak peluru dalam sebuah cincin dan
+Temukan cara game PC-98 ini mengatur jarak peluru dalam formasi melingkar dan
 mengarahkannya ke pemain.
 [Baca studi kasus](https://rea.tools/id/showcase/th04/) ·
 [Repositori rekonstruksi](https://github.com/N0zoM1z0/th04)
@@ -138,9 +138,9 @@ pertanyaan Anda, dan apa yang Anda temukan.
 
 ## Cara Kerja REA
 
-1. **Anda bertanya** kepada agen tentang aplikasi, gim, atau situs web di
+1. **Anda bertanya** kepada agen tentang aplikasi, game, atau situs web di
    komputer Anda.
-2. **REA melihat ke dalamnya** untuk agen Anda, dengan alat seperti Hopper,
+2. **REA membedah aplikasinya** untuk agen Anda, dengan alat seperti Hopper,
    Ghidra, atau IDA, dan menemukan kode di balik fitur tersebut.
 3. **Agen Anda membaca buktinya**: kodenya, di mana kode itu dipakai, dan apa
    yang masih belum diketahui. Agen dapat mengajukan pertanyaan lanjutan ke REA.
@@ -152,7 +152,7 @@ yang sama.
 
 <a id="current-status"></a>
 
-## Hal yang Dapat Anda Analisis
+## Apa Saja yang Bisa Dianalisis
 
 REA mencakup biner native, aplikasi JavaScript dan Electron, situs web, assembly
 .NET, aplikasi Android, firmware, serta rekaman aktivitas runtime dan jaringan.
@@ -175,7 +175,7 @@ operasi Anda. Lihat [memilih penyedia analisis mendalam](../reference/supported-
 
 ## Pertanyaan
 
-Ingin tahu apakah Anda memerlukan Hopper, apakah aplikasi Anda diunggah, atau
+Ingin tahu apakah Anda memerlukan Hopper, apakah aplikasi Anda ikut diunggah ke server, atau
 apa yang harus dilakukan saat ada yang tidak berfungsi? [FAQ](https://rea.tools/id/faq/)
 punya jawabannya, dan Anda selalu dipersilakan bertanya di
 [Discord](https://discord.gg/GkcryMnJDM).
@@ -183,11 +183,11 @@ punya jawabannya, dan Anda selalu dipersilakan bertanya di
 ## Dokumentasi
 
 Mulailah dari [panduan praktis di situs web](https://rea.tools/id/guides/).
-Untuk opsi yang tepat, prasyarat, dan kontrak hasil:
+Untuk rincian opsi, prasyarat, dan kontrak hasil:
 
 - [Instalasi dan penyiapan](../getting-started/installation.md): pendaftaran agen, konfigurasi penyedia, pembaruan, dan penghapusan instalasi.
 - [Kesiapan dan pemecahan masalah](../getting-started/installation.md#check-readiness-for-your-task): diagnosis satu agen atau mesin analisis.
-- [CLI dan Bukti](../getting-started/cli.md): perintah, pemilihan penyedia, snapshot, impor/ekspor, dan status keluar.
+- [CLI dan Bukti](../getting-started/cli.md): perintah, pemilihan penyedia, snapshot, impor/ekspor, dan kode keluar (exit status).
 - [Kontrak MCP](../reference/mcp-contracts.md) dan [prompt agen](../getting-started/mcp-prompts.md): hasil alat, sesi, dan investigasi terpandu.
 - [Katalog alat](../reference/mcp-contracts.md#generated-catalog): inventaris alat, penyedia, dan perintah CLI yang dihasilkan otomatis.
 
@@ -197,7 +197,7 @@ Laporkan kerentanan melalui [SECURITY.md](../../SECURITY.md).
 
 - **[Discord](https://discord.gg/GkcryMnJDM)**: ajukan pertanyaan dan bagikan apa yang sedang Anda selidiki.
 - **[X (@reatools)](https://x.com/reatools)**: rilis dan contoh penggunaan baru.
-- **[Issue GitHub](https://github.com/morluto/rea/issues)**: laporkan bug atau minta fitur maupun format berkas baru.
+- **[Issue GitHub](https://github.com/morluto/rea/issues)**: laporkan bug atau minta fitur maupun format file baru.
 
 ## Berkontribusi
 
@@ -239,7 +239,7 @@ untuk Anda periksa, sesuai hukum.
 
 [MIT](../../LICENSE)
 
-Kode yang ditulis oleh REA dilisensikan di bawah MIT. Materi pihak ketiga tetap
+Kode yang ditulis oleh proyek REA dilisensikan di bawah MIT. Materi pihak ketiga tetap
 memakai lisensi dan pemberitahuan hak ciptanya sendiri; lihat
 [Pemberitahuan pihak ketiga](../../THIRD_PARTY_NOTICES.md) untuk daftar dependensi,
 teks lisensi yang disertakan, dan ketentuan alat eksternal.

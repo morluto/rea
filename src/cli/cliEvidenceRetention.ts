@@ -24,32 +24,21 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { registerCliScopeCleanup } from "./cliResources.js";
 
-/** Where one invocation may retain over-budget Evidence, and how much. */
 export interface CliEvidenceRetention {
-  /** The private per-user directory, `rea/evidence` under the cache root. */
   readonly directory: string;
-  /** Total bytes the directory may hold; above 0. */
   readonly capBytes: number;
 }
 
-/** The per-run opt-out switch. */
 export const NO_RETAIN_FLAG = "--no-retain";
 
-/** The retained-Evidence directory under the platform's per-user cache root. */
 export const cliRetainedEvidenceDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string => reaCacheDirectory(environment, platform, "evidence");
 
-/**
- * The public record_sha256 receipt: SHA-256 of the complete parent's exact JSON.
- * It preserves caller-input paths and local subject metadata omitted from the
- * semantic Evidence ID. The bundle cache key separately covers source records.
- */
 export const retainedEvidenceDigest = (evidence: Evidence): string =>
   retainedJsonDigest(jsonParts(evidence));
 
-/** Hash the same canonical bytes the bundle writer publishes, including sources. */
 export const retainedEvidenceBundleDigest = (bundle: EvidenceBundle): string =>
   retainedJsonDigest(canonicalJsonParts(bundle));
 
@@ -59,10 +48,8 @@ const retainedJsonDigest = (parts: Iterable<string>): string => {
   return hash.digest("hex");
 };
 
-/** A retained bundle is named by its complete bundle digest. */
 const RETAINED_NAME = /^[0-9a-f]{64}\.json$/u;
 
-/** One retained record: its file, size, digest and whether it was already there. */
 export interface RetainedEvidenceFile {
   readonly path: string;
   readonly bytes: number;
@@ -70,28 +57,14 @@ export interface RetainedEvidenceFile {
   readonly reused: boolean;
 }
 
-/**
- * Why nothing was retained. `committed` carries the writer's failure when
- * the file was published but a later step (staging cleanup, cancellation)
- * failed; `cleanupIncomplete` carries a pre-commit failure whose staging
- * cleanup stayed incomplete. In both cases the caller reports that failure
- * and its cleanup owner.
- */
 export interface RetentionStop<Committed> {
   readonly reason: string;
   readonly committed?: Committed;
   readonly cleanupIncomplete?: Committed;
-  /**
-   * True when the file was published and remains on disk because a post-write
-   * removal (such as discarding an oversized bundle) failed; the caller must
-   * retain the published file's receipt.
-   */
   readonly fileRemains?: true;
-  /** Surviving file receipt details when `fileRemains` is true. */
   readonly remainingFile?: RetainedEvidenceFile;
 }
 
-/** The writer's outcome: the bytes it published, that the name exists, or a stop. */
 export type RetentionWrite<Committed> = Result<
   { readonly bytes: number },
   "exists" | RetentionStop<Committed>
@@ -103,21 +76,13 @@ const isMissing = (cause: unknown): boolean =>
   (cause as { readonly code?: unknown }).code === "ENOENT";
 
 const isOwnedEntry = (stats: { readonly uid: number }): boolean =>
-  // Only POSIX hosts expose user IDs; elsewhere the cache root's ACLs apply.
   typeof process.getuid !== "function" || stats.uid === process.getuid();
 
-/**
- * Create the directory privately (0700), and admit it only when it is a real
- * directory this user owns, never a symbolic link. Our own directory is
- * tightened to 0700 if something loosened it.
- */
 const admitDirectory = async (
   directory: string,
   inputPath: string | undefined,
   rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
 ): Promise<Result<string, string>> => {
-  // Resolve only this invocation's target, never paths from imported Evidence.
-  // Even creating an empty cache changes the digest of a directory input.
   const target =
     inputPath === undefined ? undefined : await realpath(inputPath);
   const reject = (path: string) =>
@@ -134,7 +99,6 @@ const admitDirectory = async (
     return err(
       "The retained-Evidence cache directory is not a private directory this user owns.",
     );
-  // Check the actual directory before changing permissions or evicting files.
   const resolved = await realpath(directory);
   const reason = reject(resolved);
   if (reason !== undefined) return err(reason);
@@ -148,7 +112,6 @@ const retainVerificationCleanup = registerCliScopeCleanup(
   "Retained Evidence verification cleanup failed",
 );
 
-/** Verify the complete bundle before treating its cache entry as recently used. */
 const verifyAndRenewRetainedFile = async (
   path: string,
   cacheKey: string,
@@ -200,14 +163,6 @@ const verifyAndRenewRetainedFile = async (
   return verified;
 };
 
-/**
- * Remove retained records unused for longer than the maximum age, then the
- * least recently used until the directory fits `capBytes`. Only regular files
- * named like a retained record are considered, never the record just kept.
- * Each removal first checks that the record was not used since it was
- * listed, so a concurrent run's renewal keeps it; a file that cannot be
- * removed is left for a later run.
- */
 const evict = async (
   directory: string,
   keep: string,
@@ -249,7 +204,6 @@ const evict = async (
   }
 };
 
-/** The cache size refusal shared by record admission and bundle publication. */
 export const retainedEvidenceCapacityRefusal = (
   bytes: number,
   capBytes: number,
@@ -260,13 +214,6 @@ export const retainedEvidenceCapacityRefusal = (
       }
     : undefined;
 
-/**
- * Keep one over-budget record recoverable in the private cache. A record or
- * bundle larger than the cache, an unusable directory, or a failed write
- * retains nothing and says why; it never fails the analysis. `write`
- * publishes the bundle with the Evidence bundle writer, which creates the
- * file exclusively (0600) and refuses an existing name.
- */
 export const retainCliEvidence = async <Committed>(input: {
   readonly cacheKey: string;
   readonly completeBytes: number;
@@ -316,7 +263,6 @@ export const retainCliEvidence = async <Committed>(input: {
         ? retainedEvidenceCapacityRefusal(written.value.bytes, capBytes)
         : undefined;
       if (written.ok && capacityRefusal !== undefined) {
-        // The bundle, with the sources it cites, outgrew the cache.
         try {
           await rm(path, { force: true });
         } catch (cause: unknown) {
@@ -333,7 +279,6 @@ export const retainCliEvidence = async <Committed>(input: {
         }
         return err(capacityRefusal);
       }
-      // Another run kept the same record between the check and the write.
       kept = written.ok
         ? ok({ path, bytes: written.value.bytes, cacheKey, reused: false })
         : written.error === "exists"
@@ -350,18 +295,12 @@ export const retainCliEvidence = async <Committed>(input: {
   }
 };
 
-/**
- * A read through `rea inspect-analysis-view` uses a retained record, so it
- * renews the record's age as a repeat run does. Only a record file in this
- * invocation's cache directory is touched; anything else is left alone.
- */
 export const renewRetainedEvidence = async (
   path: string,
   retention: CliEvidenceRetention | undefined,
   now = Date.now(),
 ): Promise<void> => {
   if (retention === undefined || !RETAINED_NAME.test(basename(path))) return;
-  // Compare the directories as the filesystem resolves them.
   const [parent, cache] = await Promise.all([
     realpath(dirname(resolve(path))).catch(() => undefined),
     realpath(retention.directory).catch(() => undefined),

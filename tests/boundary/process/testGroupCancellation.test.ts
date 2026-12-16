@@ -120,11 +120,45 @@ it.each(groups)(
   },
 );
 
+const readJournal = async (root: string) =>
+  (await readFile(join(root, "progress.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+
+it("records module transitions before the next progress interval", async () => {
+  const root = await fixture();
+  const path = join(root, "progress.jsonl");
+  await writeFile(
+    join(root, "value.test.ts"),
+    'import { it } from "vitest"; it("passes", () => {});',
+  );
+  const run = (journal: string) =>
+    execFileOutput(
+      process.execPath,
+      ["scripts/ci/test-group.mjs", "built", progressReporter],
+      {
+        cwd: root,
+        timeout: 10000,
+        env: { ...process.env, REA_SHARD_JOURNAL: journal },
+      },
+    );
+  await run(path);
+  expect(await readJournal(root)).toEqual([
+    { event: "queued", file: "value.test.ts", ms: expect.any(Number) },
+    { event: "ended", file: "value.test.ts", ms: expect.any(Number) },
+  ]);
+  // A diagnostic write failure must not change a passing verdict.
+  expect((await run(root)).stderr).toContain("Progress journal disabled");
+});
+
 const cancellations = groups.flatMap((group) =>
   (["SIGTERM", "SIGINT"] as const).map((signal) => ({ group, signal })),
 );
 
-it.skipIf(process.platform === "win32").each(cancellations)(
+it
+  .skipIf(process.platform === "win32")
+  .each([...cancellations, { group: "built", signal: "deadline" }] as const)(
   "settles $group descendants before returning from $signal cancellation",
   async ({ group, signal }) => {
     const root = await fixture();
@@ -170,7 +204,21 @@ function release() { clearInterval(timer); clearTimeout(deadline); socket.end();
       const running = spawn(
         process.execPath,
         ["scripts/ci/test-group.mjs", group, progressReporter],
-        { cwd: root, stdio: ["ignore", "pipe", "ignore"] },
+        {
+          cwd: root,
+          stdio: ["ignore", "pipe", "ignore"],
+          env: {
+            ...process.env,
+            REA_SHARD_JOURNAL: join(root, "progress.jsonl"),
+            ...(signal === "deadline"
+              ? {
+                  REA_SHARD_DEADLINE_SECONDS: String(
+                    Math.ceil(Date.now() / 1000) + 5,
+                  ),
+                }
+              : {}),
+          },
+        },
       );
       runner = running;
       const progress = createDeferred<void>();
@@ -188,11 +236,14 @@ function release() { clearInterval(timer); clearTimeout(deadline); socket.end();
         "test-owned descendant readiness",
       );
       await awaitAcknowledgement(progress.promise, closed, "shard progress");
-      runner.kill(signal);
+      if (signal !== "deadline") runner.kill(signal);
       expect(await closed).toEqual({
-        code: signal === "SIGTERM" ? 143 : 130,
+        code: signal === "SIGINT" ? 130 : 143,
         signal: null,
       });
+      expect(await readJournal(root)).toEqual([
+        { event: "queued", file: "value.test.ts", ms: expect.any(Number) },
+      ]);
       const stopped = activity;
       await delay(100);
       expect(activity).toBe(stopped);

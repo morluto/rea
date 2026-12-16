@@ -40,7 +40,6 @@ const BOOKS = [
   },
 ].map((book) => entity({ ...book, active: true }));
 
-/** A line as the gate reads it: its query, and the books it listed in order. */
 const line = (
   query: string,
   listed: readonly number[],
@@ -103,9 +102,7 @@ describe("explaining a recorded line", () => {
     });
     expect(sortedIds("?sort=-name")).toEqual(["3", "1", "2", "4"]);
     expect(sortedIds("?sort=NAME-asc")).toEqual(["4", "2", "1", "3"]);
-    // Null values sort last ascending.
     expect(sortedIds("?sort=shelf")).toEqual(["1", "3", "2", "4"]);
-    // The collection has the sort field even when none of the matches do.
     expect(
       ids("?sort=url&shelf=b", {
         sort: { role: "sort" },
@@ -195,7 +192,6 @@ describe("learning a list's query", () => {
     expect(learned).toEqual({
       parameters: {
         shelf: { role: "filter", field: "shelf" },
-        // The URL on Kelp also contains TIDE. Only the names explained the recording.
         q: { role: "search", fields: ["name"] },
         variant: { role: "inert", values: ["blue", "green"] },
       },
@@ -351,7 +347,6 @@ describe("parameters that ask for an order", () => {
       sortKey: { role: "sort" },
       sortDirection: { role: "direction" },
     });
-    // A sort value naming no field leaves the line unexplained rather than without effect.
     expect(explainLine(line("?_sort=newest", [1, 2, 3, 4]))).toBeUndefined();
   });
 

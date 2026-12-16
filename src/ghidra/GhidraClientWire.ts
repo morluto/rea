@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 
 import {
@@ -15,7 +16,10 @@ import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { Logger } from "pino";
-import type { PendingOperations } from "../process/PendingOperations.js";
+import {
+  type PendingOperations,
+  validatePendingOperationTimeout,
+} from "../process/PendingOperations.js";
 import type {
   GhidraAdmittedLimits,
   GhidraRequestOptions,
@@ -134,6 +138,7 @@ export class GhidraWire {
         ),
       );
     const timeoutMs = options.timeoutMs;
+    validatePendingOperationTimeout(timeoutMs);
     const limits =
       options.limits === undefined ? this.admitLimits() : ok(options.limits);
     if (!limits.ok) return limits;
@@ -223,7 +228,8 @@ export class GhidraWire {
         })}\n`,
       );
     };
-    options.interrupt?.addEventListener("abort", onInterrupt, { once: true });
+    const subscription =
+      options.interrupt && addAbortListener(options.interrupt, onInterrupt);
     socket.write(`${payload}\n`, (cause) => {
       if (cause !== undefined && cause !== null)
         this.#options.pending.settle(
@@ -238,7 +244,7 @@ export class GhidraWire {
         );
     });
     const result = await response.finally(() => {
-      options.interrupt?.removeEventListener("abort", onInterrupt);
+      subscription?.[Symbol.dispose]();
       this.#inFlightReplyLimits.delete(id);
     });
     this.#options.logger[result.ok ? "debug" : "warn"](

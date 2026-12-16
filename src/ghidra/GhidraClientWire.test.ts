@@ -8,6 +8,7 @@ import pino from "pino";
 import { expect, it, vi } from "vitest";
 
 import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -273,6 +274,9 @@ it("preserves distinct decompile and value-flow options on the wire", async () =
 it("writes one authenticated cancel frame for an interrupted request and keeps awaiting its reply", async () => {
   const { wire, writes, pending } = harness(limit(8_192));
   const interrupt = new AbortController();
+  interrupt.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const request = wire.request(
     "procedure_pseudo_code",
     { procedure: "main" },
@@ -362,4 +366,52 @@ it("writes no cancel frame once the interrupted request has settled", async () =
   interrupt.abort("caller stopped");
   await request;
   expect(writes).toHaveLength(1);
+});
+
+it("rejects an invalid timeout before transferring request or reply ownership", async () => {
+  const { wire, writes, pending } = harness(limit(8_192));
+  const onAdmitted = vi.fn();
+  const oversizedReply = {
+    maximumBytes: 32 * 1024 * 1024,
+    source: "setting",
+  } as const;
+  const smallReply = { maximumBytes: 1024, source: "setting" } as const;
+
+  await expect(
+    wire.request(
+      "ping",
+      {},
+      {
+        timeoutMs: MAX_NODE_TIMER_DELAY_MS + 1,
+        onAdmitted,
+        limits: { requestLimit: limit(8_192), replyLimit: oversizedReply },
+      },
+    ),
+  ).rejects.toThrow(RangeError);
+  expect(onAdmitted).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
+  expect(pending.size).toBe(0);
+  expect(wire.replyLimit()).toEqual(DEFAULT_BRIDGE_MAX_REPLY);
+
+  const accepted = wire.request(
+    "ping",
+    {},
+    {
+      onAdmitted,
+      limits: { requestLimit: limit(8_192), replyLimit: smallReply },
+    },
+  );
+  try {
+    expect(onAdmitted).toHaveBeenCalledTimes(1);
+    expect(writes).toHaveLength(1);
+    expect(wire.replyLimit()).toEqual(smallReply);
+    const frame = JSON.parse(writes[0]!);
+    expect(pending.settle(frame.id, ok("done"))).toBe(true);
+    await expect(accepted).resolves.toEqual(ok("done"));
+    expect(pending.size).toBe(0);
+    expect(wire.replyLimit()).toEqual(smallReply);
+  } finally {
+    pending.failAll(() => ok(null));
+    await accepted;
+  }
 });

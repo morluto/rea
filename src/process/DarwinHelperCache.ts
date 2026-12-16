@@ -35,7 +35,7 @@ const MANIFEST_NAME = "manifest.json";
 const MAX_MANIFEST_BYTES = 4096;
 // The compiled helper is about 240 KiB; refuse to hash anything far larger.
 const MAX_HELPER_BYTES = 16 * 1024 * 1024;
-// xcrun answers a lookup in milliseconds; a stalled one only forgoes reuse.
+// xcrun answers a lookup in milliseconds; bound both cache lookup and discovery.
 const TOOLCHAIN_LOOKUP_TIMEOUT_MS = 15_000;
 
 const manifestSchema = z.strictObject({
@@ -147,6 +147,44 @@ export type DarwinHelperLookup =
   | { readonly kind: "miss"; readonly key: string }
   | { readonly kind: "unavailable" };
 
+/** Wait for every started read before reporting the first failure. */
+const settleAll = async <Values extends readonly unknown[]>(pending: {
+  readonly [Index in keyof Values]: Promise<Values[Index]>;
+}): Promise<Values> => {
+  const result = Promise.all(pending) as Promise<Values>;
+  await Promise.allSettled([result, ...pending]);
+  return result;
+};
+
+/** Resolve the same selected compiler and SDK for discovery and cache identity. */
+export const resolveDarwinToolchain = async (
+  options: {
+    readonly xcrun: string;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  },
+  signal?: AbortSignal,
+) => {
+  const xcrun = async (arguments_: readonly string[]): Promise<string> => {
+    const { stdout } = await execFileOutput(options.xcrun, arguments_, {
+      env: options.environment,
+      timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
+      maxBuffer: 64 * 1024,
+      stopSignal: "SIGTERM",
+      ...(signal === undefined ? {} : { signal }),
+    });
+    const path = stdout.trim();
+    if (!isAbsolute(path))
+      throw new Error(`xcrun ${arguments_.join(" ")} returned no path`);
+    return path;
+  };
+
+  const [compilerPath, sdkPath] = await settleAll<[string, string]>([
+    xcrun(["--find", "swiftc"]),
+    xcrun(["--show-sdk-path"]),
+  ]);
+  return { compilerPath, sdkPath };
+};
+
 /**
  * Content-addressed reuse of the compiled ownership helper across REA
  * processes. Every failure falls back to the per-process compile: the cache
@@ -170,43 +208,17 @@ export const createDarwinHelperCache = (options: {
   let cleanupRelease: AnalysisCleanupRelease | undefined;
   let key: Promise<string> | undefined;
 
-  const xcrun = async (
-    arguments_: readonly string[],
-    signal: AbortSignal | undefined,
-  ): Promise<string> => {
-    const { stdout } = await execFileOutput(options.xcrun, arguments_, {
-      env: options.environment,
-      timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
-      maxBuffer: 64 * 1024,
-      stopSignal: "SIGTERM",
-      ...(signal === undefined ? {} : { signal }),
-    });
-    const path = stdout.trim();
-    if (!isAbsolute(path))
-      throw new Error(`xcrun ${arguments_.join(" ")} returned no path`);
-    return path;
-  };
-
-  /** Wait for every started read before reporting the first failure. */
-  const settleAll = async <Values extends readonly unknown[]>(pending: {
-    readonly [Index in keyof Values]: Promise<Values[Index]>;
-  }): Promise<Values> => {
-    await Promise.allSettled(pending);
-    return Promise.all(pending) as Promise<Values>;
-  };
-
   /** xcrun owns toolchain selection; key on what it resolves. */
   const computeKey = async (signal: AbortSignal | undefined) => {
-    const [sources, compilerPath, sdkPath] = await settleAll<
-      [string[], string, string]
+    const [sources, { compilerPath, sdkPath }] = await settleAll<
+      [string[], Awaited<ReturnType<typeof resolveDarwinToolchain>>]
     >([
       Promise.all(
         options.sources.map(async (source) =>
           sha256Hex(await readFile(source)),
         ),
       ),
-      xcrun(["--find", "swiftc"], signal),
-      xcrun(["--show-sdk-path"], signal),
+      resolveDarwinToolchain(options, signal),
     ]);
     const [compiler, sdk] = await settleAll<
       [

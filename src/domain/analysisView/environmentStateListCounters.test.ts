@@ -19,7 +19,6 @@ const vessel = (id: number, status: string): JsonObject => ({
 });
 const SEEDED = [vessel(1, "Active"), vessel(2, "In Port"), vessel(3, "Active")];
 
-/** A list in a paging envelope that counts its rows beside two page flags. */
 const page = (list: readonly JsonObject[], totalRows = list.length) => ({
   list: [...list],
   pageInfo: {
@@ -31,13 +30,11 @@ const page = (list: readonly JsonObject[], totalRows = list.length) => ({
   },
 });
 
-/** A list beside a top-level total whose member name starts with a slash. */
 const slashed = (list: readonly JsonObject[]) => ({
   list: [...list],
   "/total_count": list.length,
 });
 
-/** Seeded reads, a filtered line, then a create its list read-back counts, each list in `envelope`. */
 const rowsOf = (
   envelope: (list: readonly JsonObject[]) => JsonValue = page,
 ): TimedCaptureRow[] => [
@@ -102,7 +99,6 @@ it("takes no nested member for a counter unless it equals the number listed", ()
       ["GET", "/api/records", { ...page(SEEDED), meta: { total: 99 } }],
     ]),
   );
-  // The mismatched member is excluded while the recorded list keeps its valid counter.
   expect(state.views.find((view) => view.tool === "get_records")).toMatchObject(
     {
       shape: "list",
