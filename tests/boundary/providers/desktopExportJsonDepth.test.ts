@@ -22,6 +22,11 @@ const cases = [
   ["escaped duplicate key", `{"val\\u0075e":${arrays},"value":"done"}`, true],
   ["retained deep value", `{"value":${arrays}}`, false],
   [
+    "retained value beyond the native reviver stack",
+    "[".repeat(20_000) + "1" + "]".repeat(20_000),
+    false,
+  ],
+  [
     "retained deep inexact number",
     `{"value":${"[".repeat(600)}9007199254740993${"]".repeat(600)}}`,
     false,
@@ -99,7 +104,6 @@ print(json.dumps(_text_view("state.json", text, len(text.encode("utf-8")))))
   if (native.ok) {
     expect(output.error).toBeUndefined();
     if (format === "json") expect(output).toMatchObject({ truncated: false });
-    // Compare JSON values on their wire form, independent of object prototypes.
     expect(JSON.stringify(output.view)).toBe(JSON.stringify(native.value));
     if (
       readable &&
@@ -144,8 +148,6 @@ print(json.dumps({"entry": entry, "peak": peak, "recursion_unchanged": sys.getre
     error: "nested deeper than the 500 levels a JSON view keeps",
   });
   expect(output.recursion_unchanged).toBe(true);
-  // Python heap only, excluding source construction and interpreter/OS memory.
-  // A value retained only to refuse it must not allocate every input container.
   expect(output.peak).toBeLessThan(1024 * 1024);
 });
 

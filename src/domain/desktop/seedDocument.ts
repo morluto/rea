@@ -1,24 +1,23 @@
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  desktopArgumentIndex,
-  execTakesFiles,
-  unwrapDesktopCommand,
-} from "./desktopEntry.js";
+import { execTakesFiles, unwrapDesktopCommand } from "./desktopEntry.js";
 
-/** What the exported app opens at launch. */
 export type LaunchDocument =
-  /** The seed's one document, by home path. */
   | { readonly kind: "seed"; readonly document: string }
-  /** A document the captured command already names. */
   | { readonly kind: "captured" }
-  /** Nothing, since the seed holds no document. */
   | { readonly kind: "empty" }
-  /** No document, for the reason given, which follows "since". */
   | { readonly kind: "none"; readonly reason: string };
 
-/** Parse a captured Linux file URL independently of the exporter host OS. */
+export type TraversingSeedPath =
+  | { readonly kind: "mapped"; readonly path: string }
+  | { readonly kind: "unobserved" };
+
+type MapTraversal = (
+  absolutePath: string,
+  as: "explicit" | "inferred",
+) => TraversingSeedPath | undefined;
+
 export const capturedFileUrl = (
   value: string,
 ): { readonly url: URL; readonly path: string } | undefined => {
@@ -34,7 +33,6 @@ export const capturedFileUrl = (
   }
 };
 
-/** The home path an argument names, absolute or from the working directory; none for an option or a path outside the home. */
 const homePathOf = (
   argument: string,
   home: string,
@@ -42,13 +40,13 @@ const homePathOf = (
   known: (path: string) => boolean,
   knownSeed: (path: string) => boolean,
   mapOutside?: (path: string) => string | null,
+  mapTraversal?: MapTraversal,
 ):
   | (({ readonly homePath: string } | { readonly seedPath: string }) & {
       readonly source: string;
       readonly url: URL | undefined;
     })
   | undefined => {
-  // An empty value is not a relative path. Resolving it would name the working directory.
   if (argument === "" || argument.startsWith("-")) return undefined;
   let input = argument;
   let parsedUrl: URL | undefined;
@@ -64,6 +62,14 @@ const homePathOf = (
     input = parsed.path;
     parsedUrl = parsed.url;
   }
+  if (parsedUrl === undefined && mapTraversal !== undefined) {
+    const absolute = posix.isAbsolute(input);
+    const raw = absolute ? input : `${workingDirectory}/${input}`;
+    const replayed = mapTraversal(raw, absolute ? "explicit" : "inferred");
+    if (replayed?.kind === "unobserved") return undefined;
+    if (replayed?.kind === "mapped")
+      return { seedPath: replayed.path, source: raw, url: undefined };
+  }
   const path = posix.resolve(workingDirectory, input);
   if (path.startsWith(`${home}/`))
     return {
@@ -77,12 +83,6 @@ const homePathOf = (
     : undefined;
 };
 
-/**
- * The launch arguments, with the seed's document appended when the seed holds
- * exactly one and the desktop entry's `Exec` takes a file, so the app opens on
- * it rather than on its start screen. A command that already names a document,
- * absolute or from its working directory, is kept as it is.
- */
 export const openSeedDocument = (
   argv: readonly string[],
   facts: {
@@ -90,16 +90,12 @@ export const openSeedDocument = (
     readonly workingDirectory: string;
     readonly exec: string | null;
     readonly documents: readonly string[];
-    /** Whether a home path is a document the capture saw. */
     readonly isDocument: (homePath: string) => boolean;
-    /** The seed's spelling of a home path, when a selected link renamed it. */
     readonly spell?: (homePath: string) => string;
-    /** Where the process starts when that directory's spelling moved. */
     readonly launchDirectory?: string;
-    /** A home path the capture holds as a file or a settings directory. */
     readonly isCaptured?: (homePath: string) => boolean;
-    /** The selected seed spelling for a captured absolute path outside the home. */
     readonly mapOutside?: (absolutePath: string) => string | null;
+    readonly mapTraversal?: MapTraversal;
   },
 ): { readonly argv: readonly string[]; readonly opens: LaunchDocument } => {
   const { home, exec, documents } = facts;
@@ -120,25 +116,28 @@ export const openSeedDocument = (
   const absoluteSeed = (path: string) => {
     if (!namesCaptured(path)) return undefined;
     const seedPath = spelled(path);
-    // A relative file was resolved in the captured directory. Once that
-    // directory moves, the same relative word would name a different file.
     return seedPath === path && !directoryMoved
       ? undefined
       : `${home}/${seedPath}`;
   };
-  const retargetValue = (value: string): string => {
-    const parsed = homePathOf(
+  const capturedPathOf = (value: string) =>
+    homePathOf(
       value,
       home,
       facts.workingDirectory,
       namesCaptured,
       isCapturedSeed,
       facts.mapOutside,
+      facts.mapTraversal,
     );
+  const retargetValue = (value: string): string => {
+    const parsed = capturedPathOf(value);
     if (parsed === undefined) return value;
     const absolute =
       "seedPath" in parsed
-        ? `${home}/${parsed.seedPath}`
+        ? parsed.seedPath === ""
+          ? home
+          : `${home}/${parsed.seedPath}`
         : absoluteSeed(parsed.homePath);
     if (absolute === undefined) return value;
     if (parsed.url === undefined) return absolute;
@@ -148,7 +147,6 @@ export const openSeedDocument = (
     const original = posix.normalize(parsed.url.pathname).split("/");
     const oldParts = parsed.source.split("/");
     const newParts = absolute.split("/");
-    // Preserve the caller's encoded spelling for unchanged path segments.
     let first = 0;
     while (first < oldParts.length && oldParts[first] === newParts[first]) {
       encoded[first] = original[first] ?? encoded[first]!;
@@ -179,7 +177,7 @@ export const openSeedDocument = (
     return retargetValue(argument);
   };
   const command = unwrapDesktopCommand(argv);
-  const firstArgument = desktopArgumentIndex(argv);
+  const firstArgument = command.argumentIndex;
   const retargetEnvValue = (argument: string) => {
     if (!/^[A-Za-z_][A-Za-z0-9_]*=/u.test(argument)) return argument;
     const split = argument.indexOf("=");
@@ -201,14 +199,7 @@ export const openSeedDocument = (
         argument.startsWith("-") && equals > 0
           ? argument.slice(equals + 1)
           : argument;
-      return homePathOf(
-        value,
-        home,
-        facts.workingDirectory,
-        namesCaptured,
-        isCapturedSeed,
-        facts.mapOutside,
-      );
+      return capturedPathOf(value);
     })
     .map((path) =>
       path === undefined

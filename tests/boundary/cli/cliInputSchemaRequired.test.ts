@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   cliCommand,
   registerCliCommand,
@@ -10,6 +11,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
+import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 import { createCliInventory } from "../../../scripts/lib/catalog-cli.mjs";
 import { registerAdbCommands } from "../../../src/cli/adbCommands.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -38,24 +40,6 @@ const advertisedInputSchema = z.object({
   options: advertisedGroupSchema.optional(),
 });
 
-const serve = async (
-  cli: CliInstance,
-  argv: readonly string[],
-): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
-  return { stdout, exitCode };
-};
-
 const advertisedSchema = async (cli: CliInstance, command: string) => {
   const result = await serve(cli, [command, "--schema", "--json"]);
   expect(result.exitCode, command).toBe(0);
@@ -73,10 +57,6 @@ const parserSchema = (
   return schema instanceof z.ZodObject ? schema : undefined;
 };
 
-/**
- * Reject a key only when an object parse that omits it fails.
- * `exactOptional()` rejects explicit `undefined` and still accepts omission.
- */
 const omissionRejected = (schema: z.ZodObject | undefined): string[] =>
   Object.entries(schema?.shape ?? {})
     .filter(([key, field]) => !acceptsOmittedKey(key, field))
@@ -169,8 +149,6 @@ describe("CLI advertised input schemas", () => {
               : "./selected",
           ),
         };
-        // WASM path count is admitted by the workflow's selected
-        // max_artifact_paths budget; JavaScript recovery retains its own cap.
         const accepted = command === "inspect-wasm-artifact" || count === 16;
         expect(validate(input)).toBe(accepted);
         expect(
@@ -206,8 +184,6 @@ describe("CLI advertised input schemas", () => {
 
     expect(options?.safeParse({}).success).toBe(true);
     expect(validate({})).toBe(true);
-    // Argv omits an absent option rather than passing undefined, so the
-    // contract's own default applies.
     expect(options?.parse({})).not.toHaveProperty("commandTimeoutMs");
     for (const commandTimeoutMs of [1, 30_000, 2_147_483_647]) {
       expect(options?.safeParse({ commandTimeoutMs }).success).toBe(true);
@@ -230,11 +206,10 @@ describe("CLI advertised input schemas", () => {
     expect(args({})).toBe(false);
     expect(options({})).toBe(true);
     expect(options({ limit: 0 })).toBe(false);
-    expect(advertised.args?.properties?.["archive"]).toMatchObject({
-      default: ".",
-    });
+    expect(advertised.args?.properties?.["archive"]).not.toHaveProperty(
+      "default",
+    );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
@@ -254,7 +229,7 @@ describe("CLI advertised input schemas", () => {
       "Usage: rea inspect-keyed-archive <path> [archive] [options]",
     );
     expect(help.stdout).toContain(
-      "archive  Relative archive path when the target is a bundle (default: .)",
+      "archive  Relative archive path (required for bundles; omit for a standalone archive)",
     );
   });
 
@@ -262,7 +237,7 @@ describe("CLI advertised input schemas", () => {
     const cli = createCommandCli();
     registerCliCommand(cli, "fixture", {
       args: z.object({ scope: z.enum(["all", "selected"]).default("all") }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -273,6 +248,48 @@ describe("CLI advertised input schemas", () => {
     );
     expect(advertised.args?.properties.scope).toBeDefined();
     expect(advertised.args?.required ?? []).not.toContain("scope");
+  });
+});
+
+describe("omittable defaults omission rules", () => {
+  it("preserves required status for strict and failing-default fields while marking valid omission wrappers optional", async () => {
+    const cli = createCommandCli();
+    registerCliCommand(cli, "fixture", {
+      args: z.object({
+        required: z.string(),
+        optional: z.string().optional(),
+        scope: z.enum(["all", "selected"]).default("all"),
+        prefaulted: z.string().prefault("fallback"),
+        caught: z.string().catch("safe"),
+        failingDefault: z
+          .string()
+          .default("bad")
+          .refine(() => false),
+        optionalTransform: z
+          .string()
+          .optional()
+          .transform((value) => value ?? "x"),
+      }),
+      run: () => new CliOutcome({ ok: true }),
+    });
+
+    presentOmittableDefaults(cli as unknown as CliInstance);
+
+    const advertised = await advertisedSchema(
+      cli as unknown as CliInstance,
+      "fixture",
+    );
+    expect(advertised.args?.required ?? []).toEqual(
+      expect.arrayContaining(["required", "failingDefault"]),
+    );
+    for (const key of [
+      "optional",
+      "scope",
+      "prefaulted",
+      "caught",
+      "optionalTransform",
+    ])
+      expect(advertised.args?.required ?? []).not.toContain(key);
   });
 });
 
@@ -385,7 +402,10 @@ describe("ADB selector input schemas", () => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const values = [
       ["", false],
-      ["bad serial", false],
+      ["adb-A1 (2)._adb-tls-connect._tcp", true],
+      [" leading-space", false],
+      ["trailing-space ", false],
+      ["bad\tserial", false],
       ['bad"serial', false],
       ["S", true],
       ["S".repeat(256), true],
@@ -506,7 +526,6 @@ describe("ADB selector input schemas: package and activity", () => {
           throw new Error(`Missing ${command} ${selection.key}`);
         const advertised = await advertisedSchema(cli, command);
         const schema = advertised[selection.group];
-        // The CLI advertises each contract field's own description.
         const contract = adbInputSchemas[
           command.replaceAll("-", "_") as keyof typeof adbInputSchemas
         ] as z.ZodObject;
@@ -558,7 +577,7 @@ describe("ADB selector input schemas: dispatch", () => {
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
     const requests = [
-      ["inspect-adb-device", "bad serial"],
+      ["inspect-adb-device", "bad'serial"],
       ["inspect-adb-device", "S".repeat(257)],
       ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
       ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],
@@ -706,6 +725,32 @@ describe("ADB activity extra input schema", () => {
       expect(parser.safeParse(input).success).toBe(expected);
       expect(validate(input)).toBe(expected);
     }
+    for (const extra of [
+      "boolean:key:yes",
+      "string:bad key:value",
+      `string:${"k".repeat(257)}:value`,
+      "string:key:value\0",
+      "float:key:garbage",
+      "int:key:",
+    ]) {
+      expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(false);
+      expect(validate({ extra: [extra] }), extra).toBe(false);
+    }
+    for (const extra of [
+      "int:key:2147483648",
+      "int:key:-2147483649",
+      "long:key:9223372036854775808",
+      "long:key:-9223372036854775809",
+    ])
+      expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(false);
+    expect(validate({ extra: ["string:key:value:rest"] })).toBe(true);
+    expect(parser.safeParse({ extra: ["string:key:"] }).success).toBe(true);
+    expect(parser.safeParse({ extra: ["int:key:2147483647"] }).success).toBe(
+      true,
+    );
+    expect(
+      parser.safeParse({ extra: ["long:key:-9223372036854775808"] }).success,
+    ).toBe(true);
   });
 });
 
@@ -750,8 +795,8 @@ describe("reference-source outline-depth input schema", () => {
     const outlineDepth = advertised.options?.properties?.outlineDepth;
     expect(outlineDepth).toMatchObject({
       anyOf: [
-        { type: "integer", minimum: 0 },
-        { type: "string", pattern: "^[0-9]+$" },
+        { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        { type: "string", pattern: expect.any(String) },
       ],
     });
 
@@ -801,8 +846,16 @@ describe("reference-source outline-depth input schema", () => {
       expect(validate(parsed.data)).toBe(true);
       expect(validate({ outlineDepth: token, detail: "summary" })).toBe(true);
     }
-    for (const token of ["0x2", "2e0", "-1"])
-      expect(validate({ outlineDepth: token, detail: "summary" })).toBe(false);
+    for (const token of [
+      "0x2",
+      "2e0",
+      "-1",
+      "9007199254740992",
+      "09007199254740992",
+    ])
+      expect(validate({ outlineDepth: token, detail: "summary" }), token).toBe(
+        false,
+      );
     expect(validate({ outlineDepth: -1 })).toBe(false);
     expect(validate({ outlineDepth: 9007199254740992 })).toBe(false);
     expect(validate({ outlineDepth: 2 })).toBe(false);
@@ -841,9 +894,7 @@ interface SelectorDiscovery {
   readonly guidance: string;
   readonly choice: "at least one" | "exactly one";
   readonly fields: readonly SelectorField[];
-  /** Each side is valid alone, including when the other group omits its selector. */
   readonly representable: readonly SelectorRequest[];
-  /** Cross-group omission stays valid because the schemas are separate. */
   readonly omitted: SelectorRequest;
   readonly rejected: readonly {
     readonly args?: Record<string, unknown>;
@@ -851,85 +902,53 @@ interface SelectorDiscovery {
   }[];
 }
 
+const addressProcedureDiscovery = (
+  command: string,
+  procedureHelp: string,
+  rejectedValue: string | number,
+): SelectorDiscovery => ({
+  command,
+  guidance: ADDRESS_OR_PROCEDURE,
+  choice: "at least one",
+  fields: [
+    { group: "args", name: "address" },
+    {
+      group: "options",
+      name: "procedure",
+      preserved: [procedureHelp],
+    },
+  ],
+  representable: [
+    { args: { path: TARGET, address: "main" }, options: {} },
+    { args: { path: TARGET }, options: { procedure: "--help" } },
+    {
+      args: { path: TARGET, address: "main" },
+      options: { procedure: "main" },
+    },
+  ],
+  omitted: { args: { path: TARGET }, options: {} },
+  rejected: [
+    { args: { path: TARGET, address: rejectedValue } },
+    { options: { procedure: rejectedValue } },
+  ],
+});
+
 const selectorDiscovery: readonly SelectorDiscovery[] = [
-  {
-    command: "inspect-native-api",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["symbols beginning with a dash"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: 1 } },
-      { options: { procedure: 1 } },
-    ],
-  },
-  {
-    command: "function",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
-  {
-    command: "instructions",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
+  addressProcedureDiscovery(
+    "inspect-native-api",
+    "symbols beginning with a dash",
+    1,
+  ),
+  addressProcedureDiscovery(
+    "function",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
+  addressProcedureDiscovery(
+    "instructions",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
   {
     command: "decompile",
     guidance: DECOMPILE_SELECTORS,

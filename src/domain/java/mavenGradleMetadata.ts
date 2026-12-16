@@ -1,71 +1,90 @@
 import { z } from "zod";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_MAVEN_GRADLE_METADATA_FILE_BYTES = 16 * 1024 * 1024;
 
-/**
- * Fixed allowance for variant-name characters repeated across Gradle dependency
- * and constraint rows (name length times rows, summed over variants).
- */
-export const MAVEN_GRADLE_METADATA_REPEATED_VARIANT_NAME_CHARS =
-  4 * 1024 * 1024;
+export const MAVEN_GRADLE_REPORT_LIMIT_BOUNDS = {
+  dependency_rows: { default_value: 65_536, unit: "count" },
+  variants: { default_value: 4_096, unit: "count" },
+  rejected_versions: { default_value: 65_536, unit: "count" },
+  exclusions: { default_value: 65_536, unit: "count" },
+  unresolved_records: { default_value: 65_536, unit: "count" },
+  xml_nodes: { default_value: 1_048_576, unit: "count" },
+  repeated_variant_name_chars: {
+    default_value: 4 * 1024 * 1024,
+    unit: "count",
+  },
+} as const;
+const MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM = 0x7fffffff;
+export type MavenGradleReportLimitField =
+  keyof typeof MAVEN_GRADLE_REPORT_LIMIT_BOUNDS;
+export type MavenGradleReportLimits = Readonly<
+  Record<MavenGradleReportLimitField, number>
+>;
 
-/**
- * Fixed allowance for dependency plus constraint rows in one report. A row
- * spelled in two or three input bytes (`{}` or `<dependency/>`) becomes a full
- * row and up to three unresolved records, a few hundred bytes of report; the
- * largest published BOMs declare a few thousand rows.
- */
-export const MAVEN_GRADLE_METADATA_DEPENDENCY_ROWS = 65_536;
+const reportLimitField = (field: MavenGradleReportLimitField) =>
+  z
+    .int()
+    .min(1)
+    .max(MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM)
+    .optional()
+    .describe(
+      `Default ${String(MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value)}`,
+    );
+export const mavenGradleReportLimitsSchema = z.strictObject({
+  dependency_rows: reportLimitField("dependency_rows"),
+  variants: reportLimitField("variants"),
+  rejected_versions: reportLimitField("rejected_versions"),
+  exclusions: reportLimitField("exclusions"),
+  unresolved_records: reportLimitField("unresolved_records"),
+  xml_nodes: reportLimitField("xml_nodes"),
+  repeated_variant_name_chars: reportLimitField("repeated_variant_name_chars"),
+});
 
-/**
- * Fixed allowance for Gradle variants in one module file. An empty variant
- * (`{}`) becomes a full variant record; published modules, including Kotlin
- * Multiplatform roots with one variant per target and usage, declare at most a
- * few hundred.
- */
-export const MAVEN_GRADLE_METADATA_VARIANTS = 4_096;
+export const mavenGradleReportLimits = parameterBudgetDefaultsFor(
+  MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
+);
 
-/**
- * Fixed allowance for dependency exclusions summed over every row in one
- * report. An empty exclusion (`{}` or `<exclusion/>`) becomes a full exclusion
- * record; real rows exclude a handful of modules each.
- */
-export const MAVEN_GRADLE_METADATA_EXCLUSIONS = 65_536;
+export const mavenGradleReportLimit = (
+  field: MavenGradleReportLimitField,
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `report_limits.${field}`,
+    {
+      ...MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field],
+      minimum: 1,
+      maximum: MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM,
+    },
+    effectiveValue,
+  );
 
-/** Fixed allowance for expanded property-reference and coordinate-gap records. */
-export const MAVEN_GRADLE_METADATA_UNRESOLVED_RECORDS = 65_536;
+export const MAVEN_GRADLE_FILE_BYTES = {
+  minimum: 1,
+  maximum: MAX_INSPECT_MAVEN_GRADLE_METADATA_FILE_BYTES,
+  default_value: 1024 * 1024,
+} as const;
 
-/**
- * Fixed allowance for XML nodes (elements, attributes, text, CDATA, comments
- * and processing instructions) in one Maven POM, counted as a stream before
- * the document tree is built. Each node costs hundreds of bytes of tree, so a
- * 16 MiB POM of tiny elements could otherwise allocate gigabytes; the
- * allowance still admits a POM at the dependency-row allowance with a dozen
- * nodes per row.
- */
-export const MAVEN_GRADLE_METADATA_XML_NODES = 1_048_576;
-
-/** Detected metadata document; classification is from content, not the suffix. */
-export const MAVEN_GRADLE_METADATA_FORMATS = [
-  "maven-pom",
-  "gradle-module",
-] as const;
-export type MavenGradleMetadataFormat =
-  (typeof MAVEN_GRADLE_METADATA_FORMATS)[number];
+export const mavenGradleFileBytesLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_file_bytes",
+    { ...MAVEN_GRADLE_FILE_BYTES, unit: "bytes" },
+    effectiveValue,
+  );
 
 const nullableText = z.string().min(1).nullable();
 
-/**
- * Property occurrences in source order, without collecting or deduplicating.
- * A `${` with no later `}` ends the scan, so matching stays linear. Consumers
- * retaining references own their admission and deduplication before storage.
- */
 export function* mavenPropertyOccurrences(
   value: string | null,
 ): Generator<string, void> {
@@ -88,29 +107,35 @@ export const REQUESTED_VERSION_KINDS = [
 ] as const;
 export type RequestedVersionKind = (typeof REQUESTED_VERSION_KINDS)[number];
 
-/**
- * Classify a requested version as spelled for its document format, without
- * interpolating or resolving. Gradle also writes an exclusive lower bound as `]`,
- * and selects a version dynamically for a `+` prefix (`1.+`, `+`) or a
- * `latest.<status>` selector (`latest.release`).
- */
+const GRADLE_RANGE_WHITESPACE = String.raw` \t\n\x0b\f\r`;
+const GRADLE_RANGE_SPACE = `[${GRADLE_RANGE_WHITESPACE}]*`;
+const GRADLE_RANGE_BOUND = String.raw`[^${GRADLE_RANGE_WHITESPACE},\[\]()]+`;
+const GRADLE_RANGE_OPEN = String.raw`[\[\](]`;
+const GRADLE_RANGE_CLOSE = String.raw`[\[\])]`;
+const GRADLE_RANGE_SEPARATOR = `${GRADLE_RANGE_SPACE},${GRADLE_RANGE_SPACE}`;
+const GRADLE_RANGE = new RegExp(
+  `^(?:${[
+    `${GRADLE_RANGE_OPEN}${GRADLE_RANGE_SPACE}${GRADLE_RANGE_BOUND}${GRADLE_RANGE_SEPARATOR}${GRADLE_RANGE_BOUND}${GRADLE_RANGE_SPACE}${GRADLE_RANGE_CLOSE}`,
+    String.raw`\(${GRADLE_RANGE_SEPARATOR}${GRADLE_RANGE_BOUND}${GRADLE_RANGE_SPACE}${GRADLE_RANGE_CLOSE}`,
+    String.raw`${GRADLE_RANGE_OPEN}${GRADLE_RANGE_SPACE}${GRADLE_RANGE_BOUND}${GRADLE_RANGE_SEPARATOR}\)`,
+    String.raw`\[${GRADLE_RANGE_SPACE}${GRADLE_RANGE_BOUND}\]`,
+  ].join("|")})$`,
+  "u",
+);
+
 export const requestedVersionKind = (
   value: string | null,
   format: MavenGradleMetadataFormat,
 ): RequestedVersionKind => {
   if (value === null) return "missing";
   if (!mavenPropertyOccurrences(value).next().done) return "property";
-  const rangeDelimiter = format === "gradle-module" ? /[[(\]]/u : /[[(]/u;
-  if (rangeDelimiter.test(value)) return "range";
-  if (
-    format === "gradle-module" &&
-    (value.endsWith("+") || /^latest\.[^.]+$/u.test(value))
-  )
-    return "dynamic";
+  if (format === "gradle-module") {
+    if (GRADLE_RANGE.test(value)) return "range";
+    if (value.endsWith("+") || value.startsWith("latest.")) return "dynamic";
+  } else if (value.startsWith("[") || value.startsWith("(")) return "range";
   return "literal";
 };
 
-/** Bounded inspection of one Maven POM or Gradle module-metadata document. */
 export const inspectMavenGradleMetadataInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a Maven pom.xml or Gradle .module metadata file",
@@ -118,25 +143,31 @@ export const inspectMavenGradleMetadataInputSchema = z.strictObject({
   max_file_bytes: z
     .number()
     .int()
-    .min(1)
-    .max(MAX_INSPECT_MAVEN_GRADLE_METADATA_FILE_BYTES)
-    .default(1024 * 1024)
+    .min(MAVEN_GRADLE_FILE_BYTES.minimum)
+    .max(MAVEN_GRADLE_FILE_BYTES.maximum)
+    .default(MAVEN_GRADLE_FILE_BYTES.default_value)
     .describe(
       "Maximum stable artifact bytes to read; exceeding the budget fails without partial success",
     ),
+  report_limits: mavenGradleReportLimitsSchema
+    .optional()
+    .describe(
+      "Report expansion allowances for this call (positive counts): dependency_rows (dependency plus constraint rows), variants (Gradle variants), exclusions, rejected_versions (Gradle rich-version rejection entries), unresolved_records (property-reference and coordinate-gap records), xml_nodes (POM XML nodes), repeated_variant_name_chars (variant-name characters repeated across rows). A refusal reports the field in details.limit.",
+    ),
 });
 
-const coordinateSchema = z.strictObject({
+const coordinateIdentityFields = {
   group_id: nullableText,
   artifact_id: nullableText,
-  version: nullableText,
+};
+const coordinateFields = { ...coordinateIdentityFields, version: nullableText };
+
+const coordinateSchema = z.strictObject({
+  ...coordinateFields,
   packaging: nullableText,
 });
 
-const exclusionSchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-});
+const exclusionSchema = z.strictObject(coordinateIdentityFields);
 
 const gradleVersionSchema = z.strictObject({
   requires: nullableText,
@@ -146,9 +177,7 @@ const gradleVersionSchema = z.strictObject({
 });
 
 const dependencySchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-  version: nullableText,
+  ...coordinateFields,
   version_kind: z.enum(REQUESTED_VERSION_KINDS),
   gradle_version: gradleVersionSchema.nullable(),
   scope: nullableText,
@@ -157,16 +186,20 @@ const dependencySchema = z.strictObject({
   optional_spelling: nullableText,
   classifier: nullableText,
   exclusions: z.array(exclusionSchema),
-  origin: z.enum([
-    "dependencies",
-    "dependencyManagement",
-    "variant-dependencies",
-    "variant-constraints",
-  ]),
   variant: nullableText,
   bom_import: z.boolean(),
   platform: z.boolean(),
+  requested_category: z.string().min(1).optional(),
 });
+
+type DependencyOrigin =
+  | "dependencies"
+  | "dependencyManagement"
+  | "variant-dependencies"
+  | "variant-constraints";
+
+const dependencyFrom = <Origin extends DependencyOrigin>(origin: Origin) =>
+  dependencySchema.extend({ origin: z.literal(origin) });
 
 const unresolvedSchema = z.strictObject({
   kind: z.enum(["property", "parent-coordinate", "missing-coordinate"]),
@@ -197,9 +230,7 @@ const gradleVariantSchema = z.strictObject({
   usage: nullableText,
   available_at: z
     .strictObject({
-      group_id: nullableText,
-      artifact_id: nullableText,
-      version: nullableText,
+      ...coordinateFields,
       url: nullableText,
       url_credentials_redacted: z.boolean(),
     })
@@ -208,21 +239,9 @@ const gradleVariantSchema = z.strictObject({
   constraint_count: uint,
 });
 
-/** Observed Maven POM or Gradle module metadata; unresolved references stay explicit. */
-export const mavenGradleMetadataSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
-  format: z.enum(MAVEN_GRADLE_METADATA_FORMATS),
+const metadataFacts = z.strictObject({
+  artifact: artifactReportSourceSchema(uint),
   coordinates: coordinateSchema,
-  parent: coordinateSchema
-    .extend({
-      relative_path: nullableText,
-      relative_path_declared: z.boolean(),
-    })
-    .nullable(),
   properties: z.array(
     z.strictObject({
       name: z.string().min(1),
@@ -230,15 +249,6 @@ export const mavenGradleMetadataSchema = z.strictObject({
       value_credentials_redacted: z.boolean(),
     }),
   ),
-  dependencies: z.array(dependencySchema),
-  dependency_management: z.array(dependencySchema),
-  gradle: z
-    .strictObject({
-      format_version: nullableText,
-      created_by_gradle: nullableText,
-      variants: z.array(gradleVariantSchema),
-    })
-    .nullable(),
   unresolved: z.array(unresolvedSchema),
   coverage: z.strictObject({
     status: z.literal("complete"),
@@ -247,9 +257,45 @@ export const mavenGradleMetadataSchema = z.strictObject({
   limitations: z.array(z.string().min(1)).min(1),
 });
 
+export const mavenGradleMetadataSchema = z.discriminatedUnion("format", [
+  metadataFacts.extend({
+    format: z.literal("maven-pom"),
+    parent: coordinateSchema
+      .extend({
+        relative_path: nullableText,
+        relative_path_declared: z.boolean(),
+      })
+      .nullable(),
+    dependencies: z.array(dependencyFrom("dependencies")),
+    dependency_management: z.array(dependencyFrom("dependencyManagement")),
+    gradle: z.null(),
+  }),
+  metadataFacts.extend({
+    format: z.literal("gradle-module"),
+    parent: z.null(),
+    dependencies: z.array(dependencyFrom("variant-dependencies")),
+    dependency_management: z.array(dependencyFrom("variant-constraints")),
+    gradle: z.strictObject({
+      format_version: z.string().min(1),
+      component_metadata: z
+        .strictObject({
+          url: z.string().nullable(),
+          url_credentials_redacted: z.boolean(),
+        })
+        .nullable()
+        .exactOptional(),
+      created_by_gradle: nullableText,
+      variants: z.array(gradleVariantSchema),
+    }),
+  }),
+]);
+
 export type MavenGradleMetadata = z.infer<typeof mavenGradleMetadataSchema>;
+export type MavenGradleMetadataFormat = MavenGradleMetadata["format"];
 export type InspectMavenGradleMetadataInput = z.infer<
   typeof inspectMavenGradleMetadataInputSchema
 >;
-export type MavenGradleDependency = MavenGradleMetadata["dependencies"][number];
+export type MavenGradleDependency<
+  Origin extends DependencyOrigin = DependencyOrigin,
+> = z.infer<typeof dependencySchema> & { origin: Origin };
 export type MavenGradleUnresolved = MavenGradleMetadata["unresolved"][number];

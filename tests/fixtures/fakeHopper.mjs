@@ -239,8 +239,6 @@ const server = createServer((socket) => {
           ]),
         );
       } else if (request.method === "unattributed_invalid_request") {
-        // The real bridge answers on reserved id 0 when it cannot read a
-        // request's id, for example a frame that is not JSON.
         send({
           id: 0,
           error: {
@@ -262,7 +260,9 @@ const server = createServer((socket) => {
       } else if (
         inventoryFailure !== "none" &&
         (request.method === "list_strings" ||
-          request.method === "list_procedures")
+          request.method === "list_procedures" ||
+          request.method === "search_strings" ||
+          request.method === "search_procedures")
       ) {
         send({
           id: request.id,

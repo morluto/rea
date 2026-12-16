@@ -1,3 +1,13 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
+import {
+  claudeCodeMcpBlock,
+  readClaudeCodeMcpPolicy,
+} from "./ClaudeCodeMcpPolicy.js";
+import {
+  qwenMcpRegistrationBlock,
+  readQwenMcpSettings,
+} from "./QwenMcpSettings.js";
 import { realpath, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stripComments } from "jsonc-parser";
@@ -6,14 +16,16 @@ import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import {
-  clientConfigurationValuesEqual,
   clientRegistrationEntry,
+  effectiveClientServer,
   geminiServerPolicyBlock,
   parseGeminiMcpPolicy,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
+import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import {
   launchedRegistrationEntry,
   readConfigurationFile,
@@ -22,6 +34,8 @@ import {
 } from "./ClientConfigurationFiles.js";
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
+import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
+import { readVibeMcpPolicyBlock } from "./VibeClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -50,7 +64,6 @@ const sourceFailure = (
   detail: `Gemini settings in ${path} are malformed: ${errorMessage(cause)}`,
 });
 
-// Gemini normalizes trust-file keys before replacement and rule precedence.
 const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
   const absolute = resolve(path).replaceAll("\\", "/");
   return platform === "win32" || platform === "darwin"
@@ -58,7 +71,6 @@ const normalizedPath = (path: string, platform: NodeJS.Platform): string => {
     : absolute;
 };
 
-// Applicability additionally resolves symlinks, without changing rule identity.
 const physicalPath = async (path: string, platform: NodeJS.Platform) =>
   normalizedPath(await realpath(path).catch(() => path), platform);
 
@@ -83,7 +95,6 @@ const workspaceTrusted = async (
   if (text.value === undefined) return ok(false);
   let rules: ReadonlyMap<string, z.output<typeof trustRulesSchema>[string]>;
   try {
-    // Gemini strips comments, but rejects trailing commas, BOMs and invalid trust levels.
     const parsed = trustRulesSchema.parse(
       JSON.parse(stripComments(text.value)),
     );
@@ -121,18 +132,56 @@ const workspaceTrusted = async (
   return ok(trusted);
 };
 
-/**
- * Check Gemini scopes using the caller's user-file observation (undefined means absent).
- * Other settings sources are read here; transaction owners supply fresh user facts.
- */
 export const readClientPolicyBlock = async (
   client: SetupClient,
   userDocument: ClientConfigurationDocument | undefined,
   desiredRegistration?: unknown,
   resources?: ArtifactResourceScope,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
+  if (client.claudeCodeManaged !== undefined) {
+    const policy = await readClaudeCodeMcpPolicy(
+      client.claudeCodeManaged,
+      resources,
+    );
+    if (!policy.ok) return policy;
+    return ok(
+      claudeCodeMcpBlock(
+        policy.value,
+        desiredRegistration ??
+          (userDocument === undefined
+            ? undefined
+            : effectiveClientServer(
+                userDocument,
+                PRODUCT_IDENTITY.mcpServerKey,
+              )),
+      )?.reason,
+    );
+  }
+  if (client.qwenMcpSettings !== undefined) {
+    const settings = await readQwenMcpSettings(
+      client.qwenMcpSettings,
+      userDocument,
+      process.cwd(),
+      resources,
+    );
+    return settings.ok
+      ? ok(qwenMcpRegistrationBlock(settings.value))
+      : settings;
+  }
   if (client.junieSettings !== undefined)
     return readJunieLocationBlock(client.junieSettings, resources);
+  if (client.name === "opencode")
+    return readOpenCodePolicyBlock(client, platform, resources);
+  if (client.name === "mastracode")
+    return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
+  if (client.name === "vibe")
+    return readVibeMcpPolicyBlock(
+      client.configPath,
+      userDocument,
+      launcherEnvironment,
+    );
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;
@@ -165,11 +214,10 @@ export const readClientPolicyBlock = async (
       ".gemini",
       "settings.json",
     );
-    // Only ENOENT proves absence; preserve other metadata failures as unreadable.
     const present = await stat(path).then(
       () => ok(true),
       (cause: unknown) =>
-        cause instanceof Error && "code" in cause && cause.code === "ENOENT"
+        isEnoentError(cause)
           ? ok(false)
           : err({
               kind: "unreadable" as const,
@@ -217,7 +265,6 @@ export const readClientPolicyBlock = async (
     return ok(
       `${policy} Settings sources: ${sources.map(({ path }) => path).join(", ")}.`,
     );
-  // mcpServers uses shallow merge: the entire same-name definition is replaced.
   const override = higher.findLast(({ document }) =>
     Object.hasOwn(document.servers, PRODUCT_IDENTITY.mcpServerKey),
   );

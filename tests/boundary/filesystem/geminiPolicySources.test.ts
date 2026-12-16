@@ -4,10 +4,8 @@ import { expect, it } from "vitest";
 
 import { readConfigurationFile } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientPolicyBlock } from "../../../src/application/GeminiClientSettings.js";
-import {
-  supportedClientRegistrationProfile,
-  type SetupClient,
-} from "../../../src/application/SupportedClients.js";
+import type { SetupClient } from "../../../src/application/SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const fixture = async () => {
@@ -100,7 +98,6 @@ it("accepts a system registration whose Windows environment names differ only in
   expect(
     await readClientPolicyBlock(windows, undefined, entry({ PATH: "C:\\bin" })),
   ).toEqual({ ok: true, value: undefined });
-  // POSIX names are case-sensitive, so the system entry still differs.
   expect(
     await readClientPolicyBlock(client, undefined, entry({ PATH: "C:\\bin" })),
   ).toMatchObject({ ok: true, value: expect.stringContaining("overrides") });

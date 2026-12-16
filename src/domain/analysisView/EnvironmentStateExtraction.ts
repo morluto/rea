@@ -1,9 +1,18 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import { appendToMapList } from "../appendToMapList.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { jsonByteLength } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
-import { environmentEntityKey } from "./environmentStateIdentity.js";
 import {
+  environmentCollectionKey,
+  environmentEntityKey,
+} from "./environmentStateIdentity.js";
+import {
+  succeeded,
   ownMember,
   apiBaseLengths,
   at,
@@ -36,11 +45,10 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
-  type StateTimeline,
   type StateToolFacts,
   type StateType,
   type StateView,
+  requestLine,
 } from "./environmentStateRules.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
@@ -93,30 +101,23 @@ interface ObservedMembership {
   capacity: number;
 }
 
-const requestLine = (record: StateRecordFacts): string =>
-  record.path + (record.query ?? "");
-
-/** The member names of the object at a pointer, none when it holds no object. */
 const memberNames = (body: JsonValue, pointer: string): string[] => {
   const object = at(body, pointer);
   return isObject(object) ? Object.keys(object) : [];
 };
 
-/** Derive the init state and render plans from manifest tools and timeline-ordered records. */
 export class EnvironmentStateExtraction {
   readonly #tools: readonly StateToolFacts[];
   readonly #records: readonly StateRecordFacts[];
   readonly #chronology: StateRecordChronology;
   readonly #budget: StateBudget;
   readonly #byOrdinal: ReadonlyMap<number, StateRecordFacts>;
-  /** POST tools whose calls the capture shows read state rather than change it. */
   #readOnly: ReadonlySet<string> = new Set();
   #writes: readonly StateRecordFacts[] = [];
   #writeWithin: ReturnType<typeof writeSpanCheck> = () => false;
   readonly #bases: ReadonlyMap<string, number>;
   #writeCutoffs: StateWriteCutoffs | undefined;
   readonly #initLimits = new Map<string, StateRecordFacts | undefined>();
-  /** Successful POSTs with the ids their responses named, read once before planning. */
   #created: CreatedIds[] | undefined;
   readonly #identity = new Map<
     string,
@@ -126,14 +127,11 @@ export class EnvironmentStateExtraction {
   readonly #plans: StatePlan[] = [];
   readonly #entities = new Map<string, ObservedEntity>();
   readonly #volatile = new Map<string, Set<string>>();
-  /** Types with a value that changed across a recorded write, which may be that write's effect. */
   readonly #rewritten = new Set<string>();
-  /** The recordings either side of each such change, and per type the write its initial reads end at. */
   #spans: RewriteSpan[] = [];
   #cuts: ReadonlyMap<string, StateRecordFacts> = new Map();
   #minted: MintedMembers | undefined;
   readonly #merged = new Map<string, StateEntity>();
-  /** Merged entities by type and collection, built once on first use after merging. */
   #collections: Map<string, StateEntity[]> | undefined;
 
   constructor(input: {
@@ -152,9 +150,7 @@ export class EnvironmentStateExtraction {
     this.#bases = apiBaseLengths(input.tools.map((tool) => tool.path_template));
   }
 
-  /** The timeline's state writes, less the calls of tools that only read. */
   #findWrites(): void {
-    // The body digests the decision keeps are dropped with it, so what they were charged is released.
     const release = this.#budget.checkpoint();
     ({ readOnly: this.#readOnly, writes: this.#writes } = stateWritesOf(
       this.#tools,
@@ -170,7 +166,6 @@ export class EnvironmentStateExtraction {
     this.#writeWithin = writeSpanCheck(this.#writes, this.#chronology);
   }
 
-  /** The extracted state, or null when the representation budget is exhausted. */
   run(): ExtractedState | null {
     try {
       this.#findWrites();
@@ -185,7 +180,6 @@ export class EnvironmentStateExtraction {
         );
         this.#creations();
       }
-      // A rewrite cut discards the first planning pass, so what it retained is released before the second.
       const release = this.#budget.checkpoint();
       let candidates = this.#plan();
       if (this.#cutRewrites()) {
@@ -208,7 +202,6 @@ export class EnvironmentStateExtraction {
     }
   }
 
-  /** Plan and observe every candidate, then merge the observed entities. */
   #plan(): Candidate[] {
     const candidates = this.#candidates();
     for (const candidate of candidates.filter((entry) => entry.item))
@@ -226,7 +219,6 @@ export class EnvironmentStateExtraction {
     return candidates;
   }
 
-  /** Leave each plan's representation variants to replay: out of its lines, the observed entities and the membership changes. */
   #dropVariants(): void {
     const shapes = lineShapes(this.#entities.values(), (bytes) =>
       this.#retain(bytes),
@@ -235,7 +227,12 @@ export class EnvironmentStateExtraction {
     for (const [index, plan] of this.#plans.entries()) {
       const split = withoutVariants(plan, {
         shapeOf: (record) => shapes.get(record.ordinal),
-        queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+        queryOf: (ordinal) => {
+          const record = this.#byOrdinal.get(ordinal);
+          return record !== undefined && succeeded(record)
+            ? record.query
+            : undefined;
+        },
         position: (ordinal) => this.#chronology.positions.get(ordinal)!,
         retain: (bytes) => this.#retain(bytes),
         checkpoint: () => this.#budget.checkpoint(),
@@ -249,7 +246,6 @@ export class EnvironmentStateExtraction {
     this.#spans = this.#spans.filter((span) => !dropped.has(span.later));
   }
 
-  /** End each rewritten type's initial reads at the earliest write its reads disagree across, and clear the plans to make them again. */
   #cutRewrites(): boolean {
     this.#cuts = rewriteCuts(
       this.#spans.filter((span) => this.#rewritten.has(span.type)),
@@ -269,7 +265,6 @@ export class EnvironmentStateExtraction {
     return true;
   }
 
-  /** The write plans the capture's own timeline confirms against the extracted state. */
   #withWrites(
     state: Omit<ExtractedState, "writes" | "write_clock">,
   ): ExtractedState {
@@ -288,7 +283,12 @@ export class EnvironmentStateExtraction {
             this.#withRequestBody(ordinal, use),
           emptyResponse: (ordinal) => this.#budget.emptyResponse(ordinal),
           retain: (bytes) => this.#retain(bytes),
-          queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+          queryOf: (ordinal) => {
+            const record = this.#byOrdinal.get(ordinal);
+            return record !== undefined && succeeded(record)
+              ? record.query
+              : undefined;
+          },
         },
       }),
     };
@@ -312,7 +312,6 @@ export class EnvironmentStateExtraction {
     if (!this.#budget.retain(bytes)) throw new StateBudgetExhausted();
   }
 
-  /** Parse one body and hand it to `use` before its temporary work is dropped; unusable bodies arrive undefined. */
   #withBody<T>(ordinal: number, use: (body: JsonValue | undefined) => T): T {
     try {
       const parsed = this.#budget.body(ordinal);
@@ -327,7 +326,6 @@ export class EnvironmentStateExtraction {
     this.#views.set(tool.name, { tool: tool.name, shape: "recorded", reason });
   }
 
-  /** GET tools may render from state; other safe methods and query POSTs replay. */
   #candidates(): Candidate[] {
     const candidates: Candidate[] = [];
     for (const tool of this.#tools) {
@@ -344,7 +342,6 @@ export class EnvironmentStateExtraction {
     return candidates;
   }
 
-  /** The first write whose root relates to the template's, or that made one of its entities, bounds its init recordings. */
   #initLimit(template: string): StateRecordFacts | undefined {
     if (this.#writeCutoffs === undefined) return undefined;
     if (this.#initLimits.has(template)) return this.#initLimits.get(template);
@@ -385,7 +382,6 @@ export class EnvironmentStateExtraction {
     return this.#created;
   }
 
-  /** Initial-state admission is shared with later projection-evidence selection. */
   #beforeInitLimit(
     record: StateRecordFacts,
     limit: StateRecordFacts | undefined,
@@ -398,7 +394,6 @@ export class EnvironmentStateExtraction {
     );
   }
 
-  /** Successful recordings that finished before the first related write began. */
   #initRecordings(tool: StateToolFacts, template: string): StateRecordFacts[] {
     const limit = this.#initLimit(template);
     return tool.record_ordinals
@@ -406,9 +401,7 @@ export class EnvironmentStateExtraction {
       .filter(
         (record): record is StateRecordFacts =>
           record !== undefined &&
-          record.status !== null &&
-          record.status >= 200 &&
-          record.status < 300 &&
+          succeeded(record) &&
           this.#beforeInitLimit(record, limit),
       )
       .sort(
@@ -427,7 +420,6 @@ export class EnvironmentStateExtraction {
     return [...latest.values()];
   }
 
-  /** A candidate's initial recordings, or undefined after recording that it has none. */
   #initRecordingsOf(candidate: Candidate): StateRecordFacts[] | undefined {
     const recordings = this.#initRecordings(candidate.tool, candidate.type);
     if (recordings.length > 0) return recordings;
@@ -461,7 +453,6 @@ export class EnvironmentStateExtraction {
     });
   }
 
-  /** The members later plain item reads show of the entity they name, in first-seen order, and the flag any of its reads sets on one the application soft-deleted. */
   #laterFields(
     tool: StateToolFacts,
     type: string,
@@ -474,14 +465,7 @@ export class EnvironmentStateExtraction {
     if (limit === undefined) return { laterFields: names };
     for (const ordinal of tool.record_ordinals) {
       const record = this.#byOrdinal.get(ordinal);
-      if (
-        record === undefined ||
-        record.status === null ||
-        record.status < 200 ||
-        record.status >= 300
-      )
-        continue;
-      // Any read may show the soft-delete flag; only plain later reads add fields.
+      if (record === undefined || !succeeded(record)) continue;
       const later =
         (record.query ?? "") === "" && !this.#beforeInitLimit(record, limit);
       if (!later && flag !== undefined) continue;
@@ -501,16 +485,10 @@ export class EnvironmentStateExtraction {
       });
     }
     if (flag === undefined) return { laterFields: names };
-    // The flag is a field the item view shows, even when only a query read showed it.
     if (!seen.has(flag)) names.push(flag);
     return { laterFields: names, deletedFlag: flag };
   }
 
-  /**
-   * Later identity-free projections are evidence of replay, never initial entities; later lines that
-   * show the identity and name a shaping or projection parameter are kept, with their members, for
-   * the variant pass to decide against the lines left. Read only those query bodies.
-   */
   #addLateProjections(
     tool: StateToolFacts,
     type: string,
@@ -523,14 +501,11 @@ export class EnvironmentStateExtraction {
       const record = this.#byOrdinal.get(ordinal);
       if (
         record === undefined ||
-        record.status === null ||
-        record.status < 200 ||
-        record.status >= 300 ||
+        !succeeded(record) ||
         this.#beforeInitLimit(record, limit)
       )
         continue;
       const projecting = projectsFields(record.query);
-      // A selection of every field (`fields=*`) shows the entity whole, so only a partial one may replay.
       const selecting = selectsSomeFields(record.query);
       const shaping = shapesOtherwise(record.query);
       if (!projecting && !shaping) continue;
@@ -540,7 +515,6 @@ export class EnvironmentStateExtraction {
         if (located === undefined) return projecting ? null : undefined;
         if (!selecting && !shaping) return undefined;
         const names = memberNames(body, located.pointer);
-        // The kept set holds the names, which the body's own reservation no longer covers.
         this.#retain(
           ENTRY_BYTES * (2 + names.length) +
             names.reduce((bytes, name) => bytes + textBytes(name.length), 0),
@@ -555,7 +529,6 @@ export class EnvironmentStateExtraction {
     return late;
   }
 
-  /** Item tools prove a type's identity field by the path value their bodies repeat. */
   #planItem(candidate: Candidate): void {
     const { tool, type } = candidate;
     const recordings = this.#initRecordingsOf(candidate);
@@ -574,7 +547,6 @@ export class EnvironmentStateExtraction {
         this.#recorded(tool, "body-unusable");
         return;
       }
-      // A read that asked for some fields only may leave the identity out; replay answers it.
       if (located === undefined && projectsFields(record.query)) {
         this.#retain(ENTRY_BYTES);
         projected.push(record.ordinal);
@@ -617,17 +589,16 @@ export class EnvironmentStateExtraction {
     this.#addPlan(candidate, pointer, kept, { projected, late, ...later });
   }
 
-  /**
-   * List tools use the proved field, else the first identity candidate every non-empty recording's
-   * items share; a suffix-named field must also show distinct values across two items of one
-   * recording. Reads without a list or identity are left to documents.
-   */
   #planList(candidate: Candidate): void {
     const { tool, type } = candidate;
     const initial = this.#initRecordingsOf(candidate);
     if (initial === undefined) return;
-    // Beside a line showing whole entities, one asking for some fields only is replayed and proves nothing; one asking for all is whole.
-    const whole = initial.filter((record) => !selectsSomeFields(record.query));
+    const whole: StateRecordFacts[] = [];
+    const projected: number[] = [];
+    for (const record of initial) {
+      if (selectsSomeFields(record.query)) projected.push(record.ordinal);
+      else whole.push(record);
+    }
     const recordings = whole.length > 0 ? whole : initial;
     const proved = this.#identity.get(type)?.field;
     const fieldsOf = (items: readonly JsonObject[]): string[] =>
@@ -638,19 +609,16 @@ export class EnvironmentStateExtraction {
           : [];
     let pointer: string | undefined;
     let names: readonly string[] | undefined;
-    // A single listed item is distinct from nothing, so it shows no field distinct.
     const shown = new Set<string>();
     for (const record of recordings) {
       const found = this.#withBody(record.ordinal, (body) => {
         if (body === undefined) return null;
-        // Every recording must locate the same list, so a later entity envelope is not taken as one.
         const located = locateList(body, proved);
         if (pointer !== undefined && located !== pointer) return undefined;
         const items =
           located === undefined ? undefined : listItems(body, located);
         if (items === undefined) return undefined;
         pointer = located;
-        // An empty list constrains no field.
         return items.length === 0
           ? true
           : { fields: fieldsOf(items), several: items.length > 1 };
@@ -661,8 +629,6 @@ export class EnvironmentStateExtraction {
         return;
       }
       if (found === true) continue;
-      // The first recording's candidates stand; later ones intersect through a set, so a wide
-      // item costs one pass per recording.
       if (names === undefined) names = found.fields;
       else {
         const matching = new Set(found.fields);
@@ -670,7 +636,6 @@ export class EnvironmentStateExtraction {
       }
       if (found.several) for (const name of found.fields) shown.add(name);
     }
-    // An identity name is only inferred from items that carry it; empty lists prove none.
     const field = (names ?? (proved === undefined ? [] : [proved])).find(
       (name) =>
         name === proved || IDENTITY_NAMES.includes(name) || shown.has(name),
@@ -680,14 +645,11 @@ export class EnvironmentStateExtraction {
       this.#identity.set(type, { field, basis: "field-name" });
     this.#retain(ENTRY_BYTES * (initial.length - recordings.length));
     this.#addPlan(candidate, pointer, recordings, {
-      projected: initial
-        .filter((record) => !recordings.includes(record))
-        .map((record) => record.ordinal),
+      projected: whole.length > 0 ? projected : [],
     });
   }
 
   #observePlan(plan: StatePlan): void {
-    // Only lists whose observations span a write need membership snapshots, including empty lists.
     const memberships =
       !plan.item &&
       this.#writeWithin(plan.recordings[0]!, plan.recordings.at(-1)!)
@@ -711,7 +673,6 @@ export class EnvironmentStateExtraction {
       });
   }
 
-  /** Compare one request line's membership before discarding older recordings; reuse its bounded set. */
   #observeMembership(
     plan: StatePlan,
     record: StateRecordFacts,
@@ -726,7 +687,6 @@ export class EnvironmentStateExtraction {
       previous = { record, ids: new Set(), capacity: 0 };
       memberships.set(line, previous);
     }
-    // Reserve the peak membership representation before growing the set, including numeric ID text.
     if (objects.length > previous.capacity) {
       this.#retain((objects.length - previous.capacity) * ENTRY_BYTES * 4);
       previous.capacity = objects.length;
@@ -742,7 +702,6 @@ export class EnvironmentStateExtraction {
       changed &&
       this.#writeWithin(earlier, record)
     ) {
-      // Each kept span is charged as an entity change's is.
       this.#retain(ENTRY_BYTES * 4);
       this.#spans.push({
         type: plan.type,
@@ -756,7 +715,6 @@ export class EnvironmentStateExtraction {
     previous.record = record;
   }
 
-  /** Record one observed entity object; a value that changes between one tool's own observations is volatile. */
   #observe(
     plan: StatePlan,
     record: StateRecordFacts,
@@ -781,7 +739,6 @@ export class EnvironmentStateExtraction {
       };
       this.#entities.set(key, entity);
     } else {
-      // Plans are observed item tools first, so keep the earliest sighting in timeline order.
       const [first, at] = entity.order;
       if (position < first || (position === first && index < at))
         entity.order = [position, index];
@@ -797,7 +754,6 @@ export class EnvironmentStateExtraction {
     });
   }
 
-  /** A change across any recorded write, in values or in a kept line's membership, rewrites the type; one between repeats of a line with no write is volatile. */
   #classifyChanges(): void {
     const recordOf = (observation: StateObservation): StateRecordFacts =>
       this.#byOrdinal.get(observation.ordinal)!;
@@ -850,6 +806,12 @@ export class EnvironmentStateExtraction {
       },
       volatileOf: (type) => this.#volatileOf(type),
       idField: (type) => this.#identity.get(type)!.field,
+      queryOf: (ordinal) => {
+        const record = this.#byOrdinal.get(ordinal);
+        return record !== undefined && succeeded(record)
+          ? record.query
+          : undefined;
+      },
     };
   }
 
@@ -861,19 +823,17 @@ export class EnvironmentStateExtraction {
     if (this.#collections === undefined) {
       this.#retain(ENTRY_BYTES * (this.#merged.size + 1));
       this.#collections = new Map();
-      // List serving selects live entities; item observations retain deleted entities separately.
       for (const entity of this.#merged.values()) {
         if (markedDeleted(entity.fields)) continue;
-        const key = JSON.stringify([entity.type, entity.collection]);
-        const members = this.#collections.get(key);
-        if (members === undefined) this.#collections.set(key, [entity]);
-        else members.push(entity);
+        const key = environmentCollectionKey(entity.type, entity.collection);
+        appendToMapList(this.#collections, key, entity);
       }
     }
-    return this.#collections.get(JSON.stringify([type, collection])) ?? [];
+    return (
+      this.#collections.get(environmentCollectionKey(type, collection)) ?? []
+    );
   }
 
-  /** A list tool without a plan or recorded reason holds one document value: its latest init recording, under one request line. */
   #documents(candidates: readonly Candidate[]): StateDocument[] {
     const documents: StateDocument[] = [];
     for (const { tool, item } of candidates) {
@@ -893,7 +853,6 @@ export class EnvironmentStateExtraction {
         continue;
       }
       const record = latest[0]!;
-      // A value that changed across a write, even under another root, is not one initial state.
       if (
         recordings.some(
           (after, index) =>
@@ -912,9 +871,6 @@ export class EnvironmentStateExtraction {
         this.#recorded(tool, "body-unusable");
         continue;
       }
-      // Parsing can lengthen a body that was admitted under the recorded-text limit:
-      // `1e3` is four bytes once rendered as `1000`. Serving refuses that rendering,
-      // so an oversized document stays the recorded replay instead of a failing read.
       if (jsonByteLength(value) > STATE_BODY_LIMIT_BYTES) {
         this.#recorded(tool, "rendered-oversize");
         continue;
@@ -943,7 +899,6 @@ export class EnvironmentStateExtraction {
     return documents.sort((left, right) => compare(left.tool, right.tool));
   }
 
-  /** Types and entities that at least one state-backed view renders; view values only for those views. */
   #result(
     documents: StateDocument[],
   ): Omit<ExtractedState, "writes" | "write_clock"> {

@@ -1,10 +1,19 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
+import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
+import { readInitializerWord } from "./initializerWord.js";
 import { setImmediate as immediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  yieldArtifactRead,
+} from "../../resources/index.js";
 import {
   joinCoverageStatus,
   type CoverageStatus,
 } from "../../domain/coverage.js";
-import { readElfDynamicEntry } from "../../domain/elfDynamicEntry.js";
+import {
+  admitElfDynamicDirectory,
+  walkElfDynamicTable,
+} from "../../domain/elfDynamicEntry.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import {
   MAX_NATIVE_INITIALIZER_ENTRIES,
@@ -18,21 +27,28 @@ import {
   elfRelativeRelocationType,
   readElfRelocationWritesSteps,
 } from "../../domain/native/elfPointerRelocations.js";
-import { readElfImage } from "../../domain/native/elfImage.js";
+import {
+  readElfImage,
+  readElfImageFromDirectory,
+} from "../../domain/native/elfImage.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
-  BinaryResourceFailure,
+  BinaryReader,
   createFileMappingIndex,
-  mappedFileOffset,
+  DEFAULT_NATIVE_STRUCTURE_BYTES,
+  nativeStructureFailure,
+  type ElfDynamicSegment,
   type FileMappingIndex,
 } from "../../domain/binaryContainer.js";
-import { readElfDirectoryFromBuffer } from "../../domain/native/nativeSectionDirectory.js";
+import {
+  readElfDirectoryFromBuffer,
+  readElfDirectoryFromBufferCooperative,
+} from "../../domain/native/nativeSectionDirectory.js";
 import type { NativeSection } from "../../domain/native/nativeSectionDirectory.js";
 import {
   loadElfSymbolIndex,
   elfInitializerSlotKey,
-  readPointerWord,
   relocationFromEntry,
   sectionRelocations,
   sectionSymbolKey,
@@ -60,10 +76,6 @@ const DT_INIT_ARRAYSZ = 27n;
 const DT_FINI_ARRAYSZ = 28n;
 const DT_PREINIT_ARRAY = 32n;
 const DT_PREINIT_ARRAYSZ = 33n;
-/**
- * The dynamic tags this inspection reads. Others, such as DT_NEEDED, repeat by
- * design and are not tracked, so their repetition is not a duplicate.
- */
 const CONSUMED_DYNAMIC_TAGS: ReadonlySet<bigint> = new Set([
   DT_SYMTAB,
   DT_INIT,
@@ -84,6 +96,7 @@ const EM_ARM = 40;
 interface DynTag {
   readonly value: bigint;
   readonly valueOffset: number;
+  readonly valueAddress: bigint;
 }
 
 interface ArraySlot extends ElfInitializerSlot {
@@ -94,13 +107,10 @@ interface ArraySlot extends ElfInitializerSlot {
   readonly direct?: undefined;
 }
 
-/** DT_INIT / DT_FINI: the dynamic entry's value field holds the target itself. */
 interface DirectSlot {
-  /** Null when the value field is outside every load segment. */
   readonly va: bigint | null;
   readonly fileOffset: number;
   readonly sectionName: string | null;
-  /** The link-time address stored in the dynamic entry. */
   readonly direct: bigint;
 }
 
@@ -114,24 +124,18 @@ interface Source {
 }
 
 interface ElfScan {
+  readonly structureBytes: number;
+  readonly reader: BinaryReader;
   readonly bytes: Buffer;
   readonly bits: 32 | 64;
   readonly little: boolean;
   readonly machine: number;
   readonly relocatable: boolean;
   readonly notes: InitializerNotes;
-  /** Known gaps (`partial`) and undetermined facts (`unknown`) noted so far. */
   coverage: CoverageStatus;
-  /** Array slots still walkable across every source, so a declared size never sets the work. */
   slotBudget: number;
 }
 
-/**
- * Record an observation and its effect on coverage: `partial` when declared
- * slots or names were examined but not reported, `unknown` when whether the
- * listed facts are complete cannot be determined, `complete` for a note that
- * loses nothing.
- */
 const note = (scan: ElfScan, message: string, effect: CoverageStatus): void => {
   scan.notes.add(message);
   scan.coverage = joinCoverageStatus([scan.coverage, effect]);
@@ -139,70 +143,57 @@ const note = (scan: ElfScan, message: string, effect: CoverageStatus): void => {
 
 const wordOf = (bits: 32 | 64): number => bits / 8;
 
-/** `.ctors` / `.dtors` sentinels: 0 and all-ones at the image's pointer width. */
 const isSentinel = (value: bigint, bits: 32 | 64): boolean =>
   value === 0n || value === (1n << BigInt(bits)) - 1n;
 
-/** Read the consumed DT_* tags. The first duplicate wins. A missing DT_NULL leaves coverage unknown. */
 const readDynamicTags = (
   scan: ElfScan,
-  segment: { readonly offset: bigint; readonly size: bigint } | undefined,
+  segment: ElfDynamicSegment | undefined,
   extra: number,
 ): Map<bigint, DynTag> => {
   const tags = new Map<bigint, DynTag>();
   if (segment === undefined) return tags;
   if (extra > 0)
     throw new BinaryFormatFailure("malformed", "multiple PT_DYNAMIC segments");
-  const width = scan.bits === 64 ? 16 : 8;
-  const start = Number(segment.offset);
-  const size = Number(segment.size);
-  if (size > 16 * 1024 * 1024)
-    throw new BinaryResourceFailure(
-      "structure",
-      16 * 1024 * 1024,
-      "ELF dynamic directory exceeds the 16 MiB structural allowance",
-      "structure",
-      "bytes",
+  const table = admitElfDynamicDirectory(
+    scan.bytes.length,
+    segment,
+    scan.bits,
+    scan.structureBytes,
+  );
+  if (!table.ok) {
+    if (table.error.kind === "malformed")
+      throw new BinaryFormatFailure("malformed", table.error.message);
+    throw nativeStructureFailure(
+      "The ELF dynamic directory",
+      table.error.size,
+      table.error.maximum,
     );
-  if (
-    size < 0 ||
-    size % width !== 0 ||
-    start < 0 ||
-    start > scan.bytes.length ||
-    size > scan.bytes.length - start
-  )
-    throw new BinaryFormatFailure(
-      "malformed",
-      "PT_DYNAMIC is truncated or outside the file",
-    );
-  let terminated = false;
-  for (let at = start; at + width <= start + size; at += width) {
-    const parsed = readElfDynamicEntry(
-      scan.bytes.subarray(at, at + width),
-      scan.bits,
-      scan.little,
-    );
-    if (!parsed.ok)
-      throw new BinaryFormatFailure("malformed", parsed.error.message);
-    if (parsed.value.tag === 0n) {
-      terminated = true;
-      break;
-    }
-    if (!CONSUMED_DYNAMIC_TAGS.has(parsed.value.tag)) continue;
-    if (tags.has(parsed.value.tag)) {
-      note(
-        scan,
-        `Duplicate dynamic tag ${parsed.value.tag} was ignored after the first value.`,
-        "unknown",
-      );
-      continue;
-    }
-    tags.set(parsed.value.tag, {
-      value: parsed.value.value,
-      valueOffset: at + wordOf(scan.bits),
-    });
   }
-  if (!terminated)
+  const { offset: start, size } = table.value;
+  const walked = walkElfDynamicTable<never>(
+    scan.bytes.subarray(start, start + size),
+    { bits: scan.bits, littleEndian: scan.little },
+    new Set(),
+    ({ tag, value, offset }) => {
+      if (!CONSUMED_DYNAMIC_TAGS.has(tag)) return;
+      if (tags.has(tag)) {
+        note(
+          scan,
+          `Duplicate dynamic tag ${tag} was ignored after the first value.`,
+          "unknown",
+        );
+        return;
+      }
+      const valueOffset = start + offset + wordOf(scan.bits);
+      tags.set(tag, {
+        value,
+        valueOffset,
+        valueAddress: segment.virtual_address + BigInt(valueOffset - start),
+      });
+    },
+  );
+  if (!walked.ok || walked.value.terminatorOffset === null)
     note(
       scan,
       "PT_DYNAMIC has no DT_NULL terminator. Tags seen before the end were used.",
@@ -211,12 +202,6 @@ const readDynamicTags = (
   return tags;
 };
 
-/**
- * File offset of `size` bytes at `address`: a whole slot, or a target's first
- * byte. Only load mappings establish linked addresses: section declarations
- * cannot supply backing for an unmapped or zero-filled address. Ambiguous
- * mappings stay unknown and leave coverage unknown.
- */
 const fileOffsetFor = (
   scan: ElfScan,
   mappings: FileMappingIndex,
@@ -235,52 +220,75 @@ const fileOffsetFor = (
 const AMBIGUOUS_MAPPING =
   "An address has ambiguous file mappings (overlapping load segments with different file offsets, or file and zero-fill memory), so its file offset is not reported.";
 
-const vaForFile = (
-  mappings: Parameters<typeof mappedFileOffset>[0],
-  fileOffset: number,
-): bigint | null => {
-  for (const mapping of mappings) {
-    if (
-      fileOffset < mapping.offset ||
-      fileOffset >= mapping.offset + mapping.size
-    )
-      continue;
-    return mapping.address + BigInt(fileOffset - mapping.offset);
-  }
-  return null;
-};
-
-/** Section-name labels, independent of load-address translation. */
 interface ElfSectionIndex {
-  /** Name of the smallest SHF_ALLOC section containing `address`; earlier headers win ties. */
   readonly nameAt: (address: bigint) => string | null;
 }
 
-const indexSections = (sections: readonly NativeSection[]): ElfSectionIndex => {
-  const named = buildAddressRangeIndex(
-    sections.flatMap((section) =>
-      section.size !== 0n && (section.flags & 2n) !== 0n
-        ? [
-            {
-              start: section.address,
-              end: section.address + section.size,
-              value: section,
-            },
-          ]
-        : [],
-    ),
-    (left, right) =>
-      left.size < right.size
-        ? -1
-        : left.size > right.size
-          ? 1
-          : left.index - right.index,
+interface ClassifiedSections {
+  readonly index: ElfSectionIndex;
+  readonly byKind: Readonly<
+    Record<
+      "preinit_array" | "init_array" | "fini_array" | "ctors" | "dtors",
+      readonly NativeSection[]
+    >
+  >;
+}
+
+const classifySections = (
+  sections: readonly NativeSection[],
+  namesKnown: boolean,
+): ClassifiedSections => {
+  const allocRanges: {
+    readonly start: bigint;
+    readonly end: bigint;
+    readonly value: NativeSection;
+  }[] = [];
+  const preinit_array: NativeSection[] = [];
+  const init_array: NativeSection[] = [];
+  const fini_array: NativeSection[] = [];
+  const ctors: NativeSection[] = [];
+  const dtors: NativeSection[] = [];
+  for (const section of sections) {
+    if (section.size !== 0n && (section.flags & 2n) !== 0n) {
+      allocRanges.push({
+        start: section.address,
+        end: section.address + section.size,
+        value: section,
+      });
+    }
+    if (
+      section.type === SHT_PREINIT_ARRAY ||
+      (namesKnown && matchesName(section, ".preinit_array"))
+    )
+      preinit_array.push(section);
+    if (
+      section.type === SHT_INIT_ARRAY ||
+      (namesKnown && matchesName(section, ".init_array"))
+    )
+      init_array.push(section);
+    if (
+      section.type === SHT_FINI_ARRAY ||
+      (namesKnown && matchesName(section, ".fini_array"))
+    )
+      fini_array.push(section);
+    if (namesKnown && matchesName(section, ".ctors")) ctors.push(section);
+    if (namesKnown && matchesName(section, ".dtors")) dtors.push(section);
+  }
+  const named = buildAddressRangeIndex(allocRanges, (left, right) =>
+    left.size < right.size
+      ? -1
+      : left.size > right.size
+        ? 1
+        : left.index - right.index,
   );
   return {
-    nameAt(address) {
-      const name = named.at(address)?.value.name;
-      return name == null || name.length === 0 ? null : name;
+    index: {
+      nameAt(address) {
+        const name = named.at(address)?.value.name;
+        return name == null || name.length === 0 ? null : name;
+      },
     },
+    byKind: { preinit_array, init_array, fini_array, ctors, dtors },
   };
 };
 
@@ -333,23 +341,9 @@ const slotsFromSpan = (
   return slots;
 };
 
-/** Output sections, plus `.name.*` input sections in relocatable objects. */
 const matchesName = (section: NativeSection, name: string): boolean =>
   section.name === name || (section.name?.startsWith(`${name}.`) ?? false);
 
-const findSections = (
-  sections: readonly NativeSection[],
-  type: number | null,
-  name: string,
-  namesKnown: boolean,
-): NativeSection[] =>
-  sections.filter(
-    (section) =>
-      (type !== null && section.type === type) ||
-      (namesKnown && matchesName(section, name)),
-  );
-
-/** File offset of an address inside one file-backed section. */
 const withinSection =
   (section: NativeSection, width: number) =>
   (address: bigint): number | null => {
@@ -367,7 +361,6 @@ const sectionSource = (
   sentinel: boolean,
   fallbackName: string,
 ): Source => {
-  // An over-long section name would flood limitations, so the request name labels it.
   const label =
     section.name !== null &&
     section.name.length > 0 &&
@@ -407,32 +400,23 @@ const sectionSource = (
 };
 
 interface ArrayRequest {
-  readonly kind: NativeInitializerKind;
+  readonly kind: "preinit_array" | "init_array" | "fini_array";
   readonly addressTag: bigint;
   readonly sizeTag: bigint;
-  readonly sectionType: number;
   readonly sectionName: string;
   readonly detail: string;
 }
 
-/** DT_* array when declared, otherwise every matching section in header order. */
 const arraySources = (
   scan: ElfScan,
   tags: ReadonlyMap<bigint, DynTag>,
-  sections: readonly NativeSection[],
-  index: ElfSectionIndex,
+  classified: ClassifiedSections,
   request: ArrayRequest,
   locate: (address: bigint) => number | null,
-  namesKnown: boolean,
 ): Source[] => {
   const address = tags.get(request.addressTag);
   if (address === undefined)
-    return findSections(
-      sections,
-      request.sectionType,
-      request.sectionName,
-      namesKnown,
-    ).map((section) =>
+    return classified.byKind[request.kind].map((section) =>
       sectionSource(scan, section, request.kind, false, request.sectionName),
     );
   const size = tags.get(request.sizeTag);
@@ -455,7 +439,7 @@ const arraySources = (
         size.value,
         request.detail,
         locate,
-        index.nameAt(address.value),
+        classified.index.nameAt(address.value),
       ),
     },
   ];
@@ -463,12 +447,11 @@ const arraySources = (
 
 const legacySources = (
   scan: ElfScan,
-  sections: readonly NativeSection[],
+  classified: ClassifiedSections,
   name: ".ctors" | ".dtors",
-  kind: NativeInitializerKind,
-  namesKnown: boolean,
+  kind: "ctors" | "dtors",
 ): Source[] =>
-  findSections(sections, null, name, namesKnown).map((section) =>
+  classified.byKind[kind].map((section) =>
     sectionSource(scan, section, kind, true, name),
   );
 
@@ -476,19 +459,21 @@ const directSource = (
   scan: ElfScan,
   tags: ReadonlyMap<bigint, DynTag>,
   index: ElfSectionIndex,
-  mappings: Parameters<typeof mappedFileOffset>[0],
+  locate: (address: bigint) => number | null,
   tag: bigint,
   kind: NativeInitializerKind,
   detail: string,
 ): Source | null => {
   const entry = tags.get(tag);
   if (entry === undefined) return null;
-  const va = vaForFile(mappings, entry.valueOffset);
-  // DT_INIT / DT_FINI store the target, not a slot pointer, so an unmapped field has no slot address.
+  const va =
+    locate(entry.valueAddress) === entry.valueOffset
+      ? entry.valueAddress
+      : null;
   if (va === null)
     note(
       scan,
-      `${detail} value field is not inside a load segment.`,
+      `${detail} value field is not fully file-backed at its declared PT_DYNAMIC address.`,
       "unknown",
     );
   return {
@@ -511,7 +496,6 @@ const ARRAYS: readonly ArrayRequest[] = [
     kind: "preinit_array",
     addressTag: DT_PREINIT_ARRAY,
     sizeTag: DT_PREINIT_ARRAYSZ,
-    sectionType: SHT_PREINIT_ARRAY,
     sectionName: ".preinit_array",
     detail: "DT_PREINIT_ARRAY",
   },
@@ -519,7 +503,6 @@ const ARRAYS: readonly ArrayRequest[] = [
     kind: "init_array",
     addressTag: DT_INIT_ARRAY,
     sizeTag: DT_INIT_ARRAYSZ,
-    sectionType: SHT_INIT_ARRAY,
     sectionName: ".init_array",
     detail: "DT_INIT_ARRAY",
   },
@@ -527,7 +510,6 @@ const ARRAYS: readonly ArrayRequest[] = [
     kind: "fini_array",
     addressTag: DT_FINI_ARRAY,
     sizeTag: DT_FINI_ARRAYSZ,
-    sectionType: SHT_FINI_ARRAY,
     sectionName: ".fini_array",
     detail: "DT_FINI_ARRAY",
   },
@@ -536,20 +518,17 @@ const ARRAYS: readonly ArrayRequest[] = [
 const collectSources = (
   scan: ElfScan,
   tags: ReadonlyMap<bigint, DynTag>,
-  sections: readonly NativeSection[],
-  index: ElfSectionIndex,
-  mappings: Parameters<typeof mappedFileOffset>[0],
+  classified: ClassifiedSections,
   locate: (address: bigint) => number | null,
-  namesKnown: boolean,
 ): Source[] => {
   const [preinit, initArray, finiArray] = ARRAYS.map((request) =>
-    arraySources(scan, tags, sections, index, request, locate, namesKnown),
+    arraySources(scan, tags, classified, request, locate),
   );
   const init = directSource(
     scan,
     tags,
-    index,
-    mappings,
+    classified.index,
+    locate,
     DT_INIT,
     "init",
     "DT_INIT",
@@ -557,8 +536,8 @@ const collectSources = (
   const fini = directSource(
     scan,
     tags,
-    index,
-    mappings,
+    classified.index,
+    locate,
     DT_FINI,
     "fini",
     "DT_FINI",
@@ -567,49 +546,19 @@ const collectSources = (
     ...(preinit ?? []),
     ...(init === null ? [] : [init]),
     ...(initArray ?? []),
-    ...legacySources(scan, sections, ".ctors", "ctors", namesKnown),
+    ...legacySources(scan, classified, ".ctors", "ctors"),
     ...(fini === null ? [] : [fini]),
     ...(finiArray ?? []),
-    ...legacySources(scan, sections, ".dtors", "dtors", namesKnown),
+    ...legacySources(scan, classified, ".dtors", "dtors"),
   ];
 };
 
 interface WriteLoad {
-  /** Exactly one full-width write starts at each slot here, with nothing else overlapping it. */
   readonly writes: ReadonlyMap<bigint, ElfPointerWrite>;
-  /** Slots that a narrower, offset or conflicting write overlaps; their value is unknown. */
   readonly clobbered: ReadonlySet<bigint>;
   readonly trustRaw: boolean;
 }
 
-/**
- * Index of the first slot whose word could overlap a write starting at
- * `address`, that is the first slot above `address - word`.
- */
-const firstOverlap = (
-  slots: readonly bigint[],
-  address: bigint,
-  word: number,
-): number => {
-  const from = address - BigInt(word);
-  let low = 0;
-  let high = slots.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if ((slots[mid] ?? address) <= from) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-};
-
-/**
- * Drain the shared dynamic-relocation reader, keeping only writes that touch a
- * wanted slot. A slot is resolved by a write only when that write starts at the
- * slot with the pointer width and no other write overlaps the slot, which
- * matches the shared overlay's `pointerAt` rule without retaining every write.
- * The reader pauses at the generator's own yield points so a large table does
- * not block the event loop, and observes cancellation there.
- */
 const loadWrites = async (
   scan: ElfScan,
   image: ReturnType<typeof readElfImage>,
@@ -619,15 +568,13 @@ const loadWrites = async (
   if (wanted.size === 0 || image.elf.dynamicSegments.length === 0)
     return { writes: new Map(), clobbered: new Set(), trustRaw: true };
   const word = wordOf(scan.bits);
-  const slots = [...wanted].sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
+  const slots = [...wanted].sort((left, right) => compareBigInt(left, right));
   const writes = new Map<bigint, ElfPointerWrite>();
   const clobbered = new Set<bigint>();
   const consider = (write: ElfPointerWrite): void => {
     const end = write.address + BigInt(write.width);
     for (
-      let at = firstOverlap(slots, write.address, word);
+      let at = lastAtOrBelow(slots, write.address - BigInt(word)) + 1;
       at < slots.length;
       at += 1
     ) {
@@ -654,6 +601,7 @@ const loadWrites = async (
         dynamicSegments: image.elf.dynamicSegments,
         mappings: image.mappings,
         zeroFills: image.zero_fills,
+        structureBytes: scan.structureBytes,
       },
       { unsupported: "record", wholeExtents: true },
     );
@@ -680,8 +628,6 @@ const loadWrites = async (
     }
     return { writes, clobbered, trustRaw: true };
   } catch (cause) {
-    // A budget stop is not a malformed table; the provider reports it with
-    // the maximum the failing index declared.
     if (
       !(cause instanceof ElfPointerRelocationFailure) ||
       cause.kind === "limit"
@@ -712,8 +658,6 @@ const dynamicSymbols = (
         (section.type === 11 || section.type === 2),
     );
     if (match >= 0) return { symbols: tables.get(match), unavailable: false };
-    // A declared table that was not decoded is not replaced by another table.
-    // Coverage drops only when a relocation actually asks for a symbol.
     return { symbols: undefined, unavailable: true };
   }
   const dynsym = sections.findIndex((section) => section.type === 11);
@@ -736,7 +680,7 @@ const fromDynamicWrite = (
       importName: null,
       definedName: null,
     };
-  const relative = elfRelativeRelocationType(scan.machine);
+  const relative = elfRelativeRelocationType(scan.machine, scan.bits);
   if (write.value !== null && write.source.kind === relative)
     return {
       method: "relative_addend",
@@ -763,7 +707,7 @@ const fromDynamicWrite = (
     },
     symbols,
     encoding === "rel"
-      ? readPointerWord(scan.bytes, write.file_offset, scan.bits, scan.little)
+      ? readInitializerWord(scan.reader, write.file_offset, scan.bits)
       : null,
   );
 };
@@ -772,7 +716,7 @@ const rawRelocation = (
   scan: ElfScan,
   fileOffset: number | null,
 ): SlotRelocation => {
-  const value = readPointerWord(scan.bytes, fileOffset, scan.bits, scan.little);
+  const value = readInitializerWord(scan.reader, fileOffset, scan.bits);
   return value === null
     ? { method: "unresolved", value: null, importName: null, definedName: null }
     : { method: "raw", value, importName: null, definedName: null };
@@ -785,10 +729,6 @@ const UNRESOLVED: SlotRelocation = {
   definedName: null,
 };
 
-/**
- * One array slot. `trustRaw` is false when dynamic or section relocation
- * coverage is incomplete, so a slot with no relocation found may still have one.
- */
 const resolveSlot = (
   scan: ElfScan,
   slot: Slot,
@@ -833,13 +773,6 @@ interface Target {
   readonly fileOffset: number | null;
 }
 
-/**
- * Where a resolved value points. `locateTarget` maps one byte, since a function
- * only needs its first byte mapped. ET_REL values are offsets inside the
- * relocation symbol's section. On 32-bit ARM, bit 0 of a function pointer
- * selects Thumb state and is not part of the code address, so it is cleared
- * for the lookup while `value_va` keeps the callable value.
- */
 const targetOf = (
   scan: ElfScan,
   applied: SlotRelocation,
@@ -971,17 +904,29 @@ const collectEntries = (
   return { entries, examined: scanned };
 };
 
-/** Decode ELF initializer and finalizer slots for one thin image. */
 export const readElfInitializers = async (
   bytes: Buffer,
   page: InitializerPage,
   signal?: AbortSignal,
+  structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
 ): Promise<NativeInitializerInspection> => {
   assertArtifactReadActive(signal);
-  const image = readElfImage(bytes);
-  const directory = readElfDirectoryFromBuffer(bytes);
+  const operation = "inspect_native_initializers";
+  const directory =
+    signal === undefined
+      ? readElfDirectoryFromBuffer(bytes, operation, { structureBytes })
+      : await readElfDirectoryFromBufferCooperative(
+          bytes,
+          () => yieldArtifactRead(signal),
+          operation,
+          { structureBytes },
+        );
+  assertArtifactReadActive(signal);
+  const image = readElfImageFromDirectory(bytes, directory);
   const scan: ElfScan = {
+    structureBytes,
     bytes,
+    reader: new BinaryReader(bytes, image.byte_order === "little", "elf"),
     bits: image.bits,
     little: image.byte_order === "little",
     machine: image.elf.machine,
@@ -993,7 +938,7 @@ export const readElfInitializers = async (
   if (scan.relocatable)
     note(
       scan,
-      "Relocatable object (ET_REL): slot and value addresses are offsets inside the named section, not load addresses.",
+      "Relocatable object (ET_REL): section-associated slot and value addresses are offsets inside that section, not load addresses. Absolute symbols do not name a section.",
       "complete",
     );
   const tags = readDynamicTags(
@@ -1004,27 +949,24 @@ export const readElfInitializers = async (
   const namesKnown = directory.section_names_limitation === undefined;
   if (!namesKnown && directory.section_names_limitation !== undefined)
     note(scan, directory.section_names_limitation, "unknown");
-  const index = indexSections(directory.sections);
+  const classified = classifySections(directory.sections, namesKnown);
+  const index = classified.index;
   const mappings = createFileMappingIndex(image.mappings, image.zero_fills);
   const locate = (address: bigint): number | null =>
     fileOffsetFor(scan, mappings, address, wordOf(scan.bits));
   const locateTarget = (address: bigint): number | null =>
     fileOffsetFor(scan, mappings, address, 1);
-  const declaredSources = collectSources(
-    scan,
-    tags,
-    directory.sections,
-    index,
-    image.mappings,
-    locate,
-    namesKnown,
-  );
+  const declaredSources = collectSources(scan, tags, classified, locate);
   const sources = scan.relocatable
     ? declaredSources
     : declaredSources.map((source) => ({
         ...source,
         slots: source.slots.map((slot) => {
-          if (slot.direct !== undefined || slot.fileOffset === null)
+          if (
+            slot.direct !== undefined ||
+            slot.fileOffset === null ||
+            slot.sectionIndex === null
+          )
             return slot;
           let mapped: number | null = null;
           try {
@@ -1051,7 +993,6 @@ export const readElfInitializers = async (
   const loaded = await loadWrites(scan, image, wanted, signal);
   assertArtifactReadActive(signal);
   const symbols = loadElfSymbolIndex(scan, directory.sections, scan.notes);
-  // Missing or budget-stopped symbols leave unknown which listed slots lack a name.
   if (symbols.incomplete)
     scan.coverage = joinCoverageStatus([scan.coverage, "unknown"]);
   const uncovered = sources.flatMap((source) =>

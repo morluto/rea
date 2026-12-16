@@ -1,3 +1,5 @@
+import { finalizedResult, runOwned } from "../../providers/runOwned.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import {
   capturedProviderOutput,
   providerResultDiagnostics,
@@ -15,7 +17,7 @@ import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   completedStableArtifact,
   readStableArtifact,
   ArtifactResourceScope,
@@ -44,12 +46,13 @@ import type {
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisUnsupportedTargetError,
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  unsupportedTarget,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import {
   projectAnalysisError,
@@ -86,33 +89,27 @@ import { PWNTOOLS_PROVIDER_IDENTITY } from "./PwntoolsProviderIdentity.js";
 import { pwntoolsInputBytes } from "../../config/pwntoolsInputLimit.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** Names the detected host so a host refusal is not read as a target refusal. */
 const pwntoolsHostRequirement = (
   platform: NodeJS.Platform,
   arch: string,
 ): string =>
   `The real-verified pwntools artifact profile runs only on a Linux x64 host; this host is ${platform}/${arch}. The selected target was not read.`;
 
-/** The pwntools profile runs only on Linux x64; discovery and execution share this check. */
 export const pwntoolsHostSupported = (
   platform: NodeJS.Platform,
   arch: string,
 ): boolean => platform === "linux" && arch === "x64";
 
-/** Owned launcher seam shared by the offline pwntools artifact adapters. */
 export type PwntoolsLauncher = NonNullable<
   Parameters<typeof runOwnedCommand>[2]
 >["launcher"];
-/** Owner-bound execution; replies and failure files are stable only after this settles without cleanup uncertainty. */
 export type PwntoolsCommand = (
   spawn: OwnedProviderProcessSpawnOptions,
-  /** Project the original failure without reading files an unresolved worker may change. */
   failure: (cause: unknown) => AnalysisError,
 ) => Promise<ProviderProcessSnapshot>;
 type DecoderReport = AnalysisPartialObservation & {
   readonly diagnostics: AnalysisCapturedOutput;
 };
-/** Adapter-selected semantics around a shared owned pwntools process boundary. */
 export interface PwntoolsDecoderProfile<
   Input extends {
     readonly path: string;
@@ -125,6 +122,7 @@ export interface PwntoolsDecoderProfile<
   readonly identity: ProviderIdentity;
   readonly operation: string;
   readonly bridge: URL;
+  readonly targetFormat: string;
   readonly payloadSchema: z.ZodType<Payload>;
   readonly project: (context: {
     readonly input: Input;
@@ -132,12 +130,10 @@ export interface PwntoolsDecoderProfile<
     readonly snapshot: { readonly bytes: Buffer; readonly sha256: string };
     readonly diagnostics: AnalysisCapturedOutput;
   }) => Report;
-  /** Describe admitted facts when the reply cannot be finalized before enrichment. */
   readonly partialObservation?: (
     input: Input,
     report: Report,
   ) => AnalysisPartialObservation;
-  /** Optional resource-acquiring work starts only after base report admission and reply finalization. */
   readonly enrich?: (context: {
     readonly environment: Readonly<NodeJS.ProcessEnv>;
     readonly input: Input;
@@ -152,7 +148,6 @@ export interface PwntoolsDecoderProfile<
   }) => Promise<Report>;
 }
 
-/** Thin owned-process adapter; all ELF parsing and heuristics come from unchanged upstream code. */
 export class PwntoolsDecoder<
   Input extends {
     readonly path: string;
@@ -193,13 +188,11 @@ export class PwntoolsDecoder<
     readonly createRuntime: () => Promise<
       Pick<PrivateRuntimeRoot, "path" | "close">
     > = () => PrivateRuntimeRoot.create({ prefix: "rea-artifact-decoder-" }),
-    /** The host the decoder runs on; selects the supported-host gate. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {
     this.identity = profile.identity;
   }
 
-  /** Snapshot one explicit artifact and return complete static observations without launching the selected object as a host process. */
   inspect(
     input: Input,
     options?: ExecutionOptions,
@@ -207,7 +200,6 @@ export class PwntoolsDecoder<
     return this.#enqueue(() => this.#inspect(input, options), options);
   }
 
-  /** Finalize an admitted inspection before publishing its outcome; rejected admission acquires nothing and does not close the provider. */
   inspectAndClose(
     input: Input,
     options?: ExecutionOptions,
@@ -222,7 +214,7 @@ export class PwntoolsDecoder<
     inspect: () => Promise<Result<Report, AnalysisError>>,
     options?: ExecutionOptions,
   ): Promise<Result<Report, AnalysisError>> {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return Promise.resolve(
         err(cancelledBy(this.profile.operation, options?.signal)),
       );
@@ -234,7 +226,7 @@ export class PwntoolsDecoder<
     });
     const operation = this.#tail.then(() => {
       this.#admissions.settle(key, "admitted");
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         return err(cancelledBy(this.profile.operation, options?.signal));
       return this.#closing ? err(this.#closedError()) : inspect();
     });
@@ -291,6 +283,7 @@ export class PwntoolsDecoder<
       | "runtime"
       | "request"
       | undefined;
+    let omittedInputBytes: number | undefined;
     const context = {
       operation: OPERATION,
       providerId: this.identity.id,
@@ -300,6 +293,9 @@ export class PwntoolsDecoder<
       },
       get inputBytesSource() {
         return inputBytesSource;
+      },
+      get omittedInputBytes() {
+        return omittedInputBytes;
       },
     };
     const replySchema = z.discriminatedUnion("ok", [
@@ -311,7 +307,8 @@ export class PwntoolsDecoder<
       z.strictObject({
         ok: z.literal(false),
         reason: z.enum([
-          "format",
+          "malformed",
+          "truncated",
           "unsupported",
           "unsupported-target",
           "unavailable",
@@ -342,7 +339,7 @@ export class PwntoolsDecoder<
         ),
       );
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(OPERATION, options.signal);
       if (!pwntoolsHostSupported(this.host.platform, this.host.architecture)) {
         const requirement = pwntoolsHostRequirement(
@@ -394,6 +391,10 @@ export class PwntoolsDecoder<
           },
         );
       inputBytesSource = inputLimit.source;
+      if (inputLimit.source === "request") {
+        const omitted = pwntoolsInputBytes(environment);
+        omittedInputBytes = omitted.configured ? omitted.bytes : undefined;
+      } else omittedInputBytes = inputLimit.bytes;
       phase = "artifact-read";
       producerLimits = {
         ...resolvePwntoolsLimits(selectedLimits.data, inputLimit.bytes),
@@ -426,9 +427,8 @@ export class PwntoolsDecoder<
           ...(options?.signal === undefined ? {} : { signal: options.signal }),
         });
       } catch (cause: unknown) {
-        // Normalize Node's abort envelope only at the write that produced it.
         if (
-          options?.signal?.aborted === true &&
+          isAborted(options?.signal) &&
           cause !== options.signal.reason &&
           isAbortOf(cause, options.signal)
         )
@@ -501,11 +501,9 @@ export class PwntoolsDecoder<
           if (cleanup !== undefined) bindArtifactFileCleanup(cause, cleanup);
           const primary =
             cause.reason === "cancelled"
-              ? cancelledBy(
-                  OPERATION,
-                  carriedReason(artifactFileCancellationCause(cause)),
-                  { capturedOutput },
-                )
+              ? artifactFileCancellationError(OPERATION, cause, {
+                  capturedOutput,
+                })
               : (cleanup ??
                 new AnalysisOutputError(OPERATION, cause.message, {
                   cause,
@@ -528,17 +526,13 @@ export class PwntoolsDecoder<
           cause instanceof ArtifactReaderFailure &&
           cause.reason === "cancelled"
         ) {
-          const error = cancelledBy(
-            OPERATION,
-            carriedReason(artifactFileCancellationCause(cause)),
-            {
-              capturedOutput,
-              ...(cause instanceof ArtifactReaderFailure &&
-              cause.cleanup !== undefined
-                ? { cleanup: cause.cleanup }
-                : {}),
-            },
-          );
+          const error = artifactFileCancellationError(OPERATION, cause, {
+            capturedOutput,
+            ...(cause instanceof ArtifactReaderFailure &&
+            cause.cleanup !== undefined
+              ? { cleanup: cause.cleanup }
+              : {}),
+          });
           bindArtifactFileCleanup(cause, error);
           throw error;
         }
@@ -562,9 +556,10 @@ export class PwntoolsDecoder<
       }
       if (!reply.ok) {
         if (reply.reason === "unsupported-target")
-          throw new AnalysisUnsupportedTargetError(
+          throw unsupportedTarget(
             OPERATION,
             input.path,
+            this.profile.targetFormat,
             reply.message,
             { capturedOutput },
           );
@@ -576,17 +571,21 @@ export class PwntoolsDecoder<
             reply.reported_limits ?? null,
             {
               capturedOutput,
+              measuredExhaustion: true,
               remediationAction: `Review reported limits and available host memory; allocation failure alone does not prove exhaustion. ${pwntoolsBudgetRecovery(producerLimits)}`,
             },
           );
-        if (reply.reason === "format")
-          throw new AnalysisInputError(OPERATION, { capturedOutput }, [
+        if (reply.reason === "malformed" || reply.reason === "truncated")
+          throw new AnalysisTargetFailureError(
+            OPERATION,
+            input.path,
             {
-              path: ["path"],
-              reason: "invalid_format",
-              message: reply.message,
+              kind: reply.reason,
+              format: this.profile.targetFormat,
+              detail: reply.message,
             },
-          ]);
+            { capturedOutput },
+          );
         if (reply.reason === "unavailable")
           throw pwntoolsUnavailable(
             reply.message,
@@ -669,8 +668,6 @@ export class PwntoolsDecoder<
                 projectAnalysisErrorWithoutCapturedOutput(replyFinalization),
             });
       }
-      // The command owner has exhausted this operation's cleanup attempts.
-      // Keep its resources and do not consume files an unresolved worker may change.
       if (cause instanceof AnalysisError && cause.cleanupIncomplete) {
         if (this.#pendingCleanup !== undefined) {
           this.#pendingCleanup.failure = cause;
@@ -705,27 +702,22 @@ export class PwntoolsDecoder<
         ? result.value.diagnostics
         : result.error.capturedOutput;
     }
-    const cleanup = await this.#completeCleanup(() => this.#retire());
-    if (result.ok && options?.signal?.aborted)
-      result = err(
-        cancelledBy(OPERATION, options.signal, {
-          partialObservation: result.value,
-          capturedOutput: result.value.diagnostics,
-        }),
-      );
-    if (cleanup !== undefined) {
-      const failure = result.ok
-        ? cleanup
-        : analysisErrorWithCleanupDependencies(
-            result.error,
-            cleanup,
-            OPERATION,
-          );
-      if (this.#pendingCleanup !== undefined)
-        this.#pendingCleanup.failure = failure;
-      return err(failure);
-    }
-    return result;
+    const finalized = await runOwned(async () => result, {
+      providerId: this.identity.id,
+      operation: OPERATION,
+      signal: options?.signal,
+      partial: (report) => report,
+      capturedOutput: (report, replacement) =>
+        replacement === "cancellation" ? report.diagnostics : undefined,
+      close: async () => {
+        const cleanup = await this.#completeCleanup(() => this.#retire());
+        if (cleanup !== undefined) throw cleanup;
+      },
+    });
+    const completed = finalizedResult(finalized);
+    if (!completed.ok && this.#pendingCleanup !== undefined)
+      this.#pendingCleanup.failure = completed.error;
+    return completed;
   }
 
   async #runCommand(
@@ -734,7 +726,6 @@ export class PwntoolsDecoder<
     options: ExecutionOptions | undefined,
     failure: (cause: unknown) => AnalysisError,
   ): Promise<ProviderProcessSnapshot> {
-    // A runtime is registered before either decoder stage may acquire a process.
     const pending = this.#pendingCleanup;
     if (pending === undefined)
       throw invariantViolation("Decoder command requires an owned runtime.");
@@ -744,9 +735,6 @@ export class PwntoolsDecoder<
         await runOwnedCommand(
           {
             ...spawn,
-            // Every decoder stage can replace its launcher through exec,
-            // including the optional Python-to-GDB handoff. Preserve explicit
-            // pins; otherwise keep parent/group/run-token proof across exec.
             expectedCommand: spawn.expectedCommand ?? null,
           },
           {
@@ -783,7 +771,6 @@ export class PwntoolsDecoder<
     const cleanup = await this.#completeCleanup(() => this.#retireProcess());
     if (cleanup !== undefined) {
       if (outcome.ok) throw cleanup;
-      // Until retirement succeeds, resource-limit markers remain unverified.
       const primary = failure(outcome.error);
       throw analysisErrorWithCleanupDependencies(
         primary,
@@ -795,7 +782,6 @@ export class PwntoolsDecoder<
     return outcome.value;
   }
 
-  /** Drain the running inspection, reject queued acquisition, and retry retained processes before deleting their files. */
   close(): Promise<void> {
     this.#closing = true;
     this.#closePromise ??= this.#tail
@@ -936,7 +922,6 @@ export class PwntoolsDecoder<
             this.profile.operation,
           );
     }
-    // Retained descriptors still own local evidence under this root.
     if (failure !== undefined) return failure;
     const pending = this.#pendingCleanup;
     if (pending?.root !== undefined) {

@@ -23,6 +23,38 @@ const files = new Map(
 );
 const jsonDocuments = new JavaScriptJsonDocuments();
 
+it.each(["exports", "imports"] as const)(
+  "retains above-root traversal assembled by a package %s pattern",
+  (mapKind) => {
+    const packageFiles = new Map<string, JavaScriptArtifactFile>(files);
+    packageFiles.set("package.json", {
+      ...files.get("app/main.mjs")!,
+      path: "package.json",
+      kind: "package-json",
+      text: {
+        included: true,
+        value: JSON.stringify({
+          name: "fixture",
+          [mapKind]: {
+            [mapKind === "exports" ? "./*" : "#*"]:
+              "./.%*/rea-artifact/shared/window.cjs",
+          },
+        }),
+      },
+    });
+    expect(
+      resolveArtifactPathByContext({
+        declaredPath: mapKind === "exports" ? "fixture/2e" : "#2e",
+        sourcePath: "app/main.mjs",
+        context: "module-specifier",
+        moduleKind: "import",
+        files: packageFiles,
+        jsonDocuments: new JavaScriptJsonDocuments(),
+      }),
+    ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+  },
+);
+
 it.each([
   "../../rea-artifact/shared/window.cjs",
   "../%2e%2e/rea-artifact/shared/window.cjs",
@@ -31,8 +63,6 @@ it.each([
 ])(
   "retains above-root traversal before synthetic URL normalization: %s",
   (declaredPath) => {
-    const actual = new URL(declaredPath, "file:///selected-root/app/main.mjs");
-    expect(actual.pathname.startsWith("/selected-root/")).toBe(false);
     expect(
       resolveArtifactPathByContext({
         declaredPath,
@@ -55,8 +85,6 @@ it.each([
 ])(
   "retains an inside-root URL without banning synthetic-looking names: %s",
   (declaredPath, target) => {
-    const actual = new URL(declaredPath, "file:///selected-root/app/main.mjs");
-    expect(actual.pathname).toBe(`/selected-root/${target}`);
     expect(
       resolveArtifactPathByContext({
         declaredPath,

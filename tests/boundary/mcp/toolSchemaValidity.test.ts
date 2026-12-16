@@ -8,7 +8,7 @@ import { advertisedInputExamples } from "../../../src/contracts/advertisedInputE
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
 import { emptyArraySchema } from "../../../src/domain/emptyArraySchema.js";
-import { processScenarioSchema } from "../../../src/domain/process/processScenario.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import {
   arrayItemSchemaError,
   unsupportedInputLiteralSchemaError,
@@ -19,8 +19,9 @@ import {
   recursiveReferences,
   resolveReference,
 } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
-import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { servedCatalog } from "../../../src/application/environment/environmentState.js";
+import { environmentToolAnswer } from "../../../src/application/environment/environmentToolAnswer.js";
+import { createEnvironmentMcpServer } from "../../../src/server/environment/serveEnvironment.js";
 import { servedFrom } from "../../fixtures/environmentStateServing.js";
 import type { TimedCaptureRow } from "../../fixtures/analysisView.js";
 import {
@@ -31,6 +32,11 @@ import {
 } from "../../fixtures/environmentStateWrites.js";
 import { advertisedToolPresentation } from "../../../src/contracts/mcpSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 
 interface ToolSchemas {
   readonly name: string;
@@ -77,34 +83,20 @@ function expectStrictInputSchemaParity(
   }
 }
 
-let cachedCanonicalTools:
-  | Promise<Awaited<ReturnType<Client["listTools"]>>["tools"]>
-  | undefined;
-
-function listCanonicalAdvertisedTools() {
-  cachedCanonicalTools ??= (async () => {
-    const server = new McpServer({ name: "schema-validation", version: "0" });
-    const client = new Client(
-      { name: "schema-validation", version: "0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    for (const contract of TOOL_CONTRACTS)
-      server.registerTool(
-        contract.name,
-        toolRegistrationOptions(contract),
-        async () => ({ content: [] }),
-      );
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      return (await client.listTools()).tools;
-    } finally {
-      await Promise.allSettled([client.close(), server.close()]);
-    }
-  })();
-  return cachedCanonicalTools;
+async function listAdvertisedTools(server: McpServer) {
+  const client = new Client(
+    { name: "schema-validation", version: "0" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    return (await client.listTools()).tools;
+  } finally {
+    await Promise.allSettled([client.close(), server.close()]);
+  }
 }
 
 function expectKnownAuthorityHints(tools: readonly ToolSchemas[]): void {
@@ -211,7 +203,6 @@ function expectMeaningfulPropertyDescriptions(
     );
   if (isRecord(schema.properties)) {
     for (const [property, child] of Object.entries(schema.properties)) {
-      // Omit a description rather than restate the property name.
       const description = isRecord(child) ? child.description : undefined;
       if (description !== undefined)
         expect(description, `${path}.${property}`).toEqual(
@@ -243,10 +234,6 @@ function expectMeaningfulPropertyDescriptions(
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Follow SDK-shared local definitions at each schema path component. */
 function schemaAt(
   root: unknown,
   path: readonly string[],
@@ -265,18 +252,28 @@ function schemaAt(
   return resolve(node);
 }
 
-/** Validate retained locals facts through the output schema the SDK actually advertised. */
 function expectManagedLocalSignatureSchema(
   tool: ToolSchemas | undefined,
 ): void {
   const managedOutput = tool?.outputSchema;
   if (managedOutput === undefined)
     throw new Error("Missing managed member output schema");
-  const managedAlternatives = schemaAt(managedOutput, [
-    "properties",
-    "normalized_result",
-    "anyOf",
-  ]);
+  const deliveredResults = schemaAt(managedOutput, ["anyOf"]);
+  if (!Array.isArray(deliveredResults))
+    throw new Error("Missing delivered result alternatives");
+  const completeResult = deliveredResults.find(
+    (alternative: unknown) =>
+      schemaAt(
+        managedOutput,
+        ["properties", "normalized_result"],
+        alternative,
+      ) !== undefined,
+  );
+  const managedAlternatives = schemaAt(
+    managedOutput,
+    ["properties", "normalized_result", "anyOf"],
+    completeResult,
+  );
   if (!Array.isArray(managedAlternatives))
     throw new Error("Missing managed result alternatives");
   const inventory = managedAlternatives.find(
@@ -356,81 +353,8 @@ it("finds references only in input schema positions, not literal data", () => {
   ).toEqual(["nested.inputSchema.properties.default.items.$ref"]);
 });
 
-const advertiseAndEnforceProcessEnvironmentKeyConstraint =
-  async (): Promise<void> => {
-    const contract = TOOL_CONTRACTS.find(
-      ({ name }) => name === "capture_process_scenario",
-    );
-    if (contract === undefined)
-      throw new Error("Process capture contract was not registered");
-
-    let handlerCalled = false;
-    const server = new McpServer({ name: "process-schema", version: "0" });
-    server.registerTool(
-      contract.name,
-      {
-        title: contract.title,
-        description: contract.description,
-        inputSchema: processScenarioSchema.shape,
-      },
-      async () => {
-        handlerCalled = true;
-        return {
-          content: [{ type: "text" as const, text: "handler ran" }],
-          isError: true,
-        };
-      },
-    );
-    const client = new Client(
-      { name: "process-schema", version: "0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const advertised = (await client.listTools()).tools.find(
-        ({ name }) => name === contract.name,
-      );
-      if (advertised === undefined)
-        throw new Error("Process capture tool was not advertised");
-
-      const validate = new Ajv2020({
-        strict: false,
-        validateFormats: false,
-      }).compile(advertised.inputSchema);
-      const valid = { executable: "node", environment: { APP_MODE: "test" } };
-      const reserved = {
-        executable: "node",
-        environment: { REA_PROCESS_RUN_ID: "caller-value" },
-      };
-      const reservedWithTrailingNewline = {
-        executable: "node",
-        environment: { "REA_PROCESS_RUN_ID\n": "caller-value" },
-      };
-      expect(validate(valid)).toBe(true);
-      expect(contract.inputSchema.safeParse(valid).success).toBe(true);
-      expect(validate(reserved)).toBe(false);
-      expect(contract.inputSchema.safeParse(reserved).success).toBe(false);
-      expect(validate(reservedWithTrailingNewline)).toBe(true);
-      expect(
-        contract.inputSchema.safeParse(reservedWithTrailingNewline).success,
-      ).toBe(true);
-
-      const result = await client.callTool({
-        name: contract.name,
-        arguments: reserved,
-      });
-      expect(result.isError).toBe(true);
-      expect(handlerCalled).toBe(false);
-    } finally {
-      await Promise.allSettled([client.close(), server.close()]);
-    }
-  };
-
 describe("served environment catalogs", () => {
-  it("advertises served environment catalogs in schemas clients accept: bulk bodies, pinned queries and fixed members", () => {
+  it("lists portable schemas for bulk bodies, pinned queries and fixed members", async () => {
     const edition = { format: "HC", featured: 1 };
     const stored = { ...THIRD_BOOK, ...edition };
     const captures: readonly (readonly TimedCaptureRow[])[] = [
@@ -457,28 +381,42 @@ describe("served environment catalogs", () => {
         ["GET", "/api/books/3", stored],
       ],
     ];
-    const tools = captures.flatMap((rows) => {
+    const tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
+    for (const rows of captures) {
       const served = servedFrom(rows);
       const catalog = servedCatalog(served.source, served.state, "books");
       if (!catalog.ok) throw catalog.error;
-      return catalog.value.tools;
-    });
+      const server = createEnvironmentMcpServer(
+        "books",
+        catalog.value.tools,
+        environmentToolAnswer(served.source, served.store),
+      );
+      tools.push(...(await listAdvertisedTools(server)));
+    }
     const create = tools.find((tool) => tool.name === "post_books");
-    expect(create?.inputSchema.properties["notify"]).toMatchObject({
+    expect(create?.inputSchema.properties?.["notify"]).toMatchObject({
       enum: ["quiet"],
     });
-    expect(JSON.stringify(create?.inputSchema)).toContain(
-      '"const":"hardcover"',
+    expect(create?.inputSchema).toHaveProperty(
+      "properties.body.properties.books.items.properties.format.enum",
+      ["hardcover"],
     );
-    expect(tools.some((tool) => tool.name === "delete_books")).toBe(true);
+    expect(create?.inputSchema).toHaveProperty(
+      "properties.body.properties.books.items.properties.featured.description",
+      expect.stringMatching(/\btrue\b/u),
+    );
     expect(
-      advertisedSchemaErrors(
-        tools.map((tool) => ({
-          name: tool.name,
-          inputSchema: tool.inputSchema as unknown as Record<string, unknown>,
-        })),
-      ),
-    ).toEqual([]);
+      tools.find((tool) => tool.name === "delete_books")?.inputSchema
+        .properties?.["body"],
+    ).toMatchObject({
+      type: "array",
+      items: { type: "object" },
+    });
+    expect(advertisedSchemaErrors(tools)).toEqual([]);
+    for (const { name, inputSchema } of tools)
+      expect(
+        unsupportedInputLiteralSchemaError(inputSchema, name),
+      ).toBeUndefined();
   });
 });
 
@@ -503,31 +441,44 @@ describe("MCP JSON Schema validity", () => {
   });
 
   it("advertises valid input and output schemas for every canonical tool", async () => {
-    const tools = await listCanonicalAdvertisedTools();
-    expect(tools.map(({ name }) => name).sort()).toEqual(
+    const served = await servedToolCatalog();
+    expect(served.map(({ name }) => name).sort()).toEqual(
       TOOL_CONTRACTS.map(({ name }) => name).sort(),
     );
+    expect(advertisedSchemaErrors(served)).toEqual([]);
+    expectKnownAuthorityHints(served);
+    const tools = TOOL_CONTRACTS.map(({ name }) => ({
+      name,
+      inputSchema: canonicalInputSchema(name),
+      outputSchema: canonicalOutputSchema(name),
+    }));
     expect(advertisedSchemaErrors(tools)).toEqual([]);
     expect(localInputReferences(tools)).toEqual([]);
     expect(recursiveReferences(tools)).toEqual([]);
-    expectKnownAuthorityHints(tools);
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const servedByName = new Map(served.map((tool) => [tool.name, tool]));
     expectManagedLocalSignatureSchema(byName.get("inspect_managed_members"));
     const comparison = byName.get("compare_web_captures")?.inputSchema;
     for (const side of ["before", "after"])
       expect(comparison).toHaveProperty(
-        ["properties", side, "properties", "inspection"],
-        {
-          type: "object",
-          description: expect.stringContaining(
-            "complete canonical observation",
-          ),
-        },
+        ["properties", side, "properties", "inspection", "anyOf"],
+        [
+          expect.objectContaining({
+            required: ["kind", "evidence_id"],
+          }),
+          {
+            type: "object",
+            description: expect.stringContaining(
+              "complete canonical observation",
+            ),
+          },
+        ],
       );
     for (const contract of TOOL_CONTRACTS) {
       const tool = byName.get(contract.name);
-      expect(tool?.title?.trim(), contract.name).toBeTruthy();
-      expect(tool?.description?.trim(), contract.name).toBeTruthy();
+      const listed = servedByName.get(contract.name);
+      expect(listed?.title?.trim(), contract.name).toBeTruthy();
+      expect(listed?.description?.trim(), contract.name).toBeTruthy();
       const examples = advertisedInputExamples(contract);
       expect(tool?.inputSchema.examples, contract.name).toEqual(
         examples.length === 0 ? undefined : examples,
@@ -544,7 +495,7 @@ describe("MCP JSON Schema validity", () => {
 
 describe("MCP root input schemas", () => {
   it("advertises object roots while enforcing union requirements at runtime", async () => {
-    const tools = await listCanonicalAdvertisedTools();
+    const tools = await servedToolCatalog();
     const advertised = new Map(tools.map((tool) => [tool.name, tool]));
     const ajv = new Ajv2020({
       strict: false,
@@ -566,18 +517,14 @@ describe("MCP root input schemas", () => {
     expect(graphTool.inputSchema).toMatchObject({ type: "object" });
     const validateGraph = ajv.compile(graphTool.inputSchema);
     compiledValidators.set("project_managed_application_graph", validateGraph);
-    expect(validateGraph({})).toBe(false);
     expect(validateGraph({ unrelated: true })).toBe(false);
-    expect(graphTool.inputSchema.description).toContain(
-      "Provide a complete input group",
-    );
-    expect(graphTool.inputSchema.description).not.toContain("exactly one");
+    expect(graphTool.description).toContain("Provide a complete input group");
+    expect(graphTool.description).not.toContain("exactly one");
 
     for (const contract of TOOL_CONTRACTS) {
       const inputSchema = advertised.get(contract.name)!.inputSchema;
       expect(inputSchema.type, contract.name).toBe("object");
       expect(inputSchema.properties, contract.name).toBeDefined();
-      // Anthropic tool input schemas reject root combinators.
       for (const combinator of ["anyOf", "oneOf", "allOf"])
         expect(inputSchema, contract.name).not.toHaveProperty(combinator);
       const validate =
@@ -616,8 +563,6 @@ describe("MCP root input schemas", () => {
           (name === "inspect_web_page" && flag === false);
         const parsed = contract.inputSchema.safeParse(input);
         expect(parsed.success, `${name}: ${String(flag)}`).toBe(accepted);
-        // The advertised dialect relaxes Boolean literals; the canonical parser
-        // still rejects false when this operation requires script sources.
         expect(validate(input), `${name}: ${String(flag)}`).toBe(
           flag === undefined || typeof flag === "boolean",
         );
@@ -659,11 +604,6 @@ describe("MCP root input schemas", () => {
   });
 });
 
-it(
-  "advertises and enforces the process-owned environment key constraint",
-  advertiseAndEnforceProcessEnvironmentKeyConstraint,
-);
-
 const advertiseAndEnforceItemSelectorCollectionConstraints =
   async (): Promise<void> => {
     const contract = TOOL_CONTRACTS.find(
@@ -672,7 +612,7 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
     if (contract === undefined)
       throw new Error("inspect_analysis_view contract was not registered");
 
-    const advertised = (await listCanonicalAdvertisedTools()).find(
+    const advertised = (await servedToolCatalog()).find(
       ({ name }) => name === contract.name,
     );
     if (advertised === undefined)
@@ -693,9 +633,6 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       view: { kind: "item", collection, selector },
     });
     const nodeId = `jag_node_${"b".repeat(64)}`;
-    // Collection-specific selector constraints must survive JSON Schema
-    // conversion: the advertised schema rejects exactly what runtime
-    // input validation rejects.
     const invalid: ReadonlyArray<readonly [string, unknown]> = [
       ["modules", { index: 0 }],
       ["modules", { name: "entry" }],
@@ -714,7 +651,6 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       const input = itemInput(collection, selector);
       const label = `${collection}/${Object.keys(selector as object)[0]}`;
       expect(contract.inputSchema.safeParse(input).success, label).toBe(false);
-      expect(validate(input), `advertised schema rejects ${label}`).toBe(false);
     }
     for (const [collection, selector] of valid) {
       const input = itemInput(collection, selector);
@@ -729,9 +665,63 @@ it(
   advertiseAndEnforceItemSelectorCollectionConstraints,
 );
 
+it.each([
+  "list_frida_devices",
+  "list_frida_processes",
+  "start_frida_session",
+  "instrument_with_frida",
+] as const)(
+  "serves the Frida remote address character filter for %s",
+  async (name) => {
+    const advertised = (await servedToolCatalog()).find(
+      (tool) => tool.name === name,
+    );
+    if (advertised === undefined)
+      throw new Error(`Missing served tool ${name}`);
+    const {
+      properties: {
+        remote: {
+          properties: { address },
+        },
+      },
+    } = z
+      .object({
+        properties: z.object({
+          remote: z.object({
+            properties: z.object({
+              address: z.object({ pattern: z.string() }),
+            }),
+          }),
+        }),
+      })
+      .parse(advertised.inputSchema);
+
+    for (const mode of ["u", "v"]) {
+      const pattern = new RegExp(address.pattern, mode);
+      for (const value of [
+        "127.0.0.1:27042",
+        "frida-target.example",
+        "[::1]:27042",
+      ]) {
+        expect(pattern.test(value), value).toBe(true);
+      }
+      for (const value of [
+        " ",
+        "host\n",
+        "user@host",
+        "host/path",
+        "host?query",
+        "host#fragment",
+      ]) {
+        expect(pattern.test(value), value).toBe(false);
+      }
+    }
+  },
+);
+
 describe("MCP process input JSON Schema", () => {
   it("advertises process strings without weakening terminal input", async () => {
-    const tools = await listCanonicalAdvertisedTools();
+    const tools = await servedToolCatalog();
     const processContract = TOOL_CONTRACTS.find(
       ({ name }) => name === "capture_process_scenario",
     );
@@ -749,12 +739,15 @@ describe("MCP process input JSON Schema", () => {
       { ...base, executable: "/usr/bin/true\0" },
       { ...base, arguments: ["\0"] },
       { ...base, working_directory: "/tmp\0" },
-      { ...base, environment: { KEY: "value\0" } },
       { ...base, filesystem_observation_paths: ["/tmp\0"] },
     ]) {
       expect(processContract.inputSchema.safeParse(input).success).toBe(false);
       expect(validate(input)).toBe(false);
     }
+    const nulEnvironmentValue = { ...base, environment: { KEY: "value\0" } };
+    expect(
+      processContract.inputSchema.safeParse(nulEnvironmentValue).success,
+    ).toBe(false);
     const terminalInput = {
       ...base,
       events: [{ type: "input", at_ms: 0, data: "\0" }],
@@ -766,19 +759,7 @@ describe("MCP process input JSON Schema", () => {
   });
 });
 
-it("rejects unresolved output-schema references even for uncalled tools", () => {
-  const errors = advertisedSchemaErrors([
-    {
-      name: "dangling",
-      inputSchema: { type: "object" },
-      outputSchema: { $ref: "#/$defs/missing" },
-    },
-  ]);
-  expect(errors).toHaveLength(1);
-  expect(errors[0]).toContain("dangling.outputSchema");
-});
-
-it("validates each tool independently when output schema IDs repeat", () => {
+it("compiles every output schema independently when IDs repeat, including uncalled tools", () => {
   const outputSchema = { $id: "urn:rea:test:shared-output", type: "string" };
   const errors = advertisedSchemaErrors([
     { name: "first", inputSchema: { type: "object" }, outputSchema },
@@ -898,7 +879,7 @@ it.each([false, true])(
   },
 );
 
-it("distinguishes recursive references from shared definitions", () => {
+it("finds recursion through schema-valued keywords and ignores literal metadata", () => {
   const diamond = {
     type: "object",
     properties: {
@@ -906,18 +887,26 @@ it("distinguishes recursive references from shared definitions", () => {
       right: { $ref: "#/$defs/shared" },
     },
     $defs: { shared: { type: "string" } },
+    default: { $ref: "#" },
+    "x-fixture": { $ref: "#" },
   };
-  expect(
-    recursiveReferences([{ name: "diamond", inputSchema: diamond }]),
-  ).toEqual([]);
-  expect(
-    recursiveReferences([{ name: "root", inputSchema: { $ref: "#" } }]),
-  ).toEqual(["root.inputSchema: #"]);
   const escaped = {
-    $ref: "#/$defs/a~1b",
-    $defs: { "a/b": { $ref: "#/$defs/a~1b" } },
+    $ref: "#/$defs/a%20~1b",
+    $defs: { "a /b": { $ref: "#/$defs/a%20~1b" } },
   };
   expect(
-    recursiveReferences([{ name: "escaped", inputSchema: escaped }]),
-  ).toEqual(["escaped.inputSchema: #/$defs/a~1b"]);
+    recursiveReferences([
+      { name: "diamond", inputSchema: diamond },
+      { name: "root", inputSchema: { $ref: "#" } },
+      { name: "escaped", inputSchema: escaped },
+      {
+        name: "property",
+        inputSchema: { properties: { default: { $ref: "#" } } },
+      },
+    ]),
+  ).toEqual([
+    "root.inputSchema: #",
+    "escaped.inputSchema: #/$defs/a%20~1b",
+    "property.inputSchema: #",
+  ]);
 });

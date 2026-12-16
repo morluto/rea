@@ -16,6 +16,8 @@ import {
   androidJniReportSchema,
 } from "./androidJniBindings.js";
 import { androidJniViewRequestSchema } from "./androidJniQuery.js";
+import { androidReferencesViewSchema } from "./androidReferencesQuery.js";
+import { androidClassViewRequestSchema } from "./androidClassQuery.js";
 
 const target = {
   path: localPathStringSchema.describe(
@@ -34,7 +36,8 @@ const mappingPath = {
     ),
 };
 
-/** Caller intent for static Android inspection, independent of its engine. */
+export const ANDROID_CLASS_SEARCH_PAGE = 256;
+
 export const androidInputSchemas = {
   inspect_android_package: z.strictObject(target),
   inspect_android_jni_bindings: androidJniSelectionSchema.extend(target),
@@ -43,6 +46,18 @@ export const androidInputSchemas = {
     query: z
       .string()
       .describe("Case-sensitive class-name substring; empty lists all classes"),
+    limit: z
+      .int()
+      .positive()
+      .default(ANDROID_CLASS_SEARCH_PAGE)
+      .describe(
+        `Maximum number of matching class names to return (default ${String(ANDROID_CLASS_SEARCH_PAGE)}); next_offset starts the next page`,
+      ),
+    offset: z
+      .int()
+      .nonnegative()
+      .optional()
+      .describe("Zero-based starting match index; defaults to 0"),
   }),
   inspect_android_class: z.strictObject({ ...classTarget, ...mappingPath }),
   inspect_android_method: z.strictObject({
@@ -79,7 +94,6 @@ export const androidInputSchemas = {
   }),
 } as const;
 
-/** Optional retained delivery is separate from the engine's APK request. */
 export const androidPackageInspectionInputSchema =
   androidInputSchemas.inspect_android_package
     .extend({
@@ -88,17 +102,26 @@ export const androidPackageInspectionInputSchema =
     })
     .superRefine(validateAndroidPackageDelivery);
 
-/** Delivery is an adapter/application choice, never a provider analysis option. */
 export const androidSymbolInspectionInputSchemas = {
-  inspect_android_class: androidInputSchemas.inspect_android_class.extend({
-    detail: z.enum(["complete", "summary"]).optional(),
-  }),
+  inspect_android_class: androidInputSchemas.inspect_android_class
+    .extend({
+      detail: z.enum(["complete", "summary"]).optional(),
+      view: androidClassViewRequestSchema.optional(),
+    })
+    .superRefine(validateAndroidPackageDelivery),
   inspect_android_method: androidInputSchemas.inspect_android_method.extend({
     detail: z.enum(["complete", "summary"]).optional(),
   }),
 } as const;
 
-/** JNI selection changes analysis; delivery only selects retained views. */
+export const androidReferencesInspectionInputSchema =
+  androidInputSchemas.trace_android_references
+    .extend({
+      detail: z.enum(["complete", "summary"]).optional(),
+      view: androidReferencesViewSchema.optional(),
+    })
+    .superRefine(validateAndroidPackageDelivery);
+
 export const androidJniInspectionInputSchema =
   androidInputSchemas.inspect_android_jni_bindings
     .extend({
@@ -107,9 +130,7 @@ export const androidJniInspectionInputSchema =
     })
     .superRefine(validateAndroidPackageDelivery);
 
-/** Supported static Android operations. */
 export type AndroidOperation = keyof typeof androidInputSchemas;
-/** Validated Android requests carry their selected operation. */
 export type AndroidRequest = {
   [Name in AndroidOperation]: {
     operation: Name;
@@ -117,7 +138,6 @@ export type AndroidRequest = {
   };
 }[AndroidOperation];
 
-/** Validate operation and input together so their types remain correlated. */
 export const androidRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_android_jni_bindings"),
@@ -158,7 +178,6 @@ const integral = <Type extends string>(type: Type, min: number, max: number) =>
   });
 const LONG_MIN = -(2n ** 63n);
 const LONG_MAX = 2n ** 63n - 1n;
-/** Finite text must name a value of the given width; only zero text may round to zero. */
 const floating = <Type extends "float" | "double">(
   type: Type,
   round: (value: number) => number,
@@ -177,7 +196,6 @@ const floating = <Type extends "float" | "double">(
         );
       }),
   });
-/** A static final field's DEX static value; wide and floating values keep Java text. */
 export const dexStaticValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("boolean"), value: z.boolean() }),
   integral("byte", -128, 127),
@@ -206,7 +224,6 @@ const method = z.strictObject({
   is_constructor: z.boolean(),
   dex_descriptor: dexDescriptorSchema,
 });
-/** Exact member selector shared with follow-up APK method inspection. */
 export const androidMethodSelectorSchema = z.strictObject({
   class_name: z.string().min(1),
   method_name: z.string().min(1),
@@ -222,7 +239,14 @@ const engine = z.strictObject({
 });
 const common = { engine };
 
-/** Portable observations with explicit decompiler and identity limitations. */
+const methodInspectionIdentity = {
+  ...common,
+  class_name: z.string(),
+  method,
+  overload_count: z.int().positive(),
+  mapping: androidMappingReportSchema.exactOptional(),
+};
+
 export const androidResultSchemas = {
   inspect_android_jni_bindings: androidJniReportSchema.extend(common),
   inspect_android_package: z.strictObject({
@@ -244,13 +268,20 @@ export const androidResultSchemas = {
     query: z.string(),
     total_classes: z.int().nonnegative(),
     matches: z.array(z.string()),
+    next_offset: z
+      .int()
+      .nonnegative()
+      .nullable()
+      .describe(
+        "Offset of the next page of matches; null when no match follows this page",
+      ),
     duplicate_names: z.array(
       z.strictObject({
         name: z.string(),
         occurrences: z.int().min(2),
       }),
     ),
-    coverage: z.literal("complete"),
+    coverage: knownCoverageStatusSchema,
   }),
   inspect_android_class: z.strictObject({
     ...common,
@@ -260,29 +291,34 @@ export const androidResultSchemas = {
       z.strictObject({
         name: z.string(),
         reported_type: z.string(),
-        /** Null unless a static final field encodes a supported non-null value; initializers are not applied. */
         dex_static_value: dexStaticValueSchema.nullable(),
       }),
     ),
     inner_classes: z.array(z.string()),
     mapping: androidMappingReportSchema.exactOptional(),
   }),
-  inspect_android_method: z.strictObject({
-    ...common,
-    class_name: z.string(),
-    method: method,
-    overload_count: z.int().positive(),
-    representation: z.enum(["java", "smali"]),
-    body_status: z.enum(["available", "not_available"]),
-    fell_back: z.boolean(),
-    markers: z.array(z.string()),
-    source: textCoverage,
-    mapping: androidMappingReportSchema.exactOptional(),
-  }),
+  inspect_android_method: z.union([
+    z.strictObject({
+      ...methodInspectionIdentity,
+      representation: z.enum(["java", "smali"]),
+      body_status: z.enum(["available", "not_available"]),
+      fell_back: z.boolean(),
+      markers: z.array(z.string()),
+      source: textCoverage,
+    }),
+    z.strictObject({
+      ...methodInspectionIdentity,
+      representation: z.null(),
+      body_status: z.literal("not_available"),
+      body_unavailable_reason: z.string().min(1),
+      fell_back: z.literal(false),
+      markers: z.array(z.string()),
+      source: z.null(),
+    }),
+  ]),
   trace_android_references: z.strictObject({
     ...common,
     target_definition: z.enum(["defined", "external"]),
-    /** External results inventory directly encoded invokes, not reflection or dispatch. */
     reference_scope: z.literal("direct_dex_invokes").exactOptional(),
     class_name: z.string(),
     method_name: z.string().nullable(),
@@ -290,7 +326,6 @@ export const androidResultSchemas = {
     reported_signature: z.string().nullable(),
     dex_descriptor: dexDescriptorSchema.nullable(),
     total: z.int().nonnegative(),
-    /** Position coverage is separate from the complete using-node inventory. */
     direct_invokes_coverage: z.strictObject({
       complete_using_nodes: z.int().nonnegative(),
       partial_using_nodes: z.int().nonnegative(),
@@ -306,11 +341,8 @@ export const androidResultSchemas = {
         top_class: z.string(),
         source_line: z.null(),
         dex_offset: z.null(),
-        /** An explicit follow-up selector accepted by inspect_android_method. */
         source_selector: androidMethodSelectorSchema.exactOptional(),
-        /** false means transport-bounded instruction evidence; null is unknown. */
         direct_invokes_exhaustive: z.boolean().nullable(),
-        /** Raw direct invoke instructions inside this using node, when available. */
         direct_invokes: z
           .array(
             z.strictObject({

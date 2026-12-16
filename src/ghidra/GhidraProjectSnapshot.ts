@@ -1,10 +1,14 @@
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
+import {
+  copyGhidraRegularFile,
+  updateGhidraRegularFileHash,
+  ghidraFileDialect,
+} from "./GhidraFileArtifacts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { createHash } from "node:crypto";
-import { cp, lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -20,10 +24,6 @@ import {
   assertArtifactReadActive,
   withArtifactRegularFile,
 } from "../resources/index.js";
-import {
-  sameRegularFileState,
-  RegularFileChangedError,
-} from "../filesystem/RegularFile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { AnalysisArtifactChangedError } from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -31,11 +31,9 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { GhidraProjectSelection } from "../config/ghidraExistingProject.js";
 import { ghidraProgramNameSchema } from "../config/ghidraExistingProject.js";
 
-/** Reason for a selected project whose content no longer matches its committed profile. */
 const GHIDRA_PROJECT_PROFILE_MISMATCH =
   "Selected Ghidra project content no longer matches the profile committed by open_binary; when it changed is not established";
 
-/** Classify file cancellation/cleanup before the generic provider boundary. */
 const projectFileOperation = async <Value>(
   path: string,
   operation: string,
@@ -52,7 +50,6 @@ const projectFileOperation = async <Value>(
   }
 };
 
-/** The selected project content, committed before provider or snapshot admission. */
 export const ghidraProjectCommitmentSchema = z.strictObject({
   configured_path: z.string().refine(isAbsolute),
   project_path: z.string().refine(isAbsolute),
@@ -100,7 +97,6 @@ const validateProject = async (root: string, name: string): Promise<void> => {
     );
 };
 
-/** One sorted traversal owns the exact selected pair; unrelated sibling projects are ignored. */
 const visitProject = async (
   root: string,
   name: string,
@@ -124,7 +120,6 @@ const visitProject = async (
   for (const entry of entriesFor(name)) await walk(entry);
 };
 
-/** Streaming SHA-256 bounds content buffers to 64 KiB and retains failed descriptor cleanup. */
 export const fingerprintGhidraProject = async (
   root: string,
   name: string,
@@ -151,22 +146,15 @@ export const fingerprintGhidraProject = async (
         file,
         resources,
         signal,
-        async ({ handle, initial }) => {
-          hash.update(String(initial.size) + "\n");
-          for (let offset = 0; offset < initial.size;) {
-            assertArtifactReadActive(signal);
-            const { bytesRead } = await handle.read(
-              buffer,
-              0,
-              Math.min(buffer.length, initial.size - offset),
-              offset,
-            );
-            if (bytesRead === 0) throw new RegularFileChangedError(file);
-            hash.update(buffer.subarray(0, bytesRead));
-            offset += bytesRead;
-          }
-          if (!sameRegularFileState(initial, await handle.stat()))
-            throw new RegularFileChangedError(file);
+        async (descriptor) => {
+          hash.update(String(descriptor.initial.size) + "\n");
+          await updateGhidraRegularFileHash(
+            descriptor,
+            file,
+            hash,
+            buffer,
+            signal,
+          );
         },
       );
     },
@@ -186,9 +174,6 @@ export const resolveGhidraProject = async (
     "resolve_analysis_profile",
     async () => {
       assertArtifactReadActive(signal);
-      // Admit the caller's exact marker before canonicalizing its parent.
-      // Darwin realpath(file/..) can succeed despite native lookup rejecting
-      // that traversal; hashing the canonical sibling would select a new input.
       const marker = await lstat(selection.path).catch(absentProjectEntry);
       if (marker === undefined)
         throw selectionFailure(
@@ -240,24 +225,24 @@ const pathsOverlap = (first: string, second: string): boolean => {
   return contains(first, second) || contains(second, first);
 };
 
-/** Never open the caller project itself. Copy only the selected pair, then revalidate its committed content. */
+const COPY_BUFFER_BYTES = 256 * 1024;
+
 export const copyExistingGhidraProject = async (
   sourcePath: string,
   destinationRoot: string,
-  options: {
+  {
+    signal,
+    projectName,
+    expectedSha256,
+    resources,
+  }: {
     readonly signal?: AbortSignal | undefined;
-    readonly projectName?: string | undefined;
-    readonly expectedSha256?: string | undefined;
-    readonly resources?: ArtifactResourceScope | undefined;
-  } = {},
+    readonly projectName: string;
+    readonly expectedSha256: string;
+    readonly resources: ArtifactResourceScope;
+  },
 ): Promise<void> => {
   return projectFileOperation(sourcePath, "open_binary", async () => {
-    const {
-      signal,
-      projectName = "rea-project",
-      expectedSha256,
-      resources,
-    } = options;
     assertArtifactReadActive(signal);
     const source = await realpath(sourcePath).catch(absentProjectEntry);
     const runtime =
@@ -277,42 +262,43 @@ export const copyExistingGhidraProject = async (
         `Existing Ghidra project directory does not exist: ${sourcePath}`,
       );
     await validateProject(source, projectName);
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(COPY_BUFFER_BYTES);
     await visitProject(
       source,
       projectName,
       async (path, directory) => {
+        hash.update(
+          JSON.stringify([
+            path.split(sep).join("/"),
+            directory ? "directory" : "file",
+          ]) + "\n",
+        );
         const destination = join(destinationRoot, path);
         if (directory) await mkdir(destination, { mode: 0o700 });
         else
-          await cp(join(source, path), destination, {
-            dereference: true,
-            errorOnExist: true,
-            force: false,
-          });
+          await copyGhidraRegularFile(
+            join(source, path),
+            destination,
+            resources,
+            {
+              signal,
+              buffer,
+              hash,
+              onOpenedSource: (initialSize) => {
+                hash.update(`${String(initialSize)}\n`);
+              },
+            },
+          );
         assertArtifactReadActive(signal);
       },
       signal,
     );
-    if (expectedSha256 !== undefined) {
-      if (resources === undefined)
-        throw selectionFailure(
-          "Existing project verification requires an owned resource scope.",
-        );
-      if (
-        (await fingerprintGhidraProject(
-          destinationRoot,
-          projectName,
-          resources,
-          signal,
-        )) !== expectedSha256
-      )
-        // A digest mismatch shows only that the project differs from its
-        // committed profile, not when it changed relative to this copy.
-        throw new AnalysisArtifactChangedError(
-          "open_binary",
-          sourcePath,
-          GHIDRA_PROJECT_PROFILE_MISMATCH,
-        );
-    }
+    if (hash.digest("hex") !== expectedSha256)
+      throw new AnalysisArtifactChangedError(
+        "open_binary",
+        sourcePath,
+        GHIDRA_PROJECT_PROFILE_MISMATCH,
+      );
   });
 };

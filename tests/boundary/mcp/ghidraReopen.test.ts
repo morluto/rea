@@ -40,7 +40,6 @@ type FixtureLaunch = {
 class FixtureLauncher implements GhidraLauncher {
   readonly launches: FixtureLaunch[] = [];
   readonly requests: string[] = [];
-  /** Extra handshake fields, one entry per launch in order. */
   readonly handshakeReports: Record<string, unknown>[] = [];
   cleanupAllowed = true;
   cleanupAttempts = 0;
@@ -104,29 +103,27 @@ class FixtureLauncher implements GhidraLauncher {
 const installationHost: GhidraInstallationHost = {
   platform: "linux",
   architecture: "x64",
-  readText: () => "application.version=12.1.4\napplication.java.min=21\n",
+  readText: () => "application.version=12.2\napplication.java.min=25\n",
   executable: () => true,
   probeJava: () =>
     javaProbeOk<GhidraJavaObservation>({
       osArch: "amd64",
       osName: "Linux",
-      version: "21.0.11",
-      major: 21,
-      home: "/fixture/jdk-21",
+      version: "25.0.1",
+      major: 25,
+      home: "/fixture/jdk-25",
       bits: 64,
       runtime: "jdk",
     }),
 };
 
-// Only installation discovery and the Java bridge are simulated. Requests use
-// the production client, real child/socket and public MCP session routing.
 const connectGhidra = async () => {
   const directory = await createTestTempDirectory("rea-ghidra-reopen-");
   const target = join(directory, "target.elf");
   const source = elf(2, 1, 62);
   await writeFile(target, source);
   const config = parseConfig({
-    GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.1.4_PUBLIC",
+    GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.2_PUBLIC",
   });
   if (!config.ok) throw config.error;
   const launcher = new FixtureLauncher();

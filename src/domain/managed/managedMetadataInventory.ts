@@ -1,11 +1,12 @@
 import type {
   ManagedArtifactInspection,
   ManagedParseIssue,
+  NamedManagedModule,
+  UnresolvedManagedModuleName,
 } from "./managedArtifact.js";
-import {
-  METADATA_TABLE_NAMES,
-  type ManagedMetadataLayout,
-  type MetadataTableLayout,
+import type {
+  ManagedMetadataLayout,
+  MetadataTableLayout,
 } from "./managedMetadataLayout.js";
 import {
   readAssembly,
@@ -25,7 +26,6 @@ import {
 } from "./managedReaderFailure.js";
 import type { ManagedPeLayout } from "./managedPeReader.js";
 
-type ModuleIdentity = NonNullable<ManagedArtifactInspection["module"]>;
 type AssemblyIdentity = NonNullable<ManagedArtifactInspection["assembly"]>;
 type AssemblyReference = ManagedArtifactInspection["references"][number];
 type ManagedResource = ManagedArtifactInspection["resources"][number];
@@ -35,7 +35,6 @@ export interface ManagedResourceDirectory {
   readonly size: number;
 }
 
-/** Map optional embedded resources without discarding admitted CLI metadata. */
 export const readManagedResourceDirectory = (
   pe: ManagedPeLayout,
   issues: ManagedParseIssue[],
@@ -55,7 +54,8 @@ export const readManagedResourceDirectory = (
 };
 
 export interface ManagedMetadataInventory {
-  readonly module: ModuleIdentity | null;
+  readonly module: NamedManagedModule | null;
+  readonly unresolvedModuleName: UnresolvedManagedModuleName | null;
   readonly assembly: AssemblyIdentity | null;
   readonly targetFrameworks: readonly string[];
   readonly referenceNames: readonly string[];
@@ -77,9 +77,6 @@ const readRows = <Item>(
   }
   return items;
 };
-
-const heapExtent = (layout: ManagedMetadataLayout): number =>
-  Math.max(layout.strings.size, layout.blob?.size ?? 0);
 
 const validateIdentityTableCounts = (
   layout: ManagedMetadataLayout,
@@ -104,19 +101,24 @@ const validateIdentityTableCounts = (
     });
 };
 
-/** Module identity is independent of assembly references, attributes and resources. */
 export const readManagedModuleIdentity = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
-): Pick<ManagedMetadataInventory, "module" | "issues"> => {
-  const issues: ManagedParseIssue[] = [];
+): Pick<
+  ManagedMetadataInventory,
+  "module" | "unresolvedModuleName" | "issues"
+> => {
+  const issues: ManagedParseIssue[] =
+    layout.guid.issue === null ? [] : [layout.guid.issue];
+  if (layout.blob?.issue) issues.push(layout.blob.issue);
+  if (layout.strings.issue !== null) issues.push(layout.strings.issue);
   validateIdentityTableCounts(layout, issues);
-  const module =
-    readManagedValue(
-      () => readModule(bytes, layout, heapExtent(layout)),
-      issues,
-    ) ?? null;
-  return { module, issues };
+  const row = readManagedValue(() => readModule(bytes, layout, issues), issues);
+  return {
+    module: row?.name === null ? null : (row ?? null),
+    unresolvedModuleName: row?.name === null ? row : null,
+    issues,
+  };
 };
 
 const readReferences = (
@@ -127,16 +129,17 @@ const readReferences = (
   readonly references: readonly AssemblyReference[];
   readonly referenceNames: readonly string[];
 } => {
-  const references = readRows(layout.table(35), (row) =>
-    readManagedValue(
-      () => readAssemblyReference(bytes, layout, row, heapExtent(layout)),
+  const referenceNames = new Set<string>();
+  const references = readRows(layout.table(35), (row) => {
+    const observed = readManagedValue(
+      () => readAssemblyReference(bytes, layout, row),
       issues,
-    ),
-  );
-  return {
-    references,
-    referenceNames: [...new Set(references.map(({ name }) => name))].sort(),
-  };
+    );
+    if (observed === undefined) return undefined;
+    referenceNames.add(observed.name);
+    return observed.reference ?? undefined;
+  });
+  return { references, referenceNames: [...referenceNames].sort() };
 };
 
 const readResources = ({
@@ -177,15 +180,7 @@ const readAttributes = (
   const attributes = readRows(layout.table(12), (row) =>
     readManagedValue(
       () =>
-        readCustomAttribute(
-          bytes,
-          layout,
-          row,
-          heapExtent(layout),
-          issues,
-          memberLists,
-          typeNames,
-        ),
+        readCustomAttribute(bytes, layout, row, issues, memberLists, typeNames),
       issues,
     ),
   );
@@ -202,26 +197,19 @@ const readAttributes = (
   return { attributes, targetFrameworks: [...targetFrameworks].sort() };
 };
 
-/** Inventory identity tables without CLR reflection or execution. */
 export const readManagedMetadataInventory = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   resourceDirectory: ManagedResourceDirectory | null,
   memberLists: TypeMemberListFacts,
-  identity: Pick<
-    ManagedMetadataInventory,
-    "module" | "issues"
-  > = readManagedModuleIdentity(bytes, layout),
+  identity = readManagedModuleIdentity(bytes, layout),
   typeNames?: ManagedMetadataTypeNameLookup,
 ): ManagedMetadataInventory => {
   const issues: ManagedParseIssue[] = [...memberLists.issues];
   appendManagedParseIssues(issues, identity.issues);
-  const { module } = identity;
+  const { module, unresolvedModuleName } = identity;
   const assembly =
-    readManagedValue(
-      () => readAssembly(bytes, layout, heapExtent(layout)),
-      issues,
-    ) ?? null;
+    readManagedValue(() => readAssembly(bytes, layout), issues) ?? null;
   const { references, referenceNames } = readReferences(bytes, layout, issues);
   const resources = readResources({
     bytes,
@@ -238,6 +226,7 @@ export const readManagedMetadataInventory = (
   );
   return {
     module,
+    unresolvedModuleName,
     assembly,
     targetFrameworks,
     referenceNames,
@@ -248,13 +237,19 @@ export const readManagedMetadataInventory = (
   };
 };
 
-/** Stable table-name/count projection for caller-visible coverage. */
+export const unresolvedModuleMetadata = (
+  identity: Pick<ManagedMetadataInventory, "unresolvedModuleName">,
+): { readonly unresolved_module_name?: UnresolvedManagedModuleName } =>
+  identity.unresolvedModuleName === null
+    ? {}
+    : { unresolved_module_name: identity.unresolvedModuleName };
+
 export const managedTableRowCounts = (
   layout: ManagedMetadataLayout,
 ): Readonly<Record<string, number>> =>
   Object.fromEntries(
-    [...layout.tables.values()].map(({ index, rowCount }) => [
-      METADATA_TABLE_NAMES[index] ?? `Table${String(index)}`,
+    Array.from(layout.tables.values(), ({ name, rowCount }) => [
+      name,
       rowCount,
     ]),
   );

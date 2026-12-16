@@ -47,7 +47,6 @@ const httpRequest = (
     pending.end();
   });
 
-/** Exercise the actual HTTP owner without installing or launching a package. */
 const registryRequest = async (
   target: string,
   method = "GET",
@@ -70,8 +69,6 @@ const registryRequest = async (
   ]);
   const finished = new Error("HTTP observation completed");
   let reply: HttpReply | undefined;
-  // Assertions run after the owner settles: its retained upstream failure must
-  // never swallow a failed assertion inside the command callback.
   await expect(
     verifyPackageUpdate({
       prefix: join(root, "prefix"),
@@ -165,5 +162,21 @@ it("returns upstream failures as plain text and preserves the original failure",
       "x-content-type-options": "nosniff",
     },
     body: String(failure),
+  });
+});
+
+it("lets npm retry a registry connection reset without aborting the verifier", async () => {
+  const reset = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+  });
+  const upstream = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(reset);
+  onTestFinished(() => upstream.mockRestore());
+
+  const reply = await registryRequest("/unlisted");
+
+  expect(reply).toMatchObject({
+    status: 502,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+    body: "npm registry connection reset",
   });
 });

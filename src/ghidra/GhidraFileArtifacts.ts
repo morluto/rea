@@ -1,4 +1,7 @@
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
+import type { Hash } from "node:crypto";
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import {
   type ArtifactResourceScope,
@@ -20,7 +23,11 @@ import {
   AnalysisArtifactChangedError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { RegularFileChangedError } from "../filesystem/RegularFile.js";
+import {
+  RegularFileChangedError,
+  sameRegularFileState,
+  type StableRegularFileDescriptor,
+} from "../filesystem/RegularFile.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
@@ -28,7 +35,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Bounded serial read; the caller owns admission and final descriptor cleanup. */
 export const readGhidraProfileArtifact = <Value>(
   path: string,
   maximumBytes: number,
@@ -44,7 +50,29 @@ export const readGhidraProfileArtifact = <Value>(
     return interpret(bytes);
   });
 
-/** Own the new private snapshot descriptor through write and final close. */
+export const updateGhidraRegularFileHash = async (
+  { handle, initial }: StableRegularFileDescriptor,
+  path: string,
+  hash: Hash,
+  buffer: Buffer,
+  signal?: AbortSignal,
+): Promise<void> => {
+  for (let offset = 0; offset < initial.size;) {
+    assertArtifactReadActive(signal);
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      Math.min(buffer.length, initial.size - offset),
+      offset,
+    );
+    if (bytesRead === 0) throw new RegularFileChangedError(path);
+    hash.update(buffer.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  if (!sameRegularFileState(initial, await handle.stat()))
+    throw new RegularFileChangedError(path);
+};
+
 export const writeGhidraProfileArtifact = async (
   path: string,
   bytes: Buffer | string,
@@ -58,7 +86,84 @@ export const writeGhidraProfileArtifact = async (
   );
 };
 
-/** Ghidra's typed meaning for one physical file failure, else the failure. */
+const STREAM_COPY_BUFFER_BYTES = 256 * 1024;
+
+export const copyGhidraRegularFile = async (
+  sourcePath: string,
+  destinationPath: string,
+  resources: ArtifactResourceScope,
+  options: {
+    readonly signal?: AbortSignal | undefined;
+    readonly buffer?: Buffer | undefined;
+    readonly hash?: Hash | undefined;
+    readonly sync?: boolean | undefined;
+    readonly onOpenedSource?: ((initialSize: number) => void) | undefined;
+  } = {},
+): Promise<void> => {
+  const { signal, hash, sync, onOpenedSource } = options;
+  const scratch =
+    options.buffer ?? Buffer.allocUnsafe(STREAM_COPY_BUFFER_BYTES);
+  await withArtifactRegularFile(
+    sourcePath,
+    resources,
+    signal,
+    async ({ handle: srcHandle, initial }) => {
+      onOpenedSource?.(initial.size);
+      assertArtifactReadActive(signal);
+      const destHandle = await open(
+        destinationPath,
+        constants.O_CREAT |
+          constants.O_EXCL |
+          constants.O_WRONLY |
+          (constants.O_NOFOLLOW ?? 0),
+        0o600,
+      );
+      await withArtifactFileHandle(
+        destinationPath,
+        destHandle,
+        resources,
+        signal,
+        async (dest) => {
+          for (let offset = 0; offset < initial.size;) {
+            assertArtifactReadActive(signal);
+            const { bytesRead } = await srcHandle.read(
+              scratch,
+              0,
+              Math.min(scratch.length, initial.size - offset),
+              offset,
+            );
+            if (bytesRead === 0) throw new RegularFileChangedError(sourcePath);
+            hash?.update(scratch.subarray(0, bytesRead));
+            for (let written = 0; written < bytesRead;) {
+              assertArtifactReadActive(signal);
+              const { bytesWritten } = await dest.write(
+                scratch,
+                written,
+                bytesRead - written,
+                offset + written,
+              );
+              if (bytesWritten === 0)
+                throw new Error(
+                  `Short write copying artifact to ${destinationPath}`,
+                );
+              written += bytesWritten;
+            }
+            offset += bytesRead;
+          }
+          assertArtifactReadActive(signal);
+          if (!sameRegularFileState(initial, await srcHandle.stat()))
+            throw new RegularFileChangedError(sourcePath);
+          if (sync) {
+            assertArtifactReadActive(signal);
+            await dest.sync();
+          }
+        },
+      );
+    },
+    "reject",
+  );
+};
+
 const ghidraPhysicalFailure = (
   primary: unknown,
   operation: string,
@@ -100,12 +205,6 @@ const ghidraPhysicalFailure = (
   return primary;
 };
 
-/**
- * Ghidra's dialect for a file it reads or writes: its typed physical
- * failures, composed with the file's unresolved cleanup, and an adapter
- * report that keeps that cleanup for anything else. The shared owner reports
- * the read's cancellation with these diagnostics.
- */
 export const ghidraFileDialect = (
   operation: string,
   diagnostics: Readonly<Record<string, JsonValue>> = {},
@@ -138,12 +237,7 @@ export const ghidraFileDialect = (
       primary instanceof GhidraAdmissionError ? primary : undefined;
     const reason = admission?.code ?? errorMessage(primary);
     const systemCode =
-      admission === undefined &&
-      primary instanceof Error &&
-      "code" in primary &&
-      typeof primary.code === "string"
-        ? primary.code
-        : undefined;
+      admission === undefined ? systemCodeFromError(primary) : undefined;
     return new ProviderAdapterError("ghidra", operation, {
       ...details,
       cause,

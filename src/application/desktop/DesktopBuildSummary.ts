@@ -13,20 +13,16 @@ import {
 import { draftNoteSchema } from "../../domain/desktop/appTaskDraftNotes.js";
 import { draftValueSchema } from "../../domain/desktop/appTaskDraftValues.js";
 import { desktopApplicationCaptureSchema } from "../../domain/desktop/desktopCapture.js";
-import {
-  jsonObjectSchema,
-  jsonValueSchema,
-  type JsonValue,
-} from "../../domain/jsonValue.js";
+import { jsonObjectSchema, jsonValueSchema } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 import { readOutput, reportedFailure, runRea } from "./DesktopBuildCommands.js";
 
 const STOP = "stop_build_capture";
 
-const draftResultSchema = z.looseObject({
+const draftResultSchema = z.object({
   files: z.array(
-    z.looseObject({
+    z.object({
       file: z.string(),
       role: z.string(),
       change: jsonValueSchema,
@@ -34,127 +30,27 @@ const draftResultSchema = z.looseObject({
       values_cut: z.boolean().default(false),
     }),
   ),
-  task: z.looseObject({
+  task: z.object({
     name: z.string(),
     prompt: z.string(),
     checks: z.array(jsonObjectSchema),
   }),
   guards: z.array(jsonObjectSchema).default([]),
   notes: z.array(draftNoteSchema).default([]),
-  // A draft from before withheld files were left out lists none.
   withheld_files: z.array(z.string()).default([]),
 });
 
-/** A drafted file's value as the stop returns it. */
-type DraftValue = {
-  readonly pointer: string;
-  readonly kind: string;
-  readonly before: JsonValue;
-  readonly after: JsonValue;
-  readonly note?: string;
-  readonly refers_to?: {
-    readonly attribute?: string;
-    readonly value: string;
-    readonly element: string;
-  }[];
-  readonly alternatives?: string[];
-};
-
-/** A draft's note as the stop returns it. */
-type DraftNote = {
-  readonly code: string;
-  readonly message: string;
-  readonly file?: string;
-  readonly files?: { readonly file: string; readonly role: string }[];
-  readonly more?: number;
-  readonly elements?: string[];
-  readonly pointers?: string[];
-  readonly error?: string;
-};
-
-/** A value without the optional fields the draft left out. */
-const draftValue = ({
-  pointer,
-  kind,
-  before,
-  after,
-  note,
-  refers_to,
-  alternatives,
-}: z.infer<typeof draftValueSchema>): DraftValue => ({
-  pointer,
-  kind,
-  before,
-  after,
-  ...(note === undefined ? {} : { note }),
-  ...(refers_to === undefined
-    ? {}
-    : {
-        refers_to: refers_to.map(({ attribute, value, element }) => ({
-          ...(attribute === undefined ? {} : { attribute }),
-          value,
-          element,
-        })),
-      }),
-  ...(alternatives === undefined ? {} : { alternatives }),
-});
-
-/** A note without the optional fields the draft left out. */
-const draftNote = ({
-  code,
-  message,
-  file,
-  files,
-  more,
-  elements,
-  pointers,
-  error,
-}: z.infer<typeof draftNoteSchema>): DraftNote => ({
-  code,
-  message,
-  ...(file === undefined ? {} : { file }),
-  ...(files === undefined
-    ? {}
-    : { files: files.map(({ file: home, role }) => ({ file: home, role })) }),
-  ...(more === undefined ? {} : { more }),
-  ...(elements === undefined ? {} : { elements }),
-  ...(pointers === undefined ? {} : { pointers }),
-  ...(error === undefined ? {} : { error }),
-});
-
-/** A task draft between two checkpoints. */
-type Draft = {
+type Draft = z.output<typeof draftResultSchema> & {
   readonly seed_checkpoint: string;
   readonly end_checkpoint: string;
-  readonly files: {
-    readonly file: string;
-    readonly role: string;
-    readonly change: JsonValue;
-    /** The values the change added, changed and removed, at the pointers a check names them by. */
-    readonly values: DraftValue[];
-    readonly values_cut: boolean;
-  }[];
-  readonly task: {
-    readonly name: string;
-    readonly prompt: string;
-    readonly checks: Readonly<Record<string, JsonValue>>[];
-  };
-  /** Checks that the rest stays as it was, outside the task until an author adds them. */
-  readonly guards: Readonly<Record<string, JsonValue>>[];
-  /** Why the draft has no files, or why a file's suggestions are thin. */
-  readonly notes: DraftNote[];
-  /** Files the sign-in window changed, which the draft leaves out and the export withholds. */
-  readonly withheld_files: string[];
 };
 
-/** A later task's draft, from the end checkpoint before its own, or why there is none. */
 type LaterDraft = {
   readonly end_checkpoint: string;
   readonly draft: Draft | null;
   readonly draft_refusal?: string;
 };
 
-/** A stopped capture: its checkpoints, what it found of the app, the draft between seed and end and those of later tasks. */
 export type StoppedCapture = {
   readonly end_reason: string;
   readonly checkpoints: {
@@ -172,24 +68,20 @@ export type StoppedCapture = {
   readonly limitations: string[];
   readonly draft: Draft | null;
   readonly draft_refusal?: string;
-  /** One draft per later task's end checkpoint, `end-<name>`, from the end checkpoint before it. */
   readonly later_drafts: LaterDraft[];
 };
 
-/** One draft withheld because this server has used a declared secret. */
 const withheldDraft = {
   draft: null,
   draft_refusal:
     "Automatic task drafting is unavailable after this server used a declared secret. The capture remains available; write the task manually and export it.",
 } as const;
 
-/** A draft cannot safely be handed off after this server has used a secret: neither the first task's nor a later one's. */
 export const secretDraftRefusal: Pick<
   StoppedCapture,
   "draft" | "draft_refusal" | "later_drafts"
 > = { ...withheldDraft, later_drafts: [] };
 
-/** The task draft between two checkpoints, or why there is none; none once this server has used a declared secret. */
 const draftBetween = async (
   computer: ControlledComputer,
   folder: string,
@@ -197,7 +89,6 @@ const draftBetween = async (
     readonly from: string;
     readonly to: string;
     readonly file: string;
-    /** Whether the capture marked both sign-in checkpoints, whose files the draft leaves out. */
     readonly signIn: boolean;
   },
   hasDeclaredSecret: () => boolean,
@@ -247,35 +138,14 @@ const draftBetween = async (
     draft: {
       seed_checkpoint: ends.from,
       end_checkpoint: ends.to,
-      files: draft.files.map(({ file, role, change, values, values_cut }) => ({
-        file,
-        role,
-        change,
-        values: values.map(draftValue),
-        values_cut,
-      })),
-      task: {
-        name: draft.task.name,
-        prompt: draft.task.prompt,
-        checks: draft.task.checks,
-      },
-      guards: draft.guards,
-      notes: draft.notes.map(draftNote),
-      withheld_files: draft.withheld_files,
+      ...draft,
     },
   };
 };
 
-/** Whether a checkpoint ends a later task: `end-<name>`. */
 const endsLaterTask = (name: string): boolean =>
   name.startsWith(`${END_CHECKPOINT}-`);
 
-/**
- * The draft between `seed` and `end`, or why there is none, and one draft
- * per later task's end checkpoint taken after `end`, each from the end
- * checkpoint before it, so it shows only that task's change; none once this
- * server has used a declared secret.
- */
 const draftTasks = async (
   computer: ControlledComputer,
   folder: string,
@@ -328,13 +198,6 @@ const draftTasks = async (
   return { ...first, later_drafts: later };
 };
 
-/**
- * What a capture that has exited recorded, read from its own Evidence: the
- * checkpoints it holds, which the draft and the export trust over the
- * acknowledgements REA happened to receive, whether the export installs the
- * app from its package file, and the stop's summary with the draft between
- * `seed` and `end`. A capture that reported a failure is one.
- */
 export const summarizeCapture = async (
   computer: ControlledComputer,
   capture: { readonly folder: string; readonly outputBytes: number },
@@ -359,12 +222,10 @@ export const summarizeCapture = async (
   if (output.kind === "failure")
     return err(reportedFailure(STOP, output, "The capture failed: "));
   const recorded = desktopApplicationCaptureSchema.parse(output.result);
-  const checkpoints = new Set(
-    recorded.state.checkpoints.map((checkpoint) => checkpoint.name),
-  );
+  const checkpointNames = recorded.state.checkpoints.map(({ name }) => name);
   const { package: installed } = recorded.application;
   return ok({
-    checkpoints,
+    checkpoints: new Set(checkpointNames),
     packageFile: installsFromPackageFile(installed, recorded.host.architecture),
     stopped: {
       end_reason: recorded.session.end_reason,
@@ -384,7 +245,7 @@ export const summarizeCapture = async (
       ...(await draftTasks(
         computer,
         capture.folder,
-        recorded.state.checkpoints.map((checkpoint) => checkpoint.name),
+        checkpointNames,
         hasDeclaredSecret,
         signal,
       )),

@@ -1,38 +1,26 @@
-import { strictUtf8Decoder } from "./strictUtf8.js";
-/**
- * UnityFS (AssetBundle) container structure: a fixed signature header followed
- * by a compressed blocks-and-directory table and a block-compressed data area.
- * All multi-byte fields in the header and table are big-endian.
- */
+import { BinaryReader } from "./binaryContainer.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 export const UNITYFS_SIGNATURE = Buffer.from("UnityFS\0", "latin1");
 
-/** Whether bytes start with a standalone UnityFS header. */
 export const hasUnityFsHeader = (bytes: Uint8Array): boolean =>
   bytes.length >= UNITYFS_SIGNATURE.length &&
   Buffer.from(bytes.buffer, bytes.byteOffset, UNITYFS_SIGNATURE.length).equals(
     UNITYFS_SIGNATURE,
   );
 
-/**
- * Header dataflags. Producer revision, rather than format number alone,
- * determines whether 0x200 declares padding or Unity-CN encryption.
- */
 export const UNITYFS_FLAG_COMPRESSION_MASK = 0x3f;
 export const UNITYFS_FLAG_BLOCKS_INFO_AT_END = 0x80;
 const UNITYFS_FLAG_PADDING_OR_LEGACY_ENCRYPTION = 0x200;
 export const UNITYFS_FLAG_USES_BUNDLE_ENCRYPTION = 0x1400;
 
-/** Per-block compression values in the low six flag bits. */
 export const UNITYFS_COMPRESSION_NONE = 0;
+export const UNITYFS_COMPRESSION_LZMA = 1;
 export const UNITYFS_COMPRESSION_LZ4 = 2;
 export const UNITYFS_COMPRESSION_LZ4HC = 3;
 
-/** Supported block-table revisions. */
 export const UNITYFS_FORMAT_VERSION_MIN = 6;
-// Version 9 adds explicit block offsets; it needs a different table reader.
 export const UNITYFS_FORMAT_VERSION_MAX = 8;
 
-/** Header is aligned to 16 bytes for format 7+ and for 2019.4.15+ producers. */
 const unityfsHeaderAligned = (
   formatVersion: number,
   engineMajor: number | undefined,
@@ -48,7 +36,6 @@ const unityfsHeaderAligned = (
 type UnityFsRevision = readonly [major: number, minor: number, patch: number];
 
 const parseUnityFsRevision = (value: string): UnityFsRevision | undefined => {
-  // Unity-CN appends cN to otherwise ordinary release revisions.
   const match = /^([1-9]\d*)\.(\d+)\.(\d+)(?:[abfp]\d+(?:c\d+)?)?$/u.exec(
     value,
   );
@@ -76,7 +63,6 @@ const hasModernUnityFsFlags = ([
   );
 };
 
-/** Interpret the reused padding/encryption bit once, retaining ambiguous revisions. */
 export const unityFsLayoutFlags = (
   formatVersion: number,
   engineVersion: string,
@@ -99,15 +85,19 @@ export const unityFsLayoutFlags = (
   return {
     headerAligned: unityfsHeaderAligned(formatVersion, ...revision),
     dataPadding: modern && reusedBit,
-    // New encryption bits in an old producer declaration are inconsistent.
     encrypted: modern ? modernBits : modernBits ? undefined : reusedBit,
   };
 };
 
-/** Producer version strings are short; the bound keeps a corrupt header local. */
-export const UNITYFS_HEADER_STRING_MAX = 1024;
+const UNITYFS_HEADER_STRING_MAX = 1024;
+const UNITYFS_VERSION_STRINGS_OFFSET = UNITYFS_SIGNATURE.length + 4;
+const UNITYFS_HEADER_TAIL_BYTES = 8 + 4 + 4 + 4;
 
-/** Declared header fields; support and extent admission belong to callers. */
+export const UNITYFS_HEADER_PREFIX_BYTES =
+  UNITYFS_VERSION_STRINGS_OFFSET +
+  2 * UNITYFS_HEADER_STRING_MAX +
+  UNITYFS_HEADER_TAIL_BYTES;
+
 export interface UnityFsHeaderFacts {
   readonly formatVersion: number;
   readonly playerVersion: string;
@@ -116,23 +106,14 @@ export interface UnityFsHeaderFacts {
   readonly compressedBlocksInfoSize: number;
   readonly uncompressedBlocksInfoSize: number;
   readonly flags: number;
-  /** Byte offset just past the fixed tail, before any block alignment. */
   readonly afterFixed: number;
 }
 
-const utf8 = strictUtf8Decoder("preserve");
-
-/**
- * Decode declared fields after the caller admits a prefix covering the
- * variable-length header. Undefined means the admitted bytes cannot carry a
- * complete header; signature absence stays the caller's earlier check.
- */
 export const readUnityFsHeaderFacts = (
   bytes: Uint8Array,
 ): UnityFsHeaderFacts | undefined => {
   if (!hasUnityFsHeader(bytes)) return undefined;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let cursor = 12;
+  let cursor = UNITYFS_VERSION_STRINGS_OFFSET;
   const readString = (): string | undefined => {
     const start = cursor;
     while (
@@ -142,11 +123,7 @@ export const readUnityFsHeaderFacts = (
       if (bytes[cursor] === 0) {
         const value = bytes.subarray(start, cursor);
         cursor += 1;
-        try {
-          return utf8.decode(value);
-        } catch {
-          return undefined;
-        }
+        return decodeUtf8PreservingBomOrNull(value) ?? undefined;
       }
       cursor += 1;
     }
@@ -157,18 +134,19 @@ export const readUnityFsHeaderFacts = (
   if (
     playerVersion === undefined ||
     engineVersion === undefined ||
-    cursor + 20 > bytes.length
+    cursor + UNITYFS_HEADER_TAIL_BYTES > bytes.length
   )
     return undefined;
   const fixed = cursor;
+  const reader = BinaryReader.fromView(bytes, false, "unityfs");
   return {
-    formatVersion: view.getUint32(8),
+    formatVersion: reader.u32(8),
     playerVersion,
     engineVersion,
-    declaredSize: view.getBigUint64(fixed),
-    compressedBlocksInfoSize: view.getUint32(fixed + 8),
-    uncompressedBlocksInfoSize: view.getUint32(fixed + 12),
-    flags: view.getUint32(fixed + 16),
-    afterFixed: fixed + 20,
+    declaredSize: reader.word(fixed, 64),
+    compressedBlocksInfoSize: reader.u32(fixed + 8),
+    uncompressedBlocksInfoSize: reader.u32(fixed + 12),
+    flags: reader.u32(fixed + 16),
+    afterFixed: fixed + UNITYFS_HEADER_TAIL_BYTES,
   };
 };

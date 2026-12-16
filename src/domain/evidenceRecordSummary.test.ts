@@ -4,6 +4,20 @@ import { createEvidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { summarizeEvidenceBundle } from "./evidenceRecordSummary.js";
 
+const nativeDossier = (fields: Record<string, unknown>) =>
+  createEvidence(
+    { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
+    { id: "provider", name: "Provider", version: "1" },
+    {
+      operation: "analyze_function",
+      parameters: {},
+      result: {
+        procedure: { address: "space:0x10", name: "entry" },
+        ...fields,
+      },
+    },
+  );
+
 it("preserves native identity independently of missing or incompatible value-flow metadata", () => {
   const records = [
     undefined,
@@ -17,18 +31,7 @@ it("preserves native identity independently of missing or incompatible value-flo
     { available: true, truncated: true },
     { available: false, reason: "Decompiler unavailable" },
   ].map((flow) =>
-    createEvidence(
-      { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
-      { id: "provider", name: "Provider", version: "1" },
-      {
-        operation: "analyze_function",
-        parameters: {},
-        result: {
-          procedure: { address: "space:0x10", name: "entry" },
-          ...(flow === undefined ? {} : { native_value_flow: flow }),
-        },
-      },
-    ),
+    nativeDossier(flow === undefined ? {} : { native_value_flow: flow }),
   );
   const summary = summarizeEvidenceBundle(createEvidenceBundle(records), {
     procedure_address: "space:0x10",
@@ -93,18 +96,7 @@ it.each([
 ])(
   "projects retained flow metadata without requiring current full payloads: $flow",
   ({ flow, expected }) => {
-    const record = createEvidence(
-      { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
-      { id: "provider", name: "Provider", version: "1" },
-      {
-        operation: "analyze_function",
-        parameters: {},
-        result: {
-          procedure: { address: "space:0x10", name: "entry" },
-          native_value_flow: flow,
-        },
-      },
-    );
+    const record = nativeDossier({ native_value_flow: flow });
     const summary = summarizeEvidenceBundle(createEvidenceBundle([record]));
     expect(summary.records[0]?.native_dossier).toEqual({
       available: true,
@@ -115,3 +107,38 @@ it.each([
     expect(record.normalized_result).toMatchObject({ native_value_flow: flow });
   },
 );
+
+it("filters directory records by their tree digest, like file records by theirs", () => {
+  const provider = { id: "provider", name: "Provider", version: "1" };
+  const observation = {
+    operation: "inventory_artifact",
+    parameters: {},
+    result: {},
+  };
+  const directory = createEvidence(
+    {
+      path: "/fixtures/build",
+      sha256: "d".repeat(64),
+      format: "directory",
+      tree: { algorithm: "rea-directory-tree", version: 1 },
+    },
+    provider,
+    observation,
+  );
+  const file = createEvidence(
+    { path: "/fixtures/build.zip", format: "zip", sha256: "f".repeat(64) },
+    provider,
+    observation,
+  );
+  const bundle = createEvidenceBundle([directory, file]);
+  for (const [digest, expected] of [
+    ["d".repeat(64), directory.evidence_id],
+    ["f".repeat(64), file.evidence_id],
+  ] as const) {
+    const summary = summarizeEvidenceBundle(bundle, { target_sha256: digest });
+    expect(summary.matching_records).toBe(1);
+    expect(summary.records.map(({ evidence_id }) => evidence_id)).toEqual([
+      expected,
+    ]);
+  }
+});

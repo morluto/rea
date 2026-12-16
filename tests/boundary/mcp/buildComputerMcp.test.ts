@@ -7,28 +7,31 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { createDeferred } from "../../fixtures/binarySession.js";
 import {
   buildComputerFakes as fakes,
   bundleFolder,
-  callOk,
   connectBuildServer as connect,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { COMPUTER_START_TIMING } from "../../../src/desktop/AgentEnvComputer.js";
 import {
+  awaitFakeDeployWait,
   FAKE_FRAME_PNG,
+  startFakeComputer,
   type FakeApp,
   type FakeComputer,
 } from "../../fixtures/fakeAgentEnvComputer.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { waitFor } from "../../support/testWait.js";
 
@@ -61,7 +64,6 @@ it("keeps a computer up, forwards actions with their images and tears it down on
   expect(await runner.notes("runs.jsonl")).toMatchObject([
     { tasks: ["smoke"], keep: true, emulate: false, sandbox: "local" },
   ]);
-  // Readiness was polled with the token until it passed; /mcp needs none.
   expect(computer.unauthorized).toEqual([]);
 
   const act = (action: string, fields: Record<string, unknown> = {}) =>
@@ -132,9 +134,11 @@ it("keeps a computer up, forwards actions with their images and tears it down on
   });
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   const after = await act("screenshot");
-  expect(parseMcpToolError(after).error.message).toContain(
-    "start_build_computer",
-  );
+  expect(parseMcpToolError(after).error).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });
 
 it("renders a build bundle from a request with REA's payload and starts it", async () => {
@@ -176,10 +180,7 @@ it("renders a build bundle from a request with REA's payload and starts it", asy
   const { computer_id: computerId } = toolContract(
     "start_build_computer",
   ).outputSchema.parse(started.structuredContent);
-  await client.callTool({
-    name: "close_build_computer",
-    arguments: { computer_id: computerId },
-  });
+  await callOk(client, "close_build_computer", { computer_id: computerId });
   expect(computer.calls.map(({ name }) => name)).toEqual([
     "computer_screenshot",
   ]);
@@ -293,7 +294,6 @@ it("reports the runner's failure with its output and leaves no helper behind", a
   expect(JSON.stringify(error)).toContain(
     "compose failed: no space left on device",
   );
-  // The runner's own stdout went to the diagnostics, not the handshake.
   expect(JSON.stringify(error)).toContain("agentenv writing to stdout");
 });
 
@@ -315,7 +315,6 @@ it("points a bundle's start that never got ready at the lock files its seed hold
   await writeFile(join(seed, ".config/libreoffice/4/.lock"), "[Lockdata]\n");
   await writeFile(join(seed, "Documents/.~lock.q1.ods#"), ",user,localhost;\n");
   await writeFile(join(seed, "Documents/q1.ods"), "PK");
-  // A lock named for the file beside it, as GnuCash's <book>.LCK; a lone one is no lock.
   await writeFile(join(seed, "Documents/q1.ods.LCK"), "");
   await writeFile(join(seed, "Documents/notes.lck"), "");
   const notReady =
@@ -376,7 +375,6 @@ it("keeps the end of a long build's output, where its failure is", async () => {
   });
   const projected = JSON.stringify(parseMcpToolError(failed));
   expect(projected).toContain("E: Unable to locate package nosuchpkg");
-  // The package-install chatter before it is what the bound drops.
   expect(projected).not.toContain("chatter 00000:");
 });
 
@@ -399,7 +397,6 @@ it("keeps the computer's id when its first screenshot does not fit the response"
     .parse(
       z.object({ result: z.unknown() }).parse(refused.error.details).result,
     );
-  // The id names the running computer: it can be driven and closed.
   const shot = await client.callTool({
     name: "act_on_build_computer",
     arguments: { computer_id: computerId, action: "wait", ms: 10 },
@@ -424,7 +421,6 @@ it("takes the first screenshot with the caller's options", async () => {
     },
   });
   expect(started.isError, JSON.stringify(started)).not.toBe(true);
-  // The region crops the drawn frame REA waited for.
   expect(computer.calls).toEqual([
     { name: "computer_screenshot", arguments: {} },
     {
@@ -451,8 +447,6 @@ it("waits for the desktop to draw before it returns the first screenshot", async
 });
 
 it("returns the latest frame when a retried screenshot outlasts the wait for the desktop, sending progress meanwhile", async () => {
-  // The third screenshot would answer only after the test deadline, so the
-  // call returns only if the shortened drawn wait abandons it.
   const { computer, runner } = await fakes({
     blankFrames: 10_000,
     screenshotDelaysMs: [0, 0, 3_600_000],
@@ -480,7 +474,6 @@ it("returns the latest frame when a retried screenshot outlasts the wait for the
 
 it("leaves the bundle folder's files as they were when it starts a computer from it", async () => {
   const { runner } = await fakes();
-  // Python caches bytecode unless told not to; this host does not tell it.
   const client = await connect({
     ...runner.environment,
     PYTHONDONTWRITEBYTECODE: "",
@@ -520,7 +513,6 @@ it("refuses to start without an absolute agentenv runner", async () => {
 it("removes the sandbox's containers by name and label when agentenv's teardown leaves it up", async () => {
   const { computer, runner } = await fakes();
   const docker = join(runner.state, "docker");
-  // agentenv runs a computer as agent-<sandbox id> without a label; only its other modes label containers.
   await writeFile(
     docker,
     `#!/bin/sh\necho "$*" >> '${join(runner.state, "docker.log")}'\ncase "$4" in name=*) echo c0ffee ;; label=*) printf 'c0ffee\\nbead00\\n' ;; esac\nexit 0\n`,
@@ -578,7 +570,6 @@ it("keeps a computer whose teardown is unconfirmed so close can be retried", asy
   );
   expect(JSON.stringify(first)).toContain("label=agentenv.sandbox=sbx-fake");
   expect(JSON.stringify(first)).toContain("name=^agent-sbx-fake$");
-  // The record stays, so a retry reaches the same sandbox once Docker answers.
   await rm(down);
   expect((await close()).structuredContent).toEqual({
     computer_id: value.computer_id,
@@ -591,7 +582,7 @@ it("stops the helper when the caller cancels a start", async () => {
   const { runner } = await fakes();
   const client = await connect({
     ...runner.environment,
-    FAKE_DEPLOY_SECONDS: "30",
+    FAKE_HOLD_DEPLOY: "1",
   });
   const controller = new AbortController();
   const call = client.callTool(
@@ -601,17 +592,20 @@ it("stops the helper when the caller cancels a start", async () => {
     },
     { signal: controller.signal },
   );
-  while ((await runner.notes("runs.jsonl")).length === 0) await delay(50);
-  controller.abort();
-  await expect(call).rejects.toThrow();
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if ((await runner.notes("interrupted.jsonl")).length > 0) break;
-    await delay(50);
+  try {
+    const helper = await awaitFakeDeployWait(runner, call);
+    controller.abort();
+    await expect(call).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
+    await expect.poll(() => runner.notes("interrupted.jsonl")).toEqual(helper);
+  } finally {
+    controller.abort();
+    await Promise.allSettled([call]);
   }
-  expect(await runner.notes("interrupted.jsonl")).toHaveLength(1);
 });
 
-/** An app whose reset keeps the computer unready for `polls` readiness polls, 500 ms apart. */
 const slowApp = (polls: number): FakeApp => ({
   name: "notes",
   state: {},
@@ -664,66 +658,71 @@ it.each([
   },
 );
 
-it("runs one computer's calls in the order they arrive and another computer's beside them", async () => {
-  const app = slowApp(4);
-  const { runner } = await fakes({ app });
-  const other = await fakes();
-  const client = await connect(runner.environment);
+it("reports progress for a queued action while another computer can act independently", async () => {
+  const app = slowApp(Number.POSITIVE_INFINITY);
+  const { computer, runner } = await fakes({ app });
+  const other = await startFakeComputer();
+  onTestFinished(() => other.close());
+  const client = await connect(runner.environment, undefined, undefined, {
+    ...COMPUTER_START_TIMING,
+    progressMs: 100,
+  });
   const first = await startBuildComputer(client, {
     kind: "bundle",
     path: await bundleFolder(),
   });
   const second = await startBuildComputer(client, {
     kind: "bundle",
-    path: await bundleFolder(other.computer),
+    path: await bundleFolder(other),
   });
+  const initialCalls = computer.calls.length;
   const act = (id: string, action: string) =>
     callOk(client, "act_on_build_computer", { computer_id: id, action });
   const order: string[] = [];
   const reset = act(first, "reset").then(() => order.push("reset"));
-  await waitFor(() => expect(app.methods).toEqual(["data/reset"]));
-  const behind = act(first, "screenshot").then(() =>
-    order.push("screenshot behind the reset"),
-  );
-  await act(second, "screenshot");
-  order.push("other computer's screenshot");
-  await Promise.all([reset, behind]);
-  expect(order).toEqual([
-    "other computer's screenshot",
-    "reset",
-    "screenshot behind the reset",
-  ]);
-});
-
-it("sends progress while an action waits for the call before it on its computer", async () => {
-  const app = slowApp(2);
-  const { runner } = await fakes({ app });
-  // A short heartbeat lets the queued action report progress while the reset
-  // before it is still polling the relaunched app.
-  const client = await connect(runner.environment, undefined, undefined, {
-    ...COMPUTER_START_TIMING,
-    progressMs: 100,
-  });
-  const id = await startBuildComputer(client, {
-    kind: "bundle",
-    path: await bundleFolder(),
-  });
-  const reset = callOk(client, "act_on_build_computer", {
-    computer_id: id,
-    action: "reset",
-  });
-  await waitFor(() => expect(app.methods).toEqual(["data/reset"]));
-  const progress: unknown[] = [];
-  const waited = await client.callTool(
-    {
-      name: "act_on_build_computer",
-      arguments: { computer_id: id, action: "screenshot" },
-    },
-    { onprogress: (update) => progress.push(update) },
-  );
-  expect(waited.isError, JSON.stringify(waited)).not.toBe(true);
-  expect(progress.length).toBeGreaterThan(0);
+  const launched: Promise<unknown>[] = [reset];
+  let queued: ReturnType<Client["callTool"]>;
+  try {
+    await awaitAcknowledgement(
+      waitFor(() => expect(app.methods).toEqual(["data/reset"])),
+      reset,
+      "app reset",
+    );
+    const progress = createDeferred<void>();
+    queued = client
+      .callTool(
+        {
+          name: "act_on_build_computer",
+          arguments: { computer_id: first, action: "screenshot" },
+        },
+        { onprogress: () => progress.resolve() },
+      )
+      .then((result) => {
+        order.push("queued screenshot");
+        return result;
+      });
+    launched.push(queued);
+    const independent = act(second, "screenshot").then(() =>
+      order.push("independent screenshot"),
+    );
+    launched.push(independent);
+    await awaitAcknowledgement(
+      Promise.all([progress.promise, independent]),
+      Promise.race([reset, queued]),
+      "queued progress and independent screenshot",
+    );
+    expect(computer.calls.slice(initialCalls)).toEqual([]);
+  } finally {
+    app.unready = 0;
+    await Promise.allSettled(launched);
+  }
+  expect((await queued).isError).not.toBe(true);
   await reset;
+  expect(order).toEqual([
+    "independent screenshot",
+    "reset",
+    "queued screenshot",
+  ]);
 });
 
 it("cancels a computer's call in progress on close and refuses the calls waiting behind it", async () => {
@@ -757,6 +756,10 @@ it("cancels a computer's call in progress on close and refuses the calls waiting
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
   expect(
     parseMcpToolError(await call("act_on_build_computer", { action: "wait" }))
-      .error.message,
-  ).toContain("start_build_computer");
+      .error,
+  ).toMatchObject({
+    code: "invalid_request",
+    message: "No build computer has this id in this REA server.",
+    remediation: { action: "Start one with start_build_computer." },
+  });
 });

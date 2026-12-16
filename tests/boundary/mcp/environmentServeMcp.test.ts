@@ -30,7 +30,6 @@ import {
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const CARD_PATH = "/.well-known/agent-env.json";
-/** Serve the fixture pair as pure replay through the built CLI. */
 const serveReplayOnly = async (
   processes: TestProcesses,
   environment: Readonly<Record<string, string>> = {},
@@ -141,8 +140,13 @@ processTest(
         arguments: { maxSize: "20", offset: "0" },
       });
       expect(response.isError).toBeFalsy();
+      expect(response.structuredContent).toHaveProperty(
+        "body",
+        INITIAL_TRASH_ROWS[0]![2],
+      );
       expect(response.structuredContent).toMatchObject({
-        body: INITIAL_TRASH_ROWS[0]![2],
+        replay: { record_ordinal: 0 },
+        state: { source: "recording", reason: "list-differs" },
       });
     } finally {
       await client.close();
@@ -155,6 +159,8 @@ processTest(
   async ({ processes }) => {
     const fixture = environmentStateServeFixture(
       timedCaptureEvidence([
+        ["GET", "/api/contacts?maxSize=2&withItems=false", [{ id: 2 }]],
+        ["GET", "/api/contacts?maxSize=3&withItems=true", [{ id: 3 }]],
         [
           "GET",
           "/api/contacts?maxSize=2&withItems=true",
@@ -235,8 +241,6 @@ processTest(
         tools.find(({ name }) => name === tool.name)?.inputSchema.properties
           ?.tag,
       ).toMatchObject({
-        // The recorded `oneOf` is advertised as the portable `anyOf`; the
-        // branches are disjoint, so both accept the same values.
         anyOf: [
           { type: "string" },
           { type: "number" },
@@ -274,10 +278,6 @@ describe("rea environment-serve --replay-only", () => {
         expect(tools.map(({ name }) => name).sort()).toEqual(
           source.manifest.tools.map(({ name }) => name).sort(),
         );
-        // A served catalog reaches models through the same clients as REA's.
-        // The dialect has no portable form for a query parameter's
-        // string, number, boolean or string-list union yet, so only that
-        // union's untyped node remains outside it.
         for (const violation of tools.flatMap(
           advertisedInputDialectViolations,
         )) {
@@ -308,17 +308,19 @@ describe("rea environment-serve --replay-only", () => {
         });
         const exact = await client.callTool({
           name: "get_users_by_id",
-          arguments: { id: "2" },
+          arguments: { id: "3" },
         });
         expect(exact.isError).toBeFalsy();
         expect(exact.structuredContent).toMatchObject({
           status: 200,
           content_type: "application/json",
-          body: { login: "probe" },
+          body: { id: 3, login: "viewer" },
           replay: {
             exact_match: true,
             evidence_id: source.evidenceId,
-            recorded_path: "/api/users/2",
+            recorded_path: "/api/users/3",
+            recorded_query: null,
+            body_recorded: true,
             truncated: false,
           },
         });
@@ -331,7 +333,13 @@ describe("rea environment-serve --replay-only", () => {
         });
         expect(inexact.structuredContent).toMatchObject({
           body: { login: "probe" },
-          replay: { exact_match: false },
+          replay: {
+            exact_match: false,
+            recorded_path: "/api/users/2",
+            record_ordinal: source.manifest.tools.find(
+              ({ name }) => name === "get_users_by_id",
+            )!.record_ordinals[0],
+          },
         });
         const folder = await client.callTool({
           name: "get_folders_by_uid",
@@ -356,10 +364,9 @@ describe("rea environment-serve --replay-only", () => {
       const origin = new URL(started.url).origin;
       const card = await fetch(new URL(CARD_PATH, origin));
       expect(card.status).toBe(200);
+      expect(card.headers.get("content-type")).toContain("application/json");
       const text = await card.text();
       const body: unknown = JSON.parse(text);
-      // Keep a readable independent golden for every description and input
-      // schema; deriving this expectation with environmentCard would hide drift.
       const expectedCard: unknown = JSON.parse(
         await readFile(
           new URL("../../fixtures/environmentReplayCard.json", import.meta.url),
@@ -401,7 +408,6 @@ describe("rea environment-serve", () => {
     async ({ processes }) => {
       const root = await createTestTempDirectory("rea-environment-state-mcp-");
       const fixture = environmentStateServeFixture();
-      // Only the manifest and the capture: the server derives the state itself.
       const files = await writeEnvironmentServeFiles(root, fixture);
       const started = await startListeningProcess(processes, [
         "environment-serve",
@@ -465,7 +471,6 @@ describe("rea environment-serve", () => {
       });
       const current = await rpc("data/get");
       const document = current.result?.parts[0].data;
-      // The derived state is the one inspect-analysis-view projects from the capture.
       expect(document?.rea_state.state_evidence_id).toBe(
         fixture.state.evidence_id,
       );

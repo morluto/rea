@@ -8,7 +8,6 @@ import unittest
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
-import yaml
 
 from website_agents import prepare_discovery, prepare_markdown
 
@@ -33,19 +32,48 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(set(archive.namelist()), set(expected))
             for name, data in expected.items():
                 self.assertEqual(archive.read(name), data)
-            manifest = archive.read(f"{source.name}/SKILL.md").decode()
-            metadata = yaml.safe_load(manifest[4:].split("\n---\n", 1)[0])
-            self.assertEqual(skill["description"], metadata["description"])
+        self.assertTrue(skill["description"])
         catalog = json.loads((site / ".well-known/ai-catalog.json").read_text())
         self.assertEqual(catalog["specVersion"], "1.0")
         entry, = catalog["entries"]
         self.assertEqual(entry["identifier"], "urn:air:rea.tools:skill:reverse-engineer-anything")
         self.assertEqual(entry["url"], skill["url"])
+        self.assertEqual(entry["description"], skill["description"])
         self.assertNotIn("data", entry)
         ard = json.loads((site / ".well-known/ard.json").read_text())
         resource, = ard["entries"]
         self.assertEqual(resource["url"], skill["url"])
+        self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
+
+    def test_copyable_sections_preserve_code_and_link_to_the_localized_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "fr/guides/example/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('''<html lang="fr"><head></head><body><main>
+              <section class="article-section" id="a/b"><h2>Début</h2>
+              <a href="../other/">More</a><ul><li>One<ul><li>Two</li></ul></li></ul>
+              <pre><code>  example
+```
+&lt;/script&gt;</code></pre>
+              <button>Copy</button><div hidden>Variant</div><nav>Menu</nav></section>
+              <section class="article-section" id="next"><h2>Fin</h2></section>
+              </main></body></html>''')
+            prepare_markdown(site)
+            soup = BeautifulSoup(page.read_text(), "html.parser")
+            sections = json.loads(soup.find(id="section-markdown").string)
+            self.assertEqual(set(sections), {"a/b", "next"})
+            first = sections["a/b"]
+            self.assertTrue(first.startswith("## Début"))
+            self.assertIn("[More](https://rea.tools/fr/guides/other/)", first)
+            self.assertIn("- One\n", first)
+            self.assertIn("- Two", first)
+            self.assertIn("````\n  example\n```\n</script>\n````", first)
+            self.assertTrue(first.endswith("https://rea.tools/fr/guides/example/#a%2Fb"))
+            for excluded in ("Copy", "Variant", "Menu", "Fin"):
+                self.assertNotIn(excluded, first)
+            self.assertIn("Variant", page.with_suffix(".md").read_text())
 
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -53,7 +81,7 @@ class AgentPublishingChecks(unittest.TestCase):
             source = root / ".agents/skills/reverse-engineer-anything"
             source.mkdir(parents=True)
             (source / "SKILL.md").write_text(
-                '---\nname: reverse-engineer-anything\ndescription: >-\n  Inspect programs:\n  preserve evidence.\n---\n# REA\n'
+                '---\nname: reverse-engineer-anything\ndescription: >-\n  Inspect programs:\n  preserve evidence.\nmetadata:\n  version: "1"\n---\n# REA\n'
             )
             (source / "references").mkdir()
             reference = source / "references/evidence.md"
@@ -67,6 +95,43 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(build(), before)
             reference.write_text("Second revision")
             self.assertNotEqual(build()["digest"], before["digest"])
+
+    def test_duplicate_manifest_keys_fail_before_writing_discovery_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / ".agents/skills/reverse-engineer-anything"
+            source.mkdir(parents=True)
+            (source / "SKILL.md").write_text(
+                '---\nname: reverse-engineer-anything\ndescription: First.\ndescription: Second.\nmetadata:\n  version: "1"\n---\n# REA\n'
+            )
+            site = root / "site"
+            with self.assertRaisesRegex(ValueError, "Map keys must be unique"):
+                prepare_discovery(root, site)
+            self.assertFalse((site / ".well-known").exists())
+
+    def test_guide_index_uses_only_published_headings_in_each_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route, lang, title in [
+                ("guides/a", "en", "First"), ("get-started", "en", "Second"),
+                ("de/guides/a", "de", "Lesen"), ("de/guides/b", "de", "Fallback"),
+                ("blog", "en", "Blog"),
+            ]:
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                policy = '<meta name="robots" content="noindex">' if title == "Fallback" else ""
+                page.write_text(f'<html lang="{lang}"><head>{policy}</head><main><h1>{title}</h1>'
+                                '<section id="a/b"><h2>&lt;Test&gt;<button>Copy</button></h2></section>'
+                                '<section><h2>Unlinked</h2></section></main></html>')
+            prepare_markdown(site)
+            guides = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual([guide["title"] for guide in guides], ["Second", "First"])
+            self.assertEqual([guide["path"] for guide in guides], ["get-started/", "guides/a/"])
+            self.assertEqual(json.loads((site / "de/guide-search.json").read_text()), [
+                {"title": "Lesen", "path": "guides/a/", "sections": [["<Test>", "a%2Fb"]]},
+            ])
+            self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
+            self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -94,7 +159,7 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('const value = a < b ? "x_y" : "&";\n  keepIndent();', markdown)
             self.assertIn("Hidden evidence remains available.", markdown)
             self.assertIn("Shortened display paths.", markdown)
-            self.assertNotIn("Read`input.exe`", markdown)
+            self.assertRegex(markdown, r"Read\s+`input\.exe`\s+Keep evidence\.")
             self.assertIn("https://rea.tools/zh-CN/guides/other/?q=a%2Fb#code", markdown)
             self.assertIn("https://rea.tools/assets/diagram.svg", markdown)
             for text in ("Outside navigation", "Contents navigation", "Copy code", "doNotPublish"):

@@ -1,14 +1,11 @@
 import type { Logger } from "pino";
 
 import { evmInterfaceModule } from "../composition/evm.js";
-import {
-  inspectWithService,
-  registerContractCommand,
-} from "./contractCommand.js";
+import { registerContractCommand } from "./contractCommand.js";
+import { inspectWithService } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 
-/** Resolve operator paths and preserve explicit encoding through the shared workflow. */
 export const registerEvmCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -20,7 +17,6 @@ export const registerEvmCommands = (
     logger,
     evmInterfaceModule.contract,
     {
-      command: evmInterfaceModule.cliCommand,
       description:
         "Infer interface candidates from explicit local EVM bytecode",
       positionals: ["path", "encoding"],

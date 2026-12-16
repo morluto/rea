@@ -6,10 +6,18 @@ import {
   readUInt32,
   requireIl2cppBinaryImage,
 } from "../../../src/il2cpp/Il2cppBinaryImage.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisTargetFailureError,
+} from "../../../src/domain/analysisErrorCore.js";
 import type { Il2cppBinaryArchitecture } from "../../../src/domain/il2cpp/il2cppMetadata.js";
-import { expect, it } from "vitest";
-import { linkIl2cppBinarySteps } from "../../../src/il2cpp/Il2cppBinaryFile.js";
+import { describe, expect, it } from "vitest";
+import { findCodeRegistration } from "../../../src/il2cpp/Il2cppBinaryRegistration.js";
+import {
+  linkIl2cppBinarySteps,
+  linkIl2cppBinaryCooperative,
+  type Il2cppCodeGenModule,
+} from "../../../src/il2cpp/Il2cppBinaryFile.js";
 import {
   drain,
   linkIl2cppBinary,
@@ -55,7 +63,55 @@ const expectedAddress = (value: bigint | "no-body" | "unknown") =>
     : { state: value, address: null, rva: null };
 const expectedAddresses = FIXTURE_METHOD_ADDRESSES.map(expectedAddress);
 
-// The provider selects a universal slice before linking, as here.
+it("preserves absent native types and cancels before completing the type columns", async () => {
+  const binary = createIl2cppBinaryFixture();
+  const absent = {
+    ...facts,
+    returnTypes: new Int32Array(facts.returnTypes.length).fill(-1),
+    fieldTypes: new Int32Array(facts.fieldTypes.length).fill(-1),
+    parameterTypes: new Int32Array(facts.parameterTypes.length).fill(-1),
+  };
+  const total =
+    absent.returnTypes.length +
+    absent.fieldTypes.length +
+    absent.parameterTypes.length;
+  expect(total).toBeGreaterThan(absent.returnTypes.length);
+  let observed = 0;
+  const complete = linkIl2cppBinary(binary, metadata, absent, {
+    onRow: (row) => {
+      if ("type" in row) observed++;
+    },
+  });
+  expect(observed).toBe(total);
+  for (const [rows, count] of [
+    [complete.return_types, absent.returnTypes.length],
+    [complete.field_types, absent.fieldTypes.length],
+    [complete.parameter_types, absent.parameterTypes.length],
+  ] as const)
+    expect(rows).toEqual(
+      Array.from({ length: count }, () => ({ type: -1, name: null })),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel native type columns");
+  let beforeCancellation = 0;
+  await expect(
+    linkIl2cppBinaryCooperative(
+      binary,
+      metadata,
+      absent,
+      {
+        onRow: (row) => {
+          if ("type" in row && ++beforeCancellation === 1)
+            controller.abort(reason);
+        },
+      },
+      async () => controller.signal.throwIfAborted(),
+    ),
+  ).rejects.toBe(reason);
+  expect(beforeCancellation).toBeGreaterThan(0);
+  expect(beforeCancellation).toBeLessThan(total);
+});
+
 const link = (bytes: Buffer, architecture?: Il2cppBinaryArchitecture) =>
   linkIl2cppBinary(
     requireIl2cppBinaryImage(
@@ -67,6 +123,18 @@ const link = (bytes: Buffer, architecture?: Il2cppBinaryArchitecture) =>
     metadata,
     facts,
   );
+it.each([183, 62])(
+  "links IL2CPP registration and method pointers through APS2 on machine %d",
+  (machine) => {
+    const bytes = createElfFixture(createIl2cppBinaryFixture(), {
+      machine,
+      androidPacked: "aps2",
+    });
+    const original = Buffer.from(bytes);
+    expect(link(bytes).method_addresses).toEqual(expectedAddresses);
+    expect(bytes.equals(original)).toBe(true);
+  },
+);
 it.each([183, 62])(
   "links past unrelated ABS64 and GLOB_DAT records on ELF machine %d",
   (machine) => {
@@ -87,8 +155,6 @@ it.each([183, 62])(
     expect(link(bytes).method_addresses).toEqual(expectedAddresses);
   },
 );
-// A type-table fallback needs the metadata to reference most of the table, as
-// real builds do; referencing type 3 requires all four fixture entries.
 const wholeTable = {
   ...facts,
   returnTypes: Int32Array.from(facts.returnTypes, () => 3),
@@ -105,7 +171,6 @@ const failure = (bytes: Buffer) => {
   }
   throw new Error("expected a link failure");
 };
-/** The input a slice selection asks the caller to correct, and why. */
 const selectionIssue = (
   bytes: Buffer,
   architecture?: Il2cppBinaryArchitecture,
@@ -117,6 +182,19 @@ const selectionIssue = (
     throw cause;
   }
   throw new Error("expected a selection failure");
+};
+const containerFailure = (
+  bytes: Buffer,
+  architecture?: Il2cppBinaryArchitecture,
+) => {
+  try {
+    link(bytes, architecture);
+  } catch (cause) {
+    if (cause instanceof AnalysisTargetFailureError)
+      return { path: cause.path, ...cause.failure };
+    throw cause;
+  }
+  throw new Error("expected a container failure");
 };
 const addElfLoadAlias = (
   bytes: Buffer,
@@ -211,13 +289,13 @@ it("still rejects distinct MetadataRegistration fields", () => {
   ).toEqual({ reason: "metadata-registration-not-found", kind: "malformed" });
 });
 
-it("rejects reused MethodDef tokens within an image but preserves cross-image reuse and folded addresses", () => {
-  const duplicateTokens = Uint32Array.from(facts.methodTokens);
-  duplicateTokens[1] = duplicateTokens[0]!;
+it("rejects a MethodDef row past the module's method pointers but preserves cross-image reuse and folded addresses", () => {
+  const beyondModule = Uint32Array.from(facts.methodTokens);
+  beyondModule[0] = 0x06000004;
   expect(() =>
     linkIl2cppBinary(createIl2cppBinaryFixture(), metadata, {
       ...facts,
-      methodTokens: duplicateTokens,
+      methodTokens: beyondModule,
     }),
   ).toThrow(
     expect.objectContaining({
@@ -226,18 +304,17 @@ it("rejects reused MethodDef tokens within an image but preserves cross-image re
     }),
   );
 
-  // The fixture deliberately reuses MethodDef row ids in its second image.
   expect(link(createIl2cppBinaryFixture()).method_addresses).toEqual(
     expectedAddresses,
   );
 
-  // Distinct rows may still point at the same native address after folding.
   const folded = createIl2cppBinaryFixture();
   folded.writeBigUInt64LE(folded.readBigUInt64LE(0x308), 0x300);
-  const linkedFolded = link(folded);
-  expect(linkedFolded.method_addresses[0]?.address).toBe(
-    linkedFolded.method_addresses[1]?.address,
-  );
+  expect(link(folded).method_addresses).toEqual([
+    expectedAddresses[0],
+    expectedAddresses[0],
+    ...expectedAddresses.slice(2),
+  ]);
 });
 
 it.each([0, 4000, 9000])(
@@ -251,8 +328,6 @@ it.each([0, 4000, 9000])(
 );
 
 it("does not infer universal Mach-O identity from a FAT-shaped non-Mach-O table", () => {
-  // CAFEBABE also identifies JVM classes. A plausible FAT table and known CPU
-  // do not prove Mach-O unless the declared slice contains a Mach-O header.
   const bytes = createUniversalFixture([
     { cpu: 0x0100000c, bytes: Buffer.alloc(0x100) },
   ]);
@@ -260,7 +335,6 @@ it("does not infer universal Mach-O identity from a FAT-shaped non-Mach-O table"
     reason: "unsupported-container",
     kind: "unsupported",
   });
-  // The message names IL2CPP's field and value, never the shared spelling.
   const issue = selectionIssue(bytes, "arm64");
   expect(issue).toMatchObject({
     path: ["binary_architecture"],
@@ -295,10 +369,8 @@ it("selects an exact arm64 subtype beside arm64e and names only IL2CPP selectors
     { cpu: 0x0100000c, bytes: arm64e },
     { cpu: 0x0100000c, bytes: arm64 },
   ]);
-  // Match each FAT declaration to the CPU subtype in its slice header.
   universal.writeUInt32BE(2, 8 + 4);
   expect(link(universal, "arm64").method_addresses).toEqual(expectedAddresses);
-  // arm64e is not an IL2CPP value, so no selector is offered for that slice.
   expect(
     requireIl2cppBinaryImage(
       "inspect_il2cpp_metadata",
@@ -319,13 +391,14 @@ it("rejects a universal Mach-O whose slices overlap before selecting one", () =>
     { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
   ]);
   expect(link(universal, "arm64").method_addresses).toEqual(expectedAddresses);
-  // Stretch the first slice into the second one.
   const first = universal.readUInt32BE(8 + 8);
   const second = universal.readUInt32BE(8 + 20 + 8);
   universal.writeUInt32BE(second - first + 16, 8 + 12);
-  expect(selectionIssue(universal, "arm64")).toMatchObject({
-    path: ["binary_path"],
-    reason: "invalid_format",
+  expect(containerFailure(universal, "arm64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "malformed",
+    format: "macho",
+    detail: "Mach-O slices 0 and 1 overlap.",
   });
 });
 
@@ -342,7 +415,6 @@ it.each(["thin", "universal"] as const)(
             { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
             { cpu: 0x01000007, bytes: thin },
           ]);
-    // Match the selected FAT declaration to CPU_SUBTYPE_X86_64_ALL in its header.
     if (format === "universal") bytes.writeUInt32BE(3, 8 + 20 + 4);
     const original = Buffer.from(bytes);
     const linked = link(bytes, format === "thin" ? undefined : "amd64");
@@ -465,7 +537,6 @@ it("refuses an image name repeated past the search bound", () => {
     fixture,
     Buffer.from("\0mscorlib.dll".repeat(65537) + "\0", "utf8"),
   ]);
-  // The Mach-O segment covers the original size; widen it to the new tail.
   flooded.writeBigUInt64LE(BigInt(flooded.length), 64);
   flooded.writeBigUInt64LE(BigInt(flooded.length), 80);
   expect(() => link(flooded)).toThrow(
@@ -474,7 +545,7 @@ it("refuses an image name repeated past the search bound", () => {
       failure: expect.objectContaining({
         kind: "limit",
         format: "il2cpp-binary",
-        limit: { name: "native-index-capacity", maximum: 65536 },
+        limit: { name: "native-candidates", maximum: 65536 },
       }),
     }),
   );
@@ -491,7 +562,6 @@ it.each([
 });
 
 it("does not apply symbol relocations as RELATIVE ones", () => {
-  // With every slot left zero, no module table can be found.
   expect(() =>
     link(
       createElfFixture(createIl2cppBinaryFixture(), {
@@ -501,17 +571,22 @@ it("does not apply symbol relocations as RELATIVE ones", () => {
   ).toThrow(Il2cppBinaryFormatFailure);
 });
 
-it("reads a method pointer array in zero-fill as methods without bodies", () => {
-  // An iOS-only assembly in an Android build keeps its array in .bss.
-  const linked = link(
-    createElfFixture(createIl2cppBinaryFixture(), { zeroFilledTable: true }),
-  );
-  expect(linked.method_addresses).toEqual([
-    ...expectedAddresses.slice(0, 3),
-    expectedAddress("no-body"),
-    expectedAddress("no-body"),
-  ]);
-});
+it.each([undefined, "aps2"] as const)(
+  "reads a method pointer array in zero-fill as methods without bodies (packing: %s)",
+  (androidPacked) => {
+    const linked = link(
+      createElfFixture(createIl2cppBinaryFixture(), {
+        zeroFilledTable: true,
+        ...(androidPacked === undefined ? {} : { androidPacked }),
+      }),
+    );
+    expect(linked.method_addresses).toEqual([
+      ...expectedAddresses.slice(0, 3),
+      expectedAddress("no-body"),
+      expectedAddress("no-body"),
+    ]);
+  },
+);
 
 it("reads a PE pointer array across file bytes and the declared zero-fill tail", () => {
   const bytes = createSplitPointerPeFixture();
@@ -524,7 +599,6 @@ it("reads a PE pointer array across file bytes and the declared zero-fill tail",
 });
 
 it("reports a method no image range claims as unknown, not as without a body", () => {
-  // No type's method range holds this row, so no module slot describes it.
   const orphan = {
     ...metadata,
     methods: [...metadata.methods, { name: "Lost", declaring_type: -1 }],
@@ -548,10 +622,7 @@ it("finds an x86-64 module array through the instruction that loads it", () => {
   const linked = link(inlined);
   expect(linked.code_gen_modules_field).toBeNull();
   expect(linked.code_gen_modules_array).toBe(FIXTURE_BINARY_BASE + 0x500n);
-  expect(linked.method_addresses).toEqual(
-    link(createElfFixture(createIl2cppBinaryFixture(), { machine: 62 }))
-      .method_addresses,
-  );
+  expect(linked.method_addresses).toEqual(expectedAddresses);
 });
 
 it.each([
@@ -568,17 +639,35 @@ it.each([
   ).toBe("code-registration-not-found");
 });
 
-it("finds an arm64 module array through the ADRP+ADD pair that loads it", () => {
-  const linked = link(
-    createIl2cppBinaryFixture({
-      codeRegistration: false,
-      adrpAdd: [[0xc00, 0x500]],
-    }),
-  );
-  expect(linked.code_gen_modules_field).toBeNull();
-  expect(linked.code_gen_modules_array).toBe(FIXTURE_BINARY_BASE + 0x500n);
-  expect(linked.method_addresses).toEqual(expectedAddresses);
-});
+it.each([
+  ["x86-64", 7],
+  ["arm64", 8],
+] as const)(
+  "keeps the entire %s registration reference inside the executable extent",
+  (arch, width) => {
+    const instruction = 0xc00;
+    const makeImage = (inside: number) => {
+      const bytes = createIl2cppBinaryFixture({
+        codeRegistration: false,
+        codeReference: arch === "x86-64",
+        adrpAdd: arch === "arm64" ? [[instruction, 0x500]] : [],
+        splitSegmentAt: instruction + inside,
+      });
+      if (arch === "x86-64") bytes.writeUInt32LE(0x01000007, 4);
+      bytes.writeUInt32LE(1, 32 + 72 + 60);
+      return bytes;
+    };
+    expect(link(makeImage(width))).toMatchObject({
+      code_gen_modules_field: null,
+      code_gen_modules_array: FIXTURE_BINARY_BASE + 0x500n,
+      method_addresses: expectedAddresses,
+    });
+    expect(failure(makeImage(width - 1))).toMatchObject({
+      reason: "code-registration-not-found",
+      kind: "malformed",
+    });
+  },
+);
 
 it.each([
   ["no instruction pair loads the array", {}],
@@ -605,35 +694,31 @@ it.each([
   },
 );
 
-it("finds an arm64 type table through the ADRP+ADD pair that loads it", () => {
-  const linked = linkWholeTable(
-    createIl2cppBinaryFixture({
+it.each(["arm64", "x86-64"] as const)(
+  "links exact type identities from the %s code-referenced table",
+  (architecture) => {
+    const image = createIl2cppBinaryFixture({
       metadataRegistration: false,
-      adrpAdd: [[0xc20, 0x900]],
-    }),
-  );
-  const reference = linkWholeTable(createIl2cppBinaryFixture());
-  expect(linked.types_field).toBeNull();
-  expect(linked.types_count).toBe(4);
-  expect(linked.return_types).toEqual(reference.return_types);
-  expect(linked.field_types).toEqual(reference.field_types);
-  expect(linked.parameter_types).toEqual(reference.parameter_types);
-});
-
-it("finds an x86-64 type table through the instruction that loads it", () => {
-  const image = createIl2cppBinaryFixture({ metadataRegistration: false });
-  // lea rcx, [rip + disp32] at 0xc40, loading the type table at 0x900.
-  image.set([0x48, 0x8d, 0x0d], 0xc40);
-  image.writeInt32LE(0x900 - (0xc40 + 7), 0xc43);
-  const linked = linkWholeTable(createElfFixture(image, { machine: 62 }));
-  expect(linked.types_field).toBeNull();
-  expect(linked.types_count).toBe(4);
-  expect(linked.return_types).toEqual(
-    linkWholeTable(
-      createElfFixture(createIl2cppBinaryFixture(), { machine: 62 }),
-    ).return_types,
-  );
-});
+      adrpAdd: architecture === "arm64" ? [[0xc20, 0x900]] : [],
+    });
+    if (architecture === "x86-64") {
+      image.set([0x48, 0x8d, 0x0d], 0xc40);
+      image.writeInt32LE(0x900 - (0xc40 + 7), 0xc43);
+    }
+    const bytes =
+      architecture === "arm64"
+        ? image
+        : createElfFixture(image, { machine: 62 });
+    const genericArray = { type: 0, name: FIXTURE_RETURN_TYPE_NAME };
+    expect(linkWholeTable(bytes)).toMatchObject({
+      types_field: null,
+      types_count: 4,
+      return_types: Array.from({ length: 5 }, () => ({ type: 3, name: "int" })),
+      field_types: [genericArray, genericArray],
+      parameter_types: [genericArray],
+    });
+  },
+);
 
 it.each([
   ["the pair loads an address inside the run", { target: 0x908 }],
@@ -672,17 +757,13 @@ it.each([
       ],
     });
     if (variant.second === true) bytes.copy(bytes, 0xb00, 0x900, 0x920);
-    // The int record (type 3) is a valid Il2CppType, so the run starts at 0x8f8.
     if (variant.before === true)
       bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0x8f8);
-    // Kind 0 ends the run after two entries; the facts below reference type 3.
     if (variant.short === true) bytes.writeUInt32LE(0, 0x980 + 2 * 16 + 8);
-    // Either record breaks the four-entry run into pieces shorter than four.
     if (variant.kind !== undefined)
       bytes.writeUInt32LE(variant.kind << 16, 0x980 + 16 + 8);
     if (variant.definition !== undefined)
       bytes.writeBigUInt64LE(variant.definition, 0x980 + 2 * 16);
-    // Facts referencing type 3 require a four-entry run.
     const required =
       variant.short === true ||
       variant.kind !== undefined ||
@@ -702,7 +783,6 @@ it.each([
 
 it.each([
   [
-    // The real table is unloaded; a copy elsewhere is loaded instead.
     "only a second long-enough run is loaded",
     { metadataRegistration: false, adrpAdd: [[0xc20, 0xb00]] },
     (bytes: Buffer) => bytes.copy(bytes, 0xb00, 0x900, 0x920),
@@ -733,7 +813,6 @@ it.each([
     (bytes: Buffer) => bytes.writeUInt32LE(0x1a << 16, 0x980 + 16 + 8),
   ],
   [
-    // Three entries, one short of the four that type 3 needs.
     "the loaded run is one entry short",
     { metadataRegistration: false, adrpAdd: [[0xc20, 0x900]] },
     (bytes: Buffer) => bytes.writeBigUInt64LE(0n, 0x918),
@@ -763,8 +842,6 @@ it.each([
 );
 
 it("does not choose a run that starts at its mapping start, where the table may continue backwards", () => {
-  // The table spans 0x900..0x920; the split puts its first entry in the
-  // previous mapping, and code loads 0x908, the first entry of the next.
   const bytes = createIl2cppBinaryFixture({
     metadataRegistration: false,
     splitSegmentAt: 0x908,
@@ -832,8 +909,6 @@ it("ignores an unrelated unaligned Mach-O bind during type-table fallback", () =
 
 it("does not let a dyld-bound slot's placeholder decide the type-table run", () => {
   const outcome = (placeholder: bigint) => {
-    // The last table slot (0x918) is bound by dyld; its stored word is only a
-    // placeholder. Remove the static registration and load the table by code.
     const bytes = createIl2cppDyldBindFixture(placeholder, 0x918);
     bytes.fill(0, 0x800, 0x880);
     createIl2cppBinaryFixture({ adrpAdd: [[0xc20, 0x900]] }).copy(
@@ -849,7 +924,6 @@ it("does not let a dyld-bound slot's placeholder decide the type-table run", () 
       return cause.reason;
     }
   };
-  // A type-shaped placeholder and a zero one give the same refusal.
   expect(outcome(FIXTURE_BINARY_BASE + 0x9b0n)).toBe(
     "metadata-registration-not-found",
   );
@@ -858,9 +932,6 @@ it("does not let a dyld-bound slot's placeholder decide the type-table run", () 
 
 it("does not let a dyld-bound record field decide the type-table run", () => {
   const outcome = (bound: boolean) => {
-    // The int record (0x9b0) is the table's last entry. Binding the word
-    // that holds its kind leaves that kind to the loader, although the
-    // stored placeholder still reads as a valid kind.
     const kindWord = createIl2cppBinaryFixture().readBigUInt64LE(0x9b8);
     const bytes = bound
       ? createIl2cppDyldBindFixture(kindWord, 0x9b8)
@@ -943,7 +1014,6 @@ it.each([
       adrpAdd: [[0xc00, 0x500]],
     });
     const add = bytes.readUInt32LE(0xc04);
-    // The fixture pair uses x8; write x9 into one register field of the ADD.
     bytes.writeUInt32LE(((add & ~(0x1f << shift)) | (9 << shift)) >>> 0, 0xc04);
     expect(failure(bytes).reason).toBe("code-registration-not-found");
   },
@@ -955,7 +1025,6 @@ it("fails closed at the second type-table candidate when the metadata references
     pages: 2,
     adrpAdd: [[0xc20, 0x900]],
   });
-  // 65 isolated pointers to the int record, each a one-entry run.
   for (let index = 0; index < 65; index++)
     bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0x1000 + index * 16);
   const outcome = (required: typeof facts) => {
@@ -966,10 +1035,7 @@ it("fails closed at the second type-table candidate when the metadata references
       return cause.reason;
     }
   };
-  // Fixture methods reference only type 0, so every isolated pointer is a
-  // candidate run, and the second one ends the search.
   expect(outcome(facts)).toBe("metadata-registration-not-found");
-  // Referencing type 3 requires four entries; the isolated pointers drop out.
   expect(
     outcome({
       ...facts,
@@ -983,14 +1049,12 @@ it("refuses to choose among too many candidate module arrays", () => {
     codeRegistration: false,
     codeReference: true,
   });
-  // Copy the two-slot module array (16 bytes at 0x500) 80 times after the image.
   const copies = Buffer.concat(
     Array.from({ length: 80 }, () => base.subarray(0x500, 0x510)),
   );
   const crafted = Buffer.concat([base, copies]);
   crafted.writeBigUInt64LE(BigInt(crafted.length), 64);
   crafted.writeBigUInt64LE(BigInt(crafted.length), 80);
-  // Mach-O is arm64 in the fixture; relabel it x86-64 so the fallback runs.
   crafted.writeUInt32LE(0x01000007, 4);
   crafted.writeUInt32LE(3, 8);
   expect(failure(crafted).reason).toBe("native-index-capacity");
@@ -1003,7 +1067,6 @@ it("retains overlapping fallback arrays when only the later window is referenced
   });
   bytes.writeUInt32LE(0x01000007, 4);
   bytes.writeUInt32LE(3, 8);
-  // [B, A, B] contains both [B, A] and [A, B]; code references only [A, B].
   bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x440n, 0x500);
   bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x400n, 0x508);
   bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x440n, 0x510);
@@ -1023,7 +1086,7 @@ it("finds image names padded with 0xFF as MSVC writes them", () => {
 it("does not match a longer string merely because its suffix names an image", () => {
   const bytes = createIl2cppBinaryFixture({ namePrefix: "Mono." });
   const suffix = bytes.readBigUInt64LE(0x440);
-  bytes.writeBigUInt64LE(suffix - 5n, 0x440); // The record actually names Mono.mscorlib.dll.
+  bytes.writeBigUInt64LE(suffix - 5n, 0x440);
   expect(failure(bytes).reason).toBe("code-gen-modules-not-found");
 });
 it("accepts a module's declared pointer into a suffix-shared C string", () => {
@@ -1059,8 +1122,6 @@ it.each([183, 62])(
     const table = original.length;
     const sectionZero = table + count * 56;
     const extended = Buffer.concat([original, Buffer.alloc(count * 56 + 64)]);
-    // Keep mapped payload bytes untouched; the last declaration is beyond
-    // the raw 0xffff sentinel that the old relocation scan treated as a count.
     original.copy(extended, table, 64, 120);
     original.copy(extended, table + (count - 1) * 56, 120, 176);
     extended.writeBigUInt64LE(BigInt(table), 32);
@@ -1094,7 +1155,7 @@ it.each(["outside", "misaligned", "duplicate"] as const)(
       bytes.copy(bytes, 176, 120, 176);
       bytes.writeUInt16LE(3, 56);
     }
-    expect(() => readBinaryContainer(bytes)).not.toThrow();
+    expect(() => readBinaryContainer(bytes, "elf-directory")).not.toThrow();
     expect(() => link(bytes)).toThrow(
       shape === "duplicate"
         ? "multiple PT_DYNAMIC segments"
@@ -1105,8 +1166,8 @@ it.each(["outside", "misaligned", "duplicate"] as const)(
 
 it.each([
   [{ dynamic: false }, "unsupported-container"],
-  [{ machine: 243 }, "unsupported-container"],
-  [{ androidPacked: true }, "unsupported-pointer-encoding"],
+  [{ machine: 21 }, "unsupported-container"], // EM_PPC64 has no pointer profile.
+  [{ androidPacked: "aps1" }, "unsupported-pointer-encoding"],
 ] as const)(
   "refuses ELF relocations it cannot apply (%o)",
   (options, reason) => {
@@ -1145,7 +1206,7 @@ it.each([
 
 it("requires executable loader coverage before calling a mapped pointer code", () => {
   const bytes = createIl2cppBinaryFixture();
-  bytes.writeUInt32LE(3, 92); // __TEXT is mapped read/write, with no execute permission.
+  bytes.writeUInt32LE(3, 92);
   expect(failure(bytes).reason).toBe("invalid-method-pointer");
 });
 
@@ -1170,7 +1231,6 @@ it("yields throughout a large scan before reaching a later invalid method token"
   });
   for (let index = 0; index < 200; index++)
     expect(steps.next().done).toBe(false);
-  // Abandoning the cooperatively cancellable scan owns no external resources.
   steps.return(undefined as never);
 });
 
@@ -1190,7 +1250,7 @@ it("guards a shared generic expansion before concatenating unchecked text", () =
   createIl2cppBinaryFixture().copy(bytes);
   bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
   bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
-  let prior = FIXTURE_BINARY_BASE + 0x9b0n; // int
+  let prior = FIXTURE_BINARY_BASE + 0x9b0n;
   for (let level = 0; level < 12; level++) {
     const at = 0x1000 + level * 96,
       address = FIXTURE_BINARY_BASE + BigInt(at);
@@ -1224,7 +1284,7 @@ it("reports a symbol-relocated method slot as unknown rather than no-body", () =
   const relocationBytes = Number(bytes.readBigUInt64LE(dynamic + 24));
   for (let at = 0x1000; at < 0x1000 + relocationBytes; at += 24) {
     if (bytes.readBigUInt64LE(at) !== FIXTURE_BINARY_BASE + 0x300n) continue;
-    bytes.writeBigUInt64LE((1n << 32n) | 1025n, at + 8); // unresolved symbol, not RELATIVE
+    bytes.writeBigUInt64LE((1n << 32n) | 1025n, at + 8);
   }
   const linked = link(bytes);
   expect(linked.method_addresses[1]).toEqual(expectedAddress("unknown"));
@@ -1246,11 +1306,6 @@ it("ignores unrelated unaligned Mach-O binds while finding module records", () =
   expect(linked.method_addresses).toEqual(expectedAddresses);
 });
 
-it("keeps unbound Mach-O method words classified from their values", () => {
-  const linked = link(createIl2cppBinaryFixture());
-  expect(linked.method_addresses[1]).toEqual(expectedAddresses[1]);
-  expect(linked.method_addresses[4]).toEqual(expectedAddress("no-body"));
-});
 it("refuses an unresolved inner type value instead of rendering its stored placeholder", () => {
   expect(
     failure(createIl2cppDyldBindFixture(FIXTURE_BINARY_BASE + 0x990n, 0x980)),
@@ -1348,8 +1403,6 @@ it.each([
 ] as const)(
   "fails closed on %s instead of reading the bytes it writes as stored words",
   (_, machine, kind, symbolSize) => {
-    // The write starts at 0x2f8, eight bytes below the method pointer at
-    // 0x300, which a two-word write or a 24-byte copy runs through.
     const bytes = createElfFixture(createIl2cppBinaryFixture(), {
       machine,
       unresolvedRelocations: [{ offset: 0x2f8, kind }],
@@ -1368,7 +1421,6 @@ it("reads a relative relocation into a zero-filled pointer array as a known valu
   });
   const dynamic = Number(bytes.readBigUInt64LE(128));
   const relocationBytes = Number(bytes.readBigUInt64LE(dynamic + 24));
-  // Reuse the now-unused second module's file-backed first slot relocation.
   for (let at = 0x1000; at < 0x1000 + relocationBytes; at += 24) {
     if (bytes.readBigUInt64LE(at) === FIXTURE_BINARY_BASE + 0x318n)
       bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + BigInt(bytes.length), at);
@@ -1389,13 +1441,36 @@ it("refuses an ambiguous architecture instead of choosing the first FAT slice", 
     message: expect.stringContaining("no slice was selected"),
   });
 });
+it("refuses a selected slice that ends inside its Mach-O identity as a truncated binary", () => {
+  const bytes = createUniversalFixture([
+    { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
+  ]);
+  bytes.writeUInt32BE(8, 8 + 12);
+  expect(containerFailure(bytes, "arm64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "truncated",
+    format: "macho",
+    offset: bytes.readUInt32BE(8 + 8),
+  });
+});
+it("refuses an architecture the universal binary does not hold as the caller's selection", () => {
+  const bytes = createUniversalFixture([
+    { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
+  ]);
+  expect(selectionIssue(bytes, "amd64")).toMatchObject({
+    path: ["binary_architecture"],
+    reason: "invalid_value",
+  });
+});
 it("checks the observed slice header against the caller-selected FAT architecture", () => {
   const bytes = createUniversalFixture([
     { cpu: 0x01000007, bytes: createIl2cppBinaryFixture() },
   ]);
-  expect(selectionIssue(bytes, "amd64")).toMatchObject({
-    path: ["binary_path"],
-    reason: "invalid_format",
+  expect(containerFailure(bytes, "amd64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "malformed",
+    format: "macho",
+    detail: expect.stringContaining("disagrees with its Mach-O header"),
   });
 });
 it.each([1, 0x80000000])(
@@ -1404,9 +1479,10 @@ it.each([1, 0x80000000])(
     const thin = createIl2cppBinaryFixture();
     thin.writeUInt32LE(subtype, 8);
     const bytes = createUniversalFixture([{ cpu: 0x0100000c, bytes: thin }]);
-    expect(selectionIssue(bytes, "arm64")).toMatchObject({
-      path: ["binary_path"],
-      reason: "invalid_format",
+    expect(containerFailure(bytes, "arm64")).toMatchObject({
+      path: "/GameAssembly.dylib",
+      kind: "malformed",
+      format: "macho",
     });
     bytes.writeUInt32BE(subtype, 12);
     expect(link(bytes, "arm64").method_addresses).toEqual(expectedAddresses);
@@ -1436,14 +1512,11 @@ it("reads type attributes without requiring file-backed alignment padding", () =
   );
 });
 
-// The generic owners declare the containers the fixture's instances fill.
 const genericFacts = (version: 24 | 27 | 31 | 39) =>
   readIl2cppMetadataForLinking(
     createIl2cppMetadataFixture({ version, genericOwners: true }).bytes,
   );
 it("allocates no generic container column, reading method containers on demand", () => {
-  // Only the per-row columns every link uses are typed arrays; type rendering
-  // keeps each type's generic argument count, but no container index.
   const { metadata: decoded, link } = genericFacts(31);
   const columns = Object.entries(link)
     .filter(([, value]) => ArrayBuffer.isView(value))
@@ -1459,7 +1532,6 @@ it("allocates no generic container column, reading method containers on demand",
   const count = decoded.methods.length;
   expect(link.methodGenericContainer(-1)).toBeUndefined();
   expect(link.methodGenericContainer(count)).toBeUndefined();
-  // ToString<int> (method 4) is generic; .ctor (method 3) is not.
   expect(link.methodGenericContainer(3)).toBe(-1);
   expect(link.methodGenericContainer(4)).toBeGreaterThanOrEqual(0);
 });
@@ -1489,7 +1561,6 @@ const genericFailure = (
 const at = (offset: bigint) =>
   `0x${(FIXTURE_BINARY_BASE + offset).toString(16)}`;
 const unknownRow = { state: "unknown", address: null, rva: null } as const;
-// Smallest serialized generic row, checked per table entry before resolving.
 const minimumGenericRow = JSON.stringify({
   ...unknownRow,
   method_spec: 0,
@@ -1498,7 +1569,6 @@ const minimumGenericRow = JSON.stringify({
 }).length;
 
 it("links generic method instances only when asked", () => {
-  // Not requested is unknown, not an empty table.
   expect(
     link(createIl2cppBinaryFixture({ genericMethods: {} })).generic_methods,
   ).toBeNull();
@@ -1531,7 +1601,6 @@ it("admits every generic row and issue before retention", () => {
       beforeText: (bytes) => checked.push(bytes),
     },
   );
-  // The whole table is checked before the first row is resolved.
   expect(checked).toContain(3 * minimumGenericRow);
   expect(rows.filter((row) => "method_spec" in row)).toHaveLength(3);
   expect(rows).toContainEqual({
@@ -1541,7 +1610,6 @@ it("admits every generic row and issue before retention", () => {
       /method spec 0.*method 9.*5 metadata methods/i,
     ),
   });
-  // A refused budget check stops before any generic row is retained.
   const refused: unknown[] = [];
   expect(() =>
     linkIl2cppBinary(
@@ -1566,8 +1634,6 @@ it("admits every generic row and issue before retention", () => {
 
 it("reports entries past the 64-bit address space at their table row", () => {
   const top = 0xffffffffffffffffn;
-  // Spec 1 from the last address is 0x1000000000000000b; every row stays
-  // unknown and each issue keeps an address inside the binary.
   const specs = linkGeneric({ methodSpecs: top }).generic_methods!;
   expect(specs.instances.map((row) => row.state)).toEqual([
     "unknown",
@@ -1626,13 +1692,11 @@ it("selects the 27.0 layout by its 12-byte rows and agreeing counts", () => {
     generic_method_table_stride: 12,
     instances: FIXTURE_GENERIC_INSTANCES,
   });
-  // Header version 27 also covers 27.1 and 27.2, which add adjustor thunks.
   expect(linkGeneric({ stride: 16 }, 27).generic_methods).toMatchObject({
     generic_method_pointers_field: FIXTURE_BINARY_BASE + 0x600n - 104n + 16n,
     generic_method_table_stride: 16,
     instances: FIXTURE_GENERIC_INSTANCES,
   });
-  // Version 31 has no 12-byte-row layout to try.
   expect(genericFailure({ stride: 12 }, 31).reason).toBe(
     "generic-method-registration-not-found",
   );
@@ -1656,8 +1720,6 @@ it.each<
     "malformed",
   ],
   [
-    // Its type-definition container offset and generic class layout are
-    // unchecked, although a 24.2 CodeRegistration layout would agree here.
     "metadata version 24",
     { stride: 12 },
     24,
@@ -1670,7 +1732,6 @@ it.each<
 });
 
 it("refuses generic linking when the type table was inferred", () => {
-  // Without a static MetadataRegistration, genericMethodTable has no anchor.
   const decoded = genericFacts(31);
   expect(() =>
     linkIl2cppBinary(
@@ -1698,7 +1759,6 @@ it("keeps contradicting rows unknown and reports the record address", () => {
     const generic = linkGeneric(options).generic_methods!;
     return { first: generic.instances[0], issues: generic.issues };
   };
-  // A contradicting method spec keeps no address, although its slot is valid.
   expect(issues({ firstSpecMethod: 9 })).toEqual({
     first: {
       ...FIXTURE_GENERIC_INSTANCES[0],
@@ -1744,8 +1804,6 @@ it("keeps contradicting rows unknown and reports the record address", () => {
       },
     ],
   });
-  // Il2CppDumper keys pointers by method spec and refuses a second row, so
-  // neither row's name or address is kept.
   const duplicate = linkGeneric({ duplicateSpec: true }).generic_methods!;
   expect(
     duplicate.instances.map(({ name, state }) => ({ name, state })),
@@ -1800,7 +1858,6 @@ it.each<[string, GenericMethodFixtureOptions, RegExp]>([
 });
 
 it("keeps a method spec unnamed when its owner's container is out of range", () => {
-  // Method 4 (ToString<int>) points past the decoded generic containers.
   const decoded = genericFacts(31);
   const link = {
     ...decoded.link,
@@ -1830,7 +1887,6 @@ it("keeps a method spec unnamed when its owner's container is out of range", () 
 });
 
 it("keeps a generic slot with an unresolved relocation unknown", () => {
-  // An ELF symbol relocation on slot 1 leaves its pointer unresolved.
   const bytes = createElfFixture(
     createIl2cppBinaryFixture({ genericMethods: {} }),
   );
@@ -1856,7 +1912,6 @@ it("keeps a generic slot with an unresolved relocation unknown", () => {
 });
 
 it("keeps the other generic rows when one pointer slot is unmapped", () => {
-  // Slot 2 lies past the only segment; rows 0 and 1 keep their code.
   const generic = linkGeneric({ unmappedLastSlot: true }).generic_methods!;
   expect(generic.instances).toEqual([
     FIXTURE_GENERIC_INSTANCES[0],
@@ -1875,7 +1930,6 @@ it("keeps the other generic rows when one pointer slot is unmapped", () => {
 });
 
 it("names generic instances whose argument array spans two segments", () => {
-  // <Größe<int>, int> keeps its arguments at 0xb68 and 0xb70, one per segment.
   const bytes = createIl2cppBinaryFixture({
     genericMethods: {},
     splitSegmentAt: 0xb70,
@@ -1886,7 +1940,6 @@ it("names generic instances whose argument array spans two segments", () => {
 });
 
 it("returns no instances for an empty genericMethodTable without picking a layout", () => {
-  // With no rows every readable layout bounds the table, so none is chosen.
   expect(linkGeneric({ emptyTable: true }).generic_methods).toEqual({
     generic_method_pointers_field: null,
     generic_method_pointers_count: null,
@@ -1900,7 +1953,6 @@ it("returns no instances for an empty genericMethodTable without picking a layou
   });
 });
 
-// Link a low-base image of generic tables only, recording yields and rows.
 const linkLowBase = (
   options: GenericRegistrationImageOptions = {},
   events: string[] = [],
@@ -1934,12 +1986,10 @@ const lowBaseFailure = (options: GenericRegistrationImageOptions) => {
 };
 
 it("refuses generic rows that two CodeRegistration layouts both bound", () => {
-  // The 120-byte layout alone is chosen when the 104-byte one disagrees.
   expect(linkLowBase()).toMatchObject({
     generic_method_pointers_field: GENERIC_IMAGE_BASE + 0x600n - 120n + 16n,
     generic_method_table_stride: 16,
   });
-  // A low base lets a pointer double as a count, so both 29/31 layouts agree.
   expect(lowBaseFailure({ ambiguous: true })).toBe(
     "ambiguous-generic-method-registration",
   );
@@ -1963,7 +2013,6 @@ it("treats a zero-filled method spec as unobserved, not as method 0", () => {
 it("yields before each pass over the genericMethodTable", () => {
   const events: string[] = [];
   linkLowBase({}, events);
-  // Two candidate layouts, the shared-spec pass, then rows with their issues.
   expect(events).toEqual([
     "yield",
     "yield",
@@ -2268,7 +2317,6 @@ it.each([2, 3])(
     duplicate.copy(bytes, 0x700, 0x700, 0x718);
     bytes.writeUInt32LE(0, 0x704);
     bytes.writeUInt32LE(count, 0x708);
-    // BIND_TYPE_TEXT_ABSOLUTE32 owns only the upper half of the name pointer.
     bytes[0xf00 + 2 + Buffer.byteLength("_FixtureMethod") + 1] = 0x52;
     if (count === 2)
       expect(link(bytes).method_addresses).toEqual(expectedAddresses);
@@ -2288,4 +2336,117 @@ it("retains an unresolved matching image count when its method array could fit",
   bytes.writeUInt32LE(bytes.readUInt32LE(0x400), 0x700);
   bytes.writeBigUInt64LE(bytes.readBigUInt64LE(0x410), 0x710);
   expect(() => link(bytes)).toThrow(Il2cppBinaryFormatFailure);
+});
+
+describe("executable reference scan fast paths", () => {
+  const buildExecScanFixture = (
+    arch: "amd64" | "arm64",
+    extendExecutableMappingPastEof = false,
+  ) => {
+    const execSize = 0x2000;
+    const totalSize = 0x4000;
+    const bytes = Buffer.alloc(totalSize);
+    const base = 0x100000000n;
+    const container = {
+      format: "pe" as const,
+      architecture: arch,
+      bits: 64 as const,
+      byte_order: "little" as const,
+      image_base: base,
+      mappings: [{ address: base + 0x1000n, size: 0x2000, offset: 0x1000 }],
+      executable_mappings: [
+        {
+          address: base + 0x1000n,
+          size: extendExecutableMappingPastEof ? 0x10_000 : execSize,
+          offset: 0x1000,
+        },
+      ],
+      sections: [],
+      zero_fills: [],
+      symbols: [],
+    };
+    return { bytes, base, image: drain(openImageSteps(bytes, container)) };
+  };
+
+  const createCodeGenModules = (
+    addresses: readonly bigint[],
+  ): Il2cppCodeGenModule[] =>
+    addresses.map((address, image) => ({
+      image,
+      address,
+      method_pointer_count: 1,
+      method_pointers: 0n,
+    }));
+
+  it("matches x86-64 REX.W+R mov/lea with negative displacement and ignores non-matching bytes", () => {
+    const fix = buildExecScanFixture("amd64");
+    fix.bytes.fill(0x48, 0x1000, 0x2fff);
+    fix.bytes.writeBigUInt64LE(fix.base + 0x1100n, 0x1000);
+    fix.bytes.writeBigUInt64LE(fix.base + 0x1140n, 0x1008);
+    const insnAt = 0x2000;
+    fix.bytes.set([0x4c, 0x8b, 0x0d], insnAt);
+    fix.bytes.writeInt32LE(0x1000 - (insnAt + 7), insnAt + 3);
+    expect(
+      drain(
+        findCodeRegistration(
+          fix.image,
+          createCodeGenModules([fix.base + 0x1100n, fix.base + 0x1140n]),
+        ),
+      ),
+    ).toEqual({ field: null, array: fix.base + 0x1000n });
+  });
+
+  it("rejects arm64 register 31 / mismatched registers and matches negative ADRP+ADD page deltas", () => {
+    const fix = buildExecScanFixture("arm64");
+    fix.bytes.writeBigUInt64LE(fix.base + 0x1200n, 0x1000);
+    fix.bytes.writeBigUInt64LE(fix.base + 0x1240n, 0x1008);
+    fix.bytes.writeUInt32LE(0x90ffffff >>> 0, 0x2000);
+    fix.bytes.writeUInt32LE(0x910003ff >>> 0, 0x2004);
+    const deltaNeg = -1 & 0x1fffff;
+    fix.bytes.writeUInt32LE(
+      (0x90000008 | ((deltaNeg & 3) << 29) | ((deltaNeg >> 2) << 5)) >>> 0,
+      0x2010,
+    );
+    fix.bytes.writeUInt32LE(0x91000109 >>> 0, 0x2014);
+    fix.bytes.writeUInt32LE(
+      (0x90000008 | ((deltaNeg & 3) << 29) | ((deltaNeg >> 2) << 5)) >>> 0,
+      0x2020,
+    );
+    fix.bytes.writeUInt32LE(0x91000108 >>> 0, 0x2024);
+    expect(
+      drain(
+        findCodeRegistration(
+          fix.image,
+          createCodeGenModules([fix.base + 0x1200n, fix.base + 0x1240n]),
+        ),
+      ),
+    ).toEqual({ field: null, array: fix.base + 0x1000n });
+  });
+
+  it("clamps scan bounds cleanly when an executable mapping exceeds buffer length", () => {
+    for (const arch of ["amd64", "arm64"] as const) {
+      const fix = buildExecScanFixture(arch, true);
+      fix.bytes.writeBigUInt64LE(fix.base + 0x1100n, 0x1000);
+      fix.bytes.writeBigUInt64LE(fix.base + 0x1140n, 0x1008);
+      if (arch === "amd64") {
+        fix.bytes.set([0x48, 0x8d, 0x05], 0x2000);
+        fix.bytes.writeInt32LE(0x1000 - (0x2000 + 7), 0x2003);
+      } else {
+        const deltaNeg = -1 & 0x1fffff;
+        fix.bytes.writeUInt32LE(
+          (0x90000008 | ((deltaNeg & 3) << 29) | ((deltaNeg >> 2) << 5)) >>> 0,
+          0x2000,
+        );
+        fix.bytes.writeUInt32LE(0x91000108 >>> 0, 0x2004);
+      }
+      expect(
+        drain(
+          findCodeRegistration(
+            fix.image,
+            createCodeGenModules([fix.base + 0x1100n, fix.base + 0x1140n]),
+          ),
+        ),
+      ).toEqual({ field: null, array: fix.base + 0x1000n });
+    }
+  });
 });

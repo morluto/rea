@@ -1,4 +1,5 @@
 import { decodeMarshalUtf8 } from "./marshalUtf8.js";
+import { BinaryReader } from "../binaryContainer.js";
 import { Budget } from "../budget.js";
 import { ParseFailureError } from "../parseFailure.js";
 
@@ -17,7 +18,6 @@ const TYPE_SMALL_TUPLE = 0x29;
 const TYPE_SHORT_ASCII = 0x7a;
 const TYPE_SHORT_ASCII_INTERNED = 0x5a;
 
-/** A marshal integer: TYPE_INT, or a normalized TYPE_LONG. */
 export interface MarshalInt {
   readonly kind: "int";
   readonly value: bigint;
@@ -33,24 +33,20 @@ export interface MarshalString {
   readonly kind: "str";
   readonly value: string;
   readonly bytes: number;
-  /** Marshal bytes. JavaScript strings merge lone surrogates with pairs. */
   readonly raw: Buffer;
   readonly previewEnd: number;
 }
 
-/** A tuple. Items are filled after the container is created. */
 export interface MarshalTuple<V> {
   readonly kind: "tuple";
   readonly items: V[];
 }
 
-/** A list. Items are filled after the container is created. */
 export interface MarshalList<V> {
   readonly kind: "list";
   readonly items: V[];
 }
 
-/** The value types every marshal reader decodes. */
 export type MarshalCoreValue<V> =
   | MarshalInt
   | MarshalBytes
@@ -58,7 +54,6 @@ export type MarshalCoreValue<V> =
   | MarshalTuple<V>
   | MarshalList<V>;
 
-/** What a marshal stream failed on. Each reader names it in its own words. */
 export type MarshalDefect =
   | "truncated"
   | "negative-string-length"
@@ -70,7 +65,6 @@ export type MarshalDefect =
   | "unresolved-reference"
   | "unsupported-type";
 
-/** A malformed marshal stream, naming its defect for each reader's wording. */
 export class MarshalDefectError extends ParseFailureError<"malformed"> {
   constructor(
     readonly defect: MarshalDefect,
@@ -81,18 +75,14 @@ export class MarshalDefectError extends ParseFailureError<"malformed"> {
   }
 }
 
-/** Budgets a marshal reader enforces while walking the stream. */
 export interface MarshalLimits {
   readonly maxObjects: number;
   readonly maxDepth: number;
   readonly maxStringBytes: number;
-  /** Largest tuple or list count, when the reader bounds it. */
   readonly maxSequence?: number;
-  /** Largest TYPE_LONG digit count, checked before any digit is read. */
   readonly maxLongDigits?: number;
 }
 
-/** A budget the stream exceeded, with the amount the stream asked for. */
 export type MarshalLimitExceeded =
   | { readonly limit: "objects" | "depth" }
   | {
@@ -102,50 +92,35 @@ export type MarshalLimitExceeded =
   | { readonly limit: "sequence"; readonly amount: number };
 
 export interface MarshalReaderOptions {
-  /** The ParseFailure format named in every failure. */
   readonly format: string;
   readonly limits: MarshalLimits;
-  /** UTF-16 units of each string retained as its preview prefix. */
   readonly previewLimit?: number;
-  /**
-   * CPython registers a tuple or list before reading its items, so an item
-   * can refer back to it. A reader whose values cannot be cyclic publishes
-   * the container only once its items are complete.
-   */
   readonly publishContainers: "before-items" | "after-items";
 }
 
-/**
- * One CPython marshal value reader. It owns the cursor, the reference table,
- * the walk budgets, and the integer, string, bytes, tuple and list types.
- * A subclass adds the other types through {@link readExtended}; without it,
- * every other type is refused, which is the PyInstaller table subset.
- */
 export abstract class MarshalReader<V extends { readonly kind: string }> {
   offset = 0;
   depthReached = 0;
   readonly #refs: (V | undefined)[] = [];
   readonly #objects: Budget;
+  readonly #reader: BinaryReader;
 
   constructor(
     readonly bytes: Buffer,
     readonly options: MarshalReaderOptions,
   ) {
     this.#objects = new Budget(options.limits.maxObjects);
+    this.#reader = new BinaryReader(bytes, true, "python-marshal");
   }
 
-  /** Objects read so far, within `maxObjects`. */
   get objects(): number {
     return this.#objects.used;
   }
 
-  /** View a core value as this reader's value type. */
   protected abstract wrap(value: MarshalCoreValue<V>): V;
 
-  /** Report a budget the stream exceeded. */
   protected abstract limitExceeded(exceeded: MarshalLimitExceeded): never;
 
-  /** Read a type outside the core set. The default refuses it. */
   protected readExtended(
     type: number,
     _depth: number,
@@ -157,20 +132,16 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     );
   }
 
-  /** Whether a flagged type reserves a reference slot. */
   protected reservesReference(_type: number): boolean {
     return true;
   }
 
-  /** Whether a decoded value is no object at all, such as TYPE_NULL. */
   protected isAbsent(_value: V): boolean {
     return false;
   }
 
-  /** Check one decoded tuple or list item. */
   protected sequenceItem(_item: V): void {}
 
-  /** Note that a tuple or list starts or finishes reading its items. */
   protected sequenceReading(_value: V, _reading: boolean): void {}
 
   protected malformed(defect: MarshalDefect, message: string): never {
@@ -185,8 +156,6 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     const raw = this.u8();
     const flagged = (raw & FLAG_REF) !== 0;
     const type = raw & ~FLAG_REF;
-    // CPython masks FLAG_REF before dispatch; TYPE_REF returns its existing
-    // slot directly, and singleton tags bypass reference registration.
     if (type === TYPE_REF) return this.readRef();
     const slot =
       flagged && this.reservesReference(type) ? this.#refs.length : undefined;
@@ -223,28 +192,17 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
       case TYPE_SHORT_ASCII:
       case TYPE_SHORT_ASCII_INTERNED:
         return this.wrap(this.string(this.u8(), "latin1"));
-      case TYPE_TUPLE:
-        return this.sequenceValue(
-          "tuple",
-          this.nonNegativeInt32(
-            "Marshal tuple length",
-            "negative-sequence-length",
-          ),
-          depth,
-          slot,
-        );
       case TYPE_SMALL_TUPLE:
         return this.sequenceValue("tuple", this.u8(), depth, slot);
-      case TYPE_LIST:
-        return this.sequenceValue(
-          "list",
-          this.nonNegativeInt32(
-            "Marshal list length",
-            "negative-sequence-length",
-          ),
-          depth,
-          slot,
+      case TYPE_TUPLE:
+      case TYPE_LIST: {
+        const tuple = type === TYPE_TUPLE;
+        const count = this.nonNegativeInt32(
+          tuple ? "Marshal tuple length" : "Marshal list length",
+          "negative-sequence-length",
         );
+        return this.sequenceValue(tuple ? "tuple" : "list", count, depth, slot);
+      }
       default:
         return this.readExtended(type, depth, slot);
     }
@@ -261,7 +219,6 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     return value;
   }
 
-  /** Fill a reserved reference slot with the value it stands for. */
   protected publish(slot: number | undefined, value: V): void {
     if (slot !== undefined) this.#refs[slot] = value;
   }
@@ -299,8 +256,7 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
       this.limitExceeded({ limit: "long-digits", amount: size });
     if (size * 2 > maxStringBytes)
       this.limitExceeded({ limit: "long-bytes", amount: size * 2 });
-    if (this.offset > this.bytes.length - size * 2)
-      this.malformed("truncated", "Marshal long overruns the selected file.");
+    this.#requireBytes(size * 2, "Marshal long overruns the selected file.");
     const nibbles: number[] = [];
     let carry = 0;
     let carryBits = 0;
@@ -346,8 +302,6 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     const bytes = this.blob(length);
     const previewLimit = this.options.previewLimit ?? Infinity;
     if (encoding === "latin1") {
-      // CPython reads the ASCII-tagged forms as one-byte Unicode, even when
-      // high bytes appear. Identity must agree with the UTF-8 string form.
       const value = bytes.toString("latin1");
       return {
         kind: "str",
@@ -374,7 +328,6 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     };
   }
 
-  /** A string or bytes length, which CPython requires non-negative. */
   stringLength(): number {
     return this.nonNegativeInt32(
       "Marshal string length",
@@ -385,8 +338,7 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
   blob(length: number): Buffer {
     if (length > this.options.limits.maxStringBytes)
       this.limitExceeded({ limit: "string-bytes", amount: length });
-    if (this.offset > this.bytes.length - length)
-      this.malformed("truncated", "Marshal string overruns the selected file.");
+    this.#requireBytes(length, "Marshal string overruns the selected file.");
     const value = this.bytes.subarray(this.offset, this.offset + length);
     this.offset += length;
     return Buffer.from(value);
@@ -403,13 +355,14 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
     return value;
   }
 
+  #requireBytes(width: number, message: string): void {
+    if (this.offset > this.bytes.length - width)
+      this.malformed("truncated", message);
+  }
+
   u16(): number {
-    if (this.offset > this.bytes.length - 2)
-      this.malformed(
-        "truncated",
-        "Marshal stream ended inside a 16-bit field.",
-      );
-    const value = this.bytes.readUInt16LE(this.offset);
+    this.#requireBytes(2, "Marshal stream ended inside a 16-bit field.");
+    const value = this.#reader.u16(this.offset);
     this.offset += 2;
     return value;
   }
@@ -419,38 +372,27 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
   }
 
   i32(): number {
-    if (this.offset > this.bytes.length - 4)
-      this.malformed(
-        "truncated",
-        "Marshal stream ended inside a 32-bit field.",
-      );
-    const value = this.bytes.readInt32LE(this.offset);
+    this.#requireBytes(4, "Marshal stream ended inside a 32-bit field.");
+    const value = this.#reader.i32(this.offset);
     this.offset += 4;
     return value;
   }
 
-  /** CPython `TYPE_INT64`: a signed little-endian 64-bit integer. */
   i64(): bigint {
-    if (this.offset > this.bytes.length - 8)
-      this.malformed(
-        "truncated",
-        "Marshal stream ended inside a 64-bit integer.",
-      );
-    const value = this.bytes.readBigInt64LE(this.offset);
+    this.#requireBytes(8, "Marshal stream ended inside a 64-bit integer.");
+    const value = this.#reader.i64(this.offset);
     this.offset += 8;
     return value;
   }
 
   /** CPython `TYPE_BINARY_FLOAT`: a little-endian IEEE 754 double. */
   f64(): number {
-    if (this.offset > this.bytes.length - 8)
-      this.malformed("truncated", "Marshal stream ended inside a float.");
-    const value = this.bytes.readDoubleLE(this.offset);
+    this.#requireBytes(8, "Marshal stream ended inside a float.");
+    const value = this.#reader.f64(this.offset);
     this.offset += 8;
     return value;
   }
 
-  /** CPython `r_long` count fields that its constructors require non-negative. */
   nonNegativeInt32(
     field: string,
     defect: MarshalDefect = "negative-field",
@@ -461,7 +403,6 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
   }
 }
 
-/** Bit length of an integer's magnitude, as CPython's `int.bit_length`. */
 export const smallBitLength = (value: bigint): number => {
   if (value === 0n) return 0;
   const magnitude = value < 0n ? -value : value;

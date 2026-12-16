@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { createOpenAiModelFixture } from "./verify/clients/model-fixture.mjs";
+import {
+  createOpenAiModelFixture,
+  toolCallMessage,
+} from "./verify/clients/model-fixture.mjs";
 import {
   mkdir,
   writeFile,
@@ -14,6 +17,8 @@ import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
   assertClientJavaScriptFixtureEvidence,
@@ -23,11 +28,23 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
+import {
+  createQwenSkillReadback,
+  hasQwenSuccessfulResult,
+  qwenPersistedOutput,
+  qwenSavedSkillPath,
+  qwenToolResponseText,
+} from "./verify/clients/qwen-evidence.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-qwen-client-",
 });
@@ -38,8 +55,6 @@ assert(
   "Usage: node scripts/verify-qwen-client.mjs [chat|call]",
 );
 const command = process.env.REA_VERIFY_QWEN_COMMAND ?? "qwen";
-// npm exposes only qwen.cmd on Windows. Resolve a selected JavaScript entry
-// before the verifier switches to its disposable workspace.
 const entryPoint = /\.(c|m)?js$/iu.test(command) ? resolve(command) : undefined;
 const reducedPath = process.env.REA_VERIFY_QWEN_REDUCED_PATH === "1";
 assert(
@@ -61,9 +76,9 @@ let fixture;
 let passed = false;
 let evidenceSeen = false;
 let finalSeen = false;
-let skillRequested = false;
 let skillCallId;
 let expectedSkillBody;
+let skillRead;
 let searchCallId;
 let analysisCallId;
 let artifactReadByAgent = false;
@@ -90,13 +105,13 @@ await withVerifierCleanup(async () => {
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
-      clientVersion = (
-        await commands.exec(...launch(["--version"]), {
-          env: baseEnvironment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      const [binary, args] = launch(["--version"]);
+      clientVersion = await readClientVersion(
+        commands,
+        binary,
+        baseEnvironment,
+        { args },
+      );
     } catch (cause) {
       const windowsHint =
         process.platform === "win32"
@@ -191,8 +206,6 @@ await withVerifierCleanup(async () => {
       );
       clientPath = join(lab, "client-bin");
       await mkdir(clientPath);
-      // Qwen's Evidence readback uses its shell tool, which launches bare bash.
-      // Keep that fixture dependency available without exposing node/npm/npx.
       const bash = await commands.exec("bash", ["-c", "command -v bash"], {
         env: baseEnvironment,
         timeout: 5_000,
@@ -220,24 +233,18 @@ await withVerifierCleanup(async () => {
       directory: lab,
       prefix: `${client}-${mode}`,
       onRequest: async ({ body, tools, requestIndex }) => {
-        const messages = (body.messages ?? []).map((message) => ({
-          role: message.role,
-          callId: message.tool_call_id,
-          text:
-            typeof message.content === "string"
-              ? message.content
-              : (message.content ?? [])
-                  .map((part) => part.text ?? "")
-                  .join("\n"),
-        }));
+        const messages = body.messages ?? [];
         const toolResponseText = (callId) =>
-          messages.find(
-            (message) => message.role === "tool" && message.callId === callId,
-          )?.text ?? "";
+          qwenToolResponseText(messages, callId);
         const expectedSkill = `Base directory for this skill: ${join(sharedSkills, "reverse-engineer-anything")}\nImportant: ALWAYS resolve absolute paths from this base directory when working with skills.\n\n${expectedSkillBody}\n`;
-        selectedSkillLoaded ||=
-          skillCallId !== undefined &&
-          toolResponseText(skillCallId).includes(expectedSkill);
+        if (skillRead?.callId !== undefined && !selectedSkillLoaded) {
+          const reply = toolResponseText(skillRead.callId);
+          assert(reply, "Qwen did not return the requested skill file read.");
+          selectedSkillLoaded = skillRead.readback.receive(reply);
+        } else {
+          selectedSkillLoaded ||=
+            toolResponseText(skillCallId).includes(expectedSkill);
+        }
         const toolText = JSON.stringify(
           (body.messages ?? []).filter((m) => m.role === "tool"),
         );
@@ -252,6 +259,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             JSON.parse(artifact.toString("utf8")),
             target,
+            toolContract,
           );
           evidenceSeen = true;
           await writeFile(
@@ -269,6 +277,7 @@ await withVerifierCleanup(async () => {
             const { evidence } = await assertClientJavaScriptFixtureEvidence(
               candidate,
               target,
+              toolContract,
             );
             evidenceSeen = true;
             await writeFile(
@@ -294,27 +303,35 @@ await withVerifierCleanup(async () => {
         const persisted = toolResponseText(analysisCallId).match(
           /Full output saved to: ([^\r\n]+)/u,
         );
-        const call = (name, args) => ({
-          role: "assistant",
-          content: null,
-          tool_calls: [
-            {
-              id: `call_rea_fixture_${requestIndex}`,
-              type: "function",
-              function: { name, arguments: JSON.stringify(args) },
-            },
-          ],
-        });
+        const call = (name, args) =>
+          toolCallMessage(`call_rea_fixture_${requestIndex}`, name, args);
         let message;
-        if (mode === "chat" || evidenceSeen) {
+        if (mode === "chat" || (evidenceSeen && selectedSkillLoaded)) {
           message = {
             role: "assistant",
             content: "REA_CLIENT_COMPATIBILITY_OK",
           };
-        } else if (skill && !skillRequested) {
-          skillRequested = true;
+        } else if (skillCallId === undefined) {
+          assert(skill, "Qwen must expose its native skill tool.");
           message = call(skill.name, { skill: "reverse-engineer-anything" });
           skillCallId = message.tool_calls[0].id;
+        } else if (!selectedSkillLoaded) {
+          if (skillRead === undefined) {
+            const saved = qwenPersistedOutput(toolResponseText(skillCallId));
+            assert(saved, "Qwen did not load the installed skill.");
+            const path = await qwenSavedSkillPath(saved.path, runtime);
+            skillRead = {
+              path,
+              readback: createQwenSkillReadback(saved.digest, expectedSkill),
+            };
+          }
+          const read = tools.find((tool) => tool.name === "read_file");
+          assert(read, "Qwen must expose read_file for the saved skill.");
+          message = call(read.name, {
+            file_path: skillRead.path,
+            ...skillRead.readback.range,
+          });
+          skillRead.callId = message.tool_calls[0].id;
         } else if (persisted && shell) {
           artifactPath = persisted[1];
           assert(
@@ -323,7 +340,6 @@ await withVerifierCleanup(async () => {
             ),
           );
           const script = `const fs=require('node:fs');const e=JSON.parse(fs.readFileSync(${JSON.stringify(artifactPath)},'utf8'));console.log(JSON.stringify({REA_CLIENT_FIXTURE:JSON.stringify(e.normalized_result).includes('REA_CLIENT_FIXTURE'),evidence_id:e.evidence_id,graph_nodes:e.normalized_result.graph.nodes.length}));`;
-          // Keep paths and JSON quotes out of shell syntax on Windows and POSIX.
           const encodedScript = Buffer.from(script).toString("base64");
           const nodeCommand =
             process.platform === "win32"
@@ -419,14 +435,10 @@ await withVerifierCleanup(async () => {
       "Qwen must discover the complete REA catalog",
     );
     assert.equal(fixture.failure, undefined);
-    const result = events.findLast((event) => event.type === "result");
-    assert.equal(
-      result?.subtype,
-      "success",
-      "Qwen must emit a successful terminal result",
+    assert(
+      hasQwenSuccessfulResult(events, "REA_CLIENT_COMPATIBILITY_OK"),
+      "Qwen must emit a successful terminal result with the expected answer.",
     );
-    assert.equal(result.is_error, false);
-    assert.equal(result.result, "REA_CLIENT_COMPATIBILITY_OK");
     finalSeen = true;
     if (mode === "call") {
       assert(evidenceSeen);
@@ -443,7 +455,7 @@ await withVerifierCleanup(async () => {
 }, [
   async () => {
     const lineage = await completeVerifierRun(verifier);
-    const receipt = {
+    await publishReceipt({
       client: "Qwen Code",
       clientVersion,
       mode,
@@ -451,13 +463,7 @@ await withVerifierCleanup(async () => {
       ...(reducedPath ? { clientPath } : {}),
       registrationCommand,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback deterministic OpenAI-compatible endpoint; no live model-provider claim",
       skillDiscovery:
@@ -473,15 +479,6 @@ await withVerifierCleanup(async () => {
       finalSeen,
       fixtureFailure: fixture?.failure,
       verifier: lineage,
-    };
-    await withVerifierCleanup(
-      () =>
-        writeFile(join(lab, "receipt.json"), JSON.stringify(receipt, null, 2)),
-      [
-        () => {
-          console.log(JSON.stringify(receipt));
-        },
-      ],
-    );
+    });
   },
 ]);

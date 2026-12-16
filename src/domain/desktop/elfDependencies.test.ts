@@ -50,6 +50,34 @@ describe("readElfDependencies", () => {
     });
   });
 
+  it.each([
+    ["DT_STRTAB", 5, 4],
+    ["DT_STRSZ", 10, 5],
+    ["DT_RPATH", 15, 0],
+    ["DT_RUNPATH", 29, 3],
+  ] as const)("refuses a repeated %s singleton", async (_label, tag, row) => {
+    const image = elfImage({
+      needed: ["libc.so.6"],
+      repeatNeeded: 1,
+      rpath: "/opt/old",
+      runpath: "$ORIGIN",
+    });
+    expect(await dependencies(image)).toMatchObject({
+      ok: true,
+      value: { needed: ["libc.so.6"], runpath: ["$ORIGIN"], rpath: [] },
+    });
+
+    const offset = Number(image.readBigUInt64LE(64 + 56 + 8));
+    const duplicate = offset + row * 16;
+    image.copy(image, offset + 2 * 16, duplicate, duplicate + 16);
+    expect(await dependencies(image)).toMatchObject({
+      ok: false,
+      error: {
+        reason: `Duplicate dynamic tag 0x${tag.toString(16)}`,
+      },
+    });
+  });
+
   it("decodes each needed string once and refuses a table naming more libraries than the walk takes", async () => {
     const repeated = await dependencies(
       elfImage({ needed: ["libc.so.6"], repeatNeeded: 60_000 }),
@@ -101,7 +129,6 @@ describe("readElfDependencies", () => {
 
   it("refuses repeated PT_DYNAMIC headers instead of reading the first", async () => {
     const image = elfImage({ needed: ["libc.so.6"] });
-    // Retype the PT_LOAD header so the image declares two PT_DYNAMIC headers.
     image.writeUInt32LE(2, 64);
     expect(await dependencies(image)).toMatchObject({
       ok: false,
@@ -118,6 +145,105 @@ describe("readElfDependencies", () => {
       ok: true,
       value: { needed: [], runpath: undefined, rpath: [] },
     });
+  });
+});
+
+it.each([
+  { table: "program header", allowance: 111, offsetField: 32 },
+  { table: "dynamic", allowance: 112, offsetField: 64 + 56 + 8 },
+])(
+  "validates the declared ELF $table extent before its table budget",
+  async ({ table, allowance, offsetField }) => {
+    const needed = Array.from(
+      { length: 8 },
+      (_, index) => `lib${String(index)}.so`,
+    );
+    const image = elfImage({ needed });
+    const policy = desktopLibraryPolicy({ table_bytes: allowance });
+    const read = () =>
+      readElfDependencies(readImage(image), image.length, policy);
+    expect(await read()).toMatchObject({
+      ok: false,
+      error: {
+        reason: expect.stringContaining(
+          `ELF ${table} table reached library-policy.table_bytes=${String(allowance)} bytes`,
+        ),
+      },
+    });
+    image.writeBigUInt64LE(BigInt(image.length), offsetField);
+    expect(await read()).toEqual({
+      ok: false,
+      error: {
+        kind: "unreadable",
+        identity: { machine: 183, bits: 64, byte_order: "little" },
+        reason: `ELF ${table} table is truncated`,
+      },
+    });
+  },
+);
+
+describe("ELF filesystem string admission", () => {
+  it.each(["libé.so", "lib选择.so", "\uFEFFlib.so", "lib\uFFFD.so"])(
+    "preserves the filesystem bytes of needed library %s",
+    async (name) => {
+      expect(await dependencies(elfImage({ needed: [name] }))).toMatchObject({
+        ok: true,
+        value: { needed: [name] },
+      });
+    },
+  );
+
+  it.each(["rpath", "runpath"] as const)(
+    "preserves UTF-8 filesystem directories and a leading BOM in %s",
+    async (tag) => {
+      const paths = ["\uFEFF应用", "$ORIGIN/../库"];
+      expect(
+        await dependencies(elfImage({ [tag]: paths.join(":") })),
+      ).toMatchObject({ ok: true, value: { [tag]: paths } });
+    },
+  );
+
+  it.each(["needed", "rpath", "runpath"] as const)(
+    "leaves non-UTF-8 %s filesystem identities unresolved",
+    async (tag) => {
+      const image = elfImage(
+        tag === "needed" ? { needed: ["libX.so"] } : { [tag]: "libX.so" },
+      );
+      image[image.indexOf(Buffer.from("libX.so")) + 3] = 0xff;
+      expect(await dependencies(image)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "unreadable",
+          identity: { machine: 183, bits: 64, byte_order: "little" },
+          reason: expect.stringContaining("filesystem identity is unresolved"),
+        },
+      });
+    },
+  );
+
+  it("charges UTF-8 source bytes including the terminator before decoding", async () => {
+    const name = "libé.so";
+    const image = elfImage({ needed: [name] });
+    const bytes = Buffer.byteLength(name) + 1;
+    expect(
+      await readElfDependencies(
+        readImage(image),
+        image.length,
+        desktopLibraryPolicy({ string_bytes: bytes - 1 }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        reason: expect.stringContaining("library-policy.string_bytes="),
+      },
+    });
+    expect(
+      await readElfDependencies(
+        readImage(image),
+        image.length,
+        desktopLibraryPolicy({ string_bytes: bytes }),
+      ),
+    ).toMatchObject({ ok: true, value: { needed: [name] } });
   });
 });
 
@@ -220,7 +346,6 @@ describe("ELF dependency identity and failures", () => {
       });
       const malformed = Buffer.from(valid);
       if (failure === "unmapped strings")
-        // The NUL at the beginning of DT_STRTAB is mapped; the library name is not.
         malformed.writeBigUInt64LE(177n, 64 + 32);
       else if (failure === "invalid load sizes")
         malformed.writeBigUInt64LE(0n, 64 + 40);
@@ -286,14 +411,12 @@ it.each([false, true])(
         reason: "ELF dynamic string table has ambiguous file mappings",
       },
     });
-    // Two load declarations that translate to the same bytes are not ambiguous.
     const aliasAt = reversed ? headersAt : alias;
     image.writeBigUInt64LE(176n, aliasAt + 8);
     expect(await dependencies(image)).toMatchObject({
       ok: true,
       value: { needed: ["libc.so.6"] },
     });
-    // A conflicting mapping of even one string byte keeps the table ambiguous.
     image.writeBigUInt64LE(177n, aliasAt + 16);
     image.writeBigUInt64LE(BigInt(base.length + 1), aliasAt + 8);
     image.writeBigUInt64LE(1n, aliasAt + 32);
@@ -311,7 +434,6 @@ it.each([false, true])(
       ok: true,
       value: { needed: ["libc.so.6"] },
     });
-    // Zero-fill overlaps conflict with the file-backed table as well.
     image.writeBigUInt64LE(0n, aliasAt + 32);
     expect(await dependencies(image)).toMatchObject({
       ok: false,
@@ -321,7 +443,6 @@ it.each([false, true])(
         reason: "ELF dynamic string table has ambiguous file mappings",
       },
     });
-    // Consistent adjacent declarations can cover the table together.
     const originalAt = reversed ? alias : headersAt;
     image.writeBigUInt64LE(177n, originalAt + 32);
     image.writeBigUInt64LE(177n, originalAt + 40);
@@ -334,7 +455,6 @@ it.each([false, true])(
     });
     image.writeBigUInt64LE(BigInt(base.length), originalAt + 32);
     image.writeBigUInt64LE(BigInt(base.length), originalAt + 40);
-    // An empty load has no file bytes to admit, regardless of its file offset.
     image.writeBigUInt64LE(0x100000n, aliasAt + 8);
     image.writeBigUInt64LE(0n, aliasAt + 32);
     image.writeBigUInt64LE(0n, aliasAt + 40);

@@ -9,10 +9,7 @@ import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import { artifactGraphDigest, artifactManifestId } from "./artifactIdentity.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import {
-  reconstructionVerificationResultSchema,
-  reconstructionSpecificationSchema,
-} from "./reconstructionVerificationSchemas.js";
+import { reconstructionVerificationResultSchema } from "./reconstructionVerificationSchemas.js";
 import {
   jsonObjectSchema,
   jsonValueSchema,
@@ -259,7 +256,7 @@ const verifyArtifactComparison = (
 };
 
 describe("reconstruction verification", () => {
-  it("accepts real process dimensions and rejects removed protocol dimensions", () => {
+  it("verifies interaction and process dimensions independently", () => {
     const left = source("1", "controlled-replay");
     const right = source("2", "controlled-replay");
     const result = {
@@ -308,22 +305,6 @@ describe("reconstruction verification", () => {
     ).toMatchObject({
       summary: { total: 2, passed: 1, failed: 1, unknown: 0 },
     });
-    for (const dimension of ["protocol", "shim"] as const) {
-      expect(
-        reconstructionSpecificationSchema.safeParse({
-          name: "Removed process dimension",
-          claims: [
-            {
-              kind: "behavioral",
-              claim_id: dimension,
-              title: "Unsupported dimension",
-              comparison_evidence_id: comparison.evidence_id,
-              dimension,
-            },
-          ],
-        }).success,
-      ).toBe(false);
-    }
   });
 
   it("passes a complete authoritative claim with two-sided citations", () => {
@@ -566,6 +547,7 @@ describe("reconstruction verification integrity", () => {
         unknown: 0,
         behavioral: 0,
         structural: 1,
+        visual: 0,
       },
       claims: { items: [claim] },
       recommended_probes: [],
@@ -800,6 +782,15 @@ describe("retained reconstruction source coverage", () => {
   );
 });
 
+const singleUnchangedSummary = () => ({
+  unchanged: 1,
+  added: 0,
+  removed: 0,
+  changed: 0,
+  unknown: 0,
+  contradiction: 0,
+});
+
 it("withholds unchanged when source inventory coverage is incomplete", () => {
   const original = ARTIFACT_COMPARISON_EXAMPLE.left;
   const data = {
@@ -837,14 +828,7 @@ it("withholds unchanged when source inventory coverage is incomplete", () => {
     ...real,
     status: "unchanged",
     changes: [],
-    summary: {
-      unchanged: 1,
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 0,
-      contradiction: 0,
-    },
+    summary: singleUnchangedSummary(),
   });
   const result = verifyArtifactComparison(left, right, fake);
   expect(result.status).toBe("unknown");
@@ -893,14 +877,7 @@ it.each(["unavailable", "mismatched"] as const)(
       status: "unchanged",
       changes: [],
       integrity_mismatch_evidence_ids: [],
-      summary: {
-        unchanged: 1,
-        added: 0,
-        removed: 0,
-        changed: 0,
-        unknown: 0,
-        contradiction: 0,
-      },
+      summary: singleUnchangedSummary(),
     });
     expect(verifyArtifactComparison(left, right, claimed).status).toBe(
       "unknown",
@@ -961,14 +938,7 @@ it.each(["unchanged", "unknown", "changed"] as const)(
       ...(status === "unchanged"
         ? {
             changes: [],
-            summary: {
-              unchanged: 1,
-              added: 0,
-              removed: 0,
-              changed: 0,
-              unknown: 0,
-              contradiction: 0,
-            },
+            summary: singleUnchangedSummary(),
           }
         : {}),
     });

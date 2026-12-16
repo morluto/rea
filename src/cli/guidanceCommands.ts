@@ -10,47 +10,25 @@ import {
   searchGuidanceInputSchema,
 } from "../contracts/guidanceContracts.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { cliOutcomeFromResult, logProjected } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { cliDecimalField } from "./options.js";
 import { ownCliProcessResource } from "./cliResources.js";
 
-/** Guidance descriptors owned by one CLI host. */
-export class CliGuidanceResources {
-  #retained: ArtifactResourceScope | undefined;
+let retainedResources: ArtifactResourceScope | undefined;
 
-  resources(): ArtifactResourceScope {
-    this.#retained ??= new ArtifactResourceScope();
-    return this.#retained;
-  }
+ownCliProcessResource("guidance", async () => {
+  const resources = retainedResources;
+  if (resources === undefined) return;
+  await resources.close();
+  if (retainedResources === resources) retainedResources = undefined;
+});
 
-  /** Release this host's descriptors, retaining failed cleanup for retry. */
-  async close(): Promise<void> {
-    const resources = this.#retained;
-    if (resources === undefined) return;
-    await resources.close();
-    if (this.#retained === resources) this.#retained = undefined;
-  }
-}
-
-/** Process CLI host used when a caller does not pass its own resources. */
-const processGuidanceResources = new CliGuidanceResources();
-
-/** Release CLI-owned guidance descriptors, retaining failed cleanup for retry. */
-export const closeCliGuidanceResources = (
-  resources: CliGuidanceResources = processGuidanceResources,
-): Promise<void> => resources.close();
-
-ownCliProcessResource("guidance", () => closeCliGuidanceResources());
-
-/** Register offline search and retrieval for the installed REA guide bundle. */
 export const registerGuidanceCommands = (
   cli: CliInstance,
   logger: Logger,
-  resources: CliGuidanceResources = processGuidanceResources,
 ): void => {
   registerCliCommand(
     cli,
@@ -74,7 +52,6 @@ export const registerGuidanceCommands = (
             .describe(
               "Required with --action read; locator returned by search",
             ),
-          // Decimal tokens only: numeric coercion would read "0x2" as 2.
           limit: cliDecimalField(searchGuidanceLimitSchema.optional()).describe(
             "Maximum search matches; search only, defaults to 8",
           ),
@@ -113,7 +90,8 @@ export const registerGuidanceCommands = (
           }
         }),
       run: ({ options }) =>
-        logCliCommand(logger, CLI_COMMANDS.guidance, async () => {
+        logProjected(logger, CLI_COMMANDS.guidance, async () => {
+          const resources = (retainedResources ??= new ArtifactResourceScope());
           const result =
             options.action === "search"
               ? await searchGuidance(
@@ -128,15 +106,15 @@ export const registerGuidanceCommands = (
                       ? {}
                       : { cursor: options.cursor }),
                   },
-                  resources.resources(),
+                  resources,
                 )
               : await readGuidanceSection(
                   {
                     locator: options.locator,
                   },
-                  resources.resources(),
+                  resources,
                 );
-          return result.ok ? result.value : projectAnalysisError(result.error);
+          return cliOutcomeFromResult(result);
         }),
     },
     {

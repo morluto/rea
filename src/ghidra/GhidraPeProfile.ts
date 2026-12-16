@@ -10,12 +10,12 @@ import {
 
 const PDB_LOCATOR_INLINE_BYTE_BUDGET = 1024;
 
-/** Establish equivalence only for the declared fields and recognized formats. */
 const reportedPdbMatchesDeclaration = (
   declared: PeCodeViewRecord,
   reported: NonNullable<GhidraSessionInfo["pdb"]>,
 ): boolean => {
   if (
+    declared.pdbPath === null ||
     reported.resource_limit?.omitted_attributes.some(
       (attribute) =>
         attribute === "file" || attribute === "guid" || attribute === "age",
@@ -43,14 +43,28 @@ const reportedPdbMatchesDeclaration = (
   );
 };
 
-/** Measure JSON quotes, escapes and UTF-8 without allocating the encoded string. */
 const pdbLocatorFitsInlineBudget = (value: string): boolean => {
   if (value.length * 6 + 2 <= PDB_LOCATOR_INLINE_BYTE_BUDGET) return true;
   if (value.length + 2 > PDB_LOCATOR_INLINE_BYTE_BUDGET) return false;
   return jsonStringByteLength(value) <= PDB_LOCATOR_INLINE_BYTE_BUDGET;
 };
 
-/** Use reported Program facts first, retaining declared PE facts as a fallback. */
+const declaredPdbLocator = (record: PeCodeViewRecord): string => {
+  if (
+    record.pdbFileName !== null &&
+    pdbLocatorFitsInlineBudget(record.pdbFileName)
+  )
+    return JSON.stringify(record.pdbFileName);
+  const prefix = "(path encoding unknown; original path bytes 0x";
+  if (
+    record.pdbFileName === null &&
+    prefix.length + record.pdbPathBytesHex.length + 1 <=
+      PDB_LOCATOR_INLINE_BYTE_BUDGET
+  )
+    return `${prefix}${record.pdbPathBytesHex})`;
+  return `(declared locator${record.pdbFileName === null ? " with unknown path encoding" : ""} omitted from this inline caveat: ${PDB_LOCATOR_INLINE_BYTE_BUDGET}-byte resource budget)`;
+};
+
 export const ghidraPePdbLimitations = (
   target: BinaryTarget,
   pdb: GhidraSessionInfo["pdb"],
@@ -62,11 +76,8 @@ export const ghidraPePdbLimitations = (
     (pdb !== undefined && reportedPdbMatchesDeclaration(target.codeView, pdb))
   )
     return reported;
-  const { pdbFileName, guid, age } = target.codeView;
-  // Include JSON escaping in the inline budget before allocating that representation.
-  const locator = pdbLocatorFitsInlineBudget(pdbFileName)
-    ? JSON.stringify(pdbFileName)
-    : `(declared locator omitted from this inline caveat: ${PDB_LOCATOR_INLINE_BYTE_BUDGET}-byte resource budget)`;
+  const { guid, age } = target.codeView;
+  const locator = declaredPdbLocator(target.codeView);
   const identity =
     guid === null
       ? `age (decimal) ${age}`

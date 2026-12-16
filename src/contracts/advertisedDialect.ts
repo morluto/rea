@@ -10,59 +10,31 @@ import {
   schemaMaps,
 } from "./jsonSchemaKeywords.js";
 
-// The portable advertised dialect: the subset of JSON Schema that every
-// client and model gateway REA has been seen to meet accepts, and the regex
-// grammar that compiles in V8 (plain, `u`, `v`), Python `re`, Go `regexp`
-// (RE2), Rust `regex` and `fancy-regex`. One construct outside it can make a
-// client refuse the complete tools request, not only the affected tool. The
-// server still validates every call against the canonical contract, so a
-// projection into this dialect may widen an advertised constraint but never
-// narrow it. Each rule names the rejection that forces it.
-
-/** One advertised construct outside the portable dialect. */
 export interface AdvertisedDialectViolation {
   readonly tool: string;
   readonly schema: "tool" | "input" | "output";
-  /** JSON path inside the selected schema; `$` is its root. */
   readonly path: string;
   readonly rule: AdvertisedDialectRule;
-  /** The specific keyword, type or regex construct, when the rule has several. */
   readonly detail?: string;
 }
 
 export type AdvertisedDialectRule =
-  // Bedrock caps names at 64 and clients prefix `mcp__rea__` (10 characters).
   | "tool-name"
-  // Claude Code truncates a tool description at 4,096 characters.
   | "tool-description-length"
-  // Moonshot rejects a parameters schema above its literal size cap (#1484),
-  // measured after clients such as Kimi expand its references.
   | "input-bytes"
-  // OpenCode and Muse Spark reject nesting deeper than ten levels (#2813, #919).
   | "input-depth"
-  // Anthropic and OpenAI require a plain object root without a combinator (#1052).
   | "root-shape"
-  // Each keyword outside the allowlist is rejected by at least one target.
   | "keyword"
   // Gemini, Moonshot and Ark reject type lists and untyped nodes (#7103,
-  // #3800); a value is nullable only as `anyOf` a typed branch and null.
+  // #3800); nested unions express alternatives through typed `anyOf` branches.
   | "type"
-  // VS Code and OpenAI reject arrays without `items`; Gemini rejects `items`
-  // beside a non-array type (#3576, #7103).
   | "array-items"
-  // Gemini accepts only non-empty string enums (#4025, #5201).
   | "enum"
-  // Root, empty or untyped unions, and unions beside properties (#3800).
   | "any-of"
-  // VS Code truncates nested descriptions above 1,024 characters.
   | "description-length"
-  // llama.cpp grammars fail at length and item bounds of 1,999 or more.
   | "bound"
-  // Anthropic and Gemini property-name rules.
   | "property-name"
-  // A pattern outside the portable regex grammar (#1329, #10348, #10389).
   | "pattern"
-  // Codex turns `true` into a string schema.
   | "boolean-schema";
 
 const ALLOWED_KEYWORDS: ReadonlySet<string> = new Set([
@@ -93,29 +65,9 @@ const PRIMITIVE_TYPES: ReadonlySet<string> = new Set([
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,53}$/u;
 const PROPERTY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
 const TOOL_DESCRIPTION_LIMIT = 4096;
-/** VS Code truncates a nested description above this many characters. */
 export const ADVERTISED_DESCRIPTION_MAX_CHARACTERS = 1024;
-/** llama.cpp grammars fail at length and item bounds of this value or more. */
 export const ADVERTISED_BOUND_LIMIT = 1999;
-// Moonshot's function-calling API rejects requests while any single tool
-// parameters schema exceeds its literal serialized size cap. Community
-// measurements bound the cap between ~13.7 KB (accepted) and ~15 KB
-// (rejected); 13 KiB leaves margin under the lower bound. See
-// https://github.com/morluto/rea/issues/1484 for the measured evidence.
-export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 13 * 1024;
-
-// ---- Portable regex grammar -------------------------------------------------
-//
-// pattern := "^" alt "$"   (llama.cpp grammars require both anchors)
-// atom    := literal | escape | class | "(?:" alt ")" | "(" alt ")"
-// quant   := * + ? {n} {n,} {n,m}  with n, m <= 1000, no leading zeros and no
-//            lazy or possessive suffix
-// escape  := "\" one of ^$\.*+?()[]{}|  | \t \n \r \f \v | \x[0-7][0-9A-Fa-f]
-// class   := "[" "^"? item+ "]"  where "-" is a range only between two
-//            endpoints, "-" elsewhere is escaped, and no punctuator repeats.
-// Excluded: ".", \d \w \s \b and negations (portable syntax, different
-// semantics), look-around, backreferences, named groups, \p, \u, \x{..}, \0,
-// octal, inline flags, \A \z \Q..\E, non-ASCII literals.
+export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 5_000;
 
 const ALNUM = /^[A-Za-z0-9]$/u;
 const ESCAPABLE_OUTSIDE_CLASS = new Set("^$\\.*+?()[]{}|");
@@ -145,11 +97,6 @@ const escapeViolation = (escaped: string): string => {
   return `escape:\\${escaped}`;
 };
 
-/**
- * Name every construct in `pattern` outside the portable regex grammar. An
- * empty result means it compiles with the same syntax in all seven engine
- * modes the grammar was checked against.
- */
 export const portablePatternViolations = (
   pattern: string,
 ): readonly string[] => {
@@ -300,7 +247,6 @@ export const portablePatternViolations = (
         index++;
         continue;
       }
-      // Go reads a bound with a leading zero, such as `{01}`, as literal text.
       if (
         [repeat[1], repeat[2]].some(
           (bound) => bound !== undefined && /^0\d/u.test(bound),
@@ -336,55 +282,92 @@ export const portablePatternViolations = (
   return [...found].sort();
 };
 
-// ---- Schema walk ------------------------------------------------------------
-
 type SchemaKind = "input" | "output";
 
-/** Visit every schema position; instance literals stay opaque. */
 const visitSchemas = (
   schema: unknown,
   path: string,
-  visit: (node: unknown, path: string, keyword: string | undefined) => void,
+  visit: (
+    node: unknown,
+    path: string,
+    keyword: string | undefined,
+  ) => boolean | void,
   keyword?: string,
-): void => {
-  visit(schema, path, keyword);
-  if (!isRecord(schema)) return;
+  trackPaths = true,
+): boolean => {
+  if (visit(schema, path, keyword) === true) return true;
+  if (!isRecord(schema)) return false;
   for (const [key, value] of Object.entries(schema)) {
-    if (schemaMaps.has(key) && isRecord(value))
+    if (schemaMaps.has(key) && isRecord(value)) {
       for (const [name, child] of Object.entries(value))
-        visitSchemas(child, `${path}.${key}.${name}`, visit, key);
-    else if (schemaArrays.has(key) && Array.isArray(value))
-      value.forEach((child, index) =>
-        visitSchemas(child, `${path}.${key}[${String(index)}]`, visit, key),
-      );
-    else if (schemaChildren.has(key)) {
-      if (Array.isArray(value))
-        value.forEach((child, index) =>
-          visitSchemas(child, `${path}.${key}[${String(index)}]`, visit, key),
-        );
-      else visitSchemas(value, `${path}.${key}`, visit, key);
-    }
+        if (
+          visitSchemas(
+            child,
+            trackPaths ? `${path}.${key}.${name}` : "",
+            visit,
+            key,
+            trackPaths,
+          )
+        )
+          return true;
+    } else if (
+      Array.isArray(value) &&
+      (schemaArrays.has(key) || schemaChildren.has(key))
+    ) {
+      for (let index = 0; index < value.length; index++)
+        if (
+          visitSchemas(
+            value[index],
+            trackPaths ? `${path}.${key}[${String(index)}]` : "",
+            visit,
+            key,
+            trackPaths,
+          )
+        )
+          return true;
+    } else if (
+      schemaChildren.has(key) &&
+      visitSchemas(
+        value,
+        trackPaths ? `${path}.${key}` : "",
+        visit,
+        key,
+        trackPaths,
+      )
+    )
+      return true;
   }
+  return false;
 };
 
-/**
- * Every regular expression at a schema position, with its path: `pattern`
- * values and `patternProperties` keys. Clients compile both.
- */
+const visitNodePatterns = (
+  node: unknown,
+  path: string,
+  onPattern: (patternPath: string, pattern: string) => boolean | void,
+): boolean => {
+  if (!isRecord(node)) return false;
+  if (typeof node.pattern === "string" && onPattern(path, node.pattern))
+    return true;
+  if (isRecord(node.patternProperties))
+    for (const pattern of Object.keys(node.patternProperties))
+      if (
+        onPattern(
+          `${path}.patternProperties[${JSON.stringify(pattern)}]`,
+          pattern,
+        )
+      )
+        return true;
+  return false;
+};
+
 export const advertisedSchemaPatterns = (
   root: unknown,
 ): readonly { readonly path: string; readonly pattern: string }[] => {
   const patterns: { path: string; pattern: string }[] = [];
   visitSchemas(root, "$", (node, path) => {
-    if (!isRecord(node)) return;
-    if (typeof node.pattern === "string")
-      patterns.push({ path, pattern: node.pattern });
-    if (isRecord(node.patternProperties))
-      for (const pattern of Object.keys(node.patternProperties))
-        patterns.push({
-          path: `${path}.patternProperties[${JSON.stringify(pattern)}]`,
-          pattern,
-        });
+    visitNodePatterns(node, path, (patternPath, pattern) => {
+      patterns.push({ path: patternPath, pattern });
+    });
   });
   return patterns;
 };
@@ -409,108 +392,140 @@ const isNullBranch = (branch: unknown): boolean =>
   branch.type === "null" &&
   Object.keys(branch).length === 1;
 
-/**
- * The dialect's one nullable form: `anyOf` a single typed branch and
- * `{"type": "null"}`, below the root. Every surveyed target accepts a nested
- * `anyOf` with typed branches, while type lists such as `[T, "null"]` are
- * rejected by Gemini's legacy schema (#7103) and rewritten differently by
- * Codex, Goose, VS Code and Gemini CLI. Dropping the null branch would refuse
- * a valid call such as `limit: null`. The union carries its type in its
- * branches, so it is not an untyped node.
- */
-const isNullableUnion = (node: Readonly<Record<string, unknown>>): boolean =>
+const isTypedUnion = (node: Readonly<Record<string, unknown>>): boolean =>
   Array.isArray(node.anyOf) &&
-  node.anyOf.length === 2 &&
-  node.anyOf.some(isNullBranch) &&
-  node.anyOf.some(
+  node.anyOf.length >= 2 &&
+  node.anyOf.every(
     (branch) =>
-      isRecord(branch) &&
-      typeof branch.type === "string" &&
-      PRIMITIVE_TYPES.has(branch.type),
+      isNullBranch(branch) ||
+      (isRecord(branch) &&
+        typeof branch.type === "string" &&
+        PRIMITIVE_TYPES.has(branch.type)),
   );
 
-const nodeViolations = (
-  tool: string,
+const hasDisallowedRootShape = (input: unknown): boolean =>
+  !isRecord(input) ||
+  input.type !== "object" ||
+  Object.hasOwn(input, "anyOf") ||
+  Object.hasOwn(input, "oneOf") ||
+  Object.hasOwn(input, "allOf");
+
+const scanNodeInputViolations = (
   node: unknown,
   path: string,
   keyword: string | undefined,
-): AdvertisedDialectViolation[] => {
-  const violations: AdvertisedDialectViolation[] = [];
-  const add = (rule: AdvertisedDialectRule, detail?: string) =>
-    violations.push({
-      tool,
-      schema: "input",
-      path,
-      rule,
-      ...(detail === undefined ? {} : { detail }),
-    });
+  report: (rule: AdvertisedDialectRule, detail?: string) => boolean,
+): boolean => {
   if (!isRecord(node)) {
-    // `additionalProperties: false` is the closed-object form every target accepts.
-    if (
+    return (
       typeof node === "boolean" &&
-      !(node === false && keyword === "additionalProperties")
-    )
-      add("boolean-schema");
-    return violations;
+      !(node === false && keyword === "additionalProperties") &&
+      report("boolean-schema")
+    );
   }
   for (const key of Object.keys(node))
-    if (!ALLOWED_KEYWORDS.has(key)) add("keyword", key);
+    if (!ALLOWED_KEYWORDS.has(key) && report("keyword", key)) return true;
   const { type } = node;
-  if (Array.isArray(type)) add("type", "type-list");
-  else if (type === undefined) {
-    if (!isNullableUnion(node)) add("type", "untyped");
-  }
-  // The null branch of a nullable union is typed by its own `type`.
-  else if (
+  if (Array.isArray(type)) {
+    if (report("type", "type-list")) return true;
+  } else if (type === undefined) {
+    if (!isTypedUnion(node) && report("type", "untyped")) return true;
+  } else if (
     type === "null" &&
     keyword === "anyOf" &&
     Object.keys(node).length === 1
+  ) {
+    return false;
+  } else if (typeof type !== "string" || !PRIMITIVE_TYPES.has(type)) {
+    if (report("type", `type:${String(type)}`)) return true;
+  }
+  if (
+    type === "array" &&
+    node.items === undefined &&
+    report("array-items", "missing")
   )
-    return violations;
-  else if (typeof type !== "string" || !PRIMITIVE_TYPES.has(type))
-    add("type", `type:${String(type)}`);
-  if (type === "array" && node.items === undefined)
-    add("array-items", "missing");
-  if (node.items !== undefined && type !== "array")
-    add("array-items", "beside-non-array-type");
-  if (Array.isArray(node.items)) add("array-items", "tuple");
+    return true;
+  if (
+    node.items !== undefined &&
+    type !== "array" &&
+    report("array-items", "beside-non-array-type")
+  )
+    return true;
+  if (Array.isArray(node.items) && report("array-items", "tuple")) return true;
   if (node.enum !== undefined) {
     const values = node.enum;
-    if (!Array.isArray(values) || values.length === 0) add("enum", "empty");
-    else if (values.some((value) => typeof value !== "string"))
-      add("enum", "non-string");
-    else if (values.includes("")) add("enum", "empty-string");
-    if (type !== "string") add("enum", "not-on-string-type");
+    if (!Array.isArray(values) || values.length === 0) {
+      if (report("enum", "empty")) return true;
+    } else if (values.some((value) => typeof value !== "string")) {
+      if (report("enum", "non-string")) return true;
+    } else if (values.includes("") && report("enum", "empty-string")) {
+      return true;
+    }
+    if (type !== "string" && report("enum", "not-on-string-type")) return true;
   }
   if (node.anyOf !== undefined) {
     const branches = node.anyOf;
-    if (path === "$") add("any-of", "root");
-    if (!Array.isArray(branches) || branches.length < 2)
-      add("any-of", "fewer-than-two-branches");
-    else if (
-      branches.some((branch) => !isRecord(branch) || branch.type === undefined)
-    )
-      add("any-of", "untyped-branch");
-    if (node.properties !== undefined) add("any-of", "beside-properties");
+    if (path === "$" && report("any-of", "root")) return true;
+    if (!Array.isArray(branches) || branches.length < 2) {
+      if (report("any-of", "fewer-than-two-branches")) return true;
+    } else if (
+      branches.some(
+        (branch) => !isRecord(branch) || branch.type === undefined,
+      ) &&
+      report("any-of", "untyped-branch")
+    ) {
+      return true;
+    }
+    if (node.properties !== undefined && report("any-of", "beside-properties"))
+      return true;
   }
   if (
     typeof node.description === "string" &&
-    node.description.length > ADVERTISED_DESCRIPTION_MAX_CHARACTERS
+    node.description.length > ADVERTISED_DESCRIPTION_MAX_CHARACTERS &&
+    report("description-length")
   )
-    add("description-length");
+    return true;
   for (const bound of ["minLength", "maxLength", "minItems", "maxItems"])
     if (
       typeof node[bound] === "number" &&
-      node[bound] >= ADVERTISED_BOUND_LIMIT
+      node[bound] >= ADVERTISED_BOUND_LIMIT &&
+      report("bound", bound)
     )
-      add("bound", bound);
+      return true;
   if (isRecord(node.properties))
     for (const name of Object.keys(node.properties))
-      if (!PROPERTY_NAME.test(name)) add("property-name", name);
-  return violations;
+      if (!PROPERTY_NAME.test(name) && report("property-name", name))
+        return true;
+  return false;
 };
 
-/** Advertised tool fields the portable dialect constrains. */
+export const hasAdvertisedInputDialectViolation = (
+  input: unknown,
+  options?: { readonly skipRootBounds?: boolean },
+): boolean => {
+  if (
+    !options?.skipRootBounds &&
+    (serializedBytes(input) > ADVERTISED_INPUT_SCHEMA_MAX_BYTES ||
+      schemaDepth(input) > COMPACT_SCHEMA_MAX_DEPTH)
+  )
+    return true;
+  if (hasDisallowedRootShape(input)) return true;
+  return visitSchemas(
+    input,
+    "$",
+    (node, path, keyword) =>
+      scanNodeInputViolations(node, path, keyword, () => true) ||
+      visitNodePatterns(
+        node,
+        path,
+        (_patternPath, pattern) =>
+          portablePatternViolations(pattern).length > 0,
+      ),
+    undefined,
+    false,
+  );
+};
+
 export interface AdvertisedToolDefinition {
   readonly name: string;
   readonly description?: string | undefined;
@@ -518,10 +533,6 @@ export interface AdvertisedToolDefinition {
   readonly outputSchema?: unknown;
 }
 
-/**
- * Every construct outside the portable dialect in one tool's name,
- * description and input schema: the definition a client forwards to a model.
- */
 export const advertisedInputDialectViolations = (
   tool: AdvertisedToolDefinition,
 ): readonly AdvertisedDialectViolation[] => {
@@ -537,62 +548,26 @@ export const advertisedInputDialectViolations = (
     whole("input", "input-bytes");
   if (schemaDepth(input) > COMPACT_SCHEMA_MAX_DEPTH)
     whole("input", "input-depth");
-  if (
-    !isRecord(input) ||
-    input.type !== "object" ||
-    ["anyOf", "oneOf", "allOf"].some((key) => Object.hasOwn(input, key))
-  )
-    whole("input", "root-shape");
-  visitSchemas(input, "$", (node, path, keyword) =>
-    violations.push(...nodeViolations(name, node, path, keyword)),
-  );
+  if (hasDisallowedRootShape(input)) whole("input", "root-shape");
+  visitSchemas(input, "$", (node, path, keyword) => {
+    scanNodeInputViolations(node, path, keyword, (rule, detail) => {
+      violations.push({
+        tool: name,
+        schema: "input",
+        path,
+        rule,
+        ...(detail === undefined ? {} : { detail }),
+      });
+      return false;
+    });
+  });
   violations.push(...patternViolations(name, "input", input));
   return violations;
 };
 
-/**
- * Patterns outside the portable grammar in one tool's output schema. No model
- * reads output schemas, but SDK clients compile every one, and a pattern their
- * engine refuses fails the call before it is sent.
- */
 export const advertisedOutputPatternViolations = (
   tool: AdvertisedToolDefinition,
 ): readonly AdvertisedDialectViolation[] =>
   tool.outputSchema === undefined
     ? []
     : patternViolations(tool.name, "output", tool.outputSchema);
-
-/** Stable count key: schema, rule and, when present, the specific construct. */
-export const advertisedDialectViolationKey = (
-  violation: AdvertisedDialectViolation,
-): string =>
-  [violation.schema, violation.rule, violation.detail]
-    .filter((part) => part !== undefined)
-    .join(" ");
-
-/** Occurrences per violation key, in key order. */
-export const countAdvertisedDialectViolations = (
-  violations: Iterable<AdvertisedDialectViolation>,
-): Readonly<Record<string, number>> => {
-  const counts = new Map<string, number>();
-  for (const violation of violations) {
-    const key = advertisedDialectViolationKey(violation);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return Object.fromEntries(
-    [...counts].sort(([left], [right]) => (left < right ? -1 : 1)),
-  );
-};
-
-/**
- * Keys whose observed count exceeds the recorded allowance. A key absent from
- * `allowed` is enforced at zero, so a new construct fails immediately.
- */
-export const advertisedDialectRegressions = (
-  observed: Readonly<Record<string, number>>,
-  allowed: Readonly<Record<string, number>>,
-): readonly string[] =>
-  Object.entries(observed).flatMap(([key, count]) => {
-    const limit = Object.hasOwn(allowed, key) ? allowed[key]! : 0;
-    return count > limit ? [`${key}: ${String(count)} > ${String(limit)}`] : [];
-  });

@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createOwnedArtifactClient } from "../../../support/artifactClientScope.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   CPU,
   machoImage,
@@ -37,7 +37,9 @@ describe("artifact directory inventory", () => {
     );
     await writeFile(join(app, "Contents", "Resources", "main.js"), "main();\n");
     await writeFile(join(app, "Contents", "Resources", "main.js.MAP"), "{}\n");
-    await symlink("/etc/passwd", join(app, "Contents", "Resources", "outside"));
+    const outside = join(root, "outside.exe");
+    await writeFile(outside, "unselected fixture", { mode: 0o755 });
+    await symlink(outside, join(app, "Contents", "Resources", "outside.exe"));
     const client = createOwnedArtifactClient(await target(app));
     const input = {};
     const first = await client.execute("inventory_artifact", input);
@@ -58,9 +60,13 @@ describe("artifact directory inventory", () => {
     );
     expect(
       left.occurrences.find(({ logical_path: path }) =>
-        path.endsWith("outside"),
+        path.endsWith("outside.exe"),
       ),
-    ).toMatchObject({ artifact_id: null, entry_kind: "symlink" });
+    ).toMatchObject({
+      artifact_id: null,
+      entry_kind: "symlink",
+      executable: false,
+    });
     const script = left.occurrences.find(({ logical_path: path }) =>
       path.endsWith("main.js"),
     );
@@ -80,8 +86,7 @@ describe("artifact directory inventory", () => {
 });
 
 const target = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.bundleInfoPlist).toBe(join(path, "Contents/Info.plist"));
-  return parsed.value;
+  const admitted = await admittedTarget(path);
+  expect(admitted.bundleInfoPlist).toBe(join(path, "Contents/Info.plist"));
+  return admitted;
 };

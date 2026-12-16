@@ -1,42 +1,4 @@
-import { findBinding } from "../bindings.mjs";
-
-const unwrap = (node) =>
-  node?.type === "ChainExpression" ? node.expression : node;
-
-const propertyName = (member) => {
-  if (!member?.computed && member?.property?.type === "Identifier")
-    return member.property.name;
-  if (member?.computed && member.property?.type === "Literal")
-    return member.property.value;
-  return undefined;
-};
-
-/** The `vitest` import specifier a local identifier is bound to, if any. */
-const vitestImport = (sourceCode, identifier) => {
-  const definition = findBinding(sourceCode, identifier)?.defs[0];
-  if (definition?.type !== "ImportBinding") return undefined;
-  const declaration = definition.parent ?? definition.node.parent;
-  if (declaration?.source?.value !== "vitest") return undefined;
-  return definition.node;
-};
-
-/** Whether `node` is Vitest's `name` export: `name` or `vitest.name`. */
-const isVitestExport = (sourceCode, node, name) => {
-  const target = unwrap(node);
-  if (target?.type === "Identifier") {
-    const specifier = vitestImport(sourceCode, target);
-    return (
-      specifier?.type === "ImportSpecifier" &&
-      (specifier.imported.name ?? specifier.imported.value) === name
-    );
-  }
-  return (
-    target?.type === "MemberExpression" &&
-    propertyName(target) === name &&
-    target.object?.type === "Identifier" &&
-    vitestImport(sourceCode, target.object)?.type === "ImportNamespaceSpecifier"
-  );
-};
+import { isVitestExport, propertyName, unwrap } from "../bindings.mjs";
 
 const isVitestMethod = (sourceCode, callee, receiver, method) => {
   const member = unwrap(callee);
@@ -52,11 +14,6 @@ const keyName = (property) => {
   return property.key.type === "Literal" ? property.key.value : undefined;
 };
 
-/**
- * A wait timeout the call may set: a number or other non-literal options, an
- * options `timeout` (including a literal computed key), or a spread whose
- * properties the rule cannot see.
- */
 const explicitTimeout = (options) => {
   if (options === undefined) return undefined;
   if (options.type !== "ObjectExpression") return options;

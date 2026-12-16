@@ -221,8 +221,6 @@ function validate(fixture: Fixture, sourceSha = fixture.sourceSha) {
   );
 }
 
-// Run the actual issuer-side entrypoint outside the repository's node_modules tree.
-// This catches an accidental transitive dependency import rather than mocking it away.
 async function preparePublication(fixture: Fixture, published = "false") {
   const scripts = join(fixture.directory, "scripts", "ci");
   await copyScriptsWithImports(
@@ -255,6 +253,8 @@ import { readFile } from "node:fs/promises";
 import { prepareNpmPublication } from "./prepare-npm-publication.mjs";
 const state = JSON.parse(await readFile("registry-state.json", "utf8"));
 await prepareNpmPublication(async (url) => {
+  if (url === "https://registry.npmjs.org/rea-agents/" + Object.keys(state.body.versions)[0] && state.status === 404)
+    return new Response(null, { status: 404 });
   if (url !== "https://registry.npmjs.org/rea-agents") throw new Error("Unexpected registry origin");
   return Response.json(state.body, { status: state.status });
 });
@@ -321,8 +321,11 @@ it.each([
 
 it("retains same-run reuse and rejects failed registry lookups", async () => {
   const fixture = await createFixture({ override: { runAttempt: 1 } });
-  await expect(preparePublication(fixture, "unknown")).rejects.toThrow();
-  expect(await readFile(fixture.output, "utf8")).toBe("");
+  await expectFailure(
+    fixture,
+    preparePublication(fixture, "unknown"),
+    "npm registry lookup failed: HTTP 503",
+  );
   await preparePublication(fixture);
   expect(await readFile(fixture.output, "utf8")).toBe(
     "tag=latest\npublished=false\n",
@@ -335,8 +338,6 @@ it("refreshes registry identity when an accepted upload reports a failed command
   expect(await readFile(fixture.output, "utf8")).toBe(
     "tag=latest\npublished=false\n",
   );
-  // A fake npm producer accepts the archive, then fails before reporting success.
-  // The next publisher attempt must discover the committed registry state.
   await expect(
     executeWorkflowFixture(
       process.execPath,
@@ -362,13 +363,25 @@ process.exitCode = 1;
   );
 });
 
-it.each(["integrity", "channel"])(
+it.each([
+  [
+    "integrity",
+    "Published npm integrity differs from the original qualified package",
+  ],
+  [
+    "channel",
+    "Expected npm latest to select 1.2.3, observed missing; refusing to change an existing dist-tag",
+  ],
+])(
   "refuses existing registry %s drift before returning publication intent",
-  async (kind) => {
+  async (kind, diagnostic) => {
     const fixture = await createFixture();
     if (kind === "integrity") fixture.integrity = "sha512-wrong";
     else fixture.tag = "next";
-    await expect(preparePublication(fixture, "true")).rejects.toThrow();
-    expect(await readFile(fixture.output, "utf8")).toBe("");
+    await expectFailure(
+      fixture,
+      preparePublication(fixture, "true"),
+      diagnostic,
+    );
   },
 );

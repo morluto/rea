@@ -5,9 +5,10 @@ import {
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import {
   AnalysisCancelledError,
-  AnalysisUnsupportedTargetError,
   isAborted,
   cancelledBy,
+  AnalysisTargetFailureError,
+  targetFailureOfKind,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { jsonObjectSchema, type JsonValue } from "../../domain/jsonValue.js";
@@ -28,7 +29,6 @@ import {
 
 import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 
-/** Profile-resolution truth for one discovered provider candidate. */
 export interface AnalysisProviderCandidateEvaluation {
   readonly candidate: AnalysisProviderCandidate;
   readonly status: AnalysisProviderCandidateStatus;
@@ -39,7 +39,6 @@ export interface AnalysisProviderCandidateEvaluation {
   readonly profileError?: AnalysisError;
 }
 
-/** Resolve and validate one provider profile without starting its client. */
 export const evaluateAnalysisProviderCandidate = async (
   candidate: AnalysisProviderCandidate,
   status: AnalysisProviderCandidateStatus,
@@ -71,8 +70,13 @@ export const evaluateAnalysisProviderCandidate = async (
     return err(resolved.error);
   if (!resolved.ok) {
     const error = resolved.error;
+    const unsupported = targetFailureOfKind(
+      error,
+      "unsupported",
+      "unrecognized",
+    );
     const rejection =
-      error instanceof AnalysisUnsupportedTargetError
+      unsupported !== undefined && error instanceof AnalysisTargetFailureError
         ? {
             candidate,
             status: withCandidateRejections({
@@ -80,7 +84,7 @@ export const evaluateAnalysisProviderCandidate = async (
               targetSupport: {
                 status: "unsupported" as const,
                 code: "target_format_unsupported" as const,
-                reason: error.reason,
+                reason: unsupported.detail,
                 diagnostics: { path: error.path, error_tag: error._tag },
               },
             }),
@@ -160,7 +164,6 @@ export const evaluateAnalysisProviderCandidate = async (
   }
 };
 
-/** Name doctor only for a provider whose installation it can check. */
 const profileRemediation = (candidate: AnalysisProviderCandidate): string => {
   const providerId = candidate.identity().id;
   return isDoctorProviderId(providerId)

@@ -1,32 +1,16 @@
+import { resolve } from "node:path";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { createCli } from "../../../src/cli.js";
+import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 import {
   cliCommandOptionNames,
   createCliInventory,
 } from "../../../scripts/lib/catalog-cli.mjs";
 
 type CliInstance = ReturnType<typeof createCli>;
-
-const serve = async (
-  cli: CliInstance,
-  argv: readonly string[],
-): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
-  return { stdout, exitCode };
-};
 
 const registeredAliases = (
   cli: CliInstance,
@@ -55,8 +39,6 @@ describe("CLI option aliases", () => {
       ))
         if (typeof short !== "string" || short.length !== 1)
           invalid.push(`${command} ${option}: ${String(short)}`);
-      // Incur parses `-abc` as stacked one-letter flags, so help must never
-      // advertise a multi-letter single-dash spelling.
       const help = await serve(cli, [command, "--help"]);
       expect(help.exitCode, `${command} --help`).toBe(0);
       expect(help.stdout, `${command} --help`).not.toBe("");
@@ -82,14 +64,33 @@ describe("CLI option aliases", () => {
 
   it("accepts kebab-case long options without registered aliases", async () => {
     const cli = createCli({});
+    const target = "/nonexistent/REA.app";
     const result = await serve(cli, [
       "inspect-plist",
-      "/nonexistent/REA.app",
+      target,
       "--relative-path",
       "Contents/Info.plist",
       "--json",
     ]);
     expect(result.stdout).not.toContain("Unknown flag");
-    expect(result.stdout).toContain("/nonexistent/REA.app");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      message: expect.stringContaining(resolve(target)),
+    });
+  });
+
+  it("refuses the schema key spelling with the documented flag", async () => {
+    const result = await serve(createCli({}), [
+      "inspect-plist",
+      "/nonexistent/REA.app",
+      "--relativePath",
+      "Contents/Info.plist",
+      "--json",
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual({
+      code: "PARSE_ERROR",
+      message: "Unknown flag: --relativePath. Did you mean --relative-path?",
+      retryable: false,
+    });
   });
 });

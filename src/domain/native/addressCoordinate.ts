@@ -1,22 +1,22 @@
-import {
-  nativeAddressCoordinateInputSchema,
-  nativeAddressObservationSchema,
-} from "./nativeAddress.js";
+import { OBSERVED_NATIVE_ADDRESS_PATTERN } from "./nativeAddress.js";
 
-// Observations retain their stricter spelling contract, including encoded spaces.
-const observedCoordinateSchema = nativeAddressObservationSchema.pipe(
-  nativeAddressCoordinateInputSchema,
-);
+export interface NativeAddressCoordinate {
+  readonly space: string | null;
+  readonly offset: bigint;
+}
 
-/** Parse observed native offsets without discarding their address space. */
 export const addressCoordinate = (
   value: string,
-): { readonly space: string | null; readonly offset: bigint } | null => {
-  const parsed = observedCoordinateSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+): NativeAddressCoordinate | null => {
+  if (typeof value !== "string" || !OBSERVED_NATIVE_ADDRESS_PATTERN.test(value))
+    return null;
+  const separator = value.lastIndexOf(":") + 1;
+  return {
+    space: separator === 0 ? null : value.slice(0, separator - 1),
+    offset: BigInt(value.slice(separator)),
+  };
 };
 
-/** Return a bounded byte distance between canonical addresses in one space. */
 export const addressDistance = (start: string, end: string): number | null => {
   const left = addressCoordinate(start);
   const right = addressCoordinate(end);

@@ -10,7 +10,7 @@ import {
   readManagedResourceDirectory,
 } from "../domain/managed/managedMetadataInventory.js";
 import {
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
@@ -30,19 +30,15 @@ import {
   cliNative,
   nativeBoundarySummary,
   nativeImplementations,
-  parseFields,
-  parseImplMaps,
-  parseMethods,
   parseModuleRefs,
+  readReferencedFieldNames,
+  resolveImplMapMemberNames,
+  scanImplMaps,
+  scanNativeMethods,
 } from "./ManagedNativeBoundaryHelpers.js";
 
 type Inventory = ReturnType<typeof readManagedMetadataInventory>;
 
-/**
- * Report a PE whose CLI metadata is absent or cannot be admitted. `cli`
- * holds the CLI header when the header itself was admitted; otherwise
- * the header is absent (`not-managed`) or unreadable (`malformed`).
- */
 const emptyInspection = (
   target: BinaryTarget,
   bytes: Buffer,
@@ -110,15 +106,10 @@ const readBoundaryInventory = (
   readonly layout: ManagedMetadataLayout;
   readonly inventory: Inventory;
 } => {
-  const metadataOffset = pe.rvaToOffset(
-    cli.metadata.rva,
-    cli.metadata.size,
-    "cli.metadata",
-  );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    metadataOffset,
-    cli.metadata.size,
+    pe,
+    cli.metadata,
     maxRepresentationBytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);
@@ -131,13 +122,11 @@ const readBoundaryInventory = (
   return { layout, inventory };
 };
 
-/** Inspect managed/native boundary declarations from PE metadata without execution. */
 export const inspectManagedNativeBoundariesBytes = (
   bytes: Buffer,
   target: BinaryTarget,
   maxRepresentationBytes?: number,
 ): ManagedNativeBoundaryInspection => {
-  // An unmappable PE layout is invalid input for every managed operation.
   const pe = readManagedPeLayout(bytes);
   if (pe.cli === null)
     return emptyInspection(
@@ -166,30 +155,33 @@ export const inspectManagedNativeBoundariesBytes = (
     });
   }
   try {
-    const heapExtent = Math.max(layout.strings.size, layout.blob?.size ?? 0);
     appendManagedParseIssues(issues, inventory.issues);
-    const moduleRefs = parseModuleRefs(bytes, layout, heapExtent, issues);
-    const members = new Map([
-      ...parseFields(bytes, layout, heapExtent, issues),
-      ...parseMethods(bytes, layout, heapExtent, issues),
-    ]);
-    const imports = parseImplMaps({
+    const moduleRefs = parseModuleRefs(bytes, layout, issues);
+    const implMaps = scanImplMaps(bytes, layout, moduleRefs);
+    const fieldNames = readReferencedFieldNames(
       bytes,
       layout,
-      heapExtent,
-      modules: moduleRefs,
-      members,
+      implMaps.referencedFieldRows,
       issues,
-    });
+    );
+    const { methodNames, methods } = scanNativeMethods(
+      bytes,
+      layout,
+      implMaps.referencedMethodRows,
+      issues,
+    );
+    appendManagedParseIssues(issues, implMaps.issues);
+    const imports = resolveImplMapMemberNames(
+      implMaps.imports,
+      fieldNames,
+      methodNames,
+    );
     const pinvokeTokens = new Set(
       imports
         .map(({ member_token }) => member_token)
         .filter((token): token is string => token !== null),
     );
-    const implementations = nativeImplementations(
-      members.values(),
-      pinvokeTokens,
-    );
+    const implementations = nativeImplementations(methods, pinvokeTokens);
     return buildNativeBoundaryInspection({
       target,
       bytes,

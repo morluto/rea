@@ -6,7 +6,8 @@ import {
   AnalysisError,
   type AnalysisCapturedOutput,
 } from "../domain/analysisErrorBase.js";
-import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { Deadline } from "../domain/deadline.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisOutputError,
@@ -18,6 +19,8 @@ import {
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
   assertArtifactReadActive,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -32,7 +35,6 @@ import {
 } from "../process/OwnedCommand.js";
 import { hashStableFile } from "../filesystem/StableFileHash.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
@@ -49,51 +51,42 @@ import {
   type KunaInstallation,
   type KunaResourceScope,
 } from "./KunaInstallation.js";
-import type { KunaDeadline } from "./KunaConfiguration.js";
+import { kunaDeadlineTimeout, type KunaDeadline } from "./KunaConfiguration.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
+import {
+  comparableKunaExternalSpecs,
+  identifyKunaExternalSpecs,
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+  type KunaSpecCloseOwner,
+} from "./KunaSpecIdentity.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * `kuna functions --json` costs ~210 bytes per function; this admits about
- * 600,000 functions, above the 392,814 of the largest image Kuna documents.
- */
 export const KUNA_INVENTORY_OUTPUT_BYTES = 128 * 1024 * 1024;
 
-/** Test seam for the owned process launcher; production uses the default. */
 export type KunaProcessLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** One bounded Kuna run inside a private workspace. */
 interface KunaCommandRequest {
   readonly installation: KunaInstallation;
   readonly arguments: readonly string[];
-  /** Private directory used as the working and temporary directory. */
   readonly workspace: string;
-  /** Operation named by every failure this run reports. */
   readonly operation: string;
-  /** Time left for this run; at most the configured deadline. */
   readonly timeoutMs: number;
-  /** The configured deadline and its setting, reported when the run times out. */
   readonly deadline: KunaDeadline;
-  /** Buffered stderr bytes, plus stdout bytes unless `stdout` consumes them. */
   readonly outputBytes: number;
-  /** Parses stdout as it arrives instead of buffering it; see `runOwnedCommand`. */
   readonly stdout?: Writable | undefined;
   readonly signal: AbortSignal;
   readonly retainFailedFileClose: (
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     resource: string,
-  ) => void;
+  ) => AnalysisCleanupLease;
+  readonly trackSpecScan?: <T>(work: () => Promise<T>) => Promise<T>;
   readonly launcher?: KunaProcessLauncher | undefined;
 }
 
-/**
- * How a Kuna run ended. `retained` means the process tree could not be proven
- * stopped, so it may still write into the workspace, which therefore stays
- * with the caller's cleanup owner.
- */
 type KunaCommandOutcome =
   | { readonly kind: "ok"; readonly snapshot: ProviderProcessSnapshot }
   | {
@@ -105,32 +98,44 @@ type KunaCommandOutcome =
       readonly kind: "retained";
       readonly processResources: readonly string[];
       readonly error: ProviderCleanupError;
-      /** The supervisor that can retry stopping the process tree, when one exists. */
       readonly owner: ProviderProcessSupervisor | undefined;
     };
 
-/** Preserve the operation's typed failure while attaching descriptor cleanup. */
+const bindRetainedFileClose = (
+  failure: RegularFileCleanupFailure,
+  error: AnalysisError,
+): void => {
+  if (failure.retainedClose instanceof AnalysisCleanupLease)
+    new AnalysisCleanupLeaseGroup(error, [failure.retainedClose]);
+};
+
 export const kunaFileCleanupError = (
   failure: RegularFileCleanupFailure,
   operation: string,
 ): AnalysisError => {
   const diagnostics = kunaInstallationFailureDiagnostics(failure);
   const cancellation = regularFileCancellation(failure);
-  if (cancellation !== undefined)
-    return cancelledBy(operation, carriedReason(cancellation.reason), {
+  if (cancellation !== undefined) {
+    const error = cancelledBy(operation, carriedReason(cancellation.reason), {
       diagnostics,
       cleanup: {
         reason: errorMessage(failure.cleanupCause),
         resources: [failure.path],
       },
     });
+    bindRetainedFileClose(failure, error);
+    return error;
+  }
   const cleanup = new ProviderCleanupError(
     KUNA_PROVIDER_ID,
     [failure.path],
     { reason: errorMessage(failure.cleanupCause), ...diagnostics },
     { cause: failure, operation },
   );
-  if (failure.outcome.kind === "completed") return cleanup;
+  if (failure.outcome.kind === "completed") {
+    bindRetainedFileClose(failure, cleanup);
+    return cleanup;
+  }
   const primaryCause = failure.outcome.cause;
   const primary =
     primaryCause instanceof AnalysisError
@@ -141,14 +146,14 @@ export const kunaFileCleanupError = (
           userMessage: `Kuna ${operation} failed: ${errorMessage(primaryCause)}`,
         });
   const composed = analysisErrorWithCleanupFailure(primary, cleanup, operation);
-  // The installation facts stay where every other outcome reports them, not
-  // only inside the composed primary and cleanup reports.
-  return diagnostics === undefined
-    ? composed
-    : composed.retainDiagnostics(diagnostics);
+  const reported =
+    diagnostics === undefined
+      ? composed
+      : composed.retainDiagnostics(diagnostics);
+  bindRetainedFileClose(failure, reported);
+  return reported;
 };
 
-/** Preserve the exact retryable resources when an inspection admission retries them. */
 const kunaRetainedResourceCleanupError = (
   cause: ArtifactReaderFailure,
   operation: string,
@@ -165,12 +170,6 @@ const kunaRetainedResourceCleanupError = (
   return cleanup;
 };
 
-/**
- * The Kuna installation inspection's failures, read in one order: an
- * admission's retained cleanup, the inspection's cancellation, then a file
- * whose descriptor cleanup failed. What else a cause means belongs to the
- * caller's `unclassified`.
- */
 export const kunaInstallationDialect = (
   operation: string,
   resources: KunaResourceScope,
@@ -192,17 +191,12 @@ export const kunaInstallationDialect = (
   unclassified,
 });
 
-/** File metadata that, unchanged, lets a verified digest stand without re-hashing. */
 const verifiedExecutables = new Map<
   string,
   { readonly identity: string; readonly sha256: string }
 >();
 
-/**
- * Confirm the executable still has the digest its analysis profile committed,
- * so no answer names one Kuna build while another produced it.
- */
-const verifyExecutable = async (
+export const verifyKunaExecutableDigest = async (
   installation: KunaInstallation,
   signal: AbortSignal,
   operation: string,
@@ -236,13 +230,97 @@ const verifyExecutable = async (
   return sha256 === installation.sha256 ? undefined : sha256;
 };
 
-/** Run Kuna under an owned process group with REA's environment and limits. */
+const kunaOperationTimeout = (
+  request: KunaCommandRequest,
+  details?: Parameters<typeof kunaDeadlineTimeout>[3],
+): AnalysisTimeoutError =>
+  kunaDeadlineTimeout(
+    request.operation,
+    request.deadline,
+    ["kuna", ...request.arguments.slice(0, 1)].join(" "),
+    details,
+  );
+
+const preSpawnCheckFailure = (
+  cause: unknown,
+  request: KunaCommandRequest,
+  userMessage: string,
+): KunaCommandOutcome => {
+  if (cause instanceof RegularFileCleanupFailure)
+    return {
+      kind: "failed",
+      error: kunaFileCleanupError(cause, request.operation),
+      fileCleanupFailure: cause,
+    };
+  if (cause instanceof ArtifactReaderFailure) {
+    const retained = kunaRetainedResourceCleanupError(cause, request.operation);
+    if (retained !== undefined) return { kind: "failed", error: retained };
+  }
+  const cancellation = regularFileCancellation(cause);
+  return {
+    kind: "failed",
+    error:
+      cause instanceof AnalysisError
+        ? cause
+        : cancellation !== undefined
+          ? cancelledBy(request.operation, carriedReason(cancellation.reason))
+          : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+              cause,
+              userMessage: `${userMessage}: ${errorMessage(cause)}`,
+            }),
+  };
+};
+
+const verifyKunaSpecTrees = async (
+  request: KunaCommandRequest,
+  budget: Deadline,
+): Promise<KunaCommandOutcome | undefined> => {
+  const { installation } = request;
+  const selected = installation.configuration.externalSpecs;
+  if (selected.length === 0) return undefined;
+  const committed = installation.externalSpecIdentities;
+  const scan = () =>
+    identifyKunaExternalSpecs(selected, {
+      operation: request.operation,
+      deadline: request.deadline,
+      budget,
+      platform: installation.configuration.platform,
+      signal: request.signal,
+      committed,
+      retainFailedClose: request.retainFailedFileClose,
+    });
+  let observed: Awaited<ReturnType<typeof scan>>;
+  try {
+    observed = await (request.trackSpecScan?.(scan) ?? scan());
+  } catch (cause: unknown) {
+    return preSpawnCheckFailure(
+      cause,
+      request,
+      "Cannot read the Kuna specification tree",
+    );
+  }
+  if (sameKunaExternalSpecs(kunaExternalSpecParameter(committed), observed))
+    return undefined;
+  return {
+    kind: "failed",
+    error: new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
+      userMessage:
+        "The Kuna specification tree no longer matches the analysis profile committed for this session; reopen the target to analyze it with the current specifications.",
+      diagnostics: {
+        reason: "spec_identity_diverged",
+        committed_external_specs: comparableKunaExternalSpecs(committed),
+        observed_external_specs: comparableKunaExternalSpecs(observed),
+      },
+    }),
+  };
+};
+
 export const runKunaCommand = async (
   request: KunaCommandRequest,
 ): Promise<KunaCommandOutcome> => {
   const { installation } = request;
   try {
-    const changed = await verifyExecutable(
+    const changed = await verifyKunaExecutableDigest(
       installation,
       request.signal,
       request.operation,
@@ -260,41 +338,32 @@ export const runKunaCommand = async (
         }),
       };
   } catch (cause: unknown) {
-    if (cause instanceof RegularFileCleanupFailure) {
-      return {
-        kind: "failed",
-        error: kunaFileCleanupError(cause, request.operation),
-        fileCleanupFailure: cause,
-      };
-    }
-    const cancellation = regularFileCancellation(cause);
-    return {
-      kind: "failed",
-      error:
-        cause instanceof AnalysisError
-          ? cause
-          : cancellation !== undefined
-            ? cancelledBy(request.operation, carriedReason(cancellation.reason))
-            : new ProviderAdapterError(KUNA_PROVIDER_ID, request.operation, {
-                cause,
-                userMessage: `Cannot verify ${installation.executable}: ${errorMessage(cause)}`,
-              }),
-    };
+    return preSpawnCheckFailure(
+      cause,
+      request,
+      `Cannot verify ${installation.executable}`,
+    );
   }
+  const budget = Deadline.after(request.timeoutMs);
+  if (budget.remainingMs() === 0)
+    return { kind: "failed", error: kunaOperationTimeout(request) };
+  const specs = await verifyKunaSpecTrees(request, budget);
+  if (specs !== undefined) return specs;
+  if (budget.remainingMs() === 0)
+    return { kind: "failed", error: kunaOperationTimeout(request) };
   try {
     const snapshot = await runOwnedCommand(
       {
         command: installation.configuration.command,
         arguments: request.arguments,
         runId: `rea-kuna-${randomUUID()}`,
-        // A script's process reports its interpreter, not the configured path.
         ...(installation.script ? { expectedCommand: null } : {}),
         cwd: request.workspace,
         hostEnvironment: kunaChildEnvironment(installation.configuration),
         env: { TMPDIR: request.workspace },
       },
       {
-        timeoutMs: Math.max(1, request.timeoutMs),
+        timeoutMs: Math.max(1, budget.remainingMs()),
         diagnosticBytes: request.outputBytes,
         ...(request.stdout === undefined ? {} : { stdout: request.stdout }),
       },
@@ -305,8 +374,6 @@ export const runKunaCommand = async (
           : { launcher: request.launcher }),
       },
     );
-    // Buffered text is the source for inventories, xrefs and pseudocode.
-    // Replacement decoding cannot establish the provider's original text.
     if (request.stdout === undefined && snapshot.stdout.invalidUtf8 === true)
       return {
         kind: "failed",
@@ -325,28 +392,17 @@ export const runKunaCommand = async (
   }
 };
 
-/**
- * How many leading bytes of a copy to keep, decided from its first
- * `probeBytes` bytes (or the whole file when it is shorter).
- */
 export interface KunaInputPrefix {
   readonly probeBytes: number;
   readonly length: (head: Buffer) => number;
 }
 
-/** A copy's SHA-256 and size, and the leading bytes kept from the same stream. */
 interface KunaCopiedInput {
   readonly sha256: string;
   readonly bytes: number;
-  /** Empty unless a prefix was requested; the digest covers these exact bytes. */
   readonly prefix: Buffer;
 }
 
-/**
- * Both descriptor scopes perform the same copy and return its value unchanged.
- * A source-close failure may therefore wrap a destination-close failure whose
- * completed value still describes this copy, rather than a separate operation.
- */
 export const kunaCopyFailureFacts = (cause: unknown) => {
   const primary = artifactFilePrimaryFacts(cause);
   return {
@@ -358,7 +414,6 @@ export const kunaCopyFailureFacts = (cause: unknown) => {
   };
 };
 
-/** Keep physical I/O failures distinct from caller cancellation checkpoints. */
 const copyIO = async <Value>(
   operation: () => Promise<Value>,
 ): Promise<Value> => {
@@ -369,7 +424,6 @@ const copyIO = async <Value>(
   }
 };
 
-/** Copy exact bytes with typed cancellation and caller-owned descriptor cleanup. */
 export const copyAndHash = async (
   source: string,
   destination: string,
@@ -408,7 +462,6 @@ export const copyAndHash = async (
                 prefix.length(Buffer.concat(kept, keptBytes)),
               );
             };
-            // Match the former read stream's chunk size, without a whole-file buffer.
             const scratch = Buffer.allocUnsafe(64 * 1024);
             while (true) {
               assertArtifactReadActive(signal);
@@ -442,7 +495,6 @@ export const copyAndHash = async (
                   wanted === undefined
                     ? bytesRead
                     : Math.min(bytesRead, wanted - keptBytes);
-                // The next read reuses scratch; retained source facts own their bytes.
                 kept.push(Buffer.from(chunk.subarray(0, take)));
                 keptBytes += take;
                 if (wanted === undefined && keptBytes >= keep.probeBytes)
@@ -462,7 +514,6 @@ export const copyAndHash = async (
     );
   });
 
-/** Project a command's observed output without promoting diagnostic tails to complete text. */
 const capturedKunaOutput = (
   snapshot: ProviderProcessSnapshot | null,
   failureReason?: OwnedCommandFailure["reason"],
@@ -470,11 +521,8 @@ const capturedKunaOutput = (
   if (snapshot === null) return undefined;
   const text = snapshot.stdout.text;
   let start = Math.max(0, text.length - 4096);
-  // Drop the whole leading character when the cap falls inside its pair.
   if (start > 0 && (text.codePointAt(start - 1) ?? 0) > 0xffff) start += 1;
   return {
-    // An overflowing document is cut off; its tail explains nothing.
-    // Other evidence-sized output keeps only a bounded diagnostic tail.
     stdout: failureReason === "output-limit" ? "" : text.slice(start),
     stderr: snapshot.stderr.text,
     truncated:
@@ -488,7 +536,6 @@ const capturedKunaOutput = (
   };
 };
 
-/** Map an owned-command failure to its typed error, keeping unproven cleanup owned. */
 const commandFailure = (
   cause: unknown,
   request: KunaCommandRequest,
@@ -515,20 +562,8 @@ const commandFailure = (
       carriedReason(cause.cancellation?.reason),
       capturedOutput === undefined ? undefined : { capturedOutput },
     );
-  else if (cause.reason === "timeout") {
-    const { setting, ms } = request.deadline;
-    const analysisSetting =
-      setting === "REA_KUNA_TIMEOUT_MS"
-        ? "kuna.function_timeout_ms"
-        : "kuna.project_timeout_ms";
-    primary = new AnalysisTimeoutError(operation, ms, {
-      ...details,
-      limit: analysisSettingLimit(analysisSetting, ms, request.deadline.source),
-      userMessage: `kuna ${subcommand} did not finish within ${analysisSetting} (${String(ms)} ms).`,
-      remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
-    });
-  }
-  // The same input overflows the same fixed buffer; waiting cannot help.
+  else if (cause.reason === "timeout")
+    primary = kunaOperationTimeout(request, details);
   else if (cause.reason === "output-limit")
     primary = new AnalysisResourceConstraintError(
       operation,
@@ -537,7 +572,15 @@ const commandFailure = (
       { output_limit_bytes: request.outputBytes },
       {
         ...details,
-        remediationAction: `REA buffers at most ${String(request.outputBytes)} bytes of kuna ${subcommand} output, so repeating this request for this target fails the same way. Use another provider for it.`,
+        ...fixedAllowanceOptions(
+          `The kuna ${subcommand} output buffer`,
+          "capture",
+          {
+            limit: request.outputBytes,
+            unit: "bytes",
+            narrowing: "Use another provider for this target.",
+          },
+        ),
       },
     );
   else {

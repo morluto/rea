@@ -1,10 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-/**
- * Verify canonical names, converted JSON Schemas, and session catalog metadata.
- * Only this operation needs built contracts; path checks remain source-only.
- */
 export const verifyCompleteToolCatalog = async (client, options) => {
   const [
     { requireMcpLifecycleResult, sortVerifierNames },
@@ -40,25 +36,19 @@ export const verifyCompleteToolCatalog = async (client, options) => {
         );
     }
   }
-  // The compact input presentation is enforced at zero, like every output pattern.
-  const regressions = [
-    ...dialect.advertisedDialectRegressions(
-      dialect.countAdvertisedDialectViolations(
-        listed.tools.flatMap(dialect.advertisedInputDialectViolations),
-      ),
-      {},
-    ),
-    ...dialect.advertisedDialectRegressions(
-      dialect.countAdvertisedDialectViolations(
-        listed.tools.flatMap(dialect.advertisedOutputPatternViolations),
-      ),
-      {},
-    ),
-  ];
-  if (regressions.length > 0)
-    throw new Error(
-      `packaged MCP advertises constructs outside the portable schema dialect: ${regressions.join("; ")}`,
+  const violations = listed.tools.flatMap((tool) => [
+    ...dialect.advertisedInputDialectViolations(tool),
+    ...dialect.advertisedOutputPatternViolations(tool),
+  ]);
+  if (violations.length > 0) {
+    const diagnostics = violations.map(
+      ({ tool, schema, path, rule, detail }) =>
+        `${tool} ${schema} ${path}: ${detail === undefined ? rule : `${rule} ${detail}`}`,
     );
+    throw new Error(
+      `packaged MCP advertises constructs outside the portable schema dialect: ${diagnostics.join("; ")}`,
+    );
+  }
   const sessionDefinition = listed.tools.find(
     ({ name }) => name === "binary_session",
   );
@@ -66,8 +56,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
     throw new Error("packaged MCP omitted the binary_session definition");
   const status = await client.callTool(
     { name: "binary_session", arguments: {} },
-    // The SDK otherwise compiles every listed output schema on the first call.
-    // Keep its default validation for the actual named tool being exercised.
     { ...options, toolDefinition: sessionDefinition },
   );
   const expanded = requireMcpLifecycleResult(status, "binary_session");
@@ -80,7 +68,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
   return observed;
 };
 
-/** Check whether a path exists on disk. */
 export const pathExists = async (path) => {
   try {
     await lstat(path);
@@ -92,10 +79,6 @@ export const pathExists = async (path) => {
   }
 };
 
-/**
- * Run bounded concurrent work, stop taking new items after the first failure,
- * and wait for every started worker to settle before propagating failures.
- */
 export const runSettledConcurrent = async (items, concurrency, worker) => {
   if (items.length === 0) return;
   let index = 0;

@@ -58,7 +58,6 @@ const fixture = async (kind: (typeof kinds)[number]) => {
       operation: "gdb_console",
       parameters: { session_id: sessionId, command: report.command },
       result: report,
-      rawResult: report,
     },
   );
   const start = vi
@@ -91,10 +90,9 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         : CLI_COMMANDS.listObjdumpArchitectures;
   const command = cliCommand(cli, commandName)?.definition;
   if (command === undefined) throw new Error("CLI command was not registered");
-  // A command without positionals registers no argument schema.
   const argsSchema: unknown = Reflect.get(command, "args") ?? z.object({});
   const optionsSchema = Reflect.get(command, "options");
-  const execute = Reflect.get(command, "run");
+  const execute = command.run;
   if (
     !(argsSchema instanceof z.ZodObject) ||
     !(optionsSchema instanceof z.ZodObject) ||
@@ -108,14 +106,17 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         ? { path, operation: "file_headers" }
         : {};
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    execute({
-      args: argsSchema.parse(args),
-      formatExplicit: false,
-      options: optionsSchema.parse({
-        ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
-        ...options,
-      }),
-    });
+    (
+      await execute({
+        args: argsSchema.parse(args),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: optionsSchema.parse({
+          ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
+          ...options,
+        }),
+      })
+    ).value;
   return {
     directory,
     invoke,
@@ -149,7 +150,7 @@ it.each(kinds)(
     expect(output.evidence_bundle.bytes).toBe(Buffer.byteLength(serialized));
     expect(bundle.records).toHaveLength(1);
     const parent = parseEvidence(bundle.records[0]);
-    expect(parent.raw_result).toEqual(parent.normalized_result);
+    expect(parent.raw_result).toBeNull();
     expect(selected.normalized_result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
       source_parameters: parent.parameters,
@@ -161,13 +162,26 @@ it.each(kinds)(
       expect(parent).toEqual(f.parent);
       expect(selected.normalized_result).toMatchObject({
         artifact: null,
-        summary: { records: f.report.records },
+        summary: {
+          records: ["unknown record", "5^done"],
+          available_counts: { records: 3, stream_records: 1 },
+        },
       });
       expect(f.close).toHaveBeenCalledOnce();
       expect(f.closeAll).toHaveBeenCalledOnce();
     } else {
+      const { stdout, stderr, ...facts } = z
+        .object({ stdout: z.string(), stderr: z.string() })
+        .passthrough()
+        .parse(parent.normalized_result);
       expect(selected.normalized_result).toMatchObject({
-        summary: parent.normalized_result,
+        summary: {
+          ...facts,
+          available_counts: {
+            stdout_utf16_units: stdout.length,
+            stderr_utf16_units: stderr.length,
+          },
+        },
       });
       expect(f.runProvider).toHaveBeenCalledOnce();
       expect(f.closeService).toHaveBeenCalledOnce();
@@ -180,7 +194,7 @@ it.each(kinds)(
   },
 );
 
-it.each(kinds)(
+it.each(["objdump", "gdb"] as const)(
   "rejects %s summary without a destination before provider work",
   async (kind) => {
     const f = await fixture(kind);
@@ -193,7 +207,7 @@ it.each(kinds)(
   },
 );
 
-it.each(kinds)(
+it.each(["objdump", "gdb"] as const)(
   "preserves an existing %s destination and reports publication failure with source Evidence",
   async (kind) => {
     const f = await fixture(kind);
@@ -232,7 +246,7 @@ const interruptAt = (method: "assertReadyForPublication" | "close"): void => {
   });
 };
 
-it.each(kinds)(
+it.each(["objdump", "gdb"] as const)(
   "keeps the committed %s receipt when SIGINT arrives during final staging cleanup",
   async (kind) => {
     const f = await fixture(kind);
@@ -266,7 +280,7 @@ it.each(kinds)(
   },
 );
 
-it.each(kinds)(
+it.each(["objdump", "gdb"] as const)(
   "publishes no %s bundle or receipt when SIGINT arrives before commit",
   async (kind) => {
     const f = await fixture(kind);

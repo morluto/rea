@@ -1,14 +1,11 @@
+import { hexLiteral } from "./hexLiteral.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Fixed size of a DOL header; section file data may start no earlier than this. */
 export const DOL_HEADER_SIZE = 0x100;
-/** Number of text (code) section slots in a DOL header. */
 export const DOL_TEXT_SECTION_COUNT = 7;
-/** Number of data section slots in a DOL header. */
 export const DOL_DATA_SECTION_COUNT = 11;
-/** Lowest load address a DOL section or BSS range may use. */
 export const DOL_MEMORY_START = 0x8000_0000;
-/** Exclusive end of the DOL load window (24 MiB cached RAM, GameCube and Wii MEM1). */
 export const DOL_RAM_END = 0x8180_0000;
 
 const TEXT_FILE_OFFSET_TABLE = 0x00;
@@ -21,7 +18,6 @@ const BSS_ADDRESS_FIELD = 0xd8;
 const BSS_SIZE_FIELD = 0xdc;
 const ENTRY_POINT_FIELD = 0xe0;
 
-/** One used code or data section, identified by its slot number within its kind. */
 export interface DolSection {
   readonly kind: "text" | "data";
   readonly index: number;
@@ -30,17 +26,10 @@ export interface DolSection {
   readonly size: number;
 }
 
-/** Validated DOL header: used sections in slot order, BSS, and entry point. */
 export interface DolHeader {
   readonly sections: readonly DolSection[];
   readonly bss: { readonly address: number; readonly size: number };
-  /** Canonical uninitialized ranges after subtracting loaded data sections. */
   readonly bssGaps: readonly DolHeader["bss"][];
-  /**
-   * Slot indexes of data sections whose load range BSS overlaps. Real DOLs do this
-   * (.sdata/.sdata2 live inside BSS), so callers must map BSS only into the gaps
-   * outside these data sections. BSS overlapping a text section is refused instead.
-   */
   readonly bssOverlaps: readonly number[];
   readonly entryPoint: number;
 }
@@ -51,10 +40,10 @@ interface SlotTables {
   readonly size: number;
 }
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const readSlots = (
-  view: DataView,
+  reader: BinaryReader,
   kind: DolSection["kind"],
   count: number,
   tables: SlotTables,
@@ -62,9 +51,9 @@ const readSlots = (
   Array.from({ length: count }, (_, index) => ({
     kind,
     index,
-    fileOffset: view.getUint32(tables.fileOffset + index * 4, false),
-    address: view.getUint32(tables.address + index * 4, false),
-    size: view.getUint32(tables.size + index * 4, false),
+    fileOffset: reader.u32(tables.fileOffset + index * 4),
+    address: reader.u32(tables.address + index * 4),
+    size: reader.u32(tables.size + index * 4),
   }));
 
 const rangesOverlap = (
@@ -74,15 +63,12 @@ const rangesOverlap = (
   sizeB: number,
 ): boolean => startA < startB + sizeB && startB < startA + sizeA;
 
-/**
- * Parse and validate the 256-byte DOL header; no section contents are read.
- * `bytes` may be only the leading header bytes; `fileSize` is the whole file
- * length used for section file-range bounds (defaults to `bytes.length`).
- */
 export const parseDolHeader = (
   bytes: Uint8Array,
   fileSize: number = bytes.length,
 ): Result<DolHeader, string> => {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0)
+    return err("invalid DOL file extent: expected a nonnegative safe integer");
   if (fileSize < DOL_HEADER_SIZE)
     return err(
       `DOL header is truncated: needs ${DOL_HEADER_SIZE} bytes; the file has ${fileSize}`,
@@ -91,20 +77,23 @@ export const parseDolHeader = (
     return err(
       `DOL header bytes are incomplete: needs ${DOL_HEADER_SIZE} bytes; ${bytes.length} were supplied`,
     );
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const reader = new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, DOL_HEADER_SIZE),
+    false,
+    "gamecube-dol",
+  );
   const slots = [
-    ...readSlots(view, "text", DOL_TEXT_SECTION_COUNT, {
+    ...readSlots(reader, "text", DOL_TEXT_SECTION_COUNT, {
       fileOffset: TEXT_FILE_OFFSET_TABLE,
       address: TEXT_ADDRESS_TABLE,
       size: TEXT_SIZE_TABLE,
     }),
-    ...readSlots(view, "data", DOL_DATA_SECTION_COUNT, {
+    ...readSlots(reader, "data", DOL_DATA_SECTION_COUNT, {
       fileOffset: DATA_FILE_OFFSET_TABLE,
       address: DATA_ADDRESS_TABLE,
       size: DATA_SIZE_TABLE,
     }),
   ];
-  // A zero-size slot is unused, so its offset and address are never checked.
   const used = slots.filter((slot) => slot.size > 0);
   const label = (slot: DolSection): string => `${slot.kind} ${slot.index}`;
 
@@ -130,7 +119,6 @@ export const parseDolHeader = (
       );
   }
 
-  // Only text sections carry the 4-byte alignment rule the PowerPC core needs.
   for (const slot of used) {
     if (slot.kind !== "text") continue;
     for (const [field, value] of [
@@ -156,7 +144,7 @@ export const parseDolHeader = (
     }
   }
 
-  const entryPoint = view.getUint32(ENTRY_POINT_FIELD, false);
+  const entryPoint = reader.u32(ENTRY_POINT_FIELD);
   if (entryPoint % 4 !== 0)
     return err(`entry point ${hex(entryPoint)} must be 4-byte aligned`);
   const inText = text.some(
@@ -168,11 +156,8 @@ export const parseDolHeader = (
       `entry point ${hex(entryPoint)} is outside every used text section`,
     );
 
-  // BSS may overlap data sections (real .sdata/.sdata2 placement does), but never text.
-  // Bounds are checked in plain JS numbers, so address + size cannot wrap past 2^32;
-  // the RAM end check refuses anything at or above 0x81800000 first.
-  const bssAddress = view.getUint32(BSS_ADDRESS_FIELD, false);
-  const bssSize = view.getUint32(BSS_SIZE_FIELD, false);
+  const bssAddress = reader.u32(BSS_ADDRESS_FIELD);
+  const bssSize = reader.u32(BSS_SIZE_FIELD);
   const bssOverlaps: number[] = [];
   const bssData: DolSection[] = [];
   if (bssSize > 0) {
@@ -207,13 +192,7 @@ export const parseDolHeader = (
   if (cursor < bssEnd) bssGaps.push({ address: cursor, size: bssEnd - cursor });
 
   return ok({
-    sections: used.map(({ kind, index, fileOffset, address, size }) => ({
-      kind,
-      index,
-      fileOffset,
-      address,
-      size,
-    })),
+    sections: used,
     bss: { address: bssAddress, size: bssSize },
     bssGaps,
     bssOverlaps,

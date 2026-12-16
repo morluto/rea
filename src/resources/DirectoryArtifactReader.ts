@@ -3,9 +3,12 @@ import {
   lstat,
   open,
   opendir,
+  readlink,
   realpath,
   type FileHandle,
 } from "node:fs/promises";
+import type { ArtifactLinkTarget } from "../domain/artifactGraph.js";
+import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 
@@ -37,6 +40,7 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import { hostExecutableMarking } from "./hostExecutableMarking.js";
 import { resolveArtifactSourcePath } from "./ArtifactSelectedSource.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
 export type DirectoryArtifactEntry = ArtifactEntry & {
   readonly kind: "file" | "directory" | "symlink";
@@ -49,11 +53,10 @@ interface DirectoryArtifactRoot {
 
 interface DirectoryTraversalOptions extends ArtifactTraversalOptions {
   readonly descendInto?: (path: string) => boolean;
-  /** Bound examined children, including omitted special entries. */
   readonly maximumEntries?: number;
+  readonly admitExaminedEntry?: () => void;
 }
 
-/** Exhausted an examined-entry budget; unrelated I/O and cleanup failures stay distinct. */
 export class DirectoryArtifactTraversalLimit extends ArtifactReaderFailure {
   constructor(
     readonly examinedEntries: number,
@@ -65,18 +68,8 @@ export class DirectoryArtifactTraversalLimit extends ArtifactReaderFailure {
   }
 }
 
-/**
- * The selected root could not be admitted or opened. The consumer that owns
- * the caller's selection classifies it; `cause` retains the host failure.
- */
 export class DirectoryArtifactRootFailure extends ArtifactReaderFailure {}
 
-/**
- * A selected child entry could not be opened because the host denied read
- * access. The consumer that owns the caller's selection classifies it;
- * `systemCode` and `entryPath` retain what the host actually reported so the
- * classification never has to be re-derived from message text.
- */
 export class DirectoryArtifactEntryAccessDenied extends ArtifactReaderFailure {
   constructor(
     readonly systemCode: "EACCES" | "EPERM",
@@ -88,7 +81,6 @@ export class DirectoryArtifactEntryAccessDenied extends ArtifactReaderFailure {
   }
 }
 
-/** Non-symlink-following directory reader. */
 export class DirectoryArtifactReader implements ArtifactReader {
   readonly format = "directory" as const;
   #rootPromise: Promise<DirectoryArtifactRoot> | undefined;
@@ -104,7 +96,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     this.#rootPath = root;
   }
 
-  /** Enumerate entries, optionally restricting descent while retaining directories. */
   async *entries(
     signal?: AbortSignal,
     selection?: DirectoryTraversalOptions | ((path: string) => boolean),
@@ -125,6 +116,7 @@ export class DirectoryArtifactReader implements ArtifactReader {
     const examine = () => {
       if (maximum !== undefined && examined >= maximum)
         throw new DirectoryArtifactTraversalLimit(examined, maximum);
+      options?.admitExaminedEntry?.();
       examined += 1;
     };
     const pending = [root];
@@ -181,12 +173,10 @@ export class DirectoryArtifactReader implements ArtifactReader {
               `Directory contains ${String(unrepresentableNameCount)} entry name(s) that are not valid UTF-8; no filesystem operations were performed for them. First raw basename bytes: ${firstUnrepresentableNameHex ?? "unknown"}.`,
             ],
           }
-        : // Unreadable directories declared their own omission above.
-          { status: "complete", limitations: [] },
+        : { status: "complete", limitations: [] },
     );
   }
 
-  /** Admission facts, shared with traversal; the selected root may be a symlink. */
   rootObservation(): Promise<DirectoryArtifactRoot> {
     return this.#resolveRoot();
   }
@@ -233,7 +223,7 @@ export class DirectoryArtifactReader implements ArtifactReader {
     const handle = new OwnedDirectoryHandle(
       await opendir(directory, { encoding: "buffer" as BufferEncoding }).catch(
         (cause: unknown) => {
-          const code = hostErrorCode(cause);
+          const code = reportedSystemCode(cause);
           if (directory !== root && (code === "EACCES" || code === "EPERM"))
             throw new DirectoryArtifactEntryAccessDenied(
               code,
@@ -262,11 +252,11 @@ export class DirectoryArtifactReader implements ArtifactReader {
     try {
       for (;;) {
         abortIfNeeded(signal);
+        const child = await handle.handle.read();
+        if (child === null) break;
         await withDirectoryIoContext("inspect directory", directory, () =>
           assertContainedDirectory(root, directory, admittedRoot.identity),
         );
-        const child = await handle.handle.read();
-        if (child === null) break;
         examine();
         abortIfNeeded(signal);
         const decoded = decodeDirectoryEntryName(child.name);
@@ -281,7 +271,17 @@ export class DirectoryArtifactReader implements ArtifactReader {
           },
         );
         const path = relative(root, absolute).split(sep).join("/");
-        const entry = artifactEntry(path, absolute, metadata);
+        const entry = artifactEntry(
+          path,
+          absolute,
+          metadata,
+          metadata.isSymbolicLink()
+            ? await readlink(absolute, { encoding: "buffer" }).then(
+                observedSymlinkTarget,
+                () => undefined,
+              )
+            : undefined,
+        );
         if (entry === undefined) {
           options?.onOmission?.({ path, kind: unsupportedEntryKind(metadata) });
           continue;
@@ -329,7 +329,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     }
   }
 
-  /** Open an entry only against the file state captured when it was enumerated. */
   async #openFile(
     entry: ArtifactEntry,
     signal?: AbortSignal,
@@ -341,7 +340,7 @@ export class DirectoryArtifactReader implements ArtifactReader {
     await this.#validateRoot();
     if (entry.kind !== "file")
       throw new ArtifactReaderFailure(
-        "format",
+        "path",
         "Only regular files can be opened",
       );
     const identity = entry.sourceIdentity;
@@ -416,7 +415,6 @@ export class DirectoryArtifactReader implements ArtifactReader {
     );
   }
 
-  /** Borrow an admitted entry for bounded random reads; retain failed cleanup. */
   async inspectFile<Value>(
     entry: ArtifactEntry,
     inspect: (file: FileHandle) => Promise<Value>,
@@ -583,6 +581,7 @@ const artifactEntry = (
   path: string,
   absolute: string,
   metadata: BigIntStats,
+  linkTarget: ArtifactLinkTarget | undefined,
 ): DirectoryArtifactEntry | undefined => {
   const kind = metadata.isSymbolicLink()
     ? "symlink"
@@ -603,10 +602,13 @@ const artifactEntry = (
     declaredIntegrity: null,
     unpacked: false,
     limitations:
-      kind === "symlink"
-        ? ["Symlink target was not followed or disclosed."]
-        : [],
+      kind !== "symlink"
+        ? []
+        : linkTarget === undefined
+          ? ["Symlink target could not be read; it was not followed."]
+          : ["Symlink target was recorded, not followed."],
     adapterKey: absolute,
+    ...(kind === "symlink" && linkTarget !== undefined ? { linkTarget } : {}),
     ...(kind === "file"
       ? {
           sourceIdentity: {
@@ -634,7 +636,7 @@ const directoryIoFailure = (
   Failure: typeof ArtifactReaderFailure = ArtifactReaderFailure,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  const code = hostErrorCode(cause);
+  const code = reportedSystemCode(cause);
   const suffix = code === undefined ? "" : ` (${code})`;
   const detail = errorMessage(cause);
   return new Failure(
@@ -646,25 +648,12 @@ const directoryIoFailure = (
   );
 };
 
-/** The host errno a lower-level failure reported, when it reported one. */
-const hostErrorCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  typeof cause.code === "string"
-    ? cause.code
-    : undefined;
-
-/**
- * Report a refused entry open as the host's read-access denial so the consumer
- * that owns the caller's selection can classify it without re-reading text.
- */
 const entryOpenFailure = (
   entry: ArtifactEntry,
   cause: unknown,
 ): ArtifactReaderFailure => {
   const failure = directoryIoFailure("open entry", entry.adapterKey, cause);
-  const code = hostErrorCode(cause);
+  const code = reportedSystemCode(cause);
   return code === "EACCES" || code === "EPERM"
     ? new DirectoryArtifactEntryAccessDenied(
         code,
@@ -688,12 +677,16 @@ const mapStableFileRead = async function* (
   const expectedBytes = identity.size;
   try {
     for await (const chunk of readArtifactFileChunks(handle, {
-      // Include one extra byte so a growing file cannot make this read unbounded.
       end: expectedBytes,
       signal,
     })) {
       abortIfNeeded(signal);
       bytes += BigInt(chunk.length);
+      if (bytes > expectedBytes) {
+        const admitted = chunk.length - Number(bytes - expectedBytes);
+        if (admitted > 0) yield chunk.subarray(0, admitted);
+        break;
+      }
       yield chunk;
     }
     abortIfNeeded(signal);
@@ -759,10 +752,29 @@ const assertContainedDirectory = async (
   rootIdentity: { readonly dev: bigint; readonly ino: bigint } | undefined,
   failureReason: "path" | "integrity" = "path",
 ): Promise<void> => {
-  const canonical = await realpath(directory);
+  const [canonicalResult, metadataResult, currentRootResult] =
+    directory === root
+      ? await Promise.allSettled([
+          realpath(root),
+          lstat(root, { bigint: true }),
+        ])
+      : await Promise.allSettled([
+          realpath(directory),
+          lstat(directory, { bigint: true }),
+          lstat(root, { bigint: true }),
+        ]);
+  if (canonicalResult.status === "rejected") throw canonicalResult.reason;
+  if (metadataResult.status === "rejected") throw metadataResult.reason;
+  if (
+    currentRootResult !== undefined &&
+    currentRootResult.status === "rejected"
+  )
+    throw currentRootResult.reason;
+  const canonical = canonicalResult.value;
   const fromRoot = relative(root, canonical);
-  const metadata = await lstat(directory);
-  const currentRoot = await lstat(root, { bigint: true });
+  const metadata = metadataResult.value;
+  const currentRoot =
+    currentRootResult === undefined ? metadata : currentRootResult.value;
   if (
     rootIdentity === undefined ||
     currentRoot.dev !== rootIdentity.dev ||

@@ -21,7 +21,6 @@ if (
   );
 const source = resolve(tarball);
 const verifierRun = createVerifierRun();
-// npm and the package's children write beneath the root, as under the former mkdtemp.
 const fixture = await VerifierFixture.open({
   prefix: "rea-release-rehearsal-",
   private: false,
@@ -31,9 +30,7 @@ const environment = {
   ...process.env,
   npm_config_cache: join(workspace, "npm-cache"),
 };
-delete environment.HOPPER_TARGET_PATH;
 const commands = await createPackageVerifierCommands({
-  // The package command owner releases the fixture after its commands close.
   workspace: { path: workspace, close: () => fixture.release() },
 });
 let result;

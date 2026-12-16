@@ -1,8 +1,10 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CdpCommandRejection } from "../../dist/browser/CdpCommandRejection.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
@@ -115,7 +117,6 @@ const assertCallerLanguage = (capture, baseline) => {
   }
 };
 
-/** Verify actual attached-page emulation and restoration across scenario outcomes. */
 export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
   const languageExpression = `(async () => JSON.stringify({
     language: navigator.language, languages: [...navigator.languages],
@@ -175,8 +176,6 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       );
     };
     await assertUnselectedState();
-    // Settle the selected tab's actual layout before taking the restoration
-    // baseline, then leave it in the background for the scenario's actions.
     await connection.send("Target.activateTarget", { targetId });
     await connection.send("Runtime.evaluate", {
       expression:
@@ -215,16 +214,11 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
     assertCapture(cliCapture);
     assertCallerLanguage(cliCapture, callerLanguage);
     await assertRestored();
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: process.env,
-      stderr: "pipe",
-    });
-    const client = new Client({
-      name: "browser-environment-e2e",
-      version: "1",
-    });
+    const transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      process.env,
+    );
+    const client = browserVerifierMcpClient("browser-environment-e2e");
     await withVerifierCleanup(async () => {
       await client.connect(transport);
       const definition = (await client.listTools()).tools.find(
@@ -233,7 +227,10 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       assert.ok(definition, "Scenario tool is absent from the current catalog");
       const mcpCapture = requireMcpEvidenceResult(
         await client.callTool(
-          { name: "capture_browser_scenario", arguments: scenario },
+          {
+            name: "capture_browser_scenario",
+            arguments: { ...scenario, detail: "complete" },
+          },
           { toolDefinition: definition },
         ),
         "capture_browser_scenario",
@@ -340,7 +337,10 @@ const verifyConcurrentMcpCapture = async ({
   const pendingCalls = [];
   const callTool = (arguments_, signal) => {
     const pending = client.callTool(
-      { name: "capture_browser_scenario", arguments: arguments_ },
+      {
+        name: "capture_browser_scenario",
+        arguments: { ...arguments_, detail: "complete" },
+      },
       { signal, timeout: 60_000, toolDefinition: definition },
     );
     void pending.catch(() => {});

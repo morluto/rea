@@ -1,7 +1,8 @@
 import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
+import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
@@ -24,12 +25,24 @@ import {
 } from "../../../src/application/Uninstall.js";
 import { existingMaintenanceScope } from "../../../src/application/UpdateMaintenance.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const createKiloHome = async (prefix: string) => {
+  const home = await createTestTempDirectory(prefix);
+  const root = join(home, ".config", "kilo");
+  await mkdir(root, { recursive: true });
+  return { home, root };
+};
+
 const platform = process.platform;
 const command = currentClientRegistrationCommand({ platform });
+
+const kiloConfig = (rea: Readonly<Record<string, unknown>>) =>
+  JSON.stringify({ mcp: { rea } });
+const currentKiloConfig = kiloConfig({ type: "local", command, enabled: true });
 
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
@@ -39,7 +52,6 @@ const kiloRow = async (home: string, environment: NodeJS.ProcessEnv = {}) =>
     ({ name }) => name === "kilo",
   );
 
-/** The user-scope file `rea mcp add --agent kilo` selects from the same layers. */
 const mcpAddTarget = async (home: string, environment: NodeJS.ProcessEnv) => {
   const selected = await resolveMcpRegistrationClients(
     { agents: ["kilo"], global: true, cwd: home, home, platform, environment },
@@ -66,10 +78,63 @@ it("writes Kilo's kilo.json in its config root until another layer exists", asyn
   });
 });
 
+it.each([
+  ["win32", "C:\\Users\\x", win32],
+  ["darwin", "/Users/x", posix],
+] as const)(
+  "defaults Kilo's file to .config/kilo/kilo.json on %s without XDG_CONFIG_HOME",
+  (hostPlatform, home, pathModule) => {
+    const row = supportedClients(home, hostPlatform, {}).find(
+      ({ name }) => name === "kilo",
+    );
+    expect(row?.configPath).toBe(
+      pathModule.join(home, ".config", "kilo", "kilo.json"),
+    );
+  },
+);
+
+it("keeps comments, settings and other servers through setup and uninstall of kilo.jsonc", async () => {
+  const { home, root } = await createKiloHome("rea-kilo-jsonc-");
+  const target = join(root, "kilo.jsonc");
+  await writeFile(
+    target,
+    `{
+  // line comment
+  "theme": "dark", /* block comment */
+  "mcp": { "other": { "type": "local", "command": ["x"] } }
+}
+`,
+  );
+  const row = await kiloRow(home);
+  if (row === undefined) throw new Error("Kilo row is missing");
+  expect(row.configPath).toBe(target);
+  expect(await configureClientConfiguration(row, {}, command)).toMatchObject({
+    status: "configured",
+  });
+  const preserved = async () => {
+    const text = await readFile(target, "utf8");
+    expect(text).toContain("// line comment");
+    expect(text).toContain("/* block comment */");
+    const parsed = parseJsonc(text) as {
+      theme?: string;
+      mcp: Record<string, unknown>;
+    };
+    expect(parsed.theme).toBe("dark");
+    expect(parsed.mcp.other).toEqual({ type: "local", command: ["x"] });
+    return parsed;
+  };
+  expect((await preserved()).mcp.rea).toMatchObject({
+    type: "local",
+    command,
+    enabled: true,
+  });
+  const { kilo } = await uninstallKilo(home, {});
+  expect(kilo?.status).toBe("removed");
+  expect((await preserved()).mcp).not.toHaveProperty("rea");
+});
+
 it("selects the last present Kilo layer, as rea mcp add does", async () => {
-  const home = await createTestTempDirectory("rea-kilo-layers-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-layers-");
   await writeFile(join(root, "config.json"), "{}");
   const legacy = join(home, ".kilocode");
   await mkdir(legacy);
@@ -80,7 +145,6 @@ it("selects the last present Kilo layer, as rea mcp add does", async () => {
     configPaths: [join(root, "config.json"), join(legacy, "kilo.jsonc")],
   });
   expect(await mcpAddTarget(home, {})).toBe(row?.configPath);
-  // Any folder Kilo reads is evidence that setup should offer it.
   await rm(root, { recursive: true });
   expect(
     (await detectClients(home, platform, {})).map(({ name }) => name),
@@ -109,20 +173,16 @@ it("plans kilo.json in an empty KILO_CONFIG_DIR", async () => {
 });
 
 it("loads KILO_CONFIG above Kilo's root files and below its home folders", async () => {
-  const home = await createTestTempDirectory("rea-kilo-config-file-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-config-file-");
   await writeFile(join(root, "kilo.json"), "{}");
   const explicit = join(home, "profiles", "kilo.json");
   const environment = { KILO_CONFIG: explicit };
-  // A selected file that does not exist yet is still Kilo's last root layer.
   const planned = await kiloRow(home, environment);
   expect(planned).toMatchObject({
     configPath: explicit,
     configPaths: [join(root, "kilo.json"), explicit],
   });
   expect(await mcpAddTarget(home, environment)).toBe(explicit);
-  // A home folder layer loads after it and becomes the write target.
   await mkdir(join(home, ".kilo"));
   await writeFile(join(home, ".kilo", "kilo.jsonc"), "{}");
   const layered = await kiloRow(home, environment);
@@ -156,12 +216,9 @@ it("loads ~/.kilo after the legacy ~/.kilocode folder", async () => {
 
 it("lets doctor and setup accept REA's entry that only KILO_CONFIG_CONTENT defines", async () => {
   const home = await createTestTempDirectory("rea-kilo-inline-only-");
-  // Kilo is installed but none of its files exists yet.
   await mkdir(join(home, ".config", "kilo"), { recursive: true });
   const environment = {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { type: "local", command, enabled: true } },
-    }),
+    KILO_CONFIG_CONTENT: currentKiloConfig,
   };
   const statuses = await readClientRegistrationStatuses(home, command[1], {
     platform,
@@ -172,8 +229,6 @@ it("lets doctor and setup accept REA's entry that only KILO_CONFIG_CONTENT defin
   });
   const row = await kiloRow(home, environment);
   if (row === undefined) throw new Error("Kilo row is missing");
-  // Writing the same entry beneath it changes nothing Kilo loads, so setup
-  // may still record it in the file it manages.
   expect(await inspectClientConfiguration(row, {}, command)).toMatchObject({
     status: "create",
   });
@@ -193,8 +248,6 @@ it("refuses a relative Kilo configuration path instead of guessing its folder", 
     const resolved = await kiloRow(home, environment);
     expect(resolved?.configPathError).toContain("is relative");
     if (resolved === undefined) throw new Error("Kilo row is missing");
-    // Readers such as doctor's provider settings refuse it instead of reading
-    // a file relative to REA's own folder.
     expect(
       await readEffectiveClientRegistrationConfiguration(
         resolved,
@@ -205,15 +258,29 @@ it("refuses a relative Kilo configuration path instead of guessing its folder", 
   }
 });
 
-it.each(["\\kilo.json", "/kilo.json"])(
-  "refuses a drive-less Windows KILO_CONFIG %s that follows Kilo's current drive",
-  (value) => {
-    const row = supportedClients("C:\\Users\\x", "win32", {
-      KILO_CONFIG: value,
-    }).find(({ name }) => name === "kilo");
-    expect(row?.configPathError).toContain("has no drive");
-  },
-);
+it("keeps incomplete Windows paths unresolved for Kilo's file and roots", () => {
+  const path = "\\\\kilo-config";
+  const home = "C:\\Users\\x";
+  for (const [label, selectedHome, env] of [
+    ["KILO_CONFIG", home, { KILO_CONFIG: path }],
+    ["XDG_CONFIG_HOME", home, { XDG_CONFIG_HOME: path }],
+    ["home", path, {}],
+    [
+      "home below an explicit XDG root",
+      path,
+      { XDG_CONFIG_HOME: "D:\\config" },
+    ],
+  ] as const) {
+    const row = supportedClients(selectedHome, "win32", env).find(
+      ({ name }) => name === "kilo",
+    );
+    expect(row, label).toMatchObject({
+      configPath: path,
+      configPathError: expect.stringContaining("has no drive"),
+    });
+    expect(row, label).not.toHaveProperty("markerPath");
+  }
+});
 
 it("lets doctor and uninstall act on the Kilo layer rea mcp add wrote", async () => {
   const home = await createTestTempDirectory("rea-kilo-lifecycle-");
@@ -260,14 +327,9 @@ it("lets doctor and uninstall act on the Kilo layer rea mcp add wrote", async ()
 });
 
 it("reads KILO_CONFIG_CONTENT as Kilo's top read-only layer", async () => {
-  const home = await createTestTempDirectory("rea-kilo-inline-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-inline-");
   const target = join(root, "kilo.json");
-  const registered = JSON.stringify({
-    mcp: { rea: { type: "local", command, enabled: true } },
-  });
-  await writeFile(target, registered);
+  await writeFile(target, currentKiloConfig);
   const status = async (environment: NodeJS.ProcessEnv) =>
     (
       await readClientRegistrationStatuses(home, command[1], {
@@ -275,7 +337,6 @@ it("reads KILO_CONFIG_CONTENT as Kilo's top read-only layer", async () => {
         environment,
       })
     ).find(({ client }) => client === "kilo");
-  // An inline layer that leaves REA alone keeps the file registration current.
   const peer = {
     KILO_CONFIG_CONTENT: JSON.stringify({ mcp: { other: { command: ["x"] } } }),
   };
@@ -298,13 +359,9 @@ it("reads KILO_CONFIG_CONTENT as Kilo's top read-only layer", async () => {
       throw new Error(`Setup admitted the override: ${inspection.status}`);
     return inspection.remediation;
   };
-  // An inline launcher replaces the one setup wrote; its owner is unknown.
   const launcher = {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { command: ["/opt/other/rea", "mcp"] } },
-    }),
+    KILO_CONFIG_CONTENT: kiloConfig({ command: ["/opt/other/rea", "mcp"] }),
   };
-  // Doctor and setup name the layer the unowned launcher may come from.
   const doctor = await status(launcher);
   expect(doctor?.state).not.toBe("aligned");
   expect(doctor?.remediation).toContain(", KILO_CONFIG_CONTENT has unknown");
@@ -312,11 +369,9 @@ it("reads KILO_CONFIG_CONTENT as Kilo's top read-only layer", async () => {
     "has unknown ownership and was not changed",
   );
   expect(await remediation(launcher)).toContain("KILO_CONFIG_CONTENT");
-  // An inline setting overrides the registration setup would write.
   const disabled = {
-    KILO_CONFIG_CONTENT: JSON.stringify({ mcp: { rea: { enabled: false } } }),
+    KILO_CONFIG_CONTENT: kiloConfig({ enabled: false }),
   };
-  // Doctor's recovery names the layer setup cannot edit.
   expect(await status(disabled)).toMatchObject({
     state: "stale",
     remediation: expect.stringContaining(
@@ -326,25 +381,24 @@ it("reads KILO_CONFIG_CONTENT as Kilo's top read-only layer", async () => {
   expect(await remediation(disabled)).toContain(
     "KILO_CONFIG_CONTENT overrides REA's rea registration",
   );
-  expect(await readFile(target, "utf8")).toBe(registered);
+  expect(await readFile(target, "utf8")).toBe(currentKiloConfig);
 });
 
 it("refuses a setup write that KILO_CONFIG_CONTENT would override", async () => {
-  const home = await createTestTempDirectory("rea-kilo-inline-write-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-inline-write-");
   const target = join(root, "kilo.json");
   const environment = { HOPPER_LAUNCHER_PATH: "/opt/first/hopper" };
-  const registered = JSON.stringify({
-    mcp: { rea: { type: "local", command, enabled: true, environment } },
+  const registered = kiloConfig({
+    type: "local",
+    command,
+    enabled: true,
+    environment,
   });
   await writeFile(target, registered);
   const row = await kiloRow(home, {
-    KILO_CONFIG_CONTENT: JSON.stringify({ mcp: { rea: { environment } } }),
+    KILO_CONFIG_CONTENT: kiloConfig({ environment }),
   });
   if (row === undefined) throw new Error("Kilo row is missing");
-  // Settings chosen after inspection, such as a newly installed Hopper,
-  // would be written beneath the inline value that Kilo keeps loading.
   const result = await configureClientConfiguration(
     row,
     { HOPPER_LAUNCHER_PATH: "/opt/second/hopper" },
@@ -365,6 +419,24 @@ it("refuses Kilo's location while KILO_CONFIG_CONTENT cannot be parsed", async (
   );
 });
 
+it("reports an unreadable Kilo config root without stopping other clients", async () => {
+  const home = await createTestTempDirectory("rea-kilo-probe-failure-");
+  await mkdir(join(home, ".config"), { recursive: true });
+  const root = join(home, ".config", "kilo");
+  await writeFile(root, "{}");
+  const rows = await resolveSupportedClients(home, platform, {});
+  expect(rows.find(({ name }) => name === "kilo")).toMatchObject({
+    configPath: root,
+    configPathError: expect.stringContaining(
+      "Cannot determine the registration location",
+    ),
+    configPathFailure: expect.any(ConfigurationError),
+  });
+  expect(
+    rows.find(({ name }) => name === "opencode")?.configPathError,
+  ).toBeUndefined();
+});
+
 it("registers Kilo through its table row in rea mcp add", async () => {
   const home = await createTestTempDirectory("rea-kilo-mcp-add-row-");
   const resources = new ArtifactResourceScope();
@@ -380,15 +452,11 @@ it("registers Kilo through its table row in rea mcp add", async () => {
       },
       resources,
     );
-  // A relative path is refused as setup refuses it, not resolved from cwd.
   const relative = await select({ KILO_CONFIG: "kilo.json" });
   expect(relative.ok).toBe(false);
   if (!relative.ok) expect(relative.error.message).toContain("is relative");
-  // The row's inline layer still decides what Kilo loads.
   const selected = await select({
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { command: ["/opt/other/rea", "mcp"] } },
-    }),
+    KILO_CONFIG_CONTENT: kiloConfig({ command: ["/opt/other/rea", "mcp"] }),
   });
   if (!selected.ok) throw selected.error;
   expect(selected.value[0]?.inlineConfiguration?.origin).toBe(
@@ -407,7 +475,6 @@ it("registers Kilo through its table row in rea mcp add", async () => {
   );
 });
 
-/** Uninstall's Kilo outcome, and every action detail it reported. */
 const uninstallKilo = async (home: string, environment: NodeJS.ProcessEnv) => {
   const result = await runUninstall(
     false,
@@ -423,49 +490,37 @@ const uninstallKilo = async (home: string, environment: NodeJS.ProcessEnv) => {
 };
 
 it("refuses to uninstall when removal would expose a lower Kilo layer's unowned entry", async () => {
-  const home = await createTestTempDirectory("rea-kilo-uninstall-lower-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-uninstall-lower-");
   const lower = join(root, "kilo.json");
-  const unowned = JSON.stringify({
-    mcp: { rea: { type: "local", command: ["/opt/other/rea", "mcp"] } },
+  const unowned = kiloConfig({
+    type: "local",
+    command: ["/opt/other/rea", "mcp"],
   });
   await writeFile(lower, unowned);
   await mkdir(join(home, ".kilo"));
   const upper = join(home, ".kilo", "kilo.json");
-  const owned = JSON.stringify({
-    mcp: { rea: { type: "local", command, enabled: true } },
-  });
-  await writeFile(upper, owned);
+  await writeFile(upper, currentKiloConfig);
   const { kilo, details } = await uninstallKilo(home, {});
   expect(kilo?.status).toBe("failed");
   expect(details).toContain("another Kilo configuration layer");
   expect(await readFile(lower, "utf8")).toBe(unowned);
-  expect(await readFile(upper, "utf8")).toBe(owned);
+  expect(await readFile(upper, "utf8")).toBe(currentKiloConfig);
 });
 
 it("refuses to uninstall while KILO_CONFIG_CONTENT keeps REA's entry in effect", async () => {
-  const home = await createTestTempDirectory("rea-kilo-uninstall-inline-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-uninstall-inline-");
   const target = join(root, "kilo.json");
-  const owned = JSON.stringify({
-    mcp: { rea: { type: "local", command, enabled: true } },
-  });
-  await writeFile(target, owned);
+  await writeFile(target, currentKiloConfig);
   const { kilo, details } = await uninstallKilo(home, {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { type: "local", command } },
-    }),
+    KILO_CONFIG_CONTENT: kiloConfig({ type: "local", command }),
   });
   expect(kilo?.status).toBe("failed");
   expect(details).toContain("KILO_CONFIG_CONTENT, which REA does not edit");
-  expect(await readFile(target, "utf8")).toBe(owned);
+  expect(await readFile(target, "utf8")).toBe(currentKiloConfig);
 });
 
 it("reports REA's Kilo entry that only KILO_CONFIG_CONTENT sets instead of calling uninstall complete", async () => {
   const home = await createTestTempDirectory("rea-kilo-uninstall-inline-only-");
-  // Kilo is installed, and both files exist without REA's entry.
   const root = join(home, ".config", "kilo");
   await mkdir(root, { recursive: true });
   const other = JSON.stringify({ mcp: { other: { command: ["x"] } } });
@@ -473,42 +528,75 @@ it("reports REA's Kilo entry that only KILO_CONFIG_CONTENT sets instead of calli
   await mkdir(join(home, ".kilo"));
   await writeFile(join(home, ".kilo", "kilo.json"), other);
   const { kilo, details } = await uninstallKilo(home, {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { type: "local", command, enabled: true } },
-    }),
+    KILO_CONFIG_CONTENT: currentKiloConfig,
   });
   expect(kilo?.status).toBe("failed");
   expect(details).toContain("Remove the rea entry from KILO_CONFIG_CONTENT");
-  // One report although uninstall visits each Kilo file.
   expect(details.match(/KILO_CONFIG_CONTENT sets/g)).toHaveLength(1);
   expect(await readFile(join(root, "kilo.json"), "utf8")).toBe(other);
 });
 
+it.each(["lower", "upper"])(
+  "keeps an inline Kilo registration disabled by its %s file during uninstall",
+  async (layer) => {
+    const home = await createTestTempDirectory("rea-kilo-uninstall-disabled-");
+    const lowerRoot = join(home, ".config", "kilo");
+    const upperRoot = join(home, ".kilo");
+    await mkdir(lowerRoot, { recursive: true });
+    await mkdir(upperRoot);
+    const lower = join(lowerRoot, "kilo.json");
+    const upper = join(upperRoot, "kilo.json");
+    const disabled = kiloConfig({ enabled: false });
+    const other = JSON.stringify({ mcp: { other: { command: ["x"] } } });
+    await writeFile(lower, layer === "lower" ? disabled : other);
+    await writeFile(upper, layer === "upper" ? disabled : other);
+    const environment = {
+      KILO_CONFIG_CONTENT: kiloConfig({ type: "local", command }),
+    };
+    const row = await kiloRow(home, environment);
+    if (row === undefined) throw new Error("Kilo row is missing");
+    const before = await readEffectiveClientRegistrationConfiguration(
+      row,
+      undefined,
+      platform,
+    );
+    expect(before).toMatchObject({
+      ok: true,
+      value: { document: { servers: { rea: { enabled: false } } } },
+    });
+    const { kilo } = await uninstallKilo(home, environment);
+    expect(kilo).toBeDefined();
+    expect(kilo?.status).not.toBe("failed");
+    const enabled = await uninstallKilo(home, {
+      KILO_CONFIG_CONTENT: currentKiloConfig,
+    });
+    expect(enabled.kilo?.status).toBe("failed");
+    expect(await readFile(lower, "utf8")).toBe(
+      layer === "lower" ? disabled : other,
+    );
+    expect(await readFile(upper, "utf8")).toBe(
+      layer === "upper" ? disabled : other,
+    );
+  },
+);
+
+const staleKiloConfig = kiloConfig({
+  type: "local",
+  command: ["npx", "-y", `${PRODUCT_IDENTITY.packageName}@3.2.0`, "mcp"],
+  enabled: true,
+});
+
+const kiloMaintenanceScope = (home: string, environment: NodeJS.ProcessEnv) =>
+  existingMaintenanceScope(home, command[1] ?? "", environment, {
+    platform: HOST_PLATFORM.platform,
+  });
+
 it("leaves a stale Kilo registration KILO_CONFIG_CONTENT pins out of update maintenance", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-inline-");
-  await mkdir(join(home, ".config", "kilo"), { recursive: true });
+  const { home } = await createKiloHome("rea-kilo-update-inline-");
   const environment = {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: {
-        rea: {
-          type: "local",
-          command: [
-            "npx",
-            "-y",
-            `${PRODUCT_IDENTITY.packageName}@3.2.0`,
-            "mcp",
-          ],
-          enabled: true,
-        },
-      },
-    }),
+    KILO_CONFIG_CONTENT: staleKiloConfig,
   };
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    environment,
-    { platform: HOST_PLATFORM.platform },
-  );
+  const scope = await kiloMaintenanceScope(home, environment);
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({
@@ -522,50 +610,22 @@ it("leaves a stale Kilo registration KILO_CONFIG_CONTENT pins out of update main
 });
 
 it("maintains a stale Kilo registration whose KILO_CONFIG_CONTENT entry setup's refresh keeps", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-inline-kept-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "kilo.json"),
-    JSON.stringify({
-      mcp: {
-        rea: {
-          type: "local",
-          command: [
-            "npx",
-            "-y",
-            `${PRODUCT_IDENTITY.packageName}@3.2.0`,
-            "mcp",
-          ],
-          enabled: true,
-        },
-      },
-    }),
-  );
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    {
-      KILO_CONFIG_CONTENT: JSON.stringify({ mcp: { rea: { enabled: true } } }),
-    },
-    { platform: HOST_PLATFORM.platform },
-  );
+  const { home, root } = await createKiloHome("rea-kilo-update-inline-kept-");
+  await writeFile(join(root, "kilo.json"), staleKiloConfig);
+  const scope = await kiloMaintenanceScope(home, {
+    KILO_CONFIG_CONTENT: kiloConfig({ enabled: true }),
+  });
   expect(scope.clients).toContain("kilo");
   expect(scope.unresolved).toBeUndefined();
 });
 
 it("leaves an aligned Kilo registration out of update maintenance when KILO_CONFIG_CONTENT adds what setup would not write", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-inline-aligned-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "kilo.json"),
-    JSON.stringify({ mcp: { rea: { type: "local", command, enabled: true } } }),
+  const { home, root } = await createKiloHome(
+    "rea-kilo-update-inline-aligned-",
   );
+  await writeFile(join(root, "kilo.json"), currentKiloConfig);
   const environment = {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { environment: { FOO: "bar" } } },
-    }),
+    KILO_CONFIG_CONTENT: kiloConfig({ environment: { FOO: "bar" } }),
   };
   const [status] = await readClientRegistrationStatuses(
     home,
@@ -577,12 +637,7 @@ it("leaves an aligned Kilo registration out of update maintenance when KILO_CONF
     },
   );
   expect(status).toMatchObject({ client: "kilo", state: "aligned" });
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    environment,
-    { platform: HOST_PLATFORM.platform },
-  );
+  const scope = await kiloMaintenanceScope(home, environment);
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({
@@ -596,26 +651,14 @@ it("leaves an aligned Kilo registration out of update maintenance when KILO_CONF
 });
 
 it("reports a Kilo registration whose KILO_CONFIG_CONTENT differs only in a discovered provider path as needing setup", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-discovered-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "kilo.json"),
-    JSON.stringify({ mcp: { rea: { type: "local", command, enabled: true } } }),
-  );
+  const { home, root } = await createKiloHome("rea-kilo-update-discovered-");
+  await writeFile(join(root, "kilo.json"), currentKiloConfig);
   const inline = (environment: Record<string, string>) =>
-    JSON.stringify({ mcp: { rea: { environment } } });
+    kiloConfig({ environment });
   const hopper = "/Applications/Hopper Disassembler.app/Contents/MacOS/hopper";
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    {
-      KILO_CONFIG_CONTENT: inline({ HOPPER_LAUNCHER_PATH: hopper }),
-    },
-    { platform: HOST_PLATFORM.platform },
-  );
-  // Setup may discover this launcher and write the same value, so update
-  // can neither maintain nor refuse the client: its alignment is unknown.
+  const scope = await kiloMaintenanceScope(home, {
+    KILO_CONFIG_CONTENT: inline({ HOPPER_LAUNCHER_PATH: hopper }),
+  });
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({
@@ -627,7 +670,6 @@ it("reports a Kilo registration whose KILO_CONFIG_CONTENT differs only in a disc
     }),
   ]);
 
-  // An explicit selection or another setting is a conflict update can prove.
   for (const environment of [
     {
       HOPPER_LAUNCHER_PATH: "/opt/hopper",
@@ -637,12 +679,7 @@ it("reports a Kilo registration whose KILO_CONFIG_CONTENT differs only in a disc
       KILO_CONFIG_CONTENT: inline({ HOPPER_LAUNCHER_PATH: hopper, FOO: "bar" }),
     },
   ]) {
-    const refused = await existingMaintenanceScope(
-      home,
-      command[1] ?? "",
-      environment,
-      { platform: HOST_PLATFORM.platform },
-    );
+    const refused = await kiloMaintenanceScope(home, environment);
     expect(refused.unresolved).toEqual([
       expect.objectContaining({
         client: "kilo",
@@ -656,37 +693,24 @@ it("reports a Kilo registration whose KILO_CONFIG_CONTENT differs only in a disc
 });
 
 it("reports a Kilo registration whose matching KILO_CONFIG_CONTENT sets a discovered provider path as needing setup", async () => {
-  const home = await createTestTempDirectory(
+  const { home, root } = await createKiloHome(
     "rea-kilo-update-discovered-match-",
   );
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
   const hopper = "/opt/hopper/hopper";
   await writeFile(
     join(root, "kilo.json"),
-    JSON.stringify({
-      mcp: {
-        rea: {
-          type: "local",
-          command,
-          enabled: true,
-          environment: { HOPPER_LAUNCHER_PATH: hopper },
-        },
-      },
+    kiloConfig({
+      type: "local",
+      command,
+      enabled: true,
+      environment: { HOPPER_LAUNCHER_PATH: hopper },
     }),
   );
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    {
-      KILO_CONFIG_CONTENT: JSON.stringify({
-        mcp: { rea: { environment: { HOPPER_LAUNCHER_PATH: hopper } } },
-      }),
-    },
-    { platform: HOST_PLATFORM.platform },
-  );
-  // The entry matches today, but setup may discover another launcher that
-  // the inline layer would then override.
+  const scope = await kiloMaintenanceScope(home, {
+    KILO_CONFIG_CONTENT: kiloConfig({
+      environment: { HOPPER_LAUNCHER_PATH: hopper },
+    }),
+  });
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({
@@ -700,27 +724,18 @@ it("reports a Kilo registration whose matching KILO_CONFIG_CONTENT sets a discov
 });
 
 it("leaves a Kilo file whose own launcher REA does not own out of update maintenance", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-foreign-file-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
+  const { home, root } = await createKiloHome("rea-kilo-update-foreign-file-");
   await writeFile(
     join(root, "kilo.json"),
-    JSON.stringify({
-      mcp: {
-        rea: { type: "local", command: ["/opt/other/server"], enabled: true },
-      },
+    kiloConfig({
+      type: "local",
+      command: ["/opt/other/server"],
+      enabled: true,
     }),
   );
-  const scope = await existingMaintenanceScope(
-    home,
-    command[1] ?? "",
-    {
-      KILO_CONFIG_CONTENT: JSON.stringify({ mcp: { rea: { command } } }),
-    },
-    { platform: HOST_PLATFORM.platform },
-  );
-  // The effective entry is REA's, but setup refuses to replace the file's
-  // foreign launcher, so maintenance must not select Kilo.
+  const scope = await kiloMaintenanceScope(home, {
+    KILO_CONFIG_CONTENT: kiloConfig({ command }),
+  });
   expect(scope.clients).not.toContain("kilo");
   expect(scope.unresolved).toEqual([
     expect.objectContaining({ client: "kilo" }),
@@ -728,22 +743,17 @@ it("leaves a Kilo file whose own launcher REA does not own out of update mainten
 });
 
 it("matches a discovered setting by Windows environment identity in KILO_CONFIG_CONTENT", async () => {
-  const home = await createTestTempDirectory("rea-kilo-update-discovered-win-");
-  const root = join(home, ".config", "kilo");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "kilo.json"),
-    JSON.stringify({ mcp: { rea: { type: "local", command, enabled: true } } }),
+  const { home, root } = await createKiloHome(
+    "rea-kilo-update-discovered-win-",
   );
+  await writeFile(join(root, "kilo.json"), currentKiloConfig);
   const environment = {
-    KILO_CONFIG_CONTENT: JSON.stringify({
-      mcp: { rea: { environment: { Java_Home: "/opt/java" } } },
+    KILO_CONFIG_CONTENT: kiloConfig({
+      environment: { Java_Home: "/opt/java" },
     }),
   };
   const kilo = await kiloRow(home, environment);
   if (kilo === undefined) throw new Error("Kilo row missing");
-  // `Java_Home` is the JAVA_HOME setup discovers on Windows, and a distinct
-  // name elsewhere.
   expect(
     await clientRefreshRefusal(kilo, {}, command, {
       platform: "win32",
@@ -771,9 +781,7 @@ it("inspects REA's Kilo entry that only KILO_CONFIG_CONTENT sets when no Kilo fo
     {
       platform: HOST_PLATFORM.platform,
       environment: {
-        KILO_CONFIG_CONTENT: JSON.stringify({
-          mcp: { rea: { type: "local", command, enabled: true } },
-        }),
+        KILO_CONFIG_CONTENT: currentKiloConfig,
       },
     },
   );

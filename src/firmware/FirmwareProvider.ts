@@ -2,6 +2,7 @@ import { FIRMWARE_OPERATION_ENGINES } from "../contracts/firmware/firmwareToolRe
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { join } from "node:path";
 import type { FirmwareAnalysisPort } from "../ports/firmware/FirmwareAnalysisPort.js";
 import {
@@ -16,9 +17,11 @@ import {
   type FirmwarePartialObservation,
 } from "../domain/firmware/firmwareAnalysis.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
-  AnalysisCancelledError,
+  analysisErrorWithCleanupDependencies,
+  providerCleanupErrorFromFailures,
+} from "../domain/analysisErrorCleanup.js";
+import {
   AnalysisOutputError,
   cancelledBy,
   isAborted,
@@ -27,7 +30,7 @@ import {
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
@@ -101,9 +104,9 @@ const combineCleanupFailures = (
   failures: readonly AnalysisError[],
 ): AnalysisError | undefined => {
   if (failures.length < 2) return failures[0];
-  return new ProviderCleanupError(
+  return providerCleanupErrorFromFailures(
     "firmware",
-    failures.flatMap((failure) => [...failure.cleanupResources]),
+    failures,
     {
       reason: "Multiple owned firmware resources could not be cleaned",
       failures: failures.map((failure) => ({
@@ -119,24 +122,8 @@ const combineCleanupFailures = (
         reason: failure.diagnostics?.reason ?? failure.message,
       })),
     },
-    { operation: "close_firmware", cause: new AggregateError(failures) },
-  ).bindCleanupDependencies(failures);
-};
-const waitForPredecessor = (
-  predecessor: Promise<void>,
-  operation: string,
-  signal?: AbortSignal,
-): Promise<Result<void, AnalysisCancelledError>> => {
-  if (signal === undefined) return predecessor.then(() => ok(undefined));
-  return new Promise((resolve) => {
-    const abort = () => resolve(err(cancelledBy(operation, signal)));
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-    void predecessor.then(() => {
-      signal.removeEventListener("abort", abort);
-      resolve(ok(undefined));
-    });
-  });
+    { operation: "close_firmware" },
+  );
 };
 const limitations = [
   "Signature matches and reported sizes do not establish partition validity, encryption or runtime mappings. Binwalk may infer unknown lengths before emitting its report.",
@@ -146,7 +133,6 @@ const limitations = [
   "The actual launcher executable is hashed. Interpreter, shared libraries and installed Python package dependencies are not independently attested; source revision remains unknown for caller-supplied builds.",
 ] as const;
 
-/** Unblob's safe-link handling rewrites absolute targets inside its output. */
 const UNBLOB_LINK_TARGET_LIMITATION =
   "Symlink link_target values are read from Unblob's extracted tree, not from the firmware's filesystem metadata. Unblob rewrites absolute targets relative to the extraction root, so a relative link_target may have been stored as an absolute path in the image.";
 
@@ -158,7 +144,6 @@ const publishedSymlinks = (result: unknown): boolean => {
   );
 };
 
-/** Queued bring-your-own firmware adapters with private snapshots and owned cleanup. */
 export class FirmwareProvider implements FirmwareAnalysisPort {
   #tail: Promise<void> = Promise.resolve();
   #closed = false;
@@ -170,11 +155,9 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: FirmwareLauncher,
-    /** The host the engines run on; selects the supported-host gate and environment rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Inspect regions or explicitly extract selected bytes without changing the source. */
   async execute(
     request: FirmwareRequest,
     options?: ExecutionOptions,
@@ -186,15 +169,10 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     this.#tail = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Cancel the caller promptly without letting a later request bypass its predecessor.
-    const waited = await waitForPredecessor(
-      predecessor,
-      request.operation,
-      options?.signal,
-    );
-    if (!waited.ok) {
+    const waited = await waitForAbortable(predecessor, options?.signal);
+    if (waited instanceof AbortedWait) {
       void predecessor.then(release);
-      return err(waited.error);
+      return err(cancelledBy(request.operation, waited));
     }
     try {
       if (this.#closed)
@@ -210,7 +188,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     }
   }
 
-  /** Retry every retained owner, reporting failures without discarding other roots. */
   close(): Promise<void> {
     this.#closed = true;
     return (this.#closing ??= this.#close().finally(() => {
@@ -327,8 +304,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         await pending.rootLease.release();
         this.#pendingCleanup.delete(path);
       } catch (cause: unknown) {
-        // A verified stopped process cannot use this root. Keep ownership for
-        // later removal without blocking a new operation's disjoint workspace.
         failures.push(
           bindWorkspaceFailure(
             pending,
@@ -351,7 +326,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
     request: FirmwareRequest,
     options?: ExecutionOptions,
   ): Promise<Outcome> {
-    // Capture configuration after queue admission; later operations may select updates.
     const environment = snapshotEnvironment(
       this.environment,
       this.host.platform,
@@ -679,7 +653,6 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
   }
 }
 
-/** Keep a completed extraction beside cleanup failure, or skip removal when ownership is uncertain. */
 const finishFirmwareWorkspace = async (
   root: { readonly path: string; close(): Promise<void> } | undefined,
   outcome: Outcome,
@@ -753,7 +726,7 @@ const completedFirmwareObservation = (
 ): FirmwarePartialObservation => ({
   kind: "firmware",
   result: execution.result,
-  provenance: jsonValueSchema.parse({
+  provenance: ownedJsonValueSchema.parse({
     raw_result: execution.rawResult,
     provider: execution.provider,
     subject: execution.subject,

@@ -36,6 +36,10 @@ Versions, minor versions, and flags outside this set are refused explicitly;
 they do not silently become an ordinary PE or a successful empty inventory.
 Flags 0 and the v2+ compatibility flag 1 are admitted. Unknown file-type bytes
 are retained with a limitation, rather than treated as executable authority.
+Bytes after the end of the manifest, such as the Authenticode certificate
+table of a signed Windows apphost, are not examined: members stay listed and
+extractable, but coverage is `unknown` with a limitation naming the trailing
+byte count and offset.
 Encrypted/protected wrappers and recovering their payloads are outside this
 reader's scope.
 
@@ -50,7 +54,8 @@ explicitly with the managed tools to establish PE/CLI facts.
 
 ## Admission and containment
 
-Metadata is range-read with a cache of at most 64 KiB, bounded by the remaining
+Metadata is range-read in 64 KiB windows, or a larger window when an admitted
+field requires it. Each read is bounded by the remaining file bytes and the
 selected metadata allowance. Default policy budgets are 16 MiB of
 manifest metadata, 100,000 files, 64 KiB per UTF-8 string, 512 MiB of stored or
 expanded bytes per file, 256 path parts per member, 250,000 distinct in-memory

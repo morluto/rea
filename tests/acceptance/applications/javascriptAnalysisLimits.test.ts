@@ -66,8 +66,6 @@ cliTest(
         action: expect.stringContaining("Increase analysis_timeout_ms"),
       },
       recovery: { kind: "inspect_timeout_state", timeout_ms: 1 },
-      // The worker names the setting's request parameter; the CLI adds the
-      // option that sets it.
       details: {
         limit: {
           setting: "javascript.analysis_timeout_ms",
@@ -120,7 +118,6 @@ cliTest(
     expect(envelope.meta.cli_controls).toMatchObject({
       "semantic_precision.primitive_candidates": "--semantic-precision",
     });
-    // The result names the contract field; only the envelope names the flag.
     expect(JSON.stringify(envelope.data)).not.toContain("--semantic-precision");
   },
 );
@@ -300,7 +297,6 @@ cliTest(
     expect(cliControl.exitCode, cliControl.stderr).toBe(0);
     const cliControlEvidence = parseEvidence(cliControl.json);
     expect(cliControlEvidence.evidence_id).toBe(controlEvidence.evidence_id);
-    // Observe both adapters and successful controls before testing applicability.
     for (const [evidence, interrupted] of [
       [partial, true],
       [cliPartial, true],
@@ -320,8 +316,6 @@ cliTest(
       writeFile(join(root, "package.json"), '{"type":"module"}'),
       writeFile(join(root, "a.js"), "export const observed = 7;\n"),
     ]);
-    // A module package with .js sources runs preload discovery first, which
-    // must leave the timeout to the source pass that retains partial facts.
     const result = await cli.run({
       arguments: [
         "analyze-javascript-application",

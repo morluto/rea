@@ -3,7 +3,7 @@ import type { ValidatedEnhancedCall } from "./EnhancedToolTypes.js";
 import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   composedLimitationBudget,
-  createWorkflowEvidence,
+  createObservedWorkflowEvidence,
   executeComposedWorkflow,
   recordWorkflowUnknowns,
   retainComposedWorkflowSources,
@@ -19,10 +19,6 @@ import type {
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 
-/**
- * The session records a provider-backed workflow reads and writes. Without a
- * session nothing is retained, recorded or replayed.
- */
 export type WorkflowSession = Pick<
   BinarySessionPort,
   | "activeTarget"
@@ -35,10 +31,6 @@ export type WorkflowSession = Pick<
   | "recordWorkflowSnapshot"
 >;
 
-/**
- * Completed workflow Evidence and, when the workflow recorded it in the
- * session, that record's result, so delivery does not record it again.
- */
 export interface SessionWorkflowOutcome {
   readonly evidence: Evidence;
   readonly recorded?: Result<"added" | "duplicate", AnalysisError>;
@@ -46,7 +38,6 @@ export interface SessionWorkflowOutcome {
 
 type WorkflowRequest = Required<Pick<ExecutionOptions, "signal" | "progress">>;
 
-/** The parameters Evidence names: the caller's input without absent fields. */
 const jsonParameters = (
   input: Readonly<Record<string, JsonValue | undefined>>,
 ): Record<string, JsonValue> =>
@@ -56,14 +47,6 @@ const jsonParameters = (
     ),
   );
 
-/**
- * Run one composed workflow on the admitted analysis and complete its
- * Evidence in the session: retain the sources it read (or its partial
- * Evidence when it stops), record the completed Evidence, its replayable
- * workflow snapshot and its residual unknowns. Every provider read reports
- * progress to the caller. The outcome carries the session's record of the
- * Evidence.
- */
 export const executeSessionWorkflowEvidence = async (
   call: ValidatedEnhancedCall,
   admitted: AnalysisOperationPort,
@@ -96,7 +79,11 @@ export const executeSessionWorkflowEvidence = async (
   const { EnhancedTools } = await import("./EnhancedTools.js");
   const executed = await executeComposedWorkflow(
     analysis,
-    (observed) => new EnhancedTools(observed).executeValidated(call, signal),
+    (observed) =>
+      new EnhancedTools({
+        ...observed,
+        isOperationAvailable: admitted.isOperationAvailable,
+      }).executeValidated(call, signal, progress),
     composedLimitationBudget(name),
   );
   retainPartialWorkflowEvidence(executed, evidenceInput);
@@ -111,14 +98,7 @@ export const executeSessionWorkflowEvidence = async (
           session.admitRecoveryObservation(input, operation, additional),
   );
   if (!result.ok) return result;
-  const evidence = createWorkflowEvidence({
-    ...evidenceInput,
-    result: result.value.result,
-    upstreamLimitations: result.value.limitations,
-    ...(result.value.evidenceLinks === undefined
-      ? {}
-      : { upstreamEvidenceLinks: result.value.evidenceLinks }),
-  });
+  const evidence = createObservedWorkflowEvidence(evidenceInput, result.value);
   if (session === undefined) return ok({ evidence });
   const recorded = session.recordEvidence(evidence);
   if (!recorded.ok) return recorded;
@@ -144,10 +124,6 @@ export const executeSessionWorkflowEvidence = async (
   return unknowns.ok ? ok({ evidence, recorded }) : unknowns;
 };
 
-/**
- * Analyze one function on the admitted analysis and retain the Evidence it
- * cites in the session.
- */
 export const executeSessionFunctionAnalysis = async (
   input: Readonly<Record<string, JsonValue | undefined>>,
   analysis: AnalysisOperationPort,
@@ -166,6 +142,10 @@ export const executeSessionFunctionAnalysis = async (
       jsonParameters(input),
       session?.activeTarget(),
       request,
+      {
+        admitRecovery: session?.admitRecoveryObservation.bind(session),
+        evidenceById: session?.evidenceForAnalysis.bind(session),
+      },
     ),
   );
   return analyzed.ok ? ok({ evidence: analyzed.value }) : analyzed;

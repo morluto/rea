@@ -1,8 +1,9 @@
 import {
-  capturedHomePath,
+  type capturedHomePlan,
   launchCommand,
   type DesktopAppExportPlan,
 } from "../../domain/desktop/appExport.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { electronLaunchArguments } from "../../domain/desktop/appExportInstall.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 import {
@@ -10,19 +11,13 @@ import {
   type DesktopApplicationState,
 } from "../../domain/desktop/desktopState.js";
 import { isWithinAny } from "../../domain/desktop/desktopStateDiff.js";
+import { unwrapDesktopCommand } from "../../domain/desktop/desktopEntry.js";
 import { openSeedDocument } from "../../domain/desktop/seedDocument.js";
 import { isTextualFormat } from "../../domain/desktop/stateFormats.js";
 import type { SeedVersion } from "./DesktopExportFiles.js";
 
 type StatePath = DesktopApplicationState["paths"][number];
 
-/**
- * The owned files present at the seed with their digests, and those read as
- * uncompressed text, which boot respells as UTF-8, but for those `isLeftOut`
- * names: lock files the app holds while it runs, since a copied one makes it
- * find its profile or document in use, and its logs, which record facts about
- * the capture host.
- */
 export const seedVersions = (
   files: ReadonlyMap<string, StatePath>,
   paths: readonly string[],
@@ -49,12 +44,6 @@ export const seedVersions = (
   return { seeds, textSeeds: textSeeds.sort(), locks: locks.sort() };
 };
 
-/**
- * Each seed file's permission bits at the seed, from the last change the
- * capture recorded at or before it, or else the state the first later change
- * started from, but for the 0644 a written file gets anyway. A file the
- * capture saw no change to has no recorded mode.
- */
 export const seedModes = (
   capture: DesktopApplicationCapture,
   seeds: ReadonlyMap<string, SeedVersion>,
@@ -77,7 +66,6 @@ export const seedModes = (
   );
 };
 
-/** Home paths of captured files and of settings directories, in either spelling. */
 const capturedLaunchPaths = (
   capture: DesktopApplicationCapture,
   files: ReadonlyMap<string, StatePath>,
@@ -102,48 +90,100 @@ const capturedLaunchPaths = (
   }
   for (const file of files.values()) remember(file.path);
   const known = [...captured];
-  // A settings folder between a selected root and a captured file is a path
-  // too. An option value that merely resolves under the home is not.
   return (path) =>
     captured.has(path) || known.some((file) => isWithinAny(file, [path]));
 };
 
-/** The launch command, opening the seed's one document when the app takes files. */
 export const planLaunch = (
   capture: DesktopApplicationCapture,
   electron: boolean,
   seeds: ReadonlyMap<string, SeedVersion>,
-  files: ReadonlyMap<string, StatePath>,
+  replay: Pick<
+    ReturnType<typeof capturedHomePlan>,
+    "homePath" | "launchPath"
+  > & {
+    readonly files: ReadonlyMap<string, StatePath>;
+    readonly restoredFiles: Iterable<string>;
+  },
 ): Pick<DesktopAppExportPlan, "command" | "opens"> => {
   const { application, host } = capture;
+  const { files, homePath: homeOf } = replay;
   const isDocument = (home: string) => files.get(home)?.role === "document";
-  const homeOf = capturedHomePath(capture);
-  const capturedDirectory = application.working_directory;
-  const workingDirectory = (() => {
-    if (!capturedDirectory.startsWith(`${host.home}/`))
-      return capturedDirectory;
-    const relative = capturedDirectory.slice(host.home.length + 1);
-    const seed = homeOf(capturedDirectory) ?? relative;
-    return seed === relative ? capturedDirectory : `${host.home}/${seed}`;
-  })();
-  const launch = openSeedDocument(
-    electronLaunchArguments(application.argv, electron),
-    {
-      home: host.home,
-      // Resolve captured relative arguments against the directory the app used,
-      // then place the process in the seeded spelling of that directory.
-      workingDirectory: capturedDirectory,
-      launchDirectory: workingDirectory,
-      exec: application.desktop_entry?.exec ?? null,
-      documents: [...seeds.keys()].filter(isDocument).sort(),
-      isDocument,
-      isCaptured: capturedLaunchPaths(capture, files, homeOf),
-      spell: (path) => homeOf(`${host.home}/${path}`) ?? path,
-      mapOutside: homeOf,
-    },
-  );
+  const retained = new Map<string, string>();
+  for (const home of replay.restoredFiles) {
+    const file = files.get(home);
+    if (file !== undefined) retained.set(file.path, home);
+  }
+  const fileSources = [...files.values()].map((file) => file.path);
+  const observedFile = (path: string) =>
+    fileSources.some((physical) => isWithinAny(physical, [path]));
+  const mapTraversal = (path: string, as: "explicit" | "inferred") => {
+    const mapped = replay.launchPath(
+      path,
+      retained,
+      as === "inferred" ? observedFile : undefined,
+    );
+    if (mapped === null)
+      throw new AnalysisInputError("export_desktop_application", {
+        userMessage: `Captured paths under ${JSON.stringify(path)} do not agree on a replay location.`,
+        remediationAction:
+          "Capture the app again with an explicit state directory that does not traverse parent segments.",
+        conformsToInputContract: true,
+      });
+    return mapped;
+  };
+  const capturedDirectory =
+    application.application_working_directory ?? application.working_directory;
+  const seedDirectory = (directory: string): string => {
+    const mapped = mapTraversal(directory, "explicit");
+    if (mapped?.kind === "mapped")
+      return mapped.path === "" ? host.home : `${host.home}/${mapped.path}`;
+    if (!directory.startsWith(`${host.home}/`)) return directory;
+    const relative = directory.slice(host.home.length + 1);
+    const seed = homeOf(directory) ?? relative;
+    return seed === relative ? directory : `${host.home}/${seed}`;
+  };
+  const selectedSeed =
+    application.application_working_directory === undefined
+      ? null
+      : homeOf(capturedDirectory);
+  const workingDirectory =
+    selectedSeed === null
+      ? seedDirectory(capturedDirectory)
+      : `${host.home}/${selectedSeed}`;
+  const chdir =
+    application.application_working_directory === undefined
+      ? undefined
+      : unwrapDesktopCommand(application.argv).chdir;
+  const argv =
+    chdir !== undefined
+      ? [
+          ...application.argv.slice(0, chdir.start),
+          ...(chdir.includesClearEnvironment ? ["-i"] : []),
+          "-C",
+          workingDirectory,
+          ...application.argv.slice(chdir.end),
+        ]
+      : application.argv;
+  const launch = openSeedDocument(electronLaunchArguments(argv, electron), {
+    home: host.home,
+    workingDirectory: capturedDirectory,
+    launchDirectory: workingDirectory,
+    exec: application.desktop_entry?.exec ?? null,
+    documents: [...seeds.keys()].filter(isDocument).sort(),
+    isDocument,
+    isCaptured: capturedLaunchPaths(capture, files, homeOf),
+    spell: (path) => homeOf(`${host.home}/${path}`) ?? path,
+    mapOutside: homeOf,
+    mapTraversal,
+  });
   return {
-    command: launchCommand(launch.argv, host.home, workingDirectory),
+    command: launchCommand(
+      launch.argv,
+      host.home,
+      seedDirectory(application.working_directory),
+      chdir === undefined ? undefined : workingDirectory,
+    ),
     opens: launch.opens,
   };
 };

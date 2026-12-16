@@ -2,37 +2,39 @@ import { observePythonBytecodePrefix } from "../domain/python/pythonBytecodeIden
 import {
   MarshalReader,
   smallBitLength,
-  type MarshalBytes,
   type MarshalCoreValue,
-  type MarshalInt,
   type MarshalLimitExceeded,
-  type MarshalList,
-  type MarshalString,
-  type MarshalTuple,
 } from "../domain/python/marshalReader.js";
 import {
-  PYTHON_PYC_CHECK_SOURCE,
   PYTHON_PYC_CONST_PREVIEW_LIMIT,
-  PYTHON_PYC_HASH_BASED,
   PYTHON_PYC_HEADER_BYTES,
-  PYTHON_PYC_INT_PREVIEW_BITS,
   PYTHON_PYC_SLICE_MAGIC,
+  interpretPythonPycHeaderFlags,
   pythonPycMarshalProfile,
   type PythonPycLimits,
   type PythonPyc,
   type PythonPycCodeLayout,
-  type PythonPycCodeObject,
   type PythonPycConst,
 } from "../domain/python/pythonPyc.js";
 import { Budget } from "../domain/budget.js";
-import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import {
-  PYTHON_PYC_FORMAT,
-  PythonPycResourceFailure,
-} from "./PythonPyc.errors.js";
+import { PYTHON_PYC_FORMAT, pythonPycLimit } from "./PythonPyc.errors.js";
 import { pythonPycBytecodeIdentity } from "./PythonPycBytecodeEquality.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
+import {
+  asBytes,
+  asStringWithRaw,
+  asTuple,
+  emptyPythonPycWork,
+  flattenCode,
+  malformed,
+  parseMarshalFloat,
+  sha256,
+  summarizeConst,
+  unsupported,
+  type CodeNode,
+  type MarshalValue,
+  type PythonPycWork,
+} from "./PycReportProjection.js";
 
 const TYPE_NULL = 0x30;
 const TYPE_NONE = 0x4e;
@@ -49,7 +51,6 @@ const TYPE_DICT = 0x7b;
 const TYPE_CODE = 0x63;
 const TYPE_SET = 0x3c;
 const TYPE_FROZENSET = 0x3e;
-/** CPython 3.14 slice constants; `PYTHON_PYC_SLICE_MAGIC` gates the tag. */
 const TYPE_SLICE = 0x3a;
 const TYPES_WITHOUT_REFERENCE_SLOTS = new Set([
   TYPE_NULL,
@@ -59,57 +60,15 @@ const TYPES_WITHOUT_REFERENCE_SLOTS = new Set([
   TYPE_STOPITER,
   TYPE_ELLIPSIS,
 ]);
-/** CPython `CO_VARARGS` / `CO_VARKEYWORDS`. Each consumes one local name. */
 const CO_VARARGS = 0x04;
 const CO_VARKEYWORDS = 0x08;
-/** CPython 3.7–3.10 derives this bit from the free/cell variable tables. */
 const CO_NOFREE = 0x40;
-/** CPython `_PyLocals_Kind` bit counted by `_PyCode_Validate` as a local. */
 const CO_FAST_LOCAL = 0x20;
-
-type MarshalValue =
-  | MarshalInt
-  | MarshalBytes
-  | MarshalString
-  | MarshalTuple<MarshalValue>
-  | MarshalList<MarshalValue>
-  | { readonly kind: "null" }
-  | { readonly kind: "none" }
-  | { readonly kind: "bool"; readonly value: boolean }
-  | { readonly kind: "ellipsis" }
-  | { readonly kind: "stopiter" }
-  | { readonly kind: "float"; readonly value: number }
-  | { readonly kind: "complex"; readonly real: number; readonly imag: number }
-  | { readonly kind: "set"; readonly items: MarshalValue[] }
-  | { readonly kind: "frozenset"; readonly items: MarshalValue[] }
-  /** CPython 3.14+ slice constant: start, stop, and step. */
-  | { readonly kind: "slice"; readonly items: MarshalValue[] }
-  | {
-      readonly kind: "dict";
-      readonly items: [MarshalValue, MarshalValue][];
-    }
-  | { readonly kind: "code"; readonly value: CodeNode };
-
-/**
- * A decoded code object. `consts` and `nested` stay empty until the marshal
- * graph is complete: a container can refer to itself before its items exist.
- * TYPE_REF children are the same node, not copies.
- */
-type CodeNode = Omit<PythonPycCodeObject, "nested_code" | "consts"> & {
-  consts: PythonPycConst[];
-  nested: CodeNode[];
-};
 
 const EMPTY_CODES: readonly CodeNode[] = [];
 
 type KeyMode = "hash" | "const";
 
-/**
- * Equality token plus the size of the expanded CPython-style key.
- * Container tokens are interned so a reference chain does not copy every
- * ancestor into the next string. `expanded` is still the size that string
- * would have, so a repeated child cannot double without bound.
- */
 type ResolvedKey = {
   readonly token: string;
   readonly expanded: number;
@@ -123,7 +82,9 @@ type KeyFrame = {
   failed: boolean;
 };
 
-const isContainer = (value: MarshalValue): boolean =>
+type MarshalContainer = Extract<MarshalValue, { readonly items: unknown }>;
+
+const isContainer = (value: MarshalValue): value is MarshalContainer =>
   value.kind === "tuple" ||
   value.kind === "list" ||
   value.kind === "set" ||
@@ -131,31 +92,17 @@ const isContainer = (value: MarshalValue): boolean =>
   value.kind === "dict" ||
   value.kind === "slice";
 
-const containerChildren = (value: MarshalValue): readonly MarshalValue[] => {
-  if (value.kind === "dict") {
-    const children: MarshalValue[] = [];
-    for (const [key, mapped] of value.items) children.push(key, mapped);
-    return children;
-  }
-  if (
-    value.kind === "tuple" ||
-    value.kind === "list" ||
-    value.kind === "set" ||
-    value.kind === "frozenset" ||
-    value.kind === "slice"
-  )
-    return value.items;
-  return [];
+const containerChildren = (
+  value: MarshalContainer,
+): readonly MarshalValue[] => {
+  if (value.kind !== "dict") return value.items;
+  const children: MarshalValue[] = [];
+  for (const [key, mapped] of value.items) children.push(key, mapped);
+  return children;
 };
 
-/**
- * Fields CPython uses for code equality that the public report does not keep.
- * `consts` stays the decoded graph so a code key can follow Python's rules
- * without rebuilding marshal text.
- */
 type CodeEquality = {
   readonly consts: readonly MarshalValue[];
-  /** The co_consts tuple itself, which may be a reference to an unfinished tuple. */
   readonly constsTuple: MarshalValue;
   readonly effectiveFlags: number;
   readonly bytecode: Buffer;
@@ -170,11 +117,6 @@ type NameTable = {
   readonly equality: Buffer[];
 };
 
-const malformed = (message: string): never => {
-  throw malformedInput(PYTHON_PYC_FORMAT, message);
-};
-
-/** Locals CPython's 3.11+ validator counts toward `co_varnames`. */
 const fastLocalCount = (kinds: Buffer): number => {
   let count = 0;
   for (let index = 0; index < kinds.length; index += 1) {
@@ -184,53 +126,6 @@ const fastLocalCount = (kinds: Buffer): number => {
   return count;
 };
 
-const unsupported = (message: string): never => {
-  throw unsupportedInput(PYTHON_PYC_FORMAT, message);
-};
-
-/**
- * Work one parse performs, counted where it happens, so a caller can bound an
- * algorithm by exact counts rather than elapsed time. Counts accumulate until
- * the parse returns or throws.
- */
-export type PythonPycWork = {
-  /** Bytes hashed with SHA-256. */
-  digestedBytes: number;
-  /** Constant summaries built; every TYPE_REF copy reuses one. */
-  constSummaries: number;
-  /** Container child slots listed for the nested code walk. */
-  listedChildren: number;
-  /** Nested code walk steps. */
-  nestedSteps: number;
-  /** Equality-key walk steps. */
-  keySteps: number;
-  /** Bytes of joined equality keys. */
-  keyBytes: number;
-  /** Code objects the report flattening visits, including repeat references. */
-  codeVisits: number;
-};
-
-export const emptyPythonPycWork = (): PythonPycWork => ({
-  digestedBytes: 0,
-  constSummaries: 0,
-  listedChildren: 0,
-  nestedSteps: 0,
-  keySteps: 0,
-  keyBytes: 0,
-  codeVisits: 0,
-});
-
-const digests = new WeakMap<Buffer, string>();
-const sha256 = (bytes: Buffer, work: PythonPycWork): string => {
-  const cached = digests.get(bytes);
-  if (cached !== undefined) return cached;
-  work.digestedBytes += bytes.length;
-  const digest = sha256Hex(bytes);
-  digests.set(bytes, digest);
-  return digest;
-};
-
-/** Decode one bounded CPython 3.7–3.15 pyc without executing bytecode. */
 export const parsePythonPyc = (
   bytes: Buffer,
   artifact: { path: string; sha256: string; bytes: number },
@@ -256,15 +151,11 @@ export const parsePythonPyc = (
     malformed(
       "Selected file is shorter than a 16-byte CPython 3.7+ pyc header.",
     );
-  // Every CPython 3.7+ header packs flags at 4, then the source hash (8..16)
-  // or the source mtime (8) and size (12).
   const header = new BinaryReader(bytes, true, PYTHON_PYC_FORMAT);
+  const flags = header.u32(4);
+  const { hashBased, checkSource, inactiveCheckSource, hasUnknownFlags } =
+    interpretPythonPycHeaderFlags(flags);
   if (mapped === null || identity === null) {
-    // A known identity without a pinned code layout is a different outcome from an
-    // unrecognized magic: the header below is still qualified from the same packed
-    // fields every 3.7+ pyc uses, so report it instead of a bare rejection.
-    const flags = header.u32(4);
-    const hashBased = (flags & PYTHON_PYC_HASH_BASED) !== 0;
     const headerFacts = `16-byte header, flags 0x${flags.toString(16)}, ${
       hashBased ? "hash-based" : "timestamp-based"
     }`;
@@ -274,15 +165,13 @@ export const parsePythonPyc = (
         : `CPython ${identity.pythonVersion} header is recognized (magic ${magic}, ${headerFacts}), but no marshal code layout is pinned for that version, so its code objects cannot be decoded. Standalone marshal decoding is pinned for CPython 3.7–3.13 and the 3.14 and 3.15 magics 3627 and 3666.`,
     );
   }
-  const flags = header.u32(4);
-  const hashBased = (flags & PYTHON_PYC_HASH_BASED) !== 0;
   const headerFields = {
     magic,
     python_version: identity.pythonVersion,
     code_layout: mapped.code_layout,
     flags,
     hash_based: hashBased,
-    check_source: (flags & PYTHON_PYC_CHECK_SOURCE) !== 0,
+    check_source: checkSource,
     source_hash_hex: hashBased ? bytes.subarray(8, 16).toString("hex") : null,
     source_mtime: hashBased ? null : header.u32(8),
     source_size: hashBased ? null : header.u32(12),
@@ -304,8 +193,6 @@ export const parsePythonPyc = (
     return malformed("Top-level marshal object is not a code object.");
   reader.finishCodes();
   const codeObjects = flattenCode(root.value, work);
-  const unknownFlags =
-    flags & ~(PYTHON_PYC_HASH_BASED | PYTHON_PYC_CHECK_SOURCE);
   return {
     artifact: {
       path: artifact.path,
@@ -334,54 +221,38 @@ export const parsePythonPyc = (
             "Magic 3410 is shared by CPython revisions with different negative co_stacksize/co_flags constructor checks; these raw values are preserved, but this header cannot establish constructor acceptance.",
           ]
         : []),
-      ...(unknownFlags === 0
-        ? []
-        : [
+      ...(inactiveCheckSource
+        ? [
+            "The stored check_source bit is set but applies only to hash-based pycs. This pyc carries timestamp metadata.",
+          ]
+        : []),
+      ...(hasUnknownFlags
+        ? [
             `Header flags ${flags} include unrecognized bits; only hash-based and check-source bits are decoded.`,
-          ]),
+          ]
+        : []),
     ],
   };
 };
 
 class PycMarshalReader extends MarshalReader<MarshalValue> {
-  /** Name and identifier bytes the report carries across all code objects. */
   readonly #reportedStringBytes: Budget;
-  /** Const summaries the report copies, including tables shared by TYPE_REF. */
   readonly #reportedCopies: Budget;
-  /** Bytes of hash-key descriptors materialized for set and dict rules. */
   readonly #keyBytes: Budget;
-  /** Identity keys for NaN values, which are not equal to themselves. */
   readonly #identities = new WeakMap<MarshalValue, number>();
   #identityNext = 0;
-  /** One Python equality key per object. Null means the value is unhashable. */
   readonly #keyCache = new WeakMap<MarshalValue, ResolvedKey | null>();
-  /** Constant keys keep signed zeroes distinct and give cycles an identity. */
   readonly #constCache = new WeakMap<MarshalValue, ResolvedKey>();
-  /** Interned descriptors so equal values share one token within this walk. */
   readonly #keyTokens = new Map<string, string>();
   #keyTokenNext = 0;
-  /**
-   * Explicit key-walk steps, `max_objects * 8`. Stream `max_depth` does not
-   * bound reference chains.
-   */
   readonly #keySteps: Budget;
-  /** One code-equality key per code object. Empty while that key is in progress. */
   readonly #codeKeys = new WeakMap<CodeNode, string>();
   readonly #codeIdentities = new WeakMap<CodeNode, number>();
   readonly #codeEquality = new WeakMap<CodeNode, CodeEquality>();
-  /** Completed Python hashability checks per code object. */
   readonly #codeHashable = new WeakMap<CodeNode, boolean>();
-  /** Tuples whose items are still being read; CPython cannot hash them yet. */
   readonly #readingTuples = new WeakSet<MarshalValue>();
-  /** Code objects whose const summaries wait until the graph is fully decoded. */
   readonly #codes: CodeNode[] = [];
-  /**
-   * Nested code objects reached from one container. Pure wrappers store the
-   * child's array; fresh arrays are counted so copies cannot grow without a
-   * bound. Absent while a container is still on the explicit walk stack.
-   */
   readonly #nestedCache = new WeakMap<MarshalValue, readonly CodeNode[]>();
-  /** Walk steps and retained code references share max_objects * max_depth. */
   readonly #nestedSteps: Budget;
   readonly #nestedRetained: Budget;
 
@@ -391,7 +262,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     readonly magic: number,
     readonly input: PythonPycLimits,
     readonly rejectNegativeCodeFields: boolean,
-    /** Marshal slice constants exist from CPython 3.14a1 magic 3608. */
     readonly acceptSlices: boolean,
     readonly work: PythonPycWork,
   ) {
@@ -421,29 +291,30 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     const { max_objects, max_depth, max_string_bytes } = this.input;
     switch (exceeded.limit) {
       case "objects":
-        throw new PythonPycResourceFailure(
-          "objects",
-          { max_objects },
+        throw pythonPycLimit(
+          "max_objects",
+          max_objects,
           `Marshal object count exceeds max_objects ${max_objects}.`,
         );
       case "depth":
-        throw new PythonPycResourceFailure(
-          "depth",
-          { max_depth },
+        throw pythonPycLimit(
+          "max_depth",
+          max_depth,
           `Marshal nesting exceeds max_depth ${max_depth}.`,
         );
       case "string-bytes":
-        throw new PythonPycResourceFailure(
-          "string",
-          { max_string_bytes },
+        throw pythonPycLimit(
+          "max_string_bytes",
+          max_string_bytes,
           `Marshal string of ${exceeded.amount} bytes exceeds max_string_bytes ${max_string_bytes}.`,
+          exceeded.amount,
         );
       default:
-        // Long digits; this reader sets no sequence or digit-count bound.
-        throw new PythonPycResourceFailure(
-          "string",
-          { max_string_bytes },
+        throw pythonPycLimit(
+          "max_string_bytes",
+          max_string_bytes,
           `Marshal long of ${exceeded.amount} digit bytes exceeds max_string_bytes ${max_string_bytes}.`,
+          exceeded.amount,
         );
     }
   }
@@ -452,10 +323,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return !TYPES_WITHOUT_REFERENCE_SLOTS.has(type);
   }
 
-  /**
-   * A slice with a TYPE_NULL member yields no object, as in CPython, so its
-   * reserved slot stays invalid for later references.
-   */
   protected override isAbsent(value: MarshalValue): boolean {
     return value.kind === "null";
   }
@@ -465,7 +332,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
       malformed("NULL object in marshal data for sequence.");
   }
 
-  /** Tuples whose items are still being read cannot be hashed yet. */
   protected override sequenceReading(
     value: MarshalValue,
     reading: boolean,
@@ -556,8 +422,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     if (this.rejectNegativeCodeFields && flags < 0)
       malformed("co_flags is negative.");
     const bytecode = asBytes(this.readObject(depth + 1), "co_code");
-    // 3.11+ `_PyCode_Validate` rejects a length that is not a whole code unit.
-    // 3.7–3.10 constructors do not, so an odd `co_code` stays readable there.
     if (this.layout === "py311" && bytecode.length % 2 !== 0)
       malformed("co_code is malformed.");
     const constsTuple = this.readObject(depth + 1);
@@ -607,13 +471,16 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         varnames.display.length,
       );
     }
-    const filename = asString(this.readObject(depth + 1), "co_filename");
+    const filename = asStringWithRaw(
+      this.readObject(depth + 1),
+      "co_filename",
+    ).value;
     const nameObject = this.readObject(depth + 1);
     const codeName = asStringWithRaw(nameObject, "co_name");
     const name = codeName.value;
     const qualname =
       this.layout === "py311"
-        ? asString(this.readObject(depth + 1), "co_qualname")
+        ? asStringWithRaw(this.readObject(depth + 1), "co_qualname").value
         : null;
     const firstlineno = this.i32();
     const linetable = asBytes(this.readObject(depth + 1), "co_linetable");
@@ -682,11 +549,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return node;
   }
 
-  /**
-   * Const summaries and nested relationships follow Python's object graph.
-   * Building them while `code()` is still inside an ancestor container caches
-   * that container before its items exist.
-   */
   finishCodes(): void {
     for (const node of this.#codes) {
       const material =
@@ -697,10 +559,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     }
   }
 
-  /**
-   * A code-constant summary copies the child's name. Charge every copy the
-   * report will carry before that summary is built.
-   */
   #summarizeConsts(items: readonly MarshalValue[]): PythonPycConst[] {
     const summaries: PythonPycConst[] = [];
     for (const item of items) {
@@ -710,37 +568,22 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return summaries;
   }
 
-  /**
-   * Strings reached through TYPE_REF are one marshal object but a full copy
-   * in the report, so bound what the report carries, not the stream.
-   */
   #reportStrings(values: readonly string[]): void {
     let bytes = 0;
     for (const value of values) bytes += Buffer.byteLength(value, "utf8");
-    this.#reportedStringBytes.charge(
-      bytes,
-      () =>
-        new PythonPycResourceFailure(
-          "string",
-          { max_file_bytes: this.input.max_file_bytes },
-          `Reported code-object strings exceed max_file_bytes ${this.input.max_file_bytes}.`,
-        ),
+    this.#reportedStringBytes.charge(bytes, () =>
+      pythonPycLimit(
+        "reported_string_bytes",
+        this.#reportedStringBytes.maximum,
+        `Reported code-object strings exceed max_file_bytes ${this.#reportedStringBytes.maximum}.`,
+      ),
     );
   }
 
-  /**
-   * A consts tuple shared through TYPE_REF is one decode but a full copy in
-   * every code object. Stop before those copies are built.
-   */
   #chargeConsts(count: number): void {
     this.#chargeReported(count, "constants");
   }
 
-  /**
-   * A name table shared through TYPE_REF is one marshal object and a full
-   * copy in every code object. Empty strings add no report bytes, so charge
-   * each copied entry before building the report and equality arrays.
-   */
   #nameTable(items: readonly MarshalValue[]): NameTable {
     this.#chargeReported(items.length, "names");
     const display: string[] = [];
@@ -753,33 +596,19 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return { display, equality };
   }
 
-  /**
-   * Charge copies the report will carry. Nested relationships are separate
-   * from the immediate const tuple, which misses a shared container repeated
-   * by many owners. Name-table copies are separate from the byte budget,
-   * which misses an empty string repeated by many owners.
-   */
   #chargeReported(
     count: number,
     what: "constants" | "names" | "nested code relationships",
   ): void {
-    this.#reportedCopies.charge(
-      count,
-      () =>
-        new PythonPycResourceFailure(
-          "objects",
-          { max_objects: this.input.max_objects },
-          `Reported ${what} exceed max_objects ${this.input.max_objects}.`,
-        ),
+    this.#reportedCopies.charge(count, () =>
+      pythonPycLimit(
+        "reported_rows",
+        this.#reportedCopies.maximum,
+        `Reported ${what} exceed max_objects ${this.#reportedCopies.maximum}.`,
+      ),
     );
   }
 
-  /**
-   * Distinct code objects reachable from this constant tuple. Containers are
-   * walked iteratively, and a wrapper keeps the child's array instead of
-   * copying every descendant. Charge the owner's reported relationships
-   * before the array the report keeps is built.
-   */
   #nestedCodeObjects(items: readonly MarshalValue[]): CodeNode[] {
     const seen = new Set<CodeNode>();
     const ordered: CodeNode[] = [];
@@ -817,20 +646,14 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return this.#nestedCache.get(value) ?? EMPTY_CODES;
   }
 
-  /**
-   * Post-order walk on an explicit stack. Each frame keeps its child list,
-   * so a dictionary is not copied once per entry. A back edge returns before
-   * any cyclic container is cached; the caller then scans that component once.
-   */
   #memoizeNested(
-    root: MarshalValue,
+    root: MarshalContainer,
     added: { value: MarshalValue; retained: number }[],
   ): boolean {
     const gray = new Set<MarshalValue>();
     const frames: {
       value: MarshalValue;
       index: number;
-      /** Built once. A dictionary child list is not copied on every step. */
       children: readonly MarshalValue[];
     }[] = [{ value: root, index: 0, children: this.#children(root) }];
     gray.add(root);
@@ -866,7 +689,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return false;
   }
 
-  /** One scan of a container cycle. Cached containers outside the cycle are reused. */
   #walkNested(root: MarshalValue): readonly CodeNode[] {
     const seen = new Set<CodeNode>();
     const visited = new Set<MarshalValue>();
@@ -898,11 +720,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return codes;
   }
 
-  /**
-   * Share a child's array when this container adds no further code object.
-   * Otherwise retain one new list and count its slots against the walk budget.
-   * `children` is the list the frame already built.
-   */
   #combineNested(children: readonly MarshalValue[]): readonly CodeNode[] {
     let shared: readonly CodeNode[] | undefined;
     let onlyShared = true;
@@ -934,48 +751,32 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
   }
 
   #takeNestedStep(): void {
-    this.#nestedSteps.charge(
-      1,
-      () =>
-        new PythonPycResourceFailure(
-          "objects",
-          {
-            max_objects: this.input.max_objects,
-            max_depth: this.input.max_depth,
-          },
-          `Nested code walk exceeds ${String(this.#nestedSteps.maximum)} steps (max_objects * max_depth).`,
-        ),
+    this.#nestedSteps.charge(1, () =>
+      pythonPycLimit(
+        "nested_code_steps",
+        this.#nestedSteps.maximum,
+        `Nested code walk exceeds ${String(this.#nestedSteps.maximum)} steps (max_objects * max_depth).`,
+      ),
     );
     this.work.nestedSteps += 1;
   }
 
-  #children(value: MarshalValue): readonly MarshalValue[] {
+  #children(value: MarshalContainer): readonly MarshalValue[] {
     const children = containerChildren(value);
     this.work.listedChildren += children.length;
     return children;
   }
 
   #retainNested(codes: readonly CodeNode[]): void {
-    this.#nestedRetained.charge(
-      codes.length,
-      () =>
-        new PythonPycResourceFailure(
-          "objects",
-          {
-            max_objects: this.input.max_objects,
-            max_depth: this.input.max_depth,
-          },
-          `Nested code walk retains more than ${String(this.#nestedRetained.maximum)} code references.`,
-        ),
+    this.#nestedRetained.charge(codes.length, () =>
+      pythonPycLimit(
+        "nested_code_references",
+        this.#nestedRetained.maximum,
+        `Nested code walk retains more than ${String(this.#nestedRetained.maximum)} code references.`,
+      ),
     );
   }
 
-  /**
-   * CPython 3.14 reserves a slice's reference slot before reading its start,
-   * stop, and step, so a reference back into the slice is still invalid. A
-   * null member leaves the slice without a value instead of failing here;
-   * the enclosing container or top-level read reports it, as in CPython.
-   */
   slice(depth: number): MarshalValue {
     const items: MarshalValue[] = [];
     for (let index = 0; index < 3; index += 1) {
@@ -986,11 +787,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return { kind: "slice", items };
   }
 
-  /**
-   * Sets are registered before their members. Frozensets are registered after,
-   * matching CPython, so a reference inside a frozenset body is still invalid.
-   * Equal members count once; unhashable members fail the walk.
-   */
   setValue(
     kind: "set" | "frozenset",
     count: number,
@@ -1013,12 +809,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return value;
   }
 
-  /**
-   * Dictionaries are registered before their pairs. A null key or a null value
-   * ends the dict; a null value does not become an entry. Equal keys keep the
-   * first key object and replace only its value. An unhashable key fails the
-   * walk.
-   */
   dict(depth: number, slot: number | undefined): MarshalValue {
     const items: [MarshalValue, MarshalValue][] = [];
     const value: MarshalValue = { kind: "dict", items };
@@ -1051,11 +841,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return [...seen.values()];
   }
 
-  /**
-   * CPython rejects code whose argument counts do not fit the local table.
-   * 3.11+ counts `CO_FAST_LOCAL` entries (`co_varnames is too small`).
-   * 3.7–3.10 count `co_varnames` the same way, including `*args` and `**kwargs`.
-   */
   #rejectUndersizedLocals(
     argcount: number,
     kwonlyargcount: number,
@@ -1096,11 +881,8 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
       this.#takeKeyStep();
       const frame = frames[frames.length - 1];
       if (frame === undefined) break;
-      // A tuple still being read has missing items; CPython cannot hash it.
       if (mode === "hash" && this.#readingTuples.has(frame.value))
         frame.failed = true;
-      // Slices hash and compare through start, stop, and step since CPython
-      // 3.12, so they walk like a tuple but never equal one.
       const items =
         frame.value.kind === "tuple" ||
         frame.value.kind === "frozenset" ||
@@ -1185,19 +967,13 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     frame.expanded.push(key.expanded);
   }
 
-  /**
-   * One step per explicit-stack iteration. The cap follows decoded objects,
-   * not `max_depth`, because a reference chain is shallow in the stream.
-   */
   #takeKeyStep(): void {
-    this.#keySteps.charge(
-      1,
-      () =>
-        new PythonPycResourceFailure(
-          "objects",
-          { max_objects: this.input.max_objects },
-          `Marshal key walk exceeds ${this.#keySteps.maximum} steps (max_objects * 8).`,
-        ),
+    this.#keySteps.charge(1, () =>
+      pythonPycLimit(
+        "marshal_key_steps",
+        this.#keySteps.maximum,
+        `Marshal key walk exceeds ${this.#keySteps.maximum} steps (max_objects * 8).`,
+      ),
     );
     this.work.keySteps += 1;
   }
@@ -1224,7 +1000,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         return value.value ? "B1" : "B0";
       case "int":
         if (value.bits > this.input.max_string_bytes * 3)
-          this.#keyTooLarge(value.bits);
+          this.#keyTooLarge(value.bits, false);
         return this.#boundedJoin("i", [value.value.toString()], "");
       case "float":
         if (Number.isNaN(value.value)) return this.#identity(value);
@@ -1283,14 +1059,10 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     const kind =
       value.kind === "tuple" ? "T" : value.kind === "slice" ? "L" : "F";
     const descriptor = `${kind}:${ordered.join(",")}`;
-    // Charge the descriptor that is stored, not the unmaterialized expansion.
-    // A linear reference chain stays within the file budget; repeating one
-    // child still fails above when `expanded` passes max_string_bytes.
     this.#reserveKey(descriptor.length);
     return { token: this.#internToken(descriptor), expanded };
   }
 
-  /** Size of the old length-prefixed container key, without building it. */
   #expandedContainerSize(childExpanded: readonly number[]): number {
     let size = 1;
     if (childExpanded.length > 0) size += childExpanded.length - 1;
@@ -1312,10 +1084,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return { token, expanded: token.length };
   }
 
-  /**
-   * CPython code equality ignores filename, qualname, and stack size. Consts
-   * use the constant-key rules, which keep -0 distinct from 0.
-   */
   #codeKey(node: CodeNode): string {
     const existing = this.#codeKeys.get(node);
     if (existing !== undefined && existing !== "") return existing;
@@ -1339,9 +1107,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
       ),
       this.#constKeyItems(material.consts),
       ...material.nameTables.map((items) => this.#nameTableKey(items)),
-      // CPython started including line and exception tables in code equality
-      // with the 3.11 code layout; earlier layouts still retain their digests
-      // in CodeEquality, but those fields do not affect container identity.
       ...(this.layout === "py311"
         ? [material.linetable, material.exceptiontable]
         : []),
@@ -1355,11 +1120,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return key;
   }
 
-  /**
-   * CPython hashes the consts tuple itself, so one unhashable const makes the
-   * code unhashable. A const that leads back to the same code counts as
-   * unhashable instead of recursing.
-   */
   #isCodeHashable(node: CodeNode): boolean {
     const known = this.#codeHashable.get(node);
     if (known !== undefined) return known;
@@ -1383,8 +1143,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
           const material =
             this.#codeEquality.get(value.value) ??
             malformed("Code object is missing equality material.");
-          // Child code checks are now complete, so the existing tuple key
-          // walker preserves its equality and expansion budgets without recursion.
           const hashable =
             this.#equalityKey(material.constsTuple, "hash") !== null;
           this.#codeHashable.set(value.value, hashable);
@@ -1439,11 +1197,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return this.#identityNext;
   }
 
-  /**
-   * One name table, with its length and each entry's boundary. Joining on a
-   * bare NUL makes `()` and `("",)` the same key, and the same join hides
-   * which of `co_varnames`, `co_freevars`, and `co_cellvars` held each name.
-   */
   #nameTableKey(items: readonly Buffer[]): string {
     let size = `${items.length}[]`.length;
     for (let index = 0; index < items.length; index += 1) {
@@ -1463,7 +1216,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return `${items.length}[${entries}]`;
   }
 
-  /** Constant key used when two code objects compare their co_consts. */
   #constKeyItems(items: readonly MarshalValue[]): string {
     const parts: string[] = [];
     for (const item of items) {
@@ -1474,7 +1226,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return this.#boundedJoin("k", parts, ",");
   }
 
-  /** Python string identity is the marshal bytes, not the JavaScript string. */
   #marshalStringKey(raw: Buffer): string {
     this.#reserveKey(this.#marshalStringKeyLength(raw.length));
     return `s${raw.length}:${raw.toString("hex")}`;
@@ -1490,10 +1241,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     return "n";
   }
 
-  /**
-   * Join a key only after its size fits the string budget and the running
-   * key-byte budget. Caching the result does not make an oversized key safe.
-   */
   #boundedJoin(
     prefix: string,
     parts: readonly string[],
@@ -1508,23 +1255,24 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
 
   #reserveKey(size: number): void {
     if (size > this.input.max_string_bytes) this.#keyTooLarge(size);
-    this.#keyBytes.charge(
-      size,
-      () =>
-        new PythonPycResourceFailure(
-          "string",
-          { max_file_bytes: this.input.max_file_bytes },
-          `Marshal key expansion exceeds max_file_bytes ${this.input.max_file_bytes}.`,
-        ),
+    this.#keyBytes.charge(size, () =>
+      pythonPycLimit(
+        "marshal_key_bytes",
+        this.#keyBytes.maximum,
+        `Marshal key expansion exceeds max_file_bytes ${this.#keyBytes.maximum}.`,
+      ),
     );
     this.work.keyBytes += size;
   }
 
-  #keyTooLarge(size: number): never {
-    throw new PythonPycResourceFailure(
-      "string",
-      { max_string_bytes: this.input.max_string_bytes },
-      `Marshal key of ${size} bytes exceeds max_string_bytes ${this.input.max_string_bytes}.`,
+  #keyTooLarge(size: number, measuredBytes = true): never {
+    throw pythonPycLimit(
+      "max_string_bytes",
+      this.input.max_string_bytes,
+      measuredBytes
+        ? `Marshal key of ${size} bytes exceeds max_string_bytes ${this.input.max_string_bytes}.`
+        : `Marshal integer key of ${size} bits exceeds max_string_bytes ${this.input.max_string_bytes}.`,
+      measuredBytes ? size : undefined,
     );
   }
 
@@ -1550,7 +1298,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
    * the digits against the string budget (they never use another one), reject
    * the digits CPython rejects, and build the value in one linear pass.
    */
-  /** Marshal version 0 writes a one-byte length and a CPython float literal. */
   textFloat(): number {
     const bytes = this.blob(this.u8());
     if (bytes.some((byte) => byte > 0x7f))
@@ -1561,171 +1308,3 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     );
   }
 }
-
-/** Keep values whose identity JSON numbers cannot preserve as Python repr. */
-const jsonFloat = (value: number): number | "inf" | "-inf" | "nan" | "-0.0" =>
-  Number.isNaN(value)
-    ? "nan"
-    : value === Infinity
-      ? "inf"
-      : value === -Infinity
-        ? "-inf"
-        : Object.is(value, -0)
-          ? "-0.0"
-          : value;
-
-/**
- * Emit each distinct code object once, the top-level object first. A child
- * shared through TYPE_REF is listed once and referenced by index, so the
- * report never repeats a subtree.
- */
-const flattenCode = (
-  root: CodeNode,
-  work: PythonPycWork,
-): PythonPycCodeObject[] => {
-  const indexes = new Map<CodeNode, number>();
-  const order: CodeNode[] = [];
-  const visit = (node: CodeNode): void => {
-    work.codeVisits += 1;
-    if (indexes.has(node)) return;
-    indexes.set(node, order.length);
-    order.push(node);
-    for (const child of node.nested) visit(child);
-  };
-  visit(root);
-  return order.map(({ nested, ...code }) => ({
-    ...code,
-    nested_code: nested.map(
-      (child) =>
-        indexes.get(child) ?? malformed("Nested code object was not listed."),
-    ),
-  }));
-};
-
-const asBytes = (value: MarshalValue, field: string): Buffer => {
-  if (value.kind !== "bytes")
-    return malformed(`${field} is not marshal bytes.`);
-  return value.value;
-};
-
-const asString = (value: MarshalValue, field: string): string => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
-  return value.value;
-};
-
-const asStringWithRaw = (
-  value: MarshalValue,
-  field: string,
-): { readonly value: string; readonly raw: Buffer } => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
-  return value;
-};
-
-const asTuple = (
-  value: MarshalValue,
-  field: string,
-): readonly MarshalValue[] => {
-  if (value.kind !== "tuple")
-    return malformed(`${field} is not a marshal tuple.`);
-  return value.items;
-};
-
-const constSummaries = new WeakMap<MarshalValue, PythonPycConst>();
-
-/** One summary per decoded object, so TYPE_REF does not repeat the work. */
-const summarizeConst = (
-  value: MarshalValue,
-  work: PythonPycWork,
-): PythonPycConst => {
-  const cached = constSummaries.get(value);
-  if (cached !== undefined) return cached;
-  work.constSummaries += 1;
-  const summary = buildConstSummary(value, work);
-  constSummaries.set(value, summary);
-  return summary;
-};
-
-const buildConstSummary = (
-  value: MarshalValue,
-  work: PythonPycWork,
-): PythonPycConst => {
-  switch (value.kind) {
-    case "none":
-      return { kind: "none" };
-    case "bool":
-      return { kind: "bool", value: value.value };
-    case "int":
-      return {
-        kind: "int",
-        bits: value.bits,
-        value:
-          value.bits <= PYTHON_PYC_INT_PREVIEW_BITS
-            ? value.value.toString()
-            : null,
-      };
-    case "float":
-      return { kind: "float", value: jsonFloat(value.value) };
-    case "str": {
-      const truncated = value.value.length > PYTHON_PYC_CONST_PREVIEW_LIMIT;
-      return {
-        kind: "str",
-        bytes: value.bytes,
-        truncated,
-        value: truncated ? value.value.slice(0, value.previewEnd) : value.value,
-      };
-    }
-    case "bytes":
-      return {
-        kind: "bytes",
-        bytes: value.value.length,
-        sha256: sha256(value.value, work),
-      };
-    case "code":
-      return {
-        kind: "code",
-        name: value.value.name,
-        firstlineno: value.value.firstlineno,
-      };
-    case "tuple":
-      return { kind: "tuple", length: value.items.length };
-    case "list":
-      return { kind: "list", length: value.items.length };
-    case "set":
-      return { kind: "set", length: value.items.length };
-    case "frozenset":
-      return { kind: "frozenset", length: value.items.length };
-    case "dict":
-      return { kind: "dict", length: value.items.length };
-    case "ellipsis":
-      return { kind: "ellipsis" };
-    case "slice":
-      return { kind: "slice" };
-    case "complex":
-      return {
-        kind: "complex",
-        real: jsonFloat(value.real),
-        imag: jsonFloat(value.imag),
-      };
-    default:
-      return { kind: "other", type: value.kind };
-  }
-};
-
-/**
- * CPython's `PyOS_string_to_double` grammar for marshal version 0: an optional
- * sign, then `inf`/`infinity`, `nan`, or a decimal literal. No hex floats and
- * no surrounding whitespace.
- */
-const MARSHAL_FLOAT =
-  /^([+-]?)(?:(inf(?:inity)?)|(nan)|((?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?))$/i;
-
-const parseMarshalFloat = (text: string): number | undefined => {
-  const match = MARSHAL_FLOAT.exec(text);
-  if (match === null) return undefined;
-  if (match[2] !== undefined) return match[1] === "-" ? -Infinity : Infinity;
-  if (match[3] !== undefined) return Number.NaN;
-  const value = Number(text);
-  return Number.isNaN(value) ? undefined : value;
-};

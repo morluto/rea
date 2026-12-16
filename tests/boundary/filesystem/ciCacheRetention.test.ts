@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -11,6 +10,7 @@ import {
   selectNpmDownloadDuplicateDeletions,
   selectPrefixDeletions,
 } from "../../../scripts/ci/cache-retention.mjs";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const cache = (
   id: number,
@@ -30,6 +30,28 @@ const cache = (
   size_in_bytes: size,
 });
 
+it("keeps restorable generations across cache versions on the same ref", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const olderVersion = "a".repeat(64);
+  const newerVersion = "b".repeat(64);
+  const entries = [olderVersion, newerVersion].flatMap((version, index) =>
+    [1, 2, 3].map((hour) => {
+      const id = index * 3 + hour;
+      return cache(
+        id,
+        `${prefix}${id}`,
+        `2026-10-20T0${id}:00:00Z`,
+        undefined,
+        100,
+        version,
+      );
+    }),
+  );
+  expect(
+    selectPrefixDeletions(entries, { prefix }).map((entry) => entry.id),
+  ).toEqual([1, 4]);
+});
+
 describe("Turbo snapshot retention", () => {
   const prefix = "rea-static-v1-Linux-X64-";
 
@@ -39,13 +61,58 @@ describe("Turbo snapshot retention", () => {
       [
         cache(1, `${prefix}old`, "2026-10-20T01:00:00Z", undefined, 10),
         cache(2, `${prefix}older`, "2026-10-20T02:00:00Z", undefined, 20),
-        cache(3, `${prefix}recent`, "2026-10-20T03:00:00Z", undefined, 30),
+        cache(
+          3,
+          `${prefix}recent`,
+          "2026-10-20T04:00:00.125+01:00",
+          undefined,
+          30,
+        ),
         cache(4, keepKey, "2026-10-20T00:00:00Z", undefined, 40),
       ],
       { prefix, keepKey },
     );
     expect(deletions.map((entry) => entry.id)).toEqual([1]);
     expect(deletions.reduce((sum, entry) => sum + entry.size, 0)).toBe(10);
+  });
+
+  it("keeps restorable generations when another ref has newer snapshots", () => {
+    const rows = [
+      cache(1, prefix + "old-main", "2026-10-20T01:00:00Z"),
+      cache(2, prefix + "main-a", "2026-10-20T02:00:00Z"),
+      cache(3, prefix + "main-b", "2026-10-20T03:00:00Z"),
+      cache(
+        4,
+        prefix + "old-feature",
+        "2026-10-20T04:00:00Z",
+        undefined,
+        100,
+        undefined,
+        "refs/heads/feature",
+      ),
+      cache(
+        5,
+        prefix + "feature-a",
+        "2026-10-20T05:00:00Z",
+        undefined,
+        100,
+        undefined,
+        "refs/heads/feature",
+      ),
+      cache(
+        6,
+        prefix + "feature-b",
+        "2026-10-20T06:00:00Z",
+        undefined,
+        100,
+        undefined,
+        "refs/heads/feature",
+      ),
+    ];
+
+    expect(
+      selectPrefixDeletions(rows, { prefix }).map((entry) => entry.id),
+    ).toEqual([1, 4]);
   });
 
   it("keeps an in-flight generation when the saved key is already newest", () => {
@@ -142,29 +209,12 @@ describe("Turbo snapshot retention", () => {
 });
 
 describe("npm download duplicate retention", () => {
+  const key = "npm-download-Linux-x64-lock";
+
   it("deletes only an older copy of the same key, version, and ref", () => {
-    const key = "npm-download-Linux-x64-lock";
-    const version = "a".repeat(64);
-    const ref = "refs/heads/main";
     const deletions = selectNpmDownloadDuplicateDeletions([
-      cache(
-        1,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T02:00:00Z",
-        179,
-        version,
-        ref,
-      ),
-      cache(
-        2,
-        key,
-        "2026-10-20T01:05:00Z",
-        "2026-10-20T03:00:00Z",
-        199,
-        version,
-        ref,
-      ),
+      cache(1, key, "2026-10-20T01:00:00Z", "2026-10-20T02:00:00Z", 179),
+      cache(2, key, "2026-10-20T01:05:00Z", "2026-10-20T03:00:00Z", 199),
       cache(
         3,
         "npm-download-Windows-x64-lock",
@@ -177,7 +227,6 @@ describe("npm download duplicate retention", () => {
   });
 
   it("keeps records that share a key but differ by version or ref", () => {
-    const key = "npm-download-Linux-x64-lock";
     const version = "a".repeat(64);
     const otherVersion = "b".repeat(64);
     const deletions = selectNpmDownloadDuplicateDeletions([
@@ -213,7 +262,6 @@ describe("npm download duplicate retention", () => {
   });
 
   it("refuses a download record without a version or ref", () => {
-    const key = "npm-download-Linux-x64-lock";
     const { version: _version, ...withoutVersion } = cache(
       1,
       key,
@@ -229,34 +277,14 @@ describe("npm download duplicate retention", () => {
   });
 
   it("does not delete the only copy when pagination repeats its id", () => {
-    const key = "npm-download-Linux-x64-lock";
-    const version = "a".repeat(64);
-    const ref = "refs/heads/main";
     const deletions = selectNpmDownloadDuplicateDeletions([
-      cache(
-        5,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T02:00:00Z",
-        179,
-        version,
-        ref,
-      ),
-      cache(
-        5,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T04:00:00Z",
-        179,
-        version,
-        ref,
-      ),
+      cache(5, key, "2026-10-20T01:00:00Z", "2026-10-20T02:00:00Z", 179),
+      cache(5, key, "2026-10-20T01:00:00Z", "2026-10-20T04:00:00Z", 179),
     ]);
     expect(deletions).toEqual([]);
   });
 
   it("aborts when the same id is listed with a different version", () => {
-    const key = "npm-download-Linux-x64-lock";
     expect(() =>
       selectNpmDownloadDuplicateDeletions([
         cache(5, key, "2026-10-20T01:00:00Z", undefined, 179, "a".repeat(64)),
@@ -278,6 +306,108 @@ describe("retention orchestration", () => {
   const repository = "morluto/rea";
   const prefix = "rea-static-v1-Linux-X64-";
 
+  it.each([
+    { reason: "short page", count: { total_count: 4 }, error: /incomplete/u },
+    { reason: "missing total", count: {}, error: /invalid total_count/u },
+    {
+      reason: "invalid total",
+      count: { total_count: 3.5 },
+      error: /invalid total_count/u,
+    },
+  ])("blocks deletion for $reason", async ({ count, error }) => {
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository,
+        families: [{ prefix }],
+        request: async () => ({
+          ...count,
+          actions_caches: [1, 2, 3].map((id) =>
+            cache(id, prefix + String(id), "2026-10-20T01:00:00Z"),
+          ),
+        }),
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow(error);
+    expect(deleted).toEqual([]);
+  });
+
+  it.each([
+    {
+      reason: "missing total",
+      page: {
+        actions_caches: [cache(101, prefix + "101", "2026-10-20T01:00:00Z")],
+      },
+      error: /invalid total_count/u,
+    },
+    {
+      reason: "changed total",
+      page: {
+        total_count: 102,
+        actions_caches: [cache(101, prefix + "101", "2026-10-20T01:00:00Z")],
+      },
+      error: /changed during pagination/u,
+    },
+    {
+      reason: "empty page before the total is reached",
+      page: { total_count: 0, actions_caches: [] },
+      error: /incomplete/u,
+    },
+  ])(
+    "blocks deletion when a later page has a $reason",
+    async ({ page, error }) => {
+      let requests = 0;
+      const deleted: number[] = [];
+      await expect(
+        retainCaches({
+          repository,
+          families: [{ prefix }],
+          request: async () => {
+            requests += 1;
+            if (requests === 1)
+              return {
+                total_count: 101,
+                actions_caches: Array.from({ length: 100 }, (_, index) =>
+                  cache(
+                    index + 1,
+                    prefix + String(index + 1),
+                    "2026-10-20T01:00:00Z",
+                  ),
+                ),
+              };
+            return page;
+          },
+          deleteCache: async (id) => {
+            deleted.push(id);
+          },
+        }),
+      ).rejects.toThrow(error);
+      expect(requests).toBe(2);
+      expect(deleted).toEqual([]);
+    },
+  );
+
+  it("accepts a zero count on an empty final page after listing the full inventory", async () => {
+    const page = Array.from({ length: 100 }, (_, index) =>
+      cache(index + 1, prefix + String(index + 1), "2026-10-20T01:00:00Z"),
+    );
+    let requests = 0;
+    const listed = await listAllCaches(
+      async () => {
+        requests += 1;
+        return requests === 1
+          ? { total_count: 100, actions_caches: page }
+          : { total_count: 0, actions_caches: [] };
+      },
+      repository,
+      prefix,
+    );
+    expect(requests).toBe(2);
+    expect(listed).toEqual(page);
+  });
+
   it("deletes nothing when a later list is incomplete", async () => {
     const deleted: number[] = [];
     const requests: string[] = [];
@@ -296,7 +426,7 @@ describe("retention orchestration", () => {
           );
           if (endpoint.includes("npm-download-"))
             throw new Error("list failed after the first family");
-          return { actions_caches: page };
+          return { total_count: page.length, actions_caches: page };
         },
         deleteCache: async (id) => {
           deleted.push(id);
@@ -325,7 +455,7 @@ describe("cache listing and retention", () => {
         repository,
         request: async () => {
           requests += 1;
-          return { actions_caches: page };
+          return { total_count: 1_001, actions_caches: page };
         },
         deleteCache: async (id) => {
           deleted.push(id);
@@ -337,15 +467,15 @@ describe("cache listing and retention", () => {
     expect(deleted).toEqual([]);
   });
 
-  it("stops listing once a short page proves the inventory is complete", async () => {
+  it("keeps page boundaries stable across a cache restore", async () => {
     const requests: string[] = [];
     const caches = await listAllCaches(
       async (_method, endpoint) => {
         requests.push(endpoint);
-        const page = new URL(endpoint, "https://example.test").searchParams.get(
-          "page",
-        );
+        const query = new URL(endpoint, "https://example.test").searchParams;
+        const page = query.get("page");
         return {
+          total_count: 101,
           actions_caches:
             page === "1"
               ? Array.from({ length: 100 }, (_, index) =>
@@ -355,13 +485,17 @@ describe("cache listing and retention", () => {
                     "2026-10-20T01:00:00Z",
                   ),
                 )
-              : [cache(101, `${prefix}last`, "2026-10-20T02:00:00Z")],
+              : query.get("sort") === "created_at" &&
+                  query.get("direction") === "desc"
+                ? [cache(101, `${prefix}last`, "2026-10-20T00:00:00Z")]
+                : [cache(100, `${prefix}99`, "2026-10-20T01:00:00Z")],
         };
       },
       repository,
       prefix,
     );
     expect(caches).toHaveLength(101);
+    expect(caches.at(-1)?.id).toBe(101);
     expect(requests).toHaveLength(2);
   });
 
@@ -377,6 +511,7 @@ describe("cache listing and retention", () => {
         );
         if (key === prefix)
           return {
+            total_count: 3,
             actions_caches: [
               cache(1, `${prefix}old`, "2026-10-20T01:00:00Z"),
               cache(2, `${prefix}mid`, "2026-10-20T02:00:00Z"),
@@ -385,12 +520,14 @@ describe("cache listing and retention", () => {
           };
         if (key === portable)
           return {
+            total_count: 2,
             actions_caches: [
               cache(4, `${portable}old`, "2026-10-20T01:00:00Z"),
               cache(5, `${portable}new`, "2026-10-20T02:00:00Z"),
             ],
           };
         return {
+          total_count: 2,
           actions_caches: [
             cache(
               6,
@@ -423,6 +560,7 @@ describe("cache listing and retention", () => {
     const result = await retainCaches({
       repository,
       request: async () => ({
+        total_count: 3,
         actions_caches: [
           cache(1, `${prefix}old`, "2026-10-20T01:00:00Z", undefined, 50),
           cache(2, `${prefix}mid`, "2026-10-20T02:00:00Z", undefined, 60),
@@ -465,6 +603,7 @@ describe("repeated cache ids", () => {
       retainCaches({
         repository,
         request: async () => ({
+          total_count: 3,
           actions_caches: [
             cache(1, `${prefix}old`, "2026-10-20T01:00:00Z"),
             cache(2, `${prefix}mid`, "2026-10-20T02:00:00Z"),
@@ -483,7 +622,7 @@ describe("repeated cache ids", () => {
 });
 
 it("runs retention from the command line without deleting on an unsafe prefix", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-cache-retention-"));
+  const root = await createTestTempDirectory("rea-cache-retention-");
   const log = join(root, "gh.log");
   const gh = join(root, "gh");
   await writeFile(
@@ -509,3 +648,69 @@ exit 1
   ).toThrow(/one Turbo family/u);
   await expect(readFile(log, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+it.each([
+  { created_at: "2026-02-30T00:00:00Z" },
+  { created_at: 0 },
+  { last_accessed_at: ["2026-04-01T00:00:00Z"] },
+])(
+  "does not delete any cache when its timestamps are malformed: %j",
+  async (override) => {
+    const prefix = "rea-static-v1-Linux-X64-";
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository: "example/fixture",
+        families: [{ prefix }],
+        request: async () => ({
+          total_count: 3,
+          actions_caches: [
+            {
+              ...cache(1, prefix + "old", "2026-01-01T00:00:00Z"),
+              ...override,
+            },
+            cache(2, prefix + "middle", "2026-04-01T00:00:00Z"),
+            cache(3, prefix + "new", "2026-04-02T00:00:00Z"),
+          ],
+        }),
+        deleteCache: async (id: number) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow("invalid timestamp");
+    expect(deleted).toEqual([]);
+  },
+);
+
+it.each([
+  ["conflicting", "1", "3"],
+  ["identical", "3", "3"],
+] as const)(
+  "rejects duplicate cache families with %s keep keys before reads or deletes",
+  async (_label, first, second) => {
+    const family = "rea-static-v1-Linux-X64-";
+    const page = [1, 2, 3].map((id) =>
+      cache(id, family + id, "2026-10-20T0" + id + ":00:00Z"),
+    );
+    const removed: number[] = [];
+    let reads = 0;
+    await expect(
+      retainCaches({
+        repository: "fixture/rea",
+        families: [
+          { prefix: family, keepKey: family + first },
+          { prefix: family, keepKey: family + second },
+        ],
+        request: async () => {
+          reads++;
+          return { total_count: page.length, actions_caches: page };
+        },
+        deleteCache: async (id) => {
+          removed.push(id);
+        },
+      }),
+    ).rejects.toThrow("Duplicate cache retention prefix");
+    expect(removed).toEqual([]);
+    expect(reads).toBe(0);
+  },
+);

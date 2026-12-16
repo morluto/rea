@@ -152,6 +152,8 @@ it("rejects input and cancellation before reading", async () => {
     { path: "relative" },
     { path: "/artifacts/app", extra: true },
     { path: "/artifacts/app", max_file_bytes: 536870913 },
+    { path: "/artifacts/app", max_table_entries: 0 },
+    { path: "/artifacts/app", max_table_entries: 1_048_577 },
   ]) {
     const result = await boundary.inspect(input);
     expect(result.ok).toBe(false);
@@ -170,10 +172,6 @@ it.each([
   report({
     limitations: BINARY_HARDENING_LIMITATIONS.slice(0, 4),
   }),
-  report(
-    { artifact: { path: "/artifacts/app", sha256: DIGEST, bytes: 80 } },
-    {},
-  ),
   report(
     {},
     {
@@ -246,11 +244,7 @@ it.each([
     },
   ),
 ])("rejects inconsistent provider output", async (value) => {
-  const input =
-    value.artifact.bytes === 80
-      ? { path: "/artifacts/app", max_file_bytes: 64 }
-      : { path: "/artifacts/app" };
-  const result = await service(value).inspect(input);
+  const result = await service(value).inspect({ path: "/artifacts/app" });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
 });

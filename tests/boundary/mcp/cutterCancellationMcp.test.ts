@@ -1,3 +1,4 @@
+import { emptyCutterDiscovery } from "../../fixtures/cutterDiscovery.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
@@ -12,24 +13,19 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { CutterBridgeClient } from "../../../src/cutter/CutterBridgeClient.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
+import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { cutterMcpServer } from "../../fixtures/debuggerMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// CutterBridgeClient's per-probe request deadline.
 const CUTTER_REQUEST_DEADLINE_MS = 25_000;
 
 it("propagates MCP cancellation into an active Cutter command", async () => {
   let observedAbort = false;
   const dispatch = phaseArrival();
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     execute: async ({ signal }) => {
       dispatch.arrive();
       await new Promise<void>((resolve) => {
@@ -89,17 +85,11 @@ it("propagates MCP cancellation into an active Cutter command", async () => {
 });
 
 it("shares one cleanup proof across concurrent Cutter MCP commands without BinarySession", async () => {
-  // Later confirmations wait on the same held proof without arriving first.
   const cleanupProof = phaseGate();
   let confirmations = 0;
   let dispatches = 0;
   const service = new CutterBridgeService({
-    listSessions: async () => ({
-      sessions: [],
-      bridge_directory: "/private/bridge",
-      discovery_status: "no_live_bridge_found",
-      bridge_directory_security: "private_verified",
-    }),
+    listSessions: async () => emptyCutterDiscovery(),
     confirmCommandCompletion: async () => {
       confirmations += 1;
       if (confirmations > 1) {
@@ -238,7 +228,6 @@ it("cancels active discovery sockets, stops queued probes and recovers on the sa
     await expect(request).rejects.toThrow("selected discovery cancellation");
     await expect.poll(() => settled).toBe(true);
     await expect.poll(() => sockets.size).toBe(0);
-    // Probes the abort missed would still close at their own request deadline.
     expect(performance.now() - requested).toBeLessThan(
       CUTTER_REQUEST_DEADLINE_MS,
     );
@@ -259,6 +248,7 @@ it("cancels active discovery sockets, stops queued probes and recovers on the sa
       ...(process.platform === "win32"
         ? {}
         : { bridge_directory_security: "private_verified" }),
+      limitations: cutterDiscoveryLimitations("no_live_bridge_found"),
     });
     expect(connections).toBe(8);
   } finally {

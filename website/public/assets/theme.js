@@ -1,7 +1,5 @@
-// This small, blocking head script applies the theme before the first paint.
 (() => {
   const root = document.documentElement;
-  const system = window.matchMedia("(prefers-color-scheme: dark)");
   const storageKey = "rea-theme";
   const parseChoice = (value) =>
     value === "light" || value === "dark" ? value : null;
@@ -15,17 +13,14 @@
   }
 
   const applyTheme = () => {
-    const theme = choice ?? (system.matches ? "dark" : "light");
+    const theme = choice ?? "dark";
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#1e1e2e" : "#ffffff";
+      theme === "dark" ? "#0b0e11" : "#ffffff";
     window.dispatchEvent(new Event("website-theme-change"));
   };
 
   applyTheme();
-  system.addEventListener("change", () => {
-    if (choice === null) applyTheme();
-  });
   window.addEventListener("storage", (event) => {
     if (
       storage !== null &&
@@ -33,7 +28,6 @@
       (event.key === storageKey || event.key === null)
     ) {
       try {
-        // Another tab may have written a newer choice while this event waited.
         choice = parseChoice(storage.getItem(storageKey));
       } catch {
         return;
@@ -42,9 +36,7 @@
     }
   });
 
-  const initializeToggle = async () => {
-    const button = document.querySelector("[data-theme-toggle]");
-    if (button === null) return;
+  const initializeToggle = async (button) => {
     const { t } = await import("./i18n.js");
     const updateLabel = () => {
       const label =
@@ -65,10 +57,12 @@
       applyTheme();
     });
     updateLabel();
-    button.hidden = false;
   };
   document.addEventListener("DOMContentLoaded", () => {
-    initializeToggle().catch((cause) => {
+    const button = document.querySelector("[data-theme-toggle]");
+    if (button === null) return;
+    initializeToggle(button).catch((cause) => {
+      button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });
   });

@@ -1,5 +1,8 @@
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { z } from "zod";
 import pino from "pino";
 import { expect, it } from "vitest";
@@ -7,11 +10,10 @@ import { expect, it } from "vitest";
 import {
   registerRoutedCommand,
   commandRoute,
-} from "../../../src/cli/contractCommand.js";
+} from "../../../src/cli/routedContractCommand.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 import { absoluteLocalPathStringSchema } from "../../../src/domain/localPath.js";
 
-/** Two synthetic contracts routed by whether the target names an archive. */
 const harness = () => {
   const calls: { route: string; cliOptions: unknown; input: unknown }[] = [];
   const cli = createCommandCli();
@@ -64,14 +66,9 @@ const harness = () => {
   );
   const registered = cliCommand(cli, "probe")?.definition;
   if (registered === undefined) throw new Error("probe was not registered");
-  const execute = Reflect.get(registered, "run") as (
-    value: unknown,
-  ) => Promise<unknown>;
+  const execute = commandPayload(registered);
   const parse = (key: "args" | "options", value: unknown) =>
-    (Reflect.get(registered, key) as { parse(v: unknown): unknown }).parse(
-      value,
-    );
-  // A refused command sets the shared worker's exit status; restore it.
+    registered[key]!.parse(value);
   const invoke = async (
     path: string,
     options: Record<string, unknown> = {},
@@ -86,7 +83,7 @@ const harness = () => {
       process.exitCode = exitCode;
     }
   };
-  const options = Reflect.get(registered, "options") as z.ZodType;
+  const options = registered.options!;
   return { calls, invoke, options };
 };
 
@@ -136,7 +133,6 @@ it("advertises each option's default without supplying it to routing", async () 
     report: { default: "text" },
   });
   expect(schema.properties.mode).not.toHaveProperty("description");
-  // A given option routes the input even when it spells the default.
   const refused = await invoke("/x/program", { report: "text" });
   expect(calls).toEqual([]);
   expect(refused).toMatchObject({
@@ -173,4 +169,62 @@ it("refuses routes that check a shared JSON input differently", () => {
       ],
     ),
   ).toThrow("probe routes check --policy differently");
+});
+
+it("accepts structurally matching shared options and rejects differing constraints or metadata", () => {
+  const cli = createCommandCli();
+  const command = { command: "probe", description: "Probe" };
+  const route = (name: string, extra: z.ZodType) =>
+    commandRoute(
+      {
+        name,
+        inputSchema: z.object({
+          path: absoluteLocalPathStringSchema,
+          flag: z.boolean().optional(),
+          mode: z.enum(["a", "b"]).optional(),
+          extra,
+        }),
+      },
+      {
+        ...command,
+        positionals: ["path"],
+      },
+      async () => ({}),
+      { takes: async () => true, requirement: name },
+    );
+  expect(() =>
+    registerRoutedCommand(
+      cli as unknown as CliInstance,
+      pino({ enabled: false }),
+      command,
+      [
+        route("one_probe", z.string().optional()),
+        route("two_probe", z.string().optional()),
+      ],
+    ),
+  ).not.toThrow();
+
+  expect(() =>
+    registerRoutedCommand(
+      createCommandCli() as unknown as CliInstance,
+      pino({ enabled: false }),
+      command,
+      [
+        route("one_probe", z.string().optional()),
+        route("two_probe", z.string().min(2).optional()),
+      ],
+    ),
+  ).toThrow("probe routes disagree on --extra");
+
+  expect(() =>
+    registerRoutedCommand(
+      createCommandCli() as unknown as CliInstance,
+      pino({ enabled: false }),
+      command,
+      [
+        route("one_probe", z.string().describe("first").optional()),
+        route("two_probe", z.string().describe("second").optional()),
+      ],
+    ),
+  ).toThrow("probe routes disagree on --extra");
 });

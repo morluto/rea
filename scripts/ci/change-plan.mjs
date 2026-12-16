@@ -1,12 +1,13 @@
-import { execFileSync } from "node:child_process";
 import { matchesGlob } from "node:path";
+import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
+import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
 import {
   CI_FLAGS as flags,
   MANUAL_VERIFIERS,
+  AUTOMATIC_VERIFIERS,
   CI_LANES,
   SHARED_BOUNDARY,
-  WINDOWS_EXECUTABLE_SELECTION_INPUTS,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
 
@@ -15,18 +16,17 @@ import { planTestSelection, testShards } from "./test-selection.mjs";
 const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/codeql.yml",
   ".github/workflows/pr-title.yml",
-  ".github/workflows/pr-readiness.yml",
   ".github/workflows/ci-full-pr.yml",
   ".github/workflows/release.yml",
   ".github/workflows/release-recovery.yml",
+  ".github/workflows/release-abandon.yml",
   ".github/workflows/real-ghidra-windows.yml",
   ".github/workflows/sqlite-runtime.yml",
   ".github/workflows/ci-timings.yml",
   ".github/workflows/cache-retention.yml",
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs. The readiness journey
-// analyzes the built C fixture as well as its own applications.
+// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -40,8 +40,17 @@ const FIXTURE_SOURCES = [
 // These reporters affect CI output only; they do not select a host or provider
 // verification lane when changed on their own.
 const PORTABLE_CI_REPORTERS = new Set([
+  "scripts/ci/artifacts.d.mts",
+  "scripts/ci/artifacts.mjs",
+  "scripts/ci/failure-report.d.mts",
+  "scripts/ci/failure-report.mjs",
+  "scripts/ci/github-api.d.mts",
+  "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
+  "scripts/ci/pr-ci-health.d.mts",
+  "scripts/ci/pr-ci-health.mjs",
+  "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
@@ -77,13 +86,83 @@ const STATIC_CODE_ONLY_INPUTS = [
 // and portable tests without changing packaged host behavior.
 const DOCS_AND_CODE_INPUTS = [
   "scripts/check-doc-facts.mjs",
+  "scripts/generate-completion-ledger.mjs",
+  "scripts/lib/completion-ledger-generation.mts",
   "scripts/generate-error-schema.mjs",
+  "scripts/generate-third-party-inventory.mjs",
   "scripts/lib/product-catalog.*",
   "scripts/lib/catalog-core.*",
   "scripts/lib/catalog-cli.*",
 ];
+// Commands the documentation job runs directly or through its npm scripts.
+const DOCS_CHECK_SCRIPTS = [
+  "artifacts:error-schema",
+  "artifacts:managed-evidence",
+  "artifacts:product-catalog",
+  "docs:check",
+  "docs:check:built",
+  "docs:build",
+  "docs:generate",
+  "docs:prepare",
+  "test:local",
+  "verify:docs:routes",
+];
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
+
+const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+// Leave space in the Linux runner's environment for JSON-escaped job outputs
+// and the other lane outputs consumed by the required gate.
+const TYPED_LINT_OUTPUT_MAX_BYTES = 16 * 1024;
+
+const selectTypedLintFiles = (files, listCheckedOutFiles) => {
+  const candidates = files.filter((file) =>
+    TYPED_LINT_FILE_EXTENSION.test(file),
+  );
+  if (!candidates.length) return [];
+  // Deletions still affect lane and test selection. Oxlint only takes files
+  // tracked in the checkout it will check, and owns its own ignore patterns.
+  const checkedOutFiles = new Set(listCheckedOutFiles());
+  const selected = candidates.filter((file) => checkedOutFiles.has(file));
+  return Buffer.byteLength(JSON.stringify(selected)) <=
+    TYPED_LINT_OUTPUT_MAX_BYTES
+    ? selected
+    : null;
+};
+
+/**
+ * The first changed test at `head` that may gate a test to macOS. A deleted
+ * test has nothing to run.
+ */
+const changedTestMayGateDarwin = (repository, head, files) => {
+  const changedTests = files.filter((file) =>
+    /^(src|tests)\/.*\.test\.ts$/u.test(file),
+  );
+  if (changedTests.length === 0) return undefined;
+  const present = new Set(repository.listFiles(head, []));
+  return firstDarwinCandidate(
+    repository,
+    head,
+    changedTests.filter((file) => present.has(file)),
+  );
+};
+
+const firstDarwinCandidate = (repository, revision, files) => {
+  const sources = repository.readFiles(revision, files);
+  for (const [file, source] of sources)
+    if (mayGateTestToDarwin(source)) return file;
+  return undefined;
+};
+
+const owningLanes = (file, namedOnly = false) =>
+  Object.entries(CI_LANES)
+    .filter(([, { paths }]) =>
+      matchesAny(
+        file,
+        namedOnly ? paths.filter((pattern) => !pattern.includes("**")) : paths,
+      ),
+    )
+    .map(([owner]) => owner);
 
 /**
  * Plan the CI lanes for one event. `repository` answers the Git questions the
@@ -96,13 +175,13 @@ const matchesAny = (file, patterns) =>
 export function planChanges(request, repository) {
   const selected = Object.fromEntries(flags.map((flag) => [flag, false]));
   const reasons = [];
-  const full = (reason) => {
-    if (tier === "full") {
-      for (const flag of flags) selected[flag] = true;
-    } else {
-      selected.code = true;
-      selected.runtime = true;
-    }
+  const selectAll = (reason) => {
+    for (const flag of flags) selected[flag] = true;
+    reasons.push(reason);
+  };
+  const selectRuntime = (reason) => {
+    selected.code = true;
+    selected.runtime = true;
     reasons.push(reason);
   };
   function classifyPackage(base, head) {
@@ -120,6 +199,10 @@ export function planChanges(request, repository) {
         tsrs: metadata.devDependencies?.tsrs,
       },
     });
+    const lifecycleChanged = (name) =>
+      [name, `pre${name}`, `post${name}`].some(
+        (key) => beforeScripts?.[key] !== afterScripts?.[key],
+      );
     const compilerScripts = [
       "compile",
       "typecheck",
@@ -128,15 +211,19 @@ export function planChanges(request, repository) {
       "test:prepare",
       "docs:prepare",
       "verify:frida:bindings",
-    ].flatMap((name) => [name, `pre${name}`, `post${name}`]);
+    ];
     selected.package ||=
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
-      compilerScripts.some(
-        (name) => beforeScripts?.[name] !== afterScripts?.[name],
-      );
+      compilerScripts.some(lifecycleChanged);
+    // The metadata fallback selects only code and runtime on fast PRs.
+    selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
+      lifecycleChanged,
+    );
+    selected.readiness ||= lifecycleChanged("verify:readiness");
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
-      full("Package metadata or dependencies changed");
+      selectRuntime("Package metadata or dependencies changed");
       return;
     }
     selected.code = true;
@@ -147,15 +234,19 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      if (/^test:(coverage|mutation):reverse-tools$/.test(script)) {
+      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
       }
-      if (script === "test:python") {
+      if (lifecycleTarget === "test:python") {
         selected.python = true;
         continue;
       }
-      if (script === "test:sqlite" || script === "test:sqlite:run") {
+      if (
+        lifecycleTarget === "test:sqlite" ||
+        lifecycleTarget === "test:sqlite:run"
+      ) {
         selected.sqlite = true;
         continue;
       }
@@ -186,20 +277,12 @@ export function planChanges(request, repository) {
       const simple =
         (!beforeScripts?.[script] || beforeEntry) &&
         (!afterScripts?.[script] || afterEntry);
-      const scriptOwners =
-        simple &&
-        entries.every((entry) =>
-          Object.values(CI_LANES).some(({ paths }) => matchesAny(entry, paths)),
-        )
-          ? Object.entries(CI_LANES)
-              .filter(([, { paths }]) =>
-                entries.some((entry) => matchesAny(entry, paths)),
-              )
-              .map(([owner]) => owner)
-          : [];
-      if (scriptOwners.length)
-        for (const owner of scriptOwners) selected[owner] = true;
-      else full(`Shared or unknown package script: ${script}`);
+      const scriptOwners = simple
+        ? entries.map((entry) => owningLanes(entry))
+        : [];
+      if (scriptOwners.length && scriptOwners.every((owners) => owners.length))
+        for (const owner of scriptOwners.flat()) selected[owner] = true;
+      else selectRuntime(`Shared or unknown package script: ${script}`);
     }
   }
 
@@ -209,23 +292,31 @@ export function planChanges(request, repository) {
   )
     throw new Error(`Unsupported CI event: ${event}`);
   const requestedFull =
-    event === "schedule" || event === "workflow_dispatch" || request.full;
+    (event === "schedule" && !request.scheduleFast) ||
+    event === "workflow_dispatch" ||
+    request.full;
   const tier =
     event === "schedule" && request.skipFull && !request.full
       ? "reused"
-      : requestedFull
-        ? "full"
-        : "fast";
-  /** Select the lanes one changed path owns. */
+      : event === "push" && request.pushWarmOnly && !request.full
+        ? "warm"
+        : requestedFull
+          ? "full"
+          : "fast";
+  /** Select the lanes one changed path owns on the fast tier. */
   const classifyFile = (file, base, head) => {
-    selected.package ||= matchesAny(file, WINDOWS_EXECUTABLE_SELECTION_INPUTS);
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
       if (matchesAny(file, earlyAll ? paths : earlyInputs))
         selected[owner] = true;
-    // The documentation check scans living prose outside docs/ too.
-    if (isLivingProsePath(file)) selected.docs = true;
+    // The documentation check validates living prose and the lockfile inventory.
+    if (
+      isLivingProsePath(file) ||
+      file === "package-lock.json" ||
+      file === "website/locales/languages.json"
+    )
+      selected.docs = true;
     if (file === ".git-blame-ignore-revs") return;
     if (
       file.startsWith("licenses/") ||
@@ -251,6 +342,11 @@ export function planChanges(request, repository) {
         file.startsWith("docs/") &&
         (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) ||
           file.endsWith("/package.json"));
+      // Authored docs copied into a shipped artifact also own package checks.
+      const packaged =
+        file.startsWith("docs/") && matchesAny(file, CI_LANES.package.paths);
+      selected.package ||= packaged;
+      selected.code ||= packaged;
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
@@ -260,7 +356,10 @@ export function planChanges(request, repository) {
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
       return;
     }
-    if (matchesAny(file, MANUAL_VERIFIERS)) {
+    if (
+      matchesAny(file, MANUAL_VERIFIERS) &&
+      !matchesAny(file, AUTOMATIC_VERIFIERS)
+    ) {
       selected.code = true;
       return;
     }
@@ -284,29 +383,20 @@ export function planChanges(request, repository) {
     // it through a `**` directory glob is not. Several naming lanes means the
     // same registration file is listed by many lanes; fast qualification does
     // not fan those out or start the multi-host package matrix.
-    if (tier !== "full" && SHARED_BOUNDARY.test(file)) {
-      selected.code = true;
-      selected.runtime = true;
-      const owners = Object.entries(CI_LANES)
-        .filter(([, { paths }]) =>
-          matchesAny(
-            file,
-            paths.filter((pattern) => !pattern.includes("**")),
-          ),
-        )
-        .map(([owner]) => owner);
+    if (SHARED_BOUNDARY.test(file)) {
+      selectRuntime(`Shared boundary on fast tier: ${file}`);
+      const owners = owningLanes(file, true);
       if (owners.length === 1) selected[owners[0]] = true;
-      reasons.push(`Shared boundary on fast tier: ${file}`);
       return;
     }
-    const owners = Object.entries(CI_LANES)
-      .filter(([, { paths }]) => matchesAny(file, paths))
-      .map(([owner]) => owner);
+    const owners = owningLanes(file);
     for (const owner of owners) selected[owner] = true;
+    // Workflow callers can become invalid when local action inputs or outputs change.
+    selected.workflows ||= /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
     if (
       file.startsWith(".github/workflows/") ||
       file.startsWith(".github/codeql/") ||
-      file === ".github/actionlint.yaml"
+      /^\.github\/actionlint\.ya?ml$/u.test(file)
     ) {
       selected.workflows = true;
       if (GUARDED_WORKFLOWS.has(file) || file.startsWith(".github/codeql/"))
@@ -323,21 +413,15 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) {
-      selected.fixtures = true;
-      selected.readiness = true;
-    }
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
     if (file.startsWith("tests/")) return;
-    if (SHARED_BOUNDARY.test(file)) {
-      full(`Shared boundary: ${file}`);
-    } else if (owners.length) {
+    if (owners.length) {
       if (file.startsWith("src/") || file.startsWith("bridge/"))
         selected.runtime = true;
     } else if (/^(src|bridge)\//.test(file)) {
       // Unowned runtime sources keep the Linux x64 installed-package baseline;
       // full qualification retains every native host.
-      selected.runtime = true;
-      reasons.push(`Unowned runtime source: ${file}`);
+      selectRuntime(`Unowned runtime source: ${file}`);
     } else if (
       file.startsWith(".agents/skills/") ||
       file.startsWith(".cursor-plugin/skills/")
@@ -345,17 +429,23 @@ export function planChanges(request, repository) {
       selected.runtime = true;
       selected.docs = true;
     } else {
-      full(`Unclassified input: ${file}`);
+      selectRuntime(`Unclassified input: ${file}`);
     }
   };
   let files = [];
+  let appleFromTestGates = false;
   if (tier === "reused") {
     reasons.push(
-      "Recent exact-SHA full qualification reused; no fresh provider observation",
+      "Recent exact-SHA qualification reused; no fresh provider observation",
+    );
+  } else if (tier === "warm") {
+    selected.code = true;
+    reasons.push(
+      "Main push warms shared static and build caches; scheduled fast sweeps verify full suites",
     );
   } else if (tier === "full") {
-    full("Full baseline requested by event or ci:full label");
-  } else if (event === "pull_request" || event === "push") {
+    selectAll("Full baseline requested by event or ci:full label");
+  } else {
     const { head } = request;
     let base;
     if (event === "pull_request") {
@@ -366,25 +456,62 @@ export function planChanges(request, repository) {
       try {
         if (!candidate || !/^[0-9a-f]{40}$/i.test(candidate))
           throw new Error(
-            baselineReason || "No valid successful push baseline was found",
+            baselineReason || "No valid successful baseline was found",
           );
         if (!repository.isAncestor(candidate, head))
-          throw new Error("Push baseline is not an ancestor");
+          throw new Error("Baseline is not an ancestor");
         base = candidate;
       } catch {
-        full(
-          baselineReason ||
-            "No valid successful push baseline ancestor; selecting all lanes",
-        );
+        if (event === "schedule") {
+          // A scheduled fast sweep advances the verified schedule baseline.
+          // Without a proven ancestor, select every canonical lane rather than
+          // only code + runtime so changed providers cannot be skipped.
+          selectAll(
+            baselineReason ||
+              "No valid successful scheduled baseline ancestor; selecting all lanes",
+          );
+        } else {
+          selectRuntime(
+            baselineReason ||
+              "No valid successful baseline ancestor; selecting all lanes",
+          );
+        }
       }
     }
     if (base) {
       // Disable rename detection so both the removed and added paths participate.
       files = repository.changedFiles(base, head);
-      for (const file of files) classifyFile(file, base, head);
+      const commentsOnly =
+        event === "pull_request" &&
+        request.commentMerge &&
+        verifiedCommentRemovals(
+          repository,
+          request.base,
+          request.commentMerge,
+          files,
+        );
+      if (commentsOnly)
+        reasons.push("Verified standalone TypeScript comment removals");
+      else for (const file of files) classifyFile(file, base, head);
+      // Linux lanes skip a test gated to macOS, so a change to one runs the
+      // macOS lane that does.
+      const gated =
+        commentsOnly || selected.apple
+          ? undefined
+          : changedTestMayGateDarwin(repository, head, files);
+      if (gated !== undefined) {
+        selected.apple = true;
+        appleFromTestGates = true;
+        reasons.push(`Changed test may be gated to macOS: ${gated}`);
+      }
     }
+    // Scheduled fast sweeps always execute the complete portable suite and
+    // refresh test-timings-fast, even when only prose changed since the ancestor.
+    if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
+  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
+  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -401,6 +528,9 @@ export function planChanges(request, repository) {
         ]
       : [linux],
   };
+  let checkedOutFiles;
+  const listCheckedOutFiles = () =>
+    (checkedOutFiles ??= repository.listFiles("HEAD", []));
   const testSelection = planTestSelection({
     files,
     event,
@@ -409,10 +539,24 @@ export function planChanges(request, repository) {
     // The checked-out revision is the one whose tests run. Script and
     // configuration files are listed so shared script modules can be traced.
     snapshot: {
-      list: () => repository.listFiles("HEAD", []),
+      list: listCheckedOutFiles,
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
+  // A portable sibling can pass on Linux while a selected macOS test never
+  // runs. Let the build confirm any candidate in the selected snapshot.
+  if (!selected.apple && testSelection.mode === "selected") {
+    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
+    if (gated !== undefined) {
+      selected.apple = true;
+      appleFromTestGates = true;
+      reasons.push(`Selected test may be gated to macOS: ${gated}`);
+    }
+  }
+  const typedLintFiles =
+    event === "pull_request" && tier === "fast" && selected.code
+      ? selectTypedLintFiles(files, listCheckedOutFiles)
+      : [];
   return {
     ...selected,
     tier,
@@ -420,59 +564,16 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    // Only refine a text match when the snapshot the build will parse covers
+    // every changed test. Explicit Apple scopes and broad plans keep the lane.
+    confirmAppleTests:
+      appleFromTestGates &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          !path.endsWith(".test.ts") || testSelection.files.includes(path),
+      ),
     testShards: testShards(tier, testSelection),
+    typedLintFiles,
   };
 }
-
-/** Answer the plan's Git questions from the repository in `cwd`. */
-export const gitRepository = (cwd = process.cwd()) => {
-  const git = (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
-  return {
-    mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], {
-          cwd,
-          stdio: "ignore",
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    // Disable rename detection so both the removed and added paths participate.
-    changedFiles: (base, head) =>
-      git("diff", "--name-only", "--no-renames", "-z", base, head)
-        .split("\0")
-        .filter(Boolean),
-    readFile: (revision, path) => git("show", `${revision}:${path}`),
-    listFiles: (revision, directories) =>
-      git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
-        .split("\0")
-        .filter(Boolean),
-    // One batch process reads every requested blob.
-    readFiles: (revision, paths) => {
-      const output = execFileSync("git", ["cat-file", "--batch"], {
-        cwd,
-        input: paths.map((path) => `${revision}:${path}\n`).join(""),
-        maxBuffer: 512 * 1024 * 1024,
-      });
-      const contents = new Map();
-      let offset = 0;
-      for (const path of paths) {
-        const end = output.indexOf(10, offset);
-        const [, type, size] = output.toString("utf8", offset, end).split(" ");
-        if (type !== "blob")
-          throw new Error(`Git could not read ${revision}:${path}`);
-        const start = end + 1;
-        contents.set(
-          path,
-          output.toString("utf8", start, start + Number(size)),
-        );
-        offset = start + Number(size) + 1;
-      }
-      return contents;
-    },
-  };
-};

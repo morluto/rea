@@ -1,3 +1,8 @@
+import {
+  fileStatStamp,
+  sameFileStatStamp,
+  type FileStatStamp,
+} from "../filesystem/FileStatStamp.js";
 import type { ProcessInspectionFailure } from "../process/ProcessInspectionCleanup.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -5,6 +10,7 @@ import { processInspectionFailure } from "./OwnedCommandCleanup.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 
 import { err, ok, type Result } from "../domain/result.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -29,11 +35,6 @@ import {
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { isAbortOf } from "../process/SignalAbort.js";
 
-/**
- * Failure diagnostics keep only an excerpt of each stream. Successful
- * analysis needs complete output, but a failed command's error would
- * otherwise repeat up to the whole output budget to the caller.
- */
 export const NATIVE_FAILURE_DIAGNOSTIC_BYTES = 64 * 1024;
 
 export interface NativeCommandCapture {
@@ -51,9 +52,7 @@ export interface NativeCommandCapture {
   readonly signal: string | null;
 }
 
-/** Native command failure with retained partial output and cleanup status. */
 export class NativeCommandFailure extends Error {
-  /** Caller-owned cancellation fact retained separately from the physical cause. */
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly cleanupOwner: ProviderProcessSupervisor | undefined;
   readonly cleanupFailures: readonly NativeCommandCleanupFailure[];
@@ -92,21 +91,14 @@ export class NativeCommandFailure extends Error {
   }
 }
 
-/** Named cleanup ownership carried alongside the ordinary error cause. */
 interface NativeCommandFailureOptions extends ErrorOptions {
-  /** Exact opaque reason recorded by the cancellation-owning boundary. */
   readonly cancellation?: { readonly reason: unknown };
-  /** Typed owner retained when command process cleanup was incomplete. */
   readonly cleanupOwner?: ProviderProcessSupervisor;
-  /** All owners still incomplete after a preflight retry blocked this command. */
   readonly cleanupFailures?: readonly NativeCommandCleanupFailure[];
-  /** Exact cleanup error resolved only by a successful retry of its owner. */
   readonly cleanupMarker?: ProviderCleanupError;
-  /** Host-side reason the command could not be supervised, such as a missing ownership helper compiler. */
   readonly detail?: string;
 }
 
-/** One failed cleanup attempt; the runner retains `owner` until it is verified stopped. */
 export interface NativeCommandCleanupFailure {
   readonly owner: ProviderProcessSupervisor;
   readonly reason: string;
@@ -114,7 +106,6 @@ export interface NativeCommandCleanupFailure {
   readonly marker?: ProviderCleanupError;
 }
 
-/** Partial output and lifecycle details retained when a native command fails. */
 interface NativeCommandFailureCapture {
   readonly stdout: string;
   readonly stderr: string;
@@ -125,11 +116,9 @@ interface NativeCommandFailureCapture {
   readonly truncated: boolean;
 }
 
-/** Cancellation and exit handling for one allowlisted native command. */
 export interface NativeCommandOptions {
   readonly signal?: AbortSignal;
   readonly acceptNonZero?: boolean;
-  /** Selected wall clock; omitted uses `DEFAULT_NATIVE_COMMAND_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
 }
 
@@ -139,25 +128,20 @@ export interface NativeCommandRunner {
     arguments_: readonly string[],
     options: NativeCommandOptions,
   ): Promise<Result<NativeCommandCapture, NativeCommandFailure>>;
-  /** Retry only owners from completed commands whose cleanup was incomplete. */
   retryCleanup?(): Promise<readonly NativeCommandCleanupFailure[]>;
 }
 
-/** Optional launch seam for production-boundary lifecycle verification. */
 export type NativeCommandLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** Resolve one native tool's selected invocation and prelaunch file identity. */
 type NativeToolResolver = (
   tool: string,
   signal?: AbortSignal,
   launcher?: NativeCommandLauncher,
-  /** Selected command deadline. Omitted uses `DEFAULT_NATIVE_COMMAND_TIMEOUT_MS`. */
   timeoutMs?: number,
 ) => Promise<Result<ResolvedTool, NativeCommandFailure>>;
 
-/** Run allowlisted Xcode tools directly without a shell. */
 export class XcrunCommandRunner implements NativeCommandRunner {
   private readonly environment: NodeJS.ProcessEnv;
   readonly #cleanupMarkers = new Map<
@@ -165,6 +149,14 @@ export class XcrunCommandRunner implements NativeCommandRunner {
     ProviderCleanupError
   >();
   #cleanupAttempt: Promise<readonly NativeCommandCleanupFailure[]> | undefined;
+  readonly #digests = new Map<
+    string,
+    {
+      readonly path: string;
+      readonly stamp: FileStatStamp;
+      readonly sha256: string;
+    }
+  >();
   constructor(
     environment: Readonly<NodeJS.ProcessEnv>,
     private readonly resolveTool: NativeToolResolver = (
@@ -172,7 +164,15 @@ export class XcrunCommandRunner implements NativeCommandRunner {
       signal,
       launcher,
       timeoutMs,
-    ) => resolveXcrunTool(tool, this.environment, signal, launcher, timeoutMs),
+    ) =>
+      resolveXcrunTool(
+        tool,
+        this.environment,
+        signal,
+        launcher,
+        timeoutMs,
+        (path, signal) => this.#digestTool(tool, path, signal),
+      ),
     private readonly launcher?: NativeCommandLauncher,
   ) {
     this.environment = snapshotEnvironment(environment, HOST_PLATFORM.platform);
@@ -190,7 +190,35 @@ export class XcrunCommandRunner implements NativeCommandRunner {
     return this.#runAfterCleanup(tool, arguments_, options);
   }
 
-  /** Retry every retained owner; a failed retry prevents another command launch. */
+  async #digestTool(
+    tool: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const before = await statExecutable(path);
+    const cached = this.#digests.get(tool);
+    if (
+      signal?.aborted !== true &&
+      before !== undefined &&
+      cached?.path === path &&
+      sameFileStatStamp(cached.stamp, before)
+    )
+      return cached.sha256;
+
+    this.#digests.delete(tool);
+    const sha256 = await hashFile(path, signal);
+    if (before !== undefined) {
+      const after = await statExecutable(path);
+      if (
+        signal?.aborted !== true &&
+        after !== undefined &&
+        sameFileStatStamp(before, after)
+      )
+        this.#digests.set(tool, { path, stamp: after, sha256 });
+    }
+    return sha256;
+  }
+
   retryCleanup(): Promise<readonly NativeCommandCleanupFailure[]> {
     if (this.#cleanupMarkers.size === 0) return Promise.resolve([]);
     if (this.#cleanupAttempt !== undefined) return this.#cleanupAttempt;
@@ -247,7 +275,6 @@ export class XcrunCommandRunner implements NativeCommandRunner {
         if (stopped.status === "not-owned") {
           reason = "native command ownership remains unresolved";
         } else if (stopped.status !== "incomplete") {
-          // The marker reads the supervisor's release of this stop.
           this.#cleanupMarkers.delete(owner);
           continue;
         } else
@@ -347,7 +374,6 @@ const commandCleanupFailure = (
     [...new Set(failures.flatMap(({ resources }) => resources))],
   );
 
-/** Selected invocation and physical executable identity sampled during resolution. */
 export interface ResolvedTool extends ArtifactCommandPath {
   readonly sha256: string;
 }
@@ -365,13 +391,25 @@ const ALLOWED_TOOLS = new Set([
   "vtool",
 ]);
 
-/** Locate an Xcode tool through `xcrun --find` and sample its executable digest. */
+const statExecutable = async (
+  filePath: string,
+): Promise<FileStatStamp | undefined> => {
+  try {
+    const info = await stat(filePath, { bigint: true });
+    if (!info.isFile()) return undefined;
+    return fileStatStamp(info);
+  } catch {
+    return undefined;
+  }
+};
+
 export const resolveXcrunTool = async (
   tool: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
   launcher?: NativeCommandLauncher,
   timeoutMs?: number,
+  digest: (path: string, signal?: AbortSignal) => Promise<string> = hashFile,
 ): Promise<Result<ResolvedTool, NativeCommandFailure>> => {
   const found = await captureProcess(
     "/usr/bin/xcrun",
@@ -442,7 +480,7 @@ export const resolveXcrunTool = async (
     const selected = await selectArtifactCommandPath(candidate, signal);
     return ok({
       ...selected,
-      sha256: await hashFile(selected.resolvedPath, signal),
+      sha256: await digest(selected.resolvedPath, signal),
     });
   } catch (cause: unknown) {
     const capture = failureCapture(found.value, false);
@@ -479,7 +517,6 @@ type ProcessCapture = Omit<
   | "arguments"
 >;
 
-/** Bound one command's output for failure diagnostics, keeping observed byte totals. */
 export const failureCapture = (
   capture: ProcessCapture,
   truncated: boolean,
@@ -495,7 +532,6 @@ export const failureCapture = (
   return {
     stdout: stdout.text,
     stderr: stderr.text,
-    // Byte counts stay the observed totals, not the excerpt lengths.
     stdoutBytes: capture.stdoutBytes,
     stderrBytes: capture.stderrBytes,
     exitCode: capture.exitCode,

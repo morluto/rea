@@ -1,6 +1,5 @@
 import {
   access,
-  mkdtemp,
   readFile,
   rm,
   writeFile,
@@ -10,9 +9,9 @@ import {
 } from "node:fs/promises";
 import { ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { z } from "zod";
 
 import {
@@ -47,6 +46,7 @@ import {
   nativeMachoTarget,
   nativeResolvedToolFixture,
 } from "../../../fixtures/nativeCommands.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 const EVENT = {
   sequence: 0,
@@ -174,10 +174,9 @@ const fixtureTracer = (
       if (configPath === undefined)
         throw new Error("fake LLDB launcher was not called");
       const root = dirname(configPath);
-      if (outcome === "cancelled") await expect(access(root)).rejects.toThrow();
+      if (outcome === "cancelled")
+        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
       else {
-        // The simulated launcher reported incomplete cleanup without returning
-        // its process owner. That absence cannot establish completion.
         await expect(access(root)).resolves.toBeUndefined();
         onTestFinished(async () => {
           await rm(root, { recursive: true, force: true });
@@ -454,8 +453,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
     const targetUncertain = phase.startsWith("target-");
     const groupFailure = phase.startsWith("group-");
     const captureFailure = phase === "group-capture-failure";
-    // This handle is never spawned. The production supervisor owns only the
-    // synthetic launcher's injected cleanup receipt, not an OS process.
     const child = new ChildProcess();
     const cleanup = vi.fn(async () =>
       releaseGroup
@@ -551,7 +548,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
         outcome: completed.outcome,
         exit_status: completed.exit_status,
         exit_description: completed.exit_description,
-        // Producer termination does not establish independent host cleanup.
         terminated: !targetUncertain,
         elapsed_ms: completed.elapsed_ms,
         stdout: captureFailure ? null : stdout,
@@ -587,8 +583,6 @@ describe("LLDB completed trace retention after process cleanup", () => {
       releaseGroup = true;
       await tracer.close();
       supervisor.dispose();
-      // No target was launched; only the synthetic unknown-target fixture
-      // needs test-owned removal after proving production retains ownership.
       if (runtime !== undefined)
         await rm(runtime, { recursive: true, force: true });
     }
@@ -655,7 +649,6 @@ describe("LLDB cleanup without a validated completed trace", () => {
         );
         expect((await tracer.close()).ok).toBe(false);
       } finally {
-        // The launcher never created a target; remove only its synthetic files.
         if (runtime !== undefined)
           await rm(runtime, { recursive: true, force: true });
       }
@@ -823,8 +816,8 @@ describe("LLDB primary outcome during owned process cleanup", () => {
     .each(["caller cancellation", "deadline timeout"] as const)(
     "preserves a physical bridge failure and no-target proof when %s arrives during successful process cleanup",
     async (interruption) => {
-      const fixtureRoot = await mkdtemp(
-        join(tmpdir(), "rea-lldb-primary-outcome-"),
+      const fixtureRoot = await createTestTempDirectory(
+        "rea-lldb-primary-outcome-",
       );
       const fakeLldb = join(fixtureRoot, "fake-lldb");
       await writeFile(
@@ -901,7 +894,6 @@ describe("LLDB primary outcome during owned process cleanup", () => {
         stopSpy.mockRestore();
         deadlineSpy?.mockRestore();
         await tracer.close();
-        await rm(fixtureRoot, { recursive: true, force: true });
       }
     },
   );
@@ -911,8 +903,8 @@ describe("LLDB process exit while output is still open", () => {
   it.skipIf(process.platform === "win32")(
     "keeps a nonzero leader exit observed before cancellation while inherited output is still open",
     async () => {
-      const fixtureRoot = await mkdtemp(
-        join(tmpdir(), "rea-lldb-exit-before-cancel-"),
+      const fixtureRoot = await createTestTempDirectory(
+        "rea-lldb-exit-before-cancel-",
       );
       const fakeLldb = join(fixtureRoot, "fake-lldb");
       await writeFile(
@@ -981,18 +973,13 @@ describe("LLDB process exit while output is still open", () => {
         drainSpy.mockRestore();
         stopSpy.mockRestore();
         await tracer.close();
-        await rm(fixtureRoot, { recursive: true, force: true });
       }
     },
   );
 });
 
-/**
- * A fake LLDB that publishes its bridge result and exits 0, as `lldb --batch`
- * does after rea_trace, while an inherited child keeps its output open.
- */
 const publishedResultLldb = async (result: string) => {
-  const fixtureRoot = await mkdtemp(join(tmpdir(), "rea-lldb-published-"));
+  const fixtureRoot = await createTestTempDirectory("rea-lldb-published-");
   const fakeLldb = join(fixtureRoot, "fake-lldb");
   await writeFile(
     fakeLldb,
@@ -1024,7 +1011,6 @@ const publishedResults = {
 const provesTargetGone = (published: keyof typeof publishedResults) =>
   published === "no target created" || published === "target exit observed";
 
-/** Interrupt once, after the LLDB leader exited while inherited output is open. */
 const interruptAfterLeaderExit = (interrupt: () => void) => {
   let interrupted = false;
   const originalWait = ProviderProcessSupervisor.prototype.waitForOutputClose;
@@ -1109,7 +1095,6 @@ describe("LLDB target proof published before interruption", () => {
               expect((await tracer.close()).ok).toBe(true);
               return;
             }
-            // Without an explicit producer proof, a missing PID stays ambiguous.
             expect(result.error.cleanupIncomplete).toBe(true);
             expect(result.error.cleanupResources).toContain(
               "native-target:unknown",
@@ -1131,7 +1116,6 @@ describe("LLDB target proof published before interruption", () => {
             deadlineSpy?.mockRestore();
             if (retainedRoot !== undefined)
               await rm(retainedRoot, { recursive: true, force: true });
-            await rm(fixtureRoot, { recursive: true, force: true });
           }
         },
       );
@@ -1183,13 +1167,12 @@ describe("LLDB target proof read by cleanup retry", () => {
           );
           expect(retainedRoot).toBeDefined();
 
-          // The first pass could not read the result while LLDB was unstopped.
           const close = await tracer.close();
           expect(stops).toBe(2);
           if (published === "no target created") {
             expect(close.ok).toBe(true);
             expect(result.error.cleanupIncomplete).toBe(false);
-            await expect(access(retainedRoot ?? "")).rejects.toThrow();
+            await expectRemoved(retainedRoot);
             return;
           }
           expect(close.ok).toBe(false);
@@ -1205,15 +1188,14 @@ describe("LLDB target proof read by cleanup retry", () => {
           stopSpy.mockRestore();
           if (retainedRoot !== undefined)
             await rm(retainedRoot, { recursive: true, force: true });
-          await rm(fixtureRoot, { recursive: true, force: true });
         }
       },
     );
 });
 
 const completedOutputCloseFixture = async () => {
-  const fixtureRoot = await mkdtemp(
-    join(tmpdir(), "rea-lldb-complete-output-"),
+  const fixtureRoot = await createTestTempDirectory(
+    "rea-lldb-complete-output-",
   );
   const fakeLldb = join(fixtureRoot, "fake-lldb");
   const completedPidPath = join(fixtureRoot, "completed-target.pid");
@@ -1332,7 +1314,6 @@ describe("LLDB process exit at output-close loop completion", () => {
         } finally {
           waitSpy.mockRestore();
           expect((await tracer.close()).ok).toBe(true);
-          await rm(fixture.fixtureRoot, { recursive: true, force: true });
         }
       },
     );
@@ -1340,8 +1321,8 @@ describe("LLDB process exit at output-close loop completion", () => {
   it.skipIf(process.platform === "win32")(
     "keeps a nonzero exit when output closure and cancellation meet at loop exit",
     async () => {
-      const fixtureRoot = await mkdtemp(
-        join(tmpdir(), "rea-lldb-closed-output-cancel-"),
+      const fixtureRoot = await createTestTempDirectory(
+        "rea-lldb-closed-output-cancel-",
       );
       const fakeLldb = join(fixtureRoot, "fake-lldb");
       await writeFile(
@@ -1407,7 +1388,6 @@ describe("LLDB process exit at output-close loop completion", () => {
         waitSpy.mockRestore();
         stopSpy.mockRestore();
         await tracer.close();
-        await rm(fixtureRoot, { recursive: true, force: true });
       }
     },
   );
@@ -1471,8 +1451,8 @@ describe("LLDB work budget elapsing during process cleanup", () => {
     .each(["confirmed", "unconfirmed"] as const)(
     "keeps the completed trace when the budget elapses during %s process cleanup",
     async (cleanup) => {
-      const fixtureRoot = await mkdtemp(
-        join(tmpdir(), "rea-lldb-cleanup-deadline-"),
+      const fixtureRoot = await createTestTempDirectory(
+        "rea-lldb-cleanup-deadline-",
       );
       const fakeLldb = join(fixtureRoot, "fake-lldb");
       const observation = `${JSON.stringify({ kind: "event", event: EVENT })}\n`;
@@ -1484,8 +1464,6 @@ describe("LLDB work budget elapsing during process cleanup", () => {
           `const command = process.argv.at(-1);`,
           `if (!command?.startsWith("rea_trace ")) process.exit(91);`,
           `const config = JSON.parse(fs.readFileSync(command.slice("rea_trace ".length), "utf8"));`,
-          // This process stands in for the target; it has exited by the
-          // time the tracer proves target termination.
           `fs.writeFileSync(config.pid_path, String(process.pid));`,
           `fs.writeFileSync(config.observation_path, ${JSON.stringify(observation)});`,
           `fs.writeFileSync(config.stdout_capture_path, "");`,
@@ -1496,7 +1474,6 @@ describe("LLDB work budget elapsing during process cleanup", () => {
         ].join("\n"),
         { mode: 0o700 },
       );
-      // The work budget is live until process cleanup starts, then elapsed.
       let stopping = false;
       const deadlineSpy = vi
         .spyOn(ProviderStartupDeadline.prototype, "interruption", "get")
@@ -1541,7 +1518,6 @@ describe("LLDB work budget elapsing during process cleanup", () => {
         stopSpy.mockRestore();
         deadlineSpy.mockRestore();
         await tracer.close();
-        await rm(fixtureRoot, { recursive: true, force: true });
       }
     },
   );
@@ -1657,7 +1633,9 @@ describe("LLDB pre-target phase proof", () => {
       "evidence_integrity_mismatch",
     );
     if (firstRuntime === undefined) throw new Error("LLDB was not launched");
-    await expect(access(firstRuntime)).rejects.toThrow();
+    await expect(access(firstRuntime)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const retried = await tracer.trace(request);
     expect(launches).toBe(2);
@@ -1706,7 +1684,9 @@ describe("LLDB retains ambiguous target ownership", () => {
     expect(result.error.cleanup).toBeUndefined();
     expect(configPath).toBeDefined();
     if (configPath !== undefined)
-      await expect(access(dirname(configPath))).rejects.toThrow();
+      await expect(access(dirname(configPath))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   });
 
   it("keeps a post-target integrity rejection unresolved when its PID is missing", async () => {
@@ -1896,7 +1876,6 @@ it("retains journal descriptor cleanup after a cancelled run instead of removing
   });
 });
 
-/** Write the complete producer facts used by readback ownership controls. */
 const writeReadbackFixture = async (
   config: z.infer<typeof configSchema>,
   stdout: string,

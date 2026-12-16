@@ -43,25 +43,89 @@ import { readFile, readdir } from "node:fs/promises";
  */
 /** @typedef {{ readonly pid: number; readonly parentPid: number; readonly processGroupId: number }} ProcessMember */
 
-/** @type {VerifierRunStart | undefined} */
+/** @type {{ readonly report: VerifierRunStart, readonly processRunId: string } | undefined} */
 let activeVerifierRun;
 
 /**
- * Allocate one verifier identity before work and propagate it to child processes.
+ * Allocate one verifier report identity before work and propagate a process token.
+ * A verifier launched as an owned command can retain its caller's process token
+ * so its descendants remain attributable during interruption and cleanup.
+ * @param {{ readonly inheritProcessRunId?: boolean }} [options]
  * @returns {VerifierRunStart}
  */
-export const createVerifierRun = () => {
-  if (activeVerifierRun !== undefined) {
-    process.env.REA_PROCESS_RUN_ID = activeVerifierRun.run_id;
-    return activeVerifierRun;
+export const createVerifierRun = (options = {}) => {
+  if (activeVerifierRun === undefined) {
+    const report = Object.freeze({
+      run_id: randomUUID(),
+      verifier_pid: process.pid,
+      parent_pid: process.ppid,
+    });
+    const inherited = options.inheritProcessRunId
+      ? process.env.REA_PROCESS_RUN_ID
+      : undefined;
+    activeVerifierRun = { report, processRunId: inherited || report.run_id };
   }
-  activeVerifierRun = Object.freeze({
-    run_id: randomUUID(),
-    verifier_pid: process.pid,
-    parent_pid: process.ppid,
-  });
-  process.env.REA_PROCESS_RUN_ID = activeVerifierRun.run_id;
-  return activeVerifierRun;
+  process.env.REA_PROCESS_RUN_ID = activeVerifierRun.processRunId;
+  return activeVerifierRun.report;
+};
+
+/**
+ * Record verifier phase facts and rethrow failed operations after recording them.
+ * @param {{ name: string, status: "verified" | "failed", elapsed_ms: number }[]} phases
+ * @returns {(name: string, operation: () => Promise<object | void>) => Promise<void>}
+ */
+export const createVerifierPhaseRecorder =
+  (phases) => async (name, operation) => {
+    const start = performance.now();
+    try {
+      const facts = await operation();
+      phases.push({
+        name,
+        status: "verified",
+        elapsed_ms: Math.round(performance.now() - start),
+        ...facts,
+      });
+    } catch (cause) {
+      phases.push({
+        name,
+        status: "failed",
+        elapsed_ms: Math.round(performance.now() - start),
+      });
+      throw cause;
+    }
+  };
+
+/**
+ * Time sequential verifier phases with a monotonic clock.
+ * @param {() => number} [now]
+ */
+export const createVerifierPhaseTimings = (now = () => performance.now()) => {
+  /** @type {{ phase: string, duration_ms: number, status: "completed" | "failed" }[]} */
+  const timings = [];
+  /** @type {{ phase: string, started: number } | undefined} */
+  let active;
+
+  /** @param {"completed" | "failed"} [status] */
+  const finish = (status = "completed", ended = now()) => {
+    if (active === undefined) return;
+    timings.push({
+      phase: active.phase,
+      duration_ms: Math.round(ended - active.started),
+      status,
+    });
+    active = undefined;
+  };
+
+  return {
+    /** @param {string} phase */
+    begin(phase) {
+      const started = now();
+      finish("completed", started);
+      active = { phase, started };
+    },
+    finish,
+    snapshot: () => [...timings],
+  };
 };
 
 /**
@@ -91,6 +155,129 @@ export const assertVerifierCleanupComplete = (processLineage) => {
     );
   if (processLineage.descendants.length !== 0)
     throw new Error("Owned descendants survived verifier cleanup");
+};
+
+/**
+ * @typedef {{
+ *   readonly run: VerifierRunStart;
+ *   readonly workspaceFixture: import("./verifier-fixture.mjs").VerifierFixture;
+ *   readonly closeCommands: () => Promise<void>;
+ *   readonly primaryFailure: unknown;
+ *   readonly label: string;
+ *   readonly lineageWorkspace?: "workspace" | "diagnostic workspace";
+ * }} VerifierCommandCleanupOptions
+ */
+
+/**
+ * Close commands and verify lineage before the caller's remaining release
+ * checks. Invoke the continuation without introducing another await.
+ * @param {VerifierCommandCleanupOptions} options
+ * @param {(completed: VerifierRun) => Promise<VerifierRun>} complete
+ * @returns {Promise<VerifierRun>}
+ */
+export const completeVerifierCommandCleanup = async (
+  {
+    run,
+    workspaceFixture,
+    closeCommands,
+    primaryFailure,
+    label,
+    lineageWorkspace = "diagnostic workspace",
+  },
+  complete,
+) => {
+  const workspace = workspaceFixture.path;
+  let cleanupFailure;
+  try {
+    await workspaceFixture.closeEarly([closeCommands]);
+  } catch (cause) {
+    cleanupFailure = cause;
+  }
+  if (cleanupFailure !== undefined)
+    throw workspaceFixture.retainedError(
+      `${label} command cleanup failed; retained diagnostic workspace: ${workspace}`,
+      {
+        cause:
+          primaryFailure === undefined
+            ? cleanupFailure
+            : new AggregateError(
+                [primaryFailure, cleanupFailure],
+                `${label} verification and command cleanup both failed`,
+              ),
+      },
+    );
+  const completed = await completeVerifierRun(run);
+  try {
+    assertVerifierCleanupComplete(completed.process_lineage);
+  } catch (cause) {
+    throw workspaceFixture.retainedError(
+      `Cleanup unverified; retained ${lineageWorkspace}: ${workspace}`,
+      {
+        cause:
+          primaryFailure === undefined
+            ? cause
+            : new AggregateError(
+                [primaryFailure, cause],
+                `${label} verification failed and cleanup was unverified`,
+              ),
+      },
+    );
+  }
+  return complete(completed);
+};
+
+/**
+ * Finish a fixture run only after the command owner and its
+ * process lineage have cleared. A failed stage retains the diagnostic fixture.
+ * @param {VerifierCommandCleanupOptions & {
+ *   readonly commandInterruption?: {
+ *     readonly reason: () => unknown;
+ *     readonly retainWorkspaceIfInterrupted: (fixture: import("./verifier-fixture.mjs").VerifierFixture) => void;
+ *     readonly finish: () => unknown;
+ *   };
+ *   readonly commandLabel?: string;
+ * }} options
+ * @returns {Promise<VerifierRun>}
+ */
+export const finalizeVerifierFixtureRun = async ({
+  run,
+  workspaceFixture,
+  closeCommands,
+  commandInterruption,
+  primaryFailure,
+  label,
+  commandLabel = label,
+  lineageWorkspace,
+}) => {
+  const workspace = workspaceFixture.path;
+  return completeVerifierCommandCleanup(
+    {
+      run,
+      workspaceFixture,
+      closeCommands,
+      primaryFailure,
+      label: commandLabel,
+      ...(lineageWorkspace === undefined ? {} : { lineageWorkspace }),
+    },
+    async (completed) => {
+      if (primaryFailure !== undefined)
+        throw workspaceFixture.retainedError(
+          `${label} verification failed; retained workspace: ${workspace}`,
+          { cause: primaryFailure },
+        );
+      const interrupted = commandInterruption?.reason();
+      if (interrupted !== undefined)
+        throw workspaceFixture.retainedError(
+          `${label} verification interrupted; retained diagnostic workspace: ${workspace}`,
+          { cause: interrupted },
+        );
+      commandInterruption?.retainWorkspaceIfInterrupted(workspaceFixture);
+      await workspaceFixture.release();
+      const releaseInterrupted = commandInterruption?.finish();
+      if (releaseInterrupted !== undefined) throw releaseInterrupted;
+      return completed;
+    },
+  );
 };
 
 /**
@@ -127,6 +314,10 @@ const observeVerifierLineage = async (run, observedAt) => {
       members.filter(({ pid }) => pid !== observerPid),
       run.verifier_pid,
     );
+    const expectedProcessRunId =
+      activeVerifierRun?.report === run
+        ? activeVerifierRun.processRunId
+        : run.run_id;
     for (const member of descendants) {
       let memberRunId;
       try {
@@ -139,7 +330,7 @@ const observeVerifierLineage = async (run, observedAt) => {
           `descendant ${String(member.pid)} environment was unreadable`,
         );
       }
-      if (memberRunId !== run.run_id)
+      if (memberRunId !== expectedProcessRunId)
         return unavailableLineage(
           run,
           observedAt,
@@ -193,7 +384,14 @@ const processSnapshot = async () => {
   return posixProcessSnapshot();
 };
 
+/** @type {Promise<typeof import("../../src/process/LinuxProcessStat.js")> | undefined} */
+let linuxStatParser;
+
 const linuxProcessSnapshot = async () => {
+  linuxStatParser ??= import(
+    new URL("../../src/process/LinuxProcessStat.ts", import.meta.url).href
+  );
+  const { parseLinuxProcessStat } = await linuxStatParser;
   const entries = await readdir("/proc", { withFileTypes: true });
   /** @type {ProcessMember[]} */
   const members = [];
@@ -201,13 +399,16 @@ const linuxProcessSnapshot = async () => {
     if (!entry.isDirectory() || !/^\d+$/u.test(entry.name)) continue;
     try {
       const stat = await readFile(`/proc/${entry.name}/stat`, "utf8");
-      const match = /^\d+ \(.*\) (\S) (\d+) (\d+) /u.exec(stat);
-      if (match === null || match[1] === "Z") continue;
-      members.push({
-        pid: Number(entry.name),
-        parentPid: Number(match[2]),
-        processGroupId: Number(match[3]),
-      });
+      const parsed = parseLinuxProcessStat(stat);
+      if (
+        parsed === undefined ||
+        parsed.pid !== Number(entry.name) ||
+        parsed.lifecycle === "zombie" ||
+        parsed.lifecycle === "dead"
+      )
+        continue;
+      const { pid, parentPid, processGroupId } = parsed;
+      members.push({ pid, parentPid, processGroupId });
     } catch {
       // Processes can exit while /proc is being sampled.
     }

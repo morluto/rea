@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import {
   isHostLimitFailure,
   ParseFailureError,
@@ -40,6 +41,9 @@ import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import {
   decodeNibArchive,
   nibCollectionMembers,
+  nibDataBase64,
+  nibObjectReference,
+  trimTrailingNul,
   type NibArchiveDocument,
 } from "./NibArchive.js";
 import {
@@ -57,7 +61,10 @@ import {
   type InterfaceBuilderAnalysis,
 } from "../../domain/apple/interfaceBuilderGraph.js";
 import { projectNibViewHierarchy } from "./NibViewHierarchy.js";
-import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
+import {
+  ownedJsonValueSchema,
+  type JsonValue,
+} from "../../domain/jsonValue.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 
 import { decodeXmlPlistText } from "../../domain/propertyListXmlText.js";
@@ -65,12 +72,15 @@ import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
 } from "../../domain/apple/plistScalars.js";
-import type { PlistNumberLiterals } from "../../domain/apple/plistNumbers.js";
+import {
+  withoutDecodedPlistIntegers,
+  type PlistNumberLiterals,
+} from "../../domain/apple/plistNumbers.js";
 import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const MAX_AGGREGATE_INPUT_BYTES = 32 * 1024 * 1024;
@@ -93,7 +103,6 @@ interface InterfaceBuilderBundleInput {
   readonly resources?: ArtifactResourceScope;
 }
 
-/** Own decoding and directory finalization under the caller's resource scope. */
 export const analyzeInterfaceBuilderBundle = (
   input: InterfaceBuilderBundleInput,
 ) => {
@@ -101,7 +110,6 @@ export const analyzeInterfaceBuilderBundle = (
   return resources.run(() => decodeInterfaceBuilderBundle(input, resources));
 };
 
-/** Decode compiled archives while keeping their reader's completion distinct from cleanup. */
 const decodeInterfaceBuilderBundle = async (
   input: InterfaceBuilderBundleInput,
   resources: ArtifactResourceScope,
@@ -171,7 +179,6 @@ const decodeInterfaceBuilderBundle = async (
       );
     unreportedOmittedArchives += selection.unreportedOmitted;
     for (const entry of selection.selected) {
-      // Plist representation reserved for this document before decoding.
       let plistReservation = 0;
       try {
         const remainingInputBytes =
@@ -236,6 +243,7 @@ const decodeInterfaceBuilderBundle = async (
           unknownDateCount,
           unknownScalarCount,
           numberLiterals,
+          exactIntegers,
           duplicateKeys: repeatedKeys,
         } = nib === null
           ? decodePlist(bytes, xmlText, scalarPlan)
@@ -244,6 +252,7 @@ const decodeInterfaceBuilderBundle = async (
               unknownDateCount: 0,
               unknownScalarCount: 0,
               numberLiterals: undefined,
+              exactIntegers: undefined,
               duplicateKeys: undefined,
             };
         requireInterfaceBuilderArchive(raw);
@@ -269,27 +278,19 @@ const decodeInterfaceBuilderBundle = async (
         documents.push({
           relativePath: entry.path,
           archiveSha256: documentHash,
-          documentKind: entry.path.includes(".storyboardc/")
-            ? "storyboard_scene"
-            : "nib",
+          documentKind: entry.documentKind,
           raw,
           ...(numberLiterals === undefined ? {} : { numberLiterals }),
+          ...(exactIntegers === undefined ? {} : { exactIntegers }),
           ...(nib === null || nib.omitted === 0
             ? {}
             : { omittedSerializedHierarchyReferences: nib.omitted }),
         });
       } catch (cause: unknown) {
-        // Failed documents retain no plist representation, whatever phase
-        // rejected them. Do not charge that representation to later archives.
         decodeBudget.release(plistReservation);
-        if (input.signal?.aborted === true) throw cause;
-        // Read/identity failures describe source acquisition, not bad content.
+        if (isAborted(input.signal)) throw cause;
         if (cause instanceof ArtifactReaderFailure) throw cause;
-        // A broken internal assumption is a REA defect, not an invalid archive.
         if (cause instanceof InternalInvariantError) throw cause;
-        // A decode budget, nesting limit or host stack/capacity limit is not
-        // evidence the archive is malformed. The rejected document retains no
-        // representation, so later documents keep its share of the budget.
         if (
           (cause instanceof ParseFailureError && cause.kind === "limit") ||
           isHostLimitFailure(cause)
@@ -366,14 +367,17 @@ const decodeInterfaceBuilderBundle = async (
   return finalOutcome.value;
 };
 
-/** Select lexically earliest document paths independent of host traversal order. */
+type InterfaceBuilderCandidate = ArtifactEntry & {
+  readonly documentKind: InterfaceBuilderDocumentInput["documentKind"];
+};
+
 const selectInterfaceBuilderCandidates = async (
   reader: DirectoryArtifactReader,
   signal: AbortSignal | undefined,
   maximumDocuments: number,
   traversal: ArtifactTraversalObservation,
 ): Promise<{
-  readonly selected: readonly ArtifactEntry[];
+  readonly selected: readonly InterfaceBuilderCandidate[];
   readonly omittedSamples: readonly ArtifactEntry[];
   readonly symlinkSamples: readonly ArtifactEntry[];
   readonly omitted: number;
@@ -382,18 +386,18 @@ const selectInterfaceBuilderCandidates = async (
   readonly unreportedOmitted: number;
 }> => {
   const capacity = maximumDocuments + MAX_REPORTED_OMITTED_ARCHIVES;
-  const candidates: ArtifactEntry[] = [];
+  const candidates: InterfaceBuilderCandidate[] = [];
   const symlinkSamples: ArtifactEntry[] = [];
   let symlinks = 0;
   let unclassifiedSymlinks = 0;
   let firstUnclassifiedSymlink: string | undefined;
   let total = 0;
   for await (const entry of traversal.entries(reader, signal)) {
+    if (entry.kind !== "file" && entry.kind !== "symlink") continue;
+    const normalizedPath = entry.path.toLowerCase();
+    const isNib = normalizedPath.endsWith(".nib");
     if (entry.kind === "symlink") {
-      if (
-        isInterfaceBuilderArchive(entry.path) ||
-        entry.path.toLowerCase().endsWith(".storyboardc")
-      ) {
+      if (isNib || normalizedPath.endsWith(".storyboardc")) {
         symlinks += 1;
         retainCandidate(symlinkSamples, entry, MAX_REPORTED_OMITTED_ARCHIVES);
       } else {
@@ -402,10 +406,12 @@ const selectInterfaceBuilderCandidates = async (
       }
       continue;
     }
-    if (entry.kind !== "file" || !isInterfaceBuilderArchive(entry.path))
-      continue;
+    if (!isNib) continue;
     total += 1;
-    retainCandidate(candidates, entry, capacity);
+    const documentKind = normalizedPath.includes(".storyboardc/")
+      ? "storyboard_scene"
+      : "nib";
+    retainCandidate(candidates, { ...entry, documentKind }, capacity);
   }
   if (unclassifiedSymlinks > 0)
     traversal.record({
@@ -429,10 +435,9 @@ const selectInterfaceBuilderCandidates = async (
   };
 };
 
-/** Keep the earliest bounded path set; directory iteration order is host-defined. */
-const retainCandidate = (
-  candidates: ArtifactEntry[],
-  entry: ArtifactEntry,
+const retainCandidate = <Entry extends ArtifactEntry>(
+  candidates: Entry[],
+  entry: Entry,
   maximum: number,
 ): void => {
   let low = 0;
@@ -516,7 +521,17 @@ const finalizeHierarchyCoverage = (
     )
       ? "serialized_archive_content_unexamined"
       : null);
-  const archiveDecodePartial = archiveDecodeReason !== null;
+  const perPath = (
+    counts: ReadonlyMap<string, number>,
+    describe: (count: number) => string,
+  ) => Array.from(counts, ([path, count]) => `${path}: ${describe(count)}`);
+  const decodeCoverage = (facet: string, reason: string | null) => ({
+    facet,
+    status: reason === null ? ("complete" as const) : ("partial" as const),
+    reason,
+    examined: counts.attempted,
+    omitted: counts.omitted,
+  });
   return {
     ...result,
     documents: result.documents.map((document) => ({
@@ -534,62 +549,36 @@ const finalizeHierarchyCoverage = (
       ...result.graph,
       coverage: [
         ...result.graph.coverage.map((facet) => {
-          const omittedConnection = unresolvedConnections.get(
-            facet.facet.replace(/^connections:/u, ""),
-          );
           const [kind, ...pathParts] = facet.facet.split(":");
-          const source = (
-            unexaminedSources.get(pathParts.join(":")) ?? []
-          ).find((source) =>
-            source.facets.some((affected) => affected === kind),
-          );
-          if (source !== undefined)
-            return {
-              ...facet,
-              status: "partial" as const,
-              reason: facet.reason ?? source.reason,
-            };
-          return facet.facet.startsWith("connections:") &&
-            omittedConnection !== undefined
-            ? {
-                ...facet,
-                status: "partial" as const,
-                // A connection dropped by the limit is recoverable by raising
-                // it, so that cause keeps the reason the graph already named.
-                // Only a facet with no other cause reports the omission.
-                reason: facet.reason ?? "connection_unresolved",
-                omitted:
-                  facet.omitted === null
-                    ? null
-                    : facet.omitted + omittedConnection,
-              }
-            : facet;
+          const path = pathParts.join(":");
+          const source = unexaminedSources
+            .get(path)
+            ?.find((source) =>
+              source.facets.some((affected) => affected === kind),
+            );
+          const omittedConnections =
+            kind === "connections"
+              ? unresolvedConnections.get(path)
+              : undefined;
+          if (source === undefined && omittedConnections === undefined)
+            return facet;
+          return {
+            ...facet,
+            status: "partial" as const,
+            reason: facet.reason ?? source?.reason ?? "connection_unresolved",
+            omitted:
+              facet.omitted === null
+                ? null
+                : facet.omitted + (omittedConnections ?? 0),
+          };
         }),
-        {
-          facet: "archive_decode",
-          status:
-            archiveDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
-        {
-          facet: "archive_object_decode",
-          status:
-            archiveObjectDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveObjectDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
+        decodeCoverage("archive_decode", archiveDecodeReason),
+        decodeCoverage("archive_object_decode", archiveObjectDecodeReason),
       ],
       truncated:
         result.graph.truncated ||
         counts.omitted > 0 ||
-        archiveDecodePartial ||
+        archiveDecodeReason !== null ||
         unresolvedConnections.size > 0,
     },
     limitations: [
@@ -619,26 +608,16 @@ const finalizeHierarchyCoverage = (
         : [
             `${unreportedInvalidArchives} additional archive decode failure diagnostic(s) were not retained; reporting is bounded to ${MAX_REPORTED_INVALID_ARCHIVES} paths.`,
           ]),
-      ...[...unknownDates].map(
-        ([path, count]) => `${path}: ${unknownDateLimitation(count)}`,
-      ),
-      ...[...datePrecisionOverlaps].map(([path, count]) => {
-        return `${path}: ${binaryDatePrecisionOverlapLimitation(count)}`;
-      }),
-      ...[...unknownScalars].map(
-        ([path, count]) => `${path}: ${unknownScalarLimitation(count)}`,
-      ),
+      ...perPath(unknownDates, unknownDateLimitation),
+      ...perPath(datePrecisionOverlaps, binaryDatePrecisionOverlapLimitation),
+      ...perPath(unknownScalars, unknownScalarLimitation),
       ...[...duplicateKeys].flatMap(([path, repeated]) =>
         plistDuplicateKeyLimitations(repeated).map(
           (limitation) => `${path}: ${limitation}`,
         ),
       ),
-      ...[...nonFiniteReals].map(
-        ([path, count]) => `${path}: ${nonFiniteRealLimitation(count)}`,
-      ),
-      ...[...negativeZeroReals].map(
-        ([path, count]) => `${path}: ${negativeZeroRealLimitation(count)}`,
-      ),
+      ...perPath(nonFiniteReals, nonFiniteRealLimitation),
+      ...perPath(negativeZeroReals, negativeZeroRealLimitation),
       ...[...counts.omissionCounts]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(
@@ -669,7 +648,6 @@ interface NibUnexaminedSource {
   readonly description: string;
 }
 
-/** Project decoded NIB records into the same bounded graph input as ibtool. */
 const projectNibArchive = (
   archive: NibArchiveDocument,
   budget: InterfaceBuilderDecodeBudget,
@@ -677,7 +655,7 @@ const projectNibArchive = (
 ) => {
   const unexaminedSources: NibUnexaminedSource[] = [];
   for (const object of archive.objects) {
-    const name = object.class_name.replace(/\0+$/u, "");
+    const name = trimTrailingNul(object.class_name);
     if (
       name === "UINib" &&
       ["UINib.archiveData", "archiveData"].some((key) =>
@@ -701,7 +679,7 @@ const projectNibArchive = (
   const normalizeClassName = (value: string): string => {
     const known = normalizedClassNames.get(value);
     if (known !== undefined) return known;
-    const normalized = value.replace(/\0+$/u, "");
+    const normalized = trimTrailingNul(value);
     normalizedClassNames.set(value, normalized);
     return normalized;
   };
@@ -713,13 +691,8 @@ const projectNibArchive = (
   ): string | null => {
     if (decodedStrings.has(objectId))
       return decodedStrings.get(objectId) ?? null;
-    const data = object.values["NS.bytes"];
-    if (typeof data !== "object" || data === null || Array.isArray(data)) {
-      decodedStrings.set(objectId, null);
-      return null;
-    }
-    const encoded = data.$nib_data_base64;
-    if (typeof encoded !== "string") {
+    const encoded = nibDataBase64(object.values["NS.bytes"]);
+    if (encoded === null) {
       decodedStrings.set(objectId, null);
       return null;
     }
@@ -729,11 +702,7 @@ const projectNibArchive = (
     );
     let value: string;
     try {
-      // NSString's NS.bytes representation is UTF-8. A failed conversion
-      // does not establish a replacement-character class, title or selector.
-      value = strictUtf8Decoder("preserve").decode(
-        Buffer.from(encoded, "base64"),
-      );
+      value = decodeStrictUtf8(Buffer.from(encoded, "base64"), "preserve");
     } catch {
       unavailableStringIds.add(objectId);
       decodedStrings.set(objectId, null);
@@ -781,15 +750,13 @@ const projectNibArchive = (
     }
   }
   const dereference = (value: JsonValue | undefined): JsonValue | undefined => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return value;
-    const encodedData = value.$nib_data_base64;
-    if (typeof encodedData === "string") {
+    const encodedData = nibDataBase64(value);
+    if (encodedData !== null) {
       budget.reserveBase64JsonStringOccurrence(encodedData);
       return value;
     }
-    const ref = value.$nib_object_ref;
-    if (typeof ref !== "number") return value;
+    const ref = nibObjectReference(value);
+    if (ref === null) return value;
     const target = byId.get(ref);
     if (target === undefined) return undefined;
     if (normalizeClassName(target.class_name) === "NSString") {
@@ -802,10 +769,8 @@ const projectNibArchive = (
     return { objectID: String(ref) };
   };
   const referencedString = (value: JsonValue | undefined): string | null => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return null;
-    const ref = value.$nib_object_ref;
-    if (typeof ref !== "number") return null;
+    const ref = nibObjectReference(value);
+    if (ref === null) return null;
     const target = byId.get(ref);
     if (
       target === undefined ||
@@ -899,33 +864,21 @@ const projectNibArchive = (
       .map(projectObject),
   );
   const connections: Record<string, JsonValue[]> = {};
-  // A recognized connector whose owner reference cannot be resolved produces no
-  // connection entry, so the omission has to be counted here: the projected
-  // dictionary carries no trace of it for a downstream consumer to find.
   let unresolvedConnections = 0;
-  const reference = (value: JsonValue | undefined): number | null => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return null;
-    return typeof value.$nib_object_ref === "number"
-      ? value.$nib_object_ref
-      : null;
-  };
   for (const object of archive.objects) {
     const className = normalizeClassName(object.class_name);
-    // AppKit connectors use NS-prefixed keys; UIKit's runtime outlet and
-    // event connections use UI-prefixed keys with the same roles.
     if (!isInterfaceBuilderConnectionClass(className)) continue;
     const values = object.values;
     const connectionFields = interfaceBuilderConnectionFieldNames(className);
-    // A source-less known AppKit annotation names one object, not a connection.
-    // Unknown connectors and annotations with an encoded source remain evidence.
     if (isSourceLessAppKitAnnotationConnector(className, values)) continue;
-    const source = reference(values[connectionFields.source]);
+    const source = nibObjectReference(values[connectionFields.source]);
     if (source === null) {
       unresolvedConnections += 1;
       continue;
     }
-    const destination = reference(values[connectionFields.destination]);
+    const destination = nibObjectReference(
+      values[connectionFields.destination],
+    );
     const label = referencedString(values[connectionFields.label]);
     const type = className.includes("Outlet")
       ? "outlet"
@@ -934,9 +887,6 @@ const projectNibArchive = (
         : className;
     budget.reserveJsonStringOccurrence(type);
     const eventMask = values.UIEventMask;
-    // The source is the outlet owner or the sending control; the destination
-    // is the outlet value or the action target, and a nil target is the
-    // first responder.
     const members =
       className === "UIRuntimeOutletCollectionConnection"
         ? nibCollectionMembers(
@@ -959,7 +909,7 @@ const projectNibArchive = (
       continue;
     }
     const destinations =
-      members === undefined ? [destination] : members.map(reference);
+      members === undefined ? [destination] : members.map(nibObjectReference);
     for (const [memberIndex, member] of destinations.entries()) {
       if (members !== undefined && member === null) {
         unresolvedConnections += 1;
@@ -981,8 +931,6 @@ const projectNibArchive = (
       });
     }
   }
-  // Retain only string sources whose shared lazy interpretation failed.
-  // Reuse the ordinary projection and graph admission for their raw bytes.
   for (const id of unavailableStringIds) {
     const object = byId.get(id);
     if (object !== undefined) {
@@ -1020,7 +968,7 @@ const projectNibArchive = (
     unresolvedConnections,
     nonFiniteRealCount,
     negativeZeroRealCount,
-    raw: jsonValueSchema.parse({
+    raw: ownedJsonValueSchema.parse({
       "com.apple.ibtool.document.objects": objects,
       "com.apple.ibtool.document.connections": connections,
       "com.apple.ibtool.document.hierarchy": viewHierarchy.hierarchy ?? [],
@@ -1033,11 +981,6 @@ const projectNibArchive = (
       ),
     }),
   };
-};
-
-const isInterfaceBuilderArchive = (path: string): boolean => {
-  const lower = path.toLowerCase();
-  return lower.endsWith(".nib") || lower.endsWith("/objects.nib");
 };
 
 const readEntry = async (
@@ -1071,7 +1014,6 @@ const readEntry = async (
   return Buffer.concat(chunks, length);
 };
 
-/** Project decoded plist data and dates while retaining scalar coverage. */
 const decodePlist = (
   bytes: Buffer,
   xmlText: string | undefined,
@@ -1081,6 +1023,7 @@ const decodePlist = (
   readonly unknownDateCount: number;
   readonly unknownScalarCount: number;
   readonly numberLiterals: PlistNumberLiterals;
+  readonly exactIntegers: ReadonlyMap<unknown, JsonValue>;
   readonly duplicateKeys: PlistDuplicateKeys;
 } => {
   const binary = hasBinaryPlistSignature(bytes);
@@ -1088,14 +1031,31 @@ const decodePlist = (
     ? scanBinaryPlistScalars(bytes, scalarPlan)
     : undefined;
   const { value, numberLiterals, duplicateKeys } = binary
-    ? decodeBinaryPropertyList(bytes, scalarPlan, binaryScalarMetadata)
+    ? decodeBinaryPropertyList(bytes, scalarPlan, binaryScalarMetadata, {
+        exactIntegers: true,
+      })
     : parseXmlPropertyList(xmlText ?? decodeXmlPlistText(bytes));
-  const projected = projectPlistValue(value);
+  const exactIntegers = new Map<unknown, JsonValue>();
+  const decimals = new Set<string>();
+  const projected = projectPlistValue(value, (wrapped) => {
+    if (
+      binary &&
+      wrapped.$plist_type === "integer" &&
+      typeof wrapped.decimal === "string"
+    ) {
+      exactIntegers.set(wrapped, wrapped);
+      decimals.add(wrapped.decimal);
+    }
+  });
   return {
     value: projected.value,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
-    numberLiterals,
+    numberLiterals:
+      decimals.size === 0
+        ? numberLiterals
+        : withoutDecodedPlistIntegers(numberLiterals, decimals),
+    exactIntegers,
     duplicateKeys,
   };
 };

@@ -1,6 +1,7 @@
+import { strictLfRows } from "./desktopTextSyntax.js";
 import { withoutCredentialsIn } from "./aptRepositories.js";
+import { DEBIAN_PACKAGE_NAME } from "./debianPackageFile.js";
 
-/** Facts `dpkg-query -W` reports for one installed package. */
 export interface DebianPackageStatus {
   readonly name: string;
   readonly version: string;
@@ -8,25 +9,56 @@ export interface DebianPackageStatus {
   readonly status: string;
 }
 
-/** Format string passed to `dpkg-query -W -f`. */
 export const DPKG_STATUS_FORMAT =
   "${Package}\\t${Version}\\t${Architecture}\\t${db:Status-Status}\\n";
 
-/** Package names that own a path, from `dpkg-query -S` output. */
-export const parseDpkgOwners = (
-  output: string,
-  path: string,
-): readonly string[] => {
-  const owners = new Set<string>();
-  for (const line of output.split("\n")) {
-    if (line.startsWith("diversion ") || !line.endsWith(`: ${path}`)) continue;
-    for (const name of line.slice(0, -(path.length + 2)).split(","))
-      if (name.trim().length > 0) owners.add(name.trim());
-  }
-  return [...owners];
+export const literalDpkgOwnershipPath = (path: string): boolean =>
+  path.startsWith("/") && !/[\0\n*?[\\]/u.test(path);
+
+const dpkgOwnerName = (owner: string): boolean => {
+  const colon = owner.indexOf(":");
+  return colon < 0
+    ? DEBIAN_PACKAGE_NAME.test(owner)
+    : DEBIAN_PACKAGE_NAME.test(owner.slice(0, colon)) &&
+        /^[a-z0-9][a-z0-9-]*$/u.test(owner.slice(colon + 1));
 };
 
-/** Only merged system directories have alternate `/usr` spellings; application, home and shared-data paths retain their own identity. */
+export const parseDpkgOwners = (
+  output: string | Buffer,
+  paths: readonly string[],
+): {
+  readonly owners: ReadonlyMap<string, readonly string[]>;
+  readonly complete: boolean;
+} => {
+  const requested = new Set(paths);
+  const matched = new Map<string, Set<string>>();
+  let complete = true;
+  for (const row of strictLfRows(output)) {
+    if (row === undefined) {
+      complete = false;
+      continue;
+    }
+    if (row === "" || /^(?:local )?diversion /u.test(row)) continue;
+    const separator = row.indexOf(": ");
+    const path = row.slice(separator + 2);
+    const names = row.slice(0, separator).split(", ");
+    if (separator < 0 || !path.startsWith("/") || !names.every(dpkgOwnerName)) {
+      complete = false;
+      continue;
+    }
+    if (!requested.has(path)) continue;
+    const owners = matched.get(path) ?? new Set<string>();
+    matched.set(path, owners);
+    for (const name of names) owners.add(name);
+  }
+  const owners = new Map<string, readonly string[]>();
+  for (const path of requested) {
+    const found = matched.get(path);
+    if (found !== undefined || complete) owners.set(path, [...(found ?? [])]);
+  }
+  return { owners, complete };
+};
+
 export const ownershipCandidates = (
   paths: readonly string[],
 ): readonly string[] => [
@@ -41,7 +73,6 @@ export const ownershipCandidates = (
   ),
 ];
 
-/** Parse one `dpkg-query -W -f DPKG_STATUS_FORMAT` line. */
 export const parseDpkgStatus = (
   output: string,
 ): DebianPackageStatus | undefined => {
@@ -59,89 +90,117 @@ export const parseDpkgStatus = (
   return { name, version, architecture, status };
 };
 
-const POLICY_VERSION = /^ (?:\*\*\*| {3}) (?<version>\S+) -?\d+$/u;
-const POLICY_SOURCE = /^ {8}-?\d+ (?<source>.+)$/u;
-const DPKG_STATUS_SOURCE = "/var/lib/dpkg/status";
+const POLICY_VERSION = /^ (?<marker>\*\*\*| {3}) \S+ -?\d+(?: \(.+ \d+%\))?$/u;
+const POLICY_PRIORITY = /^( *)(-?\d+) /u;
+const POLICY_PRIORITY_WIDTH = 4;
+const POLICY_VERSION_SOURCE_INDENT = 7;
+export const DEFAULT_DPKG_STATUS_SOURCE = "/var/lib/dpkg/status";
 
-/** The source a policy line names, without any user name or password in its URI. */
-const policySource = (pattern: RegExp, line: string): string | undefined => {
-  const source = pattern.exec(line)?.groups?.source?.trim();
-  return source === undefined ? undefined : withoutCredentialsIn(source);
-};
+type AptPolicyRow =
+  | { readonly kind: "line"; readonly line: string }
+  | { readonly kind: "source" | "status"; readonly source: string };
 
-/**
- * The package sources `apt-cache policy` lists for the installed version,
- * excluding the dpkg status database every installed version carries.
- */
-export const parseAptPolicySources = (output: string): readonly string[] => {
+function* policyRows(
+  output: string,
+  statusFile: string,
+  table: "version" | "global",
+): Generator<AptPolicyRow> {
+  const sourceIndent = table === "version" ? POLICY_VERSION_SOURCE_INDENT : 0;
+  let start = 0;
+  while (start < output.length) {
+    const end = output.indexOf("\n", start);
+    const lineEnd = end < 0 ? output.length : end;
+    const line = output.slice(start, lineEnd);
+    const prefix = POLICY_PRIORITY.exec(line);
+    const padding = prefix?.[1];
+    const priority = prefix?.[2];
+    if (
+      prefix !== null &&
+      padding !== undefined &&
+      priority !== undefined &&
+      padding.length ===
+        sourceIndent + Math.max(0, POLICY_PRIORITY_WIDTH - priority.length)
+    ) {
+      const sourceStart = start + prefix[0].length;
+      const statusEnd = sourceStart + statusFile.length;
+      if (
+        output.startsWith(statusFile, sourceStart) &&
+        (statusEnd === output.length || output[statusEnd] === "\n")
+      ) {
+        yield { kind: "status", source: statusFile };
+        start = statusEnd + 1;
+        continue;
+      }
+      if (sourceStart < lineEnd)
+        yield {
+          kind: "source",
+          source: withoutCredentialsIn(output.slice(sourceStart, lineEnd)),
+        };
+    } else {
+      yield { kind: "line", line };
+    }
+    start = lineEnd + 1;
+  }
+}
+
+export const parseAptPolicySources = (
+  output: string,
+  statusFile = DEFAULT_DPKG_STATUS_SOURCE,
+): readonly string[] => {
   const sources: string[] = [];
   let installed = false;
-  for (const line of output.split("\n")) {
-    const version = POLICY_VERSION.exec(line);
-    if (version !== null) {
-      installed = line.startsWith(" ***");
-      continue;
+  for (const row of policyRows(output, statusFile, "version")) {
+    if (row.kind === "line") {
+      const version = POLICY_VERSION.exec(row.line);
+      if (version !== null) installed = version.groups?.marker === "***";
+    } else if (row.kind === "source" && installed) {
+      sources.push(row.source);
     }
-    const source = policySource(POLICY_SOURCE, line);
-    if (installed && source !== undefined && source !== DPKG_STATUS_SOURCE)
-      sources.push(source);
   }
   return sources;
 };
 
 const POLICY_PACKAGE = /^(?<name>\S+):$/u;
 
-/**
- * The sources of every version of each package `apt-cache policy <names…>`
- * lists, by the name it heads the package with; a name apt does not know is
- * left out, as apt prints nothing for it.
- */
 export const parseAptPolicyPackageSources = (
   output: string,
+  statusFile = DEFAULT_DPKG_STATUS_SOURCE,
 ): ReadonlyMap<string, readonly string[]> => {
   const packages = new Map<string, string[]>();
   let current: string[] | undefined;
-  for (const line of output.split("\n")) {
-    const name = POLICY_PACKAGE.exec(line)?.groups?.name;
-    if (name !== undefined) {
-      current = [];
-      packages.set(name, current);
-      continue;
+  const seen = new Set<string>();
+  for (const row of policyRows(output, statusFile, "version")) {
+    if (row.kind === "line") {
+      const name = POLICY_PACKAGE.exec(row.line)?.groups?.name;
+      if (name !== undefined) {
+        current = [];
+        seen.clear();
+        packages.set(name, current);
+      }
+    } else if (row.kind === "source" && current && !seen.has(row.source)) {
+      seen.add(row.source);
+      current.push(row.source);
     }
-    const source = policySource(POLICY_SOURCE, line);
-    if (
-      current !== undefined &&
-      source !== undefined &&
-      source !== DPKG_STATUS_SOURCE &&
-      !current.includes(source)
-    )
-      current.push(source);
   }
   return packages;
 };
 
-const GLOBAL_POLICY_SOURCE = /^ -?\d+ (?<source>.+)$/u;
 const GLOBAL_POLICY_RELEASE = /^ +release (?<fields>.*)$/u;
 
-/**
- * The `o=` origin of each package file `apt-cache policy` (with no package)
- * lists, keyed by the source text `parseAptPolicySources` returns; null when
- * the file's release line names no origin.
- */
 export const parseAptPolicyOrigins = (
   output: string,
+  statusFile = DEFAULT_DPKG_STATUS_SOURCE,
 ): ReadonlyMap<string, string | null> => {
   const origins = new Map<string, string | null>();
   let source: string | undefined;
-  for (const line of output.split("\n")) {
-    if (line.startsWith("Pinned packages:")) break;
-    const listed = policySource(GLOBAL_POLICY_SOURCE, line);
-    if (listed !== undefined) {
-      source = listed;
+  for (const row of policyRows(output, statusFile, "global")) {
+    if (row.kind !== "line") {
+      source = row.source;
       if (!origins.has(source)) origins.set(source, null);
       continue;
     }
-    const fields = GLOBAL_POLICY_RELEASE.exec(line)?.groups?.fields;
+    if (row.line.startsWith("Pinned packages:")) break;
+    const fields = GLOBAL_POLICY_RELEASE.exec(row.line)?.groups?.fields;
     if (fields === undefined || source === undefined) continue;
     const origin = fields
       .split(",")
@@ -157,7 +216,6 @@ export const parseAptPolicyOrigins = (
   return origins;
 };
 
-/** Packaging recognised from an executable's location before asking dpkg. */
 export type PathPackage =
   | {
       readonly kind: "snap";
@@ -167,7 +225,6 @@ export type PathPackage =
   | { readonly kind: "flatpak"; readonly name: string }
   | { readonly kind: "appimage" };
 
-/** Recognise snap, flatpak and AppImage installs from a resolved path. */
 export const packageFromPath = (path: string): PathPackage | undefined => {
   const snap = /^\/snap\/(?<name>[^/]+)\/(?<revision>[^/]+)\//u.exec(path);
   if (snap?.groups?.name !== undefined && snap.groups.name !== "bin")
@@ -189,7 +246,6 @@ export const packageFromPath = (path: string): PathPackage | undefined => {
   return undefined;
 };
 
-/** ELF images that carry the AppImage type 1 or type 2 magic at byte 8. */
 export const isAppImageHeader = (header: Uint8Array): boolean =>
   header.length >= 11 &&
   header[0] === 0x7f &&

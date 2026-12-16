@@ -1,10 +1,10 @@
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
-import { createHash, randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { createWebTextArtifact } from "../domain/webContentArtifact.js";
-import type { IncludedScript } from "../domain/webBundleAnalyzerState.js";
+import { webBundleWorkerScript as makeScript } from "../../tests/fixtures/webBundleAnalysis.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -17,6 +17,7 @@ import {
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { javaScriptRuntime } from "../domain/runtimeVersion.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
@@ -42,26 +43,7 @@ import {
   javaScriptMemberMutationRefusal,
 } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
-
-const makeScript = (text: string): IncludedScript => ({
-  script_key: `scr_${createHash("sha256").update(text).digest("hex")}`,
-  frame_id: "frame-1",
-  url: "https://app.example.test/app.js",
-  origin: "https://app.example.test",
-  cdp_hash: null,
-  length: Buffer.byteLength(text),
-  is_module: false,
-  language: "JavaScript",
-  source_map_url: null,
-  resource_reconciliation: {
-    status: "unmatched",
-    reason: "no_exact_sanitized_url",
-  },
-  source: {
-    included: true,
-    artifact: createWebTextArtifact(text, "application/javascript"),
-  },
-});
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const sourceWorkerProgram = (
   hangMarker?: string,
@@ -113,6 +95,7 @@ type TestMode =
         | "truncated-exit"
         | "abort-first-exit"
         | "tail-exit"
+        | "tail-exit-held-pipe"
         | "malformed"
         | "wrong-job-failure"
         | "resource-failure"
@@ -123,24 +106,20 @@ type TestMode =
         | "heap-exit-after-noise";
     };
 
+const tailRelease = "release-stderr-tail";
+const lateTailMarker = "late tail marker";
+const lateTailProgram = (holdPipe: boolean): string => `
+  const { existsSync } = require("node:fs");
+  const wait = setInterval(() => {
+    if (!existsSync(${JSON.stringify(tailRelease)})) return;
+    clearInterval(wait);
+    process.stderr.write(${JSON.stringify(lateTailMarker)});
+    ${holdPipe ? "setInterval(() => {}, 1000);" : ""}
+  }, 10);
+`;
+
 const protocolWorkerProgram = (
-  failure:
-    | "wrong-id"
-    | "oversized-control"
-    | "oversized-result"
-    | "late-failure"
-    | "exit-7"
-    | "truncated-exit"
-    | "abort-first-exit"
-    | "tail-exit"
-    | "malformed"
-    | "wrong-job-failure"
-    | "resource-failure"
-    | "work-refusal"
-    | "final-frame-held-pipe"
-    | "zero-exit-held-pipe"
-    | "heap-exit"
-    | "heap-exit-after-noise",
+  failure: Extract<TestMode, { kind: "protocol" }>["failure"],
 ): string => `
   import { createInterface } from "node:readline";
   import { spawn } from "node:child_process";
@@ -152,17 +131,15 @@ const protocolWorkerProgram = (
     const request = JSON.parse(line);
     ${
       failure === "heap-exit" || failure === "heap-exit-after-noise"
-        ? // The 256 KiB retention budget keeps only the head of stderr.
-          `process.stderr.write(${failure === "heap-exit" ? '""' : '"x".repeat(300 * 1024) + "\\n"'} + "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7));`
+        ? `process.stderr.write(${failure === "heap-exit" ? '""' : '"x".repeat(300 * 1024) + "\\n"'} + "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n", () => process.exit(7));`
         : failure === "zero-exit-held-pipe"
           ? `const program = "setTimeout(() => process.exit(0), 300);";
            spawn(process.execPath, ["-e", program], { stdio: ["ignore", "inherit", "inherit"] });
            process.exit(0);`
           : failure === "exit-7"
             ? `process.stderr.write("controlled exit 7\\n", () => process.exit(7));`
-            : failure === "tail-exit"
-              ? `const lateProgram = "setTimeout(() => { process.stderr.write('late tail marker'); setTimeout(() => process.exit(0), 500); }, 50);";
-             spawn(process.execPath, ["-e", lateProgram], { stdio: ["ignore", "ignore", "inherit"] });
+            : failure === "tail-exit" || failure === "tail-exit-held-pipe"
+              ? `spawn(process.execPath, ["-e", ${JSON.stringify(lateTailProgram(failure === "tail-exit-held-pipe"))}], { stdio: ["ignore", "ignore", "inherit"] });
              process.stderr.write("early exit marker\\n", () => process.exit(7));`
               : failure === "truncated-exit"
                 ? `process.stderr.write("x".repeat(300 * 1024), () => process.exit(7));`
@@ -316,6 +293,40 @@ const waitForExit = async (child: ProviderProcessHandle): Promise<void> => {
   });
 };
 
+it("keeps Swift setup recovery when preparing web script analysis", async () => {
+  const cause = new DarwinProcessOwnershipInspectionError(
+    "macOS process ownership helper compilation failed via xcrun",
+    {
+      capturedOutput: {
+        stdout: "",
+        stderr: "missing Swift",
+        truncated: false,
+        exit_code: 1,
+        signal: null,
+      },
+    },
+  );
+  const prepare = vi
+    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+    .mockRejectedValue(cause);
+  const worker = new WebBundleAnalysisWorker();
+  try {
+    const error = failureOf(await worker.analyze(makeScript("0"), 5_000));
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput).toEqual(cause.capturedOutput);
+    expect(projectAnalysisError(error)).toMatchObject({
+      message: cause.message,
+      remediation: {
+        action: ownershipObservation.DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+      },
+      details: { diagnostics: { stage: "ownership_preparation" } },
+    });
+  } finally {
+    prepare.mockRestore();
+    await worker.close();
+  }
+});
+
 it.each([false, true])(
   "preserves physical ownership inspection failure when cancellation follows (same reason: %s)",
   async (sameReason) => {
@@ -380,87 +391,69 @@ it.each(["reason", "normalized-exec"] as const)(
   },
 );
 
-it("retains ownership-helper cleanup until worker close retries it", async () => {
-  const controller = new AbortController();
-  const reason = { caller: "cancel" };
-  const cleanup = new ProviderCleanupError(
-    "process-ownership",
-    ["helper-root"],
-    {},
-    { operation: "prepare_owned_process" },
-  );
-  const owner = {
-    close: vi.fn(async () => {
-      releaseOwnedCleanup(cleanup);
-    }),
-  };
-  const prepare = vi
-    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
-    .mockImplementation(async () => {
-      controller.abort(reason);
-      throw new DarwinProcessOwnershipInspectionError("helper cleanup failed", {
-        cancellation: { reason },
-        cleanupFailure: cleanup,
-        cleanupOwner: owner,
-      });
-    });
-  const worker = new WebBundleAnalysisWorker();
-  try {
-    const result = await worker.analyze(
-      makeScript("0"),
-      5_000,
-      controller.signal,
+it.each([false, true])(
+  "retains the ownership helper through exact cleanup retry (caller cancelled: %s)",
+  async (cancelled) => {
+    const controller = new AbortController();
+    const reason = { caller: "cancel" };
+    const cleanup = new ProviderCleanupError(
+      "process-ownership",
+      ["helper-root"],
+      {},
+      { operation: "prepare_owned_process" },
     );
-    const error = failureOf(result);
-    expect(error.cleanupIncomplete).toBe(true);
-    expect(error.cleanupResources).toContain("helper-root");
-    await worker.close();
-    expect(owner.close).toHaveBeenCalledOnce();
-    expect(error.cleanupIncomplete).toBe(false);
-  } finally {
-    prepare.mockRestore();
-    await worker.close();
-  }
-});
-
-it("retains failed helper cleanup without caller cancellation", async () => {
-  const cleanup = new ProviderCleanupError(
-    "process-ownership",
-    ["helper-root"],
-    {},
-    { operation: "prepare_owned_process" },
-  );
-  const owner = {
-    close: vi.fn(async () => {
-      releaseOwnedCleanup(cleanup);
-    }),
-  };
-  const physical = new DarwinProcessOwnershipInspectionError(
-    "inspection failed",
-    { cleanupFailure: cleanup, cleanupOwner: owner },
-  );
-  const prepare = vi
-    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
-    .mockRejectedValue(physical);
-  const worker = new WebBundleAnalysisWorker();
-  try {
-    const result = await worker.analyze(makeScript("0"), 5_000);
-    const error = failureOf(result);
-    expect(primaryAnalysisError(error).cause).toBe(physical);
-    expect(error.cleanupIncomplete).toBe(true);
-    expect(error.cleanupResources).toContain("helper-root");
-    await worker.close();
-    expect(owner.close).toHaveBeenCalledOnce();
-    expect(error.cleanupIncomplete).toBe(false);
-  } finally {
-    prepare.mockRestore();
-    await worker.close();
-  }
-});
+    let closes = 0;
+    const failure = new DarwinProcessOwnershipInspectionError(
+      "helper cleanup failed",
+      {
+        ...(cancelled ? { cancellation: { reason } } : {}),
+        cleanupFailure: cleanup,
+        cleanupOwner: {
+          close: async () => {
+            closes++;
+            releaseOwnedCleanup(cleanup);
+          },
+        },
+      },
+    );
+    const prepare = vi
+      .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+      .mockImplementation(async () => {
+        if (cancelled) controller.abort(reason);
+        throw failure;
+      });
+    const worker = new WebBundleAnalysisWorker();
+    try {
+      const error = failureOf(
+        await worker.analyze(makeScript("0"), 5_000, controller.signal),
+      );
+      const primary = primaryAnalysisError(error);
+      if (cancelled) {
+        expect(primary).toBeInstanceOf(AnalysisCancelledError);
+        expect(primary.cause).toBe(reason);
+      } else expect(primary.cause).toBe(failure);
+      expect(error).toMatchObject({
+        cleanupIncomplete: true,
+        cleanupResources: ["helper-root"],
+      });
+      expect(closes).toBe(0);
+      await worker.close();
+      expect(error).toMatchObject({
+        cleanupIncomplete: false,
+        cleanupResources: [],
+      });
+      expect(closes).toBe(1);
+    } finally {
+      try {
+        await worker.close();
+      } finally {
+        prepare.mockRestore();
+      }
+    }
+  },
+);
 
 it("keeps a refused script's syntax facts and states the allowance the host sent", async () => {
-  // Four conditional self-selections before one member write (#8294); the
-  // Map lookup makes the analyzer index member mutations.
   const source = [
     "/* __webpack_require__ */ function probe(input, env) { var m; if (env.first) m = env.first.info;",
     ...Array.from(
@@ -495,7 +488,7 @@ it("keeps a refused script's syntax facts and states the allowance the host sent
       reason: "resource_constraint",
       detail: expect.stringContaining("more than 8 alias states"),
       limit: refusal.limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       partial: {
         refused_phase: "member-mutations",
         parse_status: "parsed",
@@ -643,8 +636,6 @@ it("keeps cancellation when abort is observed before a later child exit", async 
     return {
       ...spawned,
       cleanup: async () => {
-        // Cancellation is already observed. Explicitly release the fixture's
-        // later exit before invoking the real process-group cleanup owner.
         spawned.process.stdin?.write("{}\n");
         await waitForExit(spawned.process);
         return spawned.cleanup === undefined
@@ -998,8 +989,11 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
         processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
       });
       expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
+      const action = projectAnalysisError(error).remediation.action;
+      if (exhaustion.kind === "bun-allocation")
+        expect(action).toBe(webBundleHeapExhaustedRemediation(exhaustion));
+      else expect(action).toContain("max_heap_mb");
       expect(error).toMatchObject({
-        remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
         ...(exhaustion.kind === "bun-allocation"
           ? {}
           : {
@@ -1014,8 +1008,6 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
           worker_process_memory_limit_bytes:
             javaScriptWorkerMemoryLimitBytes(heapMb),
         },
-        // The runtime's own report survives even when it lies past the
-        // retained stderr.
         diagnostics: {
           runtime_exhaustion_report: {
             runtime: "v8",
@@ -1058,13 +1050,26 @@ it("projects late stderr tails with completeness from the actual selection point
     const worker = new WebBundleAnalysisWorker(
       128,
       launcherFor(
-        { kind: "protocol", failure: "tail-exit" },
         {
-          onSpawn: ({ process: child }) => {
-            if (abortAfterExit)
-              child.once("exit", () =>
-                setTimeout(() => controller.abort(reason), 150),
-              );
+          kind: "protocol",
+          failure: abortAfterExit ? "tail-exit-held-pipe" : "tail-exit",
+        },
+        {
+          onSpawn: ({ process: child, root }) => {
+            child.once("exit", () => {
+              if (root !== undefined)
+                void writeFile(join(root, tailRelease), "").catch(
+                  (cause: unknown) => controller.abort(cause),
+                );
+            });
+            if (!abortAfterExit) return;
+            let seen = "";
+            child.stderr?.on("data", function observe(chunk: Buffer) {
+              seen += chunk.toString("utf8");
+              if (!seen.includes(lateTailMarker)) return;
+              child.stderr?.off("data", observe);
+              queueMicrotask(() => controller.abort(reason));
+            });
           },
         },
       ),
@@ -1078,7 +1083,7 @@ it("projects late stderr tails with completeness from the actual selection point
       const error = failureOf(result);
       expect(error).toBeInstanceOf(AnalysisOutputError);
       expect(error.capturedOutput?.stderr).toContain("early exit marker");
-      expect(error.capturedOutput?.stderr).toContain("late tail marker");
+      expect(error.capturedOutput?.stderr).toContain(lateTailMarker);
       expect(error.capturedOutput?.truncated).toBe(abortAfterExit);
       if (abortAfterExit)
         expect(error.secondaryFailures[0]?.cause).toBe(reason);
@@ -1153,7 +1158,7 @@ it("contains child heap exhaustion and reuses the host for a later script", asyn
     expect(roots[0]).toBe(roots[1]);
     await access(roots[0]!);
     await worker.close();
-    await expect(access(roots[0]!)).rejects.toThrow();
+    await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await worker.close();
   }
@@ -1199,7 +1204,7 @@ it("cancels during the late ready handshake and retains failed cleanup until exa
     await worker.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(resolvedAnalysisError(error).cause).toBe(reason);
-    await expect(access(children[0]?.root ?? "")).rejects.toThrow();
+    await expectRemoved(children[0]?.root);
     await waitForExit(children[0]!.process);
   } finally {
     if (
@@ -1355,7 +1360,7 @@ it("retries independent browser workers once while an earlier exact owner remain
     expect(errors.every((error) => error.cleanupIncomplete)).toBe(true);
     expect(attempts).toEqual([1, 1]);
     failures[1] = false;
-    await expect(cleanup.retry()).rejects.toThrow();
+    await expect(cleanup.retry()).rejects.toThrow(ProviderCleanupError);
     expect(attempts).toEqual([2, 2]);
     expect(errors[0]?.cleanupIncomplete).toBe(true);
     expect(errors[1]?.cleanupIncomplete).toBe(false);

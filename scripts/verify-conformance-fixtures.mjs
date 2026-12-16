@@ -15,9 +15,17 @@ import {
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 
 const exec = promisify(execFile);
-const verifierRun = createVerifierRun();
-const manifestArgument = process.argv[2] ?? "build/conformance/manifest.json";
-const manifestPath = await realpath(resolve(manifestArgument));
+const verifierRun = createVerifierRun({ inheritProcessRunId: true });
+const defaultManifestPath = resolve("build/conformance/manifest.json");
+const requestedManifestPath = resolve(process.argv[2] ?? defaultManifestPath);
+const manifestPath = await realpath(requestedManifestPath).catch((cause) => {
+  if (cause?.code !== "ENOENT" || requestedManifestPath !== defaultManifestPath)
+    throw cause;
+  throw new Error(
+    `Conformance fixture manifest is missing at ${defaultManifestPath}. Run npm run build:fixtures first.`,
+    { cause },
+  );
+});
 const sourceRoot = await resolveSourceRoot(manifestPath, process.argv[3]);
 const manifest = parseConformanceFixtureManifest(
   JSON.parse(await readFile(manifestPath, "utf8")),
@@ -28,7 +36,6 @@ if (manifest.platform !== process.platform)
   );
 const root = dirname(manifestPath);
 const fileMarker = manifest.platform === "darwin" ? "Mach-O" : "ELF";
-// Both GNU and LLVM nm define -j as names-only output, one symbol per line.
 const nmArguments =
   manifest.platform === "darwin" ? ["-gU", "-j"] : ["-g", "-j"];
 
@@ -45,14 +52,13 @@ process.stdout.write(
 );
 
 async function resolveSourceRoot(manifestPath, declaredSourceRoot) {
+  if (declaredSourceRoot !== undefined)
+    return realpath(resolve(process.cwd(), declaredSourceRoot));
   const candidates = [
-    declaredSourceRoot === undefined
-      ? null
-      : resolve(process.cwd(), declaredSourceRoot),
     resolve(process.cwd(), "tests/conformance"),
     resolve(dirname(dirname(dirname(manifestPath))), "tests/conformance"),
     resolve(dirname(manifestPath), "../../tests/conformance"),
-  ].filter((candidate) => candidate !== null);
+  ];
   for (const candidate of candidates) {
     try {
       return await realpath(candidate);
@@ -129,7 +135,11 @@ async function verifyFixture(fixture) {
 }
 
 function verifyCount(output, prefix, expected, fixture) {
-  if (prefix === undefined || expected === undefined) return;
+  if (prefix === undefined && expected === undefined) return;
+  if (prefix === undefined || expected === undefined)
+    throw new Error(
+      `${fixture}: counted expectation requires a prefix and a count`,
+    );
   const count = output.filter((record) => record.startsWith(prefix)).length;
   if (count !== expected)
     throw new Error(

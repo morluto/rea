@@ -1,4 +1,5 @@
 import {
+  browserResponseStatusSchema,
   observeBrowserUrl,
   type BrowserUrlObservation,
   type SanitizedBrowserUrl,
@@ -14,7 +15,6 @@ import {
 import { cdpResourceColumnSchema } from "../domain/cdpObservationSchemas.js";
 
 const integer = z.int().min(0);
-/** Active runtime admission remains stricter than passive request observations. */
 export const runtimeRequestSchema = z.object({
   requestId: z.string().min(1),
   frameId: z.string().optional(),
@@ -31,7 +31,6 @@ export const runtimeRequestSchema = z.object({
     .passthrough(),
 });
 
-/** A CDP Response occurs in both responseReceived and redirect continuation events. */
 export interface CdpResponseFacts {
   readonly source: UnknownRecord;
   readonly url: BrowserUrlObservation | undefined;
@@ -59,13 +58,12 @@ const readCdpResponseFacts = (
   };
 };
 
-/** Omission is unknown; a supplied non-number is a protocol failure. */
 const readResponseStatus = (value: unknown): CdpResponseFacts["status"] => {
   if (value === undefined) return ok(null);
-  const status = numberValue(value);
-  return status === undefined
-    ? err({ _tag: "InvalidCdpResponseStatus" })
-    : ok(status);
+  const status = browserResponseStatusSchema.safeParse(value);
+  return status.success
+    ? ok(status.data)
+    : err({ _tag: "InvalidCdpResponseStatus" });
 };
 
 type ScopedCdpResponse =
@@ -81,7 +79,6 @@ type ScopedCdpResponse =
       readonly reason: "invalid_protocol_value" | "unattributed_origin";
     };
 
-/** Apply caller origin policy to producer-owned URL syntax, without reparsing it. */
 export const scopeCdpResponse = (
   response: CdpResponseFacts | undefined,
   allowedOrigins: ReadonlySet<string>,
@@ -136,7 +133,6 @@ export interface CdpRequestWillBeSentFacts {
     | { readonly kind: "response"; readonly response: CdpResponseFacts };
 }
 
-/** Borrow raw declarations while parsing each shared field once, before consumer policy. */
 export const readCdpRequestWillBeSent = (
   reported: unknown,
 ): CdpRequestWillBeSentFacts => {
@@ -199,7 +195,6 @@ export const readCdpLoadingFailed = (reported: unknown) => {
   };
 };
 
-/** A WebSocket handshake's request identity and URL, before policy. */
 export const readCdpWebSocketCreated = (reported: unknown) => {
   const source = recordValue(reported);
   return {
@@ -208,7 +203,6 @@ export const readCdpWebSocketCreated = (reported: unknown) => {
   };
 };
 
-/** One WebSocket frame's connection identity, reported opcode and payload text. */
 export const readCdpWebSocketFrame = (reported: unknown) => {
   const source = recordValue(reported);
   const response = recordValue(source?.response);

@@ -1,21 +1,13 @@
 #!/usr/bin/env node
-// Real Kuna provider lane. Requires a caller-supplied kuna (REA_KUNA_COMMAND)
-// and a host C compiler; REA installs neither. The default run builds a
-// source-owned fixture, with symbols and stripped, and verifies the public MCP
-// workflow: cold single-function pseudocode, the project export, warm reuse
-// from a fresh server, and cleanup. `--targets DIR --functions a,b` adds
-// caller-built binaries (DIR/<flavor>/<name> plus <name>.stripped).
-// `--compare-ghidra` runs the same functions through a bring-your-own Ghidra
-// and reports latency, CPU, memory, output size and simple quality signals.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { inspectKunaInstallation } from "../dist/kuna/KunaInstallation.js";
 import { HOST_PLATFORM } from "../dist/platform/HostPlatform.js";
 import {
@@ -24,7 +16,6 @@ import {
   KUNA_VERIFIED_VERSION,
 } from "../dist/kuna/KunaRelease.js";
 import { ArtifactResourceScope } from "../dist/resources/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../dist/resources/AnalysisCleanupLease.js";
 import {
   KUNA_XREF_MISSING_NAME_REMEDIATION,
   missingKunaXrefNameMessage,
@@ -44,9 +35,9 @@ import {
   completeVerifierRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-
-const exec = promisify(execFile);
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 const { values } = parseArgs({
   options: {
     targets: { type: "string" },
@@ -66,38 +57,34 @@ assert.ok(
   "Kuna lane prerequisite missing: REA_KUNA_COMMAND must name a caller-supplied kuna by absolute path (bring your own)",
 );
 if (values["compare-ghidra"]) {
-  // The comparison runs on caller-built targets only; the fixture has none.
   assert.ok(
     values.targets !== undefined && values.functions !== undefined,
     "--compare-ghidra compares caller-built targets: pass --targets DIR --functions a,b as well",
   );
   assert.ok(
     process.env.GHIDRA_INSTALL_DIR,
-    "Ghidra comparison prerequisite missing: GHIDRA_INSTALL_DIR (bring your own Ghidra 12.1.4 and JDK 21)",
+    "Ghidra comparison prerequisite missing: GHIDRA_INSTALL_DIR (bring your own Ghidra 12.2 and JDK 25)",
   );
 }
 const run = createVerifierRun();
 const inspectionResources = new ArtifactResourceScope();
-const resourceScope = {
-  retain: (owner, resource) =>
-    inspectionResources.retain({
-      kind: "lease",
-      resource,
-      lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-    }),
-  run: (operation) => inspectionResources.run(operation),
-};
-// Kuna children cache under the root; a plain root admits them on every host.
+const resourceScope = inspectionResources.forCloseOwners();
+const commands = await createVerifierCommands();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-kuna-lane-",
   private: false,
+}).catch(async (cause) => {
+  await commands.close().catch((closeCause) => {
+    throw new AggregateError(
+      [cause, closeCause],
+      "Kuna workspace allocation and command cleanup both failed",
+    );
+  });
+  throw cause;
 });
 const workspace = workspaceFixture.path;
 const cacheRoot = join(workspace, "cache");
-// A server retains its workspace until both provider and transport cleanup
-// have positively completed, even if later lineage observation is empty.
 const pendingServers = new Set();
-// Unproven native-oracle stops retain their supervisors and this workspace.
 const retainedNative = new Set();
 let kunaVersion;
 
@@ -133,9 +120,8 @@ int main(int argc, char **argv) {
 }
 `;
 
-/** Resolve function entry addresses from a symbol-bearing build. */
 const symbolAddresses = async (binary, names) => {
-  const { stdout } = await exec(process.env.REA_NM ?? "nm", [binary]);
+  const { stdout } = await commands.exec(process.env.REA_NM ?? "nm", [binary]);
   const found = new Map();
   for (const line of stdout.split("\n")) {
     const [address, type, symbol] = line.trim().split(/\s+/u);
@@ -148,9 +134,12 @@ const symbolAddresses = async (binary, names) => {
   return found;
 };
 
-/** Sum the resident memory and CPU time of a process and its descendants. */
 const sampleTree = async (root) => {
-  const { stdout } = await exec("ps", ["-A", "-o", "pid=,ppid=,rss=,time="]);
+  const { stdout } = await commands.exec("ps", [
+    "-A",
+    "-o",
+    "pid=,ppid=,rss=,time=",
+  ]);
   const rows = stdout
     .trim()
     .split("\n")
@@ -180,7 +169,6 @@ const sampleTree = async (root) => {
   };
 };
 
-/** One MCP server with a selected provider, sampled while it runs. */
 const openServer = async (provider, kunaSettings = {}) => {
   const owner = Symbol(provider.id);
   pendingServers.add(owner);
@@ -204,7 +192,9 @@ const openServer = async (provider, kunaSettings = {}) => {
     },
     stderr: "ignore",
   });
-  const client = new Client({ name: "rea-real-kuna", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-real-kuna", version: "1" }),
+  );
   let peakKiB = 0;
   const cpu = new Map();
   const sampleOnce = async () => {
@@ -250,8 +240,6 @@ const openServer = async (provider, kunaSettings = {}) => {
     clearInterval(timer);
     await sample();
     const failures = priorFailure === undefined ? [] : [priorFailure];
-    // Attempt each cleanup independently. Disposing a transport is not proof
-    // that close_binary released retained provider processes or files.
     for (const cleanup of [
       () => call("close_binary"),
       () => client.close(),
@@ -262,8 +250,6 @@ const openServer = async (provider, kunaSettings = {}) => {
       } catch (cause) {
         failures.push(cause);
       }
-    // A prior verification error must survive successful cleanup. Only the
-    // cleanup failures retain this server's files.
     if (failures.length > (priorFailure === undefined ? 0 : 1))
       throw new AggregateError(
         failures,
@@ -316,17 +302,13 @@ const openServer = async (provider, kunaSettings = {}) => {
       else assert.equal(verification.remediation, null);
     }
   } catch (cause) {
-    // A rejected connection/target still owns its transport and workspace.
     await close(cause);
   }
   return { call, callError, close };
 };
 
-/** Verify a forced inventory timeout can be retried without changing jobs. */
 const verifyProjectTimeoutRecovery = async (path, address) => {
-  const before = createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+  const before = await sha256File(path);
   const settings = {
     REA_KUNA_JOBS: "2",
     REA_KUNA_TIMEOUT_MS: "60000",
@@ -365,16 +347,13 @@ const verifyProjectTimeoutRecovery = async (path, address) => {
     await retry.close(retryFailure);
   }
   assert.equal(
-    createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex"),
+    await sha256File(path),
     before,
     "Kuna timeout recovery changed the target",
   );
   return { forced_deadline_ms: 1, retry_deadline_ms: 60000, jobs: 2 };
 };
 
-/** Count structuring and diagnostic markers in provider pseudocode. */
 const quality = (text) => ({
   bytes: text === null ? 0 : Buffer.byteLength(text),
   gotos: text === null ? 0 : (text.match(/\bgoto\b/gu) ?? []).length,
@@ -382,7 +361,6 @@ const quality = (text) => ({
     text === null ? 0 : (text.match(/WARNING|\/\/ warn:/gu) ?? []).length,
 });
 
-/** Verify Kuna on one binary and measure its cold and warm answers. */
 const verifyKuna = async (
   path,
   functions,
@@ -393,9 +371,7 @@ const verifyKuna = async (
     minimumTraceReferences = {},
   } = {},
 ) => {
-  const sha256 = createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+  const sha256 = await sha256File(path);
   const cold = await openServer({ path, id: "kuna" });
   const answers = [];
   let coldFailure;
@@ -465,6 +441,7 @@ const verifyKuna = async (
       assert.ok(missing.message.includes("rea_missing_xref_inventory_name"));
       assert.equal(missing.recovery, undefined);
       const procedure = await cold.callError("procedure_address", {
+        detail: "complete",
         procedure: "rea_missing_procedure_name",
       });
       assert.equal(procedure.code, "invalid_request");
@@ -476,6 +453,7 @@ const verifyKuna = async (
         ),
       );
       const missingAddress = await cold.callError("procedure_address", {
+        detail: "complete",
         procedure: "0x00000001",
       });
       assert.equal(missingAddress.code, "invalid_request");
@@ -512,14 +490,12 @@ const verifyKuna = async (
           }),
       });
       const pseudocode = await cold.call("procedure_pseudo_code", {
+        detail: "complete",
         procedure: address,
       });
       assert.equal(pseudocode.structured.subject.identity.sha256, sha256);
       assert.equal(pseudocode.structured.provider.id, "kuna");
       const source = pseudocode.structured.raw_result?.source?.kind;
-      // A fast export can finish before the first request reaches the
-      // decompile path; both sources are valid answers. The single-function
-      // fallback itself is covered by the provider's boundary tests.
       assert.ok(
         source === "single-function" || source === "project-export",
         `Unexpected pseudocode source ${String(source)}`,
@@ -533,6 +509,7 @@ const verifyKuna = async (
       );
       assert.match(assembly.value, new RegExp(`:  ; ${address}\\n`, "u"));
       const exported = await cold.call("procedure_pseudo_code", {
+        detail: "complete",
         procedure: address,
       });
       const recorded = exported.structured.raw_result.source;
@@ -620,13 +597,13 @@ const verifyKuna = async (
   }
   const staging = await readdir(join(cacheRoot, "staging"));
   assert.deepEqual(staging, [], "Kuna staging survived a completed export");
-  // A fresh server reuses the export immediately.
   const warm = await openServer({ path, id: "kuna" });
   let warmFailure;
   try {
     for (const answer of answers)
       if (answer.address !== undefined) {
         const reread = await warm.call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: answer.address,
         });
         assert.equal(
@@ -643,7 +620,6 @@ const verifyKuna = async (
   return answers;
 };
 
-/** Measure Ghidra on the same functions through the same public workflow. */
 const measureGhidra = async (path, functions) => {
   const server = await openServer({ path, id: "ghidra" });
   const answers = [];
@@ -651,9 +627,11 @@ const measureGhidra = async (path, functions) => {
   try {
     for (const [name, address] of functions) {
       const cold = await server.call("procedure_pseudo_code", {
+        detail: "complete",
         procedure: address,
       });
       const warm = await server.call("procedure_pseudo_code", {
+        detail: "complete",
         procedure: address,
       });
       answers.push({
@@ -680,7 +658,6 @@ const describeFailure = (cause) => ({
     : {}),
 });
 
-/** Inspect symbol-bearing caller binaries, retaining both selected and unmatched inputs. */
 const targetPairs = async (root, names, selection) => {
   const pairs = [];
   for (const flavor of (await readdir(root)).sort()) {
@@ -710,7 +687,6 @@ const targetPairs = async (root, names, selection) => {
   return pairs;
 };
 
-/** Verify Kuna, and optionally measure Ghidra, on one binary of a pair. */
 const verifyVariant = async ({ flavor, directory, symbols }, variant) => {
   const path = join(directory, variant);
   const entry = { binary: `${flavor}/${variant}` };
@@ -772,16 +748,15 @@ try {
     );
   }
 
-  // Source-owned fixture: always built and verified.
   const fixtureDir = join(workspace, "fixture");
   await mkdir(fixtureDir);
   const source = join(fixtureDir, "fixture.c");
   await writeFile(source, FIXTURE_SOURCE);
   const built = join(fixtureDir, "rea-kuna-fixture");
-  await exec(process.env.REA_CC ?? "cc", ["-O2", "-o", built, source]);
+  await commands.exec(process.env.REA_CC ?? "cc", ["-O2", "-o", built, source]);
   const stripped = `${built}.stripped`;
   await writeFile(stripped, await readFile(built));
-  await exec(process.env.REA_STRIP ?? "strip", [stripped]);
+  await commands.exec(process.env.REA_STRIP ?? "strip", [stripped]);
   const fixtureFunctions = await symbolAddresses(built, [
     "rea_checksum",
     "rea_classify",
@@ -806,14 +781,12 @@ try {
     fixtureFunctions.get("rea_checksum"),
   );
 
-  // Caller-built matrix.
   for (const pair of callerPairs)
     for (const variant of [pair.file, `${pair.file}.stripped`])
       results.push(await verifyVariant(pair, variant));
 } catch (cause) {
   failures.push(cause);
 }
-// Failure paths need the same process evidence as successful verification.
 for (const retained of [...retainedNative]) {
   try {
     const stopped = await retained.owner?.stop();
@@ -829,24 +802,38 @@ try {
   inspectionResourcesClean = false;
   failures.push(cause);
 }
+let commandCleanupFailure;
+try {
+  await workspaceFixture.closeEarly([() => commands.close()]);
+} catch (cause) {
+  commandCleanupFailure = cause;
+  failures.push(cause);
+}
 const lifecycle = await completeVerifierRun(run);
 let cleanupComplete =
   pendingServers.size === 0 &&
   retainedNative.size === 0 &&
-  inspectionResourcesClean;
+  inspectionResourcesClean &&
+  commandCleanupFailure === undefined;
 try {
   assertVerifierCleanupComplete(lifecycle.process_lineage);
 } catch (cause) {
   cleanupComplete = false;
   failures.push(cause);
 }
+let workspaceReleased = false;
 if (cleanupComplete)
   try {
     await workspaceFixture.release();
+    workspaceReleased = true;
   } catch (cause) {
     cleanupComplete = false;
     failures.push(cause);
   }
+else
+  workspaceFixture.retain(
+    `Kuna cleanup was not confirmed; retained diagnostic workspace: ${workspace}`,
+  );
 const report = {
   lane: "kuna",
   status: failures.length === 0 ? "passed" : "failed",
@@ -867,7 +854,7 @@ const report = {
     "Response bytes are UTF-8 serialization sizes. Model token usage, tool schema costs and agent task completion were not measured.",
   ],
   cleanup: cleanupComplete ? "complete" : "incomplete",
-  ...(cleanupComplete ? {} : { retained_workspace: workspace }),
+  ...(workspaceReleased ? {} : { retained_workspace: workspace }),
   ...(failures.length === 0 ? {} : { failures: failures.map(describeFailure) }),
 };
 if (values.report !== undefined)

@@ -13,7 +13,6 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   const pointer = (offset: number, target: number) =>
     bytes.writeBigUInt64LE(base + BigInt(target), offset);
 
-  // Link the valid root class to a separate, equally valid metaclass object.
   pointer(0x200, 0xa00);
   pointer(0xa20, 0xa40);
   bytes.writeUInt32LE(2, 0xa40);
@@ -28,7 +27,7 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
 };
 
 describe("Objective-C class-object coverage units", () => {
-  it("propagates a host stack limit while decoding a deep protocol chain", () => {
+  it("decodes deep protocol adoption in child-first order", () => {
     const count = 5_000;
     const bytes = Buffer.alloc(0x1000 + count * 128);
     objcRecordBudgetMacho("protocol").copy(bytes);
@@ -45,9 +44,28 @@ describe("Objective-C class-object coverage units", () => {
         bytes.writeBigUInt64LE(base + BigInt(at + 128), at + 104);
       }
     }
-    expect(() =>
-      decodeAppleDispatchMetadata(bytes, count * 3, provenance),
-    ).toThrow(RangeError);
+    const result = decodeAppleDispatchMetadata(bytes, count * 3, provenance);
+    expect(result.objc_classes).toMatchObject([
+      { name: "FixtureClass", decode: { status: "decoded", reason: null } },
+    ]);
+    expect(
+      result.objc_protocol_records.map(({ location }) => location.file_offset),
+    ).toEqual(
+      Array.from(
+        { length: count },
+        (_, index) => 0x1000 + (count - index - 1) * 128,
+      ),
+    );
+    expect(result.objc_protocol_records[0]).toMatchObject({
+      name: "FixtureProtocol",
+      adopted_protocols: [],
+      decode: { status: "decoded", reason: null },
+    });
+    expect(result.objc_protocol_records.at(-1)).toMatchObject({
+      name: "FixtureProtocol",
+      adopted_protocols: ["FixtureProtocol"],
+      decode: { status: "decoded", reason: null },
+    });
   });
   it("counts both admitted class and metaclass records", () => {
     const result = decodeAppleDispatchMetadata(

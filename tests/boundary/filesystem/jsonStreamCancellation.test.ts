@@ -4,10 +4,14 @@ import { expect, it, vi } from "vitest";
 import { readJsonObjectMembersFile } from "../../../src/application/JsonFiles.js";
 import { RegularFileOperationCancelled } from "../../../src/filesystem/RegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 const observedStream = vi.hoisted(() => ({
   stream: undefined as
-    | { on(event: string, listener: () => void): unknown }
+    | {
+        readonly destroyed: boolean;
+        on(event: string, listener: () => void): unknown;
+      }
     | undefined,
 }));
 vi.mock("stream-chain", async (importOriginal) => {
@@ -61,6 +65,9 @@ it.each([
     await writeFile(path, " ".repeat(8 * 1024 * 1024) + '{"items":[1,2]}');
     const controller = new AbortController();
     const reason = { caller: "cancel while accepting a member" };
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const consumerFailure =
       consumer === "foreign cancellation"
         ? new AggregateError(
@@ -76,19 +83,9 @@ it.each([
           : new Error("independent member consumer failure");
     if (consumerFailure instanceof AggregateError)
       consumerFailure.errors.push(consumerFailure);
-    let accepting = () => {};
-    const accepted = new Promise<void>((resolve) => {
-      accepting = resolve;
-    });
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let sawEof = () => {};
+    const consumerGate = phaseGate();
+    const eof = phaseArrival();
     let eofObserved = false;
-    const ended = new Promise<void>((resolve) => {
-      sawEof = resolve;
-    });
     const probe = await open(path, "r");
     const prototype = Object.getPrototypeOf(probe) as {
       read(
@@ -107,7 +104,7 @@ it.each([
         const value = await read.call(this, ...args);
         if (value.bytesRead === 0) {
           eofObserved = true;
-          sawEof();
+          eof.arrive();
         }
         return value;
       });
@@ -124,8 +121,7 @@ it.each([
                 throw cause;
               },
               async accept() {
-                accepting();
-                await gate;
+                await consumerGate.hold();
                 if (consumer !== "complete") throw consumerFailure;
               },
             },
@@ -135,23 +131,23 @@ it.each([
       controller.signal,
     );
     try {
-      await accepted;
+      await consumerGate.reached(pending, "selected JSON items consumer");
       if (phase === "after EOF") {
-        await ended;
-        // The zero-byte descriptor read resumes its generator before cancellation.
+        await eof.reached(pending, "JSON descriptor EOF");
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
       expect(eofObserved).toBe(phase === "after EOF");
-      if (consumer === "complete") controller.abort(reason);
-      else {
-        // Observe a real consumer error after pipeline's own error listeners,
-        // then cancel while that same pipeline is settling the failure.
+      if (consumer === "complete") {
+        controller.abort(reason);
+        expect(observedStream.stream?.destroyed).toBe(true);
+      } else {
         if (observedStream.stream === undefined)
           throw new Error("Missing JSON stream");
         observedStream.stream.on("error", () => controller.abort(reason));
       }
-      release();
+      consumerGate.release();
       const result = await pending;
+      expect(controller.signal.reason).toBe(reason);
       if (result.ok)
         throw new Error("Expected cancellation or consumer failure");
       if (consumer === "complete") {
@@ -177,16 +173,12 @@ it.each([
       }
     } finally {
       controller.abort(reason);
-      release();
-      await pending;
-      reading.mockRestore();
+      consumerGate.release();
+      await pending.finally(() => reading.mockRestore());
     }
   },
 );
 
-// These cases retain the real Node rejection and add a controlled independent
-// input failure. They do not claim Node preserves a consumer failure that it
-// omits after cancellation wins the stream race.
 it.each([
   "consumer",
   "foreign cancellation",
@@ -221,14 +213,7 @@ it.each([
     aggregate: undefined as AggregateError | undefined,
   };
   runtimeFailure.injection = injection;
-  let accepting = () => {};
-  const accepted = new Promise<void>((resolve) => {
-    accepting = resolve;
-  });
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const consumerGate = phaseGate();
   const pending = readJsonObjectMembersFile(
     path,
     [
@@ -241,10 +226,7 @@ it.each([
             reject(cause: unknown) {
               throw cause;
             },
-            async accept() {
-              accepting();
-              await gate;
-            },
+            accept: () => consumerGate.hold(),
           },
         ],
       ]),
@@ -252,9 +234,9 @@ it.each([
     controller.signal,
   );
   try {
-    await accepted;
+    await consumerGate.reached(pending, "selected JSON items consumer");
     controller.abort(reason);
-    release();
+    consumerGate.release();
     const result = await pending;
     if (result.ok) throw new Error("Expected the mixed pipeline failure");
     expect(result.error).toMatchObject({
@@ -263,11 +245,11 @@ it.each([
     });
     expect(injection.aggregate).toBeInstanceOf(AggregateError);
     expect(result.error.cause).toBe(injection.aggregate);
-    expect(injection.aggregate?.errors[1]).toBe(leaf);
   } finally {
     controller.abort(reason);
-    release();
-    await pending;
-    runtimeFailure.injection = undefined;
+    consumerGate.release();
+    await pending.finally(() => {
+      runtimeFailure.injection = undefined;
+    });
   }
 });

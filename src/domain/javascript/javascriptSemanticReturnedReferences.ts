@@ -4,6 +4,7 @@ import {
   semanticBindingEffectGeneration,
   semanticMemberWriteSources,
 } from "./javascriptSemanticEffectLog.js";
+import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
 import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 
 import {
@@ -55,7 +56,6 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 
-/** A reference potentially handed to a caller or generator consumer. */
 export interface SemanticReturnedReference {
   readonly node: t.Node;
   readonly projection: JavaScriptSemanticPropertyPath;
@@ -63,9 +63,7 @@ export interface SemanticReturnedReference {
 
 interface Candidate {
   readonly node: t.Node;
-  /** `undefined` means any projection depth after different projection depths merge. */
   readonly path: SemanticAliasSelectionPath | undefined;
-  /** Member selection happens at its use, while a captured function keeps its read. */
   readonly readAt?: t.Node;
   readonly capturedSelections?:
     | readonly SemanticCapturedSelection[]
@@ -76,58 +74,63 @@ interface Candidate {
 
 export interface SemanticReturnedReferenceResult {
   readonly references: readonly SemanticReturnedReference[];
-  /** Source-local callable targets resolved by the same binding/projection owner. */
   readonly callables: ReadonlySet<t.Function>;
-  /** A visible invocation-method mutation prevents a source-local result proof. */
   readonly unresolvedInvocation?: boolean;
-  /** Both states close the supported source-local may-target graph. Widened joins projections without dropping represented targets; it does not claim runtime completeness. */
   readonly precision: "exact" | "widened";
 }
 
-/** Resolve local result references conservatively, without claiming call execution. */
+interface SemanticReturnedReferenceReader {
+  (
+    callee: t.Node,
+    invocation?: t.CallExpression | t.OptionalCallExpression,
+  ): SemanticReturnedReferenceResult;
+  readonly observesAmbientEffects: (callee: t.Node) => boolean;
+}
+
 export const createSemanticReturnedReferences = (
   state: JavaScriptSemanticAnalysisState,
   consumption:
     | "potential-reference"
     | "direct-call"
     | "awaited-call" = "potential-reference",
-): ((
-  callee: t.Node,
-  invocation?: t.CallExpression | t.OptionalCallExpression,
-) => SemanticReturnedReferenceResult) => {
+): SemanticReturnedReferenceReader => {
   const results = new WeakMap<
     t.Node,
     {
       readonly result: SemanticReturnedReferenceResult;
       readonly invocation: t.Node | undefined;
       readonly iterationUnknown: boolean;
-      readonly ambientGeneration: number;
+      readonly ambientGeneration: number | undefined;
+      readonly opaqueSites: number;
       readonly dependencies: readonly {
         readonly binding: JavaScriptSemanticBindingState;
         readonly generation: number;
       }[];
     }
   >();
-  return (callee, invocation) => {
+  const resolve = (
+    callee: t.Node,
+    invocation?: t.CallExpression | t.OptionalCallExpression,
+  ): SemanticReturnedReferenceResult => {
     const existing = results.get(callee);
     if (
       existing !== undefined &&
       existing.invocation === invocation &&
       existing.iterationUnknown === state.arrayIterationUnknown &&
-      existing.ambientGeneration ===
-        semanticAmbientEffectGeneration(state, "contents") &&
+      existing.opaqueSites === semanticGlobalCodeSites(state).length &&
+      (existing.ambientGeneration === undefined ||
+        existing.ambientGeneration ===
+          semanticAmbientEffectGeneration(state, "contents")) &&
       existing.dependencies.every(
         ({ binding, generation }) =>
           semanticBindingEffectGeneration(binding) === generation,
       )
     )
       return existing.result;
+    let readsAmbientEffects = invocation !== undefined;
     const dependencies = new Map<JavaScriptSemanticBindingState, number>();
     const functions = new Set<t.Function>();
     const work: Candidate[] = [];
-    // A transition depends on the source read and current projection, not the
-    // initializer history used to reach it. Keeping history out of the key lets
-    // shared diamonds and reassignment cycles converge to the graph fixed point.
     const projectionDepths = new WeakMap<
       t.Node,
       Map<string, { depth: number | undefined }>
@@ -141,8 +144,6 @@ export const createSemanticReturnedReferences = (
       precision: SemanticReturnedReferenceResult["precision"];
       unresolvedInvocation?: boolean;
     } = { references: [], callables: functions, precision: "exact" };
-    // The invocation owner retains the actual callable receiver. A bare alias
-    // of fn.call has lost that receiver and cannot execute fn by itself.
     const nativeArrayIteration = (array: t.ArrayExpression) =>
       semanticKnownArrayIterationAt(array, state);
     const sourceInvocation =
@@ -160,11 +161,8 @@ export const createSemanticReturnedReferences = (
         method,
         invocation,
       );
-    // Exact finite alternatives retain unrelated keys and cross-path
-    // correlations. Growing/shrinking cycles still converge at any depth;
-    // selector-budget widening retains the complete may-target closure.
     const selections = new SemanticAliasSelections(() => {
-      state.valueResourceLimits.add("alias-selections");
+      state.observations.valueResourceLimits.add("alias-selections");
       result.precision = "widened";
     }, state.precision.alias_selections);
     const enqueue = (
@@ -213,8 +211,6 @@ export const createSemanticReturnedReferences = (
         context.depth = undefined;
         path = undefined;
       }
-      // Selector joins share the transition's read/invocation/receiver context.
-      // Joining only by syntax would cross static and instance member names.
       if (path !== undefined) path = selections.normalize(context, path);
       capturedSelections =
         path === undefined
@@ -237,8 +233,6 @@ export const createSemanticReturnedReferences = (
       let key = expansionKey();
       const paths = expanded.get(source) ?? new Set<string>();
       if (paths.has(key)) return;
-      // Copy/invocation contexts add selector dimensions. Bound them by the
-      // same query budget, then visit the complete unknown-projection closure.
       if (
         !contextsWidened &&
         (capturedSelections !== undefined || invocationContext !== undefined) &&
@@ -246,11 +240,8 @@ export const createSemanticReturnedReferences = (
         ++additionalContexts > state.precision.alias_selections
       ) {
         contextsWidened = true;
-        state.valueResourceLimits.add("alias-selections");
+        state.observations.valueResourceLimits.add("alias-selections");
         result.precision = "widened";
-        // Generic transitions select only the source receiver and authored
-        // argument values. Keep that complete finite source closure when their
-        // precise positional contexts merge, including later callable receivers.
         if (sourceInvocation !== undefined) {
           if (sourceInvocation.receiver !== undefined)
             enqueue(sourceInvocation.receiver, undefined);
@@ -288,15 +279,28 @@ export const createSemanticReturnedReferences = (
           : { invocation: invocationContext }),
       });
     };
+    const enqueueChildren = (
+      pending: readonly Candidate[],
+      current: Candidate,
+    ): void => {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const child = pending[index];
+        if (child !== undefined)
+          enqueue(
+            child.node,
+            child.path,
+            child.readAt,
+            child.capturedSelections,
+            child.invocation ?? current.invocation,
+            child.classKind ?? current.classKind,
+          );
+      }
+    };
     enqueue(callee, [], undefined, undefined, sourceInvocation);
     while (work.length > 0) {
       const current = work.pop();
       if (current === undefined) break;
       const { node } = current;
-      // An exact empty selection with an invocation is the value being called,
-      // not a container whose callable children are potential escape targets.
-      // Ordinary objects and arrays cannot supply that callable receiver. An
-      // unknown projection still visits the full closure after budget widening.
       if (
         current.invocation !== undefined &&
         current.path?.length === 0 &&
@@ -311,9 +315,22 @@ export const createSemanticReturnedReferences = (
             result.unresolvedInvocation = true;
           continue;
         }
-        dependencies.set(binding, semanticBindingEffectGeneration(binding));
-        // A directly invoked function's parameter starts as its argument,
-        // which therefore did not escape at the call.
+        if (!dependencies.has(binding)) {
+          const generation = semanticBindingEffectGeneration(binding);
+          dependencies.set(binding, generation);
+          if (!readsAmbientEffects)
+            readsAmbientEffects =
+              generation > 0 ||
+              binding.initializers.some(
+                ({ iterationSources }) => iterationSources !== undefined,
+              ) ||
+              binding.referenceInitializers.some(
+                ({ iterationSources, fallbackSources, requiredSources }) =>
+                  iterationSources !== undefined ||
+                  fallbackSources !== undefined ||
+                  requiredSources !== undefined,
+              );
+        }
         const argument = semanticDirectInvocationArgument(node, binding, state);
         if (argument !== undefined)
           enqueue(
@@ -334,8 +351,6 @@ export const createSemanticReturnedReferences = (
               current.path,
               state,
               true,
-              // The current invocation receives its callee before its own
-              // opaque effects; earlier captured member reads keep their site.
               invocation !== undefined &&
                 current.readAt ===
                   unwrapJavaScriptExpression(invocation.callee).node
@@ -373,18 +388,7 @@ export const createSemanticReturnedReferences = (
                   : { capturedSelections }),
               });
             }
-            for (let index = pending.length - 1; index >= 0; index--) {
-              const child = pending[index];
-              if (child !== undefined)
-                enqueue(
-                  child.node,
-                  child.path,
-                  child.readAt,
-                  child.capturedSelections,
-                  child.invocation ?? current.invocation,
-                  child.classKind ?? current.classKind,
-                );
-            }
+            enqueueChildren(pending, current);
             continue;
           }
           result.precision = "widened";
@@ -479,8 +483,6 @@ export const createSemanticReturnedReferences = (
             ),
           )
         ) {
-          // Own member writes have already selected their actual RHS above.
-          // Only a remaining inherited invocation member reaches this branch.
           const methods = semanticAliasSelectionChoices(
             current.path.at(-1)!,
           ).filter(
@@ -506,6 +508,7 @@ export const createSemanticReturnedReferences = (
           }
         }
       } else if (t.isObjectExpression(node)) {
+        readsAmbientEffects = true;
         const [key, ...suffix] = current.path ?? [];
         for (const choice of key === undefined
           ? [undefined]
@@ -539,10 +542,13 @@ export const createSemanticReturnedReferences = (
       } else if (t.isArrayExpression(node)) {
         const [key, ...path] = current.path ?? [];
         if (current.path !== undefined && key !== undefined) {
+          readsAmbientEffects ||= node.elements.some(t.isSpreadElement);
           for (const choice of semanticAliasSelectionChoices(key))
-            for (const source of semanticArrayPropertyReferences(node, [
-              choice,
-            ])) {
+            for (const source of semanticArrayPropertyReferences(
+              node,
+              [choice],
+              state,
+            )) {
               let projection = source.path;
               if (
                 source.capturedSelectionAt !== undefined &&
@@ -553,6 +559,7 @@ export const createSemanticReturnedReferences = (
                     source.capturedSelectionAt,
                   )?.value,
                   state,
+                  source.capturedSelectionAt,
                 )
               )
                 projection = [null, ...source.path.slice(1)];
@@ -572,23 +579,22 @@ export const createSemanticReturnedReferences = (
                 ],
               });
             }
-          for (let index = pending.length - 1; index >= 0; index--) {
-            const child = pending[index];
-            if (child !== undefined)
-              enqueue(
-                child.node,
-                child.path,
-                child.readAt,
-                child.capturedSelections,
-                child.invocation ?? current.invocation,
-                child.classKind ?? current.classKind,
-              );
-          }
+          enqueueChildren(pending, current);
           continue;
         }
         let uncertainOffset = false;
         node.elements.forEach((element, offset) => {
-          if (element === null) return;
+          // Primitive leaves cannot contribute callable targets. Skip them
+          // before allocating a candidate, projection keys and work records.
+          // forEach still supplies the original offset after holes and spreads.
+          if (
+            element === null ||
+            t.isNumericLiteral(element) ||
+            t.isStringLiteral(element) ||
+            t.isBooleanLiteral(element) ||
+            t.isNullLiteral(element)
+          )
+            return;
           if (t.isSpreadElement(element)) {
             uncertainOffset = true;
             pending.push({
@@ -622,6 +628,7 @@ export const createSemanticReturnedReferences = (
       } else if (t.isNewExpression(node))
         pending.push({ ...current, node: node.callee, classKind: "instance" });
       else if (t.isClass(node)) {
+        readsAmbientEffects = true;
         const [key, ...path] = current.path ?? [];
         if (current.path !== undefined && key !== undefined) {
           for (const choice of semanticAliasSelectionChoices(key)) {
@@ -679,8 +686,6 @@ export const createSemanticReturnedReferences = (
             );
           continue;
         }
-        // Unknown projections retain every possible callable descendant. At
-        // zero depth only construction contributes a source-local result.
         for (const member of node.body.body) {
           if (
             t.isClassMethod(member) &&
@@ -701,23 +706,9 @@ export const createSemanticReturnedReferences = (
         if (node.superClass !== null && node.superClass !== undefined)
           pending.push({ ...current, node: node.superClass });
       }
-      for (let index = pending.length - 1; index >= 0; index--) {
-        const child = pending[index];
-        if (child !== undefined)
-          enqueue(
-            child.node,
-            child.path,
-            child.readAt,
-            child.capturedSelections,
-            child.invocation ?? current.invocation,
-            child.classKind ?? current.classKind,
-          );
-      }
+      enqueueChildren(pending, current);
     }
     const output = [...functions].flatMap((callable) => {
-      // A direct generator/async call produces a fresh iterator/Promise, not
-      // the yielded/resolved contents. Escape analysis still retains those
-      // potential references for their eventual consumers.
       const resultKind = semanticCallableResultKind(callable);
       if (
         consumption !== "potential-reference" &&
@@ -739,14 +730,23 @@ export const createSemanticReturnedReferences = (
       result,
       invocation,
       iterationUnknown: state.arrayIterationUnknown,
-      ambientGeneration: semanticAmbientEffectGeneration(state, "contents"),
+      ambientGeneration: readsAmbientEffects
+        ? semanticAmbientEffectGeneration(state, "contents")
+        : undefined,
+      opaqueSites: semanticGlobalCodeSites(state).length,
       dependencies: [...dependencies].map(([binding, generation]) => ({
         binding,
         generation,
       })),
     });
     if (result.precision === "widened")
-      state.returnedReferenceWidenings.add(callee);
+      state.observations.returnedReferenceWidenings.add(callee);
     return result;
   };
+  return Object.assign(resolve, {
+    observesAmbientEffects: (callee: t.Node): boolean => {
+      resolve(callee);
+      return results.get(callee)?.ambientGeneration !== undefined;
+    },
+  });
 };

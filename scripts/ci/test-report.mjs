@@ -4,13 +4,20 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
+import { isDarwinGatedTestSource } from "./darwin-gated-tests.mjs";
+import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
 const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
-// Never let a failed or partial rerun leave a previous successful history file.
+const windowsSelectionDirectory = join(root, ".cache");
+const windowsSelectionPath = join(
+  windowsSelectionDirectory,
+  "ci-windows-test-files.json",
+);
 await rm(historyPath, { force: true });
+await rm(windowsSelectionPath, { force: true });
 const report = z
   .object({
     version: z.literal(1),
@@ -38,7 +45,6 @@ const files = report.files.map(({ name, durationMs, state }) => {
     throw new Error(`Test report path is outside the checkout: ${name}`);
   return { name: path.split(sep).join("/"), durationMs, state };
 });
-// Keep group outcomes intact: an unavailable group is not a completed failure.
 const groupResults = [
   process.env.SHARD_RESULT,
   ...(process.env.SOURCE_REQUIRED === "true"
@@ -48,13 +54,24 @@ const groupResults = [
 const groupsCompleted = groupResults.every((state) =>
   ["success", "failure"].includes(state),
 );
-const passed =
+const failedFiles = files
+  .filter(({ state }) => state === "failed")
+  .map(({ name }) => name)
+  .sort();
+const incompleteFiles = files.filter(
+  ({ state }) =>
+    state !== undefined && !["passed", "failed", "skipped"].includes(state),
+);
+const workflowPassed =
   groupResults.every((state) => state === "success") &&
-  process.env.MERGE_RESULT === "success" &&
-  report.success;
-// Successful shards and merged reports must account for the complete portable
-// inventory, or exactly the selected subset. Coverage thresholds alone cannot
-// prove that every file ran.
+  process.env.MERGE_RESULT === "success";
+const passed =
+  workflowPassed &&
+  report.success &&
+  (report.reason === undefined || report.reason === "passed") &&
+  incompleteFiles.length === 0 &&
+  failedFiles.length === 0 &&
+  (report.unhandledErrors ?? 0) === 0;
 const verifyInventory = process.env.CI_VERIFY_TEST_INVENTORY === "true";
 const selection = process.env.CI_TEST_SELECTION
   ? parseTestSelection(process.env.CI_TEST_SELECTION)
@@ -70,6 +87,8 @@ const expected = !verifyInventory
       })
         .split("\0")
         .filter((path) => path.endsWith(".test.ts"));
+let macosOnlySelection = false;
+let windowsTestFiles = [];
 if (passed && verifyInventory) {
   const actual = files.map(({ name }) => name);
   if (actual.length === 0)
@@ -82,12 +101,82 @@ if (passed && verifyInventory) {
     throw new Error(
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
-  if (files.every(({ state }) => state === "skipped"))
-    throw new Error("Every portable test module was skipped");
+  if (files.every(({ state }) => state === "skipped")) {
+    const gated = await Promise.all(
+      files.map(async ({ name }) =>
+        isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
+      ),
+    );
+    const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
+    macosOnlySelection = appleSelected && gated.every(Boolean);
+    if (!macosOnlySelection) {
+      if (!selected || process.env.CI_WINDOWS_SELECTED !== "true")
+        throw new Error("Every portable test module was skipped");
+      windowsTestFiles = actual.filter(
+        (_, index) => !appleSelected || !gated[index],
+      );
+      await mkdir(windowsSelectionDirectory, { recursive: true });
+      await writeFile(windowsSelectionPath, JSON.stringify(windowsTestFiles), {
+        flag: "wx",
+      });
+    }
+  }
 }
-// A selected subset is not a timing baseline for the complete suite.
 const publishesHistory = passed && !selected;
 const skippedFiles = files.filter(({ state }) => state === "skipped");
+const failureListLimit = 20;
+const failureDetails = [];
+if (!passed) {
+  failureDetails.push(`Failed test modules reported: ${failedFiles.length}.`);
+  if (incompleteFiles.length)
+    failureDetails.push(
+      `Incomplete or unrecognized test module states reported: ${incompleteFiles.length}.`,
+    );
+  for (const name of failedFiles.slice(0, failureListLimit))
+    failureDetails.push(`- ${JSON.stringify(name)}`);
+  if (failedFiles.length > failureListLimit)
+    failureDetails.push(
+      `… ${failedFiles.length - failureListLimit} more in the test report.`,
+    );
+  if (report.unhandledErrors !== undefined)
+    failureDetails.push(
+      `Unhandled Vitest errors reported: ${report.unhandledErrors}.`,
+    );
+}
+const shadowNotes = [];
+if (
+  process.env.CI_COMPARE_TEST_SHADOW === "true" &&
+  verifyInventory &&
+  !selected
+) {
+  try {
+    const resultPath = "test-selection-comparison.json";
+    await rm(resultPath, { force: true });
+    const prediction = JSON.parse(
+      await readFile(
+        ".cache/ci-test-shadow/test-selection-shadow.json",
+        "utf8",
+      ),
+    );
+    const comparison = compareSelectionShadow(
+      prediction,
+      process.env.GITHUB_SHA,
+      expected,
+      files,
+    );
+    await writeFile(resultPath, JSON.stringify(comparison), { flag: "wx" });
+    shadowNotes.push(
+      "### Affected-test prediction",
+      "",
+      `Reported ${comparison.observedCandidates} of ${comparison.candidates} predicted files. Full-suite inventory: ${comparison.completeInventory ? "complete" : "partial"}.`,
+      `Observed failing files inside the prediction: ${comparison.capturedFailures.length}. Outside: ${comparison.missedFailures.length}.`,
+      "",
+    );
+  } catch (error) {
+    console.warn("Test selection shadow unavailable:", error);
+    shadowNotes.push("Affected-test prediction unavailable.", "");
+  }
+}
 const summary = [
   groupsCompleted
     ? "## Merged test diagnostics"
@@ -103,7 +192,23 @@ const summary = [
   ...(process.env.SOURCE_REQUIRED === "true"
     ? [`Source result: ${process.env.SOURCE_RESULT ?? "unknown"}.`]
     : []),
+  ...(failureDetails.length > 0
+    ? ["", "```text", ...failureDetails, "```", ""]
+    : []),
+  ...shadowNotes,
   `Skipped test modules: ${skippedFiles.length}. Their skip reasons and required coverage are not established by this report.`,
+  ...(macosOnlySelection
+    ? [
+        "Every selected module is gated to macOS; the selected macOS lane runs them.",
+      ]
+    : []),
+  ...(windowsTestFiles.length
+    ? [
+        "The required gate will verify Windows execution for " +
+          windowsTestFiles.length +
+          " selected modules skipped here.",
+      ]
+    : []),
   ...(skippedFiles.length ? [""] : []),
   ...skippedFiles.map(({ name }) => `- ${name.replaceAll("|", "\\|")}`),
   "",
@@ -124,9 +229,13 @@ const summary = [
     ),
   "",
 ].join("\n");
-if (process.env.GITHUB_STEP_SUMMARY)
+if (process.env.GITHUB_STEP_SUMMARY) {
   await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
-else console.log(summary);
+  if (failureDetails.length > 0) console.log(failureDetails.join("\n"));
+} else console.log(summary);
+
+if (workflowPassed && !passed)
+  throw new Error("Merged test report does not confirm successful tests");
 
 if (publishesHistory) {
   await mkdir(historyDirectory, { recursive: true });

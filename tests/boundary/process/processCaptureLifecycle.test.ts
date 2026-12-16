@@ -310,8 +310,6 @@ itWithCaptureCapability(
         typeof parsed.unownedPid !== "number"
       )
         throw new TypeError("detached-child fixture wrote invalid PIDs");
-      // Register fixture children before assertions so teardown can clean them
-      // even when a later expectation fails.
       ownedPid = parsed.ownedPid;
       unownedPid = parsed.unownedPid;
       expect(capture.process_samples.some(({ pid }) => pid === ownedPid)).toBe(
@@ -720,7 +718,6 @@ const observedFile = (
 itWithCaptureCapability(
   "lets a cooperative target write its final report within the finalization interval",
   async () => {
-    // The deadline leaves Node enough time to register its SIGTERM handler.
     const { result } = await captureFinalizationFixture("cooperative", {
       timeout_ms: 1_500,
       finalization_ms: 1_500,
@@ -895,6 +892,10 @@ itWithCaptureCapability(
       partial.observations.exit,
       "no SIGTERM interval ran, so no finalization record exists",
     ).not.toHaveProperty("value.finalization");
+    expect(partial.observations.finalization).toMatchObject({
+      state: "unavailable",
+      reason: expect.stringMatching(/\S/u),
+    });
     expect(
       Date.now() - started,
       "cancellation does not wait for either deadline",
@@ -907,7 +908,6 @@ itWithCaptureCapability(
   "cancels immediately while a finalization interval is running",
   async () => {
     const controller = new AbortController();
-    // Abort well after the 300 ms deadline so finalization is already running.
     setTimeout(() => controller.abort(), 2_000);
     const started = Date.now();
     const { result } = await captureFinalizationFixture(
@@ -979,8 +979,6 @@ itWithCaptureCapability(
     let readSettledAt: number | undefined;
     const finalizationHost: FinalizationHost = {
       observe: async () => {
-        // Cancel while the launch identity read is still pending, then let
-        // the read finish only afterwards.
         controller.abort();
         await new Promise((resolve) => setTimeout(resolve, 300));
         readSettledAt = performance.now();
@@ -1033,7 +1031,6 @@ itWithCaptureCapability(
       signal: async () => "signaled" as const,
     };
     const resources = new ProcessCaptureResourceScope();
-    // A failed assertion must still release the capture's retained resources.
     onTestFinished(async () => {
       file.allow();
       await resources.close();
@@ -1085,7 +1082,6 @@ itWithCaptureCapability(
       },
     };
     const resources = new ProcessCaptureResourceScope();
-    // A failed assertion must still release the capture's retained resources.
     onTestFinished(async () => {
       file.allow();
       await resources.close();
@@ -1144,17 +1140,23 @@ itWithCaptureCapability(
 itWithCaptureCapability(
   "keeps the attempts when the escalation cannot be delivered through the retained identity",
   async () => {
-    const calls: string[] = [];
+    const calls: { pid: number; identity: string; signal: string }[] = [];
+    let observedPid: number | undefined;
     let observedAt: number | undefined;
     let firstSignalAt: number | undefined;
+    let identityReads = 0;
     const finalizationHost: FinalizationHost = {
-      observe: async () => {
+      observe: async (pid) => {
+        observedPid = pid;
         observedAt ??= performance.now();
-        return { state: "readable" as const, identity: "launch" };
+        return {
+          state: "readable" as const,
+          identity: `read-${++identityReads}`,
+        };
       },
-      signal: async (_pid, identity, signal) => {
+      signal: async (pid, identity, signal) => {
         firstSignalAt ??= performance.now();
-        calls.push(`${identity}:${signal}`);
+        calls.push({ pid, identity, signal });
         return signal === "SIGTERM" ? "signaled" : "unverified";
       },
     };
@@ -1183,10 +1185,15 @@ itWithCaptureCapability(
     if (!(result.error instanceof ProcessCaptureError)) throw result.error;
     if (result.error.cleanupIncomplete)
       expectUnverifiedHostCleanup(result.error);
+    expect(observedPid).toEqual(expect.any(Number));
     expect(
       calls,
       "both finalization signals went through the identity-checked host",
-    ).toEqual(["launch:SIGTERM", "launch:SIGKILL"]);
+    ).toEqual([
+      { pid: observedPid, identity: "read-1", signal: "SIGTERM" },
+      { pid: observedPid, identity: "read-1", signal: "SIGKILL" },
+    ]);
+    expect(identityReads).toBe(1);
     expect(
       (firstSignalAt ?? 0) - (observedAt ?? Number.POSITIVE_INFINITY),
       "the start identity was read at launch, well before the 500 ms deadline signalled",
@@ -1450,7 +1457,6 @@ itWithCaptureCapability(
         executable: process.execPath,
         arguments: [processFixture, "tree"],
         working_directory: dirname(processFixture),
-        // The post-capture ps lookup requires OS PIDs, not display identities.
         normalization: { pids: false },
         timeout_ms: 20_000,
         idle_timeout_ms: 20_000,
@@ -1476,7 +1482,6 @@ itWithCaptureCapability(
     expect(JSON.stringify(capture.process_samples)).toContain(
       dirname(processFixture),
     );
-    // Observe only this run's sampled descendants; never buffer the host table.
     const fixturePids = [
       ...new Set(
         capture.process_samples
@@ -1498,7 +1503,6 @@ itWithCaptureCapability(
         )
       ).stdout;
     } catch (cause: unknown) {
-      // ps exits 1 with no rows when all selected processes have exited.
       if (
         !(cause instanceof Error) ||
         !("code" in cause) ||

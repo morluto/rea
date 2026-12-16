@@ -14,10 +14,7 @@ cliTest(
     const source =
       "const routes={get path(){return '/a';}};createBrowserRouter([{path:routes.path}]);fetch('/kept');";
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) =>
-        method === "Debugger.getScriptSource"
-          ? { scriptSource: source }
-          : undefined,
+      scriptSource: source,
     });
     onTestFinished(() => browser.close());
     const { client } = await createApplicationMcpHarness({
@@ -72,8 +69,15 @@ cliTest(
     const recovered = webBundleAnalysisSchema.parse(
       parseEvidence(raised.structuredContent).normalized_result,
     );
-    // The fake also advertises sources excluded by capture policy. Raising
-    // evaluator precision must clear this budget, not unrelated capture gaps.
+    expect(recovered.capture.source_artifacts).toEqual(
+      report.capture.source_artifacts,
+    );
+    expect(recovered.completeness.parsed_scripts).toBe(
+      report.completeness.parsed_scripts,
+    );
+    expect(recovered.observations.endpoints).toEqual(
+      report.observations.endpoints,
+    );
     expect(
       recovered.unknowns.filter(
         (entry) =>

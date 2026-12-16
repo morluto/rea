@@ -1,20 +1,12 @@
-/**
- * What a JSON parser in `src/` does when an object declares the same member
- * name more than once:
- *
- * - `reject`: refuse the input as malformed when any object repeats a member
- *   name (`findDuplicateJsonMember`).
- * - `last-wins`: keep `JSON.parse`'s last value for a repeated name, when a
- *   format or protocol specifies last-value precedence or when an upstream tool
- *   already deduplicated or emitted the JSON object.
- */
+import { asRecord } from "../kernel/isRecord.js";
+
 export type JsonDuplicateMemberPolicy = "reject" | "last-wins";
 
-/** Result of parsing JSON with an explicit duplicate-member policy. */
 export type ParsedJsonWithPolicy =
   | {
       readonly ok: true;
       readonly value: unknown;
+      readonly firstObjectMember?: string;
     }
   | {
       readonly ok: false;
@@ -27,65 +19,109 @@ export type ParsedJsonWithPolicy =
       readonly duplicate?: undefined;
     };
 
-/** A member name that occurs more than once in one JSON object. */
 export interface JsonDuplicateMember {
   readonly name: string;
-  /** UTF-16 offset of the repeated name's opening quote. */
   readonly offset: number;
 }
 
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 
-/**
- * Decode a JSON string literal (`"..."`). A string literal has no object
- * members, so `JSON.parse` has no duplicate-member ambiguity to resolve.
- */
 export const parseJsonStringLiteral = (raw: string): unknown =>
   JSON.parse(raw) as unknown;
 
-/**
- * Parse JSON text under an explicit duplicate-member policy, with an optional
- * `JSON.parse` reviver.
- *
- * When `policy` is `"reject"`, `findDuplicateJsonMember` scans the validated
- * JSON text and attaches the first repeated member name as `duplicate` on the
- * returned result so the caller can raise its format-specific error.
- */
-export const parseJsonWithDuplicatePolicy = (
+type JsonReviver = (
+  key: string,
+  value: unknown,
+  context?: { readonly source?: string },
+) => unknown;
+
+export interface JsonObjectNumberSource {
+  readonly name: string;
+  readonly read: (
+    owner: Record<string, unknown>,
+    value: number,
+    source: string,
+  ) => void;
+}
+
+type JsonNumberObservation = JsonObjectNumberSource & {
+  readonly root: unknown;
+};
+
+export function parseJsonWithDuplicatePolicy(
   text: string,
   policy: JsonDuplicateMemberPolicy,
-  reviver?: (
-    key: string,
-    value: unknown,
-    context?: { readonly source?: string },
-  ) => unknown,
-): ParsedJsonWithPolicy => {
+  reviver?: JsonReviver,
+): ParsedJsonWithPolicy;
+export function parseJsonWithDuplicatePolicy(
+  text: string,
+  policy: "reject",
+  observation: JsonObjectNumberSource,
+): ParsedJsonWithPolicy;
+export function parseJsonWithDuplicatePolicy(
+  text: string,
+  policy: JsonDuplicateMemberPolicy,
+  read?: JsonReviver | JsonObjectNumberSource,
+): ParsedJsonWithPolicy {
+  const reviver = typeof read === "function" ? read : undefined;
+  const observation = typeof read === "object" ? read : undefined;
   let value: unknown;
   try {
     value = JSON.parse(text, reviver) as unknown;
   } catch (cause: unknown) {
     return { ok: false, cause };
   }
-  const duplicate =
-    policy === "reject" ? findDuplicateJsonMember(text) : undefined;
-  return duplicate === undefined
+  if (policy === "last-wins") return { ok: true, value };
+  const members = observeJsonMembers(
+    text,
+    observation === undefined ? undefined : { ...observation, root: value },
+  );
+  if (members.duplicate !== undefined)
+    return { ok: false, duplicate: members.duplicate };
+  return members.firstObjectMember === undefined
     ? { ok: true, value }
-    : { ok: false, duplicate };
-};
+    : { ok: true, value, firstObjectMember: members.firstObjectMember };
+}
 
-/**
- * Parse JSON text whose duplicate-member policy is `"last-wins"`, throwing the
- * native `SyntaxError` on invalid JSON.
- */
 export const parseLastWinsJson = (
   text: string,
-  reviver?: (
-    key: string,
-    value: unknown,
-    context?: { readonly source?: string },
-  ) => unknown,
+  reviver?: JsonReviver,
 ): unknown => JSON.parse(text, reviver) as unknown;
+
+const decimalMemberPrefix = String.raw`:[\t\r\n ]*-?\d+[.Ee]`;
+const mayHaveDecimalMember = new RegExp(decimalMemberPrefix, "u");
+const decimalMemberValue =
+  /[\t\r\n ]*:[\t\r\n ]*(-?\d+(?:\.\d+(?:[Ee][+-]?\d+)?|[Ee][+-]?\d+))/y;
+
+class JsonNumberSourceCursor {
+  readonly #objects: (Record<string, unknown> | undefined)[] = [];
+  #next: Record<string, unknown> | undefined;
+
+  constructor(private readonly observation: JsonNumberObservation) {
+    this.#next = asRecord(observation.root);
+  }
+
+  enter(object: boolean): void {
+    this.#objects.push(object ? this.#next : undefined);
+    this.#next = undefined;
+  }
+
+  leave(): void {
+    this.#objects.pop();
+  }
+
+  member(name: string, source: string, end: number): void {
+    const owner = this.#objects.at(-1);
+    if (owner === undefined) return;
+    const value = owner[name];
+    this.#next = asRecord(value);
+    if (name !== this.observation.name || typeof value !== "number") return;
+    decimalMemberValue.lastIndex = end;
+    const raw = decimalMemberValue.exec(source)?.[1];
+    if (raw !== undefined) this.observation.read(owner, value, raw);
+  }
+}
 
 /**
  * Find the first object member name that repeats within its object.
@@ -97,17 +133,45 @@ export const parseLastWinsJson = (
  */
 export const findDuplicateJsonMember = (
   text: string,
-): JsonDuplicateMember | undefined => {
-  // One entry per open container: the names seen so far for an object, or
-  // null for an array. `expectName` marks the next string as a member name.
+): JsonDuplicateMember | undefined => observeJsonMembers(text).duplicate;
+
+const observeJsonMembers = (
+  text: string,
+  observation?: JsonNumberObservation,
+) => {
+  const cursor =
+    observation !== undefined && mayHaveDecimalMember.test(text)
+      ? new JsonNumberSourceCursor(observation)
+      : undefined;
   const open: (Set<string> | null)[] = [];
   let expectName = false;
+  let firstObjectMember: string | undefined;
   for (let index = 0; index < text.length; index++) {
     const code = text.charCodeAt(index);
     if (code === QUOTE) {
       const start = index;
-      for (index++; text.charCodeAt(index) !== QUOTE; index++)
+      const shortEnd = start + 32;
+      for (
+        index++;
+        index < shortEnd && text.charCodeAt(index) !== QUOTE;
+        index++
+      )
         if (text.charCodeAt(index) === BACKSLASH) index++;
+      if (index >= shortEnd) {
+        let quote = text.indexOf('"', index);
+        while (quote >= 0) {
+          let escapeStart = quote;
+          while (
+            escapeStart > index &&
+            text.charCodeAt(escapeStart - 1) === BACKSLASH
+          )
+            escapeStart--;
+          if ((quote - escapeStart) % 2 === 0) break;
+          index = quote + 1;
+          quote = text.indexOf('"', index);
+        }
+        index = quote < 0 ? text.length : quote;
+      }
       if (!expectName) continue;
       expectName = false;
       const names = open.at(-1);
@@ -116,20 +180,26 @@ export const findDuplicateJsonMember = (
       const name = raw.includes("\\")
         ? (JSON.parse(raw) as string)
         : raw.slice(1, -1);
-      if (names.has(name)) return { name, offset: start };
+      if (open.length === 1) firstObjectMember ??= name;
+      if (names.has(name))
+        return { firstObjectMember, duplicate: { name, offset: start } };
       names.add(name);
+      cursor?.member(name, text, index + 1);
       continue;
     }
     switch (text[index]) {
       case "{":
+        cursor?.enter(true);
         open.push(new Set());
         expectName = true;
         break;
       case "[":
+        cursor?.enter(false);
         open.push(null);
         break;
       case "}":
       case "]":
+        cursor?.leave();
         open.pop();
         expectName = false;
         break;
@@ -140,5 +210,5 @@ export const findDuplicateJsonMember = (
         break;
     }
   }
-  return undefined;
+  return { firstObjectMember, duplicate: undefined };
 };

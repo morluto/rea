@@ -1,11 +1,17 @@
+import {
+  CPU,
+  fatImage,
+  fatSliceRange,
+} from "../artifacts/apple/MachoImage.fixture.js";
 import { malformedInput } from "../domain/parseFailure.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as dispatchCoverage from "./AppleDispatchCoverage.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
+import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
-/** The slice-selection refusal an admitted decode reports as REA's inconsistency. */
 const refusalOf = (decode: () => unknown) => {
   try {
     decode();
@@ -333,21 +339,19 @@ const swiftExternalSwiftBindingImage = (
   bytes.writeUInt32LE(56, dylibCommand + 4);
   bytes.writeUInt32LE(24, dylibCommand + 8);
   bytes.write("/usr/lib/libswiftCore.dylib\0", dylibCommand + 24);
-  bytes.writeUInt32LE(3, 16); // segment, dyld info, and dependent dylib
+  bytes.writeUInt32LE(3, 16);
   bytes.writeUInt32LE(336, 20);
   bind.copy(bytes, 0xf00);
 
-  // Conformance at 0xa10: one reference is an indirect relative pointer to
-  // the import slot at 0xb00; the sibling reference points to local metadata.
   bytes.writeInt32LE(0x10, 0xa00);
   bytes.writeInt32LE(boundField === "protocol" ? 0x1ec : 0xec, 0xa14);
-  bytes.writeInt32LE(0, 0xa18); // Nullable witness-table pattern.
+  bytes.writeInt32LE(0, 0xa18);
   bytes.writeUInt32LE(
     boundField === "protocol" ? 0 : boundField === "objc-class" ? 24 : 8,
     0xa1c,
   );
-  bytes.writeInt32LE(boundField === "protocol" ? 0xf1 : 0x2f0, 0xa10); // Protocol reference: imported indirect slot or local descriptor.
-  bytes.writeBigUInt64LE(0n, 0xb00); // Bound slot has no in-image pointer.
+  bytes.writeInt32LE(boundField === "protocol" ? 0xf1 : 0x2f0, 0xa10);
+  bytes.writeBigUInt64LE(0n, 0xb00);
   bytes.writeUInt32LE(16, 0xc00);
   bytes.writeInt32LE(0x1f8, 0xc08);
   bytes.writeInt32LE(0xc40 - 0xc04, 0xc04);
@@ -403,8 +407,6 @@ const swiftBoundWitnessSlotImage = () => {
   bytes.writeUInt32LE(3, 16);
   bytes.writeUInt32LE(336, 20);
   bind.copy(bytes, 0xf00);
-  // One unrelated, valid local rebase proves unmatched structural pointers
-  // stay known-raw after the complete legacy stream is walked.
   Buffer.from([0x11, 0x20, 0xa0, 0x1c, 0x51, 0]).copy(bytes, 0xf20);
 
   bytes.writeInt32LE(0x10, 0xa00);
@@ -752,10 +754,10 @@ describe("Swift conformance type-reference kinds", () => {
       const bytes = Buffer.alloc(1024);
       bytes.writeUInt32LE(0xfeedfacf, 0);
       bytes.writeUInt32LE(0x0100000c, 4);
-      bytes.writeUInt32LE(6, 12); // MH_DYLIB; read statically, never executed.
+      bytes.writeUInt32LE(6, 12);
       bytes.writeUInt32LE(2, 16);
       bytes.writeUInt32LE(200, 20);
-      bytes.writeUInt32LE(0x19, 32); // LC_SEGMENT_64, mapping address zero.
+      bytes.writeUInt32LE(0x19, 32);
       bytes.writeUInt32LE(152, 36);
       bytes.write("__TEXT", 40);
       bytes.writeBigUInt64LE(1024n, 64);
@@ -769,20 +771,19 @@ describe("Swift conformance type-reference kinds", () => {
       bytes.writeBigUInt64LE(4n, 144);
       bytes.writeUInt32LE(0x200, 152);
       bytes.writeUInt32LE(2, 156);
-      bytes.writeUInt32LE(0x80000022, 184); // LC_DYLD_INFO_ONLY.
+      bytes.writeUInt32LE(0x80000022, 184);
       bytes.writeUInt32LE(48, 188);
       if (rebase) {
         bytes.writeUInt32LE(0x380, 192);
         bytes.writeUInt32LE(6, 196);
-        // Pointer rebase at segment 0 + 0x300, then end the stream.
         Buffer.from([0x11, 0x20, 0x80, 0x06, 0x51, 0x00]).copy(bytes, 0x380);
       }
-      bytes.writeInt32LE(0x20, 0x200); // Conformance descriptor at 0x220.
-      bytes.writeInt32LE(0x40, 0x220); // Protocol descriptor at 0x260.
-      bytes.writeInt32LE(0xdc, 0x224); // Indirect class cell at 0x300.
+      bytes.writeInt32LE(0x20, 0x200);
+      bytes.writeInt32LE(0x40, 0x220);
+      bytes.writeInt32LE(0xdc, 0x224);
       bytes.writeUInt32LE(3 << 3, 0x22c);
-      bytes.writeUInt32LE(3, 0x260); // Protocol context descriptor.
-      bytes.writeInt32LE(0x320 - 0x264, 0x264); // Parent module context.
+      bytes.writeUInt32LE(3, 0x260);
+      bytes.writeInt32LE(0x320 - 0x264, 0x264);
       bytes.writeUInt32LE(0, 0x320);
       bytes.writeInt32LE(0x340 - 0x328, 0x328);
       bytes.write("FixtureModule\0", 0x340);
@@ -888,10 +889,9 @@ describe("Swift partial conformance reference retention", () => {
     ]);
   });
 
-  it("retains protocol and type targets when the protocol name is unmapped", () => {
-    const bytes = swiftConformanceTypeReferenceImage(2);
-    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  const expectUnnamedProtocolConformance = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ): void => {
     expect(result.swift_conformances).toMatchObject([
       {
         type_name: "NSObject",
@@ -901,6 +901,13 @@ describe("Swift partial conformance reference retention", () => {
         decode: { status: "partial" },
       },
     ]);
+  };
+
+  it("retains protocol and type targets when the protocol name is unmapped", () => {
+    const bytes = swiftConformanceTypeReferenceImage(2);
+    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expectUnnamedProtocolConformance(result);
     expect(result.swift_dispatch_slots).toEqual([]);
   });
 
@@ -909,15 +916,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt32LE(4, 0xd00);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains other facts when a protocol name is invalid UTF-8", () => {
@@ -925,15 +924,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt8(0xff, 0xe50);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains mixed readable witness slots when a later slot is unmapped", () => {
@@ -1132,15 +1123,21 @@ describe("Apple dispatch pointer fixup metadata", () => {
       name: "oversized addend whose tail resembles DO_BIND",
       operand: [0x60, ...Array<number>(10).fill(0x80), 0x90, 0x00],
     },
+    {
+      name: "a located bind with no selected symbol",
+      operand: [0x51, 0x70, 0x80, 0x1d, 0x90, 0],
+      missingTarget: true,
+    },
   ])(
     "keeps decoded bindings when an independent stream has $name",
-    ({ operand }) => {
+    ({ operand, missingTarget }) => {
       const bytes = fixture();
       bytes.writeUInt32LE(2, 16);
       bytes.writeUInt32LE(200, 20);
       bytes.writeUInt32LE(0x80000022, 184);
       bytes.writeUInt32LE(48, 188);
       const bindings = Buffer.from([
+        0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
         0x40,
         ...Buffer.from("_OBJC_CLASS_$_NSObject\0"),
         0x51, // SET_TYPE_IMM pointer
@@ -1151,7 +1148,10 @@ describe("Apple dispatch pointer fixup metadata", () => {
         0x00,
       ]);
       bindings.copy(bytes, 0xc00);
-      const invalid = Buffer.from([...bindings.subarray(0, -2), ...operand]);
+      const invalid = Buffer.from([
+        ...(missingTarget ? [] : bindings.subarray(0, -2)),
+        ...operand,
+      ]);
       invalid.copy(bytes, 0xc80);
       bytes.writeUInt32LE(0xc00, 200);
       bytes.writeUInt32LE(bindings.length, 204);
@@ -1165,7 +1165,16 @@ describe("Apple dispatch pointer fixup metadata", () => {
       });
       expect(
         result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-      ).toMatchObject({ status: "partial", examined: 2, decoded: 1 });
+      ).toMatchObject({
+        status: "partial",
+        examined: 2,
+        decoded: missingTarget ? 2 : 1,
+        reason: expect.stringContaining(
+          missingTarget
+            ? "bind_target_unresolved at 0x100000e80: Legacy bind has no selected symbol"
+            : "bind_stream_decode_failed",
+        ),
+      });
     },
   );
 
@@ -1177,8 +1186,6 @@ describe("Apple dispatch pointer fixup metadata", () => {
     bytes.writeUInt32LE(16, 188);
     bytes.writeUInt32LE(0xa00, 192);
     bytes.writeUInt32LE(64, 196);
-    // Only the class-list pointer needs rebasing. All remaining metadata
-    // pointers carry their stored absolute values, outside the single chain.
     bytes.writeBigUInt64LE(0x200n, 0x180);
     bytes.writeUInt32LE(28, 0xa04);
     bytes.writeUInt32LE(60, 0xa08);
@@ -1205,9 +1212,6 @@ describe("Apple dispatch pointer fixup metadata", () => {
 describe("Apple dispatch binary metadata", () => {
   it("retains structural Objective-C records when legacy rebase coverage is unknown", () => {
     const bytes = fixture();
-    // Add LC_DYLD_INFO_ONLY with a nonempty rebase stream. Legacy rebase
-    // stream is malformed, so provenance is unknown while readable
-    // nonzero structural pointer words must remain useful.
     bytes.writeUInt32LE(2, 16);
     bytes.writeUInt32LE(200, 20);
     bytes.writeUInt32LE(0x80000022, 184);
@@ -1263,6 +1267,7 @@ describe("Apple dispatch binary metadata", () => {
           name: "state",
           type_encoding: "i",
           offset: 8,
+          alignment: 1,
           location: { file_offset: 0x508 },
         },
       ]);
@@ -1331,18 +1336,464 @@ describe("Apple dispatch binary metadata", () => {
       });
     },
   );
+});
 
-  it.each([
-    [0xffffffff, 8],
-    [3, 8],
-    [0xfffffffe, null],
-  ])("decodes ivar alignment raw value %i as %s", (raw, alignment) => {
+describe("Objective-C ivar alignment metadata", () => {
+  it("maps the ivar WORD_ALIGN sentinel to 8 and keeps other raw values unknown", () => {
     const bytes = fixture();
-    bytes.writeUInt32LE(raw, 0x520);
+    bytes.writeUInt32LE(3, 0x504);
+    bytes.writeUInt32LE(3, 0x520);
+    bytes.writeBigUInt64LE(base + 0x6a0n, 0x528);
+    bytes.writeBigUInt64LE(base + 0x6c0n, 0x530);
+    bytes.writeBigUInt64LE(base + 0x6e0n, 0x538);
+    bytes.writeUInt32LE(0xffffffff, 0x540);
+    bytes.writeUInt32LE(8, 0x544);
+    bytes.writeUInt32LE(16, 0x6a0);
+    bytes.write("sentinel\0", 0x6c0);
+    bytes.write("q\0", 0x6e0);
+    bytes.writeBigUInt64LE(base + 0x6a8n, 0x548);
+    bytes.writeBigUInt64LE(base + 0x6d0n, 0x550);
+    bytes.writeBigUInt64LE(base + 0x6e8n, 0x558);
+    bytes.writeUInt32LE(0xfffffffe, 0x560);
+    bytes.writeUInt32LE(8, 0x564);
+    bytes.writeUInt32LE(24, 0x6a8);
+    bytes.write("invalid\0", 0x6d0);
+    bytes.write("q\0", 0x6e8);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
     expect(result.objc_ivars).toMatchObject([
-      { name: "state", alignment, decode: { status: "decoded" } },
+      { name: "state", offset: 8, alignment: 8, decode: { status: "decoded" } },
+      {
+        name: "sentinel",
+        offset: 16,
+        size: 8,
+        alignment: 8,
+        decode: { status: "decoded" },
+      },
+      {
+        name: "invalid",
+        offset: 24,
+        size: 8,
+        alignment: null,
+        decode: { status: "decoded" },
+      },
     ]);
+  });
+});
+
+const swiftLayoutFixture = (initializer: boolean) => {
+  const bytes = fixture();
+  bytes.writeUInt32LE(initializer ? 0x42 : 2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  bytes.writeUInt32LE(3, 0x520);
+  bytes.writeUInt32LE(8, 0x524);
+  bytes.writeBigUInt64LE(base + 0x6a0n, 0x528);
+  bytes.writeBigUInt64LE(base + 0x6c0n, 0x530);
+  bytes.writeBigUInt64LE(base + 0x6e0n, 0x538);
+  bytes.writeUInt32LE(3, 0x540);
+  bytes.writeUInt32LE(8, 0x544);
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("q\0", 0x6e0);
+  bytes.writeBigUInt64LE(base + 0x6a8n, 0x548);
+  bytes.writeBigUInt64LE(base + 0x6d0n, 0x550);
+  bytes.writeBigUInt64LE(base + 0x6e8n, 0x558);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write("\0", 0x6e8);
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C ivar layout assigned by a Swift metadata initializer", () => {
+  it("reports placeholder offsets and layouts as unknown when the class has a Swift initializer", () => {
+    const result = swiftLayoutFixture(true);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, alignment, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          alignment,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: "i",
+        offset: 8,
+        size: 8,
+        alignment: 8,
+        decode: { status: "decoded", reason: null },
+      },
+      {
+        name: "tail",
+        type_encoding: "q",
+        offset: null,
+        size: 8,
+        alignment: 8,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+      {
+        name: "registrar",
+        type_encoding: null,
+        offset: null,
+        size: null,
+        alignment: null,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "ivar Fixture.tail: ivar_layout_assigned_at_load; ivar Fixture.registrar: ivar_layout_assigned_at_load",
+    });
+  });
+
+  it("keeps stored zero offsets and sizes of a class without a Swift initializer", () => {
+    const result = swiftLayoutFixture(false);
+    expect(
+      result.objc_ivars.map(({ name, offset, size, alignment, decode }) => ({
+        name,
+        offset,
+        size,
+        alignment,
+        status: decode.status,
+      })),
+    ).toEqual([
+      { name: "state", offset: 8, size: 8, alignment: 8, status: "decoded" },
+      { name: "tail", offset: 0, size: 8, alignment: 8, status: "decoded" },
+      {
+        name: "registrar",
+        offset: 0,
+        size: 0,
+        alignment: 1,
+        status: "decoded",
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+});
+
+const longTypeEncoding = `{Wide=${'"m"i'.repeat(1199)}}`;
+
+const longStringFixture = (terminated: boolean) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longTypeEncoding.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x518);
+  bytes.write(
+    terminated ? `${longTypeEncoding}\0` : `${longTypeEncoding}i`,
+    page.length,
+  );
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C metadata strings longer than a page", () => {
+  it("decodes a type encoding of any length that ends inside its mapping", () => {
+    const result = longStringFixture(true);
+    expect(longTypeEncoding).toHaveLength(4803);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      "Fixture",
+      "Fixture",
+    ]);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: longTypeEncoding,
+        offset: 8,
+        size: 0,
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("reports a string without a terminator before its mapping ends", () => {
+    const result = longStringFixture(false);
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+    });
+  });
+});
+
+const sharedTypeEncoding = `{Wide=${'"m"i'.repeat(40_960)}}`;
+
+const sharedStringFixture = (
+  maxRecords: number,
+  starts: readonly [number, number, number] = [0, 0, 0],
+) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  for (const [index, [entry, offset, name]] of (
+    [
+      [0x508, 0x580, 0x5a0],
+      [0x528, 0x6a0, 0x6c0],
+      [0x548, 0x6a8, 0x6d0],
+    ] as const
+  ).entries()) {
+    bytes.writeBigUInt64LE(base + BigInt(offset), entry);
+    bytes.writeBigUInt64LE(base + BigInt(name), entry + 8);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + (starts[index] ?? 0)),
+      entry + 16,
+    );
+    bytes.writeUInt32LE(3, entry + 24);
+    bytes.writeUInt32LE(8, entry + 28);
+  }
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write(`${sharedTypeEncoding}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+const longClassName = "N".repeat(150_000);
+
+const longClassNameFixture = (maxRecords: number) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longClassName.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.write(`${longClassName}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+const pageSizedClassName = `Class${"A".repeat(2195)}`;
+const pageSizedSelector = `method${"b".repeat(3394)}`;
+
+const pageSizedNamesFixture = (maxRecords: number) => {
+  const page = fixture();
+  const names = `${pageSizedClassName}\0${pageSizedSelector}\0`;
+  const bytes = Buffer.alloc(page.length + names.length);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.writeBigUInt64LE(
+    base + BigInt(page.length + pageSizedClassName.length + 1),
+    0x488,
+  );
+  bytes.write(names, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+describe("Metadata text that rows repeat", () => {
+  it("keeps a low max_records result whose strings the earlier reader accepted", () => {
+    const result = pageSizedNamesFixture(3);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      pageSizedClassName,
+    ]);
+    expect(
+      result.objc_dispatch_implementations.map(({ class_name, selector }) => ({
+        class_name,
+        selector,
+      })),
+    ).toEqual([
+      { class_name: pageSizedClassName, selector: pageSizedSelector },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringMatching(/; max_records_reached$/u),
+    });
+  });
+
+  it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
+    const coverage = vi.spyOn(dispatchCoverage, "pushDispatchCoverage");
+    let result;
+    try {
+      result = sharedStringFixture(100);
+      expect(coverage).toHaveBeenCalledTimes(1);
+    } finally {
+      coverage.mockRestore();
+    }
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+
+  it("counts a class name once for each row that copies it", () => {
+    const withheld = longClassNameFixture(100);
+    expect(withheld.objc_classes).toEqual([]);
+    expect(
+      withheld.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toMatch(/rows that copy strings that long would pass 409600/u);
+    expect(
+      longClassNameFixture(1000).objc_classes.map(
+        ({ name }) => name === longClassName,
+      ),
+    ).toEqual([true, true]);
+  });
+
+  it("represents every repeat when max_records allows the text", () => {
+    const result = sharedStringFixture(200);
+    expect(
+      result.objc_ivars.map(({ name, type_encoding }) => ({
+        name,
+        shared: type_encoding === sharedTypeEncoding,
+      })),
+    ).toEqual([
+      { name: "state", shared: true },
+      { name: "tail", shared: true },
+      { name: "registrar", shared: true },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("keeps later long strings that fit after refusing a larger one", () => {
+    const page = fixture();
+    const laterName = `Later${"N".repeat(4800)}`;
+    const names = `${sharedTypeEncoding}\0${laterName}\0`;
+    const bytes = Buffer.alloc(page.length + names.length);
+    page.copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeBigUInt64LE(16n, 144);
+    bytes.writeBigUInt64LE(base + 0xc00n, 0x188);
+    bytes.writeBigUInt64LE(base + 0xc80n, 0xc20);
+    bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+    bytes.writeBigUInt64LE(
+      base + BigInt(page.length + sharedTypeEncoding.length + 1),
+      0xc98,
+    );
+    bytes.write(names, page.length);
+    const result = decodeAppleDispatchMetadata(bytes, 25, provenance);
+    expect(result.objc_classes.map(({ name }) => name === laterName)).toEqual([
+      true,
+    ]);
+  });
+
+  it("fails the record whose distinct strings pass the allowance", () => {
+    const result = sharedStringFixture(100, [0, 1, 2]);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars.map(({ name }) => name)).toEqual([
+      "state",
+      "tail",
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+});
+
+const sharedClassNameFixture = (classes: number, name: Buffer) => {
+  const page = fixture();
+  const table = page.length;
+  const classData = table + classes * 8;
+  const readOnlyData = classData + classes * 0x28;
+  const nameData = readOnlyData + classes * 0x48;
+  const bytes = Buffer.alloc(nameData + name.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + BigInt(table), 136);
+  bytes.writeBigUInt64LE(BigInt(classes * 8), 144);
+  bytes.writeUInt32LE(table, 152);
+  for (let index = 0; index < classes; index++) {
+    const cls = classData + index * 0x28;
+    const readOnly = readOnlyData + index * 0x48;
+    bytes.writeBigUInt64LE(base + BigInt(cls), table + index * 8);
+    bytes.writeBigUInt64LE(base + 0x280n, cls);
+    bytes.writeBigUInt64LE(base + BigInt(readOnly), cls + 0x20);
+    bytes.writeUInt32LE(2, readOnly);
+    bytes.writeUInt32LE(16, readOnly + 8);
+    bytes.writeBigUInt64LE(base + BigInt(nameData), readOnly + 0x18);
+  }
+  name.copy(bytes, nameData);
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Shared metadata strings", () => {
+  it("decodes a name that classes share once when it is not UTF-8", () => {
+    const name = Buffer.concat([Buffer.alloc(5000, 0x41), Buffer.from([0xff])]);
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      const result = sharedClassNameFixture(3, name);
+      expect(result.objc_classes).toEqual([]);
+      expect(
+        result.coverage
+          .find(({ facet }) => facet === "objc_class_method_ivar_metadata")
+          ?.reason?.split("; ")
+          .map((reason) => reason.slice(0, 13)),
+      ).toEqual(["0x100001000: ", "0x100001008: ", "0x100001010: "]);
+      expect(
+        decode.mock.calls.filter(
+          ([bytes]) =>
+            ArrayBuffer.isView(bytes) && bytes.byteLength === name.length,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      decode.mockRestore();
+    }
   });
 });
 
@@ -1481,16 +1932,14 @@ describe("Objective-C category class references without a class name", () => {
   };
 
   it("names a class reference bound to a Swift class metadata symbol", () => {
-    // swiftc emits a category for @objc members of another module's Swift
-    // class and binds its class field to `_$s…CN`, not `_OBJC_CLASS_$_`.
     const bytes = fixture(false, "unmapped-class");
     bytes.writeBigUInt64LE(0n, 0xb48);
-    // LC_DYLD_INFO_ONLY after the segment command binds the class field.
     bytes.writeUInt32LE(2, 16);
     bytes.writeUInt32LE(280, 20);
     bytes.writeUInt32LE(0x80000022, 264);
     bytes.writeUInt32LE(48, 268);
     const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
       0x40,
       ...Buffer.from("_$s4Main3FooCN\0"),
       0x51, // SET_TYPE_IMM pointer
@@ -1519,6 +1968,85 @@ describe("Objective-C category class references without a class name", () => {
       reason: expect.stringMatching(
         /category_class_unresolved.*0x100000b48.*FixtureCategory.*class reference is null/i,
       ),
+    });
+  });
+});
+
+describe("Objective-C categories in __objc_catlist2", () => {
+  const listedCategory = (section: string) => {
+    const bytes = fixture(false, "unmapped-class");
+    bytes.writeBigUInt64LE(base + 0x200n, 0xb48);
+    bytes.fill(0, 184, 200);
+    bytes.write(section, 184);
+    return bytes;
+  };
+  const categoryCoverage = (result: {
+    coverage: readonly { facet: string }[];
+  }) =>
+    result.coverage.find(({ facet }) => facet === "objc_properties_categories");
+
+  it("decodes a category listed in __objc_catlist2 like one in __objc_catlist", () => {
+    const catlist = decodeAppleDispatchMetadata(
+      listedCategory("__objc_catlist"),
+      100,
+      provenance,
+    );
+    const result = decodeAppleDispatchMetadata(
+      listedCategory("__objc_catlist2"),
+      100,
+      provenance,
+    );
+    expect(catlist.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: "Fixture",
+        class_source: "local",
+        instance_methods: ["performAction:"],
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(result.objc_categories).toEqual(catlist.objc_categories);
+    expect(result.objc_dispatch_implementations).toEqual(
+      catlist.objc_dispatch_implementations,
+    );
+    expect(categoryCoverage(result)).toEqual({
+      facet: "objc_properties_categories",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("keeps a category on a Swift class stub without reading the stub as a class", () => {
+    const bytes = listedCategory("__objc_catlist2");
+    bytes.writeBigUInt64LE(1n, 0xc80);
+    bytes.writeBigUInt64LE(base + 0x700n, 0xc88);
+    bytes.writeBigUInt64LE(base + 0x300n, 0xca0);
+    bytes.writeBigUInt64LE(base + 0xc80n, 0xb48);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: null,
+        class_source: "unresolved",
+        instance_methods: ["performAction:"],
+        decode: { status: "partial", reason: "category_class_unresolved" },
+      },
+    ]);
+    expect(result.objc_dispatch_implementations).toContainEqual(
+      expect.objectContaining({
+        category: "FixtureCategory",
+        class_name: "(FixtureCategory)",
+        implementation_address: "0x100000700",
+      }),
+    );
+    expect(categoryCoverage(result)).toMatchObject({
+      status: "partial",
+      reason:
+        "category_class_unresolved at 0x100000b48: Category FixtureCategory class reference 0x100000c80 is a Swift class stub, which is not read as an Objective-C class name",
+      examined: 1,
+      decoded: 0,
     });
   });
 });
@@ -1763,25 +2291,42 @@ describe("Objective-C malformed identity recovery", () => {
     "isolates an empty %s before result validation",
     (malformed) => {
       const bytes = fixture(false, "unmapped-class");
+      bytes.writeBigUInt64LE(base + 0xc00n, 0xb88);
+      bytes.write("categoryAction:\0", 0xc00);
       bytes[malformed === "class selector" ? 0x460 : 0xbc0] = 0;
       const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-      expect(result.objc_categories).toEqual([]);
-      if (malformed === "category name") {
+      if (malformed === "class selector") {
+        expect(result.objc_categories).toMatchObject([
+          { name: "FixtureCategory", instance_methods: ["categoryAction:"] },
+        ]);
+        expect(
+          result.coverage.find(
+            ({ facet }) => facet === "objc_class_method_ivar_metadata",
+          ),
+        ).toMatchObject({
+          status: "partial",
+          reason: expect.stringContaining(
+            "0x100000180: Objective-C method has an empty selector",
+          ),
+        });
+      } else {
+        expect(result.objc_categories).toEqual([]);
         expect(result.objc_classes).toHaveLength(2);
+        expect(result.objc_classes[0]?.methods).toMatchObject([
+          { selector: "performAction:" },
+        ]);
+        expect(
+          result.coverage.find(
+            ({ facet }) => facet === "objc_properties_categories",
+          ),
+        ).toMatchObject({
+          status: "partial",
+          reason: expect.stringContaining("empty name"),
+        });
         expect(result.objc_protocols).toMatchObject([
           { name: "FixtureProtocol" },
         ]);
       }
-      expect(
-        result.coverage.find(
-          ({ facet }) => facet === "objc_properties_categories",
-        ),
-      ).toMatchObject({
-        status: "partial",
-        reason: expect.stringContaining(
-          malformed === "class selector" ? "empty selector" : "empty name",
-        ),
-      });
     },
   );
 
@@ -1794,6 +2339,7 @@ describe("Objective-C malformed identity recovery", () => {
     expect(result.objc_classes[0]).toMatchObject({
       name: "Fixture",
       super_class: null,
+      superclass_address: "0x100000c00",
     });
     expect(
       result.coverage.find(
@@ -1847,7 +2393,6 @@ describe("Objective-C malformed identity recovery", () => {
     (selector) => {
       const bytes = fixture();
       bytes[selector] = 0;
-      // Decode the independent adopted declaration before the malformed parent.
       bytes.writeBigUInt64LE(base + 0xa00n, 0x750);
       bytes.writeBigUInt64LE(1n, 0xa00);
       bytes.writeBigUInt64LE(base + 0xa40n, 0xa08);
@@ -2008,7 +2553,6 @@ describe("malformed Apple dispatch metadata", () => {
   });
 });
 
-/** Decode a universal image at the slice target admission selected. */
 const decodeAdmitted = (
   bytes: Buffer,
   admitted: { readonly offset: number; readonly size: number },
@@ -2024,74 +2568,86 @@ const decodeAdmitted = (
     admitted,
   );
 
+const dispatchFatOffset = 4096;
+const wrapDispatchSlice = (wide: boolean, littleEndian = false) => {
+  const thin = fixture();
+  return {
+    bytes: Buffer.from(
+      fatImage([{ cpu: CPU.arm64, bytes: thin }], wide, littleEndian),
+    ),
+    admitted: { offset: dispatchFatOffset, size: thin.length },
+  };
+};
+
+const wrapDispatchCapabilities = () => {
+  const slices = [0x81000002, 0x80000002].map((subtype) => {
+    const bytes = fixture();
+    bytes.writeUInt32LE(subtype, 8);
+    return { cpu: { type: CPU.arm64.type, subtype }, bytes };
+  });
+  const bytes = Buffer.from(fatImage(slices));
+  return { bytes, admitted: fatSliceRange(bytes, 1) };
+};
+
 describe("universal Apple dispatch metadata", () => {
-  it.each([false, true])("decodes selected FAT slices (fat64=%s)", (fat64) => {
-    const thin = fixture();
-    const offset = 256;
-    const bytes = Buffer.alloc(offset + thin.length);
-    bytes.writeUInt32BE(fat64 ? 0xcafebabf : 0xcafebabe, 0);
-    bytes.writeUInt32BE(1, 4);
-    bytes.writeUInt32BE(0x0100000c, 8);
-    if (fat64) {
-      bytes.writeBigUInt64BE(BigInt(offset), 16);
-      bytes.writeBigUInt64BE(BigInt(thin.length), 24);
-    } else {
-      bytes.writeUInt32BE(offset, 16);
-      bytes.writeUInt32BE(thin.length, 20);
-    }
-    thin.copy(bytes, offset);
-    const result = decodeAdmitted(bytes, { offset, size: thin.length });
+  it.each([
+    ["big-endian FAT32", false, false],
+    ["big-endian FAT64", true, false],
+    ["byte-swapped FAT32", false, true],
+    ["byte-swapped FAT64", true, true],
+  ] as const)("decodes the selected %s slice", (_, wide, littleEndian) => {
+    const { bytes, admitted } =
+      wide || littleEndian
+        ? wrapDispatchSlice(wide, littleEndian)
+        : wrapDispatchCapabilities();
+    const result = decodeAdmitted(bytes, admitted);
     expect(result.objc_classes[0]).toMatchObject({
       name: "Fixture",
-      location: { address: "0x100000200", file_offset: offset + 512 },
+      location: {
+        address: "0x100000200",
+        file_offset: admitted.offset + 512,
+      },
     });
     expect(result.objc_dispatch_implementations[0]).toMatchObject({
       implementation_address: "0x100000700",
-      location: { file_offset: offset + 0x488 },
+      location: { file_offset: admitted.offset + 0x488 },
     });
   });
 });
 
 describe("FAT64 dispatch slice validation", () => {
-  const wrapped = () => {
-    const thin = fixture();
-    const bytes = Buffer.alloc(256 + thin.length);
-    bytes.writeUInt32BE(0xcafebabf, 0);
-    bytes.writeUInt32BE(1, 4);
-    bytes.writeUInt32BE(0x0100000c, 8);
-    bytes.writeBigUInt64BE(256n, 16);
-    bytes.writeBigUInt64BE(BigInt(thin.length), 24);
-    thin.copy(bytes, 256);
-    return bytes;
-  };
-  const admitted = () => ({ offset: 256, size: fixture().length });
-
-  it("does not select from a table that extends past the file", () => {
-    // Generic admission reads such a table as not universal, so the bytes
-    // are read whole and refused as an unsupported header.
+  it("refuses a table that extends past the file as truncated", () => {
+    const { bytes, admitted } = wrapDispatchSlice(true);
     expect(() =>
-      decodeAppleDispatchMetadata(wrapped().subarray(0, 32), 100, provenance),
+      decodeAppleDispatchMetadata(bytes.subarray(0, 32), 100, provenance),
     ).toThrow(
       expect.objectContaining({
-        kind: "unsupported",
-        message: "Only little-endian 64-bit Mach-O metadata is supported",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "macho",
+          extent: { availableBytes: 32, requiredBytes: 40 },
+        }),
       }),
     );
-    expect(
-      refusalOf(() => decodeAdmitted(wrapped().subarray(0, 32), admitted())),
-    ).toMatchObject({ refusal: "admitted_slice_mismatch" });
+    expect(() => decodeAdmitted(bytes.subarray(0, 32), admitted)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          extent: { availableBytes: 32, requiredBytes: 40 },
+        }),
+      }),
+    );
   });
 
   it.each([16, 24])(
     "checks the full 64-bit slice extent at field %i",
     (field) => {
-      const bytes = wrapped();
+      const { bytes, admitted } = wrapDispatchSlice(true);
       bytes.writeBigUInt64BE(0x100000000n, field);
-      // The declaration still names the admitted range in its other field.
       const range =
         field === 16
-          ? { offset: 0x100000000, size: admitted().size }
-          : { offset: 256, size: 0x100000000 };
+          ? { offset: 0x100000000, size: admitted.size }
+          : { offset: dispatchFatOffset, size: 0x100000000 };
       expect(() => decodeAdmitted(bytes, range)).toThrow(
         "FAT architecture 0 slice range extends beyond the file",
       );
@@ -2099,17 +2655,18 @@ describe("FAT64 dispatch slice validation", () => {
   );
 
   it("rejects an admitted range the FAT table declares twice", () => {
-    const bytes = wrapped();
+    const { bytes, admitted } = wrapDispatchSlice(true);
     bytes.writeUInt32BE(2, 4);
     bytes.copy(bytes, 40, 8, 40);
-    expect(() => decodeAdmitted(bytes, admitted())).toThrow(
+    expect(() => decodeAdmitted(bytes, admitted)).toThrow(
       "Mach-O slices 0 and 1 overlap.",
     );
   });
 
   it("refuses a universal image without the admitted slice", () => {
+    const { bytes } = wrapDispatchSlice(true);
     expect(
-      refusalOf(() => decodeAppleDispatchMetadata(wrapped(), 100, provenance)),
+      refusalOf(() => decodeAppleDispatchMetadata(bytes, 100, provenance)),
     ).toEqual({
       target_path: provenance.path,
       refusal: "admitted_slice_mismatch",
@@ -2117,58 +2674,10 @@ describe("FAT64 dispatch slice validation", () => {
     });
   });
 
-  it("decodes the admitted capability variant rather than re-selecting", () => {
-    const variant = (subtype: number) => {
-      const bytes = fixture();
-      bytes.writeUInt32LE(subtype, 8);
-      return bytes;
-    };
-    const first = variant(0x81000002);
-    const second = variant(0x80000002);
-    const offset = 4096;
-    const secondOffset = offset + Math.ceil(first.length / 4096) * 4096;
-    const bytes = Buffer.alloc(secondOffset + second.length);
-    bytes.writeUInt32BE(0xcafebabe, 0);
-    bytes.writeUInt32BE(2, 4);
-    const writeEntry = (
-      index: number,
-      subtype: number,
-      sliceOffset: number,
-      size: number,
-    ) => {
-      const base = 8 + index * 20;
-      bytes.writeUInt32BE(0x0100000c, base);
-      bytes.writeUInt32BE(subtype, base + 4);
-      bytes.writeUInt32BE(sliceOffset, base + 8);
-      bytes.writeUInt32BE(size, base + 12);
-      bytes.writeUInt32BE(12, base + 16);
-    };
-    writeEntry(0, 0x81000002, offset, first.length);
-    writeEntry(1, 0x80000002, secondOffset, second.length);
-    first.copy(bytes, offset);
-    second.copy(bytes, secondOffset);
-    expect(
-      decodeAppleDispatchMetadata(
-        bytes,
-        100,
-        provenance,
-        "arm64",
-        undefined,
-        true,
-        {
-          offset: secondOffset,
-          size: second.length,
-        },
-      ).objc_classes[0],
-    ).toMatchObject({
-      name: "Fixture",
-      location: { file_offset: secondOffset + 512 },
-    });
-  });
-
   it("rejects an admitted slice of another architecture", () => {
+    const { bytes, admitted } = wrapDispatchSlice(true);
     expect(
-      refusalOf(() => decodeAdmitted(wrapped(), admitted(), "x86_64")),
+      refusalOf(() => decodeAdmitted(bytes, admitted, "x86_64")),
     ).toMatchObject({
       refusal: "admitted_slice_mismatch",
       reason: "Admitted FAT slice does not match the requested architecture",
@@ -2177,77 +2686,48 @@ describe("FAT64 dispatch slice validation", () => {
 });
 
 describe("byte-swapped universal Apple dispatch metadata", () => {
-  const wrapped = (fat64: boolean) => {
-    const thin = fixture();
-    const offset = 256;
-    const bytes = Buffer.alloc(offset + thin.length);
-    bytes.writeUInt32LE(fat64 ? 0xcafebabf : 0xcafebabe, 0);
-    bytes.writeUInt32LE(1, 4);
-    bytes.writeUInt32LE(0x0100000c, 8);
-    if (fat64) {
-      bytes.writeBigUInt64LE(BigInt(offset), 16);
-      bytes.writeBigUInt64LE(BigInt(thin.length), 24);
-    } else {
-      bytes.writeUInt32LE(offset, 16);
-      bytes.writeUInt32LE(thin.length, 20);
-    }
-    thin.copy(bytes, offset);
-    return bytes;
-  };
-  const admitted = () => ({ offset: 256, size: fixture().length });
-
-  it.each([false, true])(
-    "decodes selected little-endian FAT slices (fat64=%s)",
-    (fat64) => {
-      const result = decodeAdmitted(wrapped(fat64), admitted());
-      expect(result.objc_classes[0]).toMatchObject({
-        name: "Fixture",
-        location: { address: "0x100000200", file_offset: 256 + 512 },
-      });
-      expect(result.objc_dispatch_implementations[0]).toMatchObject({
-        implementation_address: "0x100000700",
-        location: { file_offset: 256 + 0x488 },
-      });
-    },
-  );
-
   it("refuses a truncated byte-swapped FAT header", () => {
+    const { bytes } = wrapDispatchSlice(false, true);
     expect(() =>
-      decodeAppleDispatchMetadata(
-        wrapped(false).subarray(0, 6),
-        100,
-        provenance,
-      ),
-    ).toThrow("FAT header is truncated");
+      decodeAppleDispatchMetadata(bytes.subarray(0, 6), 100, provenance),
+    ).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "macho",
+          extent: { availableBytes: 6, requiredBytes: 8 },
+        }),
+      }),
+    );
   });
 
   it("reads the selected thin slice's CPU identity in its own byte order", () => {
-    const bytes = wrapped(false);
-    bytes.writeUInt32BE(0xfeedfacf, 256);
-    bytes.writeUInt32BE(0x0100000c, 260);
-    bytes.writeUInt32BE(0, 264);
-    expect(() => decodeAdmitted(bytes, admitted())).toThrow(
+    const { bytes, admitted } = wrapDispatchSlice(false, true);
+    bytes.writeUInt32BE(0xfeedfacf, dispatchFatOffset);
+    bytes.writeUInt32BE(0x0100000c, dispatchFatOffset + 4);
+    bytes.writeUInt32BE(0, dispatchFatOffset + 8);
+    expect(() => decodeAdmitted(bytes, admitted)).toThrow(
       "Unsupported big-endian Mach-O CPU type",
     );
   });
 
   it("rejects a 32-bit slice payload inside a little-endian container", () => {
-    const bytes = wrapped(false);
+    const { bytes, admitted } = wrapDispatchSlice(false, true);
     bytes.writeUInt32LE(12, 8);
     bytes.writeUInt32LE(0, 12);
-    bytes.writeUInt32LE(0xfeedface, 256);
-    bytes.writeUInt32LE(12, 260);
-    bytes.writeUInt32LE(0, 264);
-    expect(() => decodeAdmitted(bytes, admitted(), "arm")).toThrow(
+    bytes.writeUInt32LE(0xfeedface, dispatchFatOffset);
+    bytes.writeUInt32LE(12, dispatchFatOffset + 4);
+    bytes.writeUInt32LE(0, dispatchFatOffset + 8);
+    expect(() => decodeAdmitted(bytes, admitted, "arm")).toThrow(
       "Unsupported 32-bit Mach-O metadata",
     );
   });
 
   it("checks the full little-endian FAT64 slice extent", () => {
-    const bytes = wrapped(true);
+    const { bytes, admitted } = wrapDispatchSlice(true, true);
     bytes.writeBigUInt64LE(0x100000000n, 16);
     expect(() =>
-      decodeAdmitted(bytes, { offset: 0x100000000, size: admitted().size }),
+      decodeAdmitted(bytes, { offset: 0x100000000, size: admitted.size }),
     ).toThrow("FAT architecture 0 slice range extends beyond the file");
   });
 });
@@ -2336,9 +2816,6 @@ describe("Apple dispatch unmapped protocol-list slot", () => {
 
 describe("Apple dispatch list scan budget", () => {
   it("bounds failed protocol-list slots by the record budget", () => {
-    // The section size is file-declared, so a crafted image can claim an
-    // arbitrarily large unmapped protocol list. Failed slots must spend the
-    // record budget like decoded ones, otherwise the loop runs unbounded.
     const bytes = unmappedProtocolImage("protocol");
     bytes.writeBigUInt64LE(80000n, 224);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
@@ -2400,11 +2877,6 @@ describe("Apple dispatch list scan budget", () => {
   });
 
   it("bounds failed class-list slots by the record budget", () => {
-    // Same file-declared-size hazard as the protocol list: a crafted image
-    // can declare an arbitrarily large unmapped class list. Failed class
-    // slots must spend the record budget like decoded ones, otherwise the
-    // loop runs unbounded (each failed read produced an unbounded failure
-    // string with no budget spend).
     const bytes = unmappedProtocolImage("class");
     bytes.writeBigUInt64LE(80000n, 144);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
@@ -2417,11 +2889,6 @@ describe("Apple dispatch list scan budget", () => {
   });
 
   it("reports the real failure for a mapped-but-malformed class at the budget boundary", () => {
-    // The class-list slot itself is mapped, so readClass admits the record
-    // budget and only then throws on the unmapped class_ro pointer. The
-    // failure must be recorded as-is: it already spent one budget unit, so
-    // admitting again would break before the reason is appended and report
-    // only max_records_reached.
     const bytes = unmappedProtocolImage("neither");
     bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x700n, 0x200);
     bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x9000n, 0x720);
@@ -2435,9 +2902,6 @@ describe("Apple dispatch list scan budget", () => {
   });
 
   it("does not skip a valid class after a mapped-but-malformed class", () => {
-    // With two slots and a budget of two, the corrupt first slot must spend
-    // exactly one unit: admitting twice would exhaust the budget and skip
-    // the valid class behind it.
     const bytes = unmappedProtocolImage("neither");
     bytes.writeBigUInt64LE(16n, 144);
     bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x700n, 0x200);
@@ -2451,10 +2915,6 @@ describe("Apple dispatch list scan budget", () => {
   });
 
   it("reports the real failure for a mapped-but-truncated protocol slot", () => {
-    // The protocol slot is mapped, so protocolReader.record admits the
-    // budget itself before throwing on the truncated declaration. The loop
-    // must not admit a second time; the recorded reason stays the
-    // declaration failure, not max_records_reached.
     const bytes = unmappedProtocolImage("neither");
     bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x700n, 0x300);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
@@ -2493,8 +2953,8 @@ describe("Apple dispatch list scan budget", () => {
     const bytes = unmappedProtocolImage("neither");
     const at = (offset: bigint) => unmappedProtocolSectionBase + offset;
     bytes.writeBigUInt64LE(at(0x700n), 0x300);
-    bytes.writeBigUInt64LE(at(0x800n), 0x708); // empty parent name
-    bytes.writeBigUInt64LE(at(0x900n), 0x710); // adopted protocol list
+    bytes.writeBigUInt64LE(at(0x800n), 0x708);
+    bytes.writeBigUInt64LE(at(0x900n), 0x710);
     bytes.writeUInt32LE(72, 0x740);
     bytes.writeBigUInt64LE(1n, 0x900);
     bytes.writeBigUInt64LE(at(0xa00n), 0x908);
@@ -2517,7 +2977,6 @@ describe("malformed Objective-C protocol method lists", () => {
   it("reports an empty protocol method selector without discarding the protocol or its other methods", () => {
     const bytes = fixture();
     bytes.writeUInt32LE(2, 0x804);
-    // The first required method names an empty string; the second is valid.
     bytes.writeBigUInt64LE(base + 0x930n, 0x808);
     bytes.writeBigUInt64LE(base + 0x920n, 0x820);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
@@ -2616,7 +3075,6 @@ it.each([false, true])(
   "preserves a nested protocol identity and reports unread parent context (%s)",
   (unreadParent) => {
     const bytes = swiftBoundWitnessSlotImage();
-    // This identity regression uses a local executable witness, not an import.
     bytes.writeUInt32LE(0, 280);
     bytes.writeUInt32LE(0, 284);
     bytes.writeBigUInt64LE(base + 0xb00n, 0xe08);
@@ -2646,8 +3104,6 @@ it.each([false, true])(
 );
 
 describe("Objective-C adopted protocol-list count limit", () => {
-  // Root class and metaclass that adopt the fixture protocol through the
-  // class_ro_t base protocol list at 0x700.
   const rootClass = (protocolCount: bigint, category?: "partial-method") => {
     const bytes = fixture(false, category);
     bytes.writeUInt32LE(2, 12);
@@ -2684,7 +3140,6 @@ describe("Objective-C adopted protocol-list count limit", () => {
         protocols: [],
         decode: { status: "partial", reason: "protocol_list_unreadable" },
       },
-      // The metaclass has no adopted-protocol list of its own.
       {
         name: "Fixture",
         is_meta_class: true,
@@ -2699,8 +3154,6 @@ describe("Objective-C adopted protocol-list count limit", () => {
     ]);
     expect(classCoverage(result)).toMatchObject({
       status: "partial",
-      // The class row is retained as partial, so it is examined but not
-      // counted as fully decoded; the metaclass is fully decoded.
       examined: 2,
       decoded: 1,
     });
@@ -2784,4 +3237,903 @@ describe("Objective-C adopted protocol-list count limit", () => {
       expect(classCoverage(result)?.status).toBe("complete");
     },
   );
+});
+
+describe("Objective-C adopted protocol lists continue past an unreadable entry", () => {
+  const adoptedListBytes = (entries: readonly bigint[]) => {
+    const bytes = withProtocolListSection(fixture());
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x750);
+    bytes.writeBigUInt64LE(BigInt(entries.length), 0xa00);
+    for (const [index, entry] of entries.entries())
+      bytes.writeBigUInt64LE(entry, 0xa08 + index * 8);
+    for (const [record, nameOffset, name] of [
+      [0xa40, 0xd00, "AdoptedQ"],
+      [0xc00, 0xd10, "AdoptedR"],
+    ] as const) {
+      bytes.writeBigUInt64LE(base + BigInt(nameOffset), record + 8);
+      bytes.writeUInt32LE(72, record + 64);
+      bytes.write(`${name}\0`, nameOffset);
+    }
+    return bytes;
+  };
+  const bindProtocolPointer = (bytes: Buffer, field: number) => {
+    const command = 32 + bytes.readUInt32LE(20);
+    bytes.writeUInt32LE(bytes.readUInt32LE(16) + 1, 16);
+    bytes.writeUInt32LE(command - 32 + 48, 20);
+    bytes.writeUInt32LE(0x80000022, command);
+    bytes.writeUInt32LE(48, command + 4);
+    const offset: number[] = [];
+    let remaining = field;
+    do {
+      const byte = remaining & 0x7f;
+      remaining >>>= 7;
+      offset.push(remaining === 0 ? byte : byte | 0x80);
+    } while (remaining !== 0);
+    const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
+      0x40,
+      ...Buffer.from("_OBJC_PROTOCOL_$_External\0"),
+      0x51, // SET_TYPE_IMM pointer
+      0x70,
+      ...offset,
+      0x90, // DO_BIND
+      0x00,
+    ]);
+    bindings.copy(bytes, 0xf00);
+    bytes.writeUInt32LE(0xf00, command + 16);
+    bytes.writeUInt32LE(bindings.length, command + 20);
+  };
+
+  const bad = 0xffffffffffffffffn;
+  const protocolRecord = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+    name: string,
+  ) => result.objc_protocol_records.find((record) => record.name === name);
+  const listCoverage = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ) =>
+    result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+
+  it("reads entries after an unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([base + 0xa40n, bad, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a10:",
+    );
+  });
+
+  it("reads entries after a leading unreadable adopted-protocol entry", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptedListBytes([bad, base + 0xa40n, base + 0xc00n]),
+      100,
+      provenance,
+    );
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      adopted_protocols: ["AdoptedQ", "AdoptedR"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(protocolRecord(result, "AdoptedQ")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(protocolRecord(result, "AdoptedR")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol 0x100000740 adopted protocol list: protocol list entry at 0x100000a08:",
+    );
+  });
+
+  it("reads a class protocol listed after an unreadable entry", () => {
+    const bytes = fixture();
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(2n, 0x700);
+    bytes.writeBigUInt64LE(bad, 0x708);
+    bytes.writeBigUInt64LE(base + 0x740n, 0x710);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_classes).toMatchObject([
+      {
+        name: "Fixture",
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+      { name: "Fixture", is_meta_class: true },
+    ]);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+    expect(listCoverage(result)?.reason).toContain(
+      "Protocol list of Fixture: protocol list entry at 0x100000708:",
+    );
+  });
+
+  it("reads a category protocol listed after an unreadable entry", () => {
+    const bytes = fixture(false, "partial-method");
+    bytes.writeUInt32LE(2, 12);
+    bytes.writeUInt32LE(5, 88);
+    bytes.writeUInt32LE(2, 0x300);
+    bytes.writeUInt32LE(3, 0x380);
+    bytes.writeBigUInt64LE(0n, 0x700);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0xb60);
+    bytes.writeBigUInt64LE(base + 0x600n, 0xb68);
+    bytes.writeBigUInt64LE(2n, 0xa00);
+    bytes.writeBigUInt64LE(bad, 0xa08);
+    bytes.writeBigUInt64LE(base + 0x740n, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: "Fixture",
+        instance_methods: ["performAction:"],
+        protocols: ["FixtureProtocol"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(result.objc_categories[0]?.properties).toHaveLength(3);
+    expect(protocolRecord(result, "FixtureProtocol")).toMatchObject({
+      decode: { status: "decoded" },
+    });
+  });
+  it("retains the bound protocol identity and later local declarations", () => {
+    const bytes = adoptedListBytes([base + 0xa40n, 0n, base + 0xc00n]);
+    bindProtocolPointer(bytes, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "AdoptedQ", decode: { status: "decoded" } },
+      { name: "AdoptedR", decode: { status: "decoded" } },
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: ["AdoptedQ", "AdoptedR"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(listCoverage(result)?.reason).toContain("_OBJC_PROTOCOL_$_External");
+    expect(listCoverage(result)?.reason).toContain("0x100000a10");
+    expect(
+      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
+    ).toMatchObject({ status: "complete", examined: 1, decoded: 1 });
+  });
+
+  it("does not read a bound protocol-list field as an empty list", () => {
+    const bytes = adoptedListBytes([]);
+    bytes.writeBigUInt64LE(0n, 0x750);
+    bindProtocolPointer(bytes, 0x750);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: [],
+        methods: [{ selector: "requiredAction:" }],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(listCoverage(result)?.reason).toContain("_OBJC_PROTOCOL_$_External");
+    expect(listCoverage(result)?.reason).toContain("0x100000750");
+  });
+});
+
+describe("Swift type record sections", () => {
+  it("lists a noncopyable type recorded in __swift5_types2 beside __swift5_types", () => {
+    const bytes = Buffer.alloc(4096);
+    const u32 = (at: number, n: number) => bytes.writeUInt32LE(n, at);
+    const rel = (at: number, n: number) => bytes.writeInt32LE(n - at, at);
+    u32(0, 0xfeedfacf);
+    u32(4, 0x0100000c);
+    u32(12, 2);
+    u32(16, 1);
+    u32(20, 232);
+    u32(32, 0x19);
+    u32(36, 232);
+    bytes.write("__TEXT", 40);
+    bytes.writeBigUInt64LE(base, 56);
+    bytes.writeBigUInt64LE(4096n, 64);
+    bytes.writeBigUInt64LE(4096n, 80);
+    u32(88, 5);
+    u32(92, 5);
+    u32(96, 2);
+    const records = [
+      { section: "__swift5_types", record: 0x200, descriptor: 0x300 },
+      { section: "__swift5_types2", record: 0x210, descriptor: 0x380 },
+    ];
+    for (const [index, { section, record, descriptor }] of records.entries()) {
+      const command = 104 + index * 80;
+      bytes.write(section, command);
+      bytes.write("__TEXT", command + 16);
+      bytes.writeBigUInt64LE(base + BigInt(record), command + 32);
+      bytes.writeBigUInt64LE(4n, command + 40);
+      u32(command + 48, record);
+      rel(record, descriptor);
+      u32(descriptor, 0x11);
+      rel(descriptor + 4, 0x400);
+      rel(descriptor + 8, 0x500 + index * 0x20);
+    }
+    rel(0x408, 0x540);
+    bytes.write("Plain\0", 0x500);
+    bytes.write("Owned\0", 0x520);
+    bytes.write("Fixture\0", 0x540);
+
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(
+      result.swift_decls.map(
+        ({ kind, qualified_name, module, decode, evidence }) => ({
+          kind,
+          qualified_name,
+          module,
+          decode,
+          evidence: evidence.map(({ description }) => description),
+        }),
+      ),
+    ).toEqual([
+      {
+        kind: "struct",
+        qualified_name: "Plain",
+        module: "Fixture",
+        decode: { status: "decoded", reason: null },
+        evidence: [
+          "Swift __swift5_types record of the nominal type descriptor at location",
+        ],
+      },
+      {
+        kind: "struct",
+        qualified_name: "Owned",
+        module: "Fixture",
+        decode: { status: "decoded", reason: null },
+        evidence: [
+          "Swift __swift5_types2 record of the nominal type descriptor at location",
+        ],
+      },
+    ]);
+    expect(
+      result.coverage.find(({ facet }) => facet === "swift_declarations"),
+    ).toMatchObject({ status: "complete", examined: 2, decoded: 2 });
+  });
+});
+
+const categoryImage = (flags: number, classProperties: number): Buffer => {
+  const bytes = fixture(false, "partial-method");
+  bytes.writeBigUInt64LE(base + 0x700n, 0xb98);
+  bytes.writeUInt32LE(312, 20);
+  bytes.writeUInt32LE(312, 36);
+  bytes.writeUInt32LE(3, 96);
+  bytes.write("__objc_imageinfo", 264);
+  bytes.write("__DATA", 280);
+  bytes.writeBigUInt64LE(base + 0xc00n, 296);
+  bytes.writeBigUInt64LE(8n, 304);
+  bytes.writeUInt32LE(0xc00, 312);
+  bytes.writeUInt32LE(flags, 0xc04);
+  if (classProperties !== 0)
+    bytes.writeBigUInt64LE(base + BigInt(classProperties), 0xb70);
+  return bytes;
+};
+const categoryFacts = (bytes: Buffer) => {
+  const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  return {
+    decode: result.objc_categories.map(({ decode }) => decode),
+    coverage: result.coverage.find(
+      ({ facet }) => facet === "objc_properties_categories",
+    ),
+  };
+};
+
+describe("Objective-C category class properties", () => {
+  it("marks a category partial when its declared class property list is not decoded", () => {
+    const { decode, coverage } = categoryFacts(categoryImage(0x40, 0x600));
+    expect(decode).toEqual([
+      { status: "partial", reason: "category_class_properties_not_decoded" },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason:
+        "category_class_properties_not_decoded at 0x100000b70: Category FixtureCategory class property list is not decoded",
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it.each([
+    ["has no class property list", 0x40, 0],
+    ["does not declare the field", 0, 0x600],
+  ])("keeps a category decoded when the image %s", (_, flags, list) => {
+    const { decode, coverage } = categoryFacts(categoryImage(flags, list));
+    expect(decode).toEqual([{ status: "decoded", reason: null }]);
+    expect(coverage).toMatchObject({ status: "complete", decoded: 1 });
+  });
+
+  it.each([
+    [
+      "class property field is unmapped",
+      (bytes: Buffer) => {
+        bytes.copy(bytes, 0xfd0, 0xb40, 0xb70);
+        bytes.writeBigUInt64LE(base + 0xfd0n, 0xb00);
+      },
+      "0x100001000",
+    ],
+    [
+      "image info is unmapped",
+      (bytes: Buffer) => bytes.writeBigUInt64LE(base + 0x2000n, 296),
+      "0x100002004",
+    ],
+    [
+      "image info is too short to hold its flags",
+      (bytes: Buffer) => bytes.writeBigUInt64LE(4n, 304),
+      "0x100000c00",
+    ],
+  ])("retains a category whose %s", (_, damage, field) => {
+    const bytes = categoryImage(0x40, 0);
+    damage(bytes);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        class_name: "Fixture",
+        instance_methods: [expect.any(String)],
+        decode: {
+          status: "partial",
+          reason: "category_class_properties_unreadable",
+        },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_properties_categories",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        `category_class_properties_unreadable at ${field}: Category FixtureCategory class property list: `,
+      ),
+      examined: 1,
+      decoded: 0,
+    });
+  });
+});
+
+describe("Objective-C category class property applicability", () => {
+  const freeLoadCommandSpace = (bytes: Buffer): void => {
+    bytes.writeBigUInt64LE(bytes.readBigUInt64LE(0x180), 0xe00);
+    bytes.writeBigUInt64LE(0n, 0x180);
+    bytes.writeBigUInt64LE(base + 0xe00n, 136);
+    bytes.writeUInt32LE(0xe00, 152);
+  };
+  const withLegacyFixups = (bytes: Buffer): Buffer => {
+    freeLoadCommandSpace(bytes);
+    bytes.writeUInt32LE(2, 16);
+    bytes.writeUInt32LE(360, 20);
+    bytes.writeUInt32LE(0x80000022, 344);
+    bytes.writeUInt32LE(48, 348);
+    return bytes;
+  };
+
+  it("reports a class property list bound to another image as not decoded", () => {
+    const bytes = withLegacyFixups(categoryImage(0x40, 0));
+    const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
+      0x40,
+      ...Buffer.from("_external_list\0"),
+      0x51, // SET_TYPE_IMM pointer
+      0x70,
+      0xf0,
+      0x16,
+      0x90,
+      0x00,
+    ]);
+    bindings.copy(bytes, 0xf00);
+    bytes.writeUInt32LE(0xf00, 360);
+    bytes.writeUInt32LE(bindings.length, 364);
+    const { decode, coverage } = categoryFacts(bytes);
+    expect(decode).toEqual([
+      { status: "partial", reason: "category_class_properties_not_decoded" },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason:
+        "category_class_properties_not_decoded at 0x100000b70: Category FixtureCategory class property list is bound to _external_list and is not decoded",
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it("does not read a zero class property field as null when its fixups are unknown", () => {
+    const bytes = withLegacyFixups(categoryImage(0x40, 0));
+    bytes.writeUInt32LE(0xf80, 352);
+    bytes.writeUInt32LE(1, 356);
+    bytes.writeUInt8(0xf0, 0xf80);
+    const { decode, coverage } = categoryFacts(bytes);
+    expect(decode).toEqual([
+      { status: "partial", reason: "category_class_properties_unreadable" },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "category_class_properties_unreadable at 0x100000b70: Category FixtureCategory class property list: LC_DYLD_INFO pointer-fixup applicability was not completely decoded",
+      ),
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it("reads the field when one image info declares it beside one too short to hold flags", () => {
+    const bytes = categoryImage(0x40, 0x600);
+    freeLoadCommandSpace(bytes);
+    bytes.writeUInt32LE(392, 20);
+    bytes.writeUInt32LE(392, 36);
+    bytes.writeUInt32LE(4, 96);
+    bytes.write("__objc_imageinfo", 344);
+    bytes.write("__DATA", 360);
+    bytes.writeBigUInt64LE(base + 0xc40n, 376);
+    bytes.writeBigUInt64LE(4n, 384);
+    bytes.writeUInt32LE(0xc40, 392);
+    const { decode, coverage } = categoryFacts(bytes);
+    expect(decode).toEqual([
+      { status: "partial", reason: "category_class_properties_not_decoded" },
+    ]);
+    expect(coverage).toMatchObject({
+      reason: expect.stringContaining(
+        "category_class_properties_not_decoded at 0x100000b70",
+      ),
+    });
+  });
+});
+
+const protocolClassPropertiesImage = (
+  protocolSize: number,
+  classProperties: number,
+): Buffer => {
+  const bytes = Buffer.alloc(4096);
+  const u32 = (offset: number, value: number) =>
+    bytes.writeUInt32LE(value, offset);
+  const ptr = (offset: number, target: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(target), offset);
+  u32(0, 0xfeedfacf);
+  u32(4, 0x0100000c);
+  u32(16, 1);
+  u32(20, 152);
+  u32(32, 0x19);
+  u32(36, 152);
+  bytes.write("__DATA", 40);
+  ptr(56, 0);
+  bytes.writeBigUInt64LE(4096n, 64);
+  bytes.writeBigUInt64LE(4096n, 80);
+  u32(92, 5);
+  u32(96, 1);
+  bytes.write("__objc_protolist", 104);
+  bytes.write("__DATA", 120);
+  ptr(136, 0x708);
+  bytes.writeBigUInt64LE(8n, 144);
+  u32(152, 0x708);
+  ptr(0x708, 0x740);
+  ptr(0x748, 0x900);
+  ptr(0x758, 0x800);
+  ptr(0x778, 0x600);
+  u32(0x780, protocolSize);
+  if (classProperties !== 0) ptr(0x798, classProperties);
+  u32(0x800, 24);
+  u32(0x804, 1);
+  ptr(0x808, 0x920);
+  u32(0x600, 16);
+  u32(0x604, 1);
+  ptr(0x608, 0x640);
+  ptr(0x610, 0x650);
+  bytes.write("title\0", 0x640);
+  bytes.write("Tq,N\0", 0x650);
+  bytes.write("FixtureProtocol\0", 0x900);
+  bytes.write("requiredAction:\0", 0x920);
+  return bytes;
+};
+
+type ObjcDispatchFixture = Parameters<typeof decodeObjcDispatchFacets>[0];
+
+const emptyObjcDispatchResult = (): ObjcDispatchFixture["result"] => ({
+  objc_classes: [],
+  objc_protocols: [],
+  objc_categories: [],
+  swift_decls: [],
+  objc_ivars: [],
+  objc_protocol_records: [],
+  objc_dispatch_implementations: [],
+  swift_conformances: [],
+  swift_dispatch_slots: [],
+  swift_symbols: [],
+  relative_pointers: [],
+  coverage: [],
+  db_save_result: null,
+});
+
+const objcDispatchLocation = (addr: bigint) => ({
+  address: `0x${addr.toString(16)}`,
+  file_offset: 0,
+});
+
+const objcDispatchSourceReaders: Pick<
+  ObjcDispatchFixture["readers"],
+  "location" | "evidence" | "offset"
+> = {
+  location: objcDispatchLocation,
+  evidence: (addr, description) => [
+    {
+      kind: "binary_metadata",
+      description,
+      location: objcDispatchLocation(addr),
+      artifact_path: "/fixture",
+      artifact_sha256: "0".repeat(64),
+    },
+  ],
+  offset: () => 0,
+};
+
+describe("Objective-C protocol class properties", () => {
+  const withLegacyFixups = (bytes: Buffer): Buffer => {
+    bytes.writeUInt32LE(2, 16);
+    bytes.writeUInt32LE(200, 20);
+    bytes.writeUInt32LE(0x80000022, 184);
+    bytes.writeUInt32LE(48, 188);
+    return bytes;
+  };
+  const bindClassProperties = (bytes: Buffer, symbol: string): void => {
+    const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
+      0x40,
+      ...Buffer.from(`${symbol}\0`),
+      0x51, // SET_TYPE_IMM pointer
+      0x70,
+      0x98,
+      0x0f,
+      0x90, // DO_BIND
+      0x00,
+    ]);
+    bindings.copy(bytes, 0xf00);
+    bytes.writeUInt32LE(0xf00, 200);
+    bytes.writeUInt32LE(bindings.length, 204);
+  };
+  const rebaseClassProperties = (bytes: Buffer): void => {
+    const rebases = Buffer.from([
+      0x11, // REBASE_OPCODE_SET_TYPE_IMM pointer
+      0x20,
+      0x98,
+      0x0f,
+      0x51, // REBASE_OPCODE_DO_REBASE_IMM_TIMES 1
+      0x00,
+    ]);
+    rebases.copy(bytes, 0xf80);
+    bytes.writeUInt32LE(0xf80, 192);
+    bytes.writeUInt32LE(rebases.length, 196);
+  };
+  const protocolFacts = (bytes: Buffer) => {
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    return {
+      protocols: result.objc_protocols,
+      decode: result.objc_protocol_records.map(({ decode }) => decode),
+      coverage: result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    };
+  };
+
+  it("marks a protocol partial when its class property list is a raw or rebased pointer", () => {
+    for (const withRebase of [false, true]) {
+      const bytes = protocolClassPropertiesImage(96, 0x600);
+      if (withRebase) {
+        withLegacyFixups(bytes);
+        rebaseClassProperties(bytes);
+      }
+      const { protocols, decode, coverage } = protocolFacts(bytes);
+      expect(protocols[0]?.properties.map(({ name }) => name)).toEqual([
+        "title",
+      ]);
+      expect(decode).toEqual([
+        {
+          status: "partial",
+          reason: "protocol class properties are not decoded",
+        },
+      ]);
+      expect(coverage).toMatchObject({
+        status: "partial",
+        reason: expect.stringContaining(
+          "Protocol 0x100000740: Objective-C protocol FixtureProtocol properties: protocol class properties are not decoded",
+        ),
+      });
+    }
+  });
+
+  it.each([
+    ["raw null class property list", 96, 0, false],
+    ["rebased null class property list", 96, 0, true],
+    [
+      "older protocol revision without _classProperties (88 bytes)",
+      88,
+      0x600,
+      false,
+    ],
+    ["protocol record ending before offset 96 (95 bytes)", 95, 0x600, false],
+  ])(
+    "keeps a protocol decoded when it has a %s",
+    (_, size, classProperties, withRebase) => {
+      const bytes = protocolClassPropertiesImage(size, classProperties);
+      if (withRebase) {
+        withLegacyFixups(bytes);
+        rebaseClassProperties(bytes);
+      }
+      const { decode, coverage } = protocolFacts(bytes);
+      expect(decode).toEqual([{ status: "decoded", reason: null }]);
+      expect(coverage).toMatchObject({ status: "complete", reason: null });
+    },
+  );
+
+  it("reports a protocol class property list bound to another image as not decoded", () => {
+    const bytes = withLegacyFixups(protocolClassPropertiesImage(96, 0));
+    bindClassProperties(bytes, "_external_protocol_class_props");
+    const { protocols, decode, coverage } = protocolFacts(bytes);
+    expect(protocols[0]?.methods).toMatchObject([
+      { selector: "requiredAction:" },
+    ]);
+    expect(protocols[0]?.properties.map(({ name }) => name)).toEqual(["title"]);
+    expect(decode).toEqual([
+      {
+        status: "partial",
+        reason:
+          "protocol class properties are bound to _external_protocol_class_props and are not decoded",
+      },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "Protocol 0x100000740: Objective-C protocol FixtureProtocol properties: protocol class properties are bound to _external_protocol_class_props and are not decoded",
+      ),
+    });
+  });
+
+  it("does not read a zero protocol class property field as null when its fixups are unknown", () => {
+    const bytes = withLegacyFixups(protocolClassPropertiesImage(96, 0));
+    bytes.writeUInt32LE(0xf80, 192);
+    bytes.writeUInt32LE(1, 196);
+    bytes.writeUInt8(0xf0, 0xf80);
+    const { decode, coverage } = protocolFacts(bytes);
+    expect(decode).toEqual([
+      {
+        status: "partial",
+        reason: expect.stringContaining(
+          "protocol class property list at 0x100000798: LC_DYLD_INFO pointer-fixup applicability was not completely decoded",
+        ),
+      },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "Protocol 0x100000740: Objective-C protocol FixtureProtocol properties: protocol class property list at 0x100000798: LC_DYLD_INFO pointer-fixup applicability was not completely decoded",
+      ),
+    });
+  });
+
+  it("marks a nonzero protocol class property field not decoded when its fixups are unknown", () => {
+    const bytes = withLegacyFixups(protocolClassPropertiesImage(96, 0x600));
+    bytes.writeUInt32LE(0xf80, 192);
+    bytes.writeUInt32LE(1, 196);
+    bytes.writeUInt8(0xf0, 0xf80);
+    const { decode, coverage } = protocolFacts(bytes);
+    expect(decode).toEqual([
+      {
+        status: "partial",
+        reason: "protocol class properties are not decoded",
+      },
+    ]);
+    expect(coverage).toMatchObject({ status: "partial" });
+  });
+
+  it("reports an unsupported fixup on a protocol class property field while retaining decoded facts", () => {
+    const bytes = withLegacyFixups(protocolClassPropertiesImage(96, 0));
+    bindClassProperties(bytes, "_external_protocol_class_props");
+    rebaseClassProperties(bytes);
+    const { protocols, decode, coverage } = protocolFacts(bytes);
+    expect(protocols[0]?.properties.map(({ name }) => name)).toEqual(["title"]);
+    expect(decode).toEqual([
+      {
+        status: "partial",
+        reason:
+          "protocol class property list at 0x100000798: Both bind and rebase records target pointer location 0x100000798",
+      },
+    ]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "protocol class property list at 0x100000798: Both bind and rebase records target pointer location 0x100000798",
+      ),
+    });
+  });
+
+  it("retains protocol facts when _classProperties is unmapped or instance properties also fail", () => {
+    const unmapped = protocolClassPropertiesImage(96, 0);
+    unmapped.copy(unmapped, 0xfa8, 0x740, 0x798);
+    unmapped.writeBigUInt64LE(base + 0xfa8n, 0x708);
+    const unmappedFacts = protocolFacts(unmapped);
+    expect(unmappedFacts.protocols[0]).toMatchObject({
+      name: "FixtureProtocol",
+      methods: [{ selector: "requiredAction:" }],
+      properties: [{ name: "title" }],
+    });
+    expect(unmappedFacts.decode).toEqual([
+      {
+        status: "partial",
+        reason: expect.stringContaining(
+          "protocol class property list at 0x100001000:",
+        ),
+      },
+    ]);
+    expect(unmappedFacts.coverage).toMatchObject({ status: "partial" });
+
+    const bothFailed = withLegacyFixups(protocolClassPropertiesImage(96, 0));
+    bothFailed.writeBigUInt64LE(base + 0x5000n, 0x778);
+    bindClassProperties(bothFailed, "_external_protocol_class_props");
+    const bothFacts = protocolFacts(bothFailed);
+    expect(bothFacts.protocols[0]).toMatchObject({
+      name: "FixtureProtocol",
+      methods: [{ selector: "requiredAction:" }],
+      properties: [],
+    });
+    expect(bothFacts.decode[0]?.status).toBe("partial");
+    expect(bothFacts.decode[0]?.reason).toContain("0x100005000");
+    expect(bothFacts.decode[0]?.reason).toContain(
+      "protocol class properties are bound to _external_protocol_class_props and are not decoded",
+    );
+  });
+
+  it("propagates unexpected errors thrown while resolving _classProperties", () => {
+    const result = emptyObjcDispatchResult();
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => {
+        if (addr === 0x1000n) return 0x2000n;
+        if (addr === 0x2008n) return 0x3000n;
+        return 0n;
+      },
+      u32: (addr) => (addr === 0x2040n ? 96 : 0),
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: () => {
+        throw new TypeError("unexpected fixup failure");
+      },
+      bound: () => undefined,
+      string: () => "FixtureProtocol",
+      ...objcDispatchSourceReaders,
+    };
+    expect(() =>
+      decodeObjcDispatchFacets({
+        sections: [{ name: "__objc_protolist", address: 0x1000n, size: 8 }],
+        segments: [],
+        readers,
+        budget: {
+          truncated: false,
+          admit: () => true,
+          isFull: () => false,
+          markTruncated: () => {},
+        },
+        maxListSlots: 10,
+        result,
+      }),
+    ).toThrow(TypeError);
+  });
+});
+
+describe("Objective-C class method ownership", () => {
+  it("attaches methods to the class object that lists them, also when two classes share a name", () => {
+    const result = emptyObjcDispatchResult();
+    const classNames = ["Alpha", "Beta", "Alpha"];
+    const segments = [
+      {
+        address: 0x1000000n,
+        size: 0x100000n,
+        offset: 0,
+        executable: true,
+      },
+    ];
+    const sections = [
+      {
+        name: "__objc_classlist",
+        address: 0x20000n,
+        size: classNames.length * 8,
+      },
+    ];
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => {
+        if (addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8))
+          return 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256);
+        if (addr >= 0x100000n && addr < 0x101000n) {
+          const off = Number(addr - 0x100000n) % 256;
+          const baseAddr = addr - BigInt(off);
+          if (off === 0) return baseAddr + 128n;
+          if (off === 32) return baseAddr + 0x100000n;
+          if (off === 160) return baseAddr + 128n + 0x100000n;
+          return 0n;
+        }
+        if (addr >= 0x200000n && addr < 0x201000n) {
+          const rel = Number(addr - 0x200000n) % 256;
+          const baseAddr = addr - BigInt(rel);
+          if (rel === 24 || rel === 152) return baseAddr;
+          if (rel === 32) return baseAddr - 0x100000n + 0x200000n;
+          if (rel === 160) return baseAddr + 128n - 0x100000n + 0x200000n;
+          return 0n;
+        }
+        if (addr >= 0x300000n && addr < 0x301000n) {
+          const off = Number(addr & 0x7fn);
+          if (off === 8) return addr + 0x400000n;
+          if (off === 24) return 0x1000000n + (addr & 0xfffn);
+        }
+        return 0n;
+      },
+      u32: (addr) => {
+        if (addr >= 0x200000n && addr < 0x201000n) {
+          const rel = Number(addr - 0x200000n) % 256;
+          return rel === 0 || rel === 128 ? 2 : 0;
+        }
+        if (addr >= 0x300000n && addr < 0x301000n) {
+          const off = Number(addr & 0x7fn);
+          if (off === 0) return 24;
+          if (off === 4) return 1;
+        }
+        return 0;
+      },
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: () => ({ kind: "raw", target: 0n }),
+      bound: () => undefined,
+      string: (addr) => {
+        if (addr >= 0x200000n && addr < 0x201000n) {
+          const idx = Math.floor(Number(addr - 0x200000n) / 256);
+          return classNames[idx]!;
+        }
+        const meta = (Number(addr - 0x700000n) & 0x80) !== 0;
+        const idx = Math.floor(Number(addr - 0x700000n) / 256);
+        return `${classNames[idx]!}_${meta ? "cls" : "inst"}_${idx}`;
+      },
+      ...objcDispatchSourceReaders,
+    };
+    let budget = 1000;
+    decodeObjcDispatchFacets({
+      sections,
+      segments,
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => budget-- > 0,
+        isFull: () => budget <= 0,
+        markTruncated: () => {},
+      },
+      maxListSlots: 100,
+      result,
+    });
+    expect(result.objc_classes).toHaveLength(6);
+    expect(result.objc_classes[0]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_inst_0",
+    ]);
+    expect(result.objc_classes[1]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_cls_0",
+    ]);
+    expect(result.objc_classes[2]!.methods.map((m) => m.selector)).toEqual([
+      "Beta_inst_1",
+    ]);
+    expect(result.objc_classes[3]!.methods.map((m) => m.selector)).toEqual([
+      "Beta_cls_1",
+    ]);
+    expect(result.objc_classes[4]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_inst_2",
+    ]);
+    expect(result.objc_classes[5]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_cls_2",
+    ]);
+  });
 });

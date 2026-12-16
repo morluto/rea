@@ -333,7 +333,6 @@ describe("JavaScript semantic analysis: class member keys", () => {
         marker(value?: number) {}
       }
     `);
-    // Abstract signatures, including computed keys, are erased.
     expect(ir.references.filter(({ name }) => name === "marker")).toEqual([]);
   });
 
@@ -425,8 +424,6 @@ describe("JavaScript semantic analysis: structure 2", () => {
       const target = { [key]() { return 1; } };
       class Holder { [key]() { return 2; } }
     `);
-    // The assignment is real, but its name is not knowable, so the only
-    // honest exported_name is the wildcard.
     expect(
       ir.moduleLinks
         .filter(({ kind }) => kind === "commonjs-export")
@@ -591,7 +588,6 @@ describe("CommonJS exports defined with Object.defineProperty", () => {
       "VERSION",
       "Client",
     ]);
-    // An accessor's result is not proven by the descriptor.
     expect(links.at(-1)).toMatchObject({
       localName: null,
       callableId: null,
@@ -700,7 +696,6 @@ describe("JavaScript semantic analysis: write references", () => {
     expect(roles("a")).toEqual(["write", "write"]);
     expect(roles("b")).toEqual(["write"]);
     expect(roles("c")).toEqual(["write"]);
-    // A catch binding is a declaration, so its only later use is a read.
     expect(roles("message")).toEqual(["read"]);
   });
 
@@ -715,14 +710,7 @@ describe("JavaScript semantic analysis: write references", () => {
     const roles = ir.references
       .filter(({ name }) => name === "total")
       .map(({ role }) => role);
-    expect(roles).toEqual([
-      "read",
-      "write", // total += 1
-      "read",
-      "write", // total++
-      "write", // total = 2
-      "read", // const observed = total
-    ]);
+    expect(roles).toEqual(["read", "write", "read", "write", "write", "read"]);
   });
 
   it("treats TypeScript parameter-property declarations as bindings rather than reads", () => {
@@ -742,11 +730,9 @@ describe("JavaScript semantic analysis: write references", () => {
     const referencesFor = (name: string) =>
       ir.references.filter((reference) => reference.name === name);
 
-    // Parameter properties are definitions, not source identifier reads.
     expect(referencesFor("x")).toEqual([]);
     expect(referencesFor("z")).toEqual([]);
 
-    // Actual reads in constructor body survive.
     expect(referencesFor("y")).toEqual([
       expect.objectContaining({
         name: "y",
@@ -754,7 +740,6 @@ describe("JavaScript semantic analysis: write references", () => {
       }),
     ]);
 
-    // Actual reads in parameter default values remain references.
     expect(referencesFor("seed")).toEqual([
       expect.objectContaining({
         name: "seed",
@@ -765,19 +750,32 @@ describe("JavaScript semantic analysis: write references", () => {
 });
 
 describe("JavaScript semantic analysis: dynamic and case scopes", () => {
-  it("marks with and eval as unresolved dynamic scope instead of staying silent", () => {
+  it("resolves with receivers and local bindings while leaving outer reads unknown", () => {
     const ir = analyzeJavaScriptSemantics(`
-      function load(source) {
-        with (host) { consume(target); }
-        eval("var injected = 1;");
+      const host = getHost();
+      const outer = 3;
+      function inspect() {
+        with (host) {
+          const local = 1;
+          consume(local, outer);
+        }
       }
     `);
-    const reasons = ir.frontiers
-      .filter(({ kind }) => kind === "dynamic-scope")
-      .map(({ reason }) => reason);
-    expect(reasons).toHaveLength(2);
-    expect(reasons.join("\n")).toContain("`with`");
-    expect(reasons.join("\n")).toContain("`eval`");
+    const host = topLevelBinding(ir, "host");
+    const hostRead = ir.references.find(
+      ({ name, role }) => name === "host" && role === "read",
+    );
+    const outerRead = ir.references.find(
+      ({ name, role }) => name === "outer" && role === "read",
+    );
+    const localRead = ir.references.find(
+      ({ name, role }) => name === "local" && role === "read",
+    );
+    expect(hostRead?.bindingId).toBe(host.bindingId);
+    expect(hostRead?.resolution).toBe("resolved");
+    expect(outerRead?.resolution).toBe("unknown");
+    expect(localRead?.resolution).toBe("resolved");
+    expect(outerRead?.bindingId).toBeNull();
   });
 
   it("does not assign CommonJS exports to lexically shadowed module or exports", () => {
@@ -795,30 +793,53 @@ describe("JavaScript semantic analysis: dynamic and case scopes", () => {
     ).toEqual([]);
   });
 
-  it("shares one lexical scope across switch cases and isolates static blocks", () => {
-    const switchIr = analyzeJavaScriptSemantics(`
-      const kind = select();
-      switch (kind) {
-        case "a": let shared = 1; break;
-        case "b": shared = 2; break;
+  it("resolves a switch discriminant outside the case scope and writes across cases", () => {
+    const ir = analyzeJavaScriptSemantics(`
+      const selected = choose();
+      switch (selected) {
+        case 1: let selected = 1; let shared = 1; break;
+        case 2: shared = 2; break;
       }
     `);
-    // One declaration, one binding — and it belongs to a scope of its own, so
-    // it cannot leak past the switch statement.
-    const shared = switchIr.bindings.filter(({ name }) => name === "shared");
+    const outer = topLevelBinding(ir, "selected");
+    const shared = bindingsNamed(ir, "shared");
     expect(shared).toHaveLength(1);
-    expect(shared[0]?.scopeId).not.toBe(
-      topLevelBinding(switchIr, "kind").scopeId,
+    expect(shared[0]?.scopeId).not.toBe(outer.scopeId);
+    expect(
+      ir.references.filter(({ name }) => name === "selected"),
+    ).toMatchObject([
+      { role: "read", resolution: "resolved", bindingId: outer.bindingId },
+    ]);
+    expect(ir.references.filter(({ name }) => name === "shared")).toMatchObject(
+      [
+        {
+          role: "write",
+          resolution: "resolved",
+          bindingId: shared[0]?.bindingId,
+        },
+      ],
     );
-    const classIr = analyzeJavaScriptSemantics(`
+  });
+
+  it("isolates let and var bindings between static blocks", () => {
+    const ir = analyzeJavaScriptSemantics(`
       class Holder {
-        static { let isolated = 1; }
-        static { let isolated = 2; }
+        static { let isolated = 1; var first = 1; }
+        static { let isolated = 2; var second = 2; consume(first); }
       }
     `);
-    expect(
-      classIr.bindings.filter(({ name }) => name === "isolated"),
-    ).toHaveLength(2);
+    const lexical = bindingsNamed(ir, "isolated");
+    const first = bindingsNamed(ir, "first");
+    const second = bindingsNamed(ir, "second");
+    expect(lexical).toHaveLength(2);
+    expect(lexical[0]?.scopeId).not.toBe(lexical[1]?.scopeId);
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0]?.scopeId).not.toBe(second[0]?.scopeId);
+    expect(ir.references.find(({ name }) => name === "first")).toMatchObject({
+      resolution: "unbound",
+      bindingId: null,
+    });
   });
 
   it("keeps function, class, and method identities separate from bindings", () => {

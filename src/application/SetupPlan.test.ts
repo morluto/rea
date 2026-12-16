@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
+import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { runDoctor } from "./Doctor.js";
 import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import { FakeSetupHost } from "./Setup.fixture.js";
@@ -13,9 +14,10 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../tests/support/workspace/workspaceFixture.js";
-import { supportedClientRegistrationProfile } from "./SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
 
-/** Keep a workspace child under its root before any filesystem call. */
+const command = currentClientRegistrationCommand();
+
 const pathInside = (root: string, ...parts: string[]): string => {
   const candidate = resolve(root, ...parts);
   const displacement = relative(root, candidate);
@@ -28,7 +30,6 @@ const pathInside = (root: string, ...parts: string[]): string => {
   return candidate;
 };
 
-/** Admit the running entrypoint only when it stays inside its own directory. */
 const symlinkTarget = (entrypoint: string): string => {
   const target = resolve(entrypoint);
   const directory = resolve(dirname(target));
@@ -101,7 +102,7 @@ it.skipIf(process.platform === "win32")(
 it.each([
   {
     settings: { startup_timeout_sec: 0 },
-    launcher: { command: "rea", args: ["mcp"] },
+    launcher: { command: command[0]!, args: command.slice(1) },
     state: "invalid",
     identity: "owned",
     status: "invalid",
@@ -118,7 +119,7 @@ it.each([
     launcher: { command: "other", args: ["serve"] },
     state: "stale",
     identity: "foreign",
-    status: "needs_configuration",
+    status: "foreign",
   },
 ] as const)(
   "keeps $identity launcher ownership separate from $state readiness",
@@ -163,8 +164,9 @@ it.each([
     });
     expect(discovery.defaultClientIds).toEqual([]);
     expect(discovery.clientStates).toEqual([
-      expect.objectContaining({ status, configured: false }),
+      expect.objectContaining({ detected: true, status, configured: false }),
     ]);
+    expect(discovery.pickerClientIds).toEqual([]);
   },
 );
 

@@ -1,3 +1,6 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   committedProviderSchema,
@@ -14,27 +17,22 @@ import {
   type BatchDecompileResult,
 } from "../native/batchDecompile.js";
 import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
 
@@ -93,7 +91,6 @@ const pseudocodeRequestSchema = z.strictObject({
     ),
 });
 
-/** Select rows of a completed batch or page one retained pseudocode body. */
 export const batchDecompileViewRequestSchema = z.discriminatedUnion(
   "collection",
   [itemsRequestSchema, pseudocodeRequestSchema],
@@ -132,10 +129,6 @@ const batchDecompileRowSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/**
- * Producer counts and identities repeated with every view, so one selected row
- * stays traceable to its batch and to the provider that decompiled it.
- */
 export const batchDecompileViewContextSchema = z.strictObject({
   batch: z.strictObject({
     total: z.int().nonnegative(),
@@ -151,7 +144,6 @@ export const batchDecompileViewContextSchema = z.strictObject({
     ),
 });
 
-/** Summary context adds the facts an analyst needs to choose what to read. */
 export const batchDecompileSummarySchema =
   batchDecompileViewContextSchema.extend({
     procedures: z.strictObject({
@@ -176,7 +168,6 @@ export const batchDecompileSummarySchema =
     limitation_count: z.int().nonnegative(),
   });
 
-/** Each collection's request bound to its own rows, so a reply cannot mix them. */
 export const batchDecompileViewCollections = {
   items: {
     request: itemsRequestSchema,
@@ -192,13 +183,10 @@ export const batchDecompileViewCollections = {
   },
 } as const;
 
-const checkedBatch = createAnalysisViewResultReader(batchDecompileResultSchema);
-
 const upstreamProfileSchema = z.object({
   upstream_analysis_profile: z.object({ provider: committedProviderSchema }),
 });
 
-/** A composed batch's Evidence provider is the workflow; its profile names the decompiler. */
 const decompilingProvider = (
   parent: AnalysisViewParent,
 ): CommittedProviderIdentity | null => {
@@ -228,7 +216,6 @@ const summarizeBatch = (items: readonly BatchDecompileItem[]) => {
     if (item.procedure.status === "unknown") unknownIdentity++;
     else {
       resolved.add(item.procedure.address);
-      // Null covers an answer without a label and a failed label lookup alike.
       if (item.procedure.name === null) labelUnavailable++;
     }
     if (item.status !== "ok") continue;
@@ -246,179 +233,129 @@ const summarizeBatch = (items: readonly BatchDecompileItem[]) => {
   };
 };
 
-const batchUnknowns = (items: readonly BatchDecompileItem[]): string[] => {
-  const unknownIdentity = items.filter(
-    ({ procedure }) => procedure.status === "unknown",
-  ).length;
-  return [
-    ...(unknownIdentity === 0
-      ? []
-      : [
-          `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
-        ]),
-    "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
-  ];
-};
-
-const selected = <Value>(values: readonly Value[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
-
 const itemRow = (
   item: BatchDecompileItem,
   index: number,
   includePseudocode: boolean,
 ): z.output<typeof batchDecompileRowSchema> => {
-  const identity = {
-    index,
-    address: item.address,
-    procedure: item.procedure,
-  };
-  if (item.status === "ok")
-    return {
-      ...identity,
-      status: "ok",
-      pseudocode_code_units: item.pseudocode.length,
-      ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  if (item.status === "unavailable")
-    return {
-      ...identity,
-      status: "unavailable",
-      reason: item.reason,
-      ...(item.pseudocode_absence === undefined
-        ? {}
-        : { pseudocode_absence: item.pseudocode_absence }),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
+  const { address, procedure, limitations } = item;
+  const result =
+    item.status === "ok"
+      ? {
+          status: "ok" as const,
+          pseudocode_code_units: item.pseudocode.length,
+          ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
+        }
+      : item.status === "unavailable"
+        ? {
+            status: "unavailable" as const,
+            reason: item.reason,
+            ...(item.pseudocode_absence === undefined
+              ? {}
+              : { pseudocode_absence: item.pseudocode_absence }),
+          }
+        : { status: "error" as const, error: item.error };
   return {
-    ...identity,
-    status: "error",
-    error: item.error,
-    ...(item.limitations === undefined
-      ? {}
-      : { limitations: item.limitations }),
+    index,
+    address,
+    procedure,
+    ...result,
+    ...(limitations === undefined ? {} : { limitations }),
   };
 };
 
 const pseudocodeRefusal = (message: string) =>
-  err(
-    analysisViewInputError([
-      { path: ["view", "index"], reason: "invalid_value", message },
-    ]),
-  );
+  invalidAnalysisView(message, "index");
 
-/** Select retained batch facts without repeating decompilation or changing its record. */
-export const projectBatchDecompileView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView | BatchDecompileViewRequest>(
-    admitted,
-    "summary",
-    "batch-decompile",
-  );
-  if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
-        },
+export const projectBatchDecompileView = createReportProjector(
+  batchDecompileResultSchema,
+  ["summary", "batch-decompile"],
+  "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
+  (parent, view: SummaryAnalysisView | BatchDecompileViewRequest, batch) => {
+    const sharedFor = (unknownIdentity: number) => ({
+      ...viewParentIdentity(parent, OPERATION),
+      artifact: parent.artifact ?? null,
+      limitations: boundedViewLimitations(parent),
+      unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+        ...(unknownIdentity === 0
+          ? []
+          : [
+              `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
+            ]),
+        "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
       ]),
-    );
-  const parsed = checkedBatch(parent);
-  if (!parsed.ok) return parsed;
-  const batch = parsed.value;
-  const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns: boundedViewMessages(
-      [],
-      parent.evidenceId,
-      "unknowns",
-      batchUnknowns(batch.items),
-    ),
-  };
-  const context = batchContext(parent, batch);
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...summarizeBatch(batch.items),
-        limitation_count: new Set(parent.limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
     });
-  if (view.collection === "items") {
-    const indices = selected(view.where.indices);
-    const addresses = selected(view.where.addresses);
-    const entries = selected(view.where.procedure_addresses);
-    const statuses = selected<string>(view.where.statuses);
-    const { rows, total } = selectViewRows(
-      batch.items,
-      view,
-      (item, index) =>
-        (indices === undefined || indices.has(index)) &&
+    const context = batchContext(parent, batch);
+    if (view.kind === "summary") {
+      const summary = summarizeBatch(batch.items);
+      const shared = sharedFor(summary.procedures.unknown_identity);
+      return completeSummaryView(shared, view, {
+        ...context,
+        ...summary,
+        limitation_count: new Set(parent.limitations).size,
+      });
+    }
+    let unknownIdentity = 0;
+    for (const { procedure } of batch.items)
+      if (procedure.status === "unknown") unknownIdentity++;
+    const shared = sharedFor(unknownIdentity);
+    if (view.collection === "items") {
+      const indices = filterSet(view.where.indices);
+      const addresses = filterSet(view.where.addresses);
+      const entries = filterSet(view.where.procedure_addresses);
+      const statuses = filterSet<string>(view.where.statuses);
+      const matches = (item: (typeof batch.items)[number]) =>
         (addresses === undefined || addresses.has(item.address)) &&
         (statuses === undefined || statuses.has(item.status)) &&
         (entries === undefined ||
           (item.procedure.status === "resolved" &&
-            entries.has(item.procedure.address))),
-      (item, index) => itemRow(item, index, view.include_pseudocode),
-    );
+            entries.has(item.procedure.address)));
+      const projectItem = (item: (typeof batch.items)[number], index: number) =>
+        itemRow(item, index, view.include_pseudocode);
+      const envelope = {
+        kind: "batch-decompile" as const,
+        view,
+        ...shared,
+        ...context,
+      };
+      return ok({
+        ...envelope,
+        ...selectViewPageWithSingleRowFallback(
+          batch.items,
+          view,
+          { matches, project: projectItem, candidateIndices: indices },
+          envelope,
+          "batch decompile item",
+        ),
+      });
+    }
+    const item = batch.items[view.index];
+    if (item === undefined)
+      return pseudocodeRefusal(
+        `Item ${String(view.index)} is outside this batch of ${String(batch.items.length)}.`,
+      );
+    if (item.status !== "ok")
+      return pseudocodeRefusal(
+        `Item ${String(view.index)} has status ${item.status} and no pseudocode; read its reason or error and limitations through the items collection.`,
+      );
+    const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
+    if (!page.ok) return page;
     return ok({
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
-      items: rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+      item: {
+        index: view.index,
+        address: item.address,
+        procedure: item.procedure,
+        pseudocode_code_units: item.pseudocode.length,
+        ...page.value.item,
+      },
+      coverage: page.value.coverage,
     });
-  }
-  const item = batch.items[view.index];
-  if (item === undefined)
-    return pseudocodeRefusal(
-      `Item ${String(view.index)} is outside this batch of ${String(batch.items.length)}.`,
-    );
-  if (item.status !== "ok")
-    return pseudocodeRefusal(
-      `Item ${String(view.index)} has status ${item.status} and no pseudocode; read its reason or error and limitations through the items collection.`,
-    );
-  const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
-  if (!page.ok) return page;
-  return ok({
-    kind: "batch-decompile" as const,
-    view,
-    ...shared,
-    ...context,
-    item: {
-      index: view.index,
-      address: item.address,
-      procedure: item.procedure,
-      pseudocode_code_units: item.pseudocode.length,
-      ...page.value.item,
-    },
-    coverage: page.value.coverage,
-  });
-};
-
+  },
+);
 const deliveredPageSchema = z.looseObject({
   view: batchDecompileViewRequestSchema,
   items: z
@@ -426,11 +363,6 @@ const deliveredPageSchema = z.looseObject({
     .optional(),
 });
 
-/**
- * The next selection when a delivered page did not fit: fewer rows, then one
- * body's text pages, which need no export. Other views are refused by kind
- * first, because delivery asks about every view it returns.
- */
 export const smallerBatchDecompileSelection = (
   delivered: unknown,
 ): z.input<typeof batchDecompileViewRequestSchema> | undefined => {

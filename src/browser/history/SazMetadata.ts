@@ -1,6 +1,10 @@
 import { captureBudgets } from "./CaptureBudgets.js";
 import type { Node } from "@xmldom/xmldom";
-import { parseXmlDocument } from "../../domain/xmlDocument.js";
+import {
+  isXmlElementDepthLimit,
+  parseXmlDocument,
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+} from "../../domain/xmlDocument.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   decodeXmlPlistText,
@@ -8,35 +12,24 @@ import {
 } from "../../domain/propertyListXmlText.js";
 import { CaptureFormatError } from "./CaptureFormatError.js";
 
-/** Preserve XML node order, attribute names and text without interpreting producer-specific flags. */
 export const decodeSazMetadata = (bytes: Buffer): JsonValue => {
   let xml: string;
   try {
     xml = decodeXmlPlistText(bytes);
   } catch (cause: unknown) {
-    if (
-      cause instanceof XmlPlistTextDecodeError &&
-      cause.reason === "unsupported-encoding"
-    )
+    if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
+    if (cause.reason === "unsupported-encoding")
       throw new CaptureFormatError(
         "unsupported",
         `SAZ metadata declares unsupported XML encoding ${cause.declaredEncoding}.`,
         "",
         cause,
       );
-    if (
-      cause instanceof XmlPlistTextDecodeError &&
-      cause.reason === "encoding-mismatch"
-    )
-      throw new CaptureFormatError(
-        "malformed",
-        "SAZ metadata encoding declaration disagrees with its bytes.",
-        "",
-        cause,
-      );
     throw new CaptureFormatError(
-      "unsupported",
-      "SAZ metadata must use UTF-8 or BOM-marked UTF-16.",
+      "malformed",
+      cause.reason === "encoding-mismatch"
+        ? "SAZ metadata encoding declaration disagrees with its bytes."
+        : "SAZ metadata contains invalid bytes for its detected XML encoding.",
       "",
       cause,
     );
@@ -45,7 +38,15 @@ export const decodeSazMetadata = (bytes: Buffer): JsonValue => {
     doctype: "reject",
     lineEndings: "preserve",
   });
-  if (!parsed.ok)
+  if (!parsed.ok) {
+    if (isXmlElementDepthLimit(parsed.error))
+      throw new CaptureFormatError(
+        {
+          fixedAllowance: XML_ELEMENT_DEPTH_ALLOWANCE,
+          boundary: "memory",
+        },
+        parsed.error.failure.detail,
+      );
     throw new CaptureFormatError(
       parsed.error.kind === "unsupported" ? "unsupported" : "malformed",
       parsed.error.kind === "unsupported"
@@ -54,6 +55,7 @@ export const decodeSazMetadata = (bytes: Buffer): JsonValue => {
       "",
       parsed.error,
     );
+  }
   const document = parsed.value;
   if (document.documentElement?.tagName !== "Session")
     throw new CaptureFormatError(

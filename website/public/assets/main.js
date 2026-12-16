@@ -1,9 +1,59 @@
+async function initializeGitHubStars(t) {
+  const link = document.querySelector(".nav-github");
+  const count = link?.querySelector(".nav-github-count");
+  if (count === null || count === undefined) return;
+  const key = "rea-github-stars";
+  const show = (stars) => {
+    const formatted = new Intl.NumberFormat(
+      document.documentElement.lang,
+    ).format(stars);
+    const label = t("REA on GitHub ({count})", { count: formatted });
+    count.textContent = formatted;
+    count.hidden = false;
+    link.setAttribute("aria-label", label);
+    link.setAttribute("title", label);
+  };
+  const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
+  if (savedStars !== null) show(savedStars.stars);
+  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+
+  try {
+    const response = await fetch("https://api.github.com/repos/morluto/rea", {
+      headers: { Accept: "application/vnd.github+json" },
+      credentials: "omit",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return;
+    const repository = await response.json();
+    const stars = repository.stargazers_count;
+    if (!valid(stars)) return;
+    show(stars);
+    try {
+      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
+    } catch {
+      // Private browsing can refuse storage; the count still shows.
+    }
+  } catch {
+    // Keep the repository link usable when GitHub is unavailable.
+  }
+}
+
 async function initializeWebsite() {
   const { t } = await import("./i18n.js");
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
+      // Each click restarts the label's lifetime; an earlier timer must not
+      // reset the label of a later click.
+      let restoreLabel;
       button.addEventListener("click", async () => {
         const target = document.getElementById(
           button.getAttribute("data-copy"),
@@ -36,7 +86,8 @@ async function initializeWebsite() {
             );
         }
 
-        window.setTimeout(() => {
+        window.clearTimeout(restoreLabel);
+        restoreLabel = window.setTimeout(() => {
           button.textContent = label;
         }, 2000);
       });
@@ -44,6 +95,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
+  initializeSectionCopy(t);
 
   function initializeStepComparisons() {
     document
@@ -136,36 +188,51 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  async function initializeGitHubStars() {
-    const link = document.querySelector(".nav-github");
-    const count = link?.querySelector(".nav-github-count");
-    if (count === null || count === undefined) return;
+  return initializeGitHubStars(t);
+}
 
-    try {
-      const response = await fetch("https://api.github.com/repos/morluto/rea", {
-        headers: { Accept: "application/vnd.github+json" },
-        credentials: "omit",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return;
-      const repository = await response.json();
-      const stars = repository.stargazers_count;
-      if (!Number.isSafeInteger(stars) || stars < 0) return;
+function initializeSectionCopy(t) {
+  const data = document.getElementById("section-markdown");
+  if (!data) return;
+  const sections = JSON.parse(data.textContent);
+  for (const [id, markdown] of Object.entries(sections)) {
+    const heading = document.getElementById(id)?.querySelector(":scope > h2");
+    if (!heading) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "section-copy";
+    const label = t("Copy section as Markdown");
+    button.textContent = label;
+    button.setAttribute("aria-live", "polite");
+    heading.after(button);
 
-      const formatted = new Intl.NumberFormat(
-        document.documentElement.lang,
-      ).format(stars);
-      const label = t("REA on GitHub ({count})", { count: formatted });
-      count.textContent = formatted;
-      count.hidden = false;
-      link.setAttribute("aria-label", label);
-      link.setAttribute("title", label);
-    } catch {
-      // Keep the repository link usable when GitHub is unavailable.
-    }
+    let reset;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(markdown);
+        button.textContent = t("Copied");
+        window.clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.textContent = label;
+        }, 2000);
+      } catch {
+        window.clearTimeout(reset);
+        button.textContent = label;
+        const field = document.createElement("textarea");
+        field.className = "section-selection";
+        field.readOnly = true;
+        field.value = markdown;
+        field.setAttribute("aria-label", t("Copy manually"));
+        field.addEventListener("blur", () => field.remove());
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") button.focus();
+        });
+        button.after(field);
+        field.focus();
+        field.select();
+      }
+    });
   }
-
-  return initializeGitHubStars();
 }
 
 initializeWebsite().catch((cause) => {

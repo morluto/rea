@@ -7,18 +7,19 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import {
-  referenceEdgeSchema,
-  unresolvedCallSchema,
-} from "../domain/native/nativeReference.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { referenceEdgeSchema } from "../domain/native/nativeReference.js";
 import { procedureIdentitySchema } from "../domain/native/procedureInfo.js";
 import { nativeCallClassificationSchema } from "../domain/native/nativeCallReference.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
 import {
+  hopperReplyJson,
   HopperReplyContractError,
   type HopperReply,
 } from "./HopperReplyContracts.js";
@@ -63,7 +64,69 @@ type ScanFailure = {
   readonly unreadPage?: JsonValue;
 };
 
-/** A child bridge request is a phase of the enclosing user operation. */
+const UNAVAILABLE_REFERENCE_KIND = {
+  available: false as const,
+  reason:
+    "Hopper exposes partial CallReference classification, but not detailed reference flags",
+};
+const UNAVAILABLE_REFERENCE_KIND_BYTES = jsonValueByteLength(
+  UNAVAILABLE_REFERENCE_KIND,
+);
+
+function measureExpandedReferenceBytes(
+  target: Identity,
+  selectedReferences: readonly {
+    readonly caller: Identity;
+    readonly edge: CompactEdge;
+  }[],
+): number {
+  if (selectedReferences.length === 0) return 2;
+  let bytes = 2;
+  const targetBytes = jsonValueByteLength(
+    hopperReplyJson(target),
+    HOPPER_CALLER_SCAN_RETENTION_BYTES,
+  );
+  if (targetBytes > HOPPER_CALLER_SCAN_RETENTION_BYTES) return targetBytes;
+  const identityBytes = new Map<Identity, number>();
+  const measuredIdentityBytes = (identity: Identity): number => {
+    let cached = identityBytes.get(identity);
+    if (cached === undefined) {
+      cached = jsonValueByteLength(
+        hopperReplyJson(identity),
+        HOPPER_CALLER_SCAN_RETENTION_BYTES,
+      );
+      identityBytes.set(identity, cached);
+    }
+    return cached;
+  };
+  for (const { caller, edge } of selectedReferences) {
+    const source =
+      edge.source_procedure === "caller"
+        ? caller
+        : edge.source_procedure === null
+          ? null
+          : edge.source_procedure;
+    const sourceBytes = source === null ? 4 : measuredIdentityBytes(source);
+    const callBytes =
+      edge.call === undefined
+        ? 0
+        : jsonValueByteLength(
+            hopperReplyJson(edge.call),
+            HOPPER_CALLER_SCAN_RETENTION_BYTES - bytes,
+          );
+    bytes +=
+      64 +
+      sourceBytes +
+      targetBytes +
+      UNAVAILABLE_REFERENCE_KIND_BYTES +
+      callBytes +
+      Buffer.byteLength(edge.source_address) +
+      Buffer.byteLength(edge.target_address);
+    if (bytes > HOPPER_CALLER_SCAN_RETENTION_BYTES) return bytes;
+  }
+  return bytes;
+}
+
 export function reconciliationChildOptions(
   options: ExecutionOptions | undefined,
 ): ExecutionOptions | undefined {
@@ -135,7 +198,6 @@ async function buildIndex(
     bytes = 0;
   const began = performance.now();
   let stop: HopperCallerScanStop = { code: "complete" };
-  // Called only after the caller's signal aborted.
   const cancelled = (): AnalysisCancelledError =>
     cancelledBy(operation, carriedReason(options?.signal?.reason));
   const fail = (
@@ -150,7 +212,7 @@ async function buildIndex(
       ...(unreadPage === undefined ? {} : { unreadPage }),
     });
   do {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
     if (start > 0 && performance.now() - began >= budgetMs) {
       stop = { code: "work_budget", budget_ms: budgetMs };
@@ -176,11 +238,11 @@ async function buildIndex(
       operation,
     });
     if (!page.ok && page.error instanceof HopperReplyContractError)
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" }, page.error.reply)
         : fail(page.error, { code: "invalid_page" }, page.error.reply);
     if (!page.ok)
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" })
         : fail(
             analysisClientFailureForOperation(page.error, "hopper", operation),
@@ -198,7 +260,7 @@ async function buildIndex(
       value.items.length !== value.next - start ||
       (value.oversized && value.next !== start)
     )
-      return options?.signal?.aborted
+      return isAborted(options?.signal)
         ? fail(cancelled(), { code: "cancelled" }, value)
         : fail(
             new AnalysisOutputError(
@@ -220,8 +282,12 @@ async function buildIndex(
       };
       break;
     }
-    const pageBytes = Buffer.byteLength(JSON.stringify(page.value));
-    if (pageBytes > HOPPER_CALLER_SCAN_RETENTION_BYTES - bytes) {
+    const remainingRetention = HOPPER_CALLER_SCAN_RETENTION_BYTES - bytes;
+    const pageBytes = jsonValueByteLength(
+      hopperReplyJson(page.value),
+      remainingRetention,
+    );
+    if (pageBytes > remainingRetention) {
       stop = {
         code: "retention_budget",
         allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES,
@@ -240,21 +306,21 @@ async function buildIndex(
       }
     }
     start = value.next;
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
     await reportScanProgress(options, start, total);
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return fail(cancelled(), { code: "cancelled" });
   } while (start < (total ?? 0));
   await reportScanProgress(options, start, total, true);
-  if (options?.signal?.aborted) return fail(cancelled(), { code: "cancelled" });
+  if (isAborted(options?.signal))
+    return fail(cancelled(), { code: "cancelled" });
   return ok({
     destinations,
     counts: scanCounts(stop, start, total, bytes),
   });
 }
 
-/** Instruction lists are a scan filter, not part of the retained caller reply. */
 const omitInstructionPayload = (value: JsonValue): JsonValue => {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return value;
@@ -263,11 +329,6 @@ const omitInstructionPayload = (value: JsonValue): JsonValue => {
   return rest;
 };
 
-/**
- * `source_procedure: "caller"` means the enclosing page item. Keep that
- * owner's address on the site so the compact record does not depend on a
- * separate inventory list or a copied identity.
- */
 const compactCallReference = (
   caller: Identity,
   edge: CompactEdge,
@@ -292,7 +353,6 @@ const compactCallReference = (
   ...(edge.call === undefined ? {} : { call: edge.call }),
 });
 
-/** One shared identity record; destinations cite addresses instead of copies. */
 const compactForwardDestinations = (
   destinations: Map<string, Destination>,
 ): JsonValue => {
@@ -327,7 +387,25 @@ const compactForwardDestinations = (
   };
 };
 
-/** The validated native reply each reconciled operation starts from. */
+type HopperAddressTargetReply =
+  | HopperReply<"rea_caller_base">
+  | HopperReply<"procedure_references">;
+
+export const projectHopperAddressReferences = (
+  reply: HopperAddressTargetReply,
+): JsonValue => {
+  if ("callers" in reply) return [...reply.callers];
+  const { target_kind: _targetKind, ...references } = reply;
+  return hopperReplyJson(references);
+};
+
+export const hopperAddressReferencesReason = (
+  reply: HopperAddressTargetReply,
+): string => {
+  const target = "callers" in reply ? reply.target : reply.procedure;
+  return `${target.address} is outside every Hopper procedure, such as an import address-table slot, an imported name or a data label. The result is Hopper's recorded references to that address with their containing procedures; references Hopper did not record remain unknown.${"callers_complete" in reply && !reply.callers_complete ? " The caller list stopped at the bridge's reply allowance." : ""}`;
+};
+
 export type HopperCallerNativeReply =
   | HopperReply<"rea_caller_base">
   | HopperReply<"analyze_function">
@@ -351,7 +429,6 @@ export const reconcileHopperCallers = async (
     AnalysisError
   >
 > => {
-  // The native reply exactly as Hopper sent it, kept when it missed its contract.
   const original: JsonValue = nativeReply.ok
     ? nativeReply.value
     : nativeReply.error.reply;
@@ -407,7 +484,6 @@ export const reconcileHopperCallers = async (
     );
     return error;
   };
-  // The client validated the native reply against its method contract.
   if (!nativeReply.ok)
     return err(
       retainNative(nativeReply.error, { scan: null, destinations: null }),
@@ -417,7 +493,6 @@ export const reconcileHopperCallers = async (
   const args: Record<string, JsonValue> = {};
   if (parameters.document !== undefined) args.document = parameters.document;
   if (parameters.procedure !== undefined) args.procedure = parameters.procedure;
-  // The callers base already carries its scan target.
   const selected =
     base !== undefined
       ? ok(base)
@@ -426,7 +501,7 @@ export const reconcileHopperCallers = async (
           operation,
         });
   if (
-    options?.signal?.aborted &&
+    isAborted(options?.signal) &&
     (selected.ok || selected.error instanceof HopperReplyContractError)
   )
     return err(
@@ -502,10 +577,6 @@ export const reconcileHopperCallers = async (
   }
   const addresses = new Set(instructions);
   addresses.add(target.address);
-  // The index holds forward observations from the examined procedures only. A
-  // miss means none of them named the target: it adds no callers, and does
-  // not show there are none. Relationship coverage stays unknown, with the
-  // scan facts as its reason, whatever the index holds.
   const selectedDestination: Destination = index.destinations.get(
     target.address,
   ) ?? { callers: new Map(), references: [] };
@@ -520,42 +591,6 @@ export const reconcileHopperCallers = async (
     if (source !== null) callers.set(source.address, source);
     selectedReferences.push(item);
   }
-  const unavailableKind = {
-    available: false as const,
-    reason:
-      "Hopper exposes partial CallReference classification, but not detailed reference flags",
-  };
-  // The scan budget counted compact pages. Expanded edges repeat each
-  // identity, so measure that copy before allocating it.
-  const expandedReferenceBytes = (): number => {
-    let bytes = 2;
-    const targetBytes = Buffer.byteLength(JSON.stringify(target));
-    const kindBytes = Buffer.byteLength(JSON.stringify(unavailableKind));
-    for (const { caller, edge } of selectedReferences) {
-      const source =
-        edge.source_procedure === "caller"
-          ? caller
-          : edge.source_procedure === null
-            ? null
-            : edge.source_procedure;
-      const sourceBytes =
-        source === null ? 4 : Buffer.byteLength(JSON.stringify(source));
-      const callBytes =
-        edge.call === undefined
-          ? 0
-          : Buffer.byteLength(JSON.stringify(edge.call));
-      bytes +=
-        64 +
-        sourceBytes +
-        targetBytes +
-        kindBytes +
-        callBytes +
-        Buffer.byteLength(edge.source_address) +
-        Buffer.byteLength(edge.target_address);
-      if (bytes > HOPPER_CALLER_SCAN_RETENTION_BYTES) return bytes;
-    }
-    return bytes;
-  };
   const retainedNativeResult = omitInstructionPayload(original);
   const compactReferences = selectedReferences.map(({ caller, edge }) =>
     compactCallReference(caller, edge),
@@ -570,7 +605,8 @@ export const reconcileHopperCallers = async (
       siteCallers.set(caller.address, caller);
   if (
     operation !== "procedure_callers" &&
-    expandedReferenceBytes() > HOPPER_CALLER_SCAN_RETENTION_BYTES
+    measureExpandedReferenceBytes(target, selectedReferences) >
+      HOPPER_CALLER_SCAN_RETENTION_BYTES
   ) {
     const scan: HopperCallerScanFacts = {
       ...index.counts,
@@ -589,10 +625,16 @@ export const reconcileHopperCallers = async (
           "memory",
           describeScan(scan),
           { allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES },
-          {
-            retryable: false,
-            remediationAction: hopperCallerScanRecovery(scan, scanBudget),
-          },
+          fixedAllowanceOptions(
+            "The Hopper caller reconciliation retention allowance",
+            "report",
+            {
+              limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+              unit: "bytes",
+              narrowing:
+                "Select a procedure with fewer expanded references, or use another provider; hopper.caller_scan_budget_ms does not raise this allowance.",
+            },
+          ),
         ),
         { scan, destinations: index.destinations },
       ),
@@ -608,7 +650,7 @@ export const reconcileHopperCallers = async (
         target_address: edge.target_address,
         source_procedure: source,
         target_procedure: target,
-        kind: unavailableKind,
+        kind: UNAVAILABLE_REFERENCE_KIND,
         call: edge.call,
       });
     }

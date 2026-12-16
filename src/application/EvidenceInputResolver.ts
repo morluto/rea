@@ -15,6 +15,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { EvidenceReferenceError } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
 import {
@@ -22,13 +23,14 @@ import {
   type EvidenceFileReadOptions,
 } from "./analysisView/evidenceFileSource.js";
 
-/** Read-only lookup supplied by the current investigation's Evidence ledger. */
 export type EvidenceLookup = (evidenceId: string) => Evidence | undefined;
 
 export interface EvidenceRequestResolutionOptions {
   readonly signal?: AbortSignal;
   readonly referenceScope?: "retained-closure";
-  /** Optional format-owner admission, after lookup and before source use. */
+  readonly completeProducers?:
+    | readonly string[]
+    | ((path: EvidenceInputPath) => readonly string[] | undefined);
   readonly readEvidence?: (
     input: unknown,
     path: EvidenceInputPath,
@@ -40,7 +42,6 @@ interface EvidenceRequestResolution<Input> {
   readonly sources: readonly unknown[];
 }
 
-/** An admitting owner may rely on complete Evidence at each declared source. */
 export function resolveEvidenceRequest<Schema extends z.ZodType>(
   operation: string,
   rawInput: unknown,
@@ -55,7 +56,6 @@ export function resolveEvidenceRequest<Schema extends z.ZodType>(
   EvidenceRequestResolution<ResolvedEvidenceRequestInput<z.output<Schema>>>,
   AnalysisError
 >;
-/** Source carriers remain unknown until their format owner admits them. */
 export function resolveEvidenceRequest<Schema extends z.ZodType>(
   operation: string,
   rawInput: unknown,
@@ -66,7 +66,6 @@ export function resolveEvidenceRequest<Schema extends z.ZodType>(
   EvidenceRequestResolution<EvidenceRequestFrameInput<z.output<Schema>>>,
   AnalysisError
 >;
-/** Resolve only schema-declared Evidence fields, sharing one lookup per exact ID. */
 export function resolveEvidenceRequest(
   operation: string,
   rawInput: unknown,
@@ -129,6 +128,23 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
+      const completeProducers =
+        typeof options.completeProducers === "function"
+          ? options.completeProducers(path)
+          : options.completeProducers;
+      if (completeProducers !== undefined) {
+        const parent = resolveSummaryParent(
+          selected,
+          (operation) => completeProducers.includes(operation),
+          read,
+          options.referenceScope,
+        );
+        if (!parent.ok) {
+          parent.error.retainDiagnostics({ input_path: [...path] });
+          return parent;
+        }
+        selected = parent.value;
+      }
       if (options.readEvidence !== undefined) {
         const admitted = options.readEvidence(selected, path);
         if (!admitted.ok) {
@@ -138,12 +154,12 @@ export function resolveEvidenceRequest(
         }
         selected = admitted.value;
       }
+      if (options.signal?.aborted)
+        return err(cancelledBy(operation, options.signal));
       sources.add(selected);
       return ok(selected);
     },
   );
-  if (result.ok && options.signal?.aborted)
-    return err(cancelledBy(operation, options.signal));
   return result.ok
     ? ok({
         input: result.value,
@@ -152,17 +168,54 @@ export function resolveEvidenceRequest(
     : result;
 }
 
-/** Normalize each selected record using its file context and the current ledger. */
+export const resolveSummaryParent = <Selected>(
+  selected: Selected,
+  acceptsProducer: (operation: string) => boolean,
+  lookup: EvidenceLookup | undefined,
+  referenceScope?: EvidenceReferenceError["referenceScope"],
+): Result<Selected | Evidence, EvidenceReferenceError> => {
+  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+    return ok(selected);
+  const summary = selected.normalized_result;
+  if (
+    !isRecord(summary) ||
+    summary.kind !== "summary" ||
+    typeof summary.parent_operation !== "string" ||
+    !acceptsProducer(summary.parent_operation) ||
+    typeof summary.parent_evidence_id !== "string"
+  )
+    return ok(selected);
+  const parent = resolveEvidenceInput(
+    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
+    lookup,
+    referenceScope,
+  );
+  if (!parent.ok) return parent;
+  return parent.value.operation === summary.parent_operation
+    ? parent
+    : err(
+        new EvidenceReferenceError(
+          summary.parent_evidence_id,
+          "wrong_operation",
+          {
+            expected: summary.parent_operation,
+            actual: parent.value.operation,
+          },
+        ),
+      );
+};
+
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {
   readonly operation: string;
   readonly resolveEvidence?: (
     evidence: Evidence,
     lookup: EvidenceLookup | undefined,
     side: "left" | "right",
-  ) => Result<Evidence, AnalysisError>;
+  ) =>
+    | Result<Evidence, AnalysisError>
+    | Promise<Result<Evidence, AnalysisError>>;
 }
 
-/** Resolve an exact reference; callers declare when recovery requires retained closure. */
 export const resolveEvidenceInput = (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
@@ -188,38 +241,7 @@ export const resolveEvidenceInput = (
   return ok(record);
 };
 
-/** Resolve explicit paired sources; Evidence files use the shared file reader. */
-export const resolvePairedEvidenceSources = async <
-  T extends {
-    readonly left: EvidenceSourceInput;
-    readonly right: EvidenceSourceInput;
-  },
->(
-  input: T,
-  lookup: EvidenceLookup | undefined,
-  options: EvidenceSourceResolutionOptions,
-): Promise<
-  Result<
-    Omit<T, "left" | "right"> & {
-      readonly left: Evidence;
-      readonly right: Evidence;
-    },
-    AnalysisError
-  >
-> => {
-  const left = await resolveEvidenceSource(input.left, "left", lookup, options);
-  if (!left.ok) return left;
-  const right = await resolveEvidenceSource(
-    input.right,
-    "right",
-    lookup,
-    options,
-  );
-  if (!right.ok) return right;
-  return ok({ ...input, left: left.value, right: right.value });
-};
-
-const resolveEvidenceSource = async (
+export const resolveEvidenceSource = async (
   input: EvidenceSourceInput,
   side: "left" | "right",
   lookup: EvidenceLookup | undefined,
@@ -237,7 +259,14 @@ const resolveEvidenceSource = async (
         ) ?? ok(selected),
     });
   const selected = resolveEvidenceInput(input, lookup);
-  return selected.ok
-    ? (options.resolveEvidence?.(selected.value, lookup, side) ?? selected)
-    : selected;
+  if (!selected.ok) return selected;
+  const resolved = await (options.resolveEvidence?.(
+    selected.value,
+    lookup,
+    side,
+  ) ?? selected);
+  if (!resolved.ok) return resolved;
+  if (options.signal?.aborted)
+    return err(cancelledBy(options.operation, options.signal));
+  return resolved;
 };

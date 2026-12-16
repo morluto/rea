@@ -1,4 +1,13 @@
-import { Writable } from "node:stream";
+import {
+  AGENT_RESULT_BUDGET_ENVIRONMENT,
+  CLI_RETAINED_EVIDENCE_ENVIRONMENT,
+  cliRetainedEvidenceBytes,
+} from "../domain/agentResultBudget.js";
+import {
+  cliRetainedEvidenceDirectory,
+  NO_RETAIN_FLAG,
+  type CliEvidenceRetention,
+} from "./cliEvidenceRetention.js";
 
 import {
   declaredSensitiveValues,
@@ -7,7 +16,8 @@ import {
 import {
   readCliOutputArguments,
   renderCliOutputArgumentError,
-} from "../cliOutput.js";
+  structuredOutputRequested,
+} from "./cliOutput.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
@@ -18,10 +28,16 @@ import {
 } from "./argumentErrors.js";
 import { parseCliArgv } from "./argvParser.js";
 import { cliCommand, cliCommands } from "./commandRegistry.js";
-import { withCliEvidencePublication } from "./cliEvidencePublication.js";
-import { rebindLoggedCliFailure } from "../cliLogging.js";
+import {
+  withCliEvidencePublication,
+  type CliPublicationInvocation,
+} from "./cliEvidencePublication.js";
 import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "../recordedCliCommandRegistrations.js";
-import { projectCliCommandOutput } from "./projectCliAnalysisResult.js";
+import {
+  cliRefusalSpelling,
+  projectCliCommandOutput,
+} from "./projectCliAnalysisResult.js";
+import { runWithAnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import {
   cliResultControls,
   withCliResultControls,
@@ -36,6 +52,7 @@ import {
   type UpdateEnvironment,
 } from "./updateNotice.js";
 import type { CliInstance, CliServeOptions } from "./types.js";
+import { cliResultDestination } from "./cliDestination.js";
 
 const writer = (options: CliServeOptions) =>
   options.stdout ??
@@ -47,26 +64,38 @@ const exit = (options: CliServeOptions, code: number) => {
   else process.exitCode = code;
 };
 
-/** A callback owns captured output; otherwise the process owns stdout directly. */
-const destinationFor = (options: CliServeOptions): Writable => {
-  if (options.stdout === undefined) return process.stdout;
-  const destination = new Writable({
-    write(chunk: Buffer, _encoding, done) {
-      try {
-        options.stdout!(chunk.toString("utf8"));
-        done();
-      } catch (cause) {
-        done(cause instanceof Error ? cause : new Error(String(cause)));
-      }
-    },
-  });
-  Object.defineProperty(destination, "isTTY", {
-    value: process.stdout.isTTY === true,
-  });
-  return destination;
+const invocationRetention = (
+  global: CliGlobalArguments,
+  environment: UpdateEnvironment,
+): CliEvidenceRetention | undefined => {
+  if (global.flags.has(NO_RETAIN_FLAG)) return undefined;
+  const capBytes = cliRetainedEvidenceBytes(
+    environment.variables[CLI_RETAINED_EVIDENCE_ENVIRONMENT],
+  );
+  if (capBytes === 0) return undefined;
+  try {
+    return {
+      directory: cliRetainedEvidenceDirectory(
+        environment.variables,
+        environment.platform,
+      ),
+      capBytes,
+    };
+  } catch {
+    return undefined;
+  }
 };
 
-/** Bind, admit and run one registered command, retaining output/publication ownership. */
+const publicationInvocation = (
+  global: CliGlobalArguments,
+  environment: UpdateEnvironment,
+  controls: ReturnType<typeof readCliOutputArguments>,
+): CliPublicationInvocation => ({
+  agentBudgetSeed: environment.variables[AGENT_RESULT_BUDGET_ENVIRONMENT],
+  hasFilterOutput: controls.filterOutput !== undefined,
+  retention: invocationRetention(global, environment),
+});
+
 export const runCliCommand = async (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -89,17 +118,24 @@ export const runCliCommand = async (
     return;
   }
   const output =
-    providedOutput ?? createCliResultOutput(controls, destinationFor(options));
+    providedOutput ??
+    createCliResultOutput(controls, cliResultDestination(options.stdout));
   if (output === undefined)
     throw new Error("Admitted CLI output has no output owner");
   output.begin(controls);
   const started = performance.now();
-  const human = process.stdout.isTTY === true && !controls.formatExplicit;
-  const update = human
-    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-    : undefined;
+  const stdoutIsTerminal = output.isTerminal;
+  const structuredOutput = structuredOutputRequested(controls);
+  const human = stdoutIsTerminal && !structuredOutput;
+  const update =
+    stdoutIsTerminal &&
+    !structuredOutputRequested({ ...controls, fullOutput: false })
+      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+      : undefined;
   const cta =
-    update === undefined ? undefined : updateNoticeCta(cli.name, update);
+    update === undefined
+      ? undefined
+      : updateNoticeCta(cli.name, update, environment);
   const sensitive =
     entry.definition.options?.shape.sensitiveValue === undefined
       ? []
@@ -110,7 +146,7 @@ export const runCliCommand = async (
         cli: cli.name,
         entry,
         duration: `${Math.round(performance.now() - started)}ms`,
-        stdoutIsTerminal: process.stdout.isTTY === true,
+        stdoutIsTerminal,
         controls,
         cta,
       }),
@@ -123,29 +159,39 @@ export const runCliCommand = async (
       report(cliArgumentFailure(cli.name, entry.name, parsed.error));
       return;
     }
-    await withCliEvidencePublication(() =>
-      withCliResultControls(async () => {
-        const rawValue = await entry.definition.run({
-          ...parsed.value,
-          formatExplicit: controls.formatExplicit,
-        });
-        const value = projectCliCommandOutput(rawValue, {
-          operations: entry.operations,
-          commands: cliCommands(cli),
-          cliName: cli.name,
-          recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
-        });
-        rebindLoggedCliFailure(rawValue, value);
-        if (!output.handled)
-          await output.write(value, {
-            command: entry.name,
-            duration: `${Math.round(performance.now() - started)}ms`,
-            renderOutput:
-              !human || entry.definition.outputPolicy !== "agent-only",
-            collectCliControls: cliResultControls,
-            cta,
-          });
-      }),
+    await withCliEvidencePublication(
+      () =>
+        withCliResultControls(async () => {
+          const projection = {
+            operations: entry.operations,
+            commands: cliCommands(cli),
+            cliName: cli.name,
+            recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
+          };
+          const rawValue = await runWithAnalysisRefusalSpelling(
+            cliRefusalSpelling(projection, entry.name),
+            () =>
+              entry.definition.run({
+                ...parsed.value,
+                structuredOutput,
+                stdoutIsTerminal,
+              }),
+          );
+          if (rawValue.failure !== undefined) process.exitCode ||= 1;
+          const delivered = rawValue.projectFailure((value) =>
+            projectCliCommandOutput(value, projection),
+          );
+          if (!output.handled)
+            await output.write(delivered, {
+              command: entry.name,
+              duration: `${Math.round(performance.now() - started)}ms`,
+              renderOutput:
+                !human || entry.definition.outputPolicy !== "agent-only",
+              collectCliControls: cliResultControls,
+              cta,
+            });
+        }),
+      publicationInvocation(global, environment, controls),
     );
     if (output.error !== undefined) exit(options, 1);
   } catch (cause: unknown) {

@@ -1,3 +1,4 @@
+import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { analysisOperationInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import type { EvidenceWriter } from "../investigation/InvestigationRecordPort.js";
 import { summarizeRetainedAndroidSearch } from "./AndroidSearchEvidenceSummary.js";
@@ -15,14 +16,12 @@ import { createAnalysisExecutionEvidence } from "../../domain/analysisObservatio
 import { err, type Result } from "../../domain/result.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
-/** Shared CLI/MCP admission, execution and Evidence composition for Android. */
 export class AndroidAnalysisService {
   constructor(
     readonly provider: AndroidAnalysisPort,
     readonly recordEvidence?: EvidenceWriter["recordEvidence"],
   ) {}
 
-  /** Inspect a caller-selected APK and retain producing-provider provenance inline. */
   async execute(
     operation: AndroidOperation,
     input: unknown,
@@ -55,7 +54,7 @@ export class AndroidAnalysisService {
     const completed = completeProviderEvidence(
       createAnalysisExecutionEvidence(
         operation,
-        request.data.input,
+        callerAnalysisParameters(input)(request.data.input),
         {
           ...execution,
           subject:

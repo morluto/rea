@@ -4,17 +4,16 @@ import { connectLocalSocketOnce } from "../process/LocalSocketConnection.js";
 
 import { err, ok, type Result } from "../domain/result.js";
 import type { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
-import {
-  GHIDRA_STARTUP_DEADLINE_ELAPSED,
-  type GhidraSessionError,
-  type GhidraSessionFailureFactory,
+import { ghidraStartupTimeout } from "./GhidraClientStartup.js";
+import type {
+  GhidraSessionError,
+  GhidraSessionFailureFactory,
 } from "./GhidraSessionError.js";
 import {
   type GhidraEndpoint,
   observeGhidraEndpoint,
 } from "./GhidraTransport.js";
 
-/** Stable listeners attached for the lifetime of one bridge socket. */
 interface GhidraSocketHandlers {
   readonly data: (chunk: Buffer) => void;
   readonly end: () => void;
@@ -22,7 +21,6 @@ interface GhidraSocketHandlers {
   readonly close: () => void;
 }
 
-/** Inputs needed to poll and attach one authenticated bridge socket. */
 export interface GhidraSocketConnectOptions {
   readonly endpoint: GhidraEndpoint;
   readonly resourceScope: ArtifactResourceScope;
@@ -30,11 +28,9 @@ export interface GhidraSocketConnectOptions {
   readonly failure: GhidraSessionFailureFactory;
   readonly isClosed: () => boolean;
   readonly processExited: () => boolean;
-  readonly startupTimeoutMs: number;
   readonly handlers: GhidraSocketHandlers;
 }
 
-/** Attach raw bridge listeners and return an idempotent detach callback. */
 const attachGhidraSocket = (
   socket: Socket,
   handlers: GhidraSocketHandlers,
@@ -51,7 +47,6 @@ const attachGhidraSocket = (
   };
 };
 
-/** Poll the endpoint and attach the first ready bridge socket. */
 export const connectGhidraSocket = async (
   options: GhidraSocketConnectOptions,
 ): Promise<
@@ -97,11 +92,7 @@ export const connectGhidraSocket = async (
     if ((await options.deadline.wait(50)) === "aborted")
       return err(interruptionFailure(options));
   }
-  return err(
-    options.failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, undefined, {
-      timeoutMs: options.startupTimeoutMs,
-    }),
-  );
+  return err(ghidraStartupTimeout(options.deadline, options.failure));
 };
 
 const interruptionFailure = (
@@ -113,9 +104,7 @@ const interruptionFailure = (
       ? options.failure("cancelled", "Ghidra startup was cancelled", cause, {
           cancellation: { reason: options.deadline.signal.reason },
         })
-      : options.failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
-          timeoutMs: options.startupTimeoutMs,
-        });
+      : ghidraStartupTimeout(options.deadline, options.failure, cause);
   return cause?.cleanupFailure === undefined
     ? failure
     : failure.withCleanupFailure(cause.cleanupFailure);

@@ -13,68 +13,43 @@ import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
 
-it("does not guard whole sibling text that contains an unchanged timestamp", () => {
-  const document = (title: string) =>
-    `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title><modified>2026-11-01T10:12:00Z</modified></item><item id="c"><title>Stable</title></item></doc>`;
-  const baseline = xml(document("Old"));
-  const final = xml(document("New"));
-  const guards = draftGuards(
-    {
-      file: FILE,
-      ends: { baseline, final },
-      named: () => true,
-      noisy: () => false,
-      chars: 2000,
-    },
-    [
+it.each([
+  ["timestamp", "<modified>2026-11-01T10:12:00Z</modified>"],
+  ["generated UUID", "<session>123e4567-e89b-12d3-a456-426614174000</session>"],
+])(
+  "does not guard whole sibling text that contains an unchanged %s",
+  (_label, unchanged) => {
+    const document = (title: string) =>
+      `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title>${unchanged}</item><item id="c"><title>Stable</title></item></doc>`;
+    const baseline = xml(document("Old"));
+    const final = xml(document("New"));
+    const guards = draftGuards(
       {
-        kind: "text_equals",
         file: FILE,
-        pointer: "/root/children/[name=item][@id=a]",
-        value: "New",
+        ends: { baseline, final },
+        named: () => true,
+        noisy: () => false,
+        chars: 2000,
       },
-    ],
-  );
-  expect(guards).toEqual([
-    expect.objectContaining({
-      pointer: "/root/children/[name=item][@id=c]",
-      value: "Stable",
-    }),
-  ]);
-});
-
-it("does not guard whole sibling text that contains an unchanged generated UUID", () => {
-  const document = (title: string) =>
-    `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title><session>123e4567-e89b-12d3-a456-426614174000</session></item><item id="c"><title>Stable</title></item></doc>`;
-  const baseline = xml(document("Old"));
-  const final = xml(document("New"));
-  const guards = draftGuards(
-    {
-      file: FILE,
-      ends: { baseline, final },
-      named: () => true,
-      noisy: () => false,
-      chars: 2000,
-    },
-    [
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: "/root/children/[name=item][@id=a]",
-        value: "New",
-      },
-    ],
-  );
-  expect(guards).toEqual([
-    expect.objectContaining({
-      pointer: "/root/children/[name=item][@id=c]",
-      value: "Stable",
-    }),
-  ]);
-});
+      [
+        {
+          kind: "text_equals",
+          file: FILE,
+          pointer: "/root/children/[name=item][@id=a]",
+          value: "New",
+        },
+      ],
+    );
+    expect(guards).toEqual([
+      expect.objectContaining({
+        pointer: "/root/children/[name=item][@id=c]",
+        value: "Stable",
+      }),
+    ]);
+  },
+);
 
 describe("draftTaskFiles guards", () => {
-  /** A flyer's frames, each named, its text in an attribute, as Scribus saves them. */
   const flyer = (headline: string) =>
     `<SCRIBUS><DOCUMENT>${[
       ["10.5", "Headline", headline],
@@ -103,7 +78,6 @@ describe("draftTaskFiles guards", () => {
     expect(file.suggested).toEqual([
       frameText("Headline", "Harbor Lights Jazz Festival"),
     ]);
-    // The logo has no text, so it guards nothing but the frames' count.
     expect(file.guards).toEqual([
       frameText("Details", "Saturday at 7 PM"),
       frameText("Footer", "Free entry"),
@@ -122,7 +96,6 @@ describe("draftTaskFiles guards", () => {
   it("guards no sibling whose field changed too, and a number by the cell's whole text", () => {
     const sheet = (march: string, april: string) =>
       `<Sheet><Cells><Cell Row="2" Col="2">398.2</Cell><Cell Row="2" Col="3">${march}</Cell><Cell Row="2" Col="4">${april}</Cell><Cell Row="3" Col="3">174.9</Cell></Cells></Sheet>`;
-    // Each cell by the fewest attributes naming it alone.
     const cell = (selector: string) =>
       `/root/children/[name=Cells]/children/[name=Cell]${selector}`;
 
@@ -175,8 +148,9 @@ describe("draftTaskFiles guards of a spreadsheet's cells", () => {
 
 describe("draftTaskFiles guards beyond a sibling's same field", () => {
   it("guards a field a user sets on the siblings, not a default they all share", () => {
+    const requirements = "Requirements[@work=old";
     const plan = (designType: string) =>
-      `<project><tasks><task name="Requirements" work="28800" type="normal"/><task name="Design" work="86400" type="${designType}"/><task name="Launch" work="14400" type="normal"/></tasks></project>`;
+      `<project><tasks><task name="${requirements}" work="28800" type="normal"/><task name="Design" work="86400" type="${designType}"/><task name="Launch" work="14400" type="normal"/></tasks></project>`;
     const task = (name: string) =>
       `/root/children/[name=tasks]/children/[name=task][@name=${name}]/attributes`;
 
@@ -187,7 +161,7 @@ describe("draftTaskFiles guards beyond a sibling's same field", () => {
       {
         kind: "value_equals",
         file: FILE,
-        pointer: `${task("Requirements")}/work`,
+        pointer: `${task(requirements)}/work`,
         value: "28800",
       },
       {
@@ -253,7 +227,6 @@ describe("draftTaskFiles guards beyond a sibling's same field", () => {
 });
 
 describe("draftTaskFiles guards of siblings named by the field they check", () => {
-  /** A Tiled map's objects, each with an id, a name and a free-form type of its own. */
   const map = (well: string) =>
     `<map><objectgroup id="2" name="Landmarks"><object id="1" name="${well}" type="well" x="95.9"/><object id="2" name="Blacksmith Door" type="door" x="320.1"/><object id="3" name="Harbor Gate" type="gate" x="191.8"/><object id="4" name="Player Spawn" type="spawn" x="48.6"/></objectgroup></map>`;
   const OBJECTS = "/root/children/[name=objectgroup][@id=2]/children";
@@ -286,7 +259,6 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
         equals: 4,
       },
     ]);
-    // Renaming the door fails its guard, which a guard selecting it by that name could not.
     const renamed = map("Wishing Well").replace("Blacksmith Door", "Bakery");
     expect(passing(FILE, xml(renamed), file.guards)).toEqual([
       false,
@@ -323,7 +295,6 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
 });
 
 describe("draftTaskFiles for components of a wiring diagram, as QElectroTech saves them", () => {
-  /** A component: its informations by name, and the texts it shows, one showing its label beside the name of that information. */
   const component = (
     uuid: string,
     [label, shown, fn]: readonly [string, string, string],
@@ -404,7 +375,6 @@ describe("draftTaskFiles for components of a wiring diagram, as QElectroTech sav
 });
 
 describe("draftTaskFiles for a dialog's buttons, as Glade saves them", () => {
-  /** A button in a GtkBuilder child: its label and flags, then where it is packed. */
   const button = (id: string, label: string, position: string) =>
     `<child><object class="GtkButton" id="${id}"><property name="label">${label}</property><property name="visible">True</property><property name="can-focus">True</property></object><packing><property name="expand">True</property><property name="position">${position}</property></packing></child>`;
   const dialog = (submit: string, moved = false) => {
@@ -445,7 +415,6 @@ describe("draftTaskFiles for a dialog's buttons, as Glade saves them", () => {
 });
 
 describe("draftTaskFiles for a plot's functions, as KmPlot saves them", () => {
-  /** A function: its colours, then its formula with a differential after it, laid out on lines of their own. */
   const fn = (color: string, formula: string, flipped = false) => {
     const attributes = [
       `f0-color="${color}"`,
@@ -497,7 +466,6 @@ describe("draftTaskFiles for a plot's functions, as KmPlot saves them", () => {
 });
 
 describe("draftGuards on a long list", () => {
-  /** A ledger of 4,000 operations, each worded as `wording` says. */
   const ledger = (wording: (index: number) => string) =>
     xml(
       `<homebank>${Array.from(
@@ -507,7 +475,6 @@ describe("draftGuards on a long list", () => {
       ).join("")}</homebank>`,
     );
   const payment = (index: number) => `Payment ${String(index)}`;
-  /** The guards of a check of op2000's wording, and a spy called once per sibling a guard is sought on. */
   const guardsOf = (
     baseline: ReturnType<typeof xml>,
     final: ReturnType<typeof xml>,

@@ -6,13 +6,13 @@ import {
   appendManagedParseIssues,
   managedFailure,
   ManagedReaderFailure,
-  readManagedValue,
 } from "./managedReaderFailure.js";
 import type {
   ManagedMemberInspection,
   ManagedParseIssue,
 } from "./managedArtifact.js";
 import {
+  admitManagedProjection,
   managedDecodeBudget,
   type ManagedDecodeBudget,
 } from "./managedDecodeBudget.js";
@@ -32,7 +32,9 @@ import {
   type MetadataCodedIndexCoordinate,
   type MetadataTokenFact,
   metadataToken,
+  readRequiredMetadataName,
   readMetadataString,
+  metadataBlobOffset,
 } from "./managedMetadataHeaps.js";
 import { memberListTable } from "./managedMemberPointers.js";
 import type {
@@ -40,10 +42,13 @@ import type {
   TypeMemberListFacts,
 } from "./managedTypeMemberLists.js";
 import type { TypeDefinitionRowFacts } from "./managedTypeDefinitionRows.js";
+import {
+  readDefinitionField,
+  type UnresolvedDefinition,
+} from "./managedUnresolvedDefinitions.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 export type ManagedType = ManagedMemberInspection["types"][number];
-/** A renderable TypeDef projection paired with its original source row. */
 export interface DecodedTypeDefinition {
   readonly row: number;
   readonly type: ManagedType;
@@ -76,33 +81,21 @@ export interface TypeRange {
   readonly methodEnd: number | null;
 }
 
-/** One TypeDef row's names and coordinates, including unreadable declarations. */
 interface TypeDefinition extends TypeRange {
   readonly source: TypeDefinitionRowFacts;
   readonly row: number;
   readonly name: string | undefined;
   readonly namespace: string | undefined;
+  readonly unresolved: UnresolvedDefinition | null;
 }
 
-/**
- * Name and declaring type of a field, method, member reference, or method
- * specification, keyed by its token so edges resolve any target uniformly.
- */
 export interface MemberCore {
   readonly token: string;
   readonly name: string;
   readonly declaringType: string | null;
-  /** Fields and methods by table; member references by decoded signature. */
   readonly kind: ManagedSignature["kind"];
-  /**
-   * Generic arity from the owner's decoded signature (see
-   * `signatureGenericArity`); absent when no owner decoded it, as for a
-   * MethodDef outside the type selection.
-   */
   readonly genericArity?: number | null;
-  /** Nominal declaring type, name and decoded signature; never runtime binding. */
   readonly identitySha256?: string | null;
-  /** Parsed TypeSpec owner and member signature establish a local row, not a nominal name. */
   readonly rowResolved?: boolean;
 }
 
@@ -185,30 +178,52 @@ const readTypeDefinition = (
   current: TypeMemberListEntry,
 ): TypeDefinition => {
   const { source } = current;
-  const { nameIndex, namespaceIndex } = source;
-  // Keep both independent name failures, but decode each heap coordinate once.
-  const namespace = readManagedValue(
-    () =>
-      readMetadataString(bytes, layout, namespaceIndex, layout.strings.size),
+  const token = metadataToken(2, row);
+  const namespaceField = readDefinitionField(
+    () => readMetadataString(bytes, layout, source.namespaceIndex),
     issues,
+    "Namespace",
+    source.namespaceOffset,
+    source.namespaceIndex,
   );
-  const name = readManagedValue(
-    () => readMetadataString(bytes, layout, nameIndex, layout.strings.size),
+  const nameField = readDefinitionField(
+    () => readRequiredMetadataName(bytes, layout, "TypeDef", token, source),
     issues,
+    "Name",
+    source.nameOffset,
+    source.nameIndex,
   );
+  const name = typeof nameField === "string" ? nameField : undefined;
+  const namespace =
+    typeof namespaceField === "string" ? namespaceField : undefined;
+  const unresolved =
+    name === undefined || namespace === undefined
+      ? admitManagedProjection(
+          {
+            kind: "TypeDef" as const,
+            token,
+            row_offset: source.rowOffset,
+            failed_fields: [nameField, namespaceField].filter(
+              (field) => typeof field !== "string",
+            ),
+          },
+          managedDecodeBudget(layout),
+        )
+      : null;
   return {
     source,
     row,
     name,
     namespace,
-    token: metadataToken(2, row),
+    unresolved,
+    token,
     fullName:
       namespace === undefined || name === undefined
         ? null
         : fullName(namespace, name),
-    fieldStart: current.field.start.value,
+    fieldStart: current.field.start,
     fieldEnd: current.field.end,
-    methodStart: current.method.start.value,
+    methodStart: current.method.start,
     methodEnd: current.method.end,
   };
 };
@@ -228,10 +243,6 @@ export const readTypeDefinitions = (
   return definitions;
 };
 
-/**
- * Enclosing TypeDef row of each nested TypeDef row, from the NestedClass
- * table. Nesting is complete only when every row was read and valid.
- */
 export const parseTypes = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -240,11 +251,13 @@ export const parseTypes = (
   readonly types: readonly DecodedTypeDefinition[];
   readonly issues: readonly ManagedParseIssue[];
   readonly nesting: ManagedTypeNesting;
+  readonly unresolvedDefinitions: UnresolvedDefinition[];
 } => {
   const fields = memberListTable(layout, 4);
   const methods = memberListTable(layout, 6);
   const items: DecodedTypeDefinition[] = [];
   const issues: ManagedParseIssue[] = [];
+  const unresolvedDefinitions: UnresolvedDefinition[] = [];
   const nesting = readManagedTypeNesting(bytes, layout, issues);
   for (const definition of definitions) {
     const { row, name, namespace, token } = definition;
@@ -252,8 +265,11 @@ export const parseTypes = (
       name === undefined ||
       namespace === undefined ||
       definition.fullName === null
-    )
+    ) {
+      if (definition.unresolved !== null)
+        unresolvedDefinitions.push(definition.unresolved);
       continue;
+    }
     const { flags, extendsRaw, extendsOffset, rowOffset } = definition.source;
     const fieldRange = rowRange(
       fields,
@@ -307,7 +323,7 @@ export const parseTypes = (
       },
     });
   }
-  return { types: items, issues, nesting };
+  return { types: items, issues, nesting, unresolvedDefinitions };
 };
 
 export const readCompressed = (
@@ -365,8 +381,6 @@ const malformedSignature = (detail: string, offset: number): never => {
   throw managedFailure("invalid-blob", "signature", detail, offset);
 };
 
-// Pending work while decoding one Type. Signatures nest arbitrarily deep, so
-// decoding keeps an explicit stack instead of recursing.
 type TypeContinuation =
   | { readonly kind: "suffix"; readonly suffix: "*" | "&" | "[]" }
   | { readonly kind: "modifiers"; readonly modifiers: string[] }
@@ -375,8 +389,6 @@ type TypeContinuation =
       readonly kind: "list";
       remaining: number;
       readonly items: string[];
-      // Function pointer items are a RetType then Params; generic
-      // arguments are Types.
       readonly signatureItems: boolean;
       vararg?: boolean;
       sentinelSeen?: boolean;
@@ -394,17 +406,8 @@ interface MethodSignatureHeader {
 // HASTHIS and EXPLICITTHIS: DEFAULT, VARARG, or GENERIC, which implies DEFAULT.
 const MEMBER_METHOD_HEADERS = new Set([0x00, 0x05, 0x10]);
 
-// FNPTR also carries the unmanaged C, STDCALL, THISCALL, FASTCALL, and
-// UNMANAGED conventions that compilers emit for unmanaged function pointers.
 const FUNCTION_POINTER_CONVENTIONS = new Set([0, 1, 2, 3, 4, 5, 9]);
 
-/**
- * Read a method signature's calling convention and counts. A header that is
- * not a method signature in its context (a MethodDef or MemberRef row, or an
- * FNPTR type), sets the reserved bit, or sets EXPLICITTHIS without HASTHIS is
- * malformed, so no caller consumes its counts. FIELD, LOCAL_SIG, PROPERTY,
- * and GENERICINST headers are never method signatures.
- */
 const readMethodSignatureHeader = (
   blob: Buffer,
   offset: number,
@@ -486,7 +489,6 @@ const arrayShape = (
         ? `${String(lower)}...`
         : `${String(lower)}...${String(lower + size - 1)}`;
     if (size !== undefined) return String(size);
-    // ILAsm spelling: a bare rank-1 `[]` is reserved for SZARRAY.
     return rank.value === 1 ? "..." : "";
   });
   return { value: `[${dimensions.join(",")}]`, next };
@@ -501,7 +503,6 @@ type SignaturePosition =
   | "type"
   | "pointee";
 
-// Custom modifiers do not change the position they precede.
 const currentPosition = (
   stack: readonly TypeContinuation[],
   base: SignaturePosition,
@@ -514,8 +515,6 @@ const currentPosition = (
   return "type";
 };
 
-// VOID is a RetType or a pointee; TYPEDBYREF is a RetType, Param, or local;
-// BYREF prefixes a RetType, Param, local, or (since ref fields) a field type.
 const POSITION_ELEMENTS: ReadonlyMap<number, readonly SignaturePosition[]> =
   new Map([
     [0x01, ["return", "pointee"]],
@@ -523,11 +522,9 @@ const POSITION_ELEMENTS: ReadonlyMap<number, readonly SignaturePosition[]> =
     [0x10, ["return", "parameter", "local", "field"]],
   ]);
 
-/** GENERICINST names a TypeDef or TypeRef, excluding the family's TypeSpec alternative. */
 const GENERIC_TYPE_DEFINITION_TABLES: readonly number[] =
   MANAGED_CODED_INDEXES.TypeDefOrRef.tables.slice(0, 2);
 
-/** Decode a type operand once; spec callers also validate its metadata coordinate. */
 const readTypeOperand = (
   blob: Buffer,
   offset: number,
@@ -559,7 +556,6 @@ const readTypeOperand = (
   return { ...token, coordinate: { table, row } };
 };
 
-/** A TypeDefOrRefOrSpec coded index embedded in a signature blob. */
 interface TypeOperand {
   readonly offset: number;
   readonly next: number;
@@ -582,11 +578,8 @@ const readTypeSignature = (
     onElement,
     displayTypeName,
   }: {
-    /** Validate each type operand against these tables, as specs require. */
     readonly layout?: ManagedMetadataLayout;
-    /** Collect each type operand, to resolve it by name. */
     readonly operands?: TypeOperand[];
-    /** Observe parsed element kinds without reinterpreting signature bytes. */
     readonly onElement?: (kind: number) => void;
     readonly displayTypeName?: SignatureDisplayTypeName | undefined;
   } = {},
@@ -600,7 +593,6 @@ const readTypeSignature = (
     kind: string,
     operand: Parameters<SignatureTypeName>[0],
   ): string => {
-    // Enclosing continuations copy names during rendering; admit first.
     const name = displayTypeName?.(operand, (stack.length + 1) * 2);
     const raw = `${kind}:${String(operand.value)}`;
     return name === undefined || name === null ? raw : `${raw} (${name})`;
@@ -616,14 +608,11 @@ const readTypeSignature = (
     onElement?.(kind);
     if (kind === 0x41) {
       const signature = stack.at(-1);
-      if (signature?.kind !== "list" || !signature.signatureItems)
-        throw managedFailure(
-          "unsupported-signature",
-          "signature",
-          "unsupported element type 0x41",
-          cursor,
-        );
-      if (!signature.vararg)
+      if (
+        signature?.kind !== "list" ||
+        !signature.signatureItems ||
+        !signature.vararg
+      )
         throw managedFailure(
           "unsupported-signature",
           "signature",
@@ -690,8 +679,6 @@ const readTypeSignature = (
       const token = readTypeOperand(blob, cursor + 1, layout);
       operands?.push({ offset: cursor + 1, ...token });
       const modifier = namedOperand(kind === 0x1f ? "modreq" : "modopt", token);
-      // A modifier frame on top was pushed by the directly preceding byte;
-      // keep an adjacent run together and in source order.
       const top = stack.at(-1);
       if (top?.kind === "modifiers") top.modifiers.push(modifier);
       else stack.push({ kind: "modifiers", modifiers: [modifier] });
@@ -809,10 +796,17 @@ const readTypeSignature = (
   }
 };
 
-/**
- * Signature decoders report blob-relative offsets; coverage issues use
- * artifact file offsets.
- */
+const signatureDecodeIssue = (cause: unknown): ManagedParseIssue => {
+  if (
+    cause instanceof ManagedReaderFailure &&
+    (cause.issue.code === "invalid-blob" ||
+      cause.issue.code === "invalid-row" ||
+      cause.issue.code === "unsupported-signature")
+  )
+    return cause.issue;
+  throw cause;
+};
+
 const artifactSignatureIssue = (
   issue: ManagedParseIssue,
   scope: string,
@@ -823,7 +817,6 @@ const artifactSignatureIssue = (
   offset: issue.offset === null ? blobOffset : blobOffset + issue.offset,
 });
 
-/** Read validated LocalVarSig identity facts without projecting local type identities. */
 export const readLocalSignatureFacts = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
@@ -852,7 +845,6 @@ export const readLocalSignatureFacts = (
       const local = readTypeSignature(blob, cursor, "local", {
         layout,
         onElement: (kind) => {
-          // Named types, generic variables and modifiers require metadata or declaring context.
           if ([0x11, 0x12, 0x13, 0x15, 0x1e, 0x1f, 0x20].includes(kind))
             contextDependent = true;
         },
@@ -866,14 +858,9 @@ export const readLocalSignatureFacts = (
       has_context_dependent_types: contextDependent,
     });
   } catch (cause: unknown) {
-    if (
-      !(cause instanceof ManagedReaderFailure) ||
-      (cause.issue.code !== "invalid-blob" &&
-        cause.issue.code !== "invalid-row" &&
-        cause.issue.code !== "unsupported-signature")
-    )
-      throw cause;
-    return err(artifactSignatureIssue(cause.issue, scope, blobOffset));
+    return err(
+      artifactSignatureIssue(signatureDecodeIssue(cause), scope, blobOffset),
+    );
   }
 };
 
@@ -899,12 +886,6 @@ const callingConvention = (value: number): string => {
   return flags.length === 0 ? name : `${name} ${flags.join(" ")}`;
 };
 
-/**
- * Decode a whole TypeSpec blob, or a MethodSpec instantiation (GENERICINST,
- * argument count, Types), with the member-signature grammar and return the
- * rendered types. A malformed or unsupported blob throws invalid-blob or
- * unsupported-signature under the owning row, so coverage records it.
- */
 export const specSignatureFacts = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
@@ -920,60 +901,50 @@ export const specSignatureFacts = (
   readonly nominalGenericType: NominalGenericType | null;
 } => {
   const budget = managedDecodeBudget(layout);
-  // Rendering is transient, so charge it as member signatures are charged.
-  budget.admitTransient(blob.length * 256, owner.offset);
-  try {
-    let cursor = 0;
-    let count = 1;
-    if (owner.form === "instantiation") {
-      if (blob[0] !== 0x0a)
-        malformedSignature("MethodSpec instantiation is not GENERICINST", 0);
-      const header = readCompressed(blob, 1);
-      if (header.value === 0)
-        malformedSignature("MethodSpec instantiation has no type arguments", 1);
-      count = header.value;
-      cursor = header.next;
+  return budget.withTransientScope(() => {
+    budget.admitTransient(blob.length * 256, owner.offset);
+    try {
+      let cursor = 0;
+      let count = 1;
+      if (owner.form === "instantiation") {
+        if (blob[0] !== 0x0a)
+          malformedSignature("MethodSpec instantiation is not GENERICINST", 0);
+        const header = readCompressed(blob, 1);
+        if (header.value === 0)
+          malformedSignature(
+            "MethodSpec instantiation has no type arguments",
+            1,
+          );
+        count = header.value;
+        cursor = header.next;
+      }
+      const types: string[] = [];
+      const operands: TypeOperand[] = [];
+      let nominalGenericType: NominalGenericType | null = null;
+      for (let index = 0; index < count; index += 1) {
+        const type = readTypeSignature(blob, cursor, "type", {
+          layout,
+          operands,
+        });
+        types.push(type.value);
+        if (owner.form === "type") nominalGenericType = type.nominalGenericType;
+        cursor = type.next;
+      }
+      if (cursor !== blob.length)
+        malformedSignature("Trailing signature data", cursor);
+      return {
+        types,
+        resolvedSha256:
+          typeName === undefined
+            ? null
+            : resolvedSha256(blob, operands, typeName),
+        nominalGenericType,
+      };
+    } catch (cause: unknown) {
+      const issue = signatureDecodeIssue(cause);
+      throw managedFailure(issue.code, owner.scope, issue.detail, owner.offset);
     }
-    const types: string[] = [];
-    const operands: TypeOperand[] = [];
-    let nominalGenericType: NominalGenericType | null = null;
-    // Each Type consumes at least one byte, so a false count fails on truncation.
-    for (let index = 0; index < count; index += 1) {
-      const type = readTypeSignature(blob, cursor, "type", {
-        layout,
-        operands,
-      });
-      types.push(type.value);
-      if (owner.form === "type") nominalGenericType = type.nominalGenericType;
-      cursor = type.next;
-    }
-    if (cursor !== blob.length)
-      malformedSignature("Trailing signature data", cursor);
-    return {
-      types,
-      resolvedSha256:
-        typeName === undefined
-          ? null
-          : resolvedSha256(blob, operands, typeName),
-      nominalGenericType,
-    };
-  } catch (cause: unknown) {
-    if (
-      !(cause instanceof ManagedReaderFailure) ||
-      (cause.issue.code !== "invalid-blob" &&
-        cause.issue.code !== "invalid-row" &&
-        cause.issue.code !== "unsupported-signature")
-    )
-      throw cause;
-    throw managedFailure(
-      cause.issue.code,
-      owner.scope,
-      cause.issue.detail,
-      owner.offset,
-    );
-  } finally {
-    budget.releaseTransient();
-  }
+  });
 };
 
 type DecodedSignature = Omit<
@@ -981,10 +952,6 @@ type DecodedSignature = Omit<
   "raw_length" | "raw_sha256" | "resolved_sha256"
 >;
 
-/**
- * Decode a field or member method signature. A malformed or unsupported blob
- * decodes as kind `unknown` with its reason.
- */
 const decodeSignature = (
   blob: Buffer,
   layout?: ManagedMetadataLayout,
@@ -993,20 +960,20 @@ const decodeSignature = (
   scope = "signature",
   displayTypeName?: SignatureDisplayTypeName,
 ): DecodedSignature => {
+  const readType = (offset: number, position: SignaturePosition) =>
+    readTypeSignature(blob, offset, position, {
+      operands,
+      displayTypeName,
+      ...(layout === undefined ? {} : { layout }),
+    });
   let kind: DecodedSignature["kind"] = "unknown";
   try {
     if (blob.length === 0)
       throw managedFailure("invalid-blob", "signature", "empty signature", 0);
     const first = blob[0] ?? 0;
-    // FieldSig (II.23.2.4) is exactly FIELD; a flagged FIELD header is not a
-    // method header either, so it is malformed below.
     if (first === 0x06) {
       kind = "field";
-      const fieldType = readTypeSignature(blob, 1, "field", {
-        operands,
-        displayTypeName,
-        ...(layout === undefined ? {} : { layout }),
-      });
+      const fieldType = readType(1, "field");
       return {
         kind: "field",
         parse_status: fieldType.next === blob.length ? "decoded" : "partial",
@@ -1022,11 +989,7 @@ const decodeSignature = (
     }
     const header = readMethodSignatureHeader(blob, 0, "member");
     kind = "method";
-    const returnType = readTypeSignature(blob, header.next, "return", {
-      operands,
-      displayTypeName,
-      ...(layout === undefined ? {} : { layout }),
-    });
+    const returnType = readType(header.next, "return");
     let offset = returnType.next;
     const parameters: string[] = [];
     let sentinelSeen = false;
@@ -1042,11 +1005,7 @@ const decodeSignature = (
         if (blob[offset] === undefined || blob[offset] === 0x41)
           malformedSignature("VARARG signature has adjacent sentinels", offset);
       }
-      const parameter = readTypeSignature(blob, offset, "parameter", {
-        operands,
-        displayTypeName,
-        ...(layout === undefined ? {} : { layout }),
-      });
+      const parameter = readType(offset, "parameter");
       parameters.push(parameter.value);
       offset = parameter.next;
     }
@@ -1062,57 +1021,83 @@ const decodeSignature = (
       issue: offset === blob.length ? null : "Trailing signature data",
     };
   } catch (cause: unknown) {
-    if (!(cause instanceof ManagedReaderFailure)) throw cause;
-    if (
-      cause.issue.code !== "invalid-blob" &&
-      cause.issue.code !== "invalid-row" &&
-      cause.issue.code !== "unsupported-signature"
-    )
-      throw cause;
-    if (cause.issue.code === "invalid-row")
-      issueSink?.({ ...cause.issue, scope });
+    const issue = signatureDecodeIssue(cause);
+    if (issue.code === "invalid-row") issueSink?.({ ...issue, scope });
     return {
-      kind: cause.issue.code === "invalid-row" ? kind : "unknown",
+      kind: issue.code === "invalid-row" ? kind : "unknown",
       parse_status:
-        cause.issue.code === "unsupported-signature"
-          ? "unsupported"
-          : "malformed",
+        issue.code === "unsupported-signature" ? "unsupported" : "malformed",
       calling_convention: null,
       generic_parameter_count: null,
       parameter_count: null,
       return_type: null,
       parameter_types: [],
       field_type: null,
-      issue: cause.issue.detail,
+      issue: issue.detail,
     };
   }
 };
 
-/**
- * Generic parameter count of a method signature that decodes completely, 0
- * when it is not generic, or null when the blob is not a decodable method
- * signature. The rendered decode is transient.
- */
+export type ValueTypeParameter = Pick<TypeOperand, "value" | "coordinate">;
+
+export const methodValueTypeParameters = (
+  blob: Buffer,
+  layout: ManagedMetadataLayout,
+): Result<readonly (ValueTypeParameter | null)[], ManagedParseIssue> => {
+  try {
+    const header = readMethodSignatureHeader(blob, 0, "member");
+    let offset = readTypeSignature(blob, header.next, "return", {
+      layout,
+    }).next;
+    const parameters: (ValueTypeParameter | null)[] = [];
+    let sentinelSeen = false;
+    for (let index = 0; index < header.parameterCount; index += 1) {
+      if (blob[offset] === 0x41 && (header.first & 0x0f) === 5) {
+        if (sentinelSeen)
+          malformedSignature(
+            "VARARG signature has an invalid sentinel position",
+            offset,
+          );
+        sentinelSeen = true;
+        offset += 1;
+        if (blob[offset] === undefined || blob[offset] === 0x41)
+          malformedSignature("VARARG signature has adjacent sentinels", offset);
+      }
+      const operands: TypeOperand[] = [];
+      const kinds: number[] = [];
+      const parameter = readTypeSignature(blob, offset, "parameter", {
+        layout,
+        operands,
+        onElement: (kind) => kinds.push(kind),
+      });
+      const type = kinds.filter((kind) => kind !== 0x1f && kind !== 0x20);
+      const operand = operands.at(-1);
+      parameters.push(
+        type.length === 1 && type[0] === 0x11 && operand !== undefined
+          ? { value: operand.value, coordinate: operand.coordinate }
+          : null,
+      );
+      offset = parameter.next;
+    }
+    if (offset !== blob.length)
+      malformedSignature("Trailing signature data", offset);
+    return ok(parameters);
+  } catch (cause: unknown) {
+    return err(signatureDecodeIssue(cause));
+  }
+};
+
 export const methodGenericArity = (
   layout: ManagedMetadataLayout,
   blob: Buffer,
 ): number | null => {
   const budget = managedDecodeBudget(layout);
-  budget.admitTransient(
-    blob.length * 256,
-    layout.blob?.offset ?? layout.rootOffset,
-  );
-  try {
+  return budget.withTransientScope(() => {
+    budget.admitTransient(blob.length * 256, metadataBlobOffset(layout));
     return signatureGenericArity(decodeSignature(blob));
-  } finally {
-    budget.releaseTransient();
-  }
+  });
 };
 
-/**
- * Generic parameter count of a completely decoded method signature, 0 when it
- * is not generic, or null for any other signature.
- */
 export const signatureGenericArity = (
   decoded: DecodedSignature,
 ): number | null =>
@@ -1120,35 +1105,19 @@ export const signatureGenericArity = (
     ? (decoded.generic_parameter_count ?? 0)
     : null;
 
-/**
- * SHA-256 of the namespace-qualified name of a TypeDefOrRefOrSpec coded index,
- * or null when it has no name.
- */
 export type SignatureTypeName = (
   operand: Pick<TypeOperand, "value" | "coordinate">,
 ) => Buffer | null;
 
 export type DeclarationTypeName = (table: 1 | 2, row: number) => Buffer | null;
 
-/** Display an already decoded operand, admitting its transient copies first. */
 export type SignatureDisplayTypeName = (
   operand: Parameters<SignatureTypeName>[0],
   copies: number,
 ) => string | null;
 
-/**
- * Each type operand is replaced by 0xff, which never starts a compressed
- * coded index, then the 32-byte name digest; a blob without type operands
- * keeps its raw digest. So no decodable signature's resolved preimage is
- * another's, but an undecodable blob can hold one, and its raw digest then
- * equals that resolved digest. Comparison keys the two kinds apart.
- */
 const OPERAND_MARKER = Buffer.from([0xff]);
 
-/**
- * Digest the blob with each type operand replaced by its type's name digest,
- * so the value does not depend on build-local row numbers.
- */
 const resolvedSha256 = (
   blob: Buffer,
   operands: readonly TypeOperand[],
@@ -1186,7 +1155,6 @@ const projectSignature = (
   };
 };
 
-/** Decode a metadata-owned signature while validating referenced table rows. */
 export const metadataSignature = (
   blob: Buffer,
   {
@@ -1204,7 +1172,6 @@ export const metadataSignature = (
     readonly layout: ManagedMetadataLayout;
     readonly issues: ManagedParseIssue[];
     readonly scope: string;
-    /** Artifact file offset of the blob's first byte. */
     readonly blobOffset: number;
     readonly expectedKind?: "field" | "method";
     readonly displayTypeName?: SignatureDisplayTypeName | undefined;

@@ -17,25 +17,44 @@ const format = z.enum([
 ]);
 const index = z.int().min(0);
 
-/** One version of a state file: its content at a checkpoint, read into JSON. */
+export const DCONF_VIEW_FAILURE_KINDS = [
+  "not-installed",
+  "launch-failed",
+  "exited",
+  "descriptor-unavailable",
+  "profile-write",
+  "read-failed",
+  "timeout",
+  "output-limit",
+  "memory-limit",
+  "protocol",
+  "runtime-exhausted",
+  "resource-signal",
+] as const;
+
+const dconfViewFailureSchema = z.strictObject({
+  kind: z.enum(DCONF_VIEW_FAILURE_KINDS),
+  code: z.string().nullable(),
+  exit_code: z.int().nullable(),
+  command: z.string().nullable(),
+  stderr: z.string().nullable(),
+});
+
 const versionSchema = z.strictObject({
-  /** Position of the checkpoint in the capture; names can repeat. */
   checkpoint_index: index,
   checkpoint: z.string().min(1),
   present: z.boolean(),
-  /** Null when the file is absent or its bytes were not retained. */
   sha256: sha256.nullable(),
-  /** Detected for each version, since a file can change format; a gzip file's is its document's. */
   format: format.nullable(),
-  /** Present when the view is of the document inside a gzip file. */
   compression: z.literal("gzip").optional(),
-  /** The read value; JSON `null` is a valid view, so check `view_error`. */
   view: jsonValueSchema.nullable(),
-  /** Why no view was read, or null when the view (possibly `null`) was read. */
   view_error: z.string().nullable(),
+  view_failure: dconfViewFailureSchema.optional(),
 });
 
-/** How a state file changed between two consecutive versions. */
+export type DconfViewFailure = z.infer<typeof dconfViewFailureSchema>;
+export type DconfViewFailureKind = DconfViewFailure["kind"];
+
 const changeSchema = z.strictObject({
   from_index: index,
   to_index: index,
@@ -58,14 +77,11 @@ const changeSchema = z.strictObject({
   added_count: z.int().min(0),
   removed_count: z.int().min(0),
   changed_count: z.int().min(0),
-  /** False when a view was truncated, so absences may lie outside the sample. */
   complete: z.boolean(),
 });
 
-/** One path the capture observed, with its role, versions and changes. */
 export const desktopStatePathSchema = z.strictObject({
   path: z.string().min(1),
-  /** The path relative to the home directory, or null outside it. */
   home_path: z.string().nullable(),
   role: z.enum([
     "application_state",
@@ -84,35 +100,29 @@ export const desktopStatePathSchema = z.strictObject({
       "desktop_trash",
     ]),
   ),
-  /** The latest readable version's format. */
   format: format.nullable(),
   versions: z.array(versionSchema).min(1),
   changes: z.array(changeSchema),
 });
 export type DesktopStatePath = z.infer<typeof desktopStatePathSchema>;
 
-/** The checkpoints, by position, a bundle's seed is taken at and a task's end state is read at. */
 export interface StateEnds {
   readonly seed: number;
   readonly end: number;
 }
 
-/** A path's version as it stood at a checkpoint: the last one recorded at or before that position. */
 export const versionAt = (
   path: DesktopStatePath,
   checkpoint: number,
 ): DesktopStatePath["versions"][number] | undefined =>
   path.versions.findLast((version) => version.checkpoint_index <= checkpoint);
 
-/** The normalized result of `inspect_desktop_application_state`. */
 export const desktopApplicationStateSchema = z.strictObject({
-  /** Policy actually used to produce these views. */
   effective_view_policy: desktopViewPolicyInputSchema.required(),
   capture: z.strictObject({
     evidence_id: z.string().min(1),
     home: z.string().min(1),
     checkpoints: z.array(z.string().min(1)).min(1),
-    /** The capture's own limitations and omitted content, carried forward. */
     limitations: z.array(z.string()),
     omitted_content:
       desktopApplicationCaptureSchema.shape.state.shape.omitted_content,

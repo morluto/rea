@@ -3,6 +3,7 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
@@ -12,6 +13,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { rawHttpRequest } from "../../support/http/rawRequest.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -30,6 +32,7 @@ import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 import {
   startFakeCdpBrowser,
   type FakeCdpBrowser,
+  type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -48,7 +51,10 @@ afterAll(async () => {
   }
 });
 
-it("preserves Link parameter order and context through the advertised MCP contract", async () => {
+const linkMetadataEvents: NonNullable<FakeOptions["commandEvents"]> = (
+  command,
+  origin,
+) => {
   const links = [
     '</duplicate-first>; rel="mcp"; rel="preload"; type="application/mcp"; type="application/preload"',
     '</duplicate-last>; rel="preload"; rel="mcp"',
@@ -57,44 +63,48 @@ it("preserves Link parameter order and context through the advertised MCP contra
     '</default-context>; rel="mcp"',
     '</same-context>; rel="mcp"; anchor="/page"',
   ];
+  if (command.method !== "Network.enable") return undefined;
+  const session =
+    command.sessionId === undefined ? {} : { sessionId: command.sessionId };
+  return [
+    {
+      ...session,
+      method: "Network.requestWillBeSent",
+      params: {
+        requestId: "link-metadata",
+        type: "Document",
+        request: { url: `${origin}/page`, method: "GET" },
+        initiator: { type: "parser" },
+      },
+    },
+    {
+      ...session,
+      method: "Network.responseReceived",
+      params: {
+        requestId: "link-metadata",
+        type: "Document",
+        response: {
+          url: `${origin}/page`,
+          status: 200,
+          mimeType: "text/html",
+          headers: {
+            Link: [
+              links.join(", "),
+              `</credential-context>; rel="mcp"; anchor="${new URL(origin).protocol}//other-user:other-pass@${new URL(origin).host}/page"`,
+            ].join("\n"),
+            "Cross-Origin-Opener-Policy": 'same-origin; report-to="coop"',
+            "Cross-Origin-Embedder-Policy": 'require-corp; report-to="coep"',
+          },
+        },
+      },
+    },
+  ];
+};
+
+it("preserves response header facts and Link context through the advertised MCP contract", async () => {
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Network.enable"],
-    commandEvents(command, origin) {
-      if (command.method !== "Network.enable") return undefined;
-      const session =
-        command.sessionId === undefined ? {} : { sessionId: command.sessionId };
-      return [
-        {
-          ...session,
-          method: "Network.requestWillBeSent",
-          params: {
-            requestId: "link-metadata",
-            type: "Document",
-            request: { url: `${origin}/page`, method: "GET" },
-            initiator: { type: "parser" },
-          },
-        },
-        {
-          ...session,
-          method: "Network.responseReceived",
-          params: {
-            requestId: "link-metadata",
-            type: "Document",
-            response: {
-              url: `${origin}/page`,
-              status: 200,
-              mimeType: "text/html",
-              headers: {
-                Link: [
-                  ...links,
-                  `</credential-context>; rel="mcp"; anchor="${new URL(origin).protocol}//other-user:other-pass@${new URL(origin).host}/page"`,
-                ].join(", "),
-              },
-            },
-          },
-        },
-      ];
-    },
+    commandEvents: linkMetadataEvents,
   });
   retainBrowser(browser);
   const connected = await connectBrowser();
@@ -127,6 +137,10 @@ it("preserves Link parameter order and context through the advertised MCP contra
   expect(normalized.metadata.responses).toContainEqual(
     expect.objectContaining({
       request_id: "link-metadata",
+      policies: expect.objectContaining({
+        coop: "same-origin",
+        coep: "require-corp",
+      }),
       links: [
         expect.objectContaining({
           href: `${browser.allowedOrigin}/duplicate-first`,
@@ -172,12 +186,16 @@ it("preserves Link parameter order and context through the advertised MCP contra
   const linkHints = normalized.metadata.agent_hints.filter(
     ({ mechanism }) => mechanism === "link_rel",
   );
-  expect(linkHints.map(({ url }) => url)).toEqual([
-    `${browser.allowedOrigin}/duplicate-first`,
-    `${browser.allowedOrigin}/escaped-rel`,
-    `${browser.allowedOrigin}/default-context`,
-    `${browser.allowedOrigin}/same-context`,
-  ]);
+  expect(linkHints).toEqual(
+    ["duplicate-first", "escaped-rel", "default-context", "same-context"].map(
+      (path) => ({
+        mechanism: "link_rel",
+        declaration: "mcp",
+        trust: "page-declared-untrusted",
+        url: `${browser.allowedOrigin}/${path}`,
+      }),
+    ),
+  );
 
   const contextless = structuredClone(normalized) as unknown as {
     metadata: { responses: { links: Record<string, unknown>[] }[] };
@@ -294,6 +312,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
   const browser = await startFakeCdpBrowser();
   retainBrowser(browser);
   const browserClose = vi.spyOn(browser, "close");
+  const endpoint = new URL("/json/version", browser.endpoint);
   const sdkFailure = new Error("controlled SDK close failure");
   const sessionFailure = new ProviderCleanupError(
     "fixture",
@@ -309,6 +328,9 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
     .spyOn(session, "close")
     .mockResolvedValueOnce(err(sessionFailure));
   try {
+    await expect(rawHttpRequest(endpoint)).resolves.toMatchObject({
+      status: 200,
+    });
     const failure: unknown = await resources
       .retryCleanup()
       .catch((cause: unknown) => cause);
@@ -317,7 +339,9 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(fetch(`${browser.endpoint}/json/version`)).rejects.toThrow();
+    await expect(rawHttpRequest(endpoint)).rejects.toMatchObject({
+      code: "ECONNREFUSED",
+    });
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
     await resources.retryCleanup();
@@ -442,8 +466,6 @@ it("exposes CLI-equivalent Evidence results and session tools", async () => {
       observations: { source_maps: { status: "not_requested" } },
     },
   });
-  // A page observation names the page URL the inspection reported; a target
-  // list names no single document.
   const page = {
     kind: "url",
     url: webPageInspectionSchema.parse(
@@ -650,32 +672,10 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
-const pngChunk = (type: string, data: Buffer): Buffer => {
-  const chunk = Buffer.alloc(12 + data.length);
-  chunk.writeUInt32BE(data.length, 0);
-  chunk.write(type, 4, 4, "ascii");
-  data.copy(chunk, 8);
-  chunk.writeUInt32BE(
-    crc32(chunk.subarray(4, 8 + data.length)),
-    8 + data.length,
+const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
+  createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
   );
-  return chunk;
-};
-
-const singlePixelScreenshot = (rgb: readonly [number, number, number]) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      pngChunk("IHDR", header),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, ...rgb]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]),
-  );
-};
 
 const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const header = Buffer.alloc(13);
@@ -707,17 +707,9 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
     },
   });
 
-  const grayscaleHeader = Buffer.alloc(13);
-  grayscaleHeader.writeUInt32BE(1, 0);
-  grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
-  const unsupportedPng = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", grayscaleHeader),
-    pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-  const unsupported = createWebScreenshotArtifact(unsupportedPng);
+  const unsupported = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
+  );
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },
@@ -977,7 +969,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
         resource: "memory",
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "34359738499",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
@@ -1041,7 +1033,7 @@ const artifactOf = (value: unknown): unknown => {
   return normalized.artifact;
 };
 
-it.each([24, 32, "crc"])(
+it.each([24, 32, "crc", "invalid interlace"])(
   "rejects corrupt captured PNG through MCP: %s",
   async (kind) => {
     const bytes = Buffer.from(
@@ -1049,6 +1041,10 @@ it.each([24, 32, "crc"])(
       "base64",
     );
     if (kind === "crc") bytes[29] = (bytes[29] ?? 0) ^ 1;
+    if (kind === "invalid interlace") {
+      bytes[28] = 2;
+      bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
+    }
     const data = (
       typeof kind === "number" ? bytes.subarray(0, kind) : bytes
     ).toString("base64");

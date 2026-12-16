@@ -23,9 +23,164 @@ import { referenceSourceRequireCalls } from "../referenceSourceRequireBindings.j
 
 import {
   javaScriptRuntimeContext,
+  parseJavaScriptSource,
   parseRecoveredJavaScript,
-  parserPluginsForPath,
 } from "./javascriptSourceParser.js";
+
+it.each([
+  ["entry.cts", ["ReservedArrowTypeParam"]],
+  ["entry.mts", ["ReservedArrowTypeParam"]],
+  ["entry.ts", []],
+] as const)(
+  "applies the TypeScript suffix grammar for %s and preserves recovered declarations",
+  (path, errors) => {
+    const source = [
+      "const ambiguous = <T>(value: T) => value;",
+      "const explicit = <T,>(value: T) => value;",
+      "const constrained = <T extends unknown>(value: T) => value;",
+      'const angle = <string>"value";',
+      'const assertion = "value" as string;',
+    ].join("\n");
+    const application = parseJavaScriptSource(source, path);
+    const reference = parseRecoveredJavaScript(source, path, {}).file;
+    if (application === null) throw new Error("Expected recovered source");
+    for (const file of [application, reference]) {
+      expect(file.errors.map(({ reasonCode }) => reasonCode)).toEqual(errors);
+      expect(file.program.body).toHaveLength(5);
+    }
+  },
+);
+
+it.each([
+  ["main.js", "commonjs", "void new.target; return;", false],
+  ["main.cjs", "module", "void new.target; return;", false],
+  ["main.js", "unspecified", "void new.target; return;", false],
+  ["main.js", "module", "return;", true],
+  ["main.mjs", "commonjs", "return;", true],
+  ["main.js", "unspecified", "export const marker=1; return;", true],
+  ["main.ts", "commonjs", "return;", true],
+  ["main.cts", "module", "void new.target;", true],
+  ["main.d.cts", "commonjs", "return;", true],
+  ["main.ts", "commonjs", "var await = 1;", false],
+  ["main.cts", "module", "var await = 1;", false],
+] as const)(
+  "selects loader grammar before interpreting %s (%s): %s",
+  (path, packageType, source, invalid) => {
+    const application = parseJavaScriptSource(source, path, packageType);
+    const reference = parseRecoveredJavaScript(
+      source,
+      path,
+      {
+        allowReturnOutsideFunction: true,
+      },
+      packageType,
+    ).file;
+    expect(application).not.toBeNull();
+    expect((application?.errors.length ?? 0) > 0).toBe(invalid);
+    expect(reference.errors.length > 0).toBe(invalid);
+  },
+);
+
+it.each([
+  ["entry.js", "commonjs"],
+  ["entry.cjs", "module"],
+] as const)(
+  "retains recovered imports and grammar errors for mixed syntax in %s",
+  (path, packageType) => {
+    const source = 'import "./dep.mjs"; void new.target; return;';
+    const application = parseJavaScriptSource(source, path, packageType);
+    const reference = parseRecoveredJavaScript(
+      source,
+      path,
+      {},
+      packageType,
+    ).file;
+
+    expect(
+      application?.program.body.some((node) => t.isImportDeclaration(node)),
+    ).toBe(true);
+    expect(application?.errors.map(({ reasonCode }) => reasonCode)).toContain(
+      "IllegalReturn",
+    );
+    expect(
+      reference.program.body.some((node) => t.isImportDeclaration(node)),
+    ).toBe(true);
+    expect(reference.errors.map(({ reasonCode }) => reasonCode)).toContain(
+      "ImportOutsideModule",
+    );
+  },
+);
+
+it.each([
+  ["const module=1;", "module"],
+  ["let require;", "require"],
+  ["class __filename {}", "__filename"],
+  ["const {value: exports}={value: 1};", "exports"],
+  ["const [__dirname]=['x'];", "__dirname"],
+] as const)(
+  "distinguishes a detected module from wrapper collision: %s",
+  (declaration, name) => {
+    const prefix = "void '😀'; ";
+    const source = `const face='😀';\r\n${prefix}${declaration}`;
+    for (const context of ["unspecified", "commonjs"] as const) {
+      const application = parseJavaScriptSource(source, "entry.js", context);
+      const reference = parseRecoveredJavaScript(
+        source,
+        "entry.js",
+        {
+          allowReturnOutsideFunction: true,
+        },
+        context,
+      ).file;
+      if (application === null) throw new Error("Expected recovered source");
+      for (const file of [application, reference]) {
+        expect(javaScriptRuntimeContext(file.program)).toBe(
+          context === "unspecified" ? "module" : "commonjs",
+        );
+        if (context === "unspecified") expect(file.errors).toEqual([]);
+        else
+          expect(file.errors).toEqual([
+            expect.objectContaining({
+              reasonCode: "CommonJsWrapperLexicalDeclaration",
+              pos: source.lastIndexOf(name),
+              loc: expect.objectContaining({
+                line: 2,
+                column: prefix.length + declaration.lastIndexOf(name),
+              }),
+            }),
+          ]);
+      }
+    }
+  },
+);
+
+it.each([
+  "var module;",
+  "function module(){}",
+  "{let module;}",
+  "for(let module of []) {}",
+  "const value=function(module){};",
+  "class Value { module=1; }",
+])(
+  "keeps wrapper-compatible bindings in the CommonJS script: %s",
+  (declaration) => {
+    const source = `${declaration} void new.target; return;`;
+    const application = parseJavaScriptSource(
+      source,
+      "entry.js",
+      "unspecified",
+    );
+    const reference = parseRecoveredJavaScript(
+      source,
+      "entry.js",
+      {},
+      "unspecified",
+    ).file;
+    expect(application?.errors).toEqual([]);
+    expect(reference.errors).toEqual([]);
+    expect(javaScriptRuntimeContext(reference.program)).toBe("commonjs");
+  },
+);
 
 it("does not treat suffix-only dotfiles as JSON or native addon loaders", () => {
   expect(isJsonModuleTarget(".json", "json")).toBe(false);
@@ -81,14 +236,7 @@ it.each([
 ] as const)(
   "preserves parser-owned %s context over an observed %s package type",
   (path, observed, expected) => {
-    const parsed = parseRecoveredJavaScript(
-      "",
-      path,
-      {
-        plugins: parserPluginsForPath(path),
-      },
-      observed,
-    );
+    const parsed = parseRecoveredJavaScript("", path, {}, observed);
     expect(parsed.file.errors).toEqual([]);
     expect(parsed.moduleOnlyErrors).toEqual([]);
     expect(javaScriptRuntimeContext(parsed.file.program)).toBe(expected);
@@ -118,7 +266,7 @@ it.each([
   const { file } = parseRecoveredJavaScript(
     'import {join} from "node:path"; require("./dep.cjs");',
     path,
-    { plugins: parserPluginsForPath(path) },
+    {},
     "module",
   );
   expect(javaScriptRuntimeContext(file.program)).toBe("unknown");
@@ -273,10 +421,6 @@ it("detects JavaScript module syntax within an observed unspecified package", ()
   expect(javaScriptRuntimeContext(file.program)).toBe("module");
 });
 
-// The loader and the origin of one unbound require call answer one question,
-// with activation timing: may an assignment to `require` run before the call?
-// Each "after" row states why the call is proven to run before every
-// assignment; each "may precede" row states why that proof is missing.
 const unboundRequireCases = [
   {
     source: 'const fs = require("fs"); for (const x of [1]) require = custom;',
@@ -361,6 +505,82 @@ const unboundRequireCall = (
   if (required === undefined) throw new Error("Expected a require call");
   return { program: file.program, required, state: index.bindings };
 };
+
+it.each([
+  ["void box.value", "unknown"],
+  ["void box?.value", "unknown"],
+  ["const {value}=box", "unknown"],
+  ["const copy={...box}", "unknown"],
+  ["const {owner}=box", "commonjs-loader"],
+  ["void box.owner", "commonjs-loader"],
+  ["void box.returnOwner", "commonjs-loader"],
+  ["void other.value", "commonjs-loader"],
+])("tracks wrapper exposure at the getter read: %s", (use, loader) => {
+  const { required, state } = unboundRequireCall(
+    `const box={ owner:module,get value(){observe(this.owner)},get returnOwner(){return this.owner} };
+     const other={owner:{},get value(){observe(this.owner)}};
+     ${use};require('fs');`,
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["", "external.slot = this.owner", "unknown"],
+  ["", "external.slot = 0", "commonjs-loader"],
+  ["const local = {}", "local.slot = this.owner", "commonjs-loader"],
+  [
+    "const local = {set slot(value) { observe(value) }}",
+    "local.slot = this.owner",
+    "unknown",
+  ],
+])("tracks references stored by a getter: %s; %s", (setup, store, loader) => {
+  const { required, state } = unboundRequireCall(
+    `${setup}; const box={owner:module,get value(){${store}}}; void box.value; require('fs');`,
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["({x: external.slot = this.owner} = {x: 0})", "commonjs-loader"],
+  ["({x: external.slot = this.owner} = {})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: undefined})", "unknown"],
+  ["({x: external.slot = this.owner} = {x: null})", "commonjs-loader"],
+  [
+    "({nested: {x: external.slot = this.owner} = {}} = {nested: {x: 0}})",
+    "commonjs-loader",
+  ],
+  ["({nested: {x: external.slot = this.owner} = {}} = {})", "unknown"],
+])("honors default guards for stores in a getter: %s", (store, loader) => {
+  const { required, state } = unboundRequireCall(
+    "const box={owner:module,get value(){" +
+      store +
+      "}}; void box.value; require('fs');",
+    "fixture.cjs",
+    "commonjs",
+  );
+  expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+});
+
+it.each([
+  ["this.owner.exports={}", "const copy={...box}", "commonjs-loader"],
+  ["this.owner.require=custom", "const {value}=box", "unknown"],
+  ["delete this.relay", "void box.value", "commonjs-loader"],
+  ["this.relay=0", "void box.value", "unknown"],
+])(
+  "projects a getter write to its selected member: %s",
+  (write, use, loader) => {
+    const { required, state } = unboundRequireCall(
+      `const box={owner:module,set relay(v){observe(this.owner)},get value(){${write}}}; ${use}; require('fs')`,
+      "fixture.cjs",
+      "commonjs",
+    );
+    expect(semanticRequireLoaderAt(required, state, new Set())).toBe(loader);
+  },
+);
 
 it.each(unboundRequireCases)(
   "agrees on loader and origin for a CommonJS require in $source ($why)",

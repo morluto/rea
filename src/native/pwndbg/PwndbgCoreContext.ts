@@ -5,7 +5,7 @@ import {
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
   bindArtifactFileCleanup,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   completedStableArtifact,
   readStableArtifact,
   ArtifactReaderFailure,
@@ -25,7 +25,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   cancelledBy,
-  carriedReason,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
@@ -52,24 +52,16 @@ const replySchema = z.discriminatedUnion("ok", [
   z.strictObject({ ok: z.literal(true), value: recordedCrashDebuggerSchema }),
   z.strictObject({
     ok: z.literal(false),
-    reason: z.enum([
-      "unavailable",
-      "unsupported",
-      "decoder",
-      "format",
-      "output-limit",
-    ]),
+    reason: z.enum(["unavailable", "unsupported", "decoder", "output-limit"]),
     message: z.string(),
   }),
 ]);
 
-/** Completed debugger observations stay separate from their reply descriptor's close. */
 export interface PwndbgCoreInspection {
   readonly context: Extract<RecordedCrash["debugger"], { status: "available" }>;
   readonly finalization: AnalysisError | undefined;
 }
 
-/** Why a configured debugger path cannot be used; a host error is its cause. */
 interface ConfiguredPathRefusal {
   readonly reason: string;
   readonly cause?: unknown;
@@ -80,10 +72,6 @@ const hostPathRefusal = (cause: unknown): ConfiguredPathRefusal => ({
   cause,
 });
 
-/**
- * Check one caller-supplied path, or return why it cannot be used.
- * Cancellation between host checks propagates instead of becoming a refusal.
- */
 const configuredPathRefusal = async (
   path: string,
   kind: "file" | "directory",
@@ -110,7 +98,6 @@ const configuredPathRefusal = async (
     : { reason: `Expected a ${kind}.` };
 };
 
-/** Add mapping candidates from an owned core-only debugger, using the existing snapshot. */
 export const inspectPwndbgCore = async ({
   environment,
   architecture,
@@ -129,7 +116,6 @@ export const inspectPwndbgCore = async ({
   readonly diagnostics: AnalysisCapturedOutput;
   readonly options: ExecutionOptions | undefined;
   readonly runCommand: PwntoolsCommand;
-  /** Effective `pwntools_timeout_ms` for this debugger command. */
   readonly timeoutMs: number;
   readonly producerLimits?: PwntoolsProducerLimits;
 }): Promise<PwndbgCoreInspection> => {
@@ -143,7 +129,7 @@ export const inspectPwndbgCore = async ({
       capturedOutput: diagnostics,
     });
   const checkCancelled = () => {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       throw cancelledBy(OPERATION, options.signal, {
         capturedOutput: diagnostics,
       });
@@ -269,17 +255,13 @@ export const inspectPwndbgCore = async ({
         cause instanceof ArtifactReaderFailure &&
         cause.reason === "cancelled"
       ) {
-        const error = cancelledBy(
-          OPERATION,
-          carriedReason(artifactFileCancellationCause(cause)),
-          {
-            capturedOutput: recordedCrashStageOutput(diagnostics, output),
-            ...(cause instanceof ArtifactReaderFailure &&
-            cause.cleanup !== undefined
-              ? { cleanup: cause.cleanup }
-              : {}),
-          },
-        );
+        const error = artifactFileCancellationError(OPERATION, cause, {
+          capturedOutput: recordedCrashStageOutput(diagnostics, output),
+          ...(cause instanceof ArtifactReaderFailure &&
+          cause.cleanup !== undefined
+            ? { cleanup: cause.cleanup }
+            : {}),
+        });
         bindArtifactFileCleanup(cause, error);
         throw pwndbgContextFinalizationFailure(error, finalization);
       }
@@ -314,13 +296,11 @@ export const inspectPwndbgCore = async ({
           ),
           finalization,
         );
-      if (reply.reason === "format" || reply.reason === "output-limit")
+      if (reply.reason === "output-limit")
         throw pwndbgContextFinalizationFailure(
           new AnalysisOutputError(OPERATION, reply.message, {
             capturedOutput: recordedCrashStageOutput(diagnostics, output),
-            ...(reply.reason === "output-limit"
-              ? pwntoolsReplyOutputLimit(producerLimits)
-              : {}),
+            ...pwntoolsReplyOutputLimit(producerLimits),
           }),
           finalization,
         );
@@ -380,11 +360,7 @@ const completedReplyFailure = (
 ): AnalysisError => {
   const cancellation =
     cause.reason === "cancelled"
-      ? cancelledBy(
-          OPERATION,
-          carriedReason(artifactFileCancellationCause(cause)),
-          { capturedOutput },
-        )
+      ? artifactFileCancellationError(OPERATION, cause, { capturedOutput })
       : undefined;
   if (cause.cleanup === undefined) {
     if (cancellation !== undefined) return cancellation;
@@ -405,7 +381,6 @@ const completedReplyFailure = (
     : pwndbgContextFinalizationFailure(cancellation, cleanup);
 };
 
-/** A rejected/malformed context stays primary over its descriptor finalization. */
 export const pwndbgContextFinalizationFailure = (
   primary: AnalysisError,
   finalization: AnalysisError | undefined,
@@ -416,7 +391,6 @@ export const pwndbgContextFinalizationFailure = (
       ? analysisErrorWithCleanupDependencies(primary, finalization, OPERATION)
       : primary.retainSecondaryFailure(finalization);
 
-/** Preserve both stages' exact text and their independently observed truncation state. */
 export const recordedCrashStageOutput = (
   basic: AnalysisCapturedOutput,
   debuggerOutput?: AnalysisCapturedOutput,

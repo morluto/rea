@@ -19,7 +19,6 @@ export const functionComparisonDimensionNameSchema = z.enum([
 ]);
 const evidenceIdSchema = prefixedDigestSchema("ev");
 
-/** Inputs for explicit function-to-function comparison. */
 export const functionComparisonInputSchema = z.strictObject({
   left: evidenceInputSchema,
   right: evidenceInputSchema,
@@ -44,7 +43,7 @@ const functionDimensionContextShape = {
     .exactOptional(),
 };
 
-const functionDimensionSchema = z.union([
+const functionDimensionSchema = z.discriminatedUnion("status", [
   z.object({
     ...functionDimensionContextShape,
     status: z.literal("unchanged"),
@@ -71,7 +70,7 @@ const functionDimensionSchema = z.union([
   }),
 ]);
 
-const functionMatchSchema = z.union([
+const functionMatchSchema = z.discriminatedUnion("method", [
   z.object({
     status: z.literal("matched"),
     method: z.literal("symbol"),
@@ -99,7 +98,6 @@ const functionMatchSchema = z.union([
   }),
 ]);
 
-/** Deterministic dimension-classified function comparison Evidence payload. */
 export const functionComparisonResultSchema = z
   .object({
     status: comparisonStatusSchema,

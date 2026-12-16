@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, isTimestamp } from "./appTask.js";
@@ -7,37 +8,30 @@ import {
   selectorOf,
   type Condition,
 } from "./viewSelector.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
-/** The arrays a pointer stepped into, each as the pointer to it. */
 interface ArraySteps {
-  /** Arrays a selector searched, whose every member it had to see. */
   readonly searched: readonly string[];
-  /** Arrays it entered by position at a member that is an object or array. */
   readonly byPosition: readonly string[];
 }
 
-/** Where a pointer leads in a view, and the arrays it stepped into on the way. */
 export type Located = ArraySteps &
   (
     | { readonly kind: "value"; readonly value: JsonValue }
-    /** It names no value; `reason` says which last selector matched nothing, when one did. */
     | { readonly kind: "none"; readonly reason?: string }
-    /** A selector before the last segment matched no member, or any matched several, or one is malformed. */
     | { readonly kind: "unresolved"; readonly problem: string }
   );
 
-/** Where a step into an array leads, before the steps are attached. */
-type Stepped =
-  | { readonly kind: "none"; readonly reason?: string }
-  | { readonly kind: "unresolved"; readonly problem: string };
+export const xmlParentPointer = (pointer: string): string | undefined =>
+  /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
+
+export const lastSelectorOf = (pointer: string): readonly Condition[] =>
+  selectorOf(
+    unescapeJsonPointerToken(pointer.slice(pointer.lastIndexOf("/") + 1)),
+  ) ?? [];
 
 const INDEX = /^(?:0|[1-9][0-9]*)$/u;
 
-const own = (record: Record<string, JsonValue>, key: string) =>
-  Object.hasOwn(record, key) ? record[key] : undefined;
-
-/** An element of REA's XML view: its tag name, attributes and children. */
 export const isXmlElement = (
   value: JsonValue | null | undefined,
 ): value is Record<string, JsonValue> & {
@@ -50,12 +44,6 @@ export const isXmlElement = (
   isRecord(value.attributes) &&
   Array.isArray(value.children);
 
-/**
- * An element's text as XPath's `string()` reads it from what the view keeps:
- * every text node among its children and its descendants', in document order.
- * With `attribute`, the values of that attribute on it and its descendants
- * instead, in document order, and no text node.
- */
 export const elementText = (element: JsonValue, attribute?: string): string => {
   const parts: string[] = [];
   const pending: JsonValue[] = [element];
@@ -72,7 +60,6 @@ export const elementText = (element: JsonValue, attribute?: string): string => {
   return parts.join("");
 };
 
-/** The field a condition reads from a member, when it is a string; what a path inside it reads is none, since several elements may hold one. */
 const fieldOf = (member: JsonValue, { prefix, key }: Condition) => {
   if (!isRecord(member) || prefix === ">") return undefined;
   const fields = prefix === "@" ? own(member, "attributes") : member;
@@ -80,24 +67,17 @@ const fieldOf = (member: JsonValue, { prefix, key }: Condition) => {
   return typeof value === "string" ? value : undefined;
 };
 
-/** An element's text with save-time leaves removed, so a name around a timestamp still matches after the time changes. */
 const textWithoutStamps = (node: JsonValue): string => {
   if (typeof node === "string") return isTimestamp(node) ? "" : node;
   if (!isRecord(node) || !Array.isArray(node.children)) return "";
   return node.children.map((child) => textWithoutStamps(child)).join("");
 };
 
-/** A child's text as a condition reads it: whitespace collapsed, without a nested save time unless it is only a time. */
 const conditionText = (child: JsonValue): string => {
   const plain = collapseWhitespace(textWithoutStamps(child));
   return plain === "" ? collapseWhitespace(elementText(child)) : plain;
 };
 
-/**
- * Whether an element has a child element named the first step that holds
- * `value` along the rest: at the last step its text, whitespace collapsed,
- * or with `NAME@ATTR` its attribute ATTR. Each element on the way is visited once.
- */
 const elementHolds = (
   element: { readonly children: readonly JsonValue[] },
   steps: readonly string[],
@@ -118,7 +98,6 @@ const elementHolds = (
   );
 };
 
-/** Whether a `>` condition's path inside a member holds its value: in an XML element as `elementHolds` reads it, in a JSON record the string at those keys. */
 const holdsInside = (
   member: JsonValue,
   { key, value }: Condition,
@@ -138,7 +117,6 @@ const holdsInside = (
   return found === value;
 };
 
-/** Whether an array member meets every condition; selectors compare strings only. */
 const selects = (
   member: JsonValue,
   conditions: readonly Condition[],
@@ -151,7 +129,6 @@ const selects = (
       : fieldOf(member, condition) === condition.value,
   );
 
-/** Whether a member meets a selector's conditions, or undefined when the string is no selector. */
 export const selectorTest = (
   selector: string,
   format: string | null | undefined,
@@ -160,40 +137,6 @@ export const selectorTest = (
   return conditions === undefined
     ? undefined
     : (member) => selects(member, conditions, format);
-};
-
-/** One step into an array: by index, or by a selector that must match one member, or none when it is the last. */
-const arrayStep = (
-  items: readonly JsonValue[],
-  token: string,
-  last: boolean,
-  format: string | null | undefined,
-): { readonly member: JsonValue } | Stepped => {
-  if (INDEX.test(token)) {
-    const index = Number(token);
-    return index < items.length
-      ? { member: items[index] ?? null }
-      : { kind: "none" };
-  }
-  const conditions = selectorOf(token);
-  if (conditions === undefined)
-    return bracketed(token)
-      ? {
-          kind: "unresolved",
-          problem: `${token} is not a selector of the form [KEY=VALUE]`,
-        }
-      : { kind: "none" };
-  const matched = items.filter((item) => selects(item, conditions, format));
-  if (matched.length === 1) return { member: matched[0] ?? null };
-  if (matched.length > 1)
-    return {
-      kind: "unresolved",
-      problem: `${token} matches ${String(matched.length)} members, not one`,
-    };
-  const reason = `${token} matches no member`;
-  return last
-    ? { kind: "none", reason }
-    : { kind: "unresolved", problem: reason };
 };
 
 /**
@@ -225,21 +168,42 @@ export const locatePointer = (
         .slice(0, position)
         .map((part) => `/${part}`)
         .join("");
-      const indexed = INDEX.test(token);
-      if (!indexed && selectorOf(token) !== undefined)
-        steps.searched.push(array);
-      const step = arrayStep(
-        current,
-        token,
-        position === segments.length - 1,
-        currentFormat,
+      if (INDEX.test(token)) {
+        const index = Number(token);
+        if (index >= current.length) return { kind: "none", ...steps };
+        const member = current[index] ?? null;
+        if (typeof member === "object" && member !== null)
+          steps.byPosition.push(array);
+        current = member;
+        continue;
+      }
+      const conditions = selectorOf(token);
+      if (conditions === undefined)
+        return bracketed(token)
+          ? {
+              kind: "unresolved",
+              problem: `${token} is not a selector of the form [KEY=VALUE]`,
+              ...steps,
+            }
+          : { kind: "none", ...steps };
+      steps.searched.push(array);
+      const matched = current.filter((item) =>
+        selects(item, conditions, currentFormat),
       );
-      if ("kind" in step) return { ...step, ...steps };
-      if (indexed && typeof step.member === "object" && step.member !== null)
-        steps.byPosition.push(array);
-      current = step.member;
+      if (matched.length > 1)
+        return {
+          kind: "unresolved",
+          problem: `${token} matches ${String(matched.length)} members, not one`,
+          ...steps,
+        };
+      if (matched.length === 0) {
+        const reason = `${token} matches no member`;
+        return position === segments.length - 1
+          ? { kind: "none", reason, ...steps }
+          : { kind: "unresolved", problem: reason, ...steps };
+      }
+      current = matched[0] ?? null;
     } else if (isRecord(current) && Object.hasOwn(current, token)) {
-      // The archive entry is metadata until its view is entered.
       if (
         format === "zip" &&
         position === 2 &&
@@ -256,17 +220,11 @@ export const locatePointer = (
 
 const readsChild = ({ prefix }: Condition) => prefix === ">";
 
-/** Marks selector values several members share, which therefore name none. */
 const SHARED = Symbol("shared");
 
-/**
- * A selector's conditions once per field, in field order, so every spelling of
- * one selector reads alike; undefined when it is malformed or two conditions on
- * one field differ, which no member meets.
- */
-const normalSelector = (token: string): readonly Condition[] | undefined => {
-  const conditions = selectorOf(token);
-  if (conditions === undefined) return undefined;
+const normalSelector = (
+  conditions: readonly Condition[],
+): readonly Condition[] | undefined => {
   const byField = new Map<string, Condition>();
   for (const condition of conditions) {
     const field = `${condition.prefix}${condition.key}`;
@@ -279,49 +237,36 @@ const normalSelector = (token: string): readonly Condition[] | undefined => {
     .flatMap((field) => byField.get(field) ?? []);
 };
 
-/** Selectors grouped by the fields they read, each wanted value list with the tokens spelling it. */
-const selectorGroups = (tokens: Iterable<string>) => {
-  const groups = new Map<
-    string,
-    { conditions: readonly Condition[]; wanted: Map<string, string[]> }
-  >();
-  for (const token of tokens) {
-    if (INDEX.test(token)) continue;
-    const conditions = normalSelector(token);
-    if (conditions === undefined || conditions.some(readsChild)) continue;
-    const fields = JSON.stringify(
-      conditions.map(({ prefix, key }) => [prefix, key]),
-    );
-    const values = JSON.stringify(conditions.map(({ value }) => value));
-    const group = groups.get(fields) ?? { conditions, wanted: new Map() };
-    groups.set(fields, group);
-    const spellings = group.wanted.get(values);
-    if (spellings === undefined) group.wanted.set(values, [token]);
-    else spellings.push(token);
-  }
-  return groups.values();
-};
-
-/**
- * The member each selector among `tokens` names alone, found in one pass over
- * the array per set of fields they read, holding only the values they ask for.
- * A selector reading a child's text, which no one field holds, is matched member by member.
- */
 const selectedMembers = (
   items: readonly JsonValue[],
   tokens: Iterable<string>,
   format: string | null | undefined,
 ): ReadonlyMap<string, JsonValue> => {
   const selected = new Map<string, JsonValue>();
-  const listed = [...tokens];
-  for (const token of listed) {
-    const meets = selectorOf(token)?.some(readsChild)
-      ? selectorTest(token, format)
-      : undefined;
-    const matched = meets === undefined ? [] : items.filter(meets);
-    if (matched.length === 1) selected.set(token, matched[0] ?? null);
+  const groups = new Map<
+    string,
+    { conditions: readonly Condition[]; wanted: Map<string, string[]> }
+  >();
+  for (const token of [...tokens]) {
+    if (INDEX.test(token)) continue;
+    const parsed = selectorOf(token);
+    if (parsed === undefined) continue;
+    if (parsed.some(readsChild)) {
+      const matched = items.filter((item) => selects(item, parsed, format));
+      if (matched.length === 1) selected.set(token, matched[0] ?? null);
+      continue;
+    }
+    const conditions = normalSelector(parsed);
+    if (conditions === undefined) continue;
+    const fields = JSON.stringify(
+      conditions.map(({ prefix, key }) => [prefix, key]),
+    );
+    const values = JSON.stringify(conditions.map(({ value }) => value));
+    const group = groups.get(fields) ?? { conditions, wanted: new Map() };
+    groups.set(fields, group);
+    appendToMapList(group.wanted, values, token);
   }
-  for (const { conditions, wanted } of selectorGroups(listed)) {
+  for (const { conditions, wanted } of groups.values()) {
     const found = new Map<string, JsonValue | typeof SHARED>();
     for (const item of items) {
       const values = conditions.map((condition) => fieldOf(item, condition));
@@ -336,26 +281,18 @@ const selectedMembers = (
   return selected;
 };
 
-/**
- * What pointer tokens name in one value by the evaluator's rules: an own key,
- * an index, or the one member a selector among `tokens` matches. The selectors
- * are resolved together up front, so many cost one pass per set of fields they
- * read, and what is kept grows with the tokens, not with the array.
- */
 export const memberLookup = (
   value: JsonValue | undefined,
   tokens: Iterable<string>,
   format: string | null | undefined,
 ): ((token: string) => JsonValue | undefined) => {
   if (!Array.isArray(value))
-    return (token) =>
-      isRecord(value) && Object.hasOwn(value, token) ? value[token] : undefined;
+    return (token) => (isRecord(value) ? own(value, token) : undefined);
   const selected = selectedMembers(value, tokens, format);
   return (token) =>
     INDEX.test(token) ? value[Number(token)] : selected.get(token);
 };
 
-/** The value a pointer names, or undefined when it names none or a selector on its way is unresolved. */
 export const resolvePointer = (
   view: JsonValue | null,
   pointer: string,

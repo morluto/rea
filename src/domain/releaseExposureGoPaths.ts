@@ -1,3 +1,4 @@
+import { appendAll } from "./appendAll.js";
 import type { GoBinary } from "./go/goBinary.js";
 import type { ReleaseExposureNativeImage } from "./releaseExposure.js";
 
@@ -14,56 +15,20 @@ const filesystemPath = (value: string | null | undefined): string | null => {
   return null;
 };
 
-/** Go build settings whose values are flags. */
 const GO_FLAG_SETTING =
   /^(?:CGO_[A-Z]+FLAGS|-asmflags|-gccgoflags|-gcflags|-ldflags)$/u;
-/**
- * `-pgo file` names one profile, so its value is a whole path, or under
- * `-trimpath` the bare file name; `auto` and `off` name no file.
- */
 const goProfilePath = (value: string): string | null =>
   value.length === 0 || value === "auto" || value === "off" ? null : value;
-/**
- * One field as Go's `quoted.Split` reads a flag value: a field that begins with
- * `"` or `'` runs to the matching quote, which it drops; any other field runs to
- * whitespace and keeps every quote in it as a literal character.
- */
-const GO_FLAG_FIELD = /"([^"]*)"|'([^']*)'|[^\s"'][^\s]*/gu;
-/** A path after a flag prefix, whitespace, `=`, or `,`, as in `-isystem/opt/x`. */
+const GO_FLAG_FIELD = /"([^"]*)"|'([^']*)'|[^ \t\r\n"'][^ \t\r\n]*/gu;
 const GO_FLAG_PATH =
-  /(?:^|[\s=,])(?:-(?:idirafter|imacros|include|iprefix|iquote|isysroot|isystem|[BFILT]))?((?:\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\{2}[^\\\s=,]+\\)[^=,]+)/gu;
+  /(?:^|[ \t\r\n=,])(?:-(?:idirafter|imacros|include|iprefix|iquote|isysroot|isystem|[BFILT]))?((?:\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\{2}[^\\ \t\r\n=,]+\\)[^=,]+)/gu;
 
-/**
- * Settings read by a C compiler, where the flags below take a directory or file.
- * Go's own tools reuse those letters: `-ldflags` takes `-B gobuildid` and
- * `-T 0x1000`, so their relative arguments are not paths. The exact field
- * `-I-` is GCC's include barrier, the same as `--include-barrier`, and names
- * no directory.
- */
 const GO_COMPILER_SETTING = /^(?:CGO_[A-Z]+FLAGS|-gccgoflags)$/u;
 const GO_COMPILER_PATH_FLAG =
-  /^(?:-(?:idirafter|imacros|include|iprefix|iquote|isysroot|isystem|[BFLT]|I(?!-$))=?\s*|--sysroot(?:=|\s+|$))(.*)$/su;
-/**
- * Linker options a C compiler forwards through `-Wl,a,b` or `-Xlinker a`. The
- * linker reads its own letters: `-L`, `-T` and `-I` (the ELF interpreter) take
- * a path, `-Bstatic` does not, and `-Ttext=0x400000` and its siblings set a
- * section or segment address. `-rpath` and `-rpath-link` take a runtime or
- * link-time library search directory. `--version-script`, `--dynamic-list` and
- * `--retain-symbols-file` read a file, as `--script` does, and `-Map` writes
- * the linker map to one. `--just-symbols` reads a symbol file; it is the long
- * spelling of `-R`, but only `-R` turns into `-rpath` for a directory.
- * `--sysroot` sets the linker's own sysroot directory, apart from the one the
- * compiler driver reads.
- */
+  /^(?:-(?:idirafter|imacros|include|iprefix|iquote|isysroot|isystem|[BFLT]|I(?!-$))=?[ \t\r\n]*|--sysroot(?:=|[ \t\r\n]+|$)|-fprofile-(?:dir|generate|use)=)(.*)$/su;
 const LINKER_PATH_FLAG =
   /^(?:-(?!T(?:bss|data|text|(?:ldata|rodata|text)-segment)(?:=|$))[ILRT]|-{1,2}(?:dynamic-linker|dynamic-list|just-symbols|library-path|Map|retain-symbols-file|rpath|rpath-link|script|sysroot|version-script)(?==|$))=?(.*)$/su;
 type NativeImageFormat = ReleaseExposureNativeImage["format"];
-/**
- * A runtime search path the image's loader expands, which names no directory
- * on the build host. The ELF loader expands `$ORIGIN/../lib`; dyld expands
- * `@loader_path/Frameworks`. Each token is literal text to the other loader,
- * and the PE loader reads no search list, so it expands neither.
- */
 const DYLD_RUNTIME_TOKEN = /^@(?:executable_path|loader_path|rpath)(?:\/|$)/u;
 const LINKER_RUNTIME_TOKENS: Record<NativeImageFormat, RegExp | null> = {
   elf: /^(?:\$(?:ORIGIN|LIB|PLATFORM)\b|\$\{(?:ORIGIN|LIB|PLATFORM)\})/u,
@@ -71,46 +36,25 @@ const LINKER_RUNTIME_TOKENS: Record<NativeImageFormat, RegExp | null> = {
   "mach-o-universal": DYLD_RUNTIME_TOKEN,
   pe: null,
 };
-/** `-rpath` and `-rpath-link` take a search list, not one directory. */
 const LINKER_SEARCH_LIST_FLAG = /^-{1,2}(?:rpath|rpath-link)(?==|$)/u;
-/**
- * The `:` between search list entries. A `:` after a lone drive letter, as in
- * `C:\lib`, is part of the entry.
- */
-const LINKER_SEARCH_LIST_SEPARATOR = /(?<!(?:^|:)[A-Za-z]):/u;
-/**
- * The options `go tool link -h` documents as taking a directory, path or file,
- * as `-L dir` or `-L=dir`, never attached. `-extld` and `-extar` name
- * programs, so only their rooted values read as paths. `-libgcc` takes a file
- * or the disabling sentinel `none`.
- */
 const GO_LINKER_PATH_FLAG =
   /^-{1,2}(?:I|L|benchmarkprofile|capturehostobjs|cpuprofile|fipso|importcfg|libgcc|memprofile|o|r|tmpdir)(?:=|$)(.*)$/su;
-/** The options `go tool compile -h` documents as taking a directory, path or file. */
 const GO_COMPILE_PATH_FLAG =
   /^-{1,2}(?:D|I|asmhdr|bench|blockprofile|coveragecfg|cpuprofile|embedcfg|importcfg|linkobj|memprofile|mutexprofile|o|pgoprofile|symabis|traceprofile|trimpath)(?:=|\s+|$)(.*)$/su;
-/** `go tool asm` shares `-I`, `-o` and `-trimpath`, but its `-D` defines a symbol. */
 const GO_ASSEMBLE_PATH_FLAG = /^-{1,2}(?:I|o|trimpath)(?:=|\s+|$)(.*)$/su;
 const GO_TOOL_PATH_FLAGS = new Map([
   ["-asmflags", GO_ASSEMBLE_PATH_FLAG],
   ["-gcflags", GO_COMPILE_PATH_FLAG],
   ["-ldflags", GO_LINKER_PATH_FLAG],
 ]);
-/** The one `pattern=` that `go build` allows before a setting's first flag. */
 const GO_PACKAGE_SELECTOR = /^[^\s=-][^\s=]*=(?=-)/u;
-/**
- * `go tool link -extldflags` passes its value, split like any Go flag value, to
- * the external linker, which Go runs through the C compiler driver.
- */
 const GO_EXTERNAL_LINKER_FLAGS = /^-{1,2}extldflags(?:=(.*))?$/su;
 
-/** Fields in one value, without their delimiting quotes. */
 const goFields = (value: string): string[] =>
   [...value.matchAll(GO_FLAG_FIELD)].map(
     ([field, double, single]) => double ?? single ?? field,
   );
 
-/** Rooted paths in flags, with their `=` and `,` structure kept. */
 const flagPaths = (flags: string[]): string[] =>
   flags.flatMap((flag) =>
     [...flag.matchAll(GO_FLAG_PATH)].flatMap(([, path]) =>
@@ -118,7 +62,9 @@ const flagPaths = (flags: string[]): string[] =>
     ),
   );
 
-/** Consume each normalized linker option and its operand exactly once. */
+const attachedOperand = (flag: string, attached: string): string | undefined =>
+  attached.length > 0 || flag.endsWith("=") ? attached : undefined;
+
 const linkerPaths = (
   flags: string[],
   format: NativeImageFormat,
@@ -135,14 +81,10 @@ const linkerPaths = (
       remaining.push(flag);
       continue;
     }
-    const next = flags[index + 1];
-    const fromNext =
-      attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-    const argument = fromNext ? next : attached;
-    if (fromNext) index += 1;
-    if (argument.length === 0) continue;
+    const argument = attachedOperand(flag, attached) ?? flags[++index];
+    if (!argument) continue;
     if (LINKER_SEARCH_LIST_FLAG.test(flag)) {
-      searchPaths.push(...searchListEntries(argument, format));
+      appendAll(searchPaths, searchListEntries(argument, format));
       continue;
     }
     if (
@@ -159,33 +101,34 @@ const linkerPaths = (
   return { paths, searchPaths, remaining };
 };
 
-/**
- * `-trimpath` takes `prefix=replacement` rewrites separated by `;`, so its
- * rooted value is read by `flagPaths` with that structure kept.
- */
-const GO_PATH_LIST_FLAG = /^-{1,2}trimpath(?:=|\s+|$)/u;
-/**
- * `go tool link -r` sets the dynamic linker search path, `dir1:dir2:...`, so
- * it is read entry by entry like a forwarded `-rpath`.
- */
+const GO_TRIMPATH_FLAG = /^-{1,2}trimpath(?:=|\s+|$)/u;
+
+const trimpathPaths = (value: string): string[] => {
+  const paths: string[] = [];
+  for (const rewrite of value.split(";")) {
+    const arrow = rewrite.lastIndexOf("=>");
+    const prefix = arrow < 0 ? rewrite : rewrite.slice(0, arrow);
+    if (prefix.length === 0) continue;
+    paths.push(prefix);
+    if (arrow < 0) continue;
+    const replacement = filesystemPath(rewrite.slice(arrow + 2));
+    if (replacement !== null) paths.push(replacement);
+  }
+  return paths;
+};
+
 const GO_LINKER_SEARCH_LIST_FLAG = /^-{1,2}r(?:=|\s+|$)/u;
 
-/**
- * A runtime search list's build-host entries. Only the ELF loader splits a
- * list at `:`; dyld reads each argument as one directory. An entry the image's
- * loader expands, such as `$ORIGIN` on ELF, drops only itself.
- */
 const searchListEntries = (
   list: string,
   format: NativeImageFormat,
 ): string[] => {
   const token = LINKER_RUNTIME_TOKENS[format];
-  return (
-    format === "elf" ? list.split(LINKER_SEARCH_LIST_SEPARATOR) : [list]
-  ).filter((entry) => entry.length > 0 && token?.test(entry) !== true);
+  return (format === "elf" ? list.split(":") : [list]).filter(
+    (entry) => entry.length > 0 && token?.test(entry) !== true,
+  );
 };
 
-/** Consume compiler operands before interpreting any remaining forwarding syntax. */
 const splitForwardedLinkerFlags = (
   flags: string[],
 ): { compiler: string[]; linker: string[]; paths: string[] } => {
@@ -197,36 +140,22 @@ const splitForwardedLinkerFlags = (
     if (flag === undefined) continue;
     const attached = GO_COMPILER_PATH_FLAG.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = flags[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (argument.length > 0) paths.push(argument);
-      if (fromNext) index += 1;
+      const argument = attachedOperand(flag, attached) ?? flags[++index];
+      if (argument) paths.push(argument);
     } else if (flag === "-Xlinker" && flags[index + 1] !== undefined) {
       const forwarded = flags[index + 1];
       if (forwarded !== undefined) linker.push(forwarded);
       index += 1;
     } else if (flag.startsWith("-Wl,"))
-      linker.push(...flag.slice(4).split(","));
+      appendAll(linker, flag.slice(4).split(","));
     else compiler.push(flag);
   }
   return { compiler, linker, paths };
 };
 
-/**
- * Options whose separate argument is a dyld install name or path, which may
- * start with a runtime token such as `@rpath`: `-install_name @rpath/libx.dylib`.
- */
 const LINKER_DYLD_VALUE_FLAG =
   /^-{1,2}(?:dylib_file|dylib_install_name|install_name|rpath)$/u;
 
-/**
- * Each `@FILE` response file the compiler driver or linker reads options from,
- * named in its own argument and never opened here. An argument after an option
- * that takes one is that option's value, as is a dyld runtime token after
- * `-install_name`; a standalone `@rpath/x.rsp` is still a response file.
- */
 const responseFilePaths = (args: string[], pathFlag: RegExp): string[] =>
   args.flatMap((arg, index) => {
     if (!arg.startsWith("@")) return [];
@@ -240,15 +169,6 @@ const responseFilePaths = (args: string[], pathFlag: RegExp): string[] =>
       : [path];
   });
 
-/**
- * Rooted and relative paths in flags a C compiler driver reads. A forwarded
- * search list is read entry by entry, so an entry the image's loader expands,
- * such as `$ORIGIN` on ELF, drops only itself. Only a search list is loader-expanded: the
- * argument of `-T`, `-L` or `-I` is a literal path even when it reads `$ORIGIN`.
- * Only the ELF linker splits a search list at `:`. The Mach-O linker stores
- * each `-rpath` argument as one directory, so `@loader_path/lib:extra` is one
- * loader-relative entry.
- */
 const compilerPaths = (
   value: string,
   format: NativeImageFormat,
@@ -268,37 +188,24 @@ const compilerPaths = (
   ];
 };
 
-/** Interpret a consumed Go path operand without treating its bytes as more flags. */
 const goToolOperandPaths = (
   flag: string,
   argument: string,
   pathFlag: RegExp | undefined,
   format: NativeImageFormat,
-): { paths: string[]; remaining: string[] } => {
+): string[] => {
   if (
-    argument.length === 0 ||
-    (pathFlag === GO_LINKER_PATH_FLAG &&
-      /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
-      argument === "none")
+    pathFlag === GO_LINKER_PATH_FLAG &&
+    /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
+    argument === "none"
   )
-    return { paths: [], remaining: [] };
-  if (GO_PATH_LIST_FLAG.test(flag))
-    return {
-      paths: filesystemPath(argument) === null ? [argument] : [],
-      remaining: [argument],
-    };
-  return {
-    paths: GO_LINKER_SEARCH_LIST_FLAG.test(flag)
-      ? searchListEntries(argument, format)
-      : [argument],
-    remaining: [],
-  };
+    return [];
+  if (GO_TRIMPATH_FLAG.test(flag)) return trimpathPaths(argument);
+  return GO_LINKER_SEARCH_LIST_FLAG.test(flag)
+    ? searchListEntries(argument, format)
+    : [argument];
 };
 
-/**
- * Paths in a flag setting. Each `-extldflags` value is read only as the
- * external linker splits it, so a path quoted inside it is read whole.
- */
 const goSettingPaths = (
   key: string,
   value: string,
@@ -318,14 +225,9 @@ const goSettingPaths = (
     const flag = index === 0 ? field.replace(GO_PACKAGE_SELECTOR, "") : field;
     const attached = pathFlag?.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = fields[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (fromNext) index += 1;
-      const operand = goToolOperandPaths(flag, argument, pathFlag, format);
-      paths.push(...operand.paths);
-      remaining.push(...operand.remaining);
+      const argument = attachedOperand(flag, attached) ?? fields[++index];
+      if (argument)
+        appendAll(paths, goToolOperandPaths(flag, argument, pathFlag, format));
       continue;
     }
     const externalFlags = GO_EXTERNAL_LINKER_FLAGS.exec(flag);

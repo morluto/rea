@@ -1,4 +1,5 @@
-/** Known CPython source-format identity, independent of decoder coverage. */
+import { BinaryReader } from "../binaryContainer.js";
+
 export interface PythonBytecodeIdentity {
   readonly pythonVersion: string;
   readonly headerBytes: 12 | 16;
@@ -14,7 +15,6 @@ const identities = (
 const range = (start: number, end: number): readonly number[] =>
   Array.from({ length: end - start + 1 }, (_, offset) => start + offset);
 
-/** Pinned identities include archive reconstruction and standalone decoder inputs. */
 const PYTHON_BYTECODE_IDENTITIES: ReadonlyMap<number, PythonBytecodeIdentity> =
   new Map([
     ...identities([3390, 3391], "3.7", 12),
@@ -26,7 +26,6 @@ const PYTHON_BYTECODE_IDENTITIES: ReadonlyMap<number, PythonBytecodeIdentity> =
     ...identities(range(3500, 3531), "3.12"),
     ...identities(range(3550, 3571), "3.13"),
     ...identities([3627], "3.14"),
-    // Reported against Python 3.15, the default `python3` on current Homebrew.
     ...identities([3666], "3.15"),
   ]);
 
@@ -55,7 +54,6 @@ export type PythonBytecodePrefix =
       readonly identity: PythonBytecodeIdentity | null;
     };
 
-/** Borrow the source prefix; a CR LF trailer establishes framing even for unknown magic. */
 export const observePythonBytecodePrefix = (
   bytes: Uint8Array,
 ): PythonBytecodePrefix => {
@@ -63,11 +61,7 @@ export const observePythonBytecodePrefix = (
   const magic =
     prefix.byteLength < 2
       ? null
-      : new DataView(
-          prefix.buffer,
-          prefix.byteOffset,
-          prefix.byteLength,
-        ).getUint16(0, true);
+      : BinaryReader.fromView(prefix, true, "python-bytecode").u16(0);
   if (prefix.byteLength < 4 || magic === null)
     return { state: "incomplete", prefix, magic, identity: null };
   if (prefix[2] !== 0x0d || prefix[3] !== 0x0a)

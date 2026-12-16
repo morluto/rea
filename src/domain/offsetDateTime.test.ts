@@ -1,3 +1,4 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -46,6 +47,7 @@ const ACCEPTED: readonly (readonly [string, string])[] = [
   ["a zero offset written negatively", "2026-10-09T04:00:00-00:00"],
   ["omitted seconds", "2026-10-09T04:00Z"],
   ["fractional seconds", "2026-10-09T04:00:00.123Z"],
+  ["long fractional UTC seconds", "2026-10-09T04:00:00.1234567890123456789Z"],
   [
     "long fractional seconds with an offset",
     "2026-10-09T04:00:00.123456+05:30",
@@ -64,6 +66,8 @@ const REJECTED: readonly (readonly [string, string])[] = [
   ["an hour above twenty-three", "2026-10-09T24:00:00Z"],
   ["an offset hour above twenty-three", "2026-10-09T04:00:00+24:00"],
   ["a missing offset", "2026-10-09T04:00:00"],
+  ["omitted seconds and offset", "2026-10-09T04:00"],
+  ["a fraction without seconds", "2026-10-09T04:00.5Z"],
   ["a lowercase offset designator", "2026-10-09T04:00:00z"],
   ["a repeated offset designator", "2026-10-09T04:00:00ZZ"],
   ["a basic-format timestamp", "20261009T040000Z"],
@@ -85,10 +89,15 @@ describe("offset datetime schema", () => {
 });
 
 describe("UTC datetime schema", () => {
+  const validateAdvertised = new Ajv2020().compile(
+    z.toJSONSchema(utcDateTimeSchema, { target: "draft-2020-12" }),
+  );
+
   it.each(ACCEPTED.filter(([, value]) => value.endsWith("Z")))(
     "preserves %s without rewriting the source value",
     (_label, value) => {
       expect(utcDateTimeSchema.parse(value)).toBe(value);
+      expect(validateAdvertised(value)).toBe(true);
     },
   );
 
@@ -101,6 +110,7 @@ describe("UTC datetime schema", () => {
     ] as const,
   ])("rejects %s", (_label, value) => {
     expect(utcDateTimeSchema.safeParse(value).success).toBe(false);
+    expect(validateAdvertised(value)).toBe(false);
   });
 });
 
@@ -122,6 +132,13 @@ describe.each([
 });
 
 describe("recorded datetime facts", () => {
+  const spelling = (
+    separator: "T" | " ",
+    secondsPresent: boolean,
+    fractionDigits: number,
+    zone: string,
+  ) => ({ separator, secondsPresent, fractionDigits, zone });
+
   const epochSecond = Date.UTC(2026, 9, 20, 9) / 1000;
 
   it.each<{
@@ -132,96 +149,56 @@ describe("recorded datetime facts", () => {
       text: "2026-10-20T09:00:00.000100Z",
       expected: {
         instant: { epochSecond, fraction: "0001" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 6,
-          zone: "Z",
-        },
+        spelling: spelling("T", true, 6, "Z"),
       },
     },
     {
       text: "2026-10-20 10:00:00.000100+0100",
       expected: {
         instant: { epochSecond, fraction: "0001" },
-        spelling: {
-          separator: " ",
-          secondsPresent: true,
-          fractionDigits: 6,
-          zone: "+0100",
-        },
+        spelling: spelling(" ", true, 6, "+0100"),
       },
     },
     {
       text: "2026-10-20T09:00:00.0000000002",
       expected: {
         instant: { epochSecond, fraction: "0000000002" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 10,
-          zone: "",
-        },
+        spelling: spelling("T", true, 10, ""),
       },
     },
     {
       text: "2026-10-20T08:30:00.1234567890123456789000-00:30",
       expected: {
         instant: { epochSecond, fraction: "1234567890123456789" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 22,
-          zone: "-00:30",
-        },
+        spelling: spelling("T", true, 22, "-00:30"),
       },
     },
     {
       text: "2026-10-20T09:00-00:00",
       expected: {
         instant: { epochSecond, fraction: "" },
-        spelling: {
-          separator: "T",
-          secondsPresent: false,
-          fractionDigits: 0,
-          zone: "-00:00",
-        },
+        spelling: spelling("T", false, 0, "-00:00"),
       },
     },
     {
       text: "2026-10-20 10:00+0100",
       expected: {
         instant: { epochSecond, fraction: "" },
-        spelling: {
-          separator: " ",
-          secondsPresent: false,
-          fractionDigits: 0,
-          zone: "+0100",
-        },
+        spelling: spelling(" ", false, 0, "+0100"),
       },
     },
     {
       text: "0001-01-01T01:00:00.0000000002+0100",
       expected: {
         instant: { epochSecond: -62_135_596_800, fraction: "0000000002" },
-        spelling: {
-          separator: "T",
-          secondsPresent: true,
-          fractionDigits: 10,
-          zone: "+0100",
-        },
+        spelling: spelling("T", true, 10, "+0100"),
       },
     },
     {
       text: "0000-02-29 00:00:00.000Z",
       expected: {
         instant: { epochSecond: -62_162_121_600, fraction: "" },
-        spelling: {
-          separator: " ",
-          secondsPresent: true,
-          fractionDigits: 3,
-          zone: "Z",
-        },
+        spelling: spelling(" ", true, 3, "Z"),
       },
     },
   ])(

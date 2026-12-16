@@ -1,13 +1,12 @@
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import { AnalysisTargetFailureError } from "../analysisErrorCore.js";
+import type { TargetFailureOf } from "../targetFailure.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
 
-/** Header facts admitted before an unsupported table layout was identified. */
 export interface ManagedMetadataHeaderFacts {
   readonly version: string;
   readonly streamNames: readonly string[];
 }
 
-/** Bounded format or applicability failure retained as managed coverage. */
 export class ManagedReaderFailure extends Error {
   readonly metadataHeader: ManagedMetadataHeaderFacts | null;
 
@@ -22,33 +21,53 @@ export class ManagedReaderFailure extends Error {
   }
 }
 
-/** A resource or unsupported layout leaves metadata unknown, not malformed. */
+export class ManagedHeapAmbiguityFailure extends ManagedReaderFailure {}
+
+export const isManagedCoverageGap = (code: ManagedParseIssue["code"]) =>
+  code === "unsupported-metadata" || code === "unsupported-signature";
+
+/** The ParseFailure format of a managed PE/CLI image and its ECMA-335 metadata. */
+export const MANAGED_PE_CLI_FORMAT = "pe-cli";
+
+export const managedIssueTargetFailure = ({
+  code,
+  scope,
+  offset,
+  detail,
+}: ManagedParseIssue):
+  | TargetFailureOf<"malformed" | "unsupported">
+  | undefined => {
+  if (code === "resource-limit") return undefined;
+  const facts = {
+    format: MANAGED_PE_CLI_FORMAT,
+    detail,
+    field: scope,
+    ...(offset === null ? {} : { offset }),
+  };
+  return isManagedCoverageGap(code)
+    ? { kind: "unsupported", ...facts, undecodedContent: true }
+    : { kind: "malformed", ...facts };
+};
+
 export const managedMetadataFailureStatus = (
   issue: ManagedParseIssue,
 ): "partial" | "malformed" =>
-  issue.code === "resource-limit" || issue.code === "unsupported-metadata"
-    ? "partial"
-    : "malformed";
+  managedIssueTargetFailure(issue)?.kind === "malformed"
+    ? "malformed"
+    : "partial";
 
-/** Malformed selected metadata is input failure for every inspection workflow. */
-export const managedInspectionInputFailure = (
+export const managedInspectionTargetFailure = (
   operation: string,
   path: string,
   cause: unknown,
-  inputField: "path" | "leftPath" | "rightPath" = "path",
-): AnalysisInputError | undefined =>
-  cause instanceof ManagedReaderFailure &&
-  managedMetadataFailureStatus(cause.issue) === "malformed"
-    ? new AnalysisInputError(operation, { cause }, [
-        {
-          path: [inputField],
-          reason: "invalid_format",
-          message: `Selected artifact ${path}: ${cause.issue.detail}`,
-        },
-      ])
-    : undefined;
+): AnalysisTargetFailureError | undefined => {
+  if (!(cause instanceof ManagedReaderFailure)) return undefined;
+  const failure = managedIssueTargetFailure(cause.issue);
+  return failure === undefined
+    ? undefined
+    : new AnalysisTargetFailureError(operation, path, failure, { cause });
+};
 
-/** Construct a typed managed parse failure at an exact byte location. */
 export const managedFailure = (
   code: ManagedParseIssue["code"],
   scope: string,
@@ -57,7 +76,20 @@ export const managedFailure = (
 ): ManagedReaderFailure =>
   new ManagedReaderFailure({ code, scope, offset, detail });
 
-/** Retain one malformed item's location while allowing independent items to be read. */
+export const retainManagedValueFailure = (
+  cause: unknown,
+  issues: ManagedParseIssue[],
+): ManagedReaderFailure => {
+  if (
+    !(cause instanceof ManagedReaderFailure) ||
+    cause.issue.code === "resource-limit" ||
+    cause.issue.code === "unsupported-metadata"
+  )
+    throw cause;
+  if (!(cause instanceof ManagedHeapAmbiguityFailure)) issues.push(cause.issue);
+  return cause;
+};
+
 export const readManagedValue = <Value>(
   operation: () => Value,
   issues: ManagedParseIssue[],
@@ -65,27 +97,17 @@ export const readManagedValue = <Value>(
   try {
     return operation();
   } catch (cause: unknown) {
-    if (
-      !(cause instanceof ManagedReaderFailure) ||
-      managedMetadataFailureStatus(cause.issue) === "partial"
-    )
-      throw cause;
-    issues.push(cause.issue);
+    retainManagedValueFailure(cause, issues);
     return undefined;
   }
 };
 
-/** Preserve issue order while collapsing the same malformed producer fact across facets. */
 export const uniqueManagedParseIssues = (
   issues: readonly ManagedParseIssue[],
 ): readonly ManagedParseIssue[] => [
   ...new Map(issues.map((issue) => [JSON.stringify(issue), issue])).values(),
 ];
 
-/**
- * Append issue lists one issue at a time. Spreading a list into `push` passes
- * one argument per issue, which overflows the stack on large malformed inputs.
- */
 export const appendManagedParseIssues = (
   issues: ManagedParseIssue[],
   ...found: readonly (readonly ManagedParseIssue[])[]

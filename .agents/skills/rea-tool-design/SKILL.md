@@ -37,6 +37,35 @@ For a design request, return the proposed boundary, input/result shape, Evidence
 semantics, nearest alternative, and verification approach. Implement when
 requested, preserving the user's scope and existing authorization.
 
+When adding or revising contracts and services:
+
+- Judge a tool by what clients receive: the served `tools/list` after compact
+  presentation, not the canonical contract. A rule the served schema drops must
+  appear in the tool's advertised guidance, and parity tests run against the
+  served listing ([implement and evaluate](../../../docs/development/tool-design.md#implement-and-evaluate)).
+- Declare any prerequisite, such as an open target or session, in the
+  contract's availability so the listing, `binary_session` and the refusal
+  agree ([descriptions](../../../docs/development/tool-design.md#write-descriptions-for-selection-and-a-valid-first-call)).
+- Have the producer supply each refusal's remediation and retry semantics;
+  shared projection formats them and never fills them in
+  ([recovery](../../../docs/development/tool-design.md#design-recovery-around-the-failure)).
+
+- Check high-cardinality discovery and graph tools for optional per-call
+  pagination (`limit`/`offset`) or traversal bounds (`max_depth`/`max_nodes`)
+  that stop producer work early when supplied, preserve unpaged behavior
+  when omitted, and report `partial` coverage with explicit
+  continuation facts when truncated.
+- Keep input schemas flat (avoid redundant root unions whose branches share
+  identical fields) so compact advertised schemas stay `inline`; refresh
+  advertised schemas (`npm run verify:advertised-schemas -- --update-summary`)
+  and run `npm run docs:check` after contract changes.
+- Reuse shared application runners (`executeArtifactInspection`,
+  `executeProviderOperation`, `executeRetainedSummaryOperation`) instead of
+  adding pass-through wrapper services, and migrate callers directly with zero
+  re-export shims (grep `stryker*.config.mjs`, `scripts/ci/scopes.mjs`, and
+  `tests/boundary/cli/cliStartupImports.test.ts` whenever moving or deleting
+  files).
+
 For implementation or verification, consult [testing](../../../docs/development/testing.md)
 for the affected consumer and provider lanes, and
 [contributing](../../../CONTRIBUTING.md) for generated-file ownership. Read

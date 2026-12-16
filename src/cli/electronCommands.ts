@@ -1,3 +1,4 @@
+import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
 import type { CliInstance } from "./types.js";
@@ -7,11 +8,10 @@ import { ELECTRON_TOOL_CONTRACTS } from "../contracts/javascript/electronToolCon
 import { contractNamed } from "./contractCliDescription.js";
 import {
   admittedContractInput,
-  inspectWithService,
   registerContractCommand,
-  registerContractDocumentCommand,
   type ContractCommandContext,
 } from "./contractCommand.js";
+import { inspectWithService } from "./contractCommandRunners.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { Result } from "../domain/result.js";
@@ -19,13 +19,8 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 
-import { createElectronFuseService } from "../composition/electronFuses.js";
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 
-import {
-  javaScriptApplicationCliProjection,
-  runJavaScriptApplicationCommand,
-} from "./javascriptApplicationAnalysis.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { ElectronActiveObservationPort } from "../ports/javascript/ElectronActiveObservationPort.js";
 import {
@@ -33,7 +28,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Register CLI equivalents of the Electron MCP tools. */
 export const registerElectronCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -47,8 +41,6 @@ export const registerElectronCommands = (
   registerElectronObservationCommands(cli, logger, environment);
   registerElectronFuseCommand(cli, logger);
   registerElectronActiveCommand(cli, logger, environment, options);
-  registerJavaScriptApplicationCommand(cli, logger, environment);
-  registerJavaScriptRuntimeReconciliationCommand(cli, logger);
 };
 
 const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
@@ -69,7 +61,10 @@ const registerElectronFuseCommand = (cli: CliInstance, logger: Logger): void =>
       },
     },
     inspectWithService(
-      createElectronFuseService,
+      async () =>
+        (
+          await import("../composition/electronFuses.js")
+        ).createElectronFuseService(),
       ELECTRON_FUSE_PROVIDER_IDENTITY.id,
     ),
   );
@@ -128,7 +123,7 @@ const registerElectronActiveCommand = (
   );
 };
 
-const registerJavaScriptRuntimeReconciliationCommand = (
+export const registerJavaScriptRuntimeReconciliationCommand = (
   cli: CliInstance,
   logger: Logger,
 ): void =>
@@ -242,10 +237,6 @@ const electronEndpoint = {
   description: "Literal-loopback Electron CDP endpoint",
 };
 
-/**
- * Admit the contract input, then observe through a disposable Electron
- * provider whose close the command awaits.
- */
 const observeElectron =
   <Schema extends z.ZodType>(
     environment: Readonly<Record<string, string | undefined>>,
@@ -275,28 +266,6 @@ const observeElectron =
       context.signal,
     ).then(projectCliAnalysisResult);
   };
-
-const registerJavaScriptApplicationCommand = (
-  cli: CliInstance,
-  logger: Logger,
-  environment: Readonly<Record<string, string | undefined>>,
-): void => {
-  registerContractCommand(
-    cli as CliInstance,
-    logger,
-    contractNamed(ELECTRON_TOOL_CONTRACTS, "analyze_javascript_application"),
-    {
-      description:
-        "Statically reconstruct a local JavaScript/Electron application",
-      ...javaScriptApplicationCliProjection(
-        "ASAR or extracted application path",
-      ),
-      evidenceDelivery: true,
-      viewDelivery: { invalidJson: "view must be valid JSON" },
-    },
-    runJavaScriptApplicationCommand(environment),
-  );
-};
 
 const createCliElectronObservationProvider = async (
   environment: Readonly<Record<string, string | undefined>>,

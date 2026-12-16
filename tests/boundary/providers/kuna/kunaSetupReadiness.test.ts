@@ -34,7 +34,6 @@ test.each([
       REA_KUNA_COMMAND: command,
       REA_KUNA_CACHE_DIR: cachePath,
     });
-    // Readiness is runtime's admission; the cache is a health check beside it.
     expect(inspection.available).toBe(true);
     expect(inspection.checks[0]).toMatchObject({
       name: "installation",
@@ -67,7 +66,7 @@ test.each([
             code: null,
             detail: "Ghidra installation passed its required checks.",
             remediation: null,
-            classification: "config_drift",
+            classification: "healthy",
           },
         ],
       },

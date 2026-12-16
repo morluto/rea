@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import {
   malformedInput,
   truncatedInput,
@@ -9,44 +10,49 @@ import {
   machoDependencyCommand,
   readMachoDylibCommandFacts,
 } from "./machoDylibCommand.js";
-import { readMachoSectionHeader } from "./machoSectionHeader.js";
+import {
+  machoSectionHeaderSize,
+  readMachoSectionHeader,
+} from "./machoSectionHeader.js";
 import {
   admitMachoSegmentMapping,
+  machoSegmentSectionTableFits,
   readMachoSegmentHeader,
 } from "./machoSegmentHeader.js";
 import {
   MachoLoadCommandCursor,
+  readMachoDyldInfoCommand,
+  readMachoLinkeditDataCommand,
+  machoCommandTableIssue,
   readMachoLoadCommandDeclarations,
 } from "./machoLoadCommands.js";
 import {
   BinaryFormatFailure,
   createFileMappingIndex,
+  isBinaryStringReadLimit,
 } from "../binaryContainer.js";
 
 import type { FixupCommands } from "./appleMachoFixups.js";
 import { decodeMachoFixedName, decodeMachoName } from "./appleMachoNames.js";
 import type { SelectedNativeImage } from "./machoSliceSelection.js";
 
-/** One mapped Mach-O segment with file-backed VA range. */
 export interface Segment {
   address: bigint;
+  declaredAddress?: bigint;
   size: bigint;
   offset: number;
   executable: boolean;
 }
 
-/** Named Mach-O section within a loaded segment. */
 export interface Section {
   name: string;
   address: bigint;
   size: number;
 }
 
-/** Parsed little-endian 64-bit Mach-O layout for the selected architecture slice. */
 export interface MachoLayout {
   segments: Segment[];
   sections: Section[];
-  /** CPU identity and exact byte range selected from this source artifact. */
   selectedImage: {
     readonly container: "thin" | "fat";
     readonly offset: number;
@@ -55,20 +61,14 @@ export interface MachoLayout {
     readonly cpuSubtype: number;
     readonly containerTableSha256: string | null;
   };
-  /** Fixup load commands and dependent dylibs of the selected slice. */
   fixups: FixupCommands;
-  /** VM address of the segment that maps file offset 0 (the preferred load address). */
   baseAddress: bigint;
-  /** Map a virtual address range onto a file offset within the selected slice. */
   offset(address: bigint, size?: number): number;
+  readCString(address: bigint, maximumBytes?: number): Buffer;
 }
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
-/**
- * Parse segments/sections of the little-endian 64-bit image `selectMachoSlice`
- * selected from `bytes`; the selection owns slice choice and CPU admission.
- */
 export const parseMachoLayout = (
   bytes: Buffer,
   selected: SelectedNativeImage,
@@ -89,8 +89,6 @@ export const parseMachoLayout = (
   if (declarations.value === null) {
     if (selectedBytes.length < 32)
       throw truncatedInput("macho", "Truncated Mach-O header");
-    // No Mach-O magic this reader knows: an unsupported header, and not a
-    // recognized class with a metadata capability limit.
     throw unsupportedInput(
       "macho",
       "Only little-endian 64-bit Mach-O metadata is supported",
@@ -123,9 +121,14 @@ export const parseMachoLayout = (
         undecodedContent: true,
       },
     );
-  const commandEnd = slice + table.headerSize + table.commandBytes;
-  if (commandEnd > sliceEnd)
-    throw malformedInput("macho", "Malformed Mach-O command bounds");
+  const issue = machoCommandTableIssue(table, selectedBytes.length);
+  if (issue !== null)
+    throw malformedInput(
+      "macho",
+      issue.kind === "extent"
+        ? "Malformed Mach-O command bounds"
+        : issue.message,
+    );
   const state: LayoutState = {
     slice,
     sliceEnd,
@@ -166,13 +169,34 @@ export const parseMachoLayout = (
     try {
       return mappings.offset(address, size);
     } catch (cause) {
-      // Metadata consumers retain partial facts when a pointer is unavailable.
-      // Mapping interpretation belongs to the shared image reader, including
-      // aliases that only overlap part of the span.
       if (!(cause instanceof BinaryFormatFailure)) throw cause;
       throw malformedInput(
         "macho",
         `Unmapped or ambiguous metadata pointer ${hex(address)}`,
+        { cause },
+      );
+    }
+  };
+  const readCString = (address: bigint, maximumBytes?: number): Buffer => {
+    offset(address);
+    const sliceBytes = sliceEnd - slice;
+    const callerBound = maximumBytes !== undefined && maximumBytes < sliceBytes;
+    try {
+      return mappings.readCString(
+        bytes,
+        address,
+        callerBound ? maximumBytes : sliceBytes,
+      );
+    } catch (cause) {
+      if (callerBound && isBinaryStringReadLimit(cause)) throw cause;
+      if (
+        !(cause instanceof BinaryFormatFailure) &&
+        !isBinaryStringReadLimit(cause)
+      )
+        throw cause;
+      throw malformedInput(
+        "macho",
+        `Unterminated or unmapped metadata string ${hex(address)}`,
         { cause },
       );
     }
@@ -189,12 +213,12 @@ export const parseMachoLayout = (
       containerTableSha256: fat?.container_table_sha256 ?? null,
     },
     offset,
+    readCString,
     fixups: { chained, binds, rebases, dylibs },
     baseAddress: state.baseAddress ?? 0n,
   };
 };
 
-/** Load commands and fixup ranges collected while walking one slice. */
 interface LayoutState {
   readonly slice: number;
   readonly sliceEnd: number;
@@ -206,19 +230,16 @@ interface LayoutState {
   readonly binds: FixupCommands["binds"][number][];
   readonly rebases: FixupCommands["rebases"][number][];
   chained: FixupCommands["chained"];
-  /** Whether an LC_DYLD_INFO or LC_DYLD_INFO_ONLY command was read. */
   dyldInfo: boolean;
   baseAddress: bigint | undefined;
 }
 
-/** One load command header inside the selected slice. */
 interface LoadCommand {
   readonly cursor: number;
   readonly kind: number;
   readonly size: number;
 }
 
-/** Record an `LC_SEGMENT_64` and its section table. */
 const collectSegment = (
   bytes: Buffer,
   { cursor, size }: LoadCommand,
@@ -232,7 +253,6 @@ const collectSegment = (
   if (!parsed.ok) throw truncatedInput("macho", "Truncated segment command");
   const {
     address,
-    memorySize,
     nameBytes,
     fileSize,
     fileOffset,
@@ -242,39 +262,34 @@ const collectSegment = (
   } = parsed.value;
   const admitted = admitMachoSegmentMapping(parsed.value, 64);
   if (!admitted.ok) throw malformedInput("macho", admitted.error.message);
+  const { unmapped, fileAddress, zeroFill } = admitted.value;
   if (fileOffset + fileSize > BigInt(state.sliceEnd - state.slice))
     throw malformedInput("macho", "Segment file range exceeds target bytes");
   const name = decodeMachoFixedName(nameBytes);
   state.segments.push({
-    address,
+    address: fileAddress,
+    ...(fileAddress === address ? {} : { declaredAddress: address }),
     size: fileSize,
     offset: state.slice + Number(fileOffset),
     executable: (protection & 4) !== 0,
   });
-  if (!admitted.value.unmapped && name !== "__PAGEZERO")
+  if (!unmapped && name !== "__PAGEZERO")
     state.mappings.push({
-      address,
+      address: fileAddress,
       size: Number(fileSize),
       offset: state.slice + Number(fileOffset),
     });
-  if (memorySize > fileSize && name !== "__PAGEZERO")
-    state.zeroFills.push({
-      address: address + fileSize,
-      size: memorySize - fileSize,
-    });
-  if (
-    !admitted.value.unmapped &&
-    name !== "__PAGEZERO" &&
-    fileOffset === 0n &&
-    fileSize > 0n
-  )
-    state.baseAddress ??= address;
-  if (headerSize + count * 80 > size)
+  if (zeroFill !== null && name !== "__PAGEZERO")
+    state.zeroFills.push(zeroFill);
+  if (!unmapped && name !== "__PAGEZERO" && fileOffset === 0n && fileSize > 0n)
+    state.baseAddress ??= fileAddress;
+  if (!machoSegmentSectionTableFits(parsed.value, size, true))
     throw truncatedInput("macho", "Truncated section table");
+  const sectionWidth = machoSectionHeaderSize(true);
   for (let section = 0; section < count; section++) {
-    const position = cursor + headerSize + section * 80;
+    const position = cursor + headerSize + section * sectionWidth;
     const parsedSection = readMachoSectionHeader(
-      bytes.subarray(position, position + 80),
+      bytes.subarray(position, position + sectionWidth),
       true,
       true,
     );
@@ -291,51 +306,58 @@ const collectSegment = (
   }
 };
 
-/** Record fixup data ranges and dylib install names from one load command. */
 const collectFixupCommand = (
   bytes: Buffer,
   { cursor, kind, size }: LoadCommand,
   state: LayoutState,
 ): void => {
-  const range = (at: number): { offset: number; size: number } => {
-    const offset = state.slice + bytes.readUInt32LE(at);
-    const length = bytes.readUInt32LE(at + 4);
+  const range = (relativeOffset: number, length: number) => {
+    const offset = state.slice + relativeOffset;
     if (offset + length > state.sliceEnd)
       throw malformedInput("macho", "Fixup data exceeds the Mach-O slice");
     return { offset, size: length };
   };
-  // An image has one fixup table of each kind; with a repeat, neither table
-  // is the image's, so the slice is refused rather than read by position.
   if (kind === LC.DYLD_CHAINED_FIXUPS) {
-    if (size < 16)
+    const data = readMachoLinkeditDataCommand(
+      kind,
+      bytes.subarray(cursor, cursor + size),
+      true,
+    );
+    if (data === null)
       throw truncatedInput("macho", "Truncated chained-fixups command");
     if (state.chained !== null)
       throw malformedInput(
         "macho",
         "Mach-O slice declares more than one LC_DYLD_CHAINED_FIXUPS command",
       );
-    state.chained = range(cursor + 8);
+    state.chained = range(data.dataOffset, data.dataSize);
   } else if (kind === LC.DYLD_INFO || kind === LC.DYLD_INFO_ONLY) {
-    if (size < 48) throw truncatedInput("macho", "Truncated dyld-info command");
+    const fields = readMachoDyldInfoCommand(
+      bytes.subarray(cursor, cursor + size),
+      true,
+    );
+    if (fields === null)
+      throw truncatedInput("macho", "Truncated dyld-info command");
     if (state.dyldInfo)
       throw malformedInput(
         "macho",
         "Mach-O slice declares more than one LC_DYLD_INFO or LC_DYLD_INFO_ONLY command",
       );
     state.dyldInfo = true;
-    const rebase = range(cursor + 8);
+    const rebase = range(fields.rebase_off, fields.rebase_size);
     if (rebase.size > 0) state.rebases.push(rebase);
-    for (const [at, stream] of [
-      [cursor + 16, "bind"],
-      [cursor + 24, "weak"],
-      [cursor + 32, "lazy"],
+    for (const [stream, offset, length] of [
+      ["bind", fields.bind_off, fields.bind_size],
+      ["weak", fields.weak_bind_off, fields.weak_bind_size],
+      ["lazy", fields.lazy_bind_off, fields.lazy_bind_size],
     ] as const) {
-      const bound = range(at);
+      const bound = range(offset, length);
       if (bound.size > 0) state.binds.push({ ...bound, stream });
     }
   } else if (machoDependencyCommand(kind) !== null) {
     const parsed = readMachoDylibCommandFacts(
       bytes.subarray(cursor, cursor + size),
+      kind,
       true,
     );
     if (!parsed.ok) {

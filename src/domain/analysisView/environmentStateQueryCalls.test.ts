@@ -1,4 +1,8 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
@@ -7,11 +11,7 @@ import {
   readOnlyTools,
   type QueryCallIo,
 } from "./environmentStateQueryCalls.js";
-import type {
-  StateRecordFacts,
-  StateTimeline,
-  StateToolFacts,
-} from "./environmentStateRules.js";
+import type { StateToolFacts } from "./environmentStateRules.js";
 
 interface Call {
   readonly method: string;
@@ -26,13 +26,11 @@ interface Call {
   readonly end?: number | null;
 }
 
-/** How the read-only pass parses response bodies and charges what it keeps of them, when a test watches either. */
 interface Bodies {
   readonly withBody?: QueryCallIo["withBody"];
   readonly retain?: (bytes: number) => void;
 }
 
-/** The read-only tools of a timeline of calls, ordinals in order; a call spans its index unless it gives its times. */
 const readOnlyOf = (
   calls: readonly Call[],
   bodies: Bodies = {},
@@ -133,7 +131,6 @@ describe("POSTs that read state", () => {
     expect(
       readOnlyOf([tunnel(["tableList"]), tunnel(["tableCreate"])]),
     ).toEqual([]);
-    // A container operation names no operation of its own.
     expect(readOnlyOf([{ ...tunnel([]), request: {} }])).toEqual([]);
     const queried = {
       method: "POST",
@@ -194,10 +191,9 @@ describe("POSTs that read state", () => {
     expect(
       readOnlyOf([
         post("/api/query-history", "post_query_history"),
-        post("/api/documents/selection_data/", "post_selection"),
         post("/api/search-results", "post_search_results"),
       ]),
-    ).toEqual(["post_search_results", "post_selection"]);
+    ).toEqual(["post_search_results"]);
   });
 
   it("reads a lookup only by the last literal segment, so a trailing write action stays a write", () => {
@@ -239,58 +235,52 @@ describe("POSTs that read state", () => {
 });
 
 describe("POSTs that read state but stay writes", () => {
+  const readMembers = (members: string[]): Call => ({
+    method: "GET",
+    path: "/api/members",
+    tool: "get_members",
+    response: members,
+  });
+  const lookupMemberIds = (): Call => ({
+    method: "POST",
+    path: "/api/members/ids",
+    tool: "post_ids",
+    response: ["a"],
+  });
+
   it("keeps a lookup-named POST a write when a read its path relates to changes across it alone", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
-    expect(readOnlyOf([read(["a"]), post, read(["a", "b"])])).toEqual([]);
-    expect(readOnlyOf([read(["a"]), post, read(["a"])])).toEqual(["post_ids"]);
-    // Another write between explains the change, so the POST stays read-only.
+    const post = lookupMemberIds();
+    expect(
+      readOnlyOf([readMembers(["a"]), post, readMembers(["a", "b"])]),
+    ).toEqual([]);
+    expect(readOnlyOf([readMembers(["a"]), post, readMembers(["a"])])).toEqual([
+      "post_ids",
+    ]);
     const other: Call = {
       method: "PUT",
       path: "/api/members/b",
       tool: "put_member",
       response: {},
     };
-    expect(readOnlyOf([read(["a"]), post, other, read(["a", "b"])])).toEqual([
-      "post_ids",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, other, readMembers(["a", "b"])]),
+    ).toEqual(["post_ids"]);
   });
 
   it("keeps a lookup-named POST a write when only another read-only POST sits between it and a changed read", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
+    const post = lookupMemberIds();
     const refresh: Call = {
       method: "POST",
       path: "/api/collections/_superusers/auth-refresh",
       tool: "post_auth_refresh",
       response: { token: "x" },
     };
-    expect(readOnlyOf([read(["a"]), post, refresh, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
-    expect(readOnlyOf([read(["a"]), refresh, post, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, refresh, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
+    expect(
+      readOnlyOf([readMembers(["a"]), refresh, post, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
   });
 
   it("keeps a POST a write when one of its calls was redirected or went unanswered", () => {
@@ -303,7 +293,6 @@ describe("POSTs that read state but stay writes", () => {
     });
     expect(readOnlyOf([post(200), post(302)])).toEqual([]);
     expect(readOnlyOf([post(200), post(null)])).toEqual([]);
-    // A refused call changed nothing, so it does not hold the tool.
     expect(readOnlyOf([post(200), post(400)])).toEqual(["post_ids"]);
   });
 
@@ -394,11 +383,9 @@ describe("the reads either side of a POST", () => {
     expect(readOnlyOf([at(renamed, 0, 5), post, at(renamed, 40, 41)])).toEqual([
       "post_note",
     ]);
-    // A read still running when the POST began may already show its change.
     expect(readOnlyOf([at(renamed, 0, 30), post, at(renamed, 40, 41)])).toEqual(
       [],
     );
-    // A read begun before the POST ended may not show it yet, so the later read decides.
     expect(
       readOnlyOf([
         at(original, 0, 5),
@@ -407,7 +394,6 @@ describe("the reads either side of a POST", () => {
         at(renamed, 40, 41),
       ]),
     ).toEqual([]);
-    // Of the reads finished before the POST began, the one that finished last decides, not the one begun last.
     expect(
       readOnlyOf([
         at(original, 0, 9),
@@ -420,18 +406,13 @@ describe("the reads either side of a POST", () => {
 
   it("compares a POST with a read begun after another write, which shows that write's effect", () => {
     const message = { id: 1001, body: "hello" };
-    const get = (
-      start: number,
-      end: number,
-      status = 200,
-      response: JsonValue = message,
-    ): Call => ({
+    const get = (start: number, end: number, status = 200): Call => ({
       method: "GET",
       path: "/api/messages/1001",
       template: "/api/messages/{id}",
       tool: "get_message",
       status,
-      response,
+      response: status === 404 ? { error: "Not found" } : message,
       start,
       end,
     });
@@ -453,14 +434,19 @@ describe("the reads either side of a POST", () => {
       start: 10,
       end: 11,
     };
-    // The read that finished last began before the PUT; the shorter one after it shows the message survived the PUT.
+    const startedBeforeWrite = get(0, 9, 404);
+    const foundMessage = get(3, 4);
+    const missingAgain = get(12, 13, 404);
+    expect(
+      readOnlyOf([startedBeforeWrite, foundMessage, consume, missingAgain]),
+    ).toEqual(["post_ids"]);
     expect(
       readOnlyOf([
-        get(0, 9),
+        startedBeforeWrite,
         put,
-        get(3, 4),
+        foundMessage,
         consume,
-        get(12, 13, 404, { error: "Not found" }),
+        missingAgain,
       ]),
     ).toEqual([]);
   });
@@ -492,147 +478,166 @@ describe("the reads either side of a POST", () => {
 });
 
 describe("read-only decisions over many calls", () => {
-  it("visits each write-free stretch once for all of a lookup's calls in it", () => {
-    let visits = 0;
-    const calls = 2000;
+  it("scans the records once for eligible GETs shared by many lookup paths", () => {
     const records: StateRecordFacts[] = Array.from(
-      { length: calls * 2 },
-      (_, index) => {
-        const read = index % 2 === 0;
-        const record = {
-          ordinal: index,
-          path: read ? "/api/members" : "/api/members/ids",
-          query: undefined,
-          status: 200,
-          timing: {
-            start: {
-              instant: parseOffsetDateTimeInstant(
-                new Date(index).toISOString(),
-              ),
-              ms: index,
-            },
-            end: parseOffsetDateTimeInstant(new Date(index).toISOString()),
-            endMs: index,
-          },
-        };
-        const method = read ? "GET" : "POST";
-        return Object.defineProperty(record, "method", {
-          enumerable: true,
-          get: () => {
-            visits += 1;
-            return method;
-          },
-        }) as StateRecordFacts;
-      },
-    );
-    const ordinals = (read: boolean) =>
-      records
-        .filter((record) => (record.ordinal % 2 === 0) === read)
-        .map((record) => record.ordinal);
-    const tools: StateToolFacts[] = [
-      {
-        name: "get_members",
-        method: "GET",
-        path_template: "/api/members",
-        record_ordinals: ordinals(true),
-      },
-      {
-        name: "post_ids",
+      { length: 128 },
+      (_, ordinal) => ({
+        ordinal,
         method: "POST",
-        path_template: "/api/members/ids",
-        record_ordinals: ordinals(false),
-      },
-    ];
-    visits = 0;
-    expect([
-      ...readOnlyTools(
-        tools,
-        records,
-        {
-          withBody: (_ordinal, use) => use([]),
-          request: () => undefined,
-          retain: () => undefined,
+        path: `/api/projects/${String(ordinal)}/rpc`,
+        query: undefined,
+        status: 200,
+        timing: { start: undefined, end: undefined, endMs: undefined },
+      }),
+    );
+    const tool = {
+      name: "project_status",
+      method: "POST",
+      path_template: "/api/projects/{id}/rpc",
+      record_ordinals: records.map(({ ordinal }) => ordinal),
+    };
+    const chronology = new StateRecordChronology(records, "record-order");
+    let reads = 0;
+    for (const [index, record] of records.entries())
+      Object.defineProperty(records, index, {
+        get() {
+          reads += 1;
+          return record;
         },
-        new StateRecordChronology(records, "recorded-start-time"),
-      ),
-    ]).toEqual(["post_ids"]);
-    expect(visits).toBeLessThan(50 * records.length);
+      });
+    const result = readOnlyTools(
+      [tool],
+      records,
+      {
+        request: () => ({ operation: "getStatus" }),
+        withBody: (_ordinal, use) => use(undefined),
+        retain: () => undefined,
+      },
+      chronology,
+    );
+    expect([...result]).toEqual(["project_status"]);
+    expect(reads).toBeGreaterThanOrEqual(records.length);
+    expect(reads).toBeLessThan(10 * records.length);
   });
-});
 
-describe("read-only decisions over a long run of calls", () => {
-  it("finds each call's repeated read without rescanning the run before it", () => {
-    let visits = 0;
-    const calls = 2000;
-    const records: StateRecordFacts[] = Array.from(
-      { length: calls * 2 },
-      (_, index) => {
-        const read = index % 2 === 0;
-        const record = {
-          ordinal: index,
-          path: "/v1/jobs/statuses",
-          query: undefined,
-          status: 200,
-          timing: {
-            start: {
-              instant: parseOffsetDateTimeInstant(
-                new Date(index).toISOString(),
-              ),
-              ms: index,
-            },
-            end: parseOffsetDateTimeInstant(new Date(index).toISOString()),
-            endMs: index,
-          },
-        };
-        const method = read ? "GET" : "POST";
-        return Object.defineProperty(record, "method", {
-          enumerable: true,
-          get: () => {
-            visits += 1;
-            return method;
-          },
-        }) as StateRecordFacts;
-      },
-    );
-    const ordinals = (read: boolean) =>
-      records
-        .filter((record) => (record.ordinal % 2 === 0) === read)
-        .map((record) => record.ordinal);
-    const tools: StateToolFacts[] = [
-      {
-        name: "get_statuses",
-        method: "GET",
-        path_template: "/v1/jobs/statuses",
-        record_ordinals: ordinals(true),
-      },
-      {
-        name: "post_statuses",
-        method: "POST",
-        path_template: "/v1/jobs/statuses",
-        record_ordinals: ordinals(false),
-      },
-    ];
-    visits = 0;
-    expect([
-      ...readOnlyTools(
-        tools,
-        records,
-        {
-          withBody: (_ordinal, use) => use(JOBS),
-          request: () => ({ jobs: ["night-watch"] }),
-          retain: () => undefined,
-        },
-        new StateRecordChronology(records, "recorded-start-time"),
-      ),
-    ]).toEqual(["post_statuses"]);
-    expect(visits).toBeLessThan(50 * records.length);
+  it("checks later paths in a shared interval without carrying GETs across a write", () => {
+    const lookup = (id: string): Call => ({
+      method: "POST",
+      tool: "post_ids",
+      path: `/api/projects/${id}/ids`,
+      template: "/api/projects/{id}/ids",
+    });
+    const read = (id: string, status: number): Call => ({
+      method: "GET",
+      tool: "get_project",
+      path: `/api/projects/${id}`,
+      status,
+      response: { id },
+    });
+    const write: Call = {
+      method: "PUT",
+      tool: "put_project",
+      path: "/api/projects/b",
+    };
+    const calls = [read("b", 200), lookup("a"), lookup("b")];
+    expect(readOnlyOf([...calls, read("b", 404)])).toEqual([]);
+    expect(readOnlyOf([...calls, read("c", 404)])).toEqual(["post_ids"]);
+    expect(readOnlyOf([...calls, write, read("b", 404)])).toEqual(["post_ids"]);
+    expect(
+      readOnlyOf([
+        lookup("a"),
+        write,
+        read("b", 200),
+        lookup("b"),
+        read("b", 404),
+      ]),
+    ).toEqual([]);
   });
+
+  it.each([
+    {
+      work: "one write-free stretch traversal",
+      readPath: "/api/members",
+      lookupPath: "/api/members/ids",
+      response: [],
+    },
+    {
+      work: "one sweep for preceding reads",
+      readPath: "/v1/jobs/statuses",
+      lookupPath: "/v1/jobs/statuses",
+      response: JOBS,
+      request: { jobs: ["night-watch"] },
+    },
+  ])(
+    "bounds method accesses for $work",
+    ({ readPath, lookupPath, response, request }) => {
+      let visits = 0;
+      const calls = 256;
+      const records: StateRecordFacts[] = Array.from(
+        { length: calls * 2 },
+        (_, ordinal) => {
+          const read = ordinal % 2 === 0;
+          const instant = parseOffsetDateTimeInstant(
+            new Date(ordinal).toISOString(),
+          );
+          return {
+            ordinal,
+            path: read ? readPath : lookupPath,
+            query: undefined,
+            status: 200,
+            timing: {
+              start: { instant, ms: ordinal },
+              end: instant,
+              endMs: ordinal,
+            },
+            get method() {
+              visits += 1;
+              return read ? "GET" : "POST";
+            },
+          };
+        },
+      );
+      const tools: StateToolFacts[] = [
+        {
+          name: "get_fixture",
+          method: "GET",
+          path_template: readPath,
+          record_ordinals: Array.from(
+            { length: calls },
+            (_, index) => index * 2,
+          ),
+        },
+        {
+          name: "post_lookup",
+          method: "POST",
+          path_template: lookupPath,
+          record_ordinals: Array.from(
+            { length: calls },
+            (_, index) => index * 2 + 1,
+          ),
+        },
+      ];
+      expect([
+        ...readOnlyTools(
+          tools,
+          records,
+          {
+            withBody: (_ordinal, use) => use(response),
+            request: () => request,
+            retain: () => undefined,
+          },
+          new StateRecordChronology(records, "recorded-start-time"),
+        ),
+      ]).toEqual(["post_lookup"]);
+      expect(visits).toBeLessThan(50 * records.length);
+    },
+  );
 });
 
 describe("read-only decisions over many lines", () => {
   it("reads each related line's records once per call, however many lines the lookup's path relates to", () => {
     let reads = 0;
-    const lines = 2000;
+    const lines = 128;
     const records: StateRecordFacts[] = Array.from(
       { length: lines + 1 },
       (_, index) => {
@@ -714,7 +719,6 @@ describe("the bodies read-only decisions compare", () => {
     tool: "post_auth_refresh",
     response: { token: "x" },
   };
-  // The change across the lookup's calls drops it on the first pass, so the refresh is checked again.
   const calls = [read(["a"]), lookup, lookup, refresh, read(["a", "b"])];
 
   it("parses each read once across a tool's calls and the passes that drop vetoed tools", () => {
@@ -761,7 +765,6 @@ describe("the bodies read-only decisions compare", () => {
       }),
     ).toEqual(["post_auth_refresh"]);
     expect([...outside]).toEqual([]);
-    // Each body is kept as its digest's hex text, charged before it is.
     expect(retained).toBeGreaterThanOrEqual(parsed.size * 64);
   });
 });

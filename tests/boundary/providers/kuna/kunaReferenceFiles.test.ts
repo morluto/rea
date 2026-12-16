@@ -13,7 +13,6 @@ import {
 vi.mock("node:v8", { spy: true });
 
 const input = "/snapshot/program";
-// Fixture-only numeric placeholders preserve decimal u64 tokens in JSON text.
 const wire = (value: unknown) =>
   JSON.stringify(value).replace(/"@(\d+)"/gu, "$1");
 const node = (address: string, name: string) => ({
@@ -50,7 +49,6 @@ const graph = () => ({
   ],
 });
 
-/** Stream a graph through the reader in small pieces, as Kuna's stdout arrives. */
 const parseKunaCallGraph = async (text: string, selected: string) => {
   const bytes = Buffer.from(text);
   const chunks: Buffer[] = [];
@@ -205,7 +203,6 @@ it("admits the edge index while edges stream and refuses it under low headroom",
   });
   const heap = v8.getHeapStatistics();
   let samples = 0;
-  // Headroom runs out after the node rows have been admitted.
   vi.mocked(v8.getHeapStatistics).mockImplementation(() => ({
     ...heap,
     total_available_size:
@@ -562,4 +559,61 @@ it("bounds u64 input parsing before BigInt allocation", () => {
   expect(normalizeKunaAddress("0xffffffffffffffff")).toBe("0xffffffffffffffff");
   expect(normalizeKunaAddress("0x10000000000000000")).toBeUndefined();
   expect(normalizeKunaAddress("caller")).toBeUndefined();
+});
+
+it("accepts out-of-order calleeOrder sequences and rejects gaps or fast-path row fallback errors", async () => {
+  const reordered = graph();
+  reordered.edges[0]!.calleeOrder = 1;
+  reordered.edges[1]!.calleeOrder = 0;
+  expect(await parseKunaCallGraph(wire(reordered), input)).toMatchObject({
+    ok: true,
+    value: { edgeCount: 2 },
+  });
+  const gapped = graph();
+  gapped.edges[0]!.calleeOrder = 2;
+  gapped.edges[1]!.calleeOrder = 0;
+  expect(await parseKunaCallGraph(wire(gapped), input)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      reason: "graph callee orders are incomplete",
+    },
+  });
+  const badEdge = graph();
+  badEdge.edges[0]!.kind = "invalid";
+  expect(await parseKunaCallGraph(wire(badEdge), input)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      diagnostics: { code: "row_field", member: "graph edge", field: "kind" },
+    },
+  });
+});
+
+it("keeps arm64 direct BL normalization while skipping non-BL instructions and rejecting malformed xref rows", () => {
+  const doc = xrefs();
+  doc.xrefs[0]!.instruction = "bl\t0X002000";
+  doc.xrefs[1]!.instruction = "blx 0x2000";
+  const parsed = parseKunaIncomingReferences(wire(doc), input, "0x2000");
+  expect(parsed).toMatchObject({
+    ok: true,
+    value: {
+      arm64DirectCalls: [
+        {
+          from_address: "0x1004",
+          caller_address: "0x1000",
+          to_address: "0x2000",
+          instruction: "bl\t0X002000",
+        },
+      ],
+    },
+  });
+  const malformed = xrefs();
+  malformed.xrefs[0]!.address_hex = "0x01";
+  expect(parseKunaIncomingReferences(wire(malformed), input, "0x2000")).toEqual(
+    {
+      ok: false,
+      error: { code: expect.any(String) },
+    },
+  );
 });

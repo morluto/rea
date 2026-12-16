@@ -104,13 +104,84 @@ describe("scenario Content-Type evidence", () => {
         ],
       },
     ]);
-    const projected = scenarioCaptureRecords(capture, "manifest");
+    const projected = scenarioCaptureRecords(
+      {
+        ...capture,
+        events: {
+          ...capture.events,
+          items: capture.events.items.map((event) =>
+            event.kind === "network-content" && event.body.state === "captured"
+              ? {
+                  ...event,
+                  body: { ...event.body, media_type_source: "independent" },
+                }
+              : event,
+          ),
+        },
+      },
+      "manifest",
+    );
     expect(projected.records).toHaveLength(2);
     for (const record of projected.records)
       expect(record.reported).toMatchObject({
         response: { content: { mimeType: "application/json" } },
       });
   });
+});
+
+it("uses retained declarations to correct legacy body metadata and honors new explicit uncertainty", () => {
+  const capture = scenarioCaptureFixture([
+    {
+      method: "GET",
+      url: "/legacy-conflict",
+      status: 200,
+      body: "{}",
+      mediaType: "application/json; charset=utf-8, application/octet-stream",
+      responseHeaders: [
+        { name: "Content-Type", value: "application/json; charset=utf-8" },
+        { name: "content-type", value: "application/octet-stream" },
+      ],
+    },
+    {
+      method: "GET",
+      url: "/legacy-agreement",
+      status: 200,
+      body: "{}",
+      mediaType: "application/json, application/json",
+      responseHeaders: [
+        { name: "Content-Type", value: "application/json" },
+        { name: "content-type", value: "application/json" },
+      ],
+    },
+    {
+      method: "GET",
+      url: "/legacy-coalesced-without-headers",
+      status: 200,
+      body: "{}",
+      mediaType: "application/json; charset=utf-8, application/octet-stream",
+    },
+  ]);
+  const content = capture.events.items.filter(
+    (event) => event.kind === "network-content",
+  );
+  expect(content.map(scenarioContentMediaType)).toEqual([
+    undefined,
+    "application/json",
+    undefined,
+  ]);
+  const later = content[1];
+  if (later?.body.state !== "captured")
+    throw new Error("Missing captured body");
+  expect(
+    scenarioContentMediaType({
+      ...later,
+      body: {
+        ...later.body,
+        media_type: null,
+        media_type_source: "content-type-header",
+      },
+    }),
+  ).toBeUndefined();
 });
 
 describe("scenarioCaptureRecords", () => {
@@ -146,7 +217,6 @@ describe("scenarioCaptureRecords", () => {
       kind: "json-pointer",
       pointer: "/events/items/3",
     });
-    // A JSON request body becomes postData, so the manifest can read its key types.
     expect(projected.records[4]?.reported).toMatchObject({
       request: {
         postData: {
@@ -155,7 +225,6 @@ describe("scenarioCaptureRecords", () => {
         },
       },
     });
-    // A redacted URL is withheld rather than templated; a failed request has no response.
     expect(projected.records[5]?.reported).toMatchObject({
       request: { url: null },
     });
@@ -208,7 +277,6 @@ describe("scenarioCaptureRecords", () => {
     };
     const projected = scenarioCaptureRecords(duplicated, "manifest");
     expect(projected.records[0]?.reported).toEqual({});
-    // The shared request-line owner rejects this ambiguous transaction before body counting.
     expect(
       manifestLimitations(projected).some((limitation) =>
         limitation.includes("scenario transactions with a usable request line"),
@@ -322,7 +390,6 @@ it("reserves request text even when another event's body was not captured", () =
       requestBody: JSON.stringify({ value: "x".repeat(2 * 1024 * 1024) }),
     },
   ]);
-  // The first response's body has no content, as a body that was not requested has.
   const items = capture.events.items.map((event) =>
     event.kind === "network-content" && event.transaction_id === "request-1"
       ? { ...event, body: { state: "not_requested" as const } }
@@ -330,7 +397,6 @@ it("reserves request text even when another event's body was not captured", () =
   );
   const decoder = vi.spyOn(TextDecoder.prototype, "decode");
   try {
-    // The capture's containers fit this budget; only its request text does not.
     const projected = admitScenarioCaptureParent(
       {
         predicateType: "rea.browser-scenario-capture",

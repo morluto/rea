@@ -1,45 +1,39 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { ZIP_EXTRA_FIELD } from "./zipExtraFields.js";
+import {
+  ZIP_LOCAL_HEADER_BYTES,
+  zipLocalDataOffset,
+} from "./zipLocalHeader.js";
 import {
   apkSigningPairEnd,
   APK_SIGNING_BLOCK_MAX_PAIRS,
 } from "../apkSignature/apkSigningBlock.js";
 
-/** One central-directory record's claim on the member region before the directory. */
 export interface ZipLocalRecord {
-  /** Offset of the record's local file header. */
   readonly offset: number;
   readonly compressedSize: number;
   readonly uncompressedSize: number;
-  /** Undefined when the directory reader reports none, as for AES entries. */
   readonly crc32: number | undefined;
   readonly zip64: boolean;
-  /** The general-purpose flag that places a data descriptor after the data. */
   readonly dataDescriptor: boolean;
 }
 
-/** What the central directory's records leave unexplained before the directory. */
 export interface ZipMemberRegionAccount {
   readonly unaccountedBytes: number;
   readonly unaccountedRanges: number;
   readonly firstUnaccountedOffset: number | undefined;
-  /** Records whose local file header could not be located. */
   readonly unlocatedHeaders: number;
+  readonly unverifiedExtents: number;
 }
 
-const LOCAL_HEADER_BYTES = 30;
-const LOCAL_HEADER_SIGNATURE = 0x04034b50;
 const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
-/** The APK Signature Scheme v2+ block sits between the last member and the directory. */
+const DATA_DESCRIPTOR_FLAG = 0x8;
+const ZIP64_SIZE_SENTINEL = 0xffffffff;
 const APK_SIGNING_BLOCK_MAGIC = "APK Sig Block 42";
 const APK_SIGNING_BLOCK_FOOTER_BYTES = 24;
-/** Adjacent small members share one read; a large member costs one read. */
+const APK_SIGNING_BLOCK_ALIGNMENT_BYTES = 4096;
 const READ_WINDOW_BYTES = 64 * 1024;
 
-/**
- * Account for every byte before the central directory with the local records
- * the directory lists. Unaccounted bytes may hold local entries the central
- * directory omits, so a listing built from it cannot claim them.
- */
 export const accountZipMemberRegion = async (
   records: readonly ZipLocalRecord[],
   directoryOffset: number,
@@ -75,84 +69,179 @@ export const accountZipMemberRegion = async (
   let unaccountedRanges = 0;
   let firstUnaccountedOffset: number | undefined;
   let unlocatedHeaders = 0;
+  let unverifiedExtents = 0;
+  let localSizeOffset: number | undefined;
+  let localSize: bigint | undefined;
+  let localExtraBytesRemaining = directoryOffset;
+  const localExtra = async (offset: number, length: number) => {
+    if (length > localExtraBytesRemaining) return undefined;
+    localExtraBytesRemaining -= length;
+    return view(offset, length);
+  };
+  const descriptorView = async (offset: number, length: number) =>
+    new BinaryReader(Buffer.from(await read(offset, length)), true, "zip");
   let cursor = 0;
   let descriptor: ZipLocalRecord | undefined;
-  const gap = async (end: number) => {
-    if (end <= cursor) return;
-    if (descriptor !== undefined)
-      cursor += await dataDescriptorBytes(descriptor, cursor, end, view);
+  const gap = async (end: number, signingBlockPadding = false) => {
+    if (end < cursor) return;
+    if (descriptor !== undefined) {
+      const at = cursor;
+      const bytes = await dataDescriptorBytes(
+        descriptor,
+        at,
+        end,
+        view,
+        signingBlockPadding
+          ? (bytes) => isSigningBlockPadding(at + bytes, end, view)
+          : undefined,
+      );
+      if (bytes === 0) unverifiedExtents += 1;
+      cursor += bytes;
+    }
     descriptor = undefined;
     const size = end - cursor;
     if (size <= 0) return;
+    if (signingBlockPadding && (await isSigningBlockPadding(cursor, end, view)))
+      return;
     unaccountedBytes += size;
     unaccountedRanges += 1;
     firstUnaccountedOffset ??= cursor;
   };
   for (const record of [...records].sort((a, b) => a.offset - b.offset)) {
-    if (record.offset + LOCAL_HEADER_BYTES > directoryOffset) {
+    if (record.offset + ZIP_LOCAL_HEADER_BYTES > directoryOffset) {
       unlocatedHeaders += 1;
       continue;
     }
-    const header = await view(record.offset, LOCAL_HEADER_BYTES);
-    if (header.u32(0) !== LOCAL_HEADER_SIGNATURE) {
+    const header = await view(record.offset, ZIP_LOCAL_HEADER_BYTES);
+    const dataOffset = zipLocalDataOffset(header, record.offset);
+    if (dataOffset === undefined) {
       unlocatedHeaders += 1;
       continue;
+    }
+    const end = dataOffset + record.compressedSize;
+    const deferred = (header.u16(6) & DATA_DESCRIPTOR_FLAG) !== 0;
+    if (end > directoryOffset || deferred !== record.dataDescriptor) {
+      unverifiedExtents += 1;
+      continue;
+    }
+    if (!deferred) {
+      // Records are sorted by offset; repeated references share one immutable
+      // local header and must not repeatedly walk or charge its extra field.
+      if (localSizeOffset !== record.offset) {
+        localSize = await localCompressedSize(header, dataOffset, localExtra);
+        localSizeOffset = record.offset;
+      }
+      if (localSize !== BigInt(record.compressedSize)) {
+        unverifiedExtents += 1;
+        continue;
+      }
     }
     await gap(record.offset);
-    const end =
-      record.offset +
-      LOCAL_HEADER_BYTES +
-      header.u16(26) +
-      header.u16(28) +
-      record.compressedSize;
-    // Overlapping records are refused when their data is read.
     if (end > cursor) {
+      if (descriptor !== undefined) unverifiedExtents += 1;
       cursor = end;
       descriptor = record.dataDescriptor ? record : undefined;
-    }
+    } else if (
+      deferred &&
+      (await dataDescriptorBytes(
+        record,
+        end,
+        directoryOffset,
+        descriptorView,
+      )) === 0
+    )
+      unverifiedExtents += 1;
   }
-  await gap(await apkSigningBlockStart(cursor, directoryOffset, view));
+  const signingBlock = await apkSigningBlockStart(
+    cursor,
+    directoryOffset,
+    view,
+  );
+  await gap(signingBlock, signingBlock !== directoryOffset);
   return {
     unaccountedBytes,
     unaccountedRanges,
     firstUnaccountedOffset,
     unlocatedHeaders,
+    unverifiedExtents,
   };
 };
 
-/**
- * The bytes of the record's data descriptor at `at`, or 0 when none matches.
- * The descriptor signature is optional and an unsigned descriptor's CRC may
- * equal it, so both layouts are tried against the recorded CRC and sizes.
- * An entry whose directory reports no CRC (zip.js omits it for AES entries,
- * whose AE-2 CRC is zero) is matched on its sizes alone.
- */
+const localCompressedSize = async (
+  header: BinaryReader,
+  dataOffset: number,
+  view: (offset: number, length: number) => Promise<BinaryReader | undefined>,
+): Promise<bigint | undefined> => {
+  const size = header.u32(18);
+  if (size !== ZIP64_SIZE_SENTINEL) return BigInt(size);
+  const length = header.u16(28);
+  if (length === 0) return undefined;
+  const extra = await view(dataOffset - length, length);
+  if (extra === undefined) return undefined;
+  let size64: bigint | undefined;
+  for (let at = 0; at + 4 <= length;) {
+    const bytes = extra.u16(at + 2);
+    const next = at + 4 + bytes;
+    if (extra.u16(at) === ZIP_EXTRA_FIELD.zip64) {
+      const compressedAt =
+        at + 4 + (header.u32(22) === ZIP64_SIZE_SENTINEL ? 8 : 0);
+      size64 =
+        next <= length && compressedAt + 8 <= next
+          ? extra.word(compressedAt, 64)
+          : undefined;
+    }
+    at = next;
+  }
+  return size64;
+};
+
 const dataDescriptorBytes = async (
   record: ZipLocalRecord,
   at: number,
   end: number,
   view: (offset: number, length: number) => Promise<BinaryReader>,
+  accounts?: (bytes: number) => Promise<boolean>,
 ): Promise<number> => {
-  const body = record.zip64 ? 20 : 12;
   const signed =
-    end - at >= body + 4 &&
-    (await view(at, 4)).u32(0) === DATA_DESCRIPTOR_SIGNATURE;
-  for (const prefix of signed ? [4, 0] : [0]) {
-    if (end - at < prefix + body) continue;
-    const data = await view(at + prefix, body);
-    const compressed = record.zip64 ? data.word(4, 64) : BigInt(data.u32(4));
-    const uncompressed = record.zip64 ? data.word(12, 64) : BigInt(data.u32(8));
-    if (
-      (record.crc32 === undefined || data.u32(0) === record.crc32) &&
-      compressed === BigInt(record.compressedSize) &&
-      uncompressed === BigInt(record.uncompressedSize)
-    )
-      return prefix + body;
+    end - at >= 16 && (await view(at, 4)).u32(0) === DATA_DESCRIPTOR_SIGNATURE;
+  let first = 0;
+  for (const wide of record.zip64 ? [true, false] : [false, true]) {
+    const body = wide ? 20 : 12;
+    for (const prefix of signed ? [4, 0] : [0]) {
+      if (end - at < prefix + body) continue;
+      const data = await view(at + prefix, body);
+      const compressed = wide ? data.word(4, 64) : BigInt(data.u32(4));
+      const uncompressed = wide ? data.word(12, 64) : BigInt(data.u32(8));
+      if (
+        (record.crc32 === undefined || data.u32(0) === record.crc32) &&
+        compressed === BigInt(record.compressedSize) &&
+        uncompressed === BigInt(record.uncompressedSize)
+      ) {
+        if (
+          at + prefix + body === end ||
+          (accounts !== undefined && (await accounts(prefix + body)))
+        )
+          return prefix + body;
+        if (first === 0) first = prefix + body;
+      }
+    }
   }
-  return 0;
+  return first;
 };
 
-/** Where a well-formed APK signing block ending at the directory starts, else the directory. */
+const LATIN1_DECODER = new TextDecoder("latin1");
+
+const isSigningBlockPadding = async (
+  start: number,
+  end: number,
+  view: (offset: number, length: number) => Promise<BinaryReader>,
+): Promise<boolean> =>
+  end - start < APK_SIGNING_BLOCK_ALIGNMENT_BYTES &&
+  end % APK_SIGNING_BLOCK_ALIGNMENT_BYTES === 0 &&
+  (await view(start, end - start))
+    .range(0, end - start, "APK signing block padding")
+    .every((byte) => byte === 0);
+
 const apkSigningBlockStart = async (
   cursor: number,
   directoryOffset: number,
@@ -164,7 +253,7 @@ const apkSigningBlockStart = async (
     directoryOffset - APK_SIGNING_BLOCK_FOOTER_BYTES,
     APK_SIGNING_BLOCK_FOOTER_BYTES,
   );
-  const magic = new TextDecoder("latin1").decode(
+  const magic = LATIN1_DECODER.decode(
     footer.range(8, 16, "APK signing block magic"),
   );
   if (magic !== APK_SIGNING_BLOCK_MAGIC) return directoryOffset;

@@ -1,63 +1,62 @@
 import {
-  resolveEvidenceInput,
-  resolvePairedEvidenceSources,
+  resolveEvidenceSource,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
+import type { z } from "zod";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { inspectAnalysisViewValidated } from "../analysisView/AnalysisViewService.js";
 import type { EvidenceFileReadOptions } from "../analysisView/evidenceFileSource.js";
-import { artifactComparisonInputSchema } from "../../contracts/artifactComparisonContracts.js";
+import {
+  artifactComparisonInputSchema,
+  type artifactPathSourceSchema,
+} from "../../contracts/artifactComparisonContracts.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { artifactInventorySummaryViewResultSchema } from "../../domain/analysisView/analysisViewResult.js";
 import {
   compareArtifacts,
   type ArtifactComparisonResult,
 } from "../../domain/artifactComparison.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../../domain/comparisonEvidenceIdentity.js";
 import {
-  EvidenceIntegrityError,
-  EvidenceReferenceError,
-} from "../../domain/evidenceErrors.js";
-import {
   createEvidence,
-  evidenceSubjectTarget,
-  evidenceTargetIdentity,
-  rebindEvidenceToTargetPath,
+  indexEvidenceById,
   type Evidence,
 } from "../../domain/evidence.js";
-import { readEvidence } from "../../domain/evidenceValidation.js";
-import { RECREATE_EVIDENCE_GUIDANCE } from "../../domain/evidenceFormat.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import {
-  sameTargetIdentity,
-  unknownTarget,
-} from "../../domain/targetIdentity.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 
+import {
+  collectArtifactInventorySourceEvidence,
+  resolveArtifactInventoryEvidence,
+} from "./ArtifactInventorySources.js";
+
 const OPERATION = "compare_artifacts";
 
-/** Both comparison sides, each resolved to its exact complete inventory owner. */
 export interface ArtifactComparisonSources {
   readonly left: Evidence;
   readonly right: Evidence;
+  readonly sourceEvidence?: readonly Evidence[];
 }
 
-/** A completed comparison and the derived Evidence citing both complete inputs. */
 export interface ArtifactComparisonOutcome {
   readonly comparison: ArtifactComparisonResult;
   readonly evidence: Evidence;
 }
 
-/**
- * Select both sides through the shared paired-source owner, authenticate them,
- * then resolve a summary to its exact retained parent inventory.
- */
+export type ArtifactPathSource = z.output<typeof artifactPathSourceSchema>;
+
+export interface ArtifactComparisonSourceOptions extends EvidenceFileReadOptions {
+  readonly inventoryPath?: (
+    source: ArtifactPathSource,
+    signal: AbortSignal | undefined,
+  ) => Promise<Result<Evidence, AnalysisError>>;
+}
+
 export const resolveArtifactComparisonSources = async (
   input: unknown,
   evidenceById: EvidenceLookup | undefined,
-  options: EvidenceFileReadOptions = {},
+  options: ArtifactComparisonSourceOptions = {},
 ): Promise<Result<ArtifactComparisonSources, AnalysisError>> => {
   const request = parseAnalysisInput(
     OPERATION,
@@ -66,21 +65,92 @@ export const resolveArtifactComparisonSources = async (
     options.signal,
   );
   if (!request.ok) return request;
-  return resolvePairedEvidenceSources(request.value, evidenceById, {
-    ...options,
-    operation: OPERATION,
-    resolveEvidence: (candidate, related, side) => {
-      const authenticated = readEvidence(candidate);
-      return authenticated.ok
-        ? resolveArtifactComparisonEvidence(authenticated.value, related, [
-            side,
-          ])
-        : authenticated;
-    },
+  const resolveSide = async (
+    side: "left" | "right",
+  ): Promise<
+    Result<
+      { readonly evidence: Evidence; readonly sources: readonly Evidence[] },
+      AnalysisError
+    >
+  > => {
+    const source = request.value[side];
+    if ("kind" in source && source.kind === "path") {
+      if (options.inventoryPath === undefined)
+        return err(
+          new AnalysisInputError(OPERATION, undefined, [
+            {
+              path: [side, "kind"],
+              reason: "invalid_value",
+              message:
+                "This adapter cannot inventory a path source; supply inventory Evidence instead.",
+            },
+          ]),
+        );
+      const inventoried = await options.inventoryPath(source, options.signal);
+      return inventoried.ok
+        ? ok({
+            evidence: inventoried.value,
+            sources: collectArtifactInventorySourceEvidence(
+              [inventoried.value],
+              evidenceById,
+            ),
+          })
+        : inventoried;
+    }
+    let linkedSources: readonly Evidence[] = [];
+    const resolved = await resolveEvidenceSource(source, side, evidenceById, {
+      ...options,
+      operation: OPERATION,
+      resolveEvidence: async (candidate, related) => {
+        const owner = await resolveArtifactInventoryEvidence(
+          candidate,
+          related,
+          {
+            operation: OPERATION,
+            path: [side],
+          },
+        );
+        if (!owner.ok) return owner;
+        linkedSources = collectArtifactInventorySourceEvidence(
+          [owner.value],
+          related,
+        );
+        return owner;
+      },
+    });
+    return resolved.ok
+      ? ok({ evidence: resolved.value, sources: linkedSources })
+      : resolved;
+  };
+  const left = await resolveSide("left");
+  if (!left.ok) return left;
+  const right = await resolveSide("right");
+  if (!right.ok)
+    return err(
+      right.error.retainArgumentObservation("left", left.value.evidence),
+    );
+  return ok({
+    left: left.value.evidence,
+    right: right.value.evidence,
+    sourceEvidence: [
+      ...indexEvidenceById([
+        ...left.value.sources,
+        ...right.value.sources,
+      ]).values(),
+    ],
   });
 };
 
-/** Compare resolved inventories and derive Evidence citing both complete owners. */
+export const artifactComparisonSourceEvidence = (
+  sources: ArtifactComparisonSources,
+): readonly Evidence[] =>
+  collectArtifactInventorySourceEvidence(
+    sources.sourceEvidence !== undefined
+      ? [...sources.sourceEvidence, sources.left, sources.right]
+      : [sources.left, sources.right],
+    undefined,
+  );
+
 export const compareArtifactEvidence = ({
   left,
   right,
@@ -92,7 +162,6 @@ export const compareArtifactEvidence = ({
   try {
     comparison = compareArtifacts(left, right);
   } catch (cause: unknown) {
-    // Typed causes already name the failed constraint; keep their issues.
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
@@ -120,93 +189,6 @@ export const compareArtifactEvidence = ({
   });
 };
 
-/**
- * Resolve an already-authenticated artifact summary's exact retained owner.
- * The caller must authenticate the supplied Evidence before invoking this helper.
- */
-export const resolveArtifactComparisonEvidence = (
-  evidence: Evidence,
-  evidenceById: EvidenceLookup | undefined,
-  path: readonly (string | number)[] = [],
-): Result<Evidence, AnalysisError> => {
-  if (evidence.operation !== "inspect_analysis_view") return ok(evidence);
-
-  const summary = artifactInventorySummaryViewResultSchema.safeParse(
-    evidence.normalized_result,
-  );
-  if (!summary.success)
-    return err(
-      new AnalysisInputError(OPERATION, undefined, [
-        {
-          path: [...path],
-          reason: "invalid_value",
-          message:
-            "Artifact comparison accepts only an artifact inventory summary from inspect_analysis_view.",
-        },
-      ]),
-    );
-
-  const parentId = summary.data.parent_evidence_id;
-  const parent = evidenceById?.(parentId);
-  if (parent === undefined)
-    return err(
-      new EvidenceReferenceError(parentId, "missing", {
-        expected: "retained complete artifact inventory Evidence",
-        actual: null,
-      }),
-    );
-  const selected = resolveEvidenceInput(
-    { kind: "retained-evidence", evidence_id: parentId },
-    () => parent,
-  );
-  if (!selected.ok) return selected;
-  const authenticated = readEvidence(selected.value);
-  if (!authenticated.ok) return authenticated;
-  const owner = authenticated.value;
-  const identity = evidenceTargetIdentity(evidence);
-  const ownerIdentity = evidenceTargetIdentity(owner);
-  const target = evidenceSubjectTarget(evidence.subject);
-  if (
-    identity === null ||
-    ownerIdentity === null ||
-    target === undefined ||
-    !sameTargetIdentity(identity, ownerIdentity)
-  )
-    return mismatch();
-  // The ledger preserves its original display path; summary delivery may use a
-  // later caller-selected alias for this same authenticated owner identity.
-  // The alias names the whole target, selection included.
-  const { name: _name, ...aliasTarget } = target;
-  const presentation = rebindEvidenceToTargetPath(owner, {
-    ...aliasTarget,
-    path: summary.data.artifact.path,
-  });
-  const reprojected = inspectAnalysisViewValidated(
-    {
-      source: { kind: "retained-evidence", evidence_id: parentId },
-      view: { kind: "summary" },
-    },
-    (evidenceId) => (evidenceId === parentId ? presentation : undefined),
-  );
-  if (!reprojected.ok) return reprojected;
-  // Only the current format's projection identifies the summary; the format
-  // owner refuses earlier projections instead of rebuilding them.
-  if (reprojected.value.evidence_id !== evidence.evidence_id) return mismatch();
-  return ok(owner);
-};
-
-const mismatch = (): Result<never, EvidenceIntegrityError> =>
-  err(
-    new EvidenceIntegrityError(
-      `Artifact summary does not match its retained parent inventory. A summary from an earlier Evidence format no longer matches. ${RECREATE_EVIDENCE_GUIDANCE}`,
-    ),
-  );
-
-/**
- * Compare resolved inventories for a session: the derived Evidence, both
- * sources to retain, and the residual question a changed, unknown or
- * truncated comparison leaves.
- */
 export const artifactComparisonExecution = (
   sources: ArtifactComparisonSources,
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {
@@ -216,7 +198,7 @@ export const artifactComparisonExecution = (
   const { comparison, evidence } = compared.value;
   return ok({
     evidence,
-    sources: [left, right],
+    sources: artifactComparisonSourceEvidence(sources),
     unknown: artifactUnknownInput(
       left,
       right,

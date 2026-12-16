@@ -12,11 +12,12 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.zip.*;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlinx.coroutines.BuildersKt;
 
-/** Real audited-JAR regression; synthetic protocol fixtures cannot prove absence of code generation. */
 public class ReaJadxMetadataRegression {
   private static void require(boolean condition, String reason) {
     if (!condition) throw new AssertionError(reason);
@@ -98,8 +99,6 @@ public class ReaJadxMetadataRegression {
           + String.join(",", Collections.nCopies(65, "s")) + "\"/>");
     } catch (IllegalArgumentException expected) { refused = true; }
     require(refused, "An unbounded requiredSplitTypes list was admitted");
-    // The bridge decodes the binary manifest itself, without a session; framework
-    // attribute names must resolve through their resource IDs when names are stripped.
     for (boolean named : List.of(true, false)) {
       Path apk = Files.createTempFile("rea-split-manifest-", ".apk");
       try {
@@ -118,7 +117,6 @@ public class ReaJadxMetadataRegression {
     }
   }
 
-  /** A binary manifest: requiredSplitTypes on <manifest>, isSplitRequired on <application>. */
   private static byte[] splitManifest(boolean namedAttributes) {
     List<String> strings = List.of("http://schemas.android.com/apk/res/android", "manifest",
         namedAttributes ? "requiredSplitTypes" : "", "base__abi,base__density", "application",
@@ -155,7 +153,6 @@ public class ReaJadxMetadataRegression {
         .putInt(8 + body.length).put(body).array();
   }
 
-  /** One element with one android-namespaced attribute row. */
   private static byte[] startElement(int name, int attribute, int raw, int type, int value) {
     return chunk(0x0102, 16, littleEndian(48).putInt(-1).putInt(-1).putInt(-1).putInt(name)
         .putShort((short) 20).putShort((short) 20).putShort((short) 1).putShort((short) 0)
@@ -634,15 +631,12 @@ public class ReaJadxMetadataRegression {
         && wrongCrcResult.getAsJsonArray("unknowns").toString().contains("CRC32"),
         "A ZIP CRC mismatch acquired native declaration facts");
 
-    // The bundled decoder would allocate the declared UTF-16 char count first.
-    // Keep this bad declaration small enough for a failing guard regression to
-    // stay bounded; the producing diagnostic proves admission precedes decoding.
     DexBackedDexFile original = new DexBackedDexFile(Opcodes.getDefault(), dex);
     String firstClass = original.getClassSection().get(0).getType();
     int stringIndex = original.getStringSection().indexOf(firstClass);
     int stringOffset = original.getBuffer().readSmallUint(original.getStringSection().getOffset(stringIndex));
     byte[] oversized = dex.clone();
-    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3); // 1,000,000
+    System.arraycopy(new byte[] { (byte) 0xc0, (byte) 0x84, 0x3d }, 0, oversized, stringOffset, 3);
     Path oversizedString = apk.resolveSibling("native-oversized-string.apk");
     try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(oversizedString))) {
       zip.putNextEntry(new ZipEntry("classes.dex")); zip.write(oversized); zip.closeEntry();
@@ -697,6 +691,7 @@ public class ReaJadxMetadataRegression {
     require(ordinary.get("mode").getAsString().equals("java") && ordinary.get("body").getAsString().contains("COUNT"),
         "Ordinary executable method no longer produces Java");
     verifyNoBodyMethods(handle, bridge, holder.current());
+    verifyDisassemblyGenerationFailure(handle, bridge, holder.current());
     verifyMergedMethods(handle, bridge);
     verifyConstantFields(handle, bridge, holder.current());
     verifyRawMemberNames(handle, bridge);
@@ -738,7 +733,6 @@ public class ReaJadxMetadataRegression {
         "SMALL", "{\"type\":\"byte\",\"value\":127}",
         "TAG", "{\"type\":\"string\",\"value\":\"flags\"}",
         "WIDE", "{\"type\":\"short\",\"value\":32767}");
-    // Null, unencoded, non-final and instance fields have no reportable DEX static value.
     Set<String> absent = Set.of("NOTHING", "INSTANCE", "COUNTER", "width");
     JsonObject valuesInput = arguments("fixture.ConstantFields");
     valuesInput.addProperty("dex_static_values", true);
@@ -757,7 +751,6 @@ public class ReaJadxMetadataRegression {
       require(encoded.containsKey(name) ? JsonParser.parseString(encoded.get(name)).equals(value) : value == null,
           "Wrong DEX static value for " + name + ": " + field);
     }
-    // Fields assigned only by <clinit> carry a JADX null placeholder, not a DEX value.
     for (String[] assigned : new String[][] {
         { "fixture.InitializationPolicy", "POLICY" }, { "fixture.MixedInitialization", "LABEL" } }) {
       JsonObject assignedInput = arguments(assigned[0]);
@@ -771,7 +764,6 @@ public class ReaJadxMetadataRegression {
     }
     require(summary.equals(call(handle, bridge, "get_class_summary", valuesInput)),
         "Repeated constant field summary changed");
-    // Method and reference lookups omit the flag and must get the member-only summary.
     JsonObject members = call(handle, bridge, "get_class_summary", arguments("fixture.ConstantFields"));
     JsonObject stripped = summary.deepCopy();
     for (JsonElement entry : stripped.getAsJsonArray("fields")) entry.getAsJsonObject().remove("dex_static_value");
@@ -790,7 +782,6 @@ public class ReaJadxMetadataRegression {
         + " opt_in=true");
   }
 
-  /** Mapping lookups need raw DEX names and types even where JADX displays an alias. */
   private static void verifyRawMemberNames(Method handle, Object bridge) throws Exception {
     JsonObject summary = call(handle, bridge, "get_class_summary", arguments("fixture.RenamedMembers"));
     Map<String, List<JsonObject>> methods = new HashMap<>();
@@ -855,17 +846,67 @@ public class ReaJadxMetadataRegression {
         select.invoke(null, new JadxSession.MethodSmali("highlightText", blocks, true, null), "highlightText()V");
         throw new AssertionError("Unproven disassembly identity or completeness was accepted");
       } catch (InvocationTargetException failure) {
-        require(failure.getCause() instanceof IllegalArgumentException,
-            "Disassembly uncertainty lost its failure reason");
+        require(failure.getCause().getClass().getSimpleName().equals("MethodDisassemblyUnavailable")
+            && failure.getCause().getMessage().contains("highlightText()V"),
+            "Disassembly uncertainty lost its method-scoped reason");
       }
     }
-    String reason = "smali generation failed: controlled timeout";
+    for (String reason : Arrays.asList(null, "class has no smali (no code)",
+        "smali generation failed: controlled timeout")) {
+      try {
+        select.invoke(null, new JadxSession.MethodSmali("highlightText", List.of(), false, reason), "highlightText()V");
+        throw new AssertionError("Missing disassembly was accepted as a body");
+      } catch (InvocationTargetException failure) {
+        require(failure.getCause().getClass().getSimpleName().equals("MethodDisassemblyUnavailable")
+            && failure.getCause().getMessage().contains("highlightText()V")
+            && (reason == null || failure.getCause().getMessage().contains(reason)),
+            "Missing disassembly lost its method-scoped reason: " + failure.getCause());
+      }
+    }
+    Thread.currentThread().interrupt();
     try {
-      select.invoke(null, new JadxSession.MethodSmali("highlightText", List.of(), false, reason), "highlightText()V");
-      throw new AssertionError("Disassembly generation failure was accepted");
+      select.invoke(null, new JadxSession.MethodSmali("highlightText", List.of(), false, "smali generation failed: null"),
+          "highlightText()V");
+      throw new AssertionError("Interrupted disassembly returned a body");
     } catch (InvocationTargetException failure) {
-      require(failure.getCause() instanceof IllegalArgumentException
-          && failure.getCause().getMessage().contains(reason), "Original disassembly failure reason was lost");
+      require(failure.getCause().getClass() == IllegalArgumentException.class
+          && Thread.currentThread().isInterrupted(), "Disassembly consumed the caller interruption");
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  private static void verifyDisassemblyGenerationFailure(Method handle, Object bridge, JadxSession session)
+      throws Exception {
+    JsonObject input = methodArguments("fixture.MixedInitialization", "<clinit>");
+    JsonObject complete = call(handle, bridge, "get_method_body", input);
+    Field pool = JadxSession.class.getDeclaredField("decompilePool");
+    pool.setAccessible(true);
+    ExecutorService rejected = Executors.newSingleThreadExecutor();
+    rejected.shutdown();
+    Object original = pool.get(session);
+    pool.set(session, rejected);
+    try {
+      JsonObject unavailable = call(handle, bridge, "get_method_body", input);
+      require(unavailable.get("mode").getAsString().equals("unavailable")
+          && !unavailable.has("body") && !unavailable.has("fell_back") && !unavailable.has("markers"),
+          "Rejected disassembly work did not report an unavailable body: " + unavailable);
+      require(unavailable.get("body_unavailable_reason").getAsString().contains("smali generation failed"),
+          "JADX generation failure reason was discarded: " + unavailable);
+      for (String key : List.of("class_name", "method_name", "full_name", "dex_descriptor",
+          "overload_index", "overload_count")) {
+        require(complete.get(key).equals(unavailable.get(key)), "Disassembly failure changed " + key);
+      }
+      try {
+        call(handle, bridge, "get_method_body", methodArguments("fixture.MixedInitialization", "touch"));
+        throw new AssertionError("A Java generation error was classified as unavailable disassembly");
+      } catch (AssertionError failure) {
+        require(failure.getCause() instanceof IllegalArgumentException
+            && failure.getCause().getMessage().startsWith("// ERROR:"),
+            "Java generation did not keep its provider error: " + failure);
+      }
+    } finally {
+      pool.set(session, original);
     }
   }
 
@@ -1079,10 +1120,73 @@ public class ReaJadxMetadataRegression {
       verifyInitializers(holder, config, constructor, handle, initializerApk);
       verifyDirectInvokes(holder, config, constructor, handle,
           Path.of(args[3]), Path.of(args[2]));
+      verifyLargeOverloadedClass(holder, config, constructor, handle, Path.of(args[2]));
       verifyRootManifests(holder, config, constructor, handle, Path.of(args[2]));
     } finally {
       BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
           (scope, continuation) -> holder.unload(continuation));
     }
+  }
+
+  private static void verifyLargeOverloadedClass(SessionHolder holder, SessionConfig config,
+      Constructor<?> constructor, Method handle, Path output) throws Exception {
+    Path source = output.resolve("LargeOverloaded.smali");
+    StringBuilder text = new StringBuilder(".class public Lfixture/LargeOverloaded;\n.super Ljava/lang/Object;\n");
+    for (int index = 0; index < 2495; index++) {
+      text.append(".method public static m").append(index).append("()V\n.registers 0\nreturn-void\n.end method\n");
+    }
+    text.append(".method public static pick()I\n.registers 1\nconst/16 v0, 101\nreturn v0\n.end method\n")
+        .append(".method public static pick(I)I\n.registers 1\nconst/16 v0, 102\nreturn v0\n.end method\n")
+        .append(".method public static pick(Ljava/lang/String;)I\n.registers 1\nconst/16 v0, 103\nreturn v0\n.end method\n")
+        .append(".method public static pick(II)I\n.registers 2\nconst/16 v0, 104\nreturn v0\n.end method\n")
+        .append(".method public static pick(J)I\n.registers 2\nconst/16 v0, 105\nreturn v0\n.end method\n")
+        .append(".method public static usePick(Ljava/lang/String;)I\n.registers 1\n"
+            + "invoke-static {p0}, Lfixture/LargeOverloaded;->pick(Ljava/lang/String;)I\n"
+            + "move-result v0\nreturn v0\n.end method\n");
+    Files.writeString(source, text, StandardCharsets.UTF_8);
+    Path dex = output.resolve("large-overloaded.dex");
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = dex.toString();
+    require(Smali.assemble(options, List.of(source.toString())), "Large overloaded assembly failed");
+    Path apk = output.resolve("large-overloaded.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(dex, zip);
+      zip.closeEntry();
+    }
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.unload(continuation));
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.load(apk.toString(), config, continuation));
+    Object bridge = constructor.newInstance(holder);
+    ClassNode node = holder.current().getClasses().get(0).getClassNode();
+    require(node.getState() == ProcessState.NOT_LOADED, "Large class preload generated source");
+    JsonObject summary = call(handle, bridge, "get_class_summary", arguments("fixture.LargeOverloaded"));
+    require(summary.get("method_count").getAsInt() == 2501, "Wrong large method count");
+    require(node.getState() == ProcessState.NOT_LOADED, "Large class summary generated source");
+    String[] expectedDescriptors = { "()I", "(I)I", "(II)I", "(J)I", "(Ljava/lang/String;)I" };
+    String[] expectedConstants = { "101", "102", "104", "105", "103" };
+    for (int index = 0; index < expectedDescriptors.length; index++) {
+      JsonObject req = arguments("fixture.LargeOverloaded");
+      req.addProperty("method_name", "pick");
+      req.addProperty("overload_index", index);
+      JsonObject body = call(handle, bridge, "get_method_body", req);
+      require(body.get("dex_descriptor").getAsString().equals(expectedDescriptors[index])
+          && body.get("overload_count").getAsInt() == 5
+          && body.get("body").getAsString().contains(expectedConstants[index]),
+          "Overload resolution mismatch in 2500-method class at index " + index + ": " + body);
+    }
+    JsonObject lateReq = methodArguments("fixture.LargeOverloaded", "m2490");
+    JsonObject lateBody = call(handle, bridge, "get_method_body", lateReq);
+    require(lateBody.get("dex_descriptor").getAsString().equals("()V"), "Late method lookup failed");
+    JsonObject xrefReq = arguments("fixture.LargeOverloaded");
+    xrefReq.addProperty("method_name", "pick");
+    xrefReq.addProperty("overload_index", 4);
+    JsonObject xrefs = call(handle, bridge, "get_xrefs_to_method", xrefReq);
+    require(xrefs.get("count").getAsInt() == 1
+        && xrefs.getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString().equals("usePick"),
+        "Overloaded xref resolution failed in 2500-method class: " + xrefs);
   }
 }

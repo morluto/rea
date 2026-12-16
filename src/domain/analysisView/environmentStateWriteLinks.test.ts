@@ -1,9 +1,12 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { StateRecordFacts } from "./environmentStateRules.js";
+
 import { creationLimit } from "./environmentStateWriteLinks.js";
 
 const record = (
@@ -27,7 +30,12 @@ const record = (
   },
 });
 
-/** The creation limit of `/api/projects` over list reads and a POST returning `created`, in ordinal order. */
+const getTool = (
+  name: string,
+  path_template: string,
+  record_ordinals: readonly number[],
+) => ({ name, method: "GET" as const, path_template, record_ordinals });
+
 const projectsLimit = (
   reads: readonly StateRecordFacts[],
   post: StateRecordFacts,
@@ -49,12 +57,11 @@ const projectsLimit = (
       ),
       type: "/api/projects",
       tools: [
-        {
-          name: "get_projects",
-          method: "GET",
-          path_template: "/api/projects",
-          record_ordinals: reads.map((read) => read.ordinal),
-        },
+        getTool(
+          "get_projects",
+          "/api/projects",
+          reads.map((read) => read.ordinal),
+        ),
       ],
       records: new Map([...reads, post].map((at) => [at.ordinal, at])),
       position: (at) => at.ordinal,
@@ -83,18 +90,8 @@ describe("short-id creation limits", () => {
             "recorded-start-time",
           ),
           tools: [
-            {
-              name: "list",
-              method: "GET",
-              path_template: "/api/projects",
-              record_ordinals: [0],
-            },
-            {
-              name: "item",
-              method: "GET",
-              path_template: "/api/projects/{id}",
-              record_ordinals: [2],
-            },
+            getTool("list", "/api/projects", [0]),
+            getTool("item", "/api/projects/{id}", [2]),
           ],
           records: new Map(
             [earlier, post, later].map((entry) => [entry.ordinal, entry]),
@@ -111,8 +108,35 @@ describe("short-id creation limits", () => {
 });
 
 describe("creation limits", () => {
+  it("keeps later matches after excluding returned ids found in out-of-order prior reads", () => {
+    const prior = record(0, "GET", "/api/projects", [0, 5]);
+    const post = record(1, "POST", "/api/imports", [10, 11]);
+    const later = record(2, "GET", "/api/projects", [20, 21]);
+    const [existing, missing, alsoMissing, made] = [
+      "proj-001",
+      "proj-002",
+      "proj-003",
+      "proj-004",
+    ];
+    const bodies = new Map<number, JsonValue>([
+      [0, [{ id: existing }]],
+      [2, [{ id: existing }, { id: made }]],
+    ]);
+    const reads = [later, prior];
+
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing, made, made],
+      }),
+    ).toBe(post);
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing],
+      }),
+    ).toBeUndefined();
+  });
+
   it("reads the ids of a list body longer than a call's arguments can spread", () => {
-    // A million elements overflow the argument limit of a spread, here and in the test workers' larger stack.
     const [list, post, later] = [
       record(0, "GET", "/api/metrics"),
       record(1, "POST", "/api/imports"),
@@ -130,14 +154,7 @@ describe("creation limits", () => {
           "recorded-start-time",
         ),
         type: "/api/metrics",
-        tools: [
-          {
-            name: "get_metrics",
-            method: "GET",
-            path_template: "/api/metrics",
-            record_ordinals: [0, 2],
-          },
-        ],
+        tools: [getTool("get_metrics", "/api/metrics", [0, 2])],
         records: new Map([list, post, later].map((at) => [at.ordinal, at])),
         position: (at) => at.ordinal,
         withBody: (ordinal, use) => use(bodies.get(ordinal)),
@@ -155,7 +172,6 @@ describe("creation limits", () => {
       [0, [{ id: "proj-0001" }]],
       [1, [{ id: "proj-0001" }, { id: "proj-0002" }]],
     ]);
-    // The second list began before the POST but ended after it began, so it may show the import.
     const overlapping = record(1, "GET", "/api/projects", [10, 40]);
     expect(
       projectsLimit([earlier, overlapping], post, bodies, {
@@ -210,7 +226,6 @@ describe("the entity identities creation limits use", () => {
         [project("proj-0001", "user-0003"), project("proj-0002", "user-0002")],
       ],
     ]);
-    // The owner the user call returned is no project the call made.
     expect(
       projectsLimit([list, later], post, bodies, { created: ["user-0003"] }),
     ).toBeUndefined();
@@ -233,18 +248,8 @@ describe("the entity identities creation limits use", () => {
         ),
         type: "/api/projects",
         tools: [
-          {
-            name: "get_projects_by_id",
-            method: "GET",
-            path_template: "/api/projects/{id}",
-            record_ordinals: [0],
-          },
-          {
-            name: "get_projects",
-            method: "GET",
-            path_template: "/api/projects",
-            record_ordinals: [2],
-          },
+          getTool("get_projects_by_id", "/api/projects/{id}", [0]),
+          getTool("get_projects", "/api/projects", [2]),
         ],
         records: new Map([item, post, later].map((at) => [at.ordinal, at])),
         position: (at) => at.ordinal,
@@ -278,49 +283,43 @@ describe("the entity identities creation limits use", () => {
 
 describe("the ids creation limits keep", () => {
   it("keeps and charges only the shown ids a creation returned", () => {
-    let retained = 0;
-    const lists = 50;
-    const reads = Array.from({ length: lists }, (_, index) =>
-      record(index < lists / 2 ? index : index + 1, "GET", "/api/projects"),
-    );
-    const post = record(lists / 2, "POST", "/api/imports");
-    const rows = (extra: number) =>
-      Array.from({ length: 1000 }, (_, row) => ({
-        id: `proj-${String(row + extra).padStart(5, "0")}`,
-      }));
-    const bodies = new Map<number, JsonValue>(
-      reads.map((read) => [
-        read.ordinal,
-        read.ordinal > post.ordinal
-          ? [...rows(0), { id: "proj-made" }]
-          : rows(0),
-      ]),
-    );
-    expect(
-      projectsLimit(reads, post, bodies, {
+    const reads = [
+      record(0, "GET", "/api/projects"),
+      record(2, "GET", "/api/projects"),
+    ];
+    const post = record(1, "POST", "/api/imports");
+    const chargeOf = (after: readonly string[]) => {
+      let retained = 0;
+      const bodies = new Map<number, JsonValue>([
+        [0, [{ id: "proj-existing" }]],
+        [2, after.map((id) => ({ id }))],
+      ]);
+      const limit = projectsLimit(reads, post, bodies, {
         created: ["proj-made"],
         retain: (bytes) => {
           retained += bytes;
         },
-      }),
-    ).toBe(post);
-    // One kept id per later list, not a thousand per list.
-    expect(retained).toBeGreaterThan(0);
-    expect(retained).toBeLessThan(lists * 1000 * 16);
+      });
+      return { limit, retained };
+    };
+    const narrow = chargeOf(["proj-made"]);
+    const broad = chargeOf(["proj-made", "proj-other", "proj-more"]);
+    const missing = chargeOf(["proj-new", "proj-other", "proj-more"]);
+    expect(narrow.limit).toBe(post);
+    expect(broad.limit).toBe(post);
+    expect(missing.limit).toBeUndefined();
+    expect(broad.retained).toBe(narrow.retained);
+    expect(broad.retained).toBeGreaterThan(missing.retained);
   });
 });
 
 describe("the reads creation limits parse", () => {
-  /**
-   * The creation limit of `/api/projects` over list reads, a POST returning `proj-0002` that later
-   * lists show, and the write that ends the initial reads; with the reads parsed, and those whose
-   * body was read after its parse ended.
-   */
-  const parsedLimit = (
-    reads: readonly StateRecordFacts[],
-    post: StateRecordFacts,
-    until: StateRecordFacts,
-  ) => {
+  it("parses only reads before the cutoff and inspects each body while its parse is charged", () => {
+    const reads = [0, 2, 4, 5].map((ordinal) =>
+      record(ordinal, "GET", "/api/projects"),
+    );
+    const post = record(1, "POST", "/api/imports");
+    const until = record(3, "PUT", "/api/projects/proj-0001");
     const parsed: number[] = [];
     const outside = new Set<number>();
     let parsing = false;
@@ -356,12 +355,11 @@ describe("the reads creation limits parse", () => {
         ),
         type: "/api/projects",
         tools: [
-          {
-            name: "get_projects",
-            method: "GET",
-            path_template: "/api/projects",
-            record_ordinals: reads.map((read) => read.ordinal),
-          },
+          getTool(
+            "get_projects",
+            "/api/projects",
+            reads.map((read) => read.ordinal),
+          ),
         ],
         records: new Map([...reads, post, until].map((at) => [at.ordinal, at])),
         position: (at) => at.ordinal,
@@ -370,34 +368,8 @@ describe("the reads creation limits parse", () => {
       },
       until,
     );
-    return { limit, parsed, outside };
-  };
-
-  it("parses no read at or after the write that ends the initial reads, since no id it shows can be fresh", () => {
-    const reads = [0, 2, 4, 5].map((ordinal) =>
-      record(ordinal, "GET", "/api/projects"),
-    );
-    const post = record(1, "POST", "/api/imports");
-    const { limit, parsed } = parsedLimit(
-      reads,
-      post,
-      record(3, "PUT", "/api/projects/proj-0001"),
-    );
     expect(limit).toBe(post);
     expect(parsed).toEqual([0, 2]);
-  });
-
-  it("reads the ids a body shows only while its parse is charged", () => {
-    const reads = [0, 2].map((ordinal) =>
-      record(ordinal, "GET", "/api/projects"),
-    );
-    const post = record(1, "POST", "/api/imports");
-    const { limit, outside } = parsedLimit(
-      reads,
-      post,
-      record(3, "PUT", "/api/projects/proj-0001"),
-    );
-    expect(limit).toBe(post);
     expect([...outside]).toEqual([]);
   });
 });

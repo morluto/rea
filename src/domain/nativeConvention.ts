@@ -1,5 +1,3 @@
-/** Path-segment conventions. These are inferences, not observations of runtime behavior. */
-
 export type NativeRuntimeConvention = "react-native" | "flutter" | "unity";
 
 const foldSegment = (segment: string): string =>
@@ -22,16 +20,11 @@ const DESKTOP_IL2CPP_LIBRARIES = new Set([
   "gameassembly.dylib",
   "libil2cpp.so",
 ]);
-/** Unity's predefined script assembly names; asmdef assembly names are project-chosen. */
 const UNITY_PREDEFINED_ASSEMBLIES = new Set([
   "assembly-csharp.dll",
   "assembly-csharp-firstpass.dll",
 ]);
 
-/**
- * A runtime family named by the library filename or a containing framework.
- * A library-named ancestor directory does not establish a convention.
- */
 export const nativeRuntimeConvention = (
   path: string,
 ): NativeRuntimeConvention | null => {
@@ -47,20 +40,37 @@ export const nativeRuntimeConvention = (
   return null;
 };
 
-/** Swift runtime libraries are `libswift*.dylib` segments, not every dynamic library. */
+export const nativeRuntimeBridgeBasis = (path: string) => {
+  const convention = nativeRuntimeConvention(path);
+  return convention === null ? null : (`${convention}-convention` as const);
+};
+
 export const isSwiftRuntimeLibrary = (path: string): boolean =>
   path
     .split("/")
     .some((segment) => /^libswift.+\.dylib$/u.test(foldSegment(segment)));
 
-/** Unity names the pre-IL2CPP managed backup `<Product>_BackUpThisFolder_ButDontShipItWithYourGame`. */
 const UNITY_IL2CPP_BACKUP_SUFFIX =
   "_backupthisfolder_butdontshipitwithyourgame";
 
-/**
- * Parse desktop layout conventions once while preserving original path segments.
- * `rootName` is the admitted root directory name; `.` denotes that root in returned directories.
- */
+const electronApplicationLayout = (
+  folded: readonly string[],
+): { layout: "asar" | "directory"; depth: 2 | 3 } | null => {
+  const name = folded.at(-1);
+  if (
+    folded.at(-2) === "resources" &&
+    (name === "app.asar" || name === "default_app.asar")
+  )
+    return { layout: "asar", depth: 2 };
+  if (
+    folded.at(-3) === "resources" &&
+    folded.at(-2) === "app" &&
+    name === "package.json"
+  )
+    return { layout: "directory", depth: 3 };
+  return null;
+};
+
 export const desktopPathConventions = (path: string, rootName?: string) => {
   const segments = path.split("/");
   const folded = segments.map(foldSegment);
@@ -82,7 +92,6 @@ export const desktopPathConventions = (path: string, rootName?: string) => {
       unityManagedIndex = index + 1;
     }
   }
-  // The admitted root may itself be the backup folder, so its name precedes the relative segments.
   const rooted =
     rootName === undefined ? folded : [foldSegment(rootName), ...folded];
   const shift = rooted.length - folded.length;
@@ -111,9 +120,7 @@ export const desktopPathConventions = (path: string, rootName?: string) => {
       unityManagedIndex === segments.length - 2 &&
       UNITY_PREDEFINED_ASSEMBLIES.has(name),
     il2cppLibrary: DESKTOP_IL2CPP_LIBRARIES.has(name),
-    electronArchive:
-      folded.at(-2) === "resources" &&
-      (name === "app.asar" || name === "default_app.asar"),
+    electronApplication: electronApplicationLayout(folded),
     electronFramework: folded.includes("electron framework.framework"),
     unrealContainer:
       (name.endsWith(".pak") || name.endsWith(".utoc")) &&

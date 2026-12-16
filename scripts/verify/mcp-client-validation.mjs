@@ -1,8 +1,5 @@
 import { tokenize } from "./source-tokens.mjs";
-
-// CI runs the architecture guards before installing dependencies, so this
-// reads the call from scripts/verify/source-tokens.mjs tokens rather than a
-// parser package.
+import { completeEvidenceClient } from "../lib/complete-evidence.mjs";
 
 // Skips files that never name Client. Comments between `new`, `Client` and
 // `(` are read from the tokens, so this test must not require them adjacent.
@@ -13,7 +10,6 @@ const OPENERS = new Map([
   ["{", "}"],
 ]);
 
-/** The text of a quoted string token, or undefined for a template. */
 const quotedText = (source, token) => {
   const quote = source[token.start];
   if (quote !== '"' && quote !== "'") return undefined;
@@ -26,32 +22,27 @@ const quotedText = (source, token) => {
   return undefined;
 };
 
-/** The property name a token spells when it is an object key position. */
 const keyName = (source, token) =>
   token.kind === "id" ? token.text : quotedText(source, token);
 
 const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
-/**
- * Whether the arguments of the call whose `(` is at `open` include an object
- * literal that is itself a whole argument (it starts after the call's `(` or
- * a top-level `,` and ends before `,` or `)`) and names `jsonSchemaValidator`
- * as one of its own keys (`jsonSchemaValidator: …` or shorthand). An option
- * object inside parentheses, a conditional or any other expression is not
- * read, so the client counts as using the default.
- */
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
-  // Whether the open top-level object is a whole argument, and whether it
-  // has named the validator so far.
+  let inOptions = false;
   let argumentObject = false;
   let named = false;
   for (let index = open; index < tokens.length; index += 1) {
     const token = tokens[index];
+    if (closers.length === 1 && isPunct(token, ",")) {
+      if (inOptions) return false;
+      inOptions = true;
+      continue;
+    }
     if (token.kind === "punct" && OPENERS.has(token.text)) {
       if (closers.length === 1 && token.text === "{") {
         const before = tokens[index - 1];
-        argumentObject = index - 1 === open || isPunct(before, ",");
+        argumentObject = inOptions && isPunct(before, ",");
         named = false;
       }
       closers.push(OPENERS.get(token.text));
@@ -83,12 +74,6 @@ const callNamesValidator = (source, tokens, open) => {
   return false;
 };
 
-/**
- * Number of `new Client(...)` calls in `content` whose own arguments do not
- * pass a `jsonSchemaValidator` property. The source is tokenized, so the
- * option is read from the call's object-literal arguments: comments, string
- * literals, client names and neighbouring calls do not stand in for it.
- */
 export const countDefaultValidationClients = (content) => {
   if (!MENTIONS_CLIENT.test(content)) return 0;
   const { tokens } = tokenize(content);

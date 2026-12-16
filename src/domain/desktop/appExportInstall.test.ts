@@ -57,6 +57,61 @@ const typora = (
   unpackaged_libraries: [],
 });
 
+it("replays the observed suite of a repository whose authored suite is templated", () => {
+  const authored = repository({
+    sources_file: "/etc/apt/sources.list.d/vendor.sources",
+    suite: "stable/binary-$(ARCH)/",
+    repo_suite: "stable/binary-x86_64/",
+  });
+  const install = exportInstall(typora([authored]), "typora", "x64");
+
+  expect(install.ok && install.value.sources[0]?.suite).toBe(
+    "stable/binary-x86_64/",
+  );
+  expect(repositoryRefusal({ ...authored, repo_suite: undefined })).toContain(
+    "Capture the application again",
+  );
+});
+
+it("replays complete one-line words in older capture evidence", () => {
+  const installed = exportInstall(
+    typora([
+      repository({
+        uri: '"https://vendor.invalid/apt"',
+        suite: '"st%61ble"',
+        components: ["main%252Cextra", "cont%72ib"],
+      }),
+    ]),
+    "typora",
+    "arm64",
+  );
+  expect(installed).toMatchObject({
+    ok: true,
+    value: {
+      sources: [
+        {
+          uri: "https://vendor.invalid/apt",
+          suite: "stable",
+          components: ["main%2Cextra", "contrib"],
+        },
+      ],
+    },
+  });
+});
+
+it.each([
+  { uri: '"https://vendor.invalid/a' },
+  { suite: '"stable', components: ['testing"', "main"] },
+  { suite: "stable", components: ['"main', 'extra"'] },
+])(
+  "requests recapture of an incomplete historical one-line word",
+  (overrides) => {
+    expect(repositoryRefusal(repository(overrides))).toContain(
+      "Capture the application again",
+    );
+  },
+);
+
 describe("exportInstall", () => {
   it("installs from a vendor repository whose key the capture verified", () => {
     const install = exportInstall(typora([repository()]), "typora", "arm64");
@@ -311,7 +366,6 @@ describe("exportInstall with repositories the export leaves out", () => {
       signing_key: { ...KEY, sha256: "c".repeat(64) },
       supplies: [...supplies],
     });
-  // The capture could not retain this repository's key, so the export leaves it out.
   const dropped = (supplies: readonly string[]) =>
     repository({
       signing_key: null,
@@ -486,12 +540,13 @@ describe("exportInstall sources", () => {
 describe("repositories whose URI held credentials", () => {
   it("skips a repository whose URI held credentials and refuses an older capture that still holds them, naming neither", () => {
     const marked = repository({ uri_credentials_removed: true });
-    // A capture written before credentials were removed holds them in its URI.
     const older = repository({
       uri: "https://rea-user:hunter2@apt.example.com/typora",
     });
+    const escaped = repository({
+      uri: "https://rea-user%3Ahunter2%40apt.example.com/typora",
+    });
     const open = repository({ uri: "https://b.example.com/typora" });
-    // An older capture whose policy source matched no sources entry kept it whole.
     const unmatched = repository({
       source: "https://rea-user:hunter2@apt.example.com/typora ./ Packages",
       uri: null,
@@ -499,6 +554,11 @@ describe("repositories whose URI held credentials", () => {
     const refused = exportInstall(typora([marked]), "typora", "arm64");
     const skipped = exportInstall(typora([marked, open]), "typora", "arm64");
     const recapture = exportInstall(typora([older, open]), "typora", "arm64");
+    const recaptureEscaped = exportInstall(
+      typora([escaped, open]),
+      "typora",
+      "arm64",
+    );
     const sourceOnly = exportInstall(
       typora([unmatched, open]),
       "typora",
@@ -508,6 +568,7 @@ describe("repositories whose URI held credentials", () => {
     for (const reason of [
       repositoryRefusal(marked),
       repositoryRefusal(older),
+      repositoryRefusal(escaped),
     ]) {
       expect(reason).toContain("user name or password");
       expect(reason).not.toMatch(/apt\.example\.com|rea-user|hunter2/u);
@@ -532,13 +593,20 @@ describe("repositories whose URI held credentials", () => {
         remediation: "Capture the application again.",
       }),
     });
+    expect(recaptureEscaped).toEqual(recapture);
     expect(sourceOnly.ok && sourceOnly.value.skipped).toEqual([
       expect.stringMatching(
         /^https:\/\/apt\.example\.com\/typora \.\/ Packages: /u,
       ),
     ]);
     expect(
-      JSON.stringify([refused, skipped, recapture, sourceOnly]),
+      JSON.stringify([
+        refused,
+        skipped,
+        recapture,
+        recaptureEscaped,
+        sourceOnly,
+      ]),
     ).not.toMatch(/rea-user|hunter2/u);
   });
 });
@@ -572,6 +640,30 @@ describe("electronLaunchArguments", () => {
 });
 
 describe("adjustInstalledDesktopText", () => {
+  it("keeps the original separators around the effective Exec", () => {
+    const text =
+      "[Desktop Entry]\r\nName=App\nExec=old-app\r\nExec=current-app\n";
+    expect(adjustInstalledDesktopText(text, true)).toEqual({
+      ok: true,
+      value:
+        "[Desktop Entry]\r\nName=App\nExec=old-app\r\nExec=current-app --no-sandbox\n",
+    });
+  });
+
+  it.each(["", "[Desktop Action New]\nExec=action-app\n[Desktop Entry]\n"])(
+    "rewrites the effective command rather than an overridden Exec (%j)",
+    (between) => {
+      const text = `[Desktop Entry]\nType=Application\nName=App\nExec=old-app %F\n${between}Exec=current-app %U\n`;
+      const rewritten = adjustInstalledDesktopText(text, true);
+      expect(rewritten).toEqual({
+        ok: true,
+        value: text.replace(
+          "Exec=current-app %U",
+          "Exec=current-app --no-sandbox %U",
+        ),
+      });
+    },
+  );
   const entry = (exec: string) =>
     `[Desktop Entry]\nType=Application\nName=Typora\nExec=${exec}\n[Desktop Action New]\nExec=typora --new-window\n`;
 
@@ -743,6 +835,42 @@ describe("exportInstall from a package file", () => {
     });
   });
 
+  it("installs the packages that provided a virtual dependency on the capture host, and says so", () => {
+    const installed = varicad({
+      library_packages: ["libasound2t64"],
+      package_file: {
+        ...VARICAD_FILE,
+        depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)"],
+        pre_depends: [],
+        dependency_providers: { libasound2: ["libasound2t64"] },
+      },
+    });
+    const install = exportInstall(installed, "varicad", "x64", VARICAD_URL);
+    if (!install.ok) throw new Error(install.error.reason);
+
+    expect(install.value.packageFile?.dependencies).toEqual([
+      "libasound2t64",
+      "libc6",
+    ]);
+    expect(installLimitations(install.value, installed, false)).toContain(
+      "The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: libasound2 as libasound2t64.",
+    );
+  });
+
+  it("says why it installs dependencies by their own names when the capture could not tell which packages provided them", () => {
+    const reason =
+      "dpkg-query is not installed, so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual";
+    const installed = varicad({
+      package_file: { ...VARICAD_FILE, dependency_providers_reason: reason },
+    });
+    const install = exportInstall(installed, "varicad", "x64", VARICAD_URL);
+    if (!install.ok) throw new Error(install.error.reason);
+
+    expect(installLimitations(install.value, installed, false)).toContain(
+      `${reason}.`,
+    );
+  });
+
   it("installs a file for all architectures on the capture host's", () => {
     const install = exportInstall(
       varicad({ package_file: { ...VARICAD_FILE, architecture: "all" } }),
@@ -802,7 +930,6 @@ describe("installsFromPackageFile", () => {
     expect(installsFromPackageFile(varicad({ kind: "snap" }), "x64")).toBe(
       false,
     );
-    // The export takes the URL exactly when the package needs it.
     expect(
       exportInstall(varicad(archive), "varicad", "x64", VARICAD_URL).ok,
     ).toBe(false);
@@ -828,7 +955,6 @@ describe("withExtraPackages", () => {
   };
 
   it("installs them beside a package apt offers, leaving out only the package, even one its captured file names as an alternative", () => {
-    // apt may satisfy `openjdk-17-jre | java-runtime` with another Java, so the one the request named stays.
     const installed = varicad({
       sources: [
         "http://archive.ubuntu.com/ubuntu noble/universe amd64 Packages",
@@ -972,7 +1098,6 @@ describe("exportInstall refusals for a package file", () => {
   });
 
   it("refuses a URL with credentials without repeating them", () => {
-    // Built at run time so no credential-shaped URL sits in the source for scanners to flag.
     const userinfo = ["ada", "hunter2"].join(":");
     const refused = refusedWith(
       varicad(),

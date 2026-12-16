@@ -1,4 +1,3 @@
-/** Source-owned iNES bytes; the payload is test data, not a game ROM. */
 export const inesFixture = (
   options: {
     readonly trainer?: boolean;
@@ -22,4 +21,21 @@ export const inesFixture = (
     ),
     options.trailing ?? Buffer.alloc(0),
   ]);
+};
+
+export const nes2Fixture = (
+  options: {
+    readonly trainer?: boolean;
+    readonly header?: Readonly<Record<number, number>>;
+    readonly miscRom?: Buffer;
+  } = {},
+): Buffer => {
+  const bytes = inesFixture({
+    trainer: options.trainer === true,
+    trailing: options.miscRom ?? Buffer.alloc(0),
+  });
+  bytes.writeUInt8(bytes.readUInt8(7) | 0x08, 7);
+  for (const [index, value] of Object.entries(options.header ?? {}))
+    bytes.writeUInt8(value, Number(index));
+  return bytes;
 };

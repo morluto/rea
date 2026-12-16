@@ -1,38 +1,20 @@
 import { expect, it } from "vitest";
 import { readElfSectionHeader } from "./elfSectionHeader.js";
 
-const formats = [
-  { bits: 32, littleEndian: false },
-  { bits: 32, littleEndian: true },
-  { bits: 64, littleEndian: false },
-  { bits: 64, littleEndian: true },
-] as const;
+import {
+  elfHeaderRecordFixture,
+  elfRecordFormats,
+} from "./elfRecords.fixture.js";
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "preserves exact ELF$bits section and section-zero fields (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const wide = bits === 64;
     const length = wide ? 64 : 40;
-    const backing = Buffer.alloc(length + 19, 0xa5);
-    const bytes = backing.subarray(7, 7 + length);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const values = wide
-      ? [
-          0xffffffffffffffffn,
-          0xfedcba9876543210n,
-          0x8000000000000001n,
-          0x123456789abcdef0n,
-          0x8888888888888888n,
-          0x7777777777777777n,
-        ]
-      : [
-          0xffffffffn,
-          0xfedcba98n,
-          0x80000001n,
-          0x12345678n,
-          0x88888888n,
-          0x77777777n,
-        ];
+    const { backing, bytes, view, values } = elfHeaderRecordFixture(
+      length,
+      wide,
+    );
     view.setUint32(0, 0xfedcba98, littleEndian);
     view.setUint32(4, 0x89abcdef, littleEndian);
     view.setUint32(wide ? 40 : 24, 0xffffffff, littleEndian);
@@ -44,7 +26,7 @@ it.each(formats)(
     });
     const before = Buffer.from(backing);
     const parsed = readElfSectionHeader(
-      backing.subarray(7),
+      new Uint8Array(backing.buffer, bytes.byteOffset, length + 5),
       bits,
       littleEndian,
     );
@@ -69,7 +51,7 @@ it.each(formats)(
   },
 );
 
-it.each(formats)(
+it.each(elfRecordFormats)(
   "refuses each incomplete ELF$bits section (littleEndian=$littleEndian)",
   ({ bits, littleEndian }) => {
     const length = bits === 64 ? 64 : 40;

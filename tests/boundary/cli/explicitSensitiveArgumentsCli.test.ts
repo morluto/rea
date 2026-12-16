@@ -41,16 +41,11 @@ describe("CLI --sensitive-value parser diagnostics", () => {
     },
     {
       name: "camel-case declaration",
-      arguments: [
-        ...CAPTURE,
-        "har",
-        `--sensitiveValue=${LITERAL}`,
-        `--no-${LITERAL}`,
-      ],
-      message: "Unknown flag: --no-[REDACTED]",
+      arguments: [...CAPTURE, "har", `--sensitiveValue=${LITERAL}`],
+      message:
+        "Unknown flag: --sensitiveValue. Did you mean --sensitive-value?",
     },
     {
-      // Incur removes builtin output flags before reading the declared value.
       name: "builtin flag before the declared value",
       arguments: [
         ...CAPTURE,
@@ -68,7 +63,11 @@ describe("CLI --sensitive-value parser diagnostics", () => {
       const result = await cli.run({ arguments: [...arguments_, "--json"] });
 
       expectExcluded(result);
-      expect(JSON.parse(result.stdout)).toEqual({ code: "UNKNOWN", message });
+      expect(JSON.parse(result.stdout)).toEqual({
+        code: "PARSE_ERROR",
+        message,
+        retryable: false,
+      });
     },
   );
 
@@ -79,7 +78,7 @@ describe("CLI --sensitive-value parser diagnostics", () => {
         arguments: [
           ...CAPTURE,
           "har",
-          ...["flag", "code", "UNKNOWN"].flatMap((literal) => [
+          ...["flag", "code", "PARSE_ERROR"].flatMap((literal) => [
             "--sensitive-value",
             literal,
           ]),
@@ -90,8 +89,9 @@ describe("CLI --sensitive-value parser diagnostics", () => {
 
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stdout)).toEqual({
-        code: "UNKNOWN",
+        code: "PARSE_ERROR",
         message: "Unknown [REDACTED]: --no-x",
+        retryable: false,
       });
     },
   );
@@ -128,11 +128,11 @@ describe("CLI --sensitive-value parser diagnostics", () => {
       });
       expect(undeclared.exitCode).toBe(1);
       expect(JSON.parse(undeclared.stdout)).toEqual({
-        code: "UNKNOWN",
+        code: "PARSE_ERROR",
         message: `Unknown flag: --no-${LITERAL}`,
+        retryable: false,
       });
 
-      // An accepted output value is honored, so the service failure is JSON.
       const accepted = await cli.run({
         arguments: [
           ...CAPTURE,
@@ -229,7 +229,6 @@ describe("CLI --sensitive-value output-value diagnostics", () => {
         '[REDACTED] format: "bogus". [REDACTED] one of: toon, json, yaml, md, jsonl',
     },
     {
-      // Codes and keys identify the contract, not caller text.
       name: "code and key",
       declared: ["UNKNOWN", "code", "message"],
       arguments: ["--format", "bogus"],

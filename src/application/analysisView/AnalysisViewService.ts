@@ -1,20 +1,24 @@
+import type { z } from "zod";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../../domain/analysisErrorProjection.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { isNativeObservationOperation } from "../../domain/native/nativeObservation.js";
+import { isNativeObservationOperation } from "../../domain/native/nativeOperations.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { readImmutableEvidenceBundle } from "../EvidenceBundleFiles.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../../domain/analysisView/analysisViewErrors.js";
 
 import { ANALYSIS_VIEW_PROVIDER } from "../../domain/investigationProviders.js";
 import type { EvidenceLookup } from "../EvidenceInputResolver.js";
-import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
-import type { EvidenceWriter } from "../investigation/InvestigationRecordPort.js";
+import {
+  resolveEvidenceInput,
+  resolveSummaryParent,
+} from "../EvidenceInputResolver.js";
+import { isRetainedViewOperation } from "../../domain/analysisView/retainedViewOperations.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
-  AnalysisCapabilityUnavailableError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
@@ -26,7 +30,7 @@ import {
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import {
   createEvidence,
-  evidenceFileTarget,
+  evidenceLocalTarget,
   evidenceSubjectDisplay,
   evidenceSubjectInput,
   evidenceSubjectTarget,
@@ -40,18 +44,29 @@ import {
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
 import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
+import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
+import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
+import { translateArtifactFailure } from "../../resources/index.js";
 import type { AnalysisViewResult } from "../../domain/analysisView/analysisViewResult.js";
 import {
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "../../domain/immutableJson.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { currentAgentResultBudget } from "../../domain/agentResultBudget.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
+import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
+import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
   readEvidenceFileSource,
   type EvidenceFileReadOptions,
 } from "./evidenceFileSource.js";
+import {
+  requireAnalysisViewRetention,
+  type AnalysisViewRetention,
+} from "./AnalysisViewRetention.js";
 
-/** A parsed request whose source can be projected without filesystem access. */
 export interface ReadyAnalysisViewInput {
   readonly source: Exclude<
     InspectAnalysisViewInput["source"],
@@ -60,12 +75,15 @@ export interface ReadyAnalysisViewInput {
   readonly view: AnalysisViewRequest;
 }
 
-/** Source acquisition controls shared by CLI and MCP; bundles are selected by the CLI. */
 export interface AnalysisViewReadOptions extends EvidenceFileReadOptions {
   readonly evidenceBundlePath?: string;
+  readonly agentBudgetSeed?: string | undefined;
 }
 
-/** Validate one view request, resolve its selected source, then project completed Evidence. */
+const viewBudgetBytes = (agentBudgetSeed: string | undefined): number =>
+  currentAgentResultBudget(agentBudgetSeed)?.bytes ??
+  DEFAULT_AGENT_RESULT_BUDGET_BYTES;
+
 export const inspectAnalysisView = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -78,19 +96,95 @@ export const inspectAnalysisView = async (
     options.signal,
   );
   if (!parsed.ok) return parsed;
+  const budgetBytes = viewBudgetBytes(options.agentBudgetSeed);
   if (options.evidenceBundlePath !== undefined)
-    return inspectBundleView(parsed.value, options.evidenceBundlePath, options);
+    return inspectBundleView(
+      parsed.value,
+      options.evidenceBundlePath,
+      budgetBytes,
+      options,
+    );
   const source = parsed.value.source;
   if (source.kind === "evidence-file")
-    return inspectFileView({ ...parsed.value, source }, lookup, options);
-  return inspectAnalysisViewValidated({ ...parsed.value, source }, lookup);
+    return inspectFileView(
+      { ...parsed.value, source },
+      lookup,
+      budgetBytes,
+      options,
+    );
+  if (pagesFormatRecords(parsed.value.view))
+    return inspectFormatRecordPage(
+      { ...parsed.value, source },
+      lookup,
+      budgetBytes,
+      options,
+    );
+  return projectReadyAnalysisView(
+    { ...parsed.value, source },
+    lookup,
+    budgetBytes,
+  );
 };
 
-/**
- * Read and authenticate an Evidence-file source, then project it as retained
- * Evidence: its strings are bounded by the file reader rather than charged as
- * inline input.
- */
+const pagesFormatRecords = (view: AnalysisViewRequest): boolean =>
+  view.kind === "inventory" && view.collection === "format_record_headers";
+
+const inspectFormatRecordPage = async (
+  input: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  budgetBytes: number,
+  { signal, resources }: EvidenceFileReadOptions,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const projection = prepareAnalysisViewProjection(input.view);
+  const resolved = resolveAnalysisViewSource(input, lookup, projection);
+  if (!resolved.ok) return resolved;
+  const parent = resolved.value;
+  const target = formatRecordPageSource(analysisViewParentOf(parent));
+  if (!target.ok) return target;
+  const view = input.view;
+  if (view.kind !== "inventory" || view.collection !== "format_record_headers")
+    return projectResolvedAnalysisView(input, projection, parent, budgetBytes);
+  const project = (
+    items: Awaited<ReturnType<typeof readFormatRecordHeaderPage>>,
+  ) =>
+    projectResolvedAnalysisView(input, projection, parent, budgetBytes, {
+      formatRecordPage: { items, total: target.value.total },
+    });
+  let projected: Result<Evidence, AnalysisError> | undefined;
+  try {
+    const items = await readFormatRecordHeaderPage(
+      {
+        path: view.artifact_path,
+        format: target.value.format,
+        sha256: target.value.sha256,
+        start: view.offset,
+        limit: view.limit,
+        signal,
+        resources,
+      },
+      (completed) => {
+        projected = project(completed);
+        return projected.ok ? projected.value : undefined;
+      },
+    );
+    projected = project(items);
+  } catch (cause: unknown) {
+    return err(
+      translateArtifactFailure(
+        INSPECT_ANALYSIS_VIEW_OPERATION,
+        view.artifact_path,
+        cause,
+      ),
+    );
+  }
+  if (!projected.ok || !signal?.aborted) return projected;
+  return err(
+    cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
+      partialObservation: projected.value,
+    }),
+  );
+};
+
 const inspectFileView = async (
   input: InspectAnalysisViewInput & {
     readonly source: Extract<
@@ -98,18 +192,31 @@ const inspectFileView = async (
       { kind: "evidence-file" }
     >;
   },
-  lookup?: EvidenceLookup,
-  options: EvidenceFileReadOptions = {},
+  lookup: EvidenceLookup | undefined,
+  budgetBytes: number,
+  options: EvidenceFileReadOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   const loaded = await readEvidenceFileSource(
     input.source.path,
     options,
     input.source.evidence_id,
+    {
+      operation: INSPECT_ANALYSIS_VIEW_OPERATION,
+      path: ["source"],
+      resolveSelected: (selected, records) => {
+        if (input.view.kind === "evidence-json") return ok(selected);
+        const parent = resolveSummaryParent(
+          selected,
+          isRetainedViewOperation,
+          (evidenceId) => records(evidenceId) ?? lookup?.(evidenceId),
+        );
+        if (!parent.ok)
+          parent.error.retainDiagnostics({ input_path: ["source"] });
+        return parent;
+      },
+    },
   );
-  // Authentication and projection are synchronous; dispatch queued callbacks and
-  // the signal notifications they enqueue before accepting either result.
   await dispatchQueuedInterrupts();
-  // A request cancelled during authentication reports cancellation, even when authentication failed.
   const admitted = cancelledFileViewResult(
     loaded,
     options.signal,
@@ -117,19 +224,24 @@ const inspectFileView = async (
   );
   if (!admitted.ok) return admitted;
   const id = admitted.value.evidence_id;
-  const projected = inspectAnalysisViewValidated(
-    { ...input, source: { kind: "retained-evidence", evidence_id: id } },
-    (evidenceId) => (evidenceId === id ? admitted.value : lookup?.(evidenceId)),
-  );
+  const retained = {
+    ...input,
+    source: { kind: "retained-evidence", evidence_id: id },
+  } as const;
+  const fileLookup: EvidenceLookup = (evidenceId) =>
+    evidenceId === id ? admitted.value : lookup?.(evidenceId);
+  const projected = pagesFormatRecords(input.view)
+    ? await inspectFormatRecordPage(retained, fileLookup, budgetBytes, options)
+    : projectReadyAnalysisView(retained, fileLookup, budgetBytes);
   await dispatchQueuedInterrupts();
   if (!projected.ok) return projected;
   return cancelledFileViewResult(projected, options.signal, projected.value);
 };
 
-/** Resolve the caller's exact retained parent from an authenticated portable bundle. */
 const inspectBundleView = async (
   input: InspectAnalysisViewInput,
   bundlePath: string,
+  budgetBytes: number,
   { resources, signal }: EvidenceFileReadOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   if (input.source.kind !== "retained-evidence")
@@ -149,9 +261,7 @@ const inspectBundleView = async (
     resources,
     "inspect_analysis_view",
   );
-  // Authentication and projection are synchronous; dispatch queued interrupts before accepting either result.
   await dispatchQueuedInterrupts();
-  // Preserve an already-produced bundle failure before considering a later abort.
   if (!loaded.ok) return loaded;
   const parentId = input.source.evidence_id;
   const admitted = cancelledFileViewResult(
@@ -162,19 +272,16 @@ const inspectBundleView = async (
       : undefined,
   );
   if (!admitted.ok) return admitted;
-  const projected = inspectAnalysisViewValidated(
+  const projected = projectReadyAnalysisView(
     { source: input.source, view: input.view },
     (id) => admitted.value.records.find((record) => record.evidence_id === id),
+    budgetBytes,
   );
   await dispatchQueuedInterrupts();
   if (!projected.ok) return projected;
   return cancelledFileViewResult(projected, signal, projected.value);
 };
 
-/** Retain completed work and pending cleanup when this stage accepts cancellation.
- * File-source admission explicitly gives queued cancellation precedence over
- * authentication errors; callers preserve other already-produced failures.
- */
 const cancelledFileViewResult = <T>(
   result: Result<T, AnalysisError>,
   signal?: AbortSignal,
@@ -203,110 +310,169 @@ const cancelledFileViewResult = <T>(
   );
 };
 
-/** Project a parsed request whose selected source is inline or retained. */
 export const inspectAnalysisViewValidated = (
   input: ReadyAnalysisViewInput,
   lookup?: EvidenceLookup,
+  agentBudgetSeed?: string,
+): Result<Evidence, AnalysisError> =>
+  projectReadyAnalysisView(input, lookup, viewBudgetBytes(agentBudgetSeed));
+
+const projectReadyAnalysisView = (
+  input: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  budgetBytes: number,
 ): Result<Evidence, AnalysisError> => {
   const projection = prepareAnalysisViewProjection(input.view);
-  if (input.source.kind === "inline") {
-    const admitted = projection.admitInlineEvidence(input.source.evidence);
-    if (!admitted.ok) return admitted;
-  }
-  const resolved = resolveAnalysisViewSource(input.source, lookup);
+  const resolved = resolveAnalysisViewSource(input, lookup, projection);
   if (!resolved.ok) return resolved;
-  return projectResolvedAnalysisView(input, projection, resolved.value);
+  return projectResolvedAnalysisView(
+    input,
+    projection,
+    resolved.value,
+    budgetBytes,
+  );
 };
 
-/** Keep payload ownership separate from this delivery's display-only subject. */
 const projectResolvedAnalysisView = (
   input: ReadyAnalysisViewInput,
   projection: ReturnType<typeof prepareAnalysisViewProjection>,
   parent: Evidence,
-  selectedTarget?: EvidenceSubjectTarget,
+  budgetBytes: number,
+  {
+    selectedTarget,
+    formatRecordPage,
+  }: {
+    readonly selectedTarget?: EvidenceSubjectTarget | undefined;
+    readonly formatRecordPage?: AnalysisViewParent["formatRecordPage"];
+  } = {},
 ): Result<Evidence, AnalysisError> => {
   const presentation =
     selectedTarget === undefined
       ? parent
       : rebindEvidenceToTargetPath(parent, selectedTarget);
-  const projected = projection.project({
-    evidenceId: parent.evidence_id,
-    operation: parent.operation,
-    predicateType: parent.predicate_type,
-    provider: parent.provider,
-    analysisProfile: parent.analysis_profile,
-    authority: parent.authority,
-    environment: parent.environment,
-    rawResult: parent.raw_result,
-    normalizedResult:
-      immutableJsonSnapshotMember(parent, "normalized_result") ??
-      parent.normalized_result,
-    // Sealing an Evidence root deep-freezes it; only the root is registered.
-    sealedResult: isImmutableJsonSnapshot(parent),
-    subject: presentation.subject,
-    limitations: parent.limitations,
-    parameters: parent.parameters,
-    artifact: viewArtifact(presentation),
-  });
-  if (!projected.ok) return projected;
-  const identity = validateAnalysisViewSubject(
-    parent.subject,
-    projected.value.artifact?.sha256,
-  );
-  if (!identity.ok) return identity;
-  return ok(createAnalysisViewEvidence(input, presentation, projected.value));
-};
-
-/** Session Evidence ownership required to deliver a view instead of a complete record. */
-export interface AnalysisViewRetention {
-  readonly evidenceById: EvidenceLookup | undefined;
-  readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
-}
-
-/** Fail before analysis when selected delivery cannot keep its complete source. */
-export const requireAnalysisViewRetention = (
-  operation: string,
-  retention: AnalysisViewRetention,
-): Result<
-  {
-    readonly evidenceById: EvidenceLookup;
-    readonly recordEvidence: EvidenceWriter["recordEvidence"];
-  },
-  AnalysisError
-> => {
-  if (
-    retention.recordEvidence === undefined ||
-    retention.evidenceById === undefined
-  )
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        ANALYSIS_VIEW_PROVIDER.id,
-        operation,
-        "summary detail requires a server session that retains Evidence for later views",
-        {
-          userMessage:
-            "This server does not retain Evidence. Select detail complete to receive the complete analysis inline.",
-        },
-      ),
+  const viewParent = {
+    ...analysisViewParentOf(parent, presentation),
+    ...(formatRecordPage === undefined ? {} : { formatRecordPage }),
+  };
+  const project = (pageBytes: number): Result<Evidence, AnalysisError> => {
+    const projected = projection.project(viewParent, pageBytes);
+    if (!projected.ok) return projected;
+    const identity = validateAnalysisViewSubject(
+      parent.subject,
+      projected.value.artifact?.sha256,
     );
-  return ok({
-    evidenceById: retention.evidenceById,
-    recordEvidence: retention.recordEvidence,
-  });
+    if (!identity.ok) return identity;
+    return ok(createAnalysisViewEvidence(input, presentation, projected.value));
+  };
+  return input.view.kind === "evidence-json" && input.view.limit === undefined
+    ? evidenceJsonPageWithin(budgetBytes, project)
+    : project(budgetBytes);
 };
 
-/**
- * Retain complete analysis Evidence in the session, then project its summary
- * with this observation's subject path. Callers page or select the rest through
- * inspect_analysis_view with the view's parent Evidence ID.
- */
+const evidenceJsonPageWithin = (
+  budgetBytes: number,
+  project: (pageBytes: number) => Result<Evidence, AnalysisError>,
+): Result<Evidence, AnalysisError> => {
+  let pageBytes = budgetBytes;
+  for (;;) {
+    const page = project(pageBytes);
+    if (!page.ok) return page;
+    const excess = jsonValueByteLength(page.value) - budgetBytes;
+    if (excess <= 0 || pageBytes === 1) return page;
+    const { text } = page.value.normalized_result as { readonly text: string };
+    const textBytes = jsonStringByteLength(text) - 2;
+    pageBytes = Math.max(1, Math.min(pageBytes - 1, textBytes - excess));
+  }
+};
+
+const analysisViewParentOf = (
+  parent: Evidence,
+  presentation: Evidence = parent,
+): AnalysisViewParent => ({
+  evidenceId: parent.evidence_id,
+  operation: parent.operation,
+  predicateType: parent.predicate_type,
+  provider: parent.provider,
+  analysisProfile: parent.analysis_profile,
+  authority: parent.authority,
+  environment: parent.environment,
+  rawResult: parent.raw_result,
+  normalizedResult:
+    immutableJsonSnapshotMember(parent, "normalized_result") ??
+    parent.normalized_result,
+  sealedResult: isImmutableJsonSnapshot(parent),
+  subject: presentation.subject,
+  limitations: parent.limitations,
+  parameters: parent.parameters,
+  artifact: viewArtifact(presentation),
+  evidence: parent,
+});
+
+export const summarizeOverBudgetEvidence = (
+  evidence: Evidence,
+): Result<Evidence, AnalysisError> => {
+  const view = { kind: "summary" } as const;
+  const source = {
+    kind: "retained-evidence" as const,
+    evidence_id: evidence.evidence_id,
+  };
+  return projectResolvedAnalysisView(
+    { source, view },
+    prepareAnalysisViewProjection(view),
+    evidence,
+    viewBudgetBytes(undefined),
+    { selectedTarget: evidenceSubjectTarget(evidence.subject) },
+  );
+};
+
 export const summarizeRetainedAnalysis = (
   evidence: Evidence,
   retention: AnalysisViewRetention,
 ): Result<Evidence, AnalysisError> =>
   projectRetainedAnalysis(evidence, retention, { kind: "summary" });
 
-/** Retain the complete owner observation and deliver one explicitly selected view. */
+export const executeRetainedSummaryOperation = async <
+  TOperation extends string,
+  TInput extends {
+    readonly detail?: "complete" | "summary" | undefined;
+    readonly view?: AnalysisViewRequest | undefined;
+  },
+>(
+  service: {
+    execute(
+      operation: TOperation,
+      input: unknown,
+      options?: ExecutionOptions,
+    ): Promise<Result<Evidence, AnalysisError>>;
+  },
+  operation: TOperation,
+  schema: z.ZodType<TInput>,
+  rawInput: unknown,
+  retention: AnalysisViewRetention,
+  options?: ExecutionOptions,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const parsed = parseAnalysisInput(
+    operation,
+    rawInput,
+    schema,
+    options?.signal,
+  );
+  if (!parsed.ok) return parsed;
+  const { detail, view, ...providerInput } = parsed.value;
+  if (detail === "summary") {
+    const ready = requireAnalysisViewRetention(operation, retention);
+    if (!ready.ok) return ready;
+  }
+  const executed = await service.execute(operation, providerInput, options);
+  return !executed.ok || detail !== "summary"
+    ? executed
+    : projectRetainedAnalysis(
+        executed.value,
+        retention,
+        view ?? { kind: "summary" },
+      );
+};
+
 export const projectRetainedAnalysis = (
   evidence: Evidence,
   retention: AnalysisViewRetention,
@@ -322,30 +488,53 @@ export const projectRetainedAnalysis = (
   };
   const retained = resolveEvidenceInput(source, ready.value.evidenceById);
   if (!retained.ok) return retained;
-  // Duplicate semantic records retain their original ledger metadata. Detail
-  // selection changes presentation, not the historical lookup or payload owner.
   const projected = projectResolvedAnalysisView(
     { source, view },
     prepareAnalysisViewProjection(view),
     retained.value,
-    evidenceSubjectTarget(evidence.subject),
+    viewBudgetBytes(undefined),
+    { selectedTarget: evidenceSubjectTarget(evidence.subject) },
   );
   if (!projected.ok) projected.error.retainPartialObservation(source);
   return projected;
 };
 
 const resolveAnalysisViewSource = (
+  { source, view }: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  projection: Pick<
+    ReturnType<typeof prepareAnalysisViewProjection>,
+    "admitInlineEvidence"
+  >,
+): Result<Evidence, AnalysisError> => {
+  const selected = selectAnalysisViewSource(source, lookup, projection);
+  if (!selected.ok || view.kind === "evidence-json") return selected;
+  const parent = resolveSummaryParent(
+    selected.value,
+    isRetainedViewOperation,
+    lookup,
+  );
+  if (!parent.ok) parent.error.retainDiagnostics({ input_path: ["source"] });
+  return parent;
+};
+
+const selectAnalysisViewSource = (
   source: ReadyAnalysisViewInput["source"],
   lookup: EvidenceLookup | undefined,
+  projection: Pick<
+    ReturnType<typeof prepareAnalysisViewProjection>,
+    "admitInlineEvidence"
+  >,
 ): Result<Evidence, AnalysisError> => {
   if (source.kind === "retained-evidence")
     return resolveEvidenceInput(source, lookup);
+  const admitted = projection.admitInlineEvidence(source.evidence);
+  if (!admitted.ok) return admitted;
   return authenticateEvidence(source.evidence, ["source", "evidence"], {
     source,
   });
 };
 
-/** Parse complete Evidence, reporting schema issues under the given request path. */
 const authenticateEvidence = (
   value: unknown,
   path: readonly (string | number)[],
@@ -374,8 +563,6 @@ const createAnalysisViewEvidence = (
   parent: Evidence,
   result: AnalysisViewResult,
 ): Evidence => {
-  // A view names the target its parent observed (a file or a page URL); a
-  // parent that names no target is committed through the view's link.
   const subject =
     parent.subject.identity.kind === "unknown"
       ? unknownTarget("derived-from-linked-evidence")
@@ -405,9 +592,6 @@ const createAnalysisViewEvidence = (
       result,
       rawResult: null,
       confidence:
-        // A projection never strengthens its parent: inferred facts stay inferred.
-        // Grouping is whole-capture, so any templated group or parameter makes the result inferred;
-        // entity types and identity in an extracted state, and the coverage summarizing it, always are.
         parent.confidence === "inferred" ||
         result.kind === "environment-state" ||
         result.kind === "environment-coverage" ||
@@ -427,8 +611,6 @@ const createAnalysisViewEvidence = (
         ...(result.artifact != null && result.artifact.path.length > 0
           ? [{ kind: "artifact-path" as const, path: result.artifact.path }]
           : []),
-        // Scalar text has no structured function entry; retain the producer's
-        // authenticated positions without interpreting the caller's selector.
         ...(parent.operation === "procedure_pseudo_code"
           ? parent.locations.filter(
               (location) =>
@@ -453,11 +635,10 @@ const createAnalysisViewEvidence = (
   );
 };
 
-/** The artifact a view names: the presented file target and its display path. */
 const viewArtifact = (
   evidence: Evidence,
 ): { readonly path: string; readonly sha256: string } | null => {
-  const target = evidenceFileTarget(evidence);
+  const target = evidenceLocalTarget(evidence);
   const display = evidenceSubjectDisplay(evidence);
   return target === undefined || display === undefined
     ? null

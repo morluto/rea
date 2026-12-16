@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import type { WebBundleAnalysis } from "../webBundleAnalysis.js";
 import { sampleWebBundleAnalysis } from "../../../tests/fixtures/webBundleAnalysis.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
@@ -183,7 +182,6 @@ it("pages endpoints and concatenated pages match original records exactly, prese
   expect(concatenated).toEqual(
     original.map((row, source_index) => ({ source_index, ...row })),
   );
-  // Preserves duplicate "/api/users" at different locations
   expect(concatenated[0]!.value).toBe("/api/users");
   expect(concatenated[1]!.value).toBe("/api/users");
   const first = concatenated[0]!;
@@ -221,6 +219,80 @@ it("filters endpoints by values, script_keys, mechanisms, and field projections"
     throw new Error("Expected endpoint row with location");
   }
   expect(item.location).toMatchObject({ script_key: "vendor.js" });
+});
+
+const mergedEndpointParent = (ordersScriptKey: string) =>
+  makeParent({
+    observations: {
+      ...sampleWebBundleAnalysis().observations,
+      endpoints: [
+        {
+          value: "/api/shared",
+          mechanism: "call:fetch",
+          location: { script_key: "app.js", line: 10, column: 2 },
+          occurrences: 2,
+          script_keys: ["app.js", "vendor.js"],
+        },
+        {
+          value: "/api/orders",
+          mechanism: "call:sendBeacon",
+          location: { script_key: ordersScriptKey, line: 85, column: 4 },
+        },
+      ],
+    },
+  });
+
+it("returns merged endpoint occurrences and script_keys on an unfiltered page", () => {
+  const parent = mergedEndpointParent("app.js");
+  const page = query(parent, {
+    kind: "web-bundle",
+    collection: "endpoints",
+  });
+  if (page.kind !== "web-bundle") throw new Error("Expected web-bundle page");
+  expect(page.items).toEqual([
+    {
+      source_index: 0,
+      value: "/api/shared",
+      mechanism: "call:fetch",
+      location: { script_key: "app.js", line: 10, column: 2 },
+      occurrences: 2,
+      script_keys: ["app.js", "vendor.js"],
+    },
+    {
+      source_index: 1,
+      value: "/api/orders",
+      mechanism: "call:sendBeacon",
+      location: { script_key: "app.js", line: 85, column: 4 },
+    },
+  ]);
+});
+
+it("matches a merged endpoint by any retained script key", () => {
+  const parent = mergedEndpointParent("vendor.js");
+  const bySecondScript = query(parent, {
+    kind: "web-bundle",
+    collection: "endpoints",
+    script_keys: ["vendor.js"],
+    fields: ["value"],
+  });
+  if (bySecondScript.kind !== "web-bundle")
+    throw new Error("Expected web-bundle page");
+  expect(bySecondScript.items).toEqual([
+    { source_index: 0, value: "/api/shared" },
+    { source_index: 1, value: "/api/orders" },
+  ]);
+
+  const byFirstScript = query(parent, {
+    kind: "web-bundle",
+    collection: "endpoints",
+    script_keys: ["app.js"],
+    fields: ["value"],
+  });
+  if (byFirstScript.kind !== "web-bundle")
+    throw new Error("Expected web-bundle page");
+  expect(byFirstScript.items).toEqual([
+    { source_index: 0, value: "/api/shared" },
+  ]);
 });
 
 it("pages inference records and filters by kind (endpoint_candidate)", () => {
@@ -264,7 +336,6 @@ it("preserves partial producer coverage even when view pagination is exhausted",
 
   if (page.kind !== "web-bundle") throw new Error("Expected web-bundle view");
   expect(page.coverage.exhausted).toBe(true);
-  // Must remain "partial" and never be upgraded to "complete"
   expect(page.completeness.status).toBe("partial");
   expect(page.completeness.parse_failures).toBe(1);
 });
@@ -323,33 +394,36 @@ it("returns an empty page when offset is beyond total items", () => {
   });
 });
 
-it("returns typed AnalysisResourceConstraintError when a single record exceeds 1 MiB", () => {
+it("continues from an oversized retained bundle endpoint without losing its value", () => {
   const hugeEndpoint = {
     value: "/api/" + "x".repeat(1024 * 1024),
     mechanism: "call:fetch",
     location: { script_key: "app.js", line: 1, column: 0 },
   };
+  const laterEndpoint = { ...hugeEndpoint, value: "/api/later" };
   const parent = makeParent({
     observations: {
       ...sampleWebBundleAnalysis().observations,
-      endpoints: [hugeEndpoint],
+      endpoints: [hugeEndpoint, laterEndpoint],
     },
   });
-
-  const result = projectAnalysisView(
-    parent,
-    analysisViewRequestSchema.parse({
-      kind: "web-bundle",
-      collection: "endpoints",
-    }),
-  );
-
-  if (result.ok) throw new Error("Expected resource error");
-  expect(result.error._tag).toBe("AnalysisResourceConstraintError");
-  expect(result.error.message).toContain("byte budget");
-  expect(projectAnalysisError(result.error).remediation.action).toContain(
-    "select fewer fields",
-  );
+  const selection = {
+    kind: "web-bundle",
+    collection: "endpoints",
+    limit: 2,
+  } as const;
+  const first = query(parent, selection);
+  if (first.kind !== "web-bundle") throw new Error("Expected web-bundle view");
+  expect(first.items).toEqual([{ ...hugeEndpoint, source_index: 0 }]);
+  expect(first.byte_limited).toBe(true);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const second = query(parent, {
+    ...selection,
+    offset: first.coverage.next_offset!,
+  });
+  if (second.kind !== "web-bundle") throw new Error("Expected web-bundle view");
+  expect(second.items).toEqual([{ ...laterEndpoint, source_index: 1 }]);
+  expect(second.coverage.next_offset).toBeNull();
 });
 
 it.each([undefined, ["call:fetch"]])(

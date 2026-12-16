@@ -1,17 +1,11 @@
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 
-/** The active reader's complete inventory, distinct from the requested output. */
 export interface ArtifactExtractionSelection {
   readonly available: readonly ArtifactOccurrence[];
   readonly selected: readonly ArtifactOccurrence[];
 }
 
-/**
- * Determine reader ownership before applying the caller's filter. Otherwise
- * excluding an archive could incorrectly promote its nested members into the
- * outer reader. Preserve inventory order so request order cannot change output.
- */
 export const selectArtifactExtractionOccurrences = (
   occurrences: readonly ArtifactOccurrence[],
   requestedIds?: readonly string[],
@@ -25,8 +19,6 @@ export const selectArtifactExtractionOccurrences = (
       occurrence.logical_path === "."
     )
       return false;
-    // Directories preserve reader ownership; a regular container ancestor
-    // crosses into a nested reader. A shared name prefix alone proves neither.
     let parentId = occurrence.parent_occurrence_id;
     while (parentId !== null) {
       const parent = byId.get(parentId);

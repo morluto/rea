@@ -1,12 +1,11 @@
-import { win32 } from "node:path";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { digestSchema } from "../digests.js";
 import {
   fixedCeilingConstraint,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { GoModule } from "../go/goBinary.js";
-import { goBinarySchema } from "../go/goBinary.js";
 import {
   cargoPackageUrl,
   golangPackageUrl,
@@ -14,7 +13,6 @@ import {
 } from "../packageUrl.js";
 import { err, ok, type Result } from "../result.js";
 import type { RustPackage } from "../rust/rustBinary.js";
-import { rustBinarySchema } from "../rust/rustBinary.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   boundedViewMessages,
@@ -25,16 +23,16 @@ import {
   analysisViewInputError,
 } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
   parentArtifactPath,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { goBinaryUnknowns } from "./goBinaryView.js";
+import { goBinaryUnknowns, readGoMetadataReport } from "./goBinaryView.js";
 import type { MachoTargetSelection } from "../apple/machoTargetSelection.js";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
-import { rustBinaryUnknowns } from "./rustBinaryView.js";
+import {
+  rustBinaryUnknowns,
+  readRustMetadataReport,
+} from "./rustBinaryView.js";
 
-/** Serialized CycloneDX JSON allowance. This view does not page. */
 export const CYCLONEDX_DOCUMENT_BYTE_LIMIT = 1_048_576;
 
 const COMPOSITION_LIMITATION =
@@ -71,7 +69,6 @@ const dependencySchema = z.strictObject({
   dependsOn: z.array(z.string().min(1)),
 });
 
-/** One CycloneDX 1.6 document projected from a single parent. */
 export const cycloneDxDocumentSchema = z.strictObject({
   bomFormat: z.literal("CycloneDX"),
   specVersion: z.literal("1.6"),
@@ -103,12 +100,10 @@ export const cycloneDxDocumentSchema = z.strictObject({
   properties: z.array(propertySchema).min(1),
 });
 
-/** Caller-selected CycloneDX projection. The document is the whole view. */
 export const cycloneDxViewRequestSchema = z.strictObject({
   kind: z.literal("cyclonedx"),
 });
 
-/** Aggregate follows the producer. Records name whether an embedded list was present. */
 export const cycloneDxSourceCoverageSchema = z.strictObject({
   aggregate: z.enum(["incomplete", "unknown"]),
   records: z.enum(["absent", "partial", "present"]),
@@ -118,7 +113,11 @@ type CycloneDxDocument = z.output<typeof cycloneDxDocumentSchema>;
 type CycloneDxProperty = z.output<typeof propertySchema>;
 type SourceCoverage = z.output<typeof cycloneDxSourceCoverageSchema>;
 type ReportSubject = {
-  readonly artifact: { readonly path: string; readonly sha256: string };
+  readonly artifact: {
+    readonly path: string;
+    readonly sha256: string;
+    readonly file_name?: string;
+  };
   readonly architecture: string;
   readonly limitations: readonly string[];
   readonly selected_slice?: MachoTargetSelection;
@@ -128,23 +127,18 @@ type GoModuleIdentity = {
   readonly version: string;
   readonly sum: string | null;
 };
-/**
- * Component identity is the replacement when one is recorded, otherwise the
- * module. `original` is that module. Both keep the parsed path, version and
- * sum; a path that cannot name a Package URL does not drop the other fields.
- */
+type GoPackagePath = "qualified" | "no-namespace" | "path-only";
+
 type PublishedGoModule = {
   readonly component: GoModuleIdentity;
+  readonly componentPath: GoPackagePath;
   readonly original: GoModuleIdentity | null;
+  readonly originalPath: GoPackagePath | null;
 };
 
 const CRATES_IO_SOURCE = "crates.io";
 
-const parseGoReport = createAnalysisViewResultReader(goBinarySchema);
-const parseRustReport = createAnalysisViewResultReader(rustBinarySchema);
-
-/** UUID version 8 derived from the first 16 bytes of the parent Evidence digest. */
-export const cycloneDxSerialNumber = (evidenceDigest: string): string => {
+const cycloneDxSerialNumber = (evidenceDigest: string): string => {
   const bytes = Buffer.alloc(16);
   Buffer.from(evidenceDigest.slice(0, 32), "hex").copy(bytes);
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80;
@@ -153,82 +147,74 @@ export const cycloneDxSerialNumber = (evidenceDigest: string): string => {
   return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
-/**
- * Final segment of a recorded artifact path. Windows separators count on every
- * host, so Evidence that names `C:\a\b.exe` produces the same component name
- * everywhere.
- */
-const fileComponentName = (path: string): string => {
-  const name = win32.basename(path);
-  return name.length > 0 ? name : path;
-};
+const FILE_NAME_UNKNOWN =
+  "The parent does not record artifact.file_name; the source host's filename semantics are unknown. The CycloneDX file component retains the complete recorded artifact path as its name.";
 
-const presentSum = (sum: string | null): string | undefined =>
-  sum !== null && sum.length > 0 ? sum : undefined;
-
-const bomRefsFor = (purls: readonly string[]): string[] => {
+const bomRefsFor = (
+  purls: readonly (string | undefined)[],
+  fallbackPrefix: string,
+): string[] => {
   const seen = new Map<string, number>();
-  return purls.map((purl) => {
-    const count = seen.get(purl) ?? 0;
-    seen.set(purl, count + 1);
-    return count === 0 ? purl : `${purl}#${String(count)}`;
+  return purls.map((purl, index) => {
+    const key = purl ?? `${fallbackPrefix}:${String(index)}`;
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    return count === 0 ? key : `${key}#${String(count)}`;
   });
 };
 
-/** First-seen bom-refs, including a recorded self-edge. */
-const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const seen = new Set<string>();
-  const selected: string[] = [];
-  for (const ref of refs) {
-    if (ref === undefined || seen.has(ref)) continue;
-    seen.add(ref);
-    selected.push(ref);
-  }
-  return selected;
-};
-
-/** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
 const UNUSABLE_GO_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
-/** Windows directory syntax, checked the same way on every host. */
-const WINDOWS_DIRECTORY_PREFIX = /^(?:\.{0,2}\\|[A-Za-z]:)/u;
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u;
 
-/** A path that can name a Package URL. Every segment must name something. */
-const isGoModulePath = (path: string): boolean =>
-  !UNUSABLE_GO_SEGMENT.test(path) && !WINDOWS_DIRECTORY_PREFIX.test(path);
-
-/**
- * The parsed replacement is the component, including a directory or other
- * path that cannot name a Package URL. The recorded module stays the original.
- * Absence of a replacement leaves the module as the component.
- */
-const publishedGoModule = (module: GoModule): PublishedGoModule => {
-  const replacement = module.replacement;
-  if (replacement === null) return { component: module, original: null };
-  return { component: replacement, original: module };
+const classifyGoPackagePath = (path: string): GoPackagePath => {
+  if (
+    path.includes("\\") ||
+    UNUSABLE_GO_SEGMENT.test(path) ||
+    WINDOWS_DRIVE_PREFIX.test(path)
+  )
+    return "path-only";
+  return path.includes("/") ? "qualified" : "no-namespace";
 };
 
-/** Show an empty recorded path instead of dropping it from the unknown. */
+const publishedGoModule = (module: GoModule): PublishedGoModule => {
+  const component = module.replacement ?? module;
+  const original = module.replacement === null ? null : module;
+  return {
+    component,
+    componentPath: classifyGoPackagePath(component.path),
+    original,
+    originalPath:
+      original === null ? null : classifyGoPackagePath(original.path),
+  };
+};
+
 const displayPath = (path: string): string => (path.length === 0 ? '""' : path);
 
 const goIdentityUnknowns = (
-  modules: readonly GoModule[],
   published: readonly PublishedGoModule[],
 ): string[] =>
-  modules.flatMap((module, index) => {
-    const item = published[index];
-    if (item === undefined) return [];
+  published.flatMap(({ component, componentPath, original, originalPath }) => {
     const messages: string[] = [];
-    const componentIsModule = isGoModulePath(item.component.path);
-    if (item.original !== null && !componentIsModule)
+    if (original !== null) {
+      if (componentPath === "path-only")
+        messages.push(
+          `Go replacement path ${displayPath(component.path)} has no module identity.`,
+        );
+      else if (componentPath === "no-namespace")
+        messages.push(
+          `Go replacement path ${component.path} has no Package URL namespace.`,
+        );
+    }
+    const path = (original ?? component).path;
+    const kind = originalPath ?? componentPath;
+    if (kind === "path-only")
       messages.push(
-        `Go replacement path ${displayPath(item.component.path)} has no module identity.`,
+        original !== null && componentPath !== "path-only"
+          ? `Go module path ${displayPath(path)} has no module identity; the replacement module is kept.`
+          : `Go module path ${displayPath(path)} has no module identity.`,
       );
-    if (!isGoModulePath(module.path))
-      messages.push(
-        item.original !== null && componentIsModule
-          ? `Go module path ${displayPath(module.path)} has no module identity; the replacement module is kept.`
-          : `Go module path ${displayPath(module.path)} has no module identity.`,
-      );
+    else if (kind === "no-namespace")
+      messages.push(`Go module path ${path} has no Package URL namespace.`);
     return messages;
   });
 
@@ -236,27 +222,22 @@ const goComponentProperties = (
   published: PublishedGoModule,
 ): CycloneDxProperty[] => {
   const properties: CycloneDxProperty[] = [];
-  const component = published.component;
-  const sum = presentSum(component.sum);
-  if (sum !== undefined) properties.push({ name: "rea:go:sum", value: sum });
-  const original = published.original;
+  const { component, original } = published;
+  if (component.sum)
+    properties.push({ name: "rea:go:sum", value: component.sum });
   if (original === null) return properties;
-  if (isGoModulePath(original.path))
+  if (published.originalPath === "qualified")
     properties.push({
       name: "rea:go:original",
       value: golangPackageUrl(original.path, original.version),
     });
-  // A Package URL lowercases the path, and a malformed path has none.
   properties.push(
     { name: "rea:go:original-path", value: original.path },
     { name: "rea:go:original-version", value: original.version },
   );
-  const originalSum = presentSum(original.sum);
-  if (originalSum !== undefined)
-    properties.push({ name: "rea:go:original-sum", value: originalSum });
-  // The component name is the replacement path, except an empty path, which
-  // cannot be a CycloneDX name. Keep the recorded path either way.
-  if (!isGoModulePath(component.path))
+  if (original.sum)
+    properties.push({ name: "rea:go:original-sum", value: original.sum });
+  if (published.componentPath === "path-only")
     properties.push({
       name: "rea:go:local-replacement",
       value: component.path,
@@ -281,7 +262,6 @@ const libraryComponent = (
   ...(properties.length > 0 ? { properties: [...properties] } : {}),
 });
 
-/** UTF-8 bytes of a JSON string body. An escape counts as at least two bytes. */
 const jsonTextBytes = (value: string): number => {
   let bytes = Buffer.byteLength(value, "utf8");
   for (let index = 0; index < value.length; index += 1) {
@@ -291,19 +271,13 @@ const jsonTextBytes = (value: string): number => {
   return bytes;
 };
 
-/** The smallest serialized component, before its strings. */
 const EMPTY_COMPONENT_BYTES = JSON.stringify({
   type: "library",
   "bom-ref": "",
   name: "",
 }).length;
-/** A Package URL is the `purl`, the `bom-ref` and a composition entry. */
 const PACKAGE_URL_OCCURRENCES = 3;
 
-/**
- * Lower bound on document bytes, stopping once past the allowance. It reads
- * recorded fields only, so a refusal needs no Package URL or serialization.
- */
 const documentBytesAtLeast = <Row>(
   start: number,
   rows: readonly Row[],
@@ -337,10 +311,6 @@ const documentAllowanceExceeded = (
     ),
   );
 
-/**
- * The artifact hash names a whole universal file, while the inventory covers one
- * image of it. These properties keep that selection in an extracted document.
- */
 const selectedSliceProperties = (
   report: ReportSubject,
 ): CycloneDxProperty[] => {
@@ -376,7 +346,6 @@ const projectSizedDocument = (
   components: CycloneDxDocument["components"],
   dependencies: CycloneDxDocument["dependencies"],
   documentProperties: readonly CycloneDxProperty[],
-  /** Reader-recorded component the binary file is built from; never inferred. */
   subjectRef?: string,
 ): Result<
   {
@@ -398,7 +367,9 @@ const projectSizedDocument = (
     unknownValues,
     parent.evidenceId,
     "unknowns",
-    requiredUnknowns,
+    report.artifact.file_name === undefined
+      ? [...requiredUnknowns, FILE_NAME_UNKNOWN]
+      : requiredUnknowns,
   );
   const limitations = boundedViewMessages(
     [...extraLimitations, ...parent.limitations, ...report.limitations],
@@ -407,6 +378,20 @@ const projectSizedDocument = (
   );
   const binaryRef = `sha256:${report.artifact.sha256}`;
   const componentRefs = components.map((component) => component["bom-ref"]);
+  let tool: CycloneDxDocument["components"][number] | undefined;
+  const provider = parent.provider;
+  if (provider !== undefined) {
+    const preferredRef = `${provider.id}@${provider.version ?? "unknown"}`;
+    tool = {
+      type: "application",
+      "bom-ref":
+        preferredRef === binaryRef || componentRefs.includes(preferredRef)
+          ? `tool:${preferredRef}`
+          : preferredRef,
+      name: provider.name,
+      ...(provider.version === null ? {} : { version: provider.version }),
+    };
+  }
   const sliceProperties = selectedSliceProperties(report);
   const draft = {
     bomFormat: "CycloneDX" as const,
@@ -417,28 +402,11 @@ const projectSizedDocument = (
       component: {
         type: "file" as const,
         "bom-ref": binaryRef,
-        name: fileComponentName(report.artifact.path),
+        name: report.artifact.file_name ?? report.artifact.path,
         hashes: [{ alg: "SHA-256" as const, content: report.artifact.sha256 }],
         ...(sliceProperties.length > 0 ? { properties: sliceProperties } : {}),
       },
-      // The parent's recorded provider produced these facts; this view only
-      // re-projects them, so the projecting build is not the tool.
-      ...(parent.provider === undefined
-        ? {}
-        : {
-            tools: {
-              components: [
-                {
-                  type: "application" as const,
-                  "bom-ref": `${parent.provider.id}@${parent.provider.version ?? "unknown"}`,
-                  name: parent.provider.name,
-                  ...(parent.provider.version === null
-                    ? {}
-                    : { version: parent.provider.version }),
-                },
-              ],
-            },
-          }),
+      ...(tool === undefined ? {} : { tools: { components: [tool] } }),
     },
     components,
     ...(subjectRef === undefined
@@ -484,9 +452,7 @@ const projectSizedDocument = (
   return ok({
     kind: "cyclonedx" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parentOperation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parentOperation),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     coverage: completeWithinViewCoverage(components.length),
     limitations,
@@ -501,14 +467,19 @@ const goIdentityBytes = (identity: GoModuleIdentity): number =>
   jsonTextBytes(identity.version) +
   jsonTextBytes(identity.sum ?? "");
 
-const goComponentBytes = ({ component, original }: PublishedGoModule): number =>
+const goComponentBytes = ({
+  component,
+  componentPath,
+  original,
+  originalPath,
+}: PublishedGoModule): number =>
   EMPTY_COMPONENT_BYTES +
   goIdentityBytes(component) +
   (original === null ? 0 : goIdentityBytes(original)) +
-  (original !== null && isGoModulePath(original.path)
+  (original !== null && originalPath === "qualified"
     ? packageUrlBytes("golang", original.path, original.version)
     : 0) +
-  (isGoModulePath(component.path)
+  (componentPath === "qualified"
     ? PACKAGE_URL_OCCURRENCES *
       packageUrlBytes("golang", component.path, component.version)
     : 0);
@@ -516,74 +487,50 @@ const goComponentBytes = ({ component, original }: PublishedGoModule): number =>
 const projectGoCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
-): Result<
-  ReturnType<typeof projectSizedDocument> extends Result<
-    infer Value,
-    AnalysisError
-  >
-    ? Value
-    : never,
-  AnalysisError
-> => {
-  const parsed = parseGoReport(parent);
+): ReturnType<typeof projectSizedDocument> => {
+  const parsed = readGoMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Go parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
-  const info = report.build_info;
-  const modules = [
-    ...(info?.module.main === null || info === null ? [] : [info.module.main]),
-    ...(info?.module.dependencies ?? []),
-  ];
-  const published = modules.map(publishedGoModule);
+  const recorded = report.build_info?.module;
+  const main = recorded?.main;
+  const dependencyModules = recorded?.dependencies ?? [];
+  const published = (
+    main == null ? dependencyModules : [main, ...dependencyModules]
+  ).map(publishedGoModule);
   const minimumBytes = documentBytesAtLeast(0, published, goComponentBytes);
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(minimumBytes, "lower_bound");
-  const refKeys = published.map((item, index) =>
-    isGoModulePath(item.component.path)
+  const purls = published.map((item) =>
+    item.componentPath === "qualified"
       ? golangPackageUrl(item.component.path, item.component.version)
-      : `go-module:${String(index)}`,
+      : undefined,
   );
-  const refs = bomRefsFor(refKeys);
-  const components = modules.map((module, index) => {
-    const item = published[index];
-    const ref = refs[index] ?? refKeys[index] ?? `go-module:${String(index)}`;
-    if (item === undefined)
-      return libraryComponent(ref, module.path, module.version, undefined, []);
+  const refs = bomRefsFor(purls, "go-module");
+  const components = published.map((item, index) => {
     const component = item.component;
     return libraryComponent(
-      ref,
+      refs[index]!,
       component.path,
       component.version,
-      isGoModulePath(component.path) ? refKeys[index] : undefined,
+      purls[index],
       goComponentProperties(item),
     );
   });
-  const mainRef =
-    info?.module.main === null || info === null ? undefined : refs[0];
-  const dependencyRefs = mainRef === undefined ? [] : refs.slice(1);
-  // Empty dependsOn claims absence. That claim is valid only when every module line parsed.
+  const mainRef = main == null ? undefined : refs[0];
   const dependencies =
     mainRef === undefined ||
-    (info?.module.complete === false && dependencyRefs.length === 0)
+    (recorded?.complete === false && dependencyModules.length === 0)
       ? undefined
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(dependencyRefs),
+            dependsOn: refs.slice(1),
           },
         ];
-  const moduleRecordDecoded =
-    info !== null &&
-    (info.module.main !== null || info.module.dependencies.length > 0);
   const sourceCoverage: SourceCoverage =
-    info === null || (info.module.complete && !moduleRecordDecoded)
+    recorded === undefined || (recorded.complete && published.length === 0)
       ? { aggregate: "unknown", records: "absent" }
-      : info.module.complete
+      : recorded.complete
         ? { aggregate: "unknown", records: "present" }
         : { aggregate: "incomplete", records: "partial" };
   const reportedUnknowns = goBinaryUnknowns(report);
@@ -593,7 +540,7 @@ const projectGoCycloneDx = (
     report,
     "inspect_go_binary",
     sourceCoverage,
-    [...reportedUnknowns.values, ...goIdentityUnknowns(modules, published)],
+    [...reportedUnknowns.values, ...goIdentityUnknowns(published)],
     reportedUnknowns.required,
     [COMPOSITION_LIMITATION, GO_GRAPH_LIMITATION],
     components,
@@ -617,87 +564,72 @@ const rustPackageBytes = (pkg: RustPackage): number =>
     ? PACKAGE_URL_OCCURRENCES * packageUrlBytes("cargo", pkg.name, pkg.version)
     : 0);
 
+const rustDependencyTargets = (pkg: RustPackage): number[] => [
+  ...new Set(pkg.dependencies),
+];
+
 const rustScope = (
   kind: RustPackage["kind"],
 ): "required" | "excluded" | undefined =>
   kind === "build" ? "excluded" : kind === "runtime" ? "required" : undefined;
 
-/** `pkg:cargo` resolves to crates.io, so only a crates.io record may claim one. */
 const cratesIoPackageUrl = (pkg: RustPackage): string | undefined =>
   pkg.source === CRATES_IO_SOURCE
     ? cargoPackageUrl(pkg.name, pkg.version)
     : undefined;
 
-const rustIdentityUnknowns = (packages: readonly RustPackage[]): string[] =>
-  packages.flatMap((pkg) =>
-    pkg.source === CRATES_IO_SOURCE
-      ? []
-      : [
-          `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
-        ],
-  );
-
 const projectRustCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
-): ReturnType<typeof projectGoCycloneDx> => {
-  const parsed = parseRustReport(parent);
+): ReturnType<typeof projectSizedDocument> => {
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const packages = report.auditable_metadata?.packages ?? [];
   const minimumBytes = documentBytesAtLeast(0, packages, rustPackageBytes);
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(minimumBytes, "lower_bound");
   const purls = packages.map(cratesIoPackageUrl);
-  const refKeys = packages.map(
-    (_, index) => purls[index] ?? `rust-package:${String(index)}`,
-  );
-  const refs = bomRefsFor(refKeys);
-  // Edges expand small indices into full refs, so a report inside its own limit
-  // can describe a document far past V8's string limit. Count before expanding.
+  const refs = bomRefsFor(purls, "rust-package");
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
-    [...new Set(pkg.dependencies)].reduce(
-      (sum, target) => sum + (refs[target]?.length ?? 0),
+    rustDependencyTargets(pkg).reduce(
+      (sum, target) => sum + refs[target]!.length,
       0,
     ),
   );
   if (expandedBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(expandedBytes, "lower_bound");
-  const components = packages.map((pkg, index) =>
-    libraryComponent(
-      refs[index] ?? `rust-package:${String(index)}`,
-      pkg.name,
-      pkg.version,
-      purls[index],
-      [
-        { name: "rea:cargo:source", value: pkg.source },
-        {
-          name: "rea:cargo:kind",
-          value: pkg.kind ?? "omitted",
-        },
-      ],
-      rustScope(pkg.kind),
-    ),
-  );
-  const dependencies =
-    packages.length === 0
-      ? undefined
-      : packages.map((pkg, index) => ({
-          ref: refs[index] ?? `rust-package:${String(index)}`,
-          dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
-        }));
+  const components: CycloneDxDocument["components"] = [];
+  const dependencies: NonNullable<CycloneDxDocument["dependencies"]> = [];
+  const identityUnknowns: string[] = [];
+  for (const [index, pkg] of packages.entries()) {
+    const ref = refs[index]!;
+    const purl = purls[index];
+    if (purl === undefined)
+      identityUnknowns.push(
+        `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
+      );
+    components.push(
+      libraryComponent(
+        ref,
+        pkg.name,
+        pkg.version,
+        purl,
+        [
+          { name: "rea:cargo:source", value: pkg.source },
+          { name: "rea:cargo:kind", value: pkg.kind ?? "omitted" },
+        ],
+        rustScope(pkg.kind),
+      ),
+    );
+    dependencies.push({
+      ref,
+      dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
+    });
+  }
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
-  const rootRef =
-    rootIndex === null
-      ? undefined
-      : (refs[rootIndex] ?? `rust-package:${String(rootIndex)}`);
+  const rootRef = rootIndex === null ? undefined : refs[rootIndex];
   const reportedUnknowns = rustBinaryUnknowns(report);
   return projectSizedDocument(
     parent,
@@ -707,17 +639,16 @@ const projectRustCycloneDx = (
     metadata === null
       ? { aggregate: "unknown", records: "absent" }
       : { aggregate: "unknown", records: "present" },
-    [...reportedUnknowns.values, ...rustIdentityUnknowns(packages)],
+    [...reportedUnknowns.values, ...identityUnknowns],
     reportedUnknowns.required,
     [COMPOSITION_LIMITATION, RUST_KIND_LIMITATION],
     components,
-    dependencies,
+    dependencies.length === 0 ? undefined : dependencies,
     rootRef === undefined ? [] : [{ name: "rea:cargo:root", value: rootRef }],
     rootRef,
   );
 };
 
-/** Project one Go or Rust parent into one deterministic CycloneDX 1.6 document. */
 export const projectCycloneDxView = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
@@ -727,9 +658,10 @@ export const projectCycloneDxView = (
   if (parent.operation === "inspect_rust_binary")
     return projectRustCycloneDx(parent, view);
   return err(
-    new AnalysisUnsupportedTargetError(
+    unsupportedTarget(
       INSPECT_ANALYSIS_VIEW_OPERATION,
       parentArtifactPath(parent),
+      "evidence",
       `View cyclonedx is unsupported for parent operation ${parent.operation}; cyclonedx requires inspect_go_binary or inspect_rust_binary.`,
     ),
   );

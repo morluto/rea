@@ -3,15 +3,14 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
+
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_PAGES = 10;
 const PAGE_SIZE = 100;
 
-// Keep the newest snapshots, not only the key just saved. A concurrent job may
-// still be restoring the previous generation; deleting that id fails its restore.
-// The following trusted run drops anything older than those two.
 const RETAINED_CACHE_GENERATIONS = 2;
 
 const PREFIX_PATTERNS = [
@@ -22,8 +21,8 @@ const PREFIX_PATTERNS = [
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
 ];
 
-/** Reject prefixes that could match npm downloads or another platform. */
-function assertRetentionPrefix(prefix) {
+/** Validate one family's selection scope before examining cache entries. */
+function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
   if (
     typeof prefix !== "string" ||
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
@@ -31,6 +30,16 @@ function assertRetentionPrefix(prefix) {
     throw new Error(
       "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
     );
+  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
+    throw new Error("Cache retention must keep at least one generation");
+  if (
+    keepKey !== undefined &&
+    (typeof keepKey !== "string" ||
+      !keepKey.startsWith(prefix) ||
+      keepKey === prefix)
+  )
+    throw new Error("Cache retention keep key must extend its prefix");
+  return { prefix, keepKey, keepGenerations };
 }
 
 function normalizeCache(cache, index) {
@@ -41,19 +50,19 @@ function normalizeCache(cache, index) {
     throw new Error(`Cache entry ${String(index + 1)} has an invalid id`);
   if (typeof key !== "string" || key.length === 0 || /[\r\n]/u.test(key))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid key`);
-  const createdAt = Date.parse(cache.created_at);
-  const accessedAt = Date.parse(cache.last_accessed_at ?? cache.created_at);
+  const createdAt = parseGitHubTimestamp(cache.created_at);
+  const accessedAt = parseGitHubTimestamp(
+    cache.last_accessed_at ?? cache.created_at,
+  );
   if (!Number.isFinite(createdAt) || !Number.isFinite(accessedAt))
     throw new Error(
       `Cache entry ${String(index + 1)} has an invalid timestamp`,
     );
   if (!Number.isSafeInteger(size) || size < 0)
     throw new Error(`Cache entry ${String(index + 1)} has an invalid size`);
-  // actions/cache restores a key only when this metadata hash matches.
   const version = cache.version;
   if (typeof version !== "string" || !/^[a-f0-9]{64}$/u.test(version))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid version`);
-  // The git ref is the cache's access scope. Another branch cannot use it.
   const ref = cache.ref;
   if (typeof ref !== "string" || !/^refs\/[^\s]+$/u.test(ref))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid ref`);
@@ -70,9 +79,6 @@ function sameStableIdentity(left, right) {
   );
 }
 
-// The list API orders by last access. A restore between pages can place one
-// id on two pages. That is still one cache: collapse it, or abort when the
-// pages disagree, before any id can be both kept and deleted.
 function uniqueById(entries) {
   const byId = new Map();
   for (const entry of entries) {
@@ -96,49 +102,39 @@ function byNewest(left, right) {
   return right.id - left.id;
 }
 
-/**
- * Choose Turbo snapshot ids to delete. `keepKey` is protected even when it is
- * older than the retained generations. Keys outside the prefix abort retention.
- */
 export function selectPrefixDeletions(
   caches,
-  { prefix, keepKey } = {},
+  family = {},
   keepGenerations = RETAINED_CACHE_GENERATIONS,
 ) {
-  assertRetentionPrefix(prefix);
-  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
-    throw new Error("Cache retention must keep at least one generation");
-  if (keepKey !== undefined) {
-    if (
-      typeof keepKey !== "string" ||
-      !keepKey.startsWith(prefix) ||
-      keepKey === prefix
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
-  }
+  return selectFamilyDeletions(
+    caches,
+    validateRetentionFamily(family, keepGenerations),
+  );
+}
+
+function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
   const entries = uniqueById(caches.map(normalizeCache));
   for (const entry of entries)
     if (!entry.key.startsWith(prefix))
       throw new Error(
         `Refusing to evaluate a cache outside ${prefix}: ${entry.key}`,
       );
-  const protectedIds = new Set(
-    [...entries]
-      .sort(byNewest)
-      .slice(0, keepGenerations)
-      .map((entry) => entry.id),
-  );
+  const newestByRestoreScope = new Map();
+  for (const entry of entries.toSorted(byNewest)) {
+    const scope = `${entry.ref}\n${entry.version}`;
+    const newest = newestByRestoreScope.get(scope) ?? [];
+    if (newest.length >= keepGenerations) continue;
+    newest.push(entry.id);
+    newestByRestoreScope.set(scope, newest);
+  }
+  const protectedIds = new Set([...newestByRestoreScope.values()].flat());
   if (keepKey !== undefined)
     for (const entry of entries)
       if (entry.key === keepKey) protectedIds.add(entry.id);
   return entries.filter((entry) => !protectedIds.has(entry.id));
 }
 
-/**
- * Drop extra copies of one npm restore target. Records that share a user key
- * but differ by cache version or git ref stay, because a workflow can restore
- * only a matching version inside its visible scope.
- */
 export function selectNpmDownloadDuplicateDeletions(caches) {
   const entries = uniqueById(caches.map(normalizeCache));
   for (const entry of entries)
@@ -170,10 +166,11 @@ export function selectNpmDownloadDuplicateDeletions(caches) {
 
 export async function listAllCaches(request, repository, prefix) {
   const caches = [];
+  let expected;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const body = await request(
       "GET",
-      `repos/${repository}/actions/caches?per_page=${String(PAGE_SIZE)}&page=${String(page)}&key=${encodeURIComponent(prefix)}`,
+      `repos/${repository}/actions/caches?per_page=${String(PAGE_SIZE)}&page=${String(page)}&sort=created_at&direction=desc&key=${encodeURIComponent(prefix)}`,
     );
     if (
       typeof body !== "object" ||
@@ -182,18 +179,24 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    const count = body.total_count;
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new Error("GitHub cache list has a missing or invalid total_count");
+    expected ??= count;
+    if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
+      throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) return caches;
+    if (body.actions_caches.length < PAGE_SIZE) {
+      if (new Set(caches.map((cache) => cache?.id)).size !== expected)
+        throw new Error("GitHub cache list is incomplete");
+      return caches;
+    }
   }
   throw new Error(
     `Cache list for ${prefix} exceeded ${String(MAX_PAGES)} pages; deleted nothing`,
   );
 }
 
-/**
- * List every requested family before deleting. A malformed list or an unsafe
- * prefix leaves the repository caches unchanged.
- */
 export async function retainCaches({
   repository,
   request,
@@ -202,29 +205,23 @@ export async function retainCaches({
   dedupeNpmDownloads = false,
   dryRun = false,
 }) {
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
+  validateRepository(repository);
+  const validatedFamilies = new Map();
   for (const family of families) {
-    assertRetentionPrefix(family.prefix);
-    if (
-      family.keepKey !== undefined &&
-      (typeof family.keepKey !== "string" ||
-        !family.keepKey.startsWith(family.prefix) ||
-        family.keepKey === family.prefix)
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
+    const selection = validateRetentionFamily(
+      family,
+      RETAINED_CACHE_GENERATIONS,
+    );
+    if (validatedFamilies.has(selection.prefix))
+      throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
+    validatedFamilies.set(selection.prefix, selection);
   }
   const plan = [];
-  for (const family of families) {
+  for (const family of validatedFamilies.values()) {
     const caches = await listAllCaches(request, repository, family.prefix);
     plan.push({
       prefix: family.prefix,
-      deletions: selectPrefixDeletions(caches, family),
+      deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads
@@ -239,18 +236,6 @@ export async function retainCaches({
     ])
       await deleteCache(entry.id);
   return { dryRun, plan, npmDeletions };
-}
-
-function repositoryFromEnv(env) {
-  const repository = env.CI_REPOSITORY;
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
-  return repository;
 }
 
 function familyWithKeepKey(env, prefixName, keepName) {
@@ -316,13 +301,13 @@ async function main() {
   const env = process.env;
   const dryRun = env.CACHE_RETENTION_DRY_RUN === "true";
   const report = await retainCaches({
-    repository: repositoryFromEnv(env),
+    repository: validateRepository(env.CI_REPOSITORY),
     request: (method, endpoint) => githubRequest(method, endpoint, env),
     deleteCache: async (id) => {
       try {
         await githubRequest(
           "DELETE",
-          `repos/${repositoryFromEnv(env)}/actions/caches/${String(id)}`,
+          `repos/${validateRepository(env.CI_REPOSITORY)}/actions/caches/${String(id)}`,
           env,
         );
       } catch (error) {

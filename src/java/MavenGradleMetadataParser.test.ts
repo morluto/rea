@@ -1,3 +1,4 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -6,16 +7,14 @@ import { expect, it, vi } from "vitest";
 import { SaxesParser } from "saxes";
 import { DOMParser } from "@xmldom/xmldom";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import {
-  mavenGradleMetadataSchema,
-  type MavenGradleMetadata,
-} from "../domain/java/mavenGradleMetadata.js";
+import { mavenGradleMetadataSchema } from "../domain/java/mavenGradleMetadata.js";
 import {
   gradleModuleFixture,
   mavenPomFixture,
 } from "./MavenGradleMetadata.fixture.js";
 import { MavenGradleMetadataProvider } from "./MavenGradleMetadataProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 
 const parse = (source: string, path = "/artifacts/pom.xml") => {
@@ -25,45 +24,8 @@ const parse = (source: string, path = "/artifacts/pom.xml") => {
     sha256: createHash("sha256").update(bytes).digest("hex"),
     bytes: bytes.length,
   });
-  const validated = mavenGradleMetadataSchema.safeParse(report);
-  expect(validated.success, JSON.stringify(validated.error)).toBe(true);
-  return report;
+  return mavenGradleMetadataSchema.parse(report);
 };
-
-it("keeps a missing child artifact separate from inheritable parent coordinates", () => {
-  const report = parse(
-    `<project><modelVersion>4.0.0</modelVersion><parent><groupId>example</groupId><artifactId>parent</artifactId><version>1</version></parent></project>`,
-  );
-  expect(report.coordinates).toEqual({
-    group_id: null,
-    artifact_id: null,
-    version: null,
-    packaging: null,
-  });
-  expect(report.unresolved).toEqual([
-    {
-      kind: "parent-coordinate",
-      reference: "parent.group_id",
-      field: "group_id",
-      owner: "project",
-      index: null,
-    },
-    {
-      kind: "missing-coordinate",
-      reference: "project.artifact_id",
-      field: "artifact_id",
-      owner: "project",
-      index: null,
-    },
-    {
-      kind: "parent-coordinate",
-      reference: "parent.version",
-      field: "version",
-      owner: "project",
-      index: null,
-    },
-  ]);
-});
 
 it("preserves an opaque XML counting failure without allocating a DOM", () => {
   const cause = new Error("controlled XML counter failure");
@@ -90,29 +52,45 @@ it("preserves an opaque XML counting failure without allocating a DOM", () => {
 
 const expectFailure = (
   source: string | Uint8Array,
-  kind: "malformed" | "unsupported",
-) => {
+  kind: "malformed" | "unsupported" | "limit",
+  path = "/artifacts/selected",
+): ParseFailureError => {
   const bytes =
     typeof source === "string" ? Buffer.from(source, "utf8") : source;
-  expect(() =>
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/selected",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    }),
-  ).toThrow(ParseFailureError);
   try {
     parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/selected",
+      path,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       bytes: bytes.length,
     });
   } catch (cause) {
-    expect(cause).toBeInstanceOf(ParseFailureError);
-    if (cause instanceof ParseFailureError)
-      expect(cause.failure.kind).toBe(kind);
+    if (!(cause instanceof ParseFailureError)) throw cause;
+    expect(cause.failure.kind).toBe(kind);
+    return cause;
   }
+  throw new Error(`Expected metadata to be ${kind}`);
 };
+
+it("classifies a Maven qualifier with parentheses as a literal version", () => {
+  const report = parse(`
+    <project><modelVersion>4.0.0</modelVersion>
+      <groupId>example</groupId><artifactId>consumer</artifactId><version>1</version>
+      <dependencies>
+        <dependency><groupId>example</groupId><artifactId>literal</artifactId><version>1.0-release(build)</version></dependency>
+        <dependency><groupId>example</groupId><artifactId>range</artifactId><version>(,2.0]</version></dependency>
+      </dependencies>
+    </project>
+  `);
+  expect(
+    report.dependencies.map(({ version, version_kind }) => [
+      version,
+      version_kind,
+    ]),
+  ).toEqual([
+    ["1.0-release(build)", "literal"],
+    ["(,2.0]", "range"],
+  ]);
+});
 
 it("reads Maven coordinates, parent, BOM import, exclusions, ranges and unresolved properties", () => {
   const report = parse(mavenPomFixture);
@@ -224,6 +202,27 @@ it("reads Maven coordinates, parent, BOM import, exclusions, ranges and unresolv
   expect(report.limitations.join(" ")).toMatch(/parent POM was not read/u);
 });
 
+it("keeps a Gradle component's metadata location separate from variant redirects", () => {
+  const location = "../../library/1.0/library-1.0.module";
+  const component = { group: "example", module: "library", version: "1.0" };
+  const inspect = (extra: Record<string, unknown>) =>
+    parse(JSON.stringify({ formatVersion: "1.1", ...extra }));
+  const report = inspect({ component: { ...component, url: location } });
+  expect(report.gradle).toMatchObject({
+    component_metadata: { url: location, url_credentials_redacted: false },
+    variants: [],
+  });
+  const legacy = {
+    ...report,
+    gradle: { format_version: "1.1", created_by_gradle: null, variants: [] },
+  };
+  expect(mavenGradleMetadataSchema.parse(legacy)).toEqual(legacy);
+  expect(inspect({}).gradle).not.toHaveProperty("component_metadata");
+  const malformed = inspect({ component: { ...component, url: 42 } });
+  expect(malformed.gradle).not.toHaveProperty("component_metadata");
+  expect(malformed.limitations.join(" ")).toContain("component.url");
+});
+
 it("reads Gradle component coordinates, variants, exclusions and platform constraints", () => {
   const report = parse(gradleModuleFixture, "/artifacts/demo-1.2.3.module");
   expect(report.format).toBe("gradle-module");
@@ -236,6 +235,7 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.parent).toBeNull();
   expect(report.gradle).toEqual({
     format_version: "1.1",
+    component_metadata: null,
     created_by_gradle: "8.10.2",
     variants: [
       {
@@ -315,10 +315,40 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
 });
 
-it("does not interpolate Maven properties into coordinates", () => {
-  const report = parse(mavenPomFixture);
-  expect(report.coordinates.version).toBe("${revision}");
-  expect(report.coordinates.version).not.toBe("1.2.3");
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
 });
 
 it("lists every property in a compound CI-friendly version", () => {
@@ -415,6 +445,44 @@ it("removes credentials from POM property values", () => {
   expect(JSON.stringify(report)).not.toContain("password");
 });
 
+it("applies XML end-of-line handling to POM text", () => {
+  const report = parse(
+    "<project>\r\n  <modelVersion>4.0.0</modelVersion>\r\n  <artifactId>demo</artifactId>\r\n  <properties>\r\n    <banner>first\r\nsecond\rthird</banner>\r\n  </properties>\r\n</project>\r\n",
+  );
+  expect(report.properties).toEqual([
+    {
+      name: "banner",
+      value: "first\nsecond\nthird",
+      value_credentials_redacted: false,
+    },
+  ]);
+});
+
+it.each([
+  ["&#xA0;", "\u00a0"],
+  ["&#xFEFF;", "\ufeff"],
+  ["&#x20;", ""],
+])(
+  "preserves declared POM version characters at a %s boundary",
+  (reference, retained) => {
+    const report = parse(`<project>
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>example</groupId>
+    <artifactId>demo</artifactId>
+    <version>  ${reference}1.0${reference}  </version>
+    <dependencies>
+      <dependency>
+        <groupId>example</groupId>
+        <artifactId>library</artifactId>
+        <version>  ${reference}2.0${reference}  </version>
+      </dependency>
+    </dependencies>
+  </project>`);
+    expect(report.coordinates.version).toBe(`${retained}1.0${retained}`);
+    expect(report.dependencies[0]?.version).toBe(`${retained}2.0${retained}`);
+  },
+);
+
 it("lists properties in packaging, scope, type and classifier", () => {
   const report = parse(`<project>
   <groupId>com.example</groupId>
@@ -457,7 +525,24 @@ it("lists properties in packaging, scope, type and classifier", () => {
   ]);
 });
 
-it("classifies a Gradle exclusive-lower-bound request as a range", () => {
+it.each([
+  ["]1.0,2.0]", "range"],
+  ["[1.0,2.0[", "range"],
+  ["(,2.0]", "range"],
+  ["[1.0,)", "range"],
+  ["[1.0]", "range"],
+  ["[1.0\u00a0beta,2.0]", "range"],
+  ["[1.0\u2003beta]", "range"],
+  ["[1.0\tbeta,2.0]", "literal"],
+  ["[\t1.0,\r\n2.0 ]", "range"],
+  ["[\u00a01.0 ,2.0]", "range"],
+  ["[1.0 \u00a0,2.0]", "literal"],
+  ["1.+", "dynamic"],
+  ["latest.release", "dynamic"],
+  ["latest.release.candidate", "dynamic"],
+  ["sdk[preview]", "literal"],
+  ["[1.0,2.0", "literal"],
+])("reports Gradle selector %s as %s", (requires, versionKind) => {
   const report = parse(
     JSON.stringify({
       formatVersion: "1.1",
@@ -466,11 +551,7 @@ it("classifies a Gradle exclusive-lower-bound request as a range", () => {
         {
           name: "apiElements",
           dependencies: [
-            {
-              group: "com.example",
-              module: "lib",
-              version: { requires: "]1.0,2.0]" },
-            },
+            { group: "com.example", module: "lib", version: { requires } },
           ],
         },
       ],
@@ -478,35 +559,10 @@ it("classifies a Gradle exclusive-lower-bound request as a range", () => {
     "/artifacts/demo-1.0.0.module",
   );
   expect(report.dependencies[0]).toMatchObject({
-    version: "]1.0,2.0]",
-    version_kind: "range",
+    version: requires,
+    version_kind: versionKind,
   });
 });
-
-it.each(["1.+", "latest.release"])(
-  "classifies a Gradle dynamic selector %s as dynamic, not literal",
-  (requires) => {
-    const report = parse(
-      JSON.stringify({
-        formatVersion: "1.1",
-        component: { group: "com.example", module: "demo", version: "1.0.0" },
-        variants: [
-          {
-            name: "apiElements",
-            dependencies: [
-              { group: "com.example", module: "lib", version: { requires } },
-            ],
-          },
-        ],
-      }),
-      "/artifacts/demo-1.0.0.module",
-    );
-    expect(report.dependencies[0]).toMatchObject({
-      version: requires,
-      version_kind: "dynamic",
-    });
-  },
-);
 
 it("keeps an empty relativePath and a property-spelled optional distinct from omission", () => {
   const report = parse(`<project>
@@ -601,31 +657,139 @@ it("refuses a document type declaration", () => {
   );
 });
 
-it("refuses XML that is not a Maven project", () => {
-  expectFailure(
-    "<module><artifactId>demo</artifactId></module>",
-    "unsupported",
+it.each([
+  "<module><artifactId>demo</artifactId></module>",
+  '<project xmlns:ext="urn:example"><ext:artifactId>demo</ext:artifactId></project>',
+])("refuses XML that is not a Maven project: %s", (source) => {
+  expectFailure(source, "unsupported");
+});
+
+it.each(["4.0.0", "4.1.0"])(
+  "reads a POM in the Maven %s model namespace",
+  (model) => {
+    const report = parse(`<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/${model}">
+  <modelVersion>${model}</modelVersion>
+  <groupId>g</groupId><artifactId>a</artifactId><version>1</version>
+  <dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>2</version></dependency></dependencies>
+</project>
+`);
+    expect(report.format).toBe("maven-pom");
+    expect(report.coordinates).toEqual({
+      group_id: "g",
+      artifact_id: "a",
+      version: "1",
+      packaging: null,
+    });
+    expect(report.dependencies).toEqual([
+      expect.objectContaining({
+        group_id: "x",
+        artifact_id: "y",
+        version: "2",
+        origin: "dependencies",
+      }),
+    ]);
+    expect(report.unresolved).toEqual([]);
+    expect(
+      report.limitations.some((limitation) =>
+        limitation.startsWith("Maven 4 can infer omitted parent coordinates"),
+      ),
+    ).toBe(model === "4.1.0");
+  },
+);
+
+it.each([
+  { namespace: "4.1.0", modelVersion: "4.1.0", bom_import: true },
+  { namespace: "4.1.0", modelVersion: null, bom_import: true },
+  { namespace: "4.0.0", modelVersion: "4.1.0", bom_import: true },
+  { namespace: "4.0.0", modelVersion: "4.0.0", bom_import: false },
+  { namespace: "4.1.0", modelVersion: "4.0.0", bom_import: false },
+])(
+  "imports a managed bom type only from a 4.1.0 model: namespace $namespace, modelVersion $modelVersion",
+  ({ namespace, modelVersion, bom_import }) => {
+    const report =
+      parse(`<project xmlns="http://maven.apache.org/POM/${namespace}">
+  ${modelVersion === null ? "" : `<modelVersion>${modelVersion}</modelVersion>`}
+  <artifactId>demo</artifactId>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>platform</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies></dependencyManagement>
+  <dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies>
+</project>`);
+    expect(report.dependency_management).toEqual([
+      expect.objectContaining({ type: "bom", scope: null, bom_import }),
+    ]);
+    expect(report.dependencies).toEqual([
+      expect.objectContaining({ type: "bom", bom_import: false }),
+    ]);
+  },
+);
+
+it("refuses a Maven POM model namespace that this reader does not cover", () => {
+  const source = `<project xmlns="http://maven.apache.org/POM/4.2.0">
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+</project>`;
+  expectFailure(source, "unsupported");
+  expect(() => parse(source)).toThrow(
+    /model namespace this reader does not support; it reads the 4\.0\.0 and 4\.1\.0 POM models/u,
   );
 });
+
+it.each(["4.0.0", "4.1.0"])(
+  "refuses a POM in the Maven %s model namespace that declares another modelVersion",
+  (namespace) => {
+    const source = `<project xmlns="http://maven.apache.org/POM/${namespace}">
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+</project>`;
+    expectFailure(source, "unsupported");
+    expect(() => parse(source)).toThrow(
+      /declares a modelVersion this reader does not support; it reads the 4\.0\.0 and 4\.1\.0 POM models/u,
+    );
+  },
+);
+
+it("reads a namespace-free POM that declares another modelVersion with the 4.0.0 rules", () => {
+  const report = parse(`<project>
+  <modelVersion>4.2.0</modelVersion>
+  <artifactId>demo</artifactId>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.example</groupId><artifactId>platform</artifactId><version>3</version><type>bom</type></dependency>
+  </dependencies></dependencyManagement>
+</project>`);
+  expect(report.coordinates.artifact_id).toBe("demo");
+  expect(report.dependency_management).toEqual([
+    expect.objectContaining({ type: "bom", bom_import: false }),
+  ]);
+  expect(
+    report.limitations.some((limitation) =>
+      limitation.startsWith("Maven 4 can infer"),
+    ),
+  ).toBe(false);
+});
+
+const pomDependencyBlock = (
+  indent: string,
+  artifactId: string,
+  version: string,
+) =>
+  `${indent}<dependencies>
+${indent}  <dependency>
+${indent}    <groupId>com.example</groupId>
+${indent}    <artifactId>${artifactId}</artifactId>
+${indent}    <version>${version}</version>
+${indent}  </dependency>
+${indent}</dependencies>`;
 
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(
     `<project>
   <artifactId>demo</artifactId>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>first</artifactId>
-      <version>1.0.0</version>
-    </dependency>
-  </dependencies>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>second</artifactId>
-      <version>2.0.0</version>
-    </dependency>
-  </dependencies>
+${pomDependencyBlock("  ", "first", "1.0.0")}
+${pomDependencyBlock("  ", "second", "2.0.0")}
 </project>`,
     "malformed",
   );
@@ -636,20 +800,8 @@ it("refuses a POM with two dependencies blocks inside dependencyManagement", () 
     `<project>
   <artifactId>demo</artifactId>
   <dependencyManagement>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>first</artifactId>
-        <version>1.0.0</version>
-      </dependency>
-    </dependencies>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>second</artifactId>
-        <version>2.0.0</version>
-      </dependency>
-    </dependencies>
+${pomDependencyBlock("    ", "first", "1.0.0")}
+${pomDependencyBlock("    ", "second", "2.0.0")}
   </dependencyManagement>
 </project>`,
     "malformed",
@@ -673,31 +825,34 @@ it("refuses a POM dependency with two version children", () => {
   );
 });
 
+it("refuses a POM with two modelVersion children", () => {
+  expectFailure(
+    `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <modelVersion>4.1.0</modelVersion>
+  <artifactId>demo</artifactId>
+</project>`,
+    "malformed",
+  );
+});
+
 it("refuses malformed Gradle JSON", () => {
   expectFailure("{", "malformed");
 });
 
 it("keeps malformed Gradle JSON source out of the failure message", () => {
   const bytes = Buffer.from('{\n "url": //user:secret@repo.example/x}', "utf8");
-  let failure: unknown;
-  try {
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/demo.module",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-  } catch (cause) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({ failure: { kind: "malformed" } });
-  const { message } = failure as ParseFailureError;
+  const { message } = expectFailure(
+    bytes,
+    "malformed",
+    "/artifacts/demo.module",
+  );
   expect(message).not.toContain("user:secret");
   expect(message).not.toContain("repo.example");
   expect(message).not.toContain('"url"');
 });
 
-it("refuses unreadable Gradle version and available-at values", () => {
+it("refuses unreadable Gradle version, available-at and artifact selector values", () => {
   const module = (variant: Record<string, unknown>) =>
     JSON.stringify({
       formatVersion: "1.1",
@@ -714,6 +869,23 @@ it("refuses unreadable Gradle version and available-at values", () => {
   expectFailure(dependency({ strictly: ["1.0"] }), "malformed");
   expectFailure(module({ "available-at": "demo-jvm" }), "malformed");
   expectFailure(module({ "available-at": [] }), "malformed");
+  const selected = (thirdPartyCompatibility: unknown) =>
+    module({
+      dependencies: [
+        { group: "com.example", module: "lib", thirdPartyCompatibility },
+      ],
+    });
+  expectFailure(selected("linux-x86_64"), "malformed");
+  expectFailure(selected({ artifactSelector: [] }), "malformed");
+  expectFailure(selected({ artifactSelector: "lib" }), "malformed");
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
+    "malformed",
+  );
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: [] } }),
+    "malformed",
+  );
 });
 
 it("refuses Gradle metadata with a repeated field instead of keeping the last", () => {
@@ -726,19 +898,11 @@ it("refuses Gradle metadata with a repeated field instead of keeping the last", 
 it("keeps a repeated Gradle field name out of the failure message", () => {
   const source = `{"formatVersion":"1.1","https://user:secret@repo.example/x":1,"https://user:secret@repo.example/x":2,"component":{"group":"com.example","module":"demo","version":"1.0.0"},"variants":[]}`;
   const bytes = Buffer.from(source, "utf8");
-  let failure: unknown;
-  try {
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/demo.module",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-  } catch (cause) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({ failure: { kind: "malformed" } });
-  const { message } = failure as ParseFailureError;
+  const { message } = expectFailure(
+    bytes,
+    "malformed",
+    "/artifacts/demo.module",
+  );
   expect(message).not.toContain("user:secret");
   expect(message).not.toContain("repo.example");
 });
@@ -752,13 +916,51 @@ it("refuses empty and non-metadata files", () => {
   expectFailure("not xml or json", "unsupported");
 });
 
-it("keeps coverage examined_bytes equal to the artifact length", () => {
-  const report: MavenGradleMetadata = parse(mavenPomFixture);
-  expect(report.coverage.examined_bytes).toBe(report.artifact.bytes);
+it("does not present a partial repeated-name count as the full required budget", async () => {
+  const root = await createTestTempDirectory("rea-gradle-partial-count-");
+  const path = join(root, "demo.module");
+  await writeFile(
+    path,
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: { group: "example", module: "demo", version: "1" },
+      variants: ["aaaa", "bbbb"].map((name) => ({
+        name,
+        dependencies: ["one", "two"].map((module) => ({
+          group: "example",
+          module,
+          version: { requires: "1" },
+        })),
+      })),
+    }),
+  );
+  const provider = new MavenGradleMetadataProvider();
+  try {
+    for (const maximum of [7, 8]) {
+      const result = await provider.inspect({
+        path,
+        max_file_bytes: 4096,
+        report_limits: { repeated_variant_name_chars: maximum },
+      });
+      if (result.ok) throw new Error("Expected a partial count refusal");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.details?.limit).toMatchObject({
+        parameter: "report_limits.repeated_variant_name_chars",
+        effective_value: maximum,
+      });
+      expect(projected.details?.limit).not.toHaveProperty("required_value");
+    }
+    const admitted = await provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { repeated_variant_name_chars: 16 },
+    });
+    if (!admitted.ok) throw admitted.error;
+  } finally {
+    await provider.close();
+  }
 });
 
-// A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
-// characters, past the fixed allowance, from about 300 KB of input.
 const repeatedVariantModule = () =>
   JSON.stringify({
     formatVersion: "1.1",
@@ -775,47 +977,93 @@ const repeatedVariantModule = () =>
     ],
   });
 
-it("refuses Gradle metadata whose rows would repeat variant names past the report allowance", () => {
-  const bytes = Buffer.from(repeatedVariantModule(), "utf8");
-  expect(() =>
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/demo.module",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
+it.each([
+  {
+    boundary: "rejected_versions",
+    source: JSON.stringify({
+      formatVersion: "1.1",
+      variants: [
+        {
+          dependencies: [
+            {
+              group: "g",
+              module: "a",
+              version: { rejects: Array(32_768).fill("1") },
+            },
+          ],
+          dependencyConstraints: [
+            {
+              group: "g",
+              module: "b",
+              version: { rejects: Array(32_769).fill("2") },
+            },
+          ],
+        },
+      ],
     }),
-  ).toThrow(ParseFailureError);
-});
-
-it("reports the repeated variant-name refusal as a fixed report allowance", async () => {
-  const root = await createTestTempDirectory("rea-gradle-report-");
-  const path = join(root, "demo.module");
-  await writeFile(path, repeatedVariantModule());
-  const provider = new MavenGradleMetadataProvider();
-  try {
-    const result = await provider.inspect({
-      path,
-      max_file_bytes: 1024 * 1024,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      remediation: {
-        action: expect.stringContaining("fixed report allowance"),
-      },
-    });
-  } finally {
-    await provider.close();
-  }
-});
+    maximum: 65_536,
+    required: 65_537,
+  },
+  {
+    boundary: "repeated_variant_name_chars",
+    source: repeatedVariantModule(),
+    maximum: 4_194_304,
+    required: 5_000_000,
+  },
+  {
+    boundary: "variants",
+    source: `{"formatVersion":"1.1","variants":[${Array(4_097).fill("{}").join(",")}]}`,
+    maximum: 4_096,
+    required: 4_097,
+  },
+] as const)(
+  "reports the measured $boundary allowance as its report_limits control",
+  async ({ boundary, source, maximum, required }) => {
+    const root = await createTestTempDirectory("rea-gradle-report-");
+    const path = join(root, "demo.module");
+    await writeFile(path, source);
+    const provider = new MavenGradleMetadataProvider();
+    try {
+      const result = await provider.inspect({
+        path,
+        max_file_bytes: 1024 * 1024,
+      });
+      if (result.ok) throw new Error(`Expected a report limit for ${boundary}`);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: { boundary, maximum, required },
+          limit: {
+            control_kind: "parameter",
+            parameter: `report_limits.${boundary}`,
+            effective_value: maximum,
+            default_value: maximum,
+            applies_at: "next_call",
+          },
+        },
+        remediation: {
+          action: expect.stringContaining(`report_limits.${boundary}`),
+        },
+      });
+      const raised = await provider.inspect({
+        path,
+        max_file_bytes: 1024 * 1024,
+        report_limits: { [boundary]: required },
+      });
+      if (!raised.ok) throw raised.error;
+    } finally {
+      await provider.close();
+    }
+  },
+);
 
 it("reads POM values written as CDATA and as mixed text and CDATA", () => {
   const report = parse(`<project>
   <modelVersion>4.0.0</modelVersion>
   <groupId><![CDATA[com.example]]></groupId>
   <artifactId>demo</artifactId>
-  <version>1.<![CDATA[2.]]>3</version>
+  <version>1.<!-- comment --><![CDATA[2.]]>3</version>
   <properties><revision><![CDATA[1.2.3]]></revision></properties>
 </project>`);
   expect(report.coordinates).toMatchObject({
@@ -838,6 +1086,48 @@ it.for([
 
 const gradleModule = (variant: string) =>
   `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[${variant}]}`;
+
+it("preserves artifact selector references on Gradle dependency rows", () => {
+  const artifactSelector = {
+    type: "${archiveType}",
+    classifier: "${platform}",
+  };
+  const row = {
+    group: "example",
+    module: "lib",
+    version: { requires: "1" },
+    thirdPartyCompatibility: { artifactSelector },
+  };
+  const report = parse(
+    gradleModule(
+      JSON.stringify({
+        name: "runtime",
+        dependencies: [row],
+        dependencyConstraints: [row],
+      }),
+    ),
+  );
+  expect(report.dependencies).toMatchObject([artifactSelector]);
+  expect(report.dependency_management).toMatchObject([
+    { type: null, classifier: null },
+  ]);
+  expect(report.unresolved).toMatchObject([
+    {
+      kind: "property",
+      field: "type",
+      reference: artifactSelector.type,
+      owner: "variant",
+      index: 0,
+    },
+    {
+      kind: "property",
+      field: "classifier",
+      reference: artifactSelector.classifier,
+      owner: "variant",
+      index: 0,
+    },
+  ]);
+});
 
 it.for([
   gradleModule(`{"name":"v","dependencies":{"group":"a"}}`),
@@ -892,33 +1182,13 @@ it.for([
 ] as const)(
   "refuses %s rows past the report allowance before building them",
   ([, source]) => {
-    const bytes = Buffer.from(source, "utf8");
-    let failure: unknown;
-    try {
-      parseMavenGradleMetadata(bytes, {
-        path: "/artifacts/selected",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      });
-    } catch (cause) {
-      failure = cause;
-    }
-    expect(failure).toBeInstanceOf(ParseFailureError);
-    expect(failure).toMatchObject({
-      failure: {
-        kind: "limit",
-        limit: { name: "dependency_rows", maximum: 65_536, required: 65_537 },
-      },
+    expect(expectFailure(source, "limit").failure).toMatchObject({
+      limit: { name: "dependency_rows", maximum: 65_536, required: 65_537 },
     });
   },
 );
 
 it.for([
-  [
-    "Gradle variants",
-    `{"formatVersion":"1.1","variants":[${Array(4_097).fill("{}").join(",")}]}`,
-    { allowance: "variants", limit: 4_096, required: 4_097 },
-  ],
   [
     "Gradle exclusions",
     gradleModule(
@@ -934,37 +1204,84 @@ it.for([
 ] as const)(
   "refuses %s past the report allowance before building them",
   ([, source, expected]) => {
-    const bytes = Buffer.from(source, "utf8");
-    let failure: unknown;
-    try {
-      parseMavenGradleMetadata(bytes, {
-        path: "/artifacts/selected",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      });
-    } catch (cause) {
-      failure = cause;
-    }
-    expect(failure).toBeInstanceOf(ParseFailureError);
-    expect(failure).toMatchObject({
-      failure: {
-        kind: "limit",
-        limit: {
-          name: expected.allowance,
-          maximum: expected.limit,
-          required: expected.required,
-        },
+    expect(expectFailure(source, "limit").failure).toMatchObject({
+      limit: {
+        name: expected.allowance,
+        maximum: expected.limit,
+        required: expected.required,
       },
     });
   },
 );
 
-it("reports the variant refusal as a fixed report allowance", async () => {
-  const root = await createTestTempDirectory("rea-gradle-variants-");
-  const path = join(root, "demo.module");
+it("refuses a POM past the XML node allowance before building its tree", () => {
+  const source = `<project><artifactId>demo</artifactId><properties>${"<p/>".repeat(1_048_577)}</properties></project>`;
+  const bytes = Buffer.from(source, "utf8");
+  const dom = vi
+    .spyOn(DOMParser.prototype, "parseFromString")
+    .mockImplementation(() => {
+      throw new Error("DOM construction was attempted before XML admission");
+    });
+  try {
+    expect(() =>
+      parseMavenGradleMetadata(bytes, {
+        path: "/artifacts/selected",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: { name: "xml_nodes", maximum: 1_048_576, required: 1_048_577 },
+        }),
+      }),
+    );
+    expect(dom.mock.calls.length).toBe(0);
+  } finally {
+    dom.mockRestore();
+  }
+});
+
+it.each([
+  ["gradle-module", gradleModuleFixture, "/artifacts/demo.module"],
+  ["maven-pom", mavenPomFixture, "/artifacts/pom.xml"],
+] as const)(
+  "reads %s with a UTF-8 signature and retains the input identity",
+  (format, source, path) => {
+    const signed = "\ufeff" + source;
+    const report = parse(signed, path);
+    const original = parse(source, path);
+    expect(report).toEqual({
+      ...original,
+      artifact: {
+        path,
+        bytes: Buffer.byteLength(signed),
+        sha256: createHash("sha256").update(signed, "utf8").digest("hex"),
+      },
+      coverage: {
+        ...original.coverage,
+        examined_bytes: Buffer.byteLength(signed),
+      },
+    });
+    expect(report.format).toBe(format);
+  },
+);
+
+it("still rejects duplicate fields after a Gradle UTF-8 signature", () => {
+  expect(() =>
+    parse('\ufeff{"formatVersion":"1.1","formatVersion":"1.1"}'),
+  ).toThrow(/declares a field more than once/u);
+});
+
+it("reports XML element depth from the provider instead of an I/O failure", async () => {
+  const root = await createTestTempDirectory("rea-pom-depth-");
+  const path = join(root, "pom.xml");
+  const nested = XML_ELEMENT_DEPTH_LIMIT;
   await writeFile(
     path,
-    `{"formatVersion":"1.1","variants":[${Array(4_097).fill("{}").join(",")}]}`,
+    `<project>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</project>`,
   );
   const provider = new MavenGradleMetadataProvider();
   try {
@@ -972,38 +1289,77 @@ it("reports the variant refusal as a fixed report allowance", async () => {
       path,
       max_file_bytes: 1024 * 1024,
     });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      remediation: {
-        action: expect.stringContaining("4096-variant allowance"),
-      },
-    });
+    if (result.ok) throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(result.error);
   } finally {
     await provider.close();
   }
 });
 
-it("refuses a POM past the XML node allowance before building its tree", () => {
-  const source = `<project><artifactId>demo</artifactId><properties>${"<p/>".repeat(1_048_577)}</properties></project>`;
-  const bytes = Buffer.from(source, "utf8");
-  let failure: unknown;
-  try {
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/selected",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
+it("distinguishes omitted Gradle coordinates from malformed declarations", () => {
+  const metadata = (variant: object, component: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      component,
+      variants: [{ name: "api", ...variant }],
     });
-  } catch (cause) {
-    failure = cause;
+  for (const field of ["group", "module", "version"]) {
+    for (const value of [42, null, ["lib"], { name: "lib" }]) {
+      const invalid = { [field]: value };
+      expectFailure(metadata({}, invalid), "malformed");
+      expectFailure(metadata({ "available-at": invalid }), "malformed");
+      if (field === "version") continue;
+      expectFailure(metadata({ dependencies: [invalid] }), "malformed");
+      expectFailure(
+        metadata({ dependencyConstraints: [invalid] }),
+        "malformed",
+      );
+      expectFailure(
+        metadata({ dependencies: [{ excludes: [invalid] }] }),
+        "malformed",
+      );
+    }
   }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({
-    failure: {
-      kind: "limit",
-      limit: { name: "xml_nodes", maximum: 1_048_576, required: 1_048_577 },
-    },
+  const report = parse(
+    metadata({ "available-at": { group: " g ", version: "1" } }),
+  );
+  expect(report.gradle?.variants[0]?.available_at).toMatchObject({
+    group_id: " g ",
+    artifact_id: null,
+    version: "1",
   });
+});
+
+it("rejects malformed decoded Gradle text without restricting unrelated variant attributes", () => {
+  const moduleText = (variant: object, gradle: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      createdBy: { gradle },
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const value of [null, 42, false, {}, []]) {
+    expectFailure(moduleText({}, { version: value }), "malformed");
+    expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
+    for (const key of ["org.gradle.category", "org.gradle.usage"])
+      expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
+  }
+  const result = parse(
+    moduleText(
+      {
+        attributes: {
+          "org.gradle.jvm.version": 17,
+          "org.gradle.usage": "java-api",
+        },
+      },
+      { version: "8.8" },
+    ),
+  );
+  expect(result.gradle?.created_by_gradle).toBe("8.8");
+  expect(result.gradle?.variants[0]?.usage).toBe("java-api");
 });

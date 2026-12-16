@@ -1,5 +1,8 @@
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -9,15 +12,10 @@ import { ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
 
 it("admits a checked JSON input through its check only, and the rest through the contract", async () => {
-  let documentParses = 0;
   const contract = {
     name: "compare_checked_fixture",
     inputSchema: z.strictObject({
-      // Registration probes the field with undefined; count document walks.
-      document: z.custom<object>((value) => {
-        if (value !== undefined) documentParses += 1;
-        return true;
-      }),
+      document: z.strictObject({ checked: z.literal(true) }),
       max_age_ms: z.int().nonnegative().optional(),
     }),
   };
@@ -44,15 +42,14 @@ it("admits a checked JSON input through its check only, and the rest through the
   const command = cliCommand(cli, "compare-checked-fixture")?.definition;
   if (command === undefined) throw new Error("command is not registered");
   const parse = (key: "args" | "options", value: unknown) =>
-    (Reflect.get(command, key) as { parse(v: unknown): unknown }).parse(value);
-  const run = (options: unknown) =>
-    (Reflect.get(command, "run") as (value: unknown) => Promise<unknown>)({
+    command[key]!.parse(value);
+  const run = (options: Record<string, unknown>) =>
+    commandPayload(command)({
       args: parse("args", { document: '{"records":[1,2,3]}' }),
       options,
     });
 
   await run(parse("options", { maxAgeMs: 5 }));
-  expect(documentParses).toBe(0);
   expect(received).toEqual([
     {
       checked: { document: { checked: { records: [1, 2, 3] } } },
@@ -60,10 +57,8 @@ it("admits a checked JSON input through its check only, and the rest through the
     },
   ]);
 
-  // The contract still admits the remaining fields, past argv parsing.
   expect(await run({ maxAgeMs: -1 })).toMatchObject({
     code: "invalid_request",
     details: { issues: [{ path: ["maxAgeMs"] }] },
   });
-  expect(documentParses).toBe(0);
 });

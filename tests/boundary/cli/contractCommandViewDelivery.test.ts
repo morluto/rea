@@ -1,23 +1,19 @@
+import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { z } from "zod";
 import pino from "pino";
 import { expect, it } from "vitest";
 
-import {
-  registerContractCommand,
-  registerContractDocumentCommand,
-} from "../../../src/cli/contractCommand.js";
+import { registerContractCommand } from "../../../src/cli/contractCommand.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 
 const viewSchema = z.strictObject({ page: z.number().int() }).optional();
 const detailSchema = z.enum(["complete", "summary"]).default("complete");
 
-/**
- * Probe commands for each shape that takes `--view`: argv fields, argv fields
- * whose view selects summary delivery, and one JSON document. Each handler
- * counts as opening its target.
- */
 const harness = () => {
   const cli = createCommandCli();
   const opened: string[] = [];
@@ -121,13 +117,8 @@ const harness = () => {
     const registered = cliCommand(cli, command)?.definition;
     if (registered === undefined) throw new Error(`${command} is missing`);
     const parse = (key: "args" | "options", value: unknown) =>
-      (Reflect.get(registered, key) as { parse(v: unknown): unknown }).parse(
-        value,
-      );
-    const run = Reflect.get(registered, "run") as (
-      value: unknown,
-    ) => Promise<unknown>;
-    // A refused command sets the shared worker's exit status; restore it.
+      registered[key]!.parse(value);
+    const run = commandPayload(registered);
     const exitCode = process.exitCode;
     try {
       return await run({
@@ -149,7 +140,23 @@ const viewRefusal = {
 const view = JSON.stringify({ page: 1 });
 
 it.each([
-  ["argv", { path: "/missing" }, { view }],
+  ["argv", { path: "/missing" }],
+  ["document", { inputJson: '{"capture":"c"}' }],
+])(
+  "%s treats a view without --detail as summary delivery and refuses it without a bundle before opening its target (%j)",
+  async (command, args) => {
+    const { invoke, opened } = harness();
+    await expect(invoke(command, args, { view })).resolves.toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [{ path: ["evidence_output"], reason: "invalid_value" }],
+      },
+    });
+    expect(opened).toEqual([]);
+  },
+);
+
+it.each([
   ["argv", { path: "/missing" }, { view, detail: "complete" }],
   [
     "argv",
@@ -157,7 +164,6 @@ it.each([
     { view, detail: "complete", evidence_output: "/missing.bundle.json" },
   ],
   ["selects-summary", { path: "/missing" }, { view, detail: "complete" }],
-  ["document", { inputJson: '{"capture":"c"}' }, { view }],
   ["document", { inputJson: '{"capture":"c"}' }, { view, detail: "complete" }],
 ])(
   "%s refuses a view without summary delivery before opening its target (%j %j)",
@@ -184,11 +190,13 @@ it.each([
   expect(opened).toEqual([command]);
 });
 
-// A JSON input may name a file or stdin; reading it must not delay the
-// refusal of options the invocation can never use.
 it.each([
   [{ view: "{" }, { path: ["view"], reason: "invalid_format" }],
-  [{ view }, { path: ["view"], reason: "invalid_value" }],
+  [{ view }, { path: ["evidence_output"], reason: "invalid_value" }],
+  [
+    { view, detail: "complete" },
+    { path: ["view"], reason: "invalid_value" },
+  ],
   [
     { detail: "summary" },
     { path: ["evidence_output"], reason: "invalid_value" },

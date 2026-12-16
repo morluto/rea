@@ -1,4 +1,6 @@
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { appendToMapList } from "../../domain/appendToMapList.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import type {
   DesktopApplicationCapture,
   DesktopStateChange,
@@ -12,33 +14,22 @@ import { SQLITE_SIDECARS } from "../../domain/desktop/stateFormats.js";
 
 type Version = DesktopStatePath["versions"][number];
 
-/** The checkpoints a caller named for the seed and the end; unnamed ones default. */
 export interface CheckpointSelection {
   readonly seed?: string | undefined;
   readonly end?: string | undefined;
 }
 
-/**
- * The seed and end among a capture's checkpoint names, by position: the
- * baseline and the last checkpoint unless named. Refuses a name the capture
- * does not hold exactly once, and an end before the seed.
- */
 export const selectStateEnds = (
   checkpoints: readonly string[],
   selection: CheckpointSelection,
   operation: string,
 ): StateEnds => {
   const refuse = (field: string, userMessage: string) =>
-    new AnalysisInputError(
-      operation,
-      {
-        userMessage,
-        remediationAction:
-          "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
-        conformsToInputContract: true,
-      },
-      [{ path: [field], reason: "invalid_value", message: userMessage }],
-    );
+    invalidAnalysisInputValue(operation, [field], userMessage, {
+      remediationAction:
+        "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
+      conformsToInputContract: true,
+    });
   const position = (
     field: string,
     name: string | undefined,
@@ -68,33 +59,24 @@ export const selectStateEnds = (
   return { seed, end };
 };
 
-/** The changes of each path in checkpoint order. */
 type ChangeIndex = ReadonlyMap<
   string,
   readonly { readonly index: number; readonly change: DesktopStateChange }[]
 >;
 
-/** What the capture records about each path, built once per capture. */
 export interface StateIndex {
   readonly changes: ChangeIndex;
-  /** The retained digest of each path at the baseline. */
   readonly baseline: ReadonlyMap<string, string>;
   readonly baselineNonFiles: ReadonlyMap<
     string,
     "directory" | "symlink" | "other"
   >;
-  /** Paths a walk saw as files whose bytes were not retained. */
   readonly omitted: ReadonlySet<string>;
-  /**
-   * Where the baseline retained or omitted every file it saw: the content
-   * roots, or none when its walk was incomplete or its exclusions unrecorded.
-   */
   readonly contentRoots: readonly string[];
-  /** Paths every walk left out, so nothing records whether they existed. */
   readonly excluded: readonly string[];
   readonly checkpoints: number;
-  /** Walks whose path coverage cannot establish unchanged files. */
-  readonly incomplete: readonly boolean[];
+  /** Latest incomplete walk through each checkpoint, or -1 if all were complete. */
+  readonly incompleteThrough: readonly number[];
 }
 
 export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
@@ -102,12 +84,19 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     string,
     { readonly index: number; readonly change: DesktopStateChange }[]
   >();
+  const incompleteThrough: number[] = [];
+  let lastIncomplete = -1;
   capture.state.checkpoints.forEach((checkpoint, position) => {
-    for (const change of checkpoint.changes) {
-      const entries = changes.get(change.path) ?? [];
-      entries.push({ index: position, change });
-      changes.set(change.path, entries);
-    }
+    for (const change of checkpoint.changes)
+      appendToMapList(changes, change.path, { index: position, change });
+    if (
+      checkpoint.truncated ||
+      checkpoint.unreadable_directories > 0 ||
+      checkpoint.unchecked_paths !== 0 ||
+      checkpoint.unconfirmed_changes > 0
+    )
+      lastIncomplete = position;
+    incompleteThrough.push(lastIncomplete);
   });
   const first = capture.state.checkpoints[0];
   const complete =
@@ -128,39 +117,10 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     contentRoots: complete ? capture.state.content_roots : [],
     excluded: capture.state.excluded ?? [],
     checkpoints: capture.state.checkpoints.length,
-    incomplete: capture.state.checkpoints.map(
-      (checkpoint) =>
-        checkpoint.truncated ||
-        checkpoint.unreadable_directories > 0 ||
-        checkpoint.unchecked_paths !== 0 ||
-        checkpoint.unconfirmed_changes > 0,
-    ),
+    incompleteThrough,
   };
 };
 
-/** A path's digest after each checkpoint: null when absent or not retained. */
-export const digestsAt = (
-  path: string,
-  index: StateIndex,
-): readonly (string | null)[] => {
-  const digests: (string | null)[] = [index.baseline.get(path) ?? null];
-  const byIndex = new Map(
-    (index.changes.get(path) ?? []).map((entry) => [entry.index, entry.change]),
-  );
-  for (let position = 1; position < index.checkpoints; position += 1) {
-    const change = byIndex.get(position);
-    digests.push(
-      change === undefined
-        ? (digests[position - 1] ?? null)
-        : change.after?.type === "file"
-          ? (change.after.sha256 ?? null)
-          : null,
-    );
-  }
-  return digests;
-};
-
-/** Whether a path existed at the baseline, or null when the capture does not say. */
 const baselinePresence = (
   path: string,
   first: DesktopStateChange | undefined,
@@ -168,51 +128,42 @@ const baselinePresence = (
 ): boolean | null => {
   if (index.baseline.has(path)) return true;
   if (first !== undefined) return first.before?.type === "file";
-  // An omission without a change of its own was made at the baseline walk.
   if (index.omitted.has(path)) return true;
-  // The baseline kept or omitted every file it walked under the content roots;
-  // elsewhere an unchanged file and a missing one look alike.
   return isWithinAny(path, index.contentRoots) &&
     !isWithinAny(path, index.excluded)
     ? false
     : null;
 };
 
-/**
- * Whether a path existed after each checkpoint, whether or not it was
- * retained; null where the capture did not record it.
- */
-export const presenceAt = (
-  path: string,
-  index: StateIndex,
-): readonly (boolean | null)[] => {
-  const own = index.changes.get(path) ?? [];
-  const byIndex = new Map(own.map((entry) => [entry.index, entry.change]));
-  const presence = [baselinePresence(path, own[0]?.change, index)];
-  for (let position = 1; position < index.checkpoints; position += 1) {
-    const change = byIndex.get(position);
-    presence.push(
-      change === undefined
-        ? (presence[position - 1] ?? null)
-        : change.after?.type === "file",
-    );
-  }
-  return presence;
-};
-
-/**
- * A file fact proven for one checkpoint, rather than the last recorded fact.
- * An incomplete walk breaks continuity until a later change names the file.
- */
 export const observedFileAt = (
   path: string,
   position: number,
   index: StateIndex,
 ): { readonly present: boolean | null; readonly sha256: string | null } => {
   const changes = index.changes.get(path) ?? [];
+  const latest =
+    changes[
+      partitionPoint(
+        changes.length,
+        (middle) => changes[middle]!.index <= position,
+      ) - 1
+    ];
+  const changedAt = latest?.index ?? 0;
+  const incompleteAt =
+    index.incompleteThrough[
+      Math.min(Math.floor(position), index.checkpoints - 1)
+    ] ?? -1;
+  if (incompleteAt > changedAt) return { present: null, sha256: null };
+  if (latest !== undefined && changedAt > 0) {
+    const { after } = latest.change;
+    const present =
+      after === null ? false : after.type === "file" ? true : null;
+    return { present, sha256: present ? (after?.sha256 ?? null) : null };
+  }
+
   const first = changes[0];
   const baselineChange =
-    first !== undefined && !index.incomplete.slice(0, first.index).some(Boolean)
+    first !== undefined && (index.incompleteThrough[first.index - 1] ?? -1) < 0
       ? first.change
       : undefined;
   const hasNonFile = (candidate: string): boolean => {
@@ -226,47 +177,26 @@ export const observedFileAt = (
       current = parent;
     }
   };
-  let present = hasNonFile(path)
+  const present = hasNonFile(path)
     ? null
     : baselineChange?.before !== undefined &&
         baselineChange.before !== null &&
         baselineChange.before.type !== "file"
       ? null
       : baselinePresence(path, baselineChange, index);
-  let sha256 = index.baseline.get(path) ?? null;
-  const byIndex = new Map(changes.map((entry) => [entry.index, entry.change]));
-  for (let checkpoint = 1; checkpoint <= position; checkpoint += 1) {
-    if (index.incomplete[checkpoint]) {
-      present = null;
-      sha256 = null;
-    }
-    const change = byIndex.get(checkpoint);
-    if (change !== undefined) {
-      present =
-        change.after === null
-          ? false
-          : change.after.type === "file"
-            ? true
-            : null;
-      sha256 = present ? (change.after?.sha256 ?? null) : null;
-    }
-  }
-  return { present, sha256 };
+  return { present, sha256: index.baseline.get(path) ?? null };
 };
 
-/**
- * Versions of one path: its baseline, then its state after each checkpoint
- * where it, its write-ahead log or its rollback journal changed. A checkpoint
- * that leaves an absent file absent adds no version.
- */
 export const pathVersions = (
   capture: DesktopApplicationCapture,
   path: string,
   index: StateIndex,
 ): Version[] => {
   const checkpoints = capture.state.checkpoints;
-  const presence = presenceAt(path, index);
-  const digests = digestsAt(path, index);
+  const own = index.changes.get(path) ?? [];
+  const byIndex = new Map(own.map((entry) => [entry.index, entry.change]));
+  let presence = baselinePresence(path, own[0]?.change, index);
+  let sha256 = index.baseline.get(path) ?? null;
   const positions = [
     ...new Set(
       [
@@ -281,8 +211,14 @@ export const pathVersions = (
     .sort((left, right) => left - right);
   const versions: Version[] = [];
   for (const position of [0, ...positions]) {
-    // Listed paths were retained or changed, so their presence is recorded.
-    const present = presence[position] === true;
+    const change = position === 0 ? undefined : byIndex.get(position);
+    if (change !== undefined) {
+      const file = change.after?.type === "file" ? change.after : undefined;
+      presence = file !== undefined;
+      sha256 = file?.sha256 ?? null;
+    }
+    const present =
+      presence === true && (position === 0 || position < index.checkpoints);
     if (!present && versions.at(-1)?.present === false) continue;
     versions.push({
       checkpoint_index: position,
@@ -290,7 +226,7 @@ export const pathVersions = (
         checkpoints[position]?.name ??
         (position === 0 ? "baseline" : String(position)),
       present,
-      sha256: present ? (digests[position] ?? null) : null,
+      sha256: present ? sha256 : null,
       format: null,
       view: null,
       view_error: null,
@@ -299,7 +235,6 @@ export const pathVersions = (
   return versions;
 };
 
-/** Files the state view covers: retained at baseline or changed later. */
 export const statePaths = (index: StateIndex): readonly string[] => {
   const paths = new Set(index.baseline.keys());
   for (const [path, entries] of index.changes)

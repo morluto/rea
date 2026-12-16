@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { open, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -26,14 +26,16 @@ import {
   binaryLayoutFixture,
   BINARY_LAYOUT_TEST_PROVIDER,
 } from "../../fixtures/binaryDiagnostics/layout.js";
+import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
 import {
   elfExportImage,
   peStoredExportTableImage,
   peRepeatedExportNamesImage,
 } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
-import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics.js";
+import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("reports the exhausted native export allowance through MCP", async () => {
   const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
@@ -41,19 +43,16 @@ it("reports the exhausted native export allowance through MCP", async () => {
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-export-limits", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-export-limits", version: "1" },
+    resources,
+  );
 
   const cases = [
     {
@@ -61,16 +60,18 @@ it("reports the exhausted native export allowance through MCP", async () => {
       bytes: peRepeatedExportNamesImage(0x3000),
       boundary: "retained_text",
       maximum: 16777216,
-      expected: "fixed byte allowance",
-      excluded: "fixed count",
+      parameter: "max_text_bytes",
+      excluded: "max_entries",
+      unit: "bytes",
     },
     {
       filename: "count-limit.dll",
       bytes: peStoredExportTableImage(0x40001),
       boundary: "rows",
       maximum: 262144,
-      expected: "fixed count",
-      excluded: "fixed byte allowance",
+      parameter: "max_entries",
+      excluded: "max_text_bytes",
+      unit: "count",
     },
   ];
   for (const fixture of cases) {
@@ -85,13 +86,20 @@ it("reports the exhausted native export allowance through MCP", async () => {
       code: "resource_constraint",
       retryable: false,
       details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: fixture.parameter,
+          effective_value: fixture.maximum,
+          unit: fixture.unit,
+          applies_at: "next_call",
+        },
         reported_limits: {
           boundary: fixture.boundary,
           maximum: fixture.maximum,
         },
       },
     });
-    expect(error.remediation.action).toContain(fixture.expected);
+    expect(error.remediation.action).toContain(fixture.parameter);
     expect(error.remediation.action).not.toContain(fixture.excluded);
   }
 });
@@ -290,14 +298,10 @@ it("records inline layout with compact schemas and canonical path checks", async
   let providerClosed = false;
   let providerCalls = 0;
   const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => {
+    ...inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, () => {
       providerCalls++;
       return Promise.resolve(ok(value));
-    },
+    }),
     close: async () => {
       providerClosed = true;
     },
@@ -381,7 +385,7 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
     path,
     Buffer.concat([
       Buffer.alloc(4096),
-      randomBytes(4096),
+      Buffer.from(Array.from({ length: 4096 }, (_, index) => index % 256)),
       Buffer.from("ordinary text ".repeat(400)),
     ]),
   );
@@ -389,19 +393,29 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
     throw new Error("No provider needed");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "entropy-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "entropy-contract", version: "1" },
+    resources,
+  );
+  for (const [options, field, reason] of [
+    [{ detail: "summary", surprise: true }, "surprise", "unknown_argument"],
+    [{ block_size: 257 }, "block_size", "invalid_value"],
+  ] as const) {
+    const rejected = await client.callTool({
+      name: "inspect_byte_entropy",
+      arguments: { path, ...options },
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [{ path: [field], reason }] },
+    });
+  }
   const { ajv, inputSchema, toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_byte_entropy",
@@ -459,19 +473,16 @@ it("records a portable export inventory through MCP without a binary target", as
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-exports-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-exports-contract", version: "1" },
+    resources,
+  );
   const schemas = await advertisedMcpToolSchemas(
     client,
     "inspect_native_exports",

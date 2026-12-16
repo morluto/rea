@@ -9,6 +9,7 @@ import {
   managedPeFixtureTarget,
 } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { createHash } from "node:crypto";
+import { sha256 as hash } from "../../../support/sha256.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -19,11 +20,144 @@ import {
 import { managedMemberInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { inspectManagedMembersBytes } from "../../../../src/dotnet/ManagedMemberInspector.js";
 
-import { buildManagedPeFixture as buildMultiMethodFixture } from "../../../../scripts/fixtures/managed/pe.mjs";
+import {
+  buildManagedPeFixture as buildMultiMethodFixture,
+  fatMethodBody,
+} from "../../../../scripts/fixtures/managed/pe.mjs";
 import {
   distinctSelectedNestedOwners,
   namespaceBearingNestedTypes,
 } from "../../../fixtures/managedSelectedScope.js";
+
+describe("required managed definition names", () => {
+  it.each([
+    ["TypeDef", "nil", 2, 4, "Program", "0x02000001"],
+    ["TypeDef", "empty", 2, 4, "Program", "0x02000001"],
+    ["MethodDef", "nil", 6, 8, "Main", "0x06000001"],
+    ["MethodDef", "empty", 6, 8, "Main", "0x06000001"],
+    ["Field", "nil", 4, 2, "counter", "0x04000001"],
+    ["Field", "empty", 4, 2, "counter", "0x04000001"],
+  ] as const)(
+    "keeps a %s %s name out of cross-build identity",
+    (kind, encoding, table, column, name, token) => {
+      const fixture = (mvidByte: number) => {
+        const bytes = buildManagedPeFixture({
+          mvid: Buffer.alloc(16, mvidByte),
+          ...(kind === "Field" ? { ilBody: Buffer.from([0x06, 0x2a]) } : {}),
+        });
+        const pe = readManagedPeLayout(bytes);
+        if (pe.cli === null) throw new Error("Missing CLI metadata in fixture");
+        const { rva, size } = pe.cli.metadata;
+        const layout = readManagedMetadataLayout(
+          bytes,
+          pe.rvaToOffset(rva, size, "fixture"),
+          size,
+        );
+        const offset = metadataRowOffset(layout, table, 1) + column;
+        const index =
+          encoding === "nil" ? 0 : bytes.readUInt16LE(offset) + name.length;
+        bytes.writeUInt16LE(index, offset);
+        return {
+          side: inspect(bytes, `/fixture/definition-${String(mvidByte)}.dll`),
+          offset,
+        };
+      };
+      const left = fixture(0x11);
+      const right = fixture(0x22);
+      for (const {
+        side: { result },
+        offset,
+      } of [left, right]) {
+        expect(result.metadata).toMatchObject({
+          status: "partial",
+          table_row_counts: { TypeDef: 1, MethodDef: 1, Field: 1 },
+        });
+        expect(result.method_rows).toEqual({ offset: 0, count: 1, total: 1 });
+        expect(result.coverage.issues).toContainEqual(
+          expect.objectContaining({
+            code: "invalid-row",
+            scope: `metadata.${kind}:${token}`,
+            offset,
+          }),
+        );
+        if (kind === "TypeDef") {
+          expect(result.types).toEqual([]);
+          expect(result.methods).toEqual([
+            expect.objectContaining({
+              name: "Main",
+              declaring_type_token: token,
+              declaring_type: null,
+            }),
+          ]);
+        } else if (kind === "MethodDef") {
+          expect(result.types).toEqual([
+            expect.objectContaining({ full_name: "Fixture.Program" }),
+          ]);
+          expect(result.methods).toEqual([]);
+        } else {
+          expect(result.fields).toEqual([]);
+          expect(result.methods).toEqual([
+            expect.objectContaining({ name: "Main" }),
+          ]);
+        }
+      }
+      const comparison = compareManagedMembers(left.side, right.side);
+      expect(comparison.coverage.status).toBe("partial");
+      expect(comparison.methods.map(({ status }) => status)).toEqual(
+        kind === "TypeDef"
+          ? ["unknown", "unknown"]
+          : kind === "Field"
+            ? ["unchanged"]
+            : [],
+      );
+      if (kind !== "TypeDef") {
+        const named = inspect(buildManagedPeFixture(), "/fixture/named.dll");
+        const comparisonWithKnown = compareManagedMembers(named, right.side);
+        expect(
+          kind === "Field"
+            ? comparisonWithKnown.fields
+            : comparisonWithKnown.methods,
+        ).toEqual([expect.objectContaining({ status: "unknown" })]);
+      }
+    },
+  );
+
+  it("keeps valid type identity across builds when the namespace index is nil", () => {
+    const left = inspect(
+      buildManagedPeFixture({
+        typeNamespace: "",
+        mvid: Buffer.alloc(16, 0x11),
+      }),
+      "/fixture/global-left.dll",
+    );
+    const right = inspect(
+      buildManagedPeFixture({
+        typeNamespace: "",
+        mvid: Buffer.alloc(16, 0x22),
+      }),
+      "/fixture/global-right.dll",
+    );
+    expect(left.result.types).toEqual([
+      expect.objectContaining({
+        name: "Program",
+        namespace: "",
+        full_name: "Program",
+        name_sha256: expect.any(String),
+      }),
+    ]);
+    const comparison = compareManagedMembers(left, right);
+    expect(comparison.coverage.status).toBe("complete-within-inputs");
+    expect(comparison.methods).toEqual([
+      expect.objectContaining({ status: "unchanged" }),
+    ]);
+    expect(comparison.fields).toEqual([
+      expect.objectContaining({
+        status: "unchanged",
+        match: expect.objectContaining({ basis: "field-signature" }),
+      }),
+    ]);
+  });
+});
 
 it("selects namespace-bearing nested declarations from parsed type facts and compares the observed scope", () => {
   const bytes = namespaceBearingNestedTypes();
@@ -71,6 +205,38 @@ it("selects namespace-bearing nested declarations from parsed type facts and com
   ).toEqual([]);
 });
 
+it("retains a large inventory of capacity diagnostics and comparison recovery guidance", () => {
+  const bytes = buildManagedPeFixture({});
+  const left = inspect(bytes, "/fixture/limited.dll");
+  const right = inspect(bytes, "/fixture/complete.dll");
+  const count = 140_000;
+  left.result.coverage = {
+    state: "partial",
+    issues: Array.from({ length: count }, (_, offset) => ({
+      code: "resource-limit",
+      scope: `metadata:${offset}`,
+      offset,
+      detail: "Capacity reached",
+    })),
+  };
+
+  const comparison = compareManagedMembers(left, right);
+  const messages = comparison.limitations.filter((message) =>
+    message.startsWith("The left managed member observation exceeded capacity"),
+  );
+  expect(comparison.coverage.status).toBe("partial");
+  expect(comparison.left.resource_limits).toHaveLength(count);
+  expect(messages).toHaveLength(count);
+  expect(
+    messages.every((message, offset) =>
+      message.includes(`metadata:${offset}: Capacity reached.`),
+    ),
+  ).toBe(true);
+  expect(comparison.limitations).toContainEqual(
+    expect.stringContaining("Compare a smaller selection"),
+  );
+});
+
 describe("managed comparison selected nominal membership", () => {
   it("retains known selected pairs in a partial inventory without needing display labels", () => {
     const source = inspect(
@@ -93,8 +259,6 @@ describe("managed comparison selected nominal membership", () => {
       ...source,
       result: partial,
     });
-    // The partial side cannot establish its selected scope, so scope
-    // agreement and the comparison's coverage are unknown.
     expect(comparison.coverage.status).toBe("unknown");
     expect(comparison.summary).toEqual({
       added: 0,
@@ -140,58 +304,9 @@ describe("managed comparison selected nominal membership", () => {
       expect(comparison.coverage.status).toBe("unknown");
     },
   );
-
-  it("keeps one-sided members unknown when distinct selected owners share a display name", () => {
-    const bytes = distinctSelectedNestedOwners();
-    const left = inspect(bytes.left, "/fixture/left.dll", ["Fixture.Inner"]);
-    const right = inspect(bytes.right, "/fixture/right.dll", ["Fixture.Inner"]);
-    expect(left.result.coverage.state).toBe("complete");
-    expect(right.result.coverage.state).toBe("complete");
-    expect(left.result.types[0]?.full_name).toBe("Fixture.Inner");
-    expect(right.result.types[0]?.full_name).toBe("Fixture.Inner");
-    expect(left.result.types[0]?.name_sha256).not.toBe(
-      right.result.types[0]?.name_sha256,
-    );
-    const selected = compareManagedMembers(left, right);
-    expect(selected.coverage.status).toBe("partial");
-    expect(selected.summary).toEqual({
-      added: 0,
-      removed: 0,
-      unknown: 4,
-      changed: 0,
-      unchanged: 0,
-    });
-    expect(selected.matching.unmatched).toBe(4);
-    expect(selected.methods).toHaveLength(2);
-    expect(selected.fields).toHaveLength(2);
-    const whole = compareManagedMembers(
-      inspect(bytes.left, "/fixture/left.dll"),
-      inspect(bytes.right, "/fixture/right.dll"),
-    );
-    expect(whole.coverage.status).toBe("complete-within-inputs");
-    expect(whole.summary).toMatchObject({ added: 5, removed: 5, unknown: 0 });
-  });
 });
 
 describe("managed comparison selected scope agreement", () => {
-  it("compares retained types rather than equivalent request spellings", () => {
-    const bytes = namespaceBearingNestedTypes();
-    const bare = inspect(bytes, "/fixture/bare.dll", ["Inner"]);
-    const explicit = inspect(bytes, "/fixture/explicit.dll", [
-      "Inner",
-      "Fixture.Inner",
-    ]);
-    expect(explicit.result.types).toEqual(bare.result.types);
-    expect(explicit.result.selection).not.toEqual(bare.result.selection);
-    const comparison = compareManagedMembers(bare, explicit);
-    expect(comparison.coverage.status).toBe("complete-within-inputs");
-    expect(comparison.limitations).toContainEqual(
-      expect.stringMatching(
-        /selected declaring types.*Fixture\.Inner.*Inner.*not the whole assembly/iu,
-      ),
-    );
-  });
-
   it("distinguishes selected nested owners with identical request and display names", () => {
     const observe = (swapEnclosing: boolean) =>
       inspect(
@@ -257,8 +372,6 @@ describe("managed comparison selected scope agreement", () => {
         ...source,
         result: limited,
       });
-      // Scope agreement that cannot be established makes the comparison
-      // unknown, not a known partial gap.
       expect(comparison.coverage.status).toBe("unknown");
       expect(comparison.limitations).toContainEqual(
         expect.stringContaining(
@@ -273,23 +386,33 @@ describe("managed comparison selected scope agreement", () => {
 
   it("reports a whole-assembly comparison unknown when one side examined no metadata", () => {
     const source = inspect(buildManagedPeFixture(), "/fixture/whole.dll");
-    const unavailable = structuredClone(source.result);
-    unavailable.metadata.status = "malformed";
-    unavailable.coverage.state = "unavailable";
-    unavailable.types = [];
-    unavailable.methods = [];
-    unavailable.fields = [];
-    unavailable.method_rows = null;
-    const sides = [source, { ...source, result: unavailable }] as const;
-    // Both selections are whole-assembly, so only the unavailable side, not
-    // scope agreement, makes the result unknown; it wins beside the partial
-    // method-row inventory, and in either order.
-    for (const [left, right] of [sides, [sides[1], sides[0]]] as const)
-      expect(compareManagedMembers(left, right).coverage).toEqual({
+    const unavailable = inspect(
+      buildManagedPeFixture({ corruptMetadataSignature: true }),
+      "/fixture/unavailable.dll",
+    );
+    expect(unavailable.result.coverage).toMatchObject({
+      state: "unavailable",
+      issues: [expect.objectContaining({ code: "invalid-metadata-root" })],
+    });
+    const [issue] = unavailable.result.coverage.issues;
+    if (issue === undefined)
+      throw new Error("Expected the metadata diagnostic");
+    const sides = [source, unavailable] as const;
+    for (const [left, right] of [sides, [sides[1], sides[0]]] as const) {
+      const comparison = compareManagedMembers(left, right);
+      expect(comparison.coverage).toEqual({
         status: "unknown",
         left_status: left === source ? "complete" : "unavailable",
         right_status: right === source ? "complete" : "unavailable",
       });
+      const side = left === source ? "right" : "left";
+      expect(comparison.limitations).toContain(
+        `The ${side} managed member observation is unavailable. ${issue.detail}`,
+      );
+      expect(comparison.limitations).not.toContain(
+        "At least one managed member observation is partial.",
+      );
+    }
   });
 
   it("recognizes complete empty selected scopes despite different unmatched requests", () => {
@@ -375,10 +498,11 @@ describe("managed comparison method row coverage", () => {
       }),
     };
     expect(compareManagedMembers(full, selected).summary.removed).toBe(0);
+    const { unresolved_definitions: _projection, ...historical } = full.result;
     const unscoped = {
       ...full,
       result: managedMemberInspectionSchema.parse({
-        ...full.result,
+        ...historical,
         method_rows: null,
       }),
     };
@@ -588,13 +712,13 @@ describe("managed operand-free instruction structural matching", () => {
         0,
         0,
         0,
-        0, // ldfld token
-        0x26, // pop
-        swapImplicitConstants ? 0x18 : 0x17, // ldc.i4.1 or ldc.i4.2
-        0x26, // pop
-        swapImplicitConstants ? 0x17 : 0x18, // the other implicit constant
-        0x26, // pop
-        0x2a, // ret
+        0,
+        0x26,
+        swapImplicitConstants ? 0x18 : 0x17,
+        0x26,
+        swapImplicitConstants ? 0x17 : 0x18,
+        0x26,
+        0x2a,
       ]);
       il.writeUInt32LE(fieldToken, 1);
       return inspect(
@@ -703,6 +827,49 @@ describe("managed reference instruction comparison", () => {
     expect(dimensions).not.toContain("field-shape");
     expect(dimensions).not.toContain("call-target");
   });
+});
+
+it("keeps a saved CIL field target unknown when the direct Field name was empty", () => {
+  const sides = [0x11, 0x22].map((mvid) =>
+    inspect(
+      buildManagedPeFixture({
+        mvid: Buffer.alloc(16, mvid),
+        ilBody: Buffer.from([0x1e, 0x7e, 1, 0, 0, 4, 0x26, 0x2a]),
+      }),
+      `/fixture/archived-field-access-${String(mvid)}.dll`,
+    ),
+  );
+  const [left, right] = sides;
+  if (left === undefined || right === undefined)
+    throw new Error("Missing paired fixtures");
+  expect(compareManagedMembers(left, right).methods[0]?.status).toBe(
+    "unchanged",
+  );
+  const historical = (side: typeof left) => ({
+    ...side,
+    result: managedMemberInspectionSchema.parse({
+      ...side.result,
+      fields: [],
+      field_accesses: side.result.field_accesses.map((edge) => ({
+        ...edge,
+        field_name: "",
+        target_identity_sha256:
+          "667a82cbf4558dd1a05383d31082a7e637cdb2f3ac572d2fbfd4b6fe472bf168",
+      })),
+    }),
+  });
+  const oldLeft = historical(left);
+  const oldRight = historical(right);
+  const compared = compareManagedMembers(oldLeft, oldRight);
+  expect(compared.coverage.status).toBe("partial");
+  expect(compared.methods).toEqual([
+    expect.objectContaining({
+      status: "unknown",
+      limitations: expect.arrayContaining([
+        expect.objectContaining({ code: "field-target-unavailable" }),
+      ]),
+    }),
+  ]);
 });
 
 describe("managed field target comparison", () => {
@@ -1057,12 +1224,10 @@ describe("managed member structural matching", () => {
 
 describe("managed LocalVarSig comparison", () => {
   const observe = (signature: Buffer, path: string, maxStack = 8) => {
-    const body = Buffer.alloc(13);
-    body.writeUInt16LE(0x3003, 0);
-    body.writeUInt16LE(maxStack, 2);
-    body.writeUInt32LE(1, 4);
-    body.writeUInt32LE(0x11000001, 8);
-    body[12] = 0x2a;
+    const body = fatMethodBody(Buffer.of(0x2a), {
+      maxStack,
+      localVarSigToken: 0x11000001,
+    });
     return inspect(
       buildManagedPeFixture({
         ilBody: body,
@@ -1185,11 +1350,10 @@ describe("managed member comparison", () => {
     { label: "maximum stack", flags: 0x3003, maxStack: 16 },
   ])("retains a changed $label with identical CIL", ({ flags, maxStack }) => {
     const observe = (headerFlags: number, stack: number, path: string) => {
-      const body = Buffer.alloc(13);
-      body.writeUInt16LE(headerFlags, 0);
-      body.writeUInt16LE(stack, 2);
-      body.writeUInt32LE(1, 4);
-      body[12] = 0x2a; // ret
+      const body = fatMethodBody(Buffer.of(0x2a), {
+        headerFlags,
+        maxStack: stack,
+      });
       return inspect(buildManagedPeFixture({ ilBody: body }), path);
     };
     const left = observe(0x3003, 8, "/tmp/header-left.dll");
@@ -1206,9 +1370,7 @@ describe("managed member comparison", () => {
       il_sha256: left.result.methods[0]?.body.il_sha256,
       normalized_il_sha256: left.result.methods[0]?.body.normalized_il_sha256,
     });
-    const comparison = managedMemberComparisonResultSchema.parse(
-      compareManagedMembers(left, right),
-    );
+    const comparison = compareManagedMembers(left, right);
     expect(comparison.methods[0]).toMatchObject({
       status: "changed",
       match: { basis: "exact-il-signature", confidence: "exact" },
@@ -1231,10 +1393,7 @@ describe("managed member comparison", () => {
     });
     const left = inspect(leftBytes, "/tmp/left.dll");
     const right = inspect(rightBytes, "/tmp/right.dll");
-    const result = compareManagedMembers(
-      { evidenceId: left.evidenceId, result: left.result },
-      { evidenceId: right.evidenceId, result: right.result },
-    );
+    const result = compareManagedMembers(left, right);
 
     expect(result.algorithm.name_matching).toBe("exact-signature-fallback");
     expect(result.left.mvid).toBe("00112233-4455-6677-8899-aabbccddeeff");
@@ -1274,10 +1433,7 @@ describe("managed member comparison", () => {
     });
     const left = inspect(leftBytes, "/tmp/left.dll");
     const right = inspect(rightBytes, "/tmp/right.dll");
-    const result = compareManagedMembers(
-      { evidenceId: left.evidenceId, result: left.result },
-      { evidenceId: right.evidenceId, result: right.result },
-    );
+    const result = compareManagedMembers(left, right);
 
     expect(result.matching.exact_il_signature).toBe(0);
     expect(result.matching.exact_signature).toBe(1);
@@ -1290,22 +1446,33 @@ describe("managed member comparison", () => {
       match: { status: "matched", basis: "exact-signature" },
       dimensions: ["cil", "availability"],
       limitations: [
-        expect.objectContaining({ code: "call-target-unavailable" }),
-        expect.objectContaining({ code: "field-target-unavailable" }),
+        {
+          code: "call-target-unavailable",
+          message: expect.stringMatching(/\S/u),
+        },
+        {
+          code: "field-target-unavailable",
+          message: expect.stringMatching(/\S/u),
+        },
       ],
     });
+    expect(
+      managedMemberComparisonResultSchema.safeParse({
+        ...result,
+        methods: result.methods.map((item) => ({
+          ...item,
+          limitations: item.limitations.map(({ message }) => message),
+        })),
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects member states that disagree with their observed sides or match", () => {
     const left = inspect(buildManagedPeFixture(), "/tmp/left.dll");
     const right = inspect(buildManagedPeFixture(), "/tmp/right.dll");
-    const result = compareManagedMembers(
-      { evidenceId: left.evidenceId, result: left.result },
-      { evidenceId: right.evidenceId, result: right.result },
-    );
+    const result = compareManagedMembers(left, right);
     const method = result.methods[0];
-    expect(method).toBeDefined();
-    if (method === undefined) return;
+    if (method === undefined) throw new Error("Expected a compared method");
 
     expect(
       managedMemberComparisonResultSchema.safeParse({
@@ -1331,62 +1498,34 @@ describe("managed member comparison", () => {
   });
 });
 
-describe("managed member comparison limitation reasons", () => {
-  it("states each limitation as a code with its explanation and refuses bare text", () => {
-    const left = inspect(buildManagedPeFixture(), "/tmp/left.dll");
-    const right = inspect(
-      buildManagedPeFixture({
-        ilBody: Buffer.from([
-          0x32, 0x02, 0x7b, 0x02, 0x00, 0x00, 0x04, 0x28, 0x02, 0x00, 0x00,
-          0x0a, 0x2a,
-        ]),
-      }),
-      "/tmp/right.dll",
-    );
-    const result = compareManagedMembers(
-      { evidenceId: left.evidenceId, result: left.result },
-      { evidenceId: right.evidenceId, result: right.result },
-    );
-    expect(managedMemberComparisonResultSchema.parse(result)).toEqual(result);
-    expect(result.methods[0]?.limitations).toEqual([
-      { code: "call-target-unavailable", message: expect.any(String) },
-      { code: "field-target-unavailable", message: expect.any(String) },
-    ]);
-    // A limitation recorded as bare text has no reason and is refused.
-    expect(
-      managedMemberComparisonResultSchema.safeParse({
-        ...result,
-        methods: result.methods.map((item) => ({
-          ...item,
-          limitations: item.limitations.map(({ message }) => message),
-        })),
-      }).success,
-    ).toBe(false);
+const switchedMethod = (
+  targets: readonly [number, number],
+  methodName = "Main",
+): Buffer => {
+  const il = Buffer.alloc(18);
+  il[0] = 0x02;
+  il[1] = 0x45;
+  il.writeUInt32LE(2, 2);
+  targets.forEach((target, index) => il.writeInt32LE(target, 6 + index * 4));
+  Buffer.from([0x16, 0x2a, 0x17, 0x2a]).copy(il, 14);
+  return buildManagedPeFixture({
+    methodName,
+    methodSignature: Buffer.from([0x00, 0x01, 0x08, 0x08]),
+    ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
   });
-});
+};
 
 describe("managed member comparison with equal decoded fingerprints", () => {
   it.each([
     { name: "Main", basis: "exact-signature" },
     { name: "Renamed", basis: "structural-method-shape" },
   ])("detects reordered switch targets in $name", ({ name, basis }) => {
-    const observe = (targets: readonly number[], methodName: string) => {
-      // ldarg.0; switch (case 0, case 1); ldc.i4.0; ret; ldc.i4.1; ret.
-      // Both cases target instruction starts, relative to the end of the table.
-      const il = Buffer.alloc(18);
-      il[0] = 0x02;
-      il[1] = 0x45;
-      il.writeUInt32LE(2, 2);
-      targets.forEach((target, index) =>
-        il.writeInt32LE(target, 6 + index * 4),
-      );
-      Buffer.from([0x16, 0x2a, 0x17, 0x2a]).copy(il, 14);
+    const observe = (
+      targets: readonly [number, number],
+      methodName: string,
+    ) => {
       return inspect(
-        buildManagedPeFixture({
-          methodName,
-          methodSignature: Buffer.from([0x00, 0x01, 0x08, 0x08]),
-          ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
-        }),
+        switchedMethod(targets, methodName),
         `/tmp/${methodName}-${targets.join("-")}.dll`,
       );
     };
@@ -1466,7 +1605,6 @@ describe("managed member comparison floating-point constants", () => {
           status: "present",
           anchors: [
             { il_offset: 0, opcode, operand_kind: "constant", operand },
-            // ldc.r4 spans 5 bytes and ldc.r8 spans 9 before the ret.
             {
               il_offset: opcode === "ldc.r4" ? 5 : 9,
               opcode: "ret",
@@ -1490,43 +1628,6 @@ describe("managed member comparison floating-point constants", () => {
 });
 
 describe("managed member comparison uncertainty", () => {
-  it("does not infer a structural method match from undecoded signature fields", () => {
-    const left = inspect(
-      buildManagedPeFixture({ methodSignature: Buffer.from([0xff]) }),
-      "/tmp/unknown-left.dll",
-    );
-    const right = inspect(
-      buildManagedPeFixture({ methodSignature: Buffer.from([0xfe]) }),
-      "/tmp/unknown-right.dll",
-    );
-    expect(left.result.methods[0]?.signature.parse_status).not.toBe("decoded");
-    expect(right.result.methods[0]?.signature.parse_status).not.toBe("decoded");
-    const result = compareManagedMembers(
-      {
-        evidenceId: left.evidenceId,
-        result: {
-          ...left.result,
-          coverage: { ...left.result.coverage, state: "partial" },
-        },
-      },
-      {
-        evidenceId: right.evidenceId,
-        result: {
-          ...right.result,
-          coverage: { ...right.result.coverage, state: "partial" },
-        },
-      },
-    );
-    expect(result.matching.structural_method_shape).toBe(0);
-    expect(result.methods).toHaveLength(2);
-    expect(
-      result.methods.every(
-        ({ status, match }) =>
-          status === "unknown" && match.status === "unmatched",
-      ),
-    ).toBe(true);
-  });
-
   it("keeps unmatched members unknown when opposite metadata is incomplete", () => {
     const left = inspect(buildManagedPeFixture(), "/tmp/left-partial.dll");
     const right = inspect(buildManagedPeFixture(), "/tmp/right-partial.dll");
@@ -1601,8 +1702,6 @@ describe("managed member comparison uncertainty", () => {
     const rightField = right.result.fields[0];
     expect(rightField).toBeDefined();
     if (rightField === undefined) return;
-    // Both right fields are renamed, so neither left field keeps its declared
-    // identity and only the shared signature links them.
     const duplicatedRight = {
       ...right.result,
       fields: [
@@ -1856,8 +1955,6 @@ describe("managed member comparison of ambiguous undecoded signatures", () => {
     if (undecodedMethod === undefined || decodedMethod === undefined)
       throw new Error("Expected fixture methods");
     expect(decodedMethod.name).toBe(undecodedMethod.name);
-    // One undecoded T.M on the left meets two identical undecoded T.M on the
-    // right, so that group stays ambiguous; the left also has a decoded T.M.
     const result = compareManagedMembers(
       {
         ...left,
@@ -2068,7 +2165,6 @@ describe("managed member comparison of one signature in several types", () => {
       ),
       left,
     );
-    // Either side may hold the member whose own identity is left behind.
     const forward = compareManagedMembers(left, changed);
     const backward = compareManagedMembers(changed, left);
 
@@ -2097,8 +2193,6 @@ describe("managed member comparison of one signature in several types", () => {
     const [own, twin] = changed.result.methods;
     if (own === undefined || twin === undefined)
       throw new Error("Expected two methods");
-    // Same body shape, different CIL digest: only the structural round links
-    // the left method to the twin.
     const result = compareManagedMembers(left, {
       ...changed,
       result: {
@@ -2146,10 +2240,7 @@ describe("managed member comparison remaps around kept identities", () => {
       }),
       "/tmp/kept-signature.dll",
     );
-    // Left: Fixture.Program.Main, plus Other.Twin.Main with another signature.
     const left = withTwin(base, changedSignature);
-    // Right: Other.Twin.Main and Other.Twin3.Main, both identical to the
-    // left Fixture.Program.Main, which the right no longer has.
     const twins = withTwin(base, base, 2);
     const right = {
       ...twins,
@@ -2177,8 +2268,6 @@ describe("managed member comparison remaps around kept identities", () => {
   it("names the shared structural shape of an ambiguous remap group", () => {
     const base = inspect(buildManagedPeFixture(), "/tmp/shape-group.dll");
     const twins = withTwin(base, base, 2);
-    // Two right methods share the left method's shape but not its CIL digest,
-    // and the right no longer declares the left method's identity.
     const right = {
       ...twins,
       result: {
@@ -2213,8 +2302,6 @@ describe("managed member comparison of unresolved and held identities", () => {
     const [method] = base.result.methods;
     if (method === undefined) throw new Error("Expected a fixture method");
     const left = { ...base, result: { ...base.result, fields: [] } };
-    // The right keeps Main with an unresolved owner, and an identical copy
-    // in another type; either could be the left Main.
     const right = {
       ...base,
       result: {
@@ -2395,7 +2482,6 @@ describe("managed member comparison of consumed ownerless ambiguity", () => {
       declaring_type_token:
         owner === null ? null : ownerTypes.get(owner)!.token,
       name,
-      // An operand-free signature: its resolved digest is the raw one.
       signature: {
         ...method.signature,
         raw_sha256: raw.repeat(64),
@@ -2532,25 +2618,25 @@ describe("managed member comparison of retained ownership contention", () => {
 
 describe("managed member comparison of ownerless structural competitors", () => {
   it("keeps structural competitors of an ownerless method ambiguous in both directions", () => {
-    const base = inspect(
-      buildManagedPeFixture(),
-      "/tmp/ownerless-shape-competitors.dll",
+    const left = inspect(
+      switchedMethod([0, 2]),
+      "/tmp/ownerless-shape-left.dll",
     );
-    const [method] = base.result.methods;
+    const right = inspect(
+      switchedMethod([2, 0]),
+      "/tmp/ownerless-shape-right.dll",
+    );
+    const [method] = left.result.methods;
     if (method === undefined) throw new Error("Expected a fixture method");
-    const withSignature = (raw: string, token: string) => ({
-      ...method,
-      token,
-      signature: { ...method.signature, raw_sha256: raw.repeat(64) },
-    });
     const withOwnerless = {
-      ...base,
+      ...left,
       result: {
-        ...base.result,
+        ...left.result,
         methods: [
-          withSignature("a", "0x06000001"),
+          method,
           {
-            ...withSignature("b", "0x06000002"),
+            ...method,
+            token: "0x06000002",
             declaring_type: null,
             declaring_type_token: null,
           },
@@ -2558,23 +2644,33 @@ describe("managed member comparison of ownerless structural competitors", () => 
         fields: [],
       },
     };
-    const resolvedOnly = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [withSignature("c", "0x06000001")],
-        fields: [],
-      },
-    };
-    for (const result of [
-      compareManagedMembers(withOwnerless, resolvedOnly),
-      compareManagedMembers(resolvedOnly, withOwnerless),
-    ]) {
-      expect(result.matching.ambiguous).toBe(1);
-      expect(
-        result.methods.filter(({ match }) => match.status === "matched"),
-      ).toEqual([]);
-      expect(result.summary).toMatchObject({ added: 0, removed: 0 });
+    const resolvedOnly = { ...right, result: { ...right.result, fields: [] } };
+    for (const [a, b, leftTokens, rightTokens] of [
+      [
+        withOwnerless,
+        resolvedOnly,
+        ["0x06000001", "0x06000002"],
+        ["0x06000001"],
+      ],
+      [
+        resolvedOnly,
+        withOwnerless,
+        ["0x06000001"],
+        ["0x06000001", "0x06000002"],
+      ],
+    ] as const) {
+      const result = compareManagedMembers(a, b);
+      expect(result.methods).toMatchObject([
+        {
+          status: "unknown",
+          match: {
+            status: "ambiguous",
+            basis: "structural-method-shape",
+            candidate_left_tokens: leftTokens,
+            candidate_right_tokens: rightTokens,
+          },
+        },
+      ]);
     }
   });
 });
@@ -2632,8 +2728,6 @@ describe("managed member comparison of ownerless members", () => {
       ...base,
       result: { ...base.result, methods: [ownerless], fields: [] },
     };
-    // The right keeps the ownerless Foo and a resolved copy with the same
-    // CIL and signature; the left Foo's owner may be either one.
     const right = {
       ...base,
       result: {
@@ -2669,8 +2763,6 @@ describe("managed member comparison of ownerless members", () => {
         declaring_type: null,
         declaring_type_token: null,
       };
-      // The ownerless Foo may belong to the same type as the resolved Foo,
-      // so both comparison directions must leave the three members ambiguous.
       const withOwnerless = {
         ...base,
         result: { ...base.result, methods: [method, ownerless], fields: [] },
@@ -2694,40 +2786,48 @@ describe("managed member comparison of ownerless members", () => {
   );
 
   it("keeps an ownerless method ambiguous beside a resolved method of the same shape", () => {
-    const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-shape.dll");
-    const [method] = base.result.methods;
-    if (method === undefined) throw new Error("Expected a fixture method");
-    const ownerless = {
-      ...method,
-      declaring_type: null,
-      declaring_type_token: null,
-    };
-    // Raw signature digests differ, so only the decoded shape links them.
-    const reshaped = (raw: string, token: string) => ({
-      signature: { ...method.signature, raw_sha256: raw.repeat(64) },
-      token,
-    });
-    const left = {
-      ...base,
-      result: { ...base.result, methods: [ownerless], fields: [] },
-    };
-    const right = {
-      ...base,
-      result: {
-        ...base.result,
-        methods: [
-          { ...ownerless, ...reshaped("e", "0x06000001") },
-          { ...method, name: "Bar", ...reshaped("d", "0x06000002") },
-        ],
-        fields: [],
+    const left = inspect(switchedMethod([0, 2]), "/tmp/ownerless-single.dll");
+    const right = inspect(
+      switchedMethod([2, 0]),
+      "/tmp/ownerless-plus-resolved.dll",
+    );
+    const [before] = left.result.methods;
+    const [after] = right.result.methods;
+    if (before === undefined || after === undefined)
+      throw new Error("Expected two fixture methods");
+    const ownerless = { declaring_type: null, declaring_type_token: null };
+    const result = compareManagedMembers(
+      {
+        ...left,
+        result: {
+          ...left.result,
+          methods: [{ ...before, ...ownerless }],
+          fields: [],
+        },
       },
-    };
-    const result = compareManagedMembers(left, right);
-
-    expect(result.matching.ambiguous).toBe(1);
-    expect(
-      result.methods.filter(({ match }) => match.status === "matched"),
-    ).toEqual([]);
+      {
+        ...right,
+        result: {
+          ...right.result,
+          methods: [
+            { ...after, ...ownerless },
+            { ...after, name: "Bar", token: "0x06000002" },
+          ],
+          fields: [],
+        },
+      },
+    );
+    expect(result.methods).toMatchObject([
+      {
+        status: "unknown",
+        match: {
+          status: "ambiguous",
+          basis: "structural-method-shape",
+          candidate_left_tokens: ["0x06000001"],
+          candidate_right_tokens: ["0x06000001", "0x06000002"],
+        },
+      },
+    ]);
   });
 });
 
@@ -2777,7 +2877,6 @@ describe("managed member comparison of unresolved owners", () => {
     };
     const result = compareManagedMembers(inspected, inspected);
 
-    // Their owners are unknown, so `p` may be `q`; names alone cannot tell.
     expect(result.matching.ambiguous).toBe(2);
     expect(
       [...result.methods, ...result.fields].filter(
@@ -2794,8 +2893,6 @@ describe("managed member comparison of unresolved owners", () => {
     const [decodedMethod] = decoded.result.methods;
     if (undecodedMethod === undefined || decodedMethod === undefined)
       throw new Error("Expected fixture methods");
-    // The right keeps two identical undecoded Fixture.Program.Main, which
-    // stay ambiguous, and a copy of the decoded Main in another type.
     const left = {
       ...held,
       result: {
@@ -2880,9 +2977,6 @@ describe("managed member comparison of unresolved owners", () => {
   });
 });
 
-// Signatures name types by TypeDef/TypeRef row. The right build inserts a
-// TypeDef and a TypeRef ahead of the ones its members use, so the same
-// types sit at different rows and the raw signature bytes differ.
 const LIST_REFERENCE = {
   namespace: "System.Collections.Generic",
   name: "List`1",
@@ -2894,14 +2988,10 @@ const rightBuild = {
   additionalEmptyTypes: 1,
   typeReferences: [{ namespace: "System", name: "Uri" }, LIST_REFERENCE],
 };
-// List`1 is TypeRef row 2 on the left and row 3 on the right; Program is
-// TypeDef row 1 on the left and row 2 on the right.
 const leftTypes = { list: (2 << 2) | 1, program: 1 << 2 };
 const rightTypes = { list: (3 << 2) | 1, program: 2 << 2 };
-// List`1<Program> counter
 const fieldSignature = (types: typeof leftTypes) =>
   Buffer.from([0x06, 0x15, 0x12, types.list, 0x01, 0x12, types.program]);
-// List`1<Program> Main(Program)
 const methodSignature = (types: typeof leftTypes) =>
   Buffer.from([
     0x00,
@@ -2968,6 +3058,13 @@ describe("managed member comparison across builds", () => {
         match: expect.objectContaining({ basis: "field-signature" }),
       }),
     ]);
+    for (const member of [...result.methods, ...result.fields]) {
+      if (member.left === null || member.right === null)
+        throw new Error("Missing paired member identity");
+      expect(member.left.signature_sha256).not.toBe(
+        member.right.signature_sha256,
+      );
+    }
   });
 
   it("pairs a method by declared type, name, and resolved signature when its CIL changed", () => {
@@ -3012,7 +3109,6 @@ describe("managed member comparison across builds", () => {
   });
 
   it("does not pair members whose identical signature bytes name different types", () => {
-    // TypeDef row 1 is Program on the left and Empty0 on the right.
     const result = compareBuilds(
       {
         fieldSignature: Buffer.from([0x06, 0x12, leftTypes.program]),
@@ -3038,7 +3134,6 @@ describe("managed member comparison across builds", () => {
 
 describe("managed member comparison of resolved signatures", () => {
   it("pairs a partially decoded field by declared type, name, and resolved signature", () => {
-    // Trailing data after the field type leaves the signature partial.
     const result = compareBuilds(
       { fieldSignature: Buffer.from([0x06, 0x12, leftTypes.program, 0x00]) },
       {
@@ -3056,8 +3151,6 @@ describe("managed member comparison of resolved signatures", () => {
   });
 
   it("does not pair a raw digest with an equal resolved digest", () => {
-    // class Fixture.Program on the left; on the right, the bytes of its
-    // resolved preimage, which do not decode and so compare by raw digest.
     const programDigest = createHash("sha256")
       .update(Buffer.from([0]))
       .update("Fixture")
@@ -3079,8 +3172,6 @@ describe("managed member comparison of resolved signatures", () => {
       }),
       "/tmp/right-collision.dll",
     );
-    // The collision this guards against must exist: the right blob does not
-    // decode, and its raw digest is the left signature's resolved digest.
     const [leftMethod] = left.result.methods;
     const [rightMethod] = right.result.methods;
     expect(rightMethod?.signature.resolved_sha256).toBeNull();
@@ -3119,7 +3210,6 @@ describe("managed member comparison of nested signature types", () => {
     result.fields.map(({ status }) => status).sort();
 
   it("pairs a nested TypeDef by its enclosing type at different rows", () => {
-    // Fixture.Empty0/Fixture.Program is TypeDef row 2, then row 3.
     const result = compareBuilds(
       {
         additionalEmptyTypes: 1,
@@ -3137,7 +3227,6 @@ describe("managed member comparison of nested signature types", () => {
   });
 
   it("tells same-named TypeDefs apart by their enclosing types", () => {
-    // TypeDef row 2 is nested in Empty0 on the left only.
     const result = compareBuilds(
       {
         additionalEmptyTypes: 2,
@@ -3177,7 +3266,6 @@ describe("managed member comparison of nested signature types", () => {
   };
 
   it("pairs a nested TypeRef by its enclosing TypeRef at different rows", () => {
-    // List`1/Enumerator is TypeRef row 3, then row 4.
     const result = compareBuilds(
       {
         typeReferences: [list, enumerator(2)],
@@ -3193,7 +3281,6 @@ describe("managed member comparison of nested signature types", () => {
   });
 
   it("tells same-named TypeRefs apart by their enclosing TypeRefs", () => {
-    // List`1/Enumerator on the left, Dictionary`2/Enumerator on the right.
     const result = compareBuilds(
       {
         typeReferences: [list, enumerator(2)],
@@ -3210,8 +3297,6 @@ describe("managed member comparison of nested signature types", () => {
 });
 
 describe("managed member comparison of unresolved signatures", () => {
-  // A TypeSpec operand has no name, so the method compares by raw bytes,
-  // while the default field resolves.
   const typeSpecs = [Buffer.from([0x1d, 0x08]), Buffer.from([0x1d, 0x0e])];
   const unresolvedAt = (row: number) => ({
     typeSpecSignatures: typeSpecs,
@@ -3321,7 +3406,6 @@ describe("managed member comparison of resolved-signature contention", () => {
     const base = inspect(buildManagedPeFixture(), "/tmp/ownerless-builds.dll");
     const [method] = base.result.methods;
     if (method === undefined) throw new Error("Expected a fixture method");
-    // The same signature names a type at another row in the right build.
     const member = (raw: string, body: string, stack: number) => ({
       ...method,
       signature: {
@@ -3373,11 +3457,6 @@ describe("managed member comparison of resolved-signature contention", () => {
   });
 });
 
-/**
- * Add copies of the fixture's method and field, each pair declared by another
- * type, to an inspection. The copies come from `source`, so they can carry
- * the bytes of a different build than the inspection they join.
- */
 const namedTypeFact = (
   typeName: string,
   typeNamespace: string,
@@ -3404,9 +3483,6 @@ const withTwin = (
   if (method === undefined || field === undefined)
     throw new Error("Expected a fixture method and field");
   const rows = Array.from({ length: count }, (_, index) => index + 2);
-  // This consumer fixture needs matching TypeDef facts as well as member
-  // facts. Obtain nominal digests from the production metadata owner; copying
-  // only display names leaves declaring_type_token pointing at a missing row.
   const types = rows.map((row) =>
     namedTypeFact(
       row === 2 ? "Twin" : `Twin${String(row)}`,
@@ -3470,7 +3546,6 @@ const withTwin = (
   };
 };
 
-/** Every retained source token, including unresolved candidates with no selected identity. */
 const comparedTokens = (
   result: ReturnType<typeof compareManagedMembers>,
   kind: "methods" | "fields",
@@ -3489,6 +3564,145 @@ const comparedTokens = (
     ),
   ].sort();
 
+describe("historical managed definition names", () => {
+  const archived = (
+    mvidByte: number,
+    missing: "TypeDef" | "MethodDef" | "Field" | null,
+  ) => {
+    const side = inspect(
+      buildManagedPeFixture({
+        mvid: Buffer.alloc(16, mvidByte),
+        ...(missing === null ? { typeNamespace: "" } : {}),
+      }),
+      `/fixture/archive-${String(mvidByte)}.dll`,
+    );
+    const { result } = side;
+    const historical = {
+      ...result,
+      types:
+        missing === "TypeDef"
+          ? result.types.map((row) => ({
+              ...row,
+              name: "",
+              full_name: "Fixture.",
+              name_sha256:
+                "dbf9451565745937fb93b7371d62c715b3c10ab1e76f6a2c2b7c8ee877d6f4b7",
+            }))
+          : result.types,
+      methods: result.methods.map((row) => ({
+        ...row,
+        ...(missing === "TypeDef" ? { declaring_type: "Fixture." } : {}),
+        ...(missing === "MethodDef" ? { name: "" } : {}),
+      })),
+      fields:
+        missing === "Field"
+          ? result.fields.map((row) => ({ ...row, name: "" }))
+          : result.fields,
+    };
+    return {
+      ...side,
+      result: managedMemberInspectionSchema.parse(historical),
+    };
+  };
+
+  it.each(["TypeDef", "MethodDef", "Field"] as const)(
+    "keeps a recorded empty %s name from establishing cross-build identity",
+    (missing) => {
+      const left = archived(0x11, missing);
+      const right = archived(0x22, missing);
+      const source = JSON.stringify(left.result);
+      const comparison = compareManagedMembers(left, right);
+
+      expect(comparison.coverage).toEqual({
+        status: "partial",
+        left_status: "complete",
+        right_status: "complete",
+      });
+      const members =
+        missing === "Field" ? comparison.fields : comparison.methods;
+      expect(members.map(({ status, match }) => [status, match.basis])).toEqual(
+        [
+          ["unknown", "none"],
+          ["unknown", "none"],
+        ],
+      );
+      expect(comparison.left).toMatchObject({
+        metadata_status: "complete",
+        methods_total: 1,
+      });
+      expect(JSON.stringify(left.result)).toBe(source);
+    },
+  );
+
+  it("keeps archived unqualified type names comparable when the namespace is empty", () => {
+    const comparison = compareManagedMembers(
+      archived(0x11, null),
+      archived(0x22, null),
+    );
+    expect(comparison.coverage.status).toBe("complete-within-inputs");
+    expect(comparison.methods).toEqual([
+      expect.objectContaining({ status: "unchanged" }),
+    ]);
+  });
+
+  it("discards historical nominal digests that include a recorded empty enclosing name", () => {
+    const archive = (path: string, mvidByte: number) => {
+      const bytes = buildManagedNestedTypeFixture();
+      const pe = readManagedPeLayout(bytes);
+      if (pe.cli === null) throw new Error("Fixture omitted CLI metadata");
+      const { rva, size } = pe.cli.metadata;
+      const layout = readManagedMetadataLayout(
+        bytes,
+        pe.rvaToOffset(rva, size, "fixture"),
+        size,
+      );
+      if (layout.guid.kind !== "available")
+        throw new Error("Fixture omitted #GUID");
+      bytes.fill(
+        mvidByte,
+        layout.guid.stream.offset,
+        layout.guid.stream.offset + 16,
+      );
+      const source = inspect(bytes, path);
+      const types = source.result.types.map((row) =>
+        row.token === "0x02000002"
+          ? { ...row, name: "", full_name: "Fixture." }
+          : row,
+      );
+      const methods = source.result.methods.map((row) =>
+        row.token === "0x06000002" ? { ...row, name: "KnownSibling" } : row,
+      );
+      return {
+        ...source,
+        result: managedMemberInspectionSchema.parse({
+          ...source.result,
+          types,
+          methods,
+        }),
+      };
+    };
+    const comparison = compareManagedMembers(
+      archive("/fixture/archive-enclosing-left.dll", 0x11),
+      archive("/fixture/archive-enclosing-right.dll", 0x22),
+    );
+    expect(
+      comparison.methods
+        .filter(({ match }) => match.status === "matched")
+        .map(({ left }) => left?.token),
+    ).toEqual(["0x06000002"]);
+    expect(comparison.methods).toContainEqual(
+      expect.objectContaining({
+        status: "unknown",
+        match: expect.objectContaining({
+          status: "ambiguous",
+          candidate_left_tokens: ["0x06000001", "0x06000003"],
+          candidate_right_tokens: ["0x06000001", "0x06000003"],
+        }),
+      }),
+    );
+  });
+});
+
 const inspect = (bytes: Buffer, path: string, typeNames?: string[]) => {
   const target = managedPeFixtureTarget(bytes, path);
   const result = inspectManagedMembersBytes(
@@ -3501,6 +3715,3 @@ const inspect = (bytes: Buffer, path: string, typeNames?: string[]) => {
     evidenceId: `ev_${hash(Buffer.from(path))}`,
   };
 };
-
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");

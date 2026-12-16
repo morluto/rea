@@ -7,7 +7,7 @@ import { parseProcessCaptureEvidence } from "../application/process/ProcessEvide
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
-import { currentMcpRequestSignal } from "./EvidenceMcpServerCore.js";
+import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidence } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
 import type { Evidence } from "../domain/evidence.js";
@@ -23,7 +23,6 @@ interface CompletionContext {
   readonly arguments?: Readonly<Record<string, string>>;
 }
 
-/** Read-only session projection used by MCP prompt argument completers. */
 export interface PromptCompletionSource {
   complete(
     kind: PromptCompletionKind,
@@ -32,7 +31,6 @@ export interface PromptCompletionSource {
   ): Promise<readonly string[]>;
 }
 
-/** Build live completion over the active provider and session ledger. */
 export const createPromptCompletionSource = (
   analysis: AnalysisOperationPort,
   session?: BinarySessionPort,
@@ -45,10 +43,12 @@ export const createPromptCompletionSource = (
       context,
     );
     const prefix = normalize(value);
-    const nonEmpty = candidates.filter((candidate) => candidate.length > 0);
-    return uniqueSorted(nonEmpty).filter((candidate) =>
-      normalize(candidate).startsWith(prefix),
+    const matches = candidates.filter(
+      (candidate) =>
+        candidate.length > 0 &&
+        (prefix === "" || normalize(candidate).startsWith(prefix)),
     );
+    return uniqueSorted(matches);
   },
 });
 
@@ -101,7 +101,6 @@ const procedureCandidates = async (
   document: string | undefined,
 ): Promise<readonly string[]> => {
   const addresses = new Set<string>();
-  // null records proven ambiguity; later rows cannot restore uniqueness.
   const addressByName = new Map<string, string | null>();
   const input =
     document === undefined || document.length === 0 ? {} : { document };
@@ -171,7 +170,7 @@ const evidenceCandidates = (
 ): readonly string[] => {
   if (session === undefined) return [];
   const candidates: string[] = [];
-  for (const evidence of session.immutableEvidenceBundle().records)
+  for (const evidence of session.recordsForAnalysis())
     for (const value of evidenceValues(kind, evidence)) candidates.push(value);
   return candidates;
 };

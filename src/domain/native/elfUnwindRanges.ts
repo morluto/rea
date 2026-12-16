@@ -1,30 +1,48 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexAddress = z.string().regex(/^0x[0-9a-f]+$/u);
 const decimalSize = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_ELF_UNWIND_FILE_BYTES = 536870912;
-/** Hard ceiling on decoded CIE records and, separately, on decoded FDEs. */
 export const MAX_INSPECT_ELF_UNWIND_RANGES = 65536;
-/** Hard ceiling on one returned page of FDE ranges. */
 export const MAX_INSPECT_ELF_UNWIND_PAGE = 4096;
-/** Hard ceiling on symbol-table entries scanned, across all tables, for exact-start names. */
 export const MAX_ELF_UNWIND_SYMBOLS = 65536;
-/** Fixed allowance on symbol-name text decoded for one returned page. */
 export const MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES = 16 * 1024 * 1024;
 
-/**
- * Limitation texts the parser emits and the application layer checks for.
- * One owner keeps the producer and the report validation in step.
- */
+export const ELF_UNWIND_LIMITATION_CODES = [
+  "cfa_not_evaluated",
+  "untrusted_names",
+  "indirect_pointers_not_dereferenced",
+  "eh_frame_hdr_mismatch",
+  "eh_frame_absent",
+  "eh_frame_hdr_absent",
+  "debug_frame_present_undecoded",
+  "debug_frame_absent",
+  "debug_frame_unknown",
+  "debug_frame_outside_file",
+] as const;
+
+export const elfUnwindLimitationCodeSchema = z.enum(
+  ELF_UNWIND_LIMITATION_CODES,
+);
+export type ElfUnwindLimitationCode = z.infer<
+  typeof elfUnwindLimitationCodeSchema
+>;
+
 export const ELF_UNWIND_LIMITATIONS = {
   cfa: "CFA instructions are counted but not evaluated.",
   untrusted:
@@ -62,7 +80,6 @@ const APPLICATION_NAMES: Readonly<Record<number, string>> = {
   0x50: "aligned",
 };
 
-/** DW_EH_PE name such as `pcrel|sdata4` or `pcrel|sdata4|indirect`. */
 export const elfEhPointerEncodingName = (raw: number): string => {
   const encoding = raw & 0xff;
   if (encoding === 0xff) return "omit";
@@ -96,27 +113,48 @@ const encodingSchema = z.strictObject({
 
 const tableStatus = z.enum(["present", "absent", "incomplete", "unknown"]);
 
-/** Caller-selected page of ELF unwind function ranges. */
+export const ELF_UNWIND_BUDGETS = {
+  max_file_bytes: {
+    minimum: 64,
+    maximum: MAX_INSPECT_ELF_UNWIND_FILE_BYTES,
+    default_value: 67108864,
+    unit: "bytes",
+  },
+  max_ranges: {
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_UNWIND_RANGES,
+    default_value: 8192,
+    unit: "count",
+  },
+  limit: {
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_UNWIND_PAGE,
+    default_value: 64,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+export const elfUnwindBudgetLimit = (
+  parameter: keyof typeof ELF_UNWIND_BUDGETS,
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    parameter,
+    ELF_UNWIND_BUDGETS[parameter],
+    effectiveValue,
+  );
+
 export const inspectElfUnwindRangesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF image",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_INSPECT_ELF_UNWIND_FILE_BYTES)
-    .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_ranges: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_ELF_UNWIND_RANGES)
-    .default(8192)
-    .describe(
-      "Maximum CIE records and, separately, maximum FDEs to decode; exceeding either budget fails without partial success",
-    ),
+  max_structure_bytes: maxStructureBytesSchema,
+  max_file_bytes: parameterBudgetSchema(
+    ELF_UNWIND_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_ranges: parameterBudgetSchema(ELF_UNWIND_BUDGETS.max_ranges).describe(
+    "Maximum CIE records and, separately, maximum FDEs to decode; exceeding either budget fails without partial success",
+  ),
   offset: z
     .number()
     .int()
@@ -124,13 +162,9 @@ export const inspectElfUnwindRangesInputSchema = z.strictObject({
     .max(0xffffffff)
     .default(0)
     .describe("Zero-based index of the first FDE range to return"),
-  limit: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_ELF_UNWIND_PAGE)
-    .default(256)
-    .describe("Maximum FDE ranges to return in this page"),
+  limit: parameterBudgetSchema(ELF_UNWIND_BUDGETS.limit).describe(
+    "Maximum FDE ranges to return in this page",
+  ),
 });
 
 const cieSchema = z.strictObject({
@@ -178,13 +212,8 @@ const functionRangeSchema = z.strictObject({
   location: range,
 });
 
-/** Observed .eh_frame function ranges. Truncation is incomplete, not absence. */
 export const elfUnwindRangesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,
@@ -207,11 +236,9 @@ export const elfUnwindRangesSchema = z.strictObject({
     table_entries: uint,
   }),
   debug_frame: z.strictObject({
-    /** `incomplete`: declared, but NOBITS or outside the file. */
     status: z.enum(["present", "absent", "incomplete", "unknown"]),
     location: range.nullable(),
   }),
-  /** Decoded CIEs named by this page's ranges, in index order. */
   cies: z.array(cieSchema),
   ranges: z.array(functionRangeSchema),
   page: z.strictObject({
@@ -224,13 +251,13 @@ export const elfUnwindRangesSchema = z.strictObject({
   coverage: z.strictObject({
     status: knownCoverageStatusSchema,
     total_ranges: uint,
-    /** Every decoded CIE, including ones this page does not return. */
     total_cies: uint,
     ranges_with_symbols: uint,
     ranges_without_symbols: uint,
     eh_frame_hdr_agreement: z.enum(["agree", "disagree", "unavailable"]),
     examined_records: uint,
   }),
+  limitation_codes: z.array(elfUnwindLimitationCodeSchema),
   limitations: z.array(z.string()),
 });
 

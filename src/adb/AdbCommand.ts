@@ -2,8 +2,8 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  AnalysisUnsupportedTargetError,
   cancelledBy,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import {
   primaryAnalysisError,
@@ -31,8 +31,6 @@ import { ADB_BINARY_ENV } from "./AdbConfiguration.js";
 
 const STDERR_EXCERPT_CHARACTERS = 512;
 
-// Match the known host operand in adb's local-file diagnostics. The suffix is
-// part of the format: opening/reading identify local failures explicitly.
 const LOCAL_FILE_DIAGNOSTICS = [
   ["cannot create", ":"],
   ["cannot create file/directory", ":"],
@@ -48,7 +46,6 @@ const LOCAL_FILE_DIAGNOSTICS = [
   ["reading", " locally failed:"],
 ] as const;
 
-/** adb's own nonzero exit, kept for consumers that read its verdict. */
 class AdbProtocolError extends AnalysisProtocolError {
   constructor(
     message: string,
@@ -58,7 +55,6 @@ class AdbProtocolError extends AnalysisProtocolError {
   }
 }
 
-/** The completed run behind a nonzero adb exit reported here. */
 export const adbExitedRunOf = (
   error: AnalysisError,
 ): AdbExitedRun | undefined => {
@@ -66,7 +62,6 @@ export const adbExitedRunOf = (
   return primary instanceof AdbProtocolError ? primary.run : undefined;
 };
 
-/** adb joins shell operands into a remote POSIX command; quote at that boundary. */
 const quoteShellOperand = (value: string): string =>
   /^[A-Za-z0-9_./:=@+,-]+$/u.test(value)
     ? value
@@ -86,23 +81,15 @@ export const adbArguments = (
 export interface AdbRunLimits {
   readonly timeoutMs: number;
   readonly maxOutputBytes: number;
-  /**
-   * Live device observations can shrink between calls. Mutation commands omit
-   * this so a truncated result stays non-retryable.
-   */
   readonly volatileOutput?: boolean;
 }
 
-/** Keep the selected device separate from the file addressed by the command. */
 export interface AdbCommandTarget {
   readonly device: string;
-  /** Caller-addressed file, such as a remote path or the original APK input. */
   readonly path?: string;
-  /** Exact host operand adb consumes, including an owned input snapshot. */
   readonly localPath?: string;
 }
 
-/** Run one bounded adb invocation and keep its exact failure shape. */
 export const runAdbCapture = async (
   operation: string,
   target: AdbCommandTarget,
@@ -132,7 +119,6 @@ export const runAdbCapture = async (
   return err(exitFailure);
 };
 
-/** adb did not exit on its own: it ran out of time or capture, or never started. */
 const adbRunFailure = (
   operation: string,
   host: AdbCommandHost,
@@ -169,8 +155,6 @@ const adbRunFailure = (
       userMessage: `adb ${operation} reached its ${String(limits.timeoutMs)} ms deadline (deadlineExpired). This release has no runtime override.`,
       remediationAction: `This ${String(limits.timeoutMs)} ms adb deadline has no runtime override. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
     });
-  // The host, not adb, refused this launch: it lacked capacity, or the
-  // request's arguments and the environment exceed the launch limit.
   const { launch } = failure;
   if (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
     return classifyLaunchFailure(launch, {
@@ -188,7 +172,6 @@ const adbRunFailure = (
   );
 };
 
-/** Read adb's verdict from a run that exited nonzero. */
 export const adbExitFailure = (
   operation: string,
   target: AdbCommandTarget,
@@ -197,9 +180,6 @@ export const adbExitFailure = (
   const detail = { capturedOutput: run.capturedOutput };
   const stderr = run.stderr.trim();
   const excerpt = ellipsisExcerpt(stderr, STDERR_EXCERPT_CHARACTERS);
-  // Device-state words inside a reported file name are not device verdicts.
-  // Only leading notices need line parsing. Do not expand a capture-sized
-  // stderr into an array whose entries can exceed the byte capture budget.
   let diagnosticStart = 0;
   while (diagnosticStart < stderr.length) {
     const newline = stderr.indexOf("\n", diagnosticStart);
@@ -221,9 +201,10 @@ export const adbExitFailure = (
       diagnostic,
     )
   )
-    return new AnalysisUnsupportedTargetError(
+    return unsupportedTarget(
       operation,
       target.device,
+      "android-device",
       excerpt,
       detail,
     );
@@ -242,7 +223,13 @@ export const adbExitFailure = (
       )
         ? localPath
         : (target.path ?? target.device);
-    return new AnalysisUnsupportedTargetError(operation, path, excerpt, detail);
+    return unsupportedTarget(
+      operation,
+      path,
+      "android-device",
+      excerpt,
+      detail,
+    );
   }
   const protocolError = new AdbProtocolError(
     excerpt === ""
@@ -258,9 +245,10 @@ export const adbExitFailure = (
       `${run.capturedOutput.stdout}\n${run.stderr}`,
     );
     if (reason !== null)
-      return new AnalysisUnsupportedTargetError(
+      return unsupportedTarget(
         operation,
         target.device,
+        "android-package",
         reason,
         { cause: protocolError },
       );
@@ -268,7 +256,6 @@ export const adbExitFailure = (
   return protocolError;
 };
 
-/** Decode textual adb protocols after the shared byte capture and error boundary. */
 export const runAdb = async (
   ...arguments_: Parameters<typeof runAdbCapture>
 ): Promise<
@@ -279,17 +266,10 @@ export const runAdb = async (
   return ok({
     stdout: captured.value.stdout.toString("utf8"),
     stderr: captured.value.stderr,
-    // Byte count of the captured output before UTF-8 decoding, so malformed
-    // sequences replaced by U+FFFD still report their true captured size.
     stdoutBytes: captured.value.stdout.byteLength,
   });
 };
 
-/**
- * adb exits nonzero when the device refuses a package change, printing the
- * `Failure [...]` verdict to stderr (install) or stdout (uninstall). Read the
- * refusal from that failed run so it is not reported as unreadable output.
- */
 export const packageChangeRefusal = (
   operation: string,
   serial: string,
@@ -303,13 +283,12 @@ export const packageChangeRefusal = (
   return reason === null
     ? undefined
     : err(
-        new AnalysisUnsupportedTargetError(operation, serial, reason, {
+        unsupportedTarget(operation, serial, "android-package", reason, {
           cause: error,
         }),
       );
 };
 
-/** Parsed predicate and the complete output that supports it. */
 export interface AdbPathProbe {
   readonly matches: boolean;
   readonly capturedOutput: {
@@ -340,7 +319,6 @@ const completedAdbPathProbe = (
 const recognizedProbeStderr = (stderr: string): boolean =>
   stderr === "" || hasOnlySuccessfulAdbStartupNotices(stderr);
 
-/** Only a complete false predicate, with no device diagnostics, establishes absence. */
 export const probeAdbPathExistence = async (
   operation: string,
   serial: string,
@@ -352,7 +330,6 @@ export const probeAdbPathExistence = async (
   return probeAdbPath(operation, serial, path, host, limits, signal, "-e");
 };
 
-/** Completed predicate status is independent of recognized host startup notices. */
 export const probeAdbPathDirectory = async (
   operation: string,
   serial: string,

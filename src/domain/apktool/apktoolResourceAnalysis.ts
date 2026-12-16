@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
@@ -9,8 +10,11 @@ export const MAX_SELECTED_LOCALES = 20;
 export const DEFAULT_APKTOOL_TOTAL_STRINGS = 10_000;
 export const DEFAULT_APKTOOL_STRING_TABLE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_APKTOOL_TOTAL_STRING_TABLE_BYTES = 32 * 1024 * 1024;
-/** Decode wall clock used when decode_timeout_ms is omitted. */
 export const DEFAULT_APKTOOL_DECODE_TIMEOUT_MS = 600_000;
+export const DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const MAX_APKTOOL_DECODE_OUTPUT_BYTES =
+  bufferConstants.MAX_STRING_LENGTH;
+
 const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "car",
   "desk",
@@ -22,17 +26,12 @@ const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "notnight",
 ]);
 
-// Apktool emits b+language[+script][+region][+variant] from ARSC fields:
-// language/region expand to at most 3 ASCII characters, script has 4 bytes,
-// and variant has 8 bytes (BinaryResourceParser / ResConfig).
 const MAX_ANDROID_LOCALE_SUFFIX = 2 + 3 + (1 + 4) + (1 + 3) + (1 + 8);
 
-/** Locale language tags admitted by Android resource table selection. */
 const androidLocaleQualifierSchema = z
   .string()
   .min(2)
   .max(MAX_ANDROID_LOCALE_SUFFIX)
-  // Legacy -r regions use two letters; numeric aliases select b+ tables.
   .regex(
     /^(?:[a-z]{2,3}(?:-(?:r?[A-Z]{2}|[0-9]{3}))?|b\+[a-z]{2,3}(?:\+[A-Za-z0-9]{2,8})*)$/u,
     "Locale must look like de, pt-BR, pt-rBR, es-419, or b+zh+Hans+CN",
@@ -42,13 +41,11 @@ const androidLocaleQualifierSchema = z
     "Android resource configuration qualifiers are not locales",
   );
 
-/** Normalize an admitted request alias at the locale-selection owner. */
 export const androidLocaleDirectorySuffix = (locale: string): string =>
   locale
     .replace(/^([a-z]{2,3})-([A-Z]{2})$/u, "$1-r$2")
     .replace(/^([a-z]{2,3})-([0-9]{3})$/u, "b+$1+$2");
 
-/** Exact selectable table names are distinct from whole resource configurations. */
 export const classifyAndroidStringsTable = (
   suffix: string,
 ):
@@ -60,11 +57,6 @@ export const classifyAndroidStringsTable = (
     : { kind: "other", suffix };
 };
 
-/**
- * Caller intent for Apktool-backed resource decoding. Apktool is
- * bring-your-own: REA never installs it, and decoding happens in a
- * provider-owned workspace that is removed after the facts are projected.
- */
 export const apktoolInputSchemas = {
   inspect_apktool_client: z.strictObject({}),
   decode_android_resources: z.strictObject({
@@ -132,14 +124,24 @@ export const apktoolInputSchemas = {
     decode_timeout_ms: timerDurationMsSchema
       .exactOptional()
       .describe(
-        `Decode wall-clock budget in milliseconds (default ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}), from apktool d start through process exit. Omitted means ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}. Applies on the next decode. Does not raise the fixed output capture allowance or the version probe.`,
+        `Decode wall-clock budget in milliseconds (default ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}), from apktool d start through process exit. Omitted means ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}. Applies on the next decode. Does not raise producer_limits.output_bytes or the version probe.`,
+      ),
+    producer_limits: z
+      .strictObject({
+        output_bytes: z
+          .int()
+          .positive()
+          .max(MAX_APKTOOL_DECODE_OUTPUT_BYTES)
+          .optional(),
+      })
+      .optional()
+      .describe(
+        `Per-call producer limits in bytes. output_bytes bounds the stdout and stderr retained from apktool d (default ${String(DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES)}, at most ${String(MAX_APKTOOL_DECODE_OUTPUT_BYTES)}); decoded files are read under their own budgets. Applies on the next decode; no restart. Does not raise decode_timeout_ms or the version probe.`,
       ),
   }),
 } as const;
 
-/** Supported Apktool-backed operations. */
 export type ApktoolOperation = keyof typeof apktoolInputSchemas;
-/** Validated Apktool requests carry their selected operation. */
 export type ApktoolRequest = {
   [Name in ApktoolOperation]: {
     operation: Name;
@@ -147,7 +149,6 @@ export type ApktoolRequest = {
   };
 }[ApktoolOperation];
 
-/** Explicit page/budget callers need the examined table's counts and continuation. */
 export const apktoolStringTablesRequested = (
   input: Pick<
     Extract<ApktoolRequest, { operation: "decode_android_resources" }>["input"],
@@ -168,7 +169,6 @@ export const apktoolStringTablesRequested = (
   input.max_string_table_bytes !== undefined ||
   input.max_total_string_table_bytes !== undefined;
 
-/** Validate operation and input together so their types remain correlated. */
 export const apktoolRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_apktool_client"),
@@ -186,7 +186,6 @@ const client = z.strictObject({
   apktool_version: z.string().min(1).nullable(),
 });
 
-/** An individual projected Android string table from an Apktool decode. */
 export const stringTableSchema = z.strictObject({
   locale: z
     .string()
@@ -235,7 +234,6 @@ export const stringTableSchema = z.strictObject({
 
 export type StringTable = z.infer<typeof stringTableSchema>;
 
-/** Portable Apktool observations with explicit coverage limitations. */
 export const apktoolResultSchemas = {
   inspect_apktool_client: z.strictObject({
     client,
@@ -271,7 +269,11 @@ export const apktoolResultSchemas = {
         "Primary string entries; empty when include_strings is false or string_tables_only is true. An unrequested field does not establish an empty table.",
       ),
     locale: z.string().nullable(),
-    locales: z.array(z.string().min(1)),
+    locales: z
+      .array(z.string().min(1))
+      .describe(
+        "Every locale with a res/values-<locale>/strings.xml in the decoded workspace, sorted; the default table is not listed. A listed table can still hold no valid strings; select it with locale or locales to read it.",
+      ),
     string_tables: z
       .array(stringTableSchema)
       .optional()

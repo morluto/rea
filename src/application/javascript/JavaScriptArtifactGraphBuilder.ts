@@ -15,7 +15,11 @@ import {
   type JavaScriptApplicationGraph,
 } from "../../domain/javascript/javascriptApplicationGraph.js";
 import type { JavaScriptArtifactAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
-import type { JavaScriptArtifactFileSet } from "../../domain/javascript/javascriptArtifactFiles.js";
+import {
+  hermesBytecodeLimitation,
+  javaScriptApplicationInputPresence,
+  type JavaScriptArtifactFileSet,
+} from "../../domain/javascript/javascriptArtifactFiles.js";
 import { JavaScriptArtifactGraphAccumulator } from "./JavaScriptArtifactGraphAccumulator.js";
 import {
   HTML_INLINE_SCRIPT_LOCATION_COVERAGE_LIMIT,
@@ -41,7 +45,6 @@ import {
   partialApplicationCoverage,
   truncatedApplicationCoverage,
 } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
-import type { JavaScriptSemanticResourceLimit } from "../../domain/javascript/javascriptSemanticValueTypes.js";
 import {
   semanticCoverageResourceLimits,
   semanticResourceLimitCoverage,
@@ -56,11 +59,6 @@ import {
 import { addJavaScriptBundlerNodes } from "./JavaScriptArtifactGraphBundlers.js";
 import { addElectronBoundaries } from "./ElectronBoundaryGraph.js";
 
-/**
- * Build a validated application graph with cooperative immutable ownership.
- * Constructing the graph input also runs in steps: projecting every module
- * relationship and finding at once held the event loop for seconds.
- */
 export function* buildImmutableJavaScriptArtifactGraphSteps(
   snapshot: ArtifactInventorySnapshot,
   fileSet: JavaScriptArtifactFileSet,
@@ -77,7 +75,6 @@ export function* buildImmutableJavaScriptArtifactGraphSteps(
     fileSet,
     analysis,
   );
-  // The input was built here and is not retained, so it can be transferred.
   return {
     graph: yield* sealTransferredJavaScriptApplicationGraphSteps(input.graph),
     electronSummary: input.electronSummary,
@@ -92,7 +89,16 @@ function* buildJavaScriptArtifactGraphInputSteps(
   void,
   { readonly graph: unknown; readonly electronSummary: ElectronBoundarySummary }
 > {
-  const accumulator = new JavaScriptArtifactGraphAccumulator();
+  const loaderConditions = new Map<
+    string,
+    { sha256: string; condition: string }
+  >();
+  for (const { file, javascript } of analysis.files) {
+    const condition = javascript?.loaderCondition;
+    if (condition !== undefined)
+      loaderConditions.set(file.path, { sha256: file.sha256, condition });
+  }
+  const accumulator = new JavaScriptArtifactGraphAccumulator(loaderConditions);
   const root = createJavaScriptArtifactRootNode(accumulator, snapshot);
   const parsedPackages = new Set(
     analysis.packages
@@ -131,13 +137,10 @@ function* buildJavaScriptArtifactGraphInputSteps(
         (!("text" in file) || !file.text.included)
       )
         recordModuleGap(file);
-      // Unread HTML can conceal inline scripts with Electron IPC calls.
       if (file.kind === "html" && (!("text" in file) || !file.text.included))
         ipcSourceGap = true;
     }
   }
-  // Omitted module relationships can hide another launch owner. Do not expand
-  // retained facts beyond the projection guard merely to recover ownership.
   for (const analyzed of analysis.files) {
     if (
       analyzed.file.kind === "javascript" &&
@@ -162,6 +165,23 @@ function* buildJavaScriptArtifactGraphInputSteps(
   const unavailableFilesByPath = new Map(
     fileSet.unavailable_relevant_files.map((file) => [file.path, file]),
   );
+  const packagesByPath = new Map<
+    string,
+    JavaScriptArtifactAnalysis["packages"][number]
+  >();
+  for (const pkg of analysis.packages)
+    if (!packagesByPath.has(pkg.path)) packagesByPath.set(pkg.path, pkg);
+  const indexAnalyzedFiles = (
+    files: JavaScriptArtifactAnalysis["files"],
+  ): ReadonlyMap<string, JavaScriptArtifactAnalysis["files"][number]> => {
+    const byPath = new Map<
+      string,
+      JavaScriptArtifactAnalysis["files"][number]
+    >();
+    for (const entry of files)
+      if (!byPath.has(entry.file.path)) byPath.set(entry.file.path, entry);
+    return byPath;
+  };
   const context: JavaScriptArtifactGraphContext = {
     accumulator,
     snapshot,
@@ -174,12 +194,16 @@ function* buildJavaScriptArtifactGraphInputSteps(
     ),
     root,
     filesByPath: new Map(fileSet.files.map((file) => [file.path, file])),
+    analyzedFilesByPath: indexAnalyzedFiles(analysis.files),
+    packagesByPath,
     unanalyzedFiles: {
       coverage: snapshot.coverage,
       get: (path) =>
         unavailableFilesByPath.get(path) ?? fileSet.unanalyzed_files?.get(path),
       hasDirectory: (path, container) =>
         fileSet.unanalyzed_files?.hasDirectory(path, container) ?? false,
+      filePathsBelow: (path) =>
+        fileSet.unanalyzed_files?.filePathsBelow?.(path),
     },
     fileNodes: new Map(),
     assetNodes: new Map(),
@@ -197,17 +221,17 @@ function* buildJavaScriptArtifactGraphInputSteps(
   yield;
   addJavaScriptArtifactFiles(context);
   yield;
-  // Raw observations remain on the file nodes. Only admitted expansions feed
-  // the relationship builders, including their Electron and bundler callers.
-  const projectionContext = {
+  const projectedFiles = analysis.files.map((file) =>
+    file.application_projection_failure === undefined
+      ? file
+      : { ...file, javascript: null, semantic: null },
+  );
+  const projectionContext: JavaScriptArtifactGraphContext = {
     ...context,
+    analyzedFilesByPath: indexAnalyzedFiles(projectedFiles),
     analysis: {
       ...analysis,
-      files: analysis.files.map((file) =>
-        file.application_projection_failure === undefined
-          ? file
-          : { ...file, javascript: null, semantic: null },
-      ),
+      files: projectedFiles,
     },
   };
   const packageRoots = addJavaScriptPackageNodes(projectionContext);
@@ -219,10 +243,8 @@ function* buildJavaScriptArtifactGraphInputSteps(
     yield* addJavaScriptModuleRelationshipsSteps(projectionContext);
   const findingLimitations =
     yield* addJavaScriptStaticFindingsSteps(projectionContext);
-  const coverage = graphCoverage(context);
-  // Graph-wide partial coverage can describe unrelated dynamic values or
-  // source maps. Qualify IPC pairing by omitted JavaScript sources instead:
-  // their hidden handlers could compete with an observed match.
+  const resourceBounds = semanticResourceBounds(context);
+  const coverage = graphCoverage(context, resourceBounds);
   const ipc = createElectronIpcContext(
     projectionContext.analysis,
     (file) => applicationRootPath(projectionContext, file),
@@ -263,14 +285,19 @@ function* buildJavaScriptArtifactGraphInputSteps(
           coverage.status,
           relationshipOmissions,
           ipc,
+          resourceBounds,
         ),
       ],
     },
   };
 }
 
-const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
-  const resourceLimits = semanticResourceLimits(context);
+type SemanticResourceBounds = ReturnType<typeof semanticResourceBounds>;
+
+const graphCoverage = (
+  context: JavaScriptArtifactGraphContext,
+  resourceBounds: SemanticResourceBounds,
+) => {
   const sourceMapPolicyGap = context.analysis.source_maps.some(
     ({ status }) => status === "invalid",
   );
@@ -286,6 +313,7 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
     context.snapshot.coverage.status !== "complete" ||
     (context.fileSet.source_selection?.unselected_files ?? 0) > 0 ||
     context.fileSet.unavailable_relevant_files.length > 0 ||
+    context.fileSet.files.some(({ kind }) => kind === "hermes-bytecode") ||
     context.analysis.files.some(
       ({ analysis_failure, application_projection_failure }) =>
         analysis_failure !== undefined ||
@@ -305,19 +333,17 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
           : javaScriptAnalysisCoverageLimits(failure.limits),
       ),
   );
-  // Capped inline script locations truncate the result. The total omission
-  // stays unknown because the unanalyzed bodies hide an unknown fact count.
   const inlineScriptsTruncated =
     omittedHtmlInlineScriptLocations(context.analysis.html_inline_scripts) > 0;
   if (
-    resourceLimits.length > 0 ||
+    resourceBounds.length > 0 ||
     executionLimits.length > 0 ||
     inlineScriptsTruncated
   ) {
     const limits = [
       ...new Map(
         [
-          ...semanticResourceBounds(context).flatMap(({ limit, precision }) =>
+          ...resourceBounds.flatMap(({ limit, precision }) =>
             semanticResourceLimitCoverage([limit], precision),
           ),
           ...executionLimits,
@@ -339,6 +365,8 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
       );
     return partialApplicationCoverage([], nestedArchiveWasOpaque ? null : 0);
   }
+  if (context.analysis.semantic_analysis === "structure-only")
+    return partialApplicationCoverage([], null);
   return completeApplicationCoverage();
 };
 
@@ -355,23 +383,26 @@ const semanticResourceBounds = (context: JavaScriptArtifactGraphContext) => [
   ).values(),
 ];
 
-const semanticResourceLimits = (
+const EMPTY_INPUT_LIMITATION =
+  "No JavaScript inputs were found: the complete inventory contains no files. Select the directory or .asar that holds the application sources; for a desktop installation directory, call inspect_desktop_application or audit_release_exposure.";
+
+const emptyInputLimitations = (
   context: JavaScriptArtifactGraphContext,
-): JavaScriptSemanticResourceLimit[] =>
-  [
-    ...new Set(semanticResourceBounds(context).map(({ limit }) => limit)),
-  ].sort();
+): readonly string[] =>
+  javaScriptApplicationInputPresence(context.fileSet, context.snapshot) ===
+  "empty"
+    ? [EMPTY_INPUT_LIMITATION]
+    : [];
 
 const graphLimitations = (
   context: JavaScriptArtifactGraphContext,
   coverage: "complete" | "partial" | "unknown" | "unavailable",
   relationshipOmissions: JavaScriptModuleRelationshipOmissions,
   ipcContext: ElectronIpcContext,
+  resourceBounds: SemanticResourceBounds,
 ): string[] => {
   const ipc = ipcContext.records;
   const pairings = ipcContext.states;
-  // Shared with the Electron summary so both outputs describe one coverage
-  // result, including when a rejected projection drops a file from the graph.
   const electronSemantics = electronSemanticsState(context.analysis);
   return [
     ...context.analysis.limitations,
@@ -381,9 +412,15 @@ const graphLimitations = (
           `Caller-selected source analysis leaves ${String(context.fileSet.source_selection?.unselected_files)} inventoried files outside analysis scope. Inventory identity covers the complete artifact; relationships through unselected sources remain unknown.`,
         ]),
     ...context.snapshot.limitations,
-    ...context.snapshot.integrity_contradictions.map(
-      ({ logical_path: path }) =>
-        `Artifact integrity metadata contradicts observed bytes at ${path}; the observed bytes are untrusted.`,
+    ...emptyInputLimitations(context),
+    ...context.fileSet.files.flatMap(({ kind, path }) =>
+      kind === "hermes-bytecode" ? [hermesBytecodeLimitation(path)] : [],
+    ),
+    ...context.snapshot.integrity_contradictions.map((contradiction) =>
+      "signing_explanation" in contradiction &&
+      contradiction.signing_explanation !== undefined
+        ? `Artifact integrity metadata contradicts observed bytes at ${contradiction.logical_path}; removing the Authenticode certificate table restores the declared SHA-256 (signed after packing), but the observed bytes remain untrusted.`
+        : `Artifact integrity metadata contradicts observed bytes at ${contradiction.logical_path}; the observed bytes are untrusted.`,
     ),
     ...selfReferenceOmissions(
       relationshipOmissions.selfImports,
@@ -435,7 +472,7 @@ const graphLimitations = (
           "Sender, frame, URL, and origin checks are observations only; REA does not claim that they enforce a complete authorization policy.",
         ]
       : []),
-    ...semanticResourceBounds(context).map(({ limit, precision }) =>
+    ...resourceBounds.map(({ limit, precision }) =>
       semanticResourceLimitReason(limit, precision),
     ),
     ...(context.analysis.files.some(

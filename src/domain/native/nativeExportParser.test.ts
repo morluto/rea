@@ -6,10 +6,12 @@ import {
   elfAliasedVersionImage,
   peExportImage,
 } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
+import { elfDynamicExportsImage } from "../../../tests/fixtures/binaryDiagnostics/elfDynamicExports.js";
 import * as nativeExportContracts from "./nativeExports.js";
 import { BinaryFormatFailure } from "../binaryContainer.js";
 import {
   parseNativeExports,
+  parseNativeExportsFromHandle,
   parseNativeExportsSteps,
 } from "./nativeExportParser.js";
 
@@ -18,7 +20,6 @@ const parse = (bytes: Buffer) =>
   nativeExportContracts.nativeExportsSchema.parse(
     parseNativeExports(bytes, artifact),
   );
-/** The refusal thrown for one image, so its structured limit tag is visible. */
 const refusal = (bytes: Buffer): unknown => {
   try {
     parseNativeExports(bytes, artifact);
@@ -28,7 +29,6 @@ const refusal = (bytes: Buffer): unknown => {
   throw new Error("Expected the parser to refuse the image");
 };
 
-/** Encode real gABI compressed storage, retaining logical section links. */
 const compressExportSection = (
   bytes: Buffer,
   sectionIndex: number,
@@ -81,8 +81,6 @@ const compressExportSection = (
   if (versionStrings) {
     bytes.copy(result, target, section, section + width);
     updated.setUint16(wide ? 60 : 48, count + 1, little);
-    // Definitions and requirements use the copied string table; dynsym keeps
-    // its original uncompressed table and still supplies trustworthy names.
     for (const index of [4, 5])
       updated.setUint32(
         table + index * width + (wide ? 40 : 24),
@@ -90,7 +88,7 @@ const compressExportSection = (
         little,
       );
   }
-  setWord(target + 8, 0x800); // SHF_COMPRESSED, without SHF_ALLOC
+  setWord(target + 8, 0x800);
   setWord(
     target + (wide ? 24 : 16),
     bytes.length + (versionStrings ? width : 0),
@@ -282,8 +280,6 @@ it.each(["requirements", "definitions"] as const)(
           }),
         ]),
       );
-      // The cost oracle observes the shared decoding boundary: a long aliased
-      // name must not be decoded for every visit despite tiny retained output.
       expect(
         decoded.mock.calls.filter(([name]) => name.length === 65_535),
       ).toHaveLength(1);
@@ -292,6 +288,41 @@ it.each(["requirements", "definitions"] as const)(
     }
   },
 );
+
+it("ends an exhausted ELF name cache scope after one diagnostic", () => {
+  const suffix = "v".repeat(65_533);
+  const requirements = Array.from({ length: 43 }, (_, index) => ({
+    index: index + 2,
+    name: `${String(index).padStart(2, "0")}${suffix}`,
+  }));
+  const lastName = requirements.at(-1)!.name;
+  const result = parse(
+    elfExportImage({
+      symbols: [{ name: "kept", version: 2 }],
+      versionRequirements: [
+        ...requirements,
+        { index: 45, name: lastName },
+        { index: 46, name: lastName },
+      ],
+    }),
+  );
+  expect(result).toMatchObject({
+    exports: [{ name: "kept", version: { index: 2, name: null } }],
+    coverage: { status: "partial", examined_entries: 1, exports: 1 },
+    issues: [
+      {
+        code: "version_unresolved",
+        message: expect.stringContaining(
+          "16777216-byte cache allowance (max_text_bytes)",
+        ),
+      },
+      {
+        code: "version_unresolved",
+        message: expect.stringContaining("Version index 2"),
+      },
+    ],
+  });
+});
 
 const peExportNameAcrossSections = (overlapAtRva?: number): Buffer => {
   const bytes = Buffer.concat([
@@ -328,30 +359,33 @@ const peExportNameAcrossSections = (overlapAtRva?: number): Buffer => {
   return bytes;
 };
 
+const withoutRva = (rows: readonly object[]) =>
+  rows.map((row) => {
+    const { rva: _rva, ...rest } = row as { readonly rva?: number };
+    return rest;
+  });
+
 describe("PE export name coverage", () => {
-  it("reads a bounded export name across adjacent section mappings", () => {
-    const result = parse(peExportNameAcrossSections());
-    expect(result).toMatchObject({
-      exports: [
-        {
-          name: "BoundaryName",
-          ordinal: 1,
-          address: "0x180002000",
-          forwarder: null,
-        },
-      ],
-      coverage: { status: "complete", examined_entries: 1, exports: 1 },
-      issues: [],
-    });
-  });
-
-  it("ignores conflicting mappings after the export name terminator", () => {
-    const result = parse(peExportNameAcrossSections(0x1409));
-
-    expect(result.exports).toMatchObject([{ name: "BoundaryName" }]);
-    expect(result.issues).toEqual([]);
-    expect(result.coverage.status).toBe("complete");
-  });
+  it.each([
+    ["with no conflicting mapping", undefined],
+    ["with a conflicting mapping after its NUL", 0x1409],
+  ] as const)(
+    "reads an export name across adjacent sections %s",
+    (_, conflict) => {
+      expect(parse(peExportNameAcrossSections(conflict))).toMatchObject({
+        exports: [
+          {
+            name: "BoundaryName",
+            ordinal: 1,
+            address: "0x180002000",
+            forwarder: null,
+          },
+        ],
+        coverage: { status: "complete", examined_entries: 1, exports: 1 },
+        issues: [],
+      });
+    },
+  );
 
   it("rejects conflicting mappings that overlap the export name", () => {
     const result = parse(peExportNameAcrossSections(0x1404));
@@ -386,45 +420,77 @@ describe("PE export name coverage", () => {
   });
 });
 
-describe("PE forwarder directory bounds", () => {
-  it.each([32, 64] as const)(
-    "requires the complete PE%d forwarder string to remain inside the export directory",
-    (bits) => {
-      const bytes = peExportImage({
-        bits,
-        functions: [{ rva: 0x11fc }, { rva: 0x2000 }],
-        names: [{ name: "Kept", index: 1 }],
-      });
-      // The string starts in .edata's declared export range but its NUL is
-      // outside it. The adjacent section bytes remain mapped and readable.
-      bytes.write("DLL.Target\0", 0x5fc, "latin1");
-      const result = parse(bytes);
+const peExportDirectorySizeOffset = (bits: 32 | 64): number =>
+  152 + (bits === 64 ? 112 : 96) + 4;
 
-      expect(result.exports).toMatchObject([{ name: "Kept", ordinal: 2 }]);
-      expect(result.issues).toMatchObject([
-        { code: "malformed_entry", location: "0x11fc" },
-      ]);
-      expect(result.coverage).toMatchObject({
-        status: "partial",
-        examined_entries: 2,
-        exports: 1,
-      });
-    },
-  );
+it.each([32, 64] as const)(
+  "bounds a PE%d forwarder by the directory even when adjacent bytes are readable",
+  (bits) => {
+    const bytes = peExportImage({
+      bits,
+      functions: [{ rva: 0x11f5 }, { rva: 0x2000 }],
+      names: [{ name: "Kept", index: 1 }],
+    });
+    bytes.write("DLL.Target\0", 0x5f5, "latin1");
+    expect(parse(bytes)).toMatchObject({
+      exports: [
+        { name: null, ordinal: 1, forwarder: "DLL.Target" },
+        { name: "Kept", ordinal: 2 },
+      ],
+      coverage: { status: "complete", examined_entries: 2, exports: 2 },
+      issues: [],
+    });
 
-  it.each([32, 64] as const)(
-    "accepts a PE%d forwarder whose NUL is the final export-directory byte",
-    (bits) => {
-      const bytes = peExportImage({ bits, functions: [{ rva: 0x11f5 }] });
-      bytes.write("DLL.Target\0", 0x5f5, "latin1");
+    bytes.writeUInt32LE(0x1ff, peExportDirectorySizeOffset(bits));
+    expect(parse(bytes)).toMatchObject({
+      exports: [{ name: "Kept", ordinal: 2 }],
+      issues: [{ code: "malformed_entry", location: "0x11f5" }],
+      coverage: { status: "partial", examined_entries: 2, exports: 1 },
+    });
+  },
+);
 
+it.each([32, 64] as const)(
+  "reads the fixed PE%d export table at its RVA whatever the directory Size declares",
+  (bits) => {
+    const bytes = peExportImage({
+      bits,
+      functions: [{ rva: 0x2000 }],
+      names: [{ name: "Kept", index: 0 }],
+    });
+    const sizeOffset = peExportDirectorySizeOffset(bits);
+    bytes.writeUInt32LE(40, sizeOffset);
+    expect(parse(bytes)).toMatchObject({
+      export_directory: { size: 40 },
+      exports: [{ name: "Kept", ordinal: 1 }],
+      coverage: { status: "complete", examined_entries: 1, exports: 1 },
+      header_anomalies: [],
+    });
+
+    for (const size of [39, 0]) {
+      bytes.writeUInt32LE(size, sizeOffset);
       expect(parse(bytes)).toMatchObject({
-        exports: [{ name: null, ordinal: 1, forwarder: "DLL.Target" }],
-        coverage: { status: "complete", exports: 1 },
-        issues: [],
+        export_directory: { size },
+        exports: [{ name: "Kept", ordinal: 1, forwarder: null }],
+        coverage: { status: "complete", examined_entries: 1, exports: 1 },
+        header_anomalies: [
+          {
+            code: "directory_size_below_structure",
+            message: expect.stringContaining("Data directory 0 (export)"),
+          },
+        ],
       });
-    },
-  );
+    }
+  },
+);
+
+it("requires the declared section to contain the fixed PE export name ordinal table", () => {
+  const bytes = peExportImage({
+    functions: [{ rva: 0x2000 }],
+    names: [{ name: "One", index: 0 }],
+  });
+  bytes.writeUInt32LE(0xc1, 152 + 240 + 8);
+  expect(refusal(bytes)).toMatchObject({ reason: "unmapped" });
 });
 
 describe("PE export directories", () => {
@@ -466,7 +532,7 @@ describe("PE export directories", () => {
         },
         issues: [],
       });
-      expect(result.exports).toEqual([
+      expect(withoutRva(result.exports)).toEqual([
         {
           name: "Alias",
           ordinal: 5,
@@ -577,12 +643,12 @@ describe("PE export directories", () => {
         kind: "limit",
         limit: {
           name: "rows",
-          maximum: nativeExportContracts.MAX_NATIVE_EXPORT_ROWS,
+          maximum: nativeExportContracts.DEFAULT_NATIVE_EXPORT_ROWS,
         },
       },
       boundary: "structure",
-      maximum_bytes: nativeExportContracts.MAX_NATIVE_EXPORT_ROWS,
-      message: expect.stringContaining("262144-entry export inventory"),
+      maximum_bytes: nativeExportContracts.DEFAULT_NATIVE_EXPORT_ROWS,
+      message: expect.stringContaining("above max_entries (262144)"),
     });
   });
 });
@@ -707,6 +773,24 @@ describe("ELF dynamic symbol exports", () => {
       byte_order: "big",
       architecture: "ppc",
       exports: [{ name: "be_fn", value: "0x10000", size: "8" }],
+    });
+  });
+
+  it("keeps the ppc64 reader name for EM_PPC64", () => {
+    const result = parse(
+      elfExportImage({
+        bits: 64,
+        little: true,
+        machine: 21,
+        symbols: [{ name: "le_fn", value: 0x10000n, size: 8n }],
+      }),
+    );
+
+    expect(result).toMatchObject({
+      bits: 64,
+      byte_order: "little",
+      architecture: "ppc64",
+      exports: [{ name: "le_fn", value: "0x10000", size: "8" }],
     });
   });
 });
@@ -886,30 +970,51 @@ describe("ELF export version and name coverage", () => {
   });
 });
 
-it.each(["definition", "requirement"] as const)(
-  "retains an export with an over-limit version %s name as partial",
+it.each(["definition", "requirement", "definition auxiliary"] as const)(
+  "keeps an unreadable version %s name unknown and reads the following name",
   (kind) => {
     const longName = "v".repeat(65_536);
-    const result = parse(
-      elfExportImage({
-        symbols: [{ name: "kept", version: 2 }],
-        ...(kind === "definition"
-          ? { versionDefinitions: ["base", longName] }
-          : { versionRequirements: [{ index: 2, name: longName }] }),
-      }),
-    );
-    expect(result.exports).toMatchObject([
-      { name: "kept", version: { index: 2, name: null } },
-    ]);
-    expect(result.coverage.status).toBe("partial");
-    expect(result.issues).toEqual(
-      expect.arrayContaining([
+    const prior = { index: 2, name: "PRIOR" };
+    const bytes = elfExportImage({
+      symbols: [
+        { name: "limited", version: 2 },
+        { name: "sibling", version: 3 },
+      ],
+      ...(kind === "requirement"
+        ? {
+            versionRequirements: [
+              prior,
+              { index: 2, name: longName },
+              { index: 3, name: "KNOWN" },
+            ],
+          }
+        : {
+            versionRequirements: [prior],
+            versionDefinitions: ["base", longName, "KNOWN"],
+          }),
+    });
+    if (kind === "definition auxiliary") {
+      const sections = Number(bytes.readBigUInt64LE(40));
+      const definitions = Number(bytes.readBigUInt64LE(sections + 4 * 64 + 24));
+      bytes.writeUInt32LE(0, definitions + 28 + 12);
+    }
+    const issue =
+      kind === "definition auxiliary"
+        ? "name entry leaves its section"
+        : "65536-byte read allowance";
+    expect(parse(bytes)).toMatchObject({
+      exports: [
+        { name: "limited", version: { index: 2, name: null } },
+        { name: "sibling", version: { index: 3, name: "KNOWN" } },
+      ],
+      coverage: { status: "partial", examined_entries: 2, exports: 2 },
+      issues: expect.arrayContaining([
         expect.objectContaining({
           code: "version_unresolved",
-          message: expect.stringContaining("65536-byte read allowance"),
+          message: expect.stringContaining(issue),
         }),
       ]),
-    );
+    });
   },
 );
 
@@ -943,71 +1048,93 @@ describe("ELF version requirements", () => {
     });
   });
 
-  it("keeps version definitions and requirements in the same symbol lookup", () => {
+  it("keeps a competing requirement name unknown when definitions cannot be read", () => {
+    const image = (truncatedVersionDefinitions = false) =>
+      elfExportImage({
+        symbols: [
+          { name: "ambiguous", version: 0x8002 },
+          { name: "required", version: 4 },
+        ],
+        versionDefinitions: ["libfixture.so", "DEFINITION"],
+        versionRequirements: [
+          { index: 2, name: "REQUIREMENT" },
+          { index: 4, name: "INDEPENDENT" },
+        ],
+        truncatedVersionDefinitions,
+      });
+    const valid = image();
+    expect(parse(valid)).toMatchObject({
+      exports: [
+        {
+          name: "ambiguous",
+          version: { index: 2, name: "DEFINITION", hidden: true },
+        },
+        { name: "required", version: { index: 4, name: "INDEPENDENT" } },
+      ],
+      coverage: { status: "complete", examined_entries: 2, exports: 2 },
+      issues: [],
+    });
+
+    for (const [bytes, issue] of [
+      [compressExportSection(valid, 4), "SHF_COMPRESSED"],
+      [image(true), "chain ends before its declared count"],
+    ] as const) {
+      expect(parse(bytes)).toMatchObject({
+        exports: [
+          {
+            name: "ambiguous",
+            version: {
+              index: 2,
+              name: null,
+              name_bytes_base64: null,
+              name_utf8_decodable: null,
+              hidden: true,
+            },
+          },
+          { name: "required", version: { index: 4, name: null } },
+        ],
+        coverage: { status: "partial", examined_entries: 2, exports: 2 },
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            code: "version_unresolved",
+            message: expect.stringContaining(issue),
+          }),
+        ]),
+      });
+    }
+  });
+
+  it("keeps an independent definition when version requirements end early", () => {
+    const prefixName = "p".repeat(65_534);
+    const definition = "d".repeat(1024);
+    const tailIndex = 259;
     const result = parse(
       elfExportImage({
         symbols: [
-          { name: "defined_version", version: 2 },
-          { name: "required_version", version: 4 },
+          { name: "from_prefix", version: 3 },
+          { name: "from_tail", version: tailIndex },
+          { name: "defined", version: 2 },
         ],
-        versionDefinitions: ["libfixture.so", "FIXTURE_1"],
+        versionDefinitions: ["libfixture.so", definition],
         versionRequirements: [
-          { index: 3, name: "GLIBC_2.2.5" },
-          { index: 4, name: "GLIBC_2.3" },
+          ...Array.from({ length: 256 }, (_, index) => ({
+            index: index + 3,
+            name: prefixName,
+          })),
+          { index: tailIndex, name: "TAIL" },
         ],
-      }),
-    );
-
-    expect(result).toMatchObject({
-      coverage: { status: "complete", exports: 2 },
-      issues: [],
-      exports: [
-        { name: "defined_version", version: { index: 2, name: "FIXTURE_1" } },
-        {
-          name: "required_version",
-          version: { index: 4, name: "GLIBC_2.3" },
-        },
-      ],
-    });
-  });
-
-  it("uses a definition name when a requirement shares its index", () => {
-    const bytes = elfExportImage({
-      symbols: [{ name: "ambiguous", version: 2 }],
-      versionDefinitions: ["libfixture.so", "DEFINITION"],
-      versionRequirements: [{ index: 2, name: "REQUIREMENT" }],
-    });
-    const result = parse(bytes);
-
-    expect(result.exports).toMatchObject([
-      {
-        name: "ambiguous",
-        version: { index: 2, name: "DEFINITION", hidden: false },
-      },
-    ]);
-    expect(result.coverage.status).toBe("complete");
-    expect(result.issues).toEqual([]);
-    expect(parse(compressExportSection(bytes, 4))).toMatchObject({
-      exports: [{ name: "ambiguous", version: { index: 2, name: null } }],
-      coverage: { status: "partial" },
-    });
-  });
-
-  it("retains exports and reports a truncated version-requirement chain", () => {
-    const result = parse(
-      elfExportImage({
-        symbols: [{ name: "stdout", type: 1, version: 3 }],
-        versionRequirements: [{ index: 3, name: "GLIBC_2.2.5" }],
         truncatedVersionRequirements: true,
       }),
     );
 
-    expect(result.exports).toMatchObject([
-      { name: "stdout", version: { index: 3, name: null, hidden: false } },
-    ]);
-    expect(result.coverage.status).toBe("partial");
-    expect(result.issues).toEqual(
-      expect.arrayContaining([
+    expect(result).toMatchObject({
+      exports: [
+        { name: "from_prefix", version: { index: 3, name: null } },
+        { name: "from_tail", version: { index: tailIndex, name: null } },
+        { name: "defined", version: { index: 2, name: definition } },
+      ],
+      coverage: { status: "partial", examined_entries: 3, exports: 3 },
+      issues: expect.arrayContaining([
         expect.objectContaining({
           code: "version_unresolved",
           message: expect.stringContaining(
@@ -1015,41 +1142,7 @@ describe("ELF version requirements", () => {
           ),
         }),
       ]),
-    );
-  });
-
-  it("marks a definition chain that ends before its declared count", () => {
-    const result = parse(
-      elfExportImage({
-        symbols: [{ name: "defined_version", version: 2 }],
-        versionDefinitions: ["libfixture.so", "FIXTURE_1"],
-        truncatedVersionDefinitions: true,
-      }),
-    );
-
-    expect(result.exports).toMatchObject([
-      {
-        name: "defined_version",
-        version: {
-          index: 2,
-          name: null,
-          name_bytes_base64: null,
-          name_utf8_decodable: null,
-          hidden: false,
-        },
-      },
-    ]);
-    expect(result.coverage.status).toBe("partial");
-    expect(result.issues).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: "version_unresolved",
-          message: expect.stringContaining(
-            "chain ends before its declared count",
-          ),
-        }),
-      ]),
-    );
+    });
   });
 });
 
@@ -1077,7 +1170,6 @@ describe("export inventory review regressions", () => {
   });
 
   it("bounds retained name text before storing rows", () => {
-    // 300 rows naming one 60000-byte string retain about 18 MB of text.
     const long = "n".repeat(60000);
     const bytes = elfExportImage({
       symbols: Array.from({ length: 300 }, () => ({ name: long })),
@@ -1092,7 +1184,7 @@ describe("export inventory review regressions", () => {
       },
       boundary: "structure",
       maximum_bytes: 16_777_216,
-      message: expect.stringContaining("16777216-byte retained-text"),
+      message: expect.stringContaining("exceed max_text_bytes (16777216)"),
     });
   });
 
@@ -1152,7 +1244,6 @@ describe("export inventory review regressions", () => {
   });
 });
 
-/** The fixture's `.dynsym` starts at file offset 0x100. */
 const NULL_SYMBOL_OFFSET = 0x100;
 
 const writeNullSymbolName = (
@@ -1164,11 +1255,13 @@ const writeNullSymbolName = (
   else bytes.writeUInt32BE(nameOffset, NULL_SYMBOL_OFFSET);
 };
 
-// One added note naming the skipped entry's facts; its wording is free.
 const nullSymbolNameNote = (nameOffset: number) =>
   expect.stringMatching(
     new RegExp(`symbol 0\\b.*0x100\\b.*0x${nameOffset.toString(16)}\\b`, "su"),
   );
+
+const singleExportImage = (bits: 32 | 64, little: boolean) =>
+  elfExportImage({ bits, little, symbols: [{ name: "kept_export" }] });
 
 describe("ELF dynamic symbol null entry", () => {
   it.each([32, 64] as const)(
@@ -1177,21 +1270,13 @@ describe("ELF dynamic symbol null entry", () => {
       for (const little of [true, false]) {
         const width = bits === 64 ? 24 : 16;
         for (let byte = 4; byte < width; byte++) {
-          const bytes = elfExportImage({
-            bits,
-            little,
-            symbols: [{ name: "kept_export" }],
-          });
+          const bytes = singleExportImage(bits, little);
           bytes[NULL_SYMBOL_OFFSET + byte] = 1;
           expect(() => parseNativeExports(bytes, artifact)).toThrow(
             BinaryFormatFailure,
           );
         }
-        const named = elfExportImage({
-          bits,
-          little,
-          symbols: [{ name: "kept_export" }],
-        });
+        const named = singleExportImage(bits, little);
         writeNullSymbolName(named, 0x956, little);
         named[NULL_SYMBOL_OFFSET + (bits === 64 ? 4 : 12)] = 0x12;
         expect(() => parseNativeExports(named, artifact)).toThrow(
@@ -1208,23 +1293,11 @@ describe("ELF dynamic symbol null entry", () => {
     "records a nonzero st_name on an otherwise undefined ELF%s symbol",
     (bits) => {
       for (const little of [true, false]) {
-        const clean = parse(
-          elfExportImage({
-            bits,
-            little,
-            symbols: [{ name: "kept_export" }],
-          }),
-        );
+        const clean = parse(singleExportImage(bits, little));
         expect(clean.exports.map(({ name }) => name)).toEqual(["kept_export"]);
         expect(clean.limitations.join("\n")).not.toContain("st_name");
-        // 0x956 is the reported shape and falls outside this fixture's
-        // string table. Offset 1 is the bytes of kept_export.
         for (const nameOffset of [0x956, 1]) {
-          const bytes = elfExportImage({
-            bits,
-            little,
-            symbols: [{ name: "kept_export" }],
-          });
+          const bytes = singleExportImage(bits, little);
           writeNullSymbolName(bytes, nameOffset, little);
           const result = parse(bytes);
           expect(result.exports.map(({ name }) => name)).toEqual([
@@ -1387,10 +1460,6 @@ describe("ELF sections of a once-only type", () => {
   const SHT_GNU_VERDEF = 0x6ffffffd;
   const SHT_GNU_VERNEED = 0x6ffffffe;
   const SHT_GNU_VERSYM = 0x6fffffff;
-  /**
-   * Retype the first ELF64 little-endian section header of type `from`,
-   * optionally relinking it to another section index.
-   */
   const retype = (
     bytes: Buffer,
     from: number,
@@ -1427,8 +1496,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("keeps exports but names no requirement when two requirement tables are declared", () => {
-    // The empty definition table becomes a second requirement table; the
-    // symbol version table stays linked to .dynsym.
     const result = parse(retype(required(), SHT_GNU_VERDEF, SHT_GNU_VERNEED));
     expect(result.issues).toContainEqual(
       expect.objectContaining({
@@ -1443,7 +1510,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("names no version when two definition tables are declared", () => {
-    // The empty requirement table becomes a second definition table.
     const result = parse(
       retype(
         elfExportImage({ symbols, versionDefinitions: ["lib", "V1", "V2"] }),
@@ -1463,8 +1529,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("marks versions unknown when two version tables link to .dynsym", () => {
-    // The empty definition table becomes a second symbol version table
-    // linked to .dynsym (section 1).
     const result = parse(retype(required(), SHT_GNU_VERDEF, SHT_GNU_VERSYM, 1));
     expect(result.issues).toContainEqual(
       expect.objectContaining({
@@ -1476,4 +1540,150 @@ describe("ELF sections of a once-only type", () => {
       expect.objectContaining({ name: "stdout", version: "unknown" }),
     ]);
   });
+});
+
+describe("positional native export parser", () => {
+  const inspect = (
+    bytes: Buffer,
+    readRange: (offset: number, length: number) => Promise<Buffer>,
+  ) =>
+    parseNativeExportsFromHandle(
+      { size: bytes.length, readRange },
+      artifact,
+      async () => {},
+    );
+
+  it("reads the shared ELF symbol and version string table once", async () => {
+    const bytes = elfExportImage({
+      symbols: [
+        { name: "defined", version: 2 },
+        { name: "copied", version: 3 },
+      ],
+      versionDefinitions: ["BASE", "LOCAL_1"],
+      versionRequirements: [{ index: 3, name: "EXTERNAL_1" }],
+    });
+    const dynstr = Number(bytes.readBigUInt64LE(40)) + 2 * 64;
+    const offset = Number(bytes.readBigUInt64LE(dynstr + 24));
+    const length = Number(bytes.readBigUInt64LE(dynstr + 32));
+    const readRange = vi.fn(async (start: number, size: number) =>
+      Buffer.from(bytes.subarray(start, start + size)),
+    );
+    const result = await inspect(bytes, readRange);
+    expect(result).toEqual(parse(bytes));
+    expect(result.exports).toMatchObject([
+      { name: "defined", version: { name: "LOCAL_1" } },
+      { name: "copied", version: { name: "EXTERNAL_1" } },
+    ]);
+    expect(
+      readRange.mock.calls.filter(
+        ([start, size]) => start === offset && size === length,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps equal-sized ELF version string tables distinct", async () => {
+    const original = elfExportImage({
+      symbols: [
+        { name: "defined", version: 2 },
+        { name: "copied", version: 3 },
+      ],
+      versionDefinitions: ["BASE", "ORIGINAL"],
+      versionRequirements: [{ index: 3, name: "ORIGINAL" }],
+    });
+    const table = Number(original.readBigUInt64LE(40));
+    const count = original.readUInt16LE(60);
+    const dynstr = table + 2 * 64;
+    const offset = Number(original.readBigUInt64LE(dynstr + 24));
+    const length = Number(original.readBigUInt64LE(dynstr + 32));
+    const copies = Buffer.alloc(length);
+    original.copy(copies, 0, offset, offset + length);
+    copies.write("DISTINCT", copies.indexOf("ORIGINAL"), "latin1");
+    const bytes = Buffer.concat([
+      original,
+      original.subarray(dynstr, dynstr + 64),
+      copies,
+    ]);
+    bytes.writeUInt16LE(count + 1, 60);
+    bytes.writeUInt32LE(count, table + 4 * 64 + 40);
+    bytes.writeBigUInt64LE(
+      BigInt(original.length + 64),
+      table + count * 64 + 24,
+    );
+    const result = await inspect(bytes, async (start, size) => {
+      const destination = Buffer.alloc(size);
+      bytes.copy(destination, 0, start, start + size);
+      return destination;
+    });
+    expect(result.exports).toMatchObject([
+      { name: "defined", version: { name: "DISTINCT" } },
+      { name: "copied", version: { name: "ORIGINAL" } },
+    ]);
+    expect(result.issues).toEqual([]);
+  });
+
+  it.each([
+    ["sysv", 0x300, 8],
+    ["gnu", 0x340, 16],
+  ] as const)(
+    "preserves a physical %s header read failure",
+    async (hash, header, headerBytes) => {
+      const bytes = elfDynamicExportsImage({ hash });
+      const failure = Object.assign(new Error("read failed"), { code: "EIO" });
+      await expect(
+        inspect(bytes, async (start, size) => {
+          if (start === header && size === headerBytes) throw failure;
+          return bytes.subarray(start, start + size);
+        }),
+      ).rejects.toBe(failure);
+    },
+  );
+
+  it("serves nearby short PE names from a bounded window", async () => {
+    const image = peExportImage({
+      functions: [{ rva: 0x3000 }, { rva: 0x3100 }],
+      names: [
+        { name: "first", index: 0 },
+        { name: "second", index: 1 },
+      ],
+    });
+    const bytes = Buffer.concat([image, Buffer.alloc(8192)]);
+    const sectionHeader = 152 + 240;
+    const rawStart = bytes.readUInt32LE(sectionHeader + 20);
+    bytes.writeUInt32LE(bytes.length - rawStart, sectionHeader + 8);
+    bytes.writeUInt32LE(bytes.length - rawStart, sectionHeader + 16);
+    const readRange = vi.fn(async (start: number, size: number) =>
+      bytes.subarray(start, start + size),
+    );
+    expect(await inspect(bytes, readRange)).toEqual(parse(bytes));
+    expect(
+      readRange.mock.calls
+        .filter(([, size]) => size >= 4096)
+        .map(([, size]) => size),
+    ).toEqual([4096]);
+  });
+});
+
+it("reports each PE export's stored RVA, including a forwarder's string RVA", () => {
+  const result = parseNativeExports(
+    peExportImage({
+      ordinalBase: 5,
+      functions: [
+        { rva: 0x2000 },
+        { rva: 0x2010 },
+        null,
+        { forwarder: "OTHER.Target" },
+      ],
+      names: [
+        { name: "Primary", index: 0 },
+        { name: "Forwarded", index: 3 },
+      ],
+    }),
+    artifact,
+  );
+  if (result.format !== "pe") throw new Error("Expected PE exports");
+  expect(result.exports.map(({ name, rva }) => [name, rva])).toEqual([
+    ["Primary", 0x2000],
+    [null, 0x2010],
+    ["Forwarded", 0x1100],
+  ]);
 });

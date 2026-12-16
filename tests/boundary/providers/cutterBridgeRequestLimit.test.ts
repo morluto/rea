@@ -1,14 +1,16 @@
 import { bridgeMaxRequestBytesRecovery } from "../../../src/config/bridgeMaxRequestBytes.js";
 import { createServer } from "node:net";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 
 import { expect, it, onTestFinished, vi } from "vitest";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { CutterBridgeClient } from "../../../src/cutter/CutterBridgeClient.js";
 import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
 import { CutterBridgeService } from "../../../src/cutter/CutterBridgeService.js";
+import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
@@ -18,34 +20,29 @@ import {
 import {
   authenticatedServer,
   writeDescriptor,
+  listenCutterServer,
 } from "../../fixtures/cutterBridgeProtocol.js";
 
 const SESSION = "00000000-0000-4000-8000-000000000001";
 const TOKEN = "bridge-token-0123456789abcdef";
 
 const privateDirectory = async (): Promise<string> => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-cutter-request-limit-"));
+  const directory = await createTestTempDirectory("rea-cutter-request-limit-");
   await chmod(directory, 0o700);
-  onTestFinished(async () => {
-    await rm(directory, { recursive: true, force: true });
-  });
   return directory;
 };
 
 const listen = async (
   server: ReturnType<typeof createServer>,
 ): Promise<number> => {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Expected an ephemeral IPv4 listener");
+  const port = await listenCutterServer(server);
   onTestFinished(
     () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
       }),
   );
-  return address.port;
+  return port;
 };
 
 const clientFor = (directory: string, ceiling: string): CutterBridgeClient => {
@@ -83,7 +80,7 @@ it("preserves pre-aborted cancellation before admitting a malformed bridge limit
   await client.close();
 });
 
-it("uses a runtime bridge ceiling for a Cutter client built from the launch value", async () => {
+it("aligns a runtime bridge ceiling with the Cutter peer before sending", async () => {
   const directory = await privateDirectory();
   const server = authenticatedServer(TOKEN, SESSION, () => undefined);
   const port = await listen(server);
@@ -100,19 +97,18 @@ it("uses a runtime bridge ceiling for a Cutter client built from the launch valu
       () => client.listSessions(),
     ),
   ).rejects.toSatisfy((error: unknown) => {
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(error instanceof AnalysisResourceConstraintError)) return false;
-    expect(error.reportedLimits).toMatchObject({
+    expect(error).toBeInstanceOf(ConfigurationError);
+    if (!(error instanceof ConfigurationError)) return false;
+    expect(error.diagnostics?.reported_limits).toMatchObject({
       bridge_max_request_bytes: 8192,
       client_max_request_bytes: 16_777_216,
     });
-    expect(error.limit).toMatchObject({
-      setting: "bridge.max_request_bytes",
-      effective_value: 16_777_216,
-      source: "runtime",
-      update_mode: "runtime",
-      pending_restart: false,
-    });
+    expect(error.limit).toBeUndefined();
+    expect(error.diagnostics?.request_sent).toBe(false);
+    const projected = projectAnalysisError(error);
+    expect(projected.details).not.toHaveProperty("refusal");
+    expect(projected.remediation.action).toContain("update_analysis_settings");
+    expect(projected.remediation.action).toContain("restart");
     return true;
   });
 });
@@ -230,15 +226,19 @@ const closedPort = async (): Promise<number> => {
 };
 
 const ceilingMismatch = (error: unknown): boolean => {
-  expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-  if (!(error instanceof AnalysisResourceConstraintError)) return false;
-  expect(error.operation).toBe("list_cutter_sessions");
-  expect(error.resource).toBe("transport");
-  expect(error.reportedLimits).toMatchObject({
+  expect(error).toBeInstanceOf(ConfigurationError);
+  if (!(error instanceof ConfigurationError)) return false;
+  expect(error.diagnostics?.operation).toBe("list_cutter_sessions");
+  expect(error.diagnostics?.reported_limits).toMatchObject({
     bridge_max_request_bytes: 16_777_216,
     client_max_request_bytes: 8192,
   });
-  expect(error.requestSent).toBe(false);
+  expect(error.diagnostics?.request_sent).toBe(false);
+  const projected = projectAnalysisError(error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).not.toHaveProperty("refusal");
+  expect(projected.remediation.action).toContain("update_analysis_settings");
+  expect(projected.remediation.action).toContain("restart");
   return true;
 };
 
@@ -262,9 +262,15 @@ it("returns the matching session when the other ceiling descriptor is stale", as
   });
   await writeDescriptor(directory, other, await closedPort(), TOKEN);
   const client = clientFor(directory, "8192");
+  const limitations = cutterDiscoveryLimitations("sessions_found", {
+    unreadable: 0,
+    unanswered: 1,
+  });
+  expect(limitations).not.toEqual([]);
   await expect(client.listSessions()).resolves.toMatchObject({
     discovery_status: "sessions_found",
     sessions: [{ session_id: SESSION }],
+    limitations,
   });
 });
 
@@ -336,13 +342,13 @@ it("reports a Cutter ceiling mismatch before opening a command socket", async ()
       json: false,
     }),
   ).rejects.toSatisfy((error: unknown) => {
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(error instanceof AnalysisResourceConstraintError)) return false;
-    expect(error.reportedLimits).toMatchObject({
+    expect(error).toBeInstanceOf(ConfigurationError);
+    if (!(error instanceof ConfigurationError)) return false;
+    expect(error.diagnostics?.reported_limits).toMatchObject({
       bridge_max_request_bytes: 16777216,
       client_max_request_bytes: 33554432,
     });
-    expect(error.remediationAction).toBe(
+    expect(error.remediationAction).toContain(
       bridgeMaxRequestBytesRecovery(
         { maximumBytes: 33554432, source: "setting" },
         "Cutter",
@@ -384,11 +390,12 @@ it("lowers the Cutter command ceiling for both the refusal and a live command", 
     expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
     if (!(error instanceof AnalysisResourceConstraintError)) return false;
     expect(error.reportedLimits).toMatchObject({ max_request_bytes: 8192 });
-    expect(error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(
-        { maximumBytes: 8192, source: "setting" },
-        "Cutter",
-      ),
+    expect(projectAnalysisError(error).details).toMatchObject({
+      limit: { setting: "bridge.max_request_bytes", effective_value: 8192 },
+      refusal: { kind: "adjustable_budget" },
+    });
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "update_analysis_settings",
     );
     return true;
   });
@@ -481,7 +488,7 @@ it("refuses an escaped Cutter command before serializing it", async () => {
   }
 });
 
-it("accepts a Cutter response at the ceiling and excludes the terminating LF", async () => {
+it("accepts the frame ceiling and reports omitted output for one byte over", async () => {
   const directory = await privateDirectory();
   const ceiling = 8192;
   const output = outputForEnvelope(ceiling);
@@ -534,8 +541,6 @@ it("accepts a Cutter response at the ceiling and excludes the terminating LF", a
     command: "over",
     json: false,
   });
-  // The command was sent, so its completion is unknown; the limit that
-  // omitted the response is the failure's own setting fact.
   expect(oversize).toMatchObject({
     ok: false,
     error: {
@@ -549,6 +554,9 @@ it("accepts a Cutter response at the ceiling and excludes the terminating LF", a
           execution_state: "unknown",
           error: "transport-response-missing",
           output_truncated: true,
+          message: expect.stringMatching(
+            /framed transport limit of 8192 bytes.*bridge\.max_request_bytes.*may have completed/s,
+          ),
         },
       },
     },
@@ -605,5 +613,5 @@ it("sends a Cutter command above 16 MiB when both sides raise the ceiling", asyn
       command: "ij",
       json: false,
     }),
-  ).rejects.toBeInstanceOf(AnalysisResourceConstraintError);
+  ).rejects.toBeInstanceOf(ConfigurationError);
 });

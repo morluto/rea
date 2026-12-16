@@ -238,34 +238,35 @@ The shared stylesheet defines the site. Its core colors are:
 
 | Token      | Light     | Dark      | Use                              |
 | ---------- | --------- | --------- | -------------------------------- |
-| `--page`   | `#ffffff` | `#1e1e2e` | Page background                  |
-| `--ink`    | `#20252b` | `#cdd6f4` | Main text                        |
-| `--muted`  | `#5b6570` | `#a6adc8` | Secondary text                   |
-| `--line`   | `#e0e5e9` | `#45475a` | Section and component boundaries |
-| `--soft`   | `#f4f6f8` | `#181825` | Code and supporting surfaces     |
-| `--accent` | `#294f82` | `#89b4fa` | Links and meaningful highlights  |
+| `--page`   | `#ffffff` | `#0b0e11` | Page background                  |
+| `--ink`    | `#14191e` | `#edf2f6` | Main text                        |
+| `--muted`  | `#56626d` | `#9ba6b1` | Secondary text                   |
+| `--line`   | `#dbe3ea` | `#242c34` | Section and component boundaries |
+| `--soft`   | `#edf2f6` | `#11161b` | Code and supporting surfaces     |
+| `--accent` | `#0b6c9a` | `#4cc3ff` | Links and meaningful highlights  |
 
-The header's sun/moon button switches between light and dark. On the first visit,
-the site follows the system preference; a manual choice is saved for later visits
-and shared across pages and languages on that host. Without JavaScript, the site
+The header's sun/moon button switches between light and dark. The site starts in
+dark; a manual choice is saved for later visits and shared across pages and
+languages on that host. Without JavaScript, the site
 uses the light palette and hides the switch.
 
-`assets/theme.js` applies the choice before styles load and owns theme changes.
-The stylesheet scopes the dark palette to `data-theme="dark"` on the root,
-using [Catppuccin Mocha](https://github.com/catppuccin/palette) colors (MIT).
+The theme template applies the initial choice before styles load. The deferred
+`assets/theme.js` handles subsequent theme changes.
+The stylesheet scopes the dark palette to `data-theme="dark"` on the root.
+Both palettes take their blue from the REA logo.
 Any new fixed color needs a dark counterpart in that section. Keep selector
 specificity unchanged with `:where()` when scoping component rules.
 Embedded SVGs inherit the page's `color-scheme`; canvas demos listen for
-`website-theme-change` to redraw. Check both themes, including a manual choice
-that differs from the system preference.
+`website-theme-change` to redraw. Check both themes, including a manual switch
+to light that persists across pages.
 
 Use the system sans-serif stack for prose and the shared monospace stack for
 code. Korean editions use Noto Sans KR from Google Fonts, with local Korean
 fonts as fallbacks; code retains the shared monospace fonts for Latin glyphs.
 The homepage content container is at most 1200px wide. Other pages use 1080px,
 with article text limited to 760px. The header has its own 1320px container.
-Keep its primary navigation to Get started, Showcases, Blog and Guides, with
-FAQ and Contributors in the footer. Utility controls have quiet borders and
+Keep its primary navigation to Get started, Showcases, Blog, Guides and
+Contributors, with FAQ in the footer. Utility controls have quiet borders and
 clear hover and keyboard focus states. At 1100px and below, navigation moves
 to a separate row and the homepage introduction and setup stack. Reuse the
 existing heading sizes, line heights, section spacing and component classes.

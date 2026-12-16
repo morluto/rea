@@ -23,20 +23,18 @@ import {
   type WebNetworkCapture,
 } from "../domain/webNetworkCapture.js";
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
+import { scanCredentialNames } from "./environment/environmentBuildReport.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 
 const OPERATION = "inspect_web_network_capture";
 
-/** Shared CLI/MCP historical inspection preserves caller selection and producer record identity. */
 export class WebNetworkCaptureService {
   constructor(readonly port: WebNetworkCapturePort) {}
 
-  /** Release resources retained by the selected capture adapter. */
   close(): Promise<void> {
     return this.port.close?.() ?? Promise.resolve();
   }
 
-  /** Return selected complete records inline, without inventing live browser attribution. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -164,7 +162,6 @@ export class WebNetworkCaptureService {
     const records = [];
     for (const [index, ordinal] of selected.entries()) {
       const record = safeValue.records[ordinal];
-      // A selection past the capture's records is a caller range fault.
       if (record === undefined)
         return err(
           new AnalysisInputError(OPERATION, undefined, [
@@ -199,6 +196,9 @@ export class WebNetworkCaptureService {
         ? [
             "The explicitly sensitive artifact path is excluded; its size remains available.",
           ]
+        : []),
+      ...(safeValue.format === "har"
+        ? credentialNameLimitations(scanCredentialNames(records))
         : []),
     ].map(redactText);
     const parameters = jsonObjectSchema.parse({
@@ -290,6 +290,43 @@ export class WebNetworkCaptureService {
     return ok(evidence);
   }
 }
+
+type ScanTally = {
+  readonly count: number;
+  readonly pointers: readonly string[];
+};
+
+const LISTED_POINTER_CHARACTERS = 1024;
+
+const listedPointers = (tally: ScanTally): string => {
+  const listed: string[] = [];
+  let length = 0;
+  for (const pointer of tally.pointers) {
+    const added = pointer.length + (listed.length > 0 ? 2 : 0);
+    if (length + added > LISTED_POINTER_CHARACTERS) break;
+    length += added;
+    listed.push(pointer);
+  }
+  const unlisted = tally.count - listed.length;
+  if (unlisted === 0) return listed.join(", ");
+  const rest = `${String(unlisted)} ${listed.length > 0 ? "more " : ""}not listed`;
+  return listed.length > 0 ? `${listed.join(", ")}; ${rest}` : rest;
+};
+
+const credentialNameLimitations = (
+  scan: ReturnType<typeof scanCredentialNames>,
+): string[] => [
+  ...(scan.count > 0
+    ? [
+        `${String(scan.count)} recorded header, query parameter or body member names look like credentials and hold a retained value (${listedPointers(scan)}); names do not establish sensitivity, so declare the values as explicitly sensitive to exclude them.`,
+      ]
+    : []),
+  ...(scan.skipped.count > 0
+    ? [
+        `${String(scan.skipped.count)} recorded bodies, header lists or query strings were not scanned: each is cut, over 4 MiB of text, past the 524288 values the credential-name scan reads in all, or a response body whose retained source is unavailable (${listedPointers(scan.skipped)}).`,
+      ]
+    : []),
+];
 
 const isCapturePartialCandidate = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null || Array.isArray(value))

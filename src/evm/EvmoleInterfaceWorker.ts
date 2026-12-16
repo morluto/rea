@@ -1,3 +1,4 @@
+import { EVMOLE_VERSION } from "./EvmoleProviderIdentity.js";
 import { EvmAdmissionError } from "./EvmAdmissionError.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
@@ -24,7 +25,6 @@ const requestSchema = z.strictObject({
   encoding: z.enum(["raw", "hex"]),
   producer_limits: evmProducerLimitsSchema,
 });
-/** Maximum UTF-8 byte size of the REA-authored worker request JSON file. */
 const MAX_EVM_WORKER_REQUEST_BYTES = 64 * 1024;
 class UnsupportedContainer extends Error {}
 
@@ -62,7 +62,7 @@ const main = async (): Promise<void> => {
     );
     if (!packageJson.ok) throw packageJson.cause;
     const metadata = z
-      .object({ version: z.literal("0.9.3") })
+      .object({ version: z.literal(EVMOLE_VERSION) })
       .parse(packageJson.value);
     const engine = await import("evmole/no_tla");
     engine.initSync({
@@ -93,7 +93,7 @@ const main = async (): Promise<void> => {
       ok: false,
       reason:
         cause instanceof EvmCarrierFailure
-          ? "format"
+          ? "malformed"
           : cause instanceof UnsupportedContainer
             ? "unsupported"
             : "decoder",

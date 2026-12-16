@@ -1,19 +1,15 @@
 import type { CliInstance } from "./types.js";
 import type { Logger } from "pino";
 
-import type { WebRuntimeService } from "../application/WebRuntimeService.js";
-import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { createWebRuntimeService } from "../composition/webRuntime.js";
 import { WEB_RUNTIME_TOOL_CONTRACTS } from "../contracts/webRuntimeToolContracts.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { Evidence } from "../domain/evidence.js";
-import type { Result } from "../domain/result.js";
 import { browserTargetProjection } from "./browserContractCommands.js";
+import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliProgressReporter } from "./cliProgress.js";
 import { contractNamed } from "./contractCliDescription.js";
 import {
+  admittedContractInput,
   registerContractCommand,
-  type ContractCommandContext,
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
@@ -29,7 +25,6 @@ const targetFields = {
   },
 } as const;
 
-/** Register public equivalents of the two modular website runtime tools. */
 export const registerWebRuntimeCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -46,10 +41,32 @@ export const registerWebRuntimeCommands = (
         ...targetFields,
         observation_ms: { description: "Observation duration in milliseconds" },
       },
+      evidenceDelivery: true,
     },
-    throughWebRuntime((service, input, options) =>
-      service.observe(input, { ...options, progress: cliProgressReporter }),
-    ),
+    async (_input, context) => {
+      const { operation, signal, delivery } = context;
+      const service = createWebRuntimeService();
+      return deliverCliAnalysisEvidence({
+        ...delivery!,
+        run: async () => {
+          const admitted = admittedContractInput(context);
+          if (!admitted.ok) return admitted;
+          const { detail: _detail, ...input } = admitted.value;
+          return service.observe(input, {
+            signal,
+            progress: cliProgressReporter,
+          });
+        },
+        service: {
+          close: async () => {
+            await service.provider.close?.();
+          },
+        },
+        providerId: service.provider.identity().id,
+        operation,
+        signal,
+      });
+    },
   );
   registerContractCommand(
     cli,
@@ -67,35 +84,25 @@ export const registerWebRuntimeCommands = (
         },
       },
     },
-    throughWebRuntime((service, input, options) =>
-      service.inspect(input, options),
-    ),
+    async (_input, context) => {
+      const { operation, signal } = context;
+      const service = createWebRuntimeService();
+      return finishAnalysisCommand(
+        () => {
+          const admitted = admittedContractInput(context);
+          return admitted.ok
+            ? service.inspect(admitted.value, { signal })
+            : Promise.resolve(admitted);
+        },
+        {
+          close: async () => {
+            await service.provider.close?.();
+          },
+        },
+        service.provider.identity().id,
+        operation,
+        signal,
+      ).then(projectCliAnalysisResult);
+    },
   );
 };
-
-/**
- * Run one web runtime operation with a disposable service, whose contract
- * parse admits the input, and await its provider's close.
- */
-const throughWebRuntime =
-  (
-    run: (
-      service: WebRuntimeService,
-      input: unknown,
-      options: ExecutionOptions,
-    ) => Promise<Result<Evidence, AnalysisError>>,
-  ) =>
-  async (input: unknown, { operation, signal }: ContractCommandContext) => {
-    const service = createWebRuntimeService();
-    return finishAnalysisCommand(
-      () => run(service, input, { signal }),
-      {
-        close: async () => {
-          await service.provider.close?.();
-        },
-      },
-      service.provider.identity().id,
-      operation,
-      signal,
-    ).then(projectCliAnalysisResult);
-  };

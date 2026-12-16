@@ -1,4 +1,3 @@
-/** Bounded source observation; consumers own scan limits, charging and caching. */
 export type ElfStringTableObservation =
   | {
       readonly state: "outside";
@@ -15,24 +14,36 @@ export type ElfStringTableObservation =
   | {
       readonly state: "truncated";
       readonly bytes: null;
+      readonly scanLimited: boolean;
       readonly examinedBytes: number;
       readonly contentBytes: number;
     };
 
-/** Observe one ELF string-table entry without treating a bounded missing NUL as absence. */
 export const observeElfStringTableEntry = (
   table: Buffer,
   offset: number,
   maximumBytes: number,
 ): ElfStringTableObservation => {
-  if (offset < 0 || offset >= table.length)
+  if (offset < 0)
     return { state: "outside", bytes: null, examinedBytes: 0, contentBytes: 0 };
-  const window = table.subarray(offset, offset + maximumBytes);
+  return observeElfStringTableWindow(
+    table.subarray(offset, offset + maximumBytes),
+    table.length - offset,
+  );
+};
+
+export const observeElfStringTableWindow = (
+  window: Buffer,
+  remaining: number,
+): ElfStringTableObservation => {
+  if (remaining <= 0)
+    return { state: "outside", bytes: null, examinedBytes: 0, contentBytes: 0 };
   const end = window.indexOf(0);
   if (end < 0)
     return {
       state: "truncated",
       bytes: null,
+      scanLimited: window.length < remaining,
       examinedBytes: window.length,
       contentBytes: window.length,
     };
@@ -44,7 +55,14 @@ export const observeElfStringTableEntry = (
   };
 };
 
-/** Project admitted source bytes without inferring an original text encoding. */
-export const elfStringTableText = (
+export function elfStringTableText(
+  observed: Extract<ElfStringTableObservation, { state: "terminated" }>,
+): string;
+export function elfStringTableText(
   observed: ElfStringTableObservation,
-): string | null => observed.bytes?.toString("latin1") ?? null;
+): string | null;
+export function elfStringTableText(
+  observed: ElfStringTableObservation,
+): string | null {
+  return observed.bytes?.toString("latin1") ?? null;
+}

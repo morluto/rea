@@ -24,11 +24,9 @@ import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 
-/** Script sources stay optional in the options schema; exactly one is required. */
 const exactlyOneScriptSource =
   "Provide exactly one of --script or --script-file.";
 
-/** The CLI selects the local device when the caller selects none. */
 const localUnlessSelected = <
   Input extends { readonly device_id?: unknown; readonly remote?: unknown },
 >(
@@ -38,23 +36,17 @@ const localUnlessSelected = <
     ? { ...input, device_id: "local" }
     : input;
 
-/** Register Frida discovery and one-shot instrumentation CLI operations. */
 export const registerFridaCommands = (
   cli: CliInstance,
   logger: Logger,
   provider: FridaInstrumentationPort = createFridaInstrumentationProvider(),
 ): void => {
   const service = new FridaInstrumentationService(provider);
-  // CLI calls own a disposable provider; MCP retains its shared provider until
-  // server shutdown. Await cleanup here, including failed startup resources.
   const cleanup = { close: () => provider.closeAll() };
   const instrumentContract = contractNamed(
     FRIDA_TOOL_CONTRACTS,
     "instrument_with_frida",
   );
-  // Discovery commands take each remote member as its own option; any one
-  // supplies the whole `remote` object, so the contract names a missing
-  // address.
   const remoteMembers = {
     address: {
       name: "remoteAddress",
@@ -65,7 +57,6 @@ export const registerFridaCommands = (
     origin: { description: "Remote connection origin" },
     keepalive_interval: { name: "keepaliveInterval" },
   };
-  // Discovery admits the request MCP would send, then runs it.
   const discover =
     <Input, Value extends AnalysisPartialObservation>(
       contract: { readonly name: string; readonly inputSchema: z.ZodType },
@@ -120,13 +111,14 @@ export const registerFridaCommands = (
     },
     discover(
       listProcesses,
-      (input) => service.listProcesses(fridaDeviceSelection(input)),
+      (input) =>
+        service.listProcesses(fridaDeviceSelection(input), {
+          limit: input.limit,
+          offset: input.offset,
+        }),
       localUnlessSelected,
     ),
   );
-  // One target positional selects the PID or the program by mode, and the
-  // script option given selects source_kind; the handler fills those
-  // fields and the contract admits the request MCP would send.
   registerContractCommand(
     cli,
     logger,
@@ -142,8 +134,6 @@ export const registerFridaCommands = (
       },
       cliPositionals: ["target"],
       handlerFields: ["pid", "program", "source_kind"],
-      // The CLI resolves a relative script file against the caller's
-      // directory; the contract admits only absolute paths.
       callerPaths: ["path"],
       fields: {
         mode: { description: "Attach to a PID or spawn a program" },
@@ -231,7 +221,6 @@ export const registerFridaCommands = (
         ...(input.mode === "attach" ? { pid } : { program: target }),
         source_kind: input.path === undefined ? "inline" : "file",
       });
-      // The contract admits the request MCP would send.
       const admitted = instrumentContract.inputSchema.safeParse(candidate);
       if (!admitted.success)
         return Promise.resolve(

@@ -4,16 +4,26 @@ import { expect } from "vitest";
 import { z } from "zod";
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { evidenceSchema } from "../../../src/domain/evidence.js";
-import { pythonPycSchema } from "../../../src/domain/python/pythonPyc.js";
+import {
+  createEvidence,
+  evidenceSchema,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
+import {
+  pythonPycSchema,
+  type PythonPyc,
+} from "../../../src/domain/python/pythonPyc.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   marshalCode,
-  pythonPycHeader,
+  pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
+import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const pycContract = toolContract("inspect_python_pyc");
 const viewContract = toolContract("inspect_analysis_view");
@@ -21,23 +31,20 @@ const viewContract = toolContract("inspect_analysis_view");
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(
     path,
-    Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", {
-        consts: [
-          marshalCode("py311", {
-            name: "same",
-            qualname: "First.same",
-            firstlineno: 11,
-          }),
-          marshalCode("py311", {
-            name: "same",
-            qualname: "Second.same",
-            firstlineno: 22,
-          }),
-        ],
-      }),
-    ]),
+    pythonPycWithCode(3531, "py311", {
+      consts: [
+        marshalCode("py311", {
+          name: "same",
+          qualname: "First.same",
+          firstlineno: 11,
+        }),
+        marshalCode("py311", {
+          name: "same",
+          qualname: "Second.same",
+          firstlineno: 22,
+        }),
+      ],
+    }),
   );
 };
 
@@ -65,6 +72,59 @@ const assertSparseSelectors = async (
       viewContract.outputSchema.parse(result.structuredContent)
         .normalized_result,
     ).toHaveProperty("items", items);
+  }
+};
+
+const assertImpossibleMarshalCounts = async (
+  call: SharedMcpCall,
+  parent: Pick<
+    Evidence,
+    | "subject"
+    | "provider"
+    | "operation"
+    | "parameters"
+    | "confidence"
+    | "locations"
+    | "limitations"
+  >,
+  completeReport: PythonPyc,
+): Promise<void> => {
+  const target = fileSubjectTarget(parent.subject);
+  const invalidCounts = [
+    { objects: 2, view: { kind: "summary" } },
+    {
+      objects: completeReport.coverage.marshal_bytes + 1,
+      view: { kind: "python-pyc", collection: "code_objects" },
+    },
+  ];
+  for (const { objects, view: request } of invalidCounts) {
+    const evidence = createEvidence(target, parent.provider, {
+      operation: parent.operation,
+      parameters: parent.parameters,
+      confidence: parent.confidence,
+      locations: parent.locations,
+      limitations: parent.limitations,
+      result: {
+        ...completeReport,
+        coverage: { ...completeReport.coverage, objects },
+      },
+    });
+    const response = await call("inspect_analysis_view", {
+      source: { kind: "inline", evidence },
+      view: request,
+    });
+    expect(response.isError).toBe(true);
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["source", "normalized_result", "coverage", "objects"],
+            reason: "invalid_value",
+          },
+        ],
+      },
+    });
   }
 };
 
@@ -203,17 +263,13 @@ cliTest(
     const { view_digest, ...content } = projected;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
     await assertSparseSelectors(call, source);
+
+    await assertImpossibleMarshalCounts(call, parent, completeReport);
   },
 );
 

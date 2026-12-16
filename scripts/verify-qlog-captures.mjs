@@ -20,8 +20,8 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-// Caller-supplied producer evidence stays local; no fixture capture or secrets are bundled.
 const [controlPath, lossPath, reportPath] = process.argv.slice(2);
 if (
   ![controlPath, lossPath, reportPath].every(
@@ -32,7 +32,9 @@ if (
     "Usage: node scripts/verify-qlog-captures.mjs /absolute/control/origin.qlog /absolute/loss/origin.qlog /absolute/new-report.json",
   );
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
-const client = new Client({ name: "qlog-producer-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "qlog-producer-verifier", version: "1" }),
+);
 const environment = {
   PATH: process.env.PATH ?? "/usr/bin:/bin",
   REA_LOG_LEVEL: "silent",
@@ -88,7 +90,15 @@ const report = await withVerifierCleanup(async () => {
     );
     const completed = await promisify(execFile)(
       process.execPath,
-      [entrypoint, "inspect-web-network-capture", path, "qlog", "--json"],
+      [
+        entrypoint,
+        "inspect-web-network-capture",
+        "--detail",
+        "complete",
+        path,
+        "qlog",
+        "--json",
+      ],
       { env: environment, timeout: 40_000, maxBuffer: 96 * 1024 * 1024 },
     );
     const cli = parseEvidence(JSON.parse(completed.stdout));
@@ -140,7 +150,6 @@ const report = await withVerifierCleanup(async () => {
         state: "reported",
         value: "5",
       });
-    // Structurally-known secrets may not survive in Evidence, including sidecars.
     const serialized = JSON.stringify(mcp);
     for (const original of raw.traces.flatMap((trace) => trace.events)) {
       if (

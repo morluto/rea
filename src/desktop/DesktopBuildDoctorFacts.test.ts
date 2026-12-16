@@ -6,6 +6,7 @@ import {
   open,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -13,7 +14,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
+import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
@@ -22,6 +25,8 @@ import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import type { ClientRegistrationStatus } from "../application/ClientRegistrationStatus.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
@@ -98,12 +103,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         signal: new AbortController().signal,
         run: async (_command, args) => {
           const stdout = args[0] === "info" ? `${directory}\n` : "";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -239,6 +239,87 @@ it("propagates cancellation before reading a model configuration", async () => {
     await resources.close();
   }
 });
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "keeps ownership and the selected model-file read outcome if close fails (cancelled: %s)",
+  async (cancelled) => {
+    const root = await createTestTempDirectory("rea-doctor-config-close-");
+    const config = join(root, "config.toml");
+    const runner = join(root, "agent-env");
+    await configRunner(runner);
+    await writeFile(config, "[model]\nname = 'example'\n");
+    const selected = await stat(config);
+    const resources = new ArtifactResourceScope();
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled during config close");
+    const closeFailure = new Error(
+      "controlled config descriptor close failure",
+    );
+    const close = OwnedFileHandle.prototype.close;
+    let retained: OwnedFileHandle | undefined;
+    let explained = false;
+    const closeSpy = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        const actual = await this.handle.stat();
+        if (
+          retained === undefined &&
+          actual.dev === selected.dev &&
+          actual.ino === selected.ino
+        ) {
+          retained = this;
+          if (cancelled) controller.abort(reason);
+          throw closeFailure;
+        }
+        await close.call(this);
+      });
+    try {
+      const failure: unknown = await readDesktopBuildFacts({
+        environment: {
+          HOME: root,
+          PATH: "",
+          AGENT_ENV_CONFIG: config,
+          REA_AGENT_ENV_COMMAND: runner,
+          REA_BUILD_COMPUTER_REA_ARCHIVE: join(root, "missing.tar.gz"),
+        },
+        platform: process.platform,
+        resources,
+        signal: controller.signal,
+        run: async (_command, args) => {
+          if (args[0] === "config" && args[1] === "explain") explained = true;
+          const stdout =
+            args[0] === "config" && args[1] === "debug"
+              ? JSON.stringify({
+                  search_path: [{ path: config, exists: true }],
+                })
+              : "agent-env 0.9.1485\n";
+          return commandOutput(stdout);
+        },
+        clientIds: [],
+        registrations: async () => [],
+      }).catch((cause: unknown) => cause);
+      if (!(failure instanceof ProviderCleanupError)) throw failure;
+      expect(projectAnalysisError(failure).code).toBe("cleanup_incomplete");
+      expect(failure.cleanupResources).toEqual([config]);
+      expect(resources.cleanupResources).toEqual([config]);
+      expect(retained?.handle.fd).toBeGreaterThanOrEqual(0);
+      expect(explained).toBe(false);
+      const primary = primaryAnalysisError(failure);
+      if (cancelled) {
+        expect(primary).toBeInstanceOf(AnalysisCancelledError);
+        expect(primary.cause).toBe(reason);
+      } else expect(primary).toBe(failure);
+      await resources.retryCleanup();
+      expect(retained?.handle.fd).toBe(-1);
+      expect(failure.cleanupIncomplete).toBe(false);
+      if (cancelled)
+        expect(projectAnalysisError(failure).code).toBe("cancelled");
+    } finally {
+      closeSpy.mockRestore();
+      await resources.close();
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "reads a symlinked regular model configuration",
@@ -419,7 +500,7 @@ it.skipIf(process.platform === "win32")(
         clients: ["claude_code"],
       });
       expect(
-        report.scope_checks.find(
+        scopeChecksOf(report).find(
           ({ name }) => name === "desktop_build-agent-env",
         ),
       ).toMatchObject({ ok: true });
@@ -482,6 +563,67 @@ it.skipIf(process.platform === "win32")(
         unresolved: [],
       },
     ]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports project desktop commands as unchecked while admitting the same user registration",
+  async () => {
+    const { root, home } = await buildHost("rea-desktop-doctor-project-");
+    const project = join(root, "project");
+    const user = join(home, ".config", "opencode");
+    await mkdir(project);
+    await mkdir(user, { recursive: true });
+    const runner = join(root, "registered-agent-env");
+    const docker = join(root, "registered-docker");
+    await writeFile(runner, "", { mode: 0o755 });
+    await writeFile(docker, "", { mode: 0o755 });
+    const file = join(project, "opencode.json");
+    const row = {
+      type: "local",
+      command: [process.execPath, "/opt/rea/scripts/rea.mjs", "mcp"],
+      environment: {
+        REA_AGENT_ENV_COMMAND: runner,
+        REA_DOCKER_COMMAND: docker,
+      },
+    };
+    await writeFile(file, JSON.stringify({ mcp: { servers: { rea: row } } }));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    const probe = vi.fn(async (path: string) => {
+      const stdout = path === runner ? "agent-env 0.9.1485" : root;
+      return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
+    });
+    const host = systemDoctorHost({
+      environment: { HOME: home, USERPROFILE: home, PATH: "" },
+      platform: process.platform,
+      architecture: "x64",
+      execFileOutput: probe,
+      desktopBuildFacts: readDesktopBuildFacts,
+    });
+    try {
+      const projectFacts = await host.desktopBuildFacts?.(["opencode"]);
+      expect.soft(projectFacts?.registrations[0]).toMatchObject({
+        client: "opencode",
+        registered: true,
+        unchecked: ["REA_AGENT_ENV_COMMAND", "REA_DOCKER_COMMAND"],
+      });
+      expect.soft(probe.mock.calls.map(([path]) => path)).not.toContain(runner);
+      expect.soft(probe.mock.calls.map(([path]) => path)).not.toContain(docker);
+
+      await rm(file);
+      await writeFile(
+        join(user, "opencode.json"),
+        JSON.stringify({ mcp: { servers: { rea: row } } }),
+      );
+      probe.mockClear();
+      await host.desktopBuildFacts?.(["opencode"]);
+      expect(probe.mock.calls.map(([path]) => path)).toEqual(
+        expect.arrayContaining([runner, docker]),
+      );
+    } finally {
+      cwd.mockRestore();
+      await host.close?.();
+    }
   },
 );
 
@@ -564,54 +706,23 @@ it.skipIf(process.platform === "win32")(
     );
     const archive = join(root, "custom.tar.gz");
     await execute("tar", ["-czf", archive, "-C", packed, "runtime"]);
-    await writeFile(
-      join(home, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: {
-              REA_DOCKER_COMMAND: docker,
-              REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
-              REA_AGENT_ENV_COMMAND: join(bin, "agent-env"),
+    const writeRegistration = (runner: string) =>
+      writeFile(
+        join(home, ".claude.json"),
+        JSON.stringify({
+          mcpServers: {
+            rea: {
+              command: process.execPath,
+              args: ["/opt/rea/scripts/rea.mjs", "mcp"],
+              env: {
+                REA_DOCKER_COMMAND: docker,
+                REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
+                REA_AGENT_ENV_COMMAND: runner,
+              },
             },
           },
-        },
-      }),
-    );
-    const facts = await readFacts(
-      {
-        HOME: home,
-        USERPROFILE: home,
-        PATH: `${bin}:/usr/bin:/bin`,
-        XDG_CACHE_HOME: join(root, "cache"),
-      },
-      ["claude_code"],
-    );
-    expect(facts.registrations[0]).toMatchObject({
-      registered: true,
-      unrecorded: [],
-      unresolved: [],
-    });
-    expect(facts.registrations[0]?.differing ?? []).toEqual([]);
-    expect(facts.registrations[0]?.unchecked ?? []).toEqual([]);
-    expect((await readFile(pythonCalls, "utf8")).split("\n")).toContain("-I");
-    expect(JSON.stringify(facts.registrations)).not.toContain(root);
-    const registration = (runner: string) =>
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: {
-              REA_DOCKER_COMMAND: docker,
-              REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
-              REA_AGENT_ENV_COMMAND: runner,
-            },
-          },
-        },
-      });
+        }),
+      );
     const clientFacts = () =>
       readFacts(
         {
@@ -622,37 +733,32 @@ it.skipIf(process.platform === "win32")(
         },
         ["claude_code"],
       );
-    await writeFile(
-      join(home, ".claude.json"),
-      registration(join(root, "missing-runner")),
-    );
+    await writeRegistration(join(bin, "agent-env"));
+    const facts = await clientFacts();
+    expect(facts.registrations[0]).toMatchObject({
+      registered: true,
+      unrecorded: [],
+      unresolved: [],
+    });
+    expect(facts.registrations[0]?.differing ?? []).toEqual([]);
+    expect(facts.registrations[0]?.unchecked ?? []).toEqual([]);
+    expect((await readFile(pythonCalls, "utf8")).split("\n")).toContain("-I");
+    expect(JSON.stringify(facts.registrations)).not.toContain(root);
+    await writeRegistration(join(root, "missing-runner"));
     expect((await clientFacts()).registrations[0]?.unchecked).toContain(
       "REA_BUILD_COMPUTER_REA_ARCHIVE",
     );
     const wrapper = join(root, "wrapper");
     await program(wrapper, 'echo "agent-env 0.9.1431"');
-    await writeFile(join(home, ".claude.json"), registration(wrapper));
+    await writeRegistration(wrapper);
     expect((await clientFacts()).registrations[0]?.unchecked).toContain(
       "REA_BUILD_COMPUTER_REA_ARCHIVE",
     );
-    await writeFile(
-      join(home, ".claude.json"),
-      registration(join(bin, "agent-env")),
-    );
+    await writeRegistration(join(bin, "agent-env"));
     await rm(archive);
-    expect(
-      (
-        await readFacts(
-          {
-            HOME: home,
-            USERPROFILE: home,
-            PATH: `${bin}:/usr/bin:/bin`,
-            XDG_CACHE_HOME: join(root, "cache"),
-          },
-          ["claude_code"],
-        )
-      ).registrations[0]?.differing,
-    ).toContain("REA_BUILD_COMPUTER_REA_ARCHIVE");
+    expect((await clientFacts()).registrations[0]?.differing).toContain(
+      "REA_BUILD_COMPUTER_REA_ARCHIVE",
+    );
   },
 );
 
@@ -856,12 +962,7 @@ it.skipIf(process.platform === "win32")(
             await slowReleased;
           }
           const stdout = "agent-env 0.9.1431\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: ["a", "b"],
         registrations: async (_clients, _settings, _owned, observe) => {
@@ -890,11 +991,8 @@ it.skipIf(process.platform === "win32")(
       );
       for (let turn = 0; turn < 5; turn += 1)
         await new Promise((resolve) => setImmediate(resolve));
-      // The failed close must not report while client b is still inspecting.
       expect(settled).toBe(false);
       releaseSlow();
-      // The doctor reports a typed cleanup failure naming the retained runner
-      // file, so the CLI and MCP error documents keep it and its recovery.
       const failure = await outcome;
       expect(failure).toBeInstanceOf(ProviderCleanupError);
       const cleanup = failure as ProviderCleanupError;
@@ -904,7 +1002,6 @@ it.skipIf(process.platform === "win32")(
       expect(cleanup.cleanupResources).toEqual(resources.cleanupResources);
     } finally {
       releaseSlow();
-      // Join the inspection before restoring the close it observes.
       await outcome;
       close.mockRestore();
       await resources.retryCleanup();

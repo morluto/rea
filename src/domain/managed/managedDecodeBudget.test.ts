@@ -8,61 +8,39 @@ import { ManagedReaderFailure } from "./managedReaderFailure.js";
 import { InternalInvariantError } from "../internalInvariant.js";
 
 describe("managed projection admission", () => {
-  it("charges decoded strings by their JSON bytes", () => {
-    const name = "a".repeat(12 * 1024 * 1024);
-
-    expect(admitManagedProjection({ name })).toEqual({ name });
+  it("charges escaped and multibyte strings by their exact JSON byte length", () => {
+    for (const text of [
+      "plain ASCII",
+      "\u0001",
+      "€",
+      '\u0001"\\€😀\ud800\udc00\ud800',
+    ]) {
+      const length = Buffer.byteLength(JSON.stringify(text));
+      expect(
+        admitManagedProjection(text, new ManagedDecodeBudget(length)),
+      ).toBe(text);
+      expect(() =>
+        admitManagedProjection(text, new ManagedDecodeBudget(length - 1)),
+      ).toThrow(ManagedReaderFailure);
+    }
   });
 
-  it("charges escaped and multibyte characters at their encoded size", () => {
-    expect(() =>
-      admitManagedProjection({ name: "\u0001".repeat(12 * 1024 * 1024) }),
-    ).toThrow(ManagedReaderFailure);
-    expect(() =>
-      admitManagedProjection({ name: "€".repeat(23 * 1024 * 1024) }),
-    ).toThrow(ManagedReaderFailure);
-  });
+  it("spends a record's prepaid charge once across and within containing projections", () => {
+    const record = { name: "a".repeat(60) };
+    const budget = new ManagedDecodeBudget(120);
+    admitManagedProjection(record, budget);
 
-  it("counts escaped JSON bytes exactly at the budget boundary", () => {
-    // Control escapes, quotes, three-byte text, surrogate pairs and lone
-    // surrogates each have a distinct JSON size; fill the rest with ASCII.
-    const mixed = "\u0001".repeat(4096) + '"\\' + "€😀\ud800\udc00\ud800";
-    const used = Buffer.byteLength(JSON.stringify(mixed));
-    const filled = (extra: number) =>
-      mixed + "a".repeat(64 * 1024 * 1024 - used + extra);
-
-    expect(() => admitManagedProjection(filled(0))).not.toThrow();
-    expect(() => admitManagedProjection(filled(1))).toThrow(
+    expect(admitManagedProjection({ records: [record] }, budget)).toEqual({
+      records: [record],
+    });
+    expect(() => admitManagedProjection({ records: [record] }, budget)).toThrow(
       ManagedReaderFailure,
     );
-  });
 
-  it("charges an admitted record once inside its containing projection", () => {
-    const budget = new ManagedDecodeBudget();
-    const record = admitManagedProjection(
-      { name: "a".repeat(40 * 1024 * 1024) },
-      budget,
-    );
-
+    const repeated = new ManagedDecodeBudget(120);
+    admitManagedProjection(record, repeated);
     expect(() =>
-      admitManagedProjection({ records: [record] }, budget),
-    ).not.toThrow();
-    // The containing projection spent the credit, so later reuse pays again.
-    expect(() =>
-      admitManagedProjection({ records: [record, record] }, budget),
-    ).toThrow(ManagedReaderFailure);
-  });
-
-  it("charges a repeated occurrence of an admitted record again", () => {
-    const budget = new ManagedDecodeBudget();
-    const record = admitManagedProjection(
-      { name: "a".repeat(40 * 1024 * 1024) },
-      budget,
-    );
-
-    // The first occurrence spends the credit; the second serializes again.
-    expect(() =>
-      admitManagedProjection({ records: [record, record] }, budget),
+      admitManagedProjection({ records: [record, record] }, repeated),
     ).toThrow(ManagedReaderFailure);
   });
 });
@@ -76,7 +54,6 @@ describe("managed decoding bounds", () => {
 
     expect(() => budget.reserveRow(2, 1, 100)).not.toThrow();
     expect(() => budget.reserveRow(2, 2, 300)).toThrow(ManagedReaderFailure);
-    // A rejected row has no retained reservation; replay cannot bypass capacity.
     expect(() => budget.reserveRow(2, 2, 300)).toThrow(ManagedReaderFailure);
   });
 
@@ -92,10 +69,30 @@ describe("managed decoding bounds", () => {
     budget.releaseTransient();
     expect(() => budget.admitTransient(bound, null)).not.toThrow();
   });
+
+  it("keeps an outer transient charge live across a nested transient scope", () => {
+    const budget = new ManagedDecodeBudget(1000);
+
+    budget.admitTransient(600, null);
+    budget.withTransientScope(() => {
+      budget.admitTransient(300, null);
+      expect(() => budget.admitTransient(200, null)).toThrow(
+        ManagedReaderFailure,
+      );
+      budget.reserve(100, null);
+    });
+
+    expect(() => budget.admitTransient(400, null)).toThrow(
+      ManagedReaderFailure,
+    );
+    expect(() => budget.admitTransient(300, null)).not.toThrow();
+
+    budget.releaseTransient();
+    expect(() => budget.reserve(900, null)).not.toThrow();
+    expect(() => budget.reserve(1, null)).toThrow(ManagedReaderFailure);
+  });
 });
 
-// Callers admit these allowances through their input schemas, so a value
-// outside them is a REA defect rather than a malformed target.
 it.each([0, -1, 1.5])(
   "reports a %s representation allowance as a broken internal assumption",
   (maximumBytes) => {

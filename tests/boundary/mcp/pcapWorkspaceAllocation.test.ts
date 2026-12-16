@@ -16,7 +16,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// POSIX fixtures use real mkdtemp under caller-controlled temporary parents.
 const it = test.skipIf(process.platform === "win32");
 const nonRoot = process.getuid?.() !== 0;
 const stubs = join(import.meta.dirname, "../../fixtures/pcap");
@@ -26,7 +25,6 @@ type Allocate = (
   allocate: (options: PrivateRuntimeRootOptions) => Promise<PrivateRuntimeRoot>,
 ) => Promise<PrivateRuntimeRoot>;
 
-/** Inspect a capture through MCP while only the pcap workspace allocation is redirected. */
 const inspectWith = async (allocate: Allocate, path: string) => {
   const create = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   vi.spyOn(PrivateRuntimeRoot, "create").mockImplementation((options = {}) =>
@@ -34,7 +32,6 @@ const inspectWith = async (allocate: Allocate, path: string) => {
       ? allocate(options, create)
       : create(options),
   );
-  // macOS has no native capture bound; admit it so allocation is reached.
   vi.spyOn(nativeBound, "preparePcapNativeBound").mockResolvedValue({
     nativeBound: {},
     limitations: ["Native resource admission simulated by this test"],
@@ -90,7 +87,6 @@ const systemError = (code: string, path: string) =>
 
 it.each<readonly [string, string]>([
   ["ENOTDIR", "a regular file"],
-  // Root bypasses directory permissions, so EACCES needs a non-root account.
   ...(nonRoot ? [["EACCES", "a mode-0500 directory"] as const] : []),
 ])(
   "reports real %s allocation under %s as an unusable workspace, not a size limit",
@@ -154,8 +150,8 @@ it("reaches input admission when the workspace parent is usable", async () => {
 it.each([
   ["ENOSPC", "resource_constraint", "Free disk space or quota"],
   ["EDQUOT", "resource_constraint", "Free disk space or quota"],
-  ["EMFILE", "execution_failure", "open-file limit"],
-  ["ENFILE", "execution_failure", "open-file limit"],
+  ["EMFILE", "resource_constraint", "open-file limit"],
+  ["ENFILE", "resource_constraint", "open-file limit"],
   ["EROFS", "execution_failure", "TMPDIR"],
 ])(
   "classifies simulated %s allocation by its storage or descriptor cause",
@@ -168,9 +164,19 @@ it.each([
     );
     expect(error).toMatchObject({
       code: expected,
+      retryable: code === "EMFILE" || code === "ENFILE",
       remediation: { action: expect.stringContaining(recovery) as unknown },
     });
-    if (expected === "resource_constraint")
+    if (code === "EMFILE" || code === "ENFILE")
+      expect(error.details).toMatchObject({
+        resource: "capacity",
+        reported_limits: {
+          workspace_path: null,
+          path: template,
+          system_code: code,
+        },
+      });
+    else if (expected === "resource_constraint")
       expect(error.details).toMatchObject({
         resource: "file-size",
         reported_limits: {
@@ -195,7 +201,6 @@ test.skipIf(process.platform === "win32" || !nonRoot)(
       async (options, create) => {
         const allocated = await create({ ...options, parent: root });
         workspace = allocated.path;
-        // The owner-only workspace exists, but its configuration directory cannot.
         await chmod(allocated.path, 0o500);
         return allocated;
       },
@@ -221,7 +226,6 @@ test.skipIf(process.platform === "win32" || !nonRoot)(
 it("still reports a capture over the snapshot budget as a file-size limit", async () => {
   const root = await createTestTempDirectory("rea-pcap-workspace-");
   const capture = join(root, "oversized.pcap");
-  // Sparse: one byte over the 2 GiB owned-snapshot allowance, no data blocks.
   const handle = await open(capture, "w");
   await handle.truncate(2 * 1024 ** 3 + 1);
   await handle.close();
@@ -234,12 +238,22 @@ it("still reports a capture over the snapshot budget as a file-size limit", asyn
     details: {
       resource: "file-size",
       reported_limits: { max_capture_bytes: 2 * 1024 ** 3 },
-      refusal: {
-        kind: "fixed_ceiling",
-        allowance_kind: "input",
-        limit: 2 * 1024 ** 3,
-        unit: "bytes",
+      limit: {
+        control_kind: "parameter",
+        parameter: "producer_limits.input_bytes",
+        effective_value: 2 * 1024 ** 3,
+        default_value: 2 * 1024 ** 3,
+        applies_at: "next_call",
+        required_value: 2 * 1024 ** 3 + 1,
       },
+      refusal: {
+        kind: "adjustable_budget",
+        control: "producer_limits.input_bytes",
+        required_value: 2 * 1024 ** 3 + 1,
+      },
+    },
+    remediation: {
+      action: `inspect_pcap_capture reached its producer_limits.input_bytes budget of ${String(2 * 1024 ** 3)} bytes. Pass a larger producer_limits.input_bytes on the next inspect_pcap_capture call (at least ${String(2 * 1024 ** 3 + 1)} bytes; range 1..${String(Number.MAX_SAFE_INTEGER)} bytes), then retry.`,
     },
   });
   expect(

@@ -5,11 +5,12 @@ import { pathToFileURL } from "node:url";
 /** @type {readonly import("./codeql-scope.d.mts").CodeqlLanguage[]} */
 export const CODEQL_LANGUAGES = ["javascript-typescript", "python", "actions"];
 
-// Inputs excluded by .github/codeql/production.yml plus pure prose, assets, and
-// source languages outside CodeQL's javascript-typescript/python/actions extractors.
 const EXCLUDED_PATTERNS = [
   "tests/**",
   "scripts/fixtures/**",
+  "scripts/verify/**",
+  "scripts/verify-real-*.mjs",
+  "scripts/verify-*-client.mjs",
   "**/*.test.*",
   "**/*.fixture.*",
   "**/test_*.py",

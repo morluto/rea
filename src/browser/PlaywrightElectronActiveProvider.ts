@@ -5,11 +5,9 @@ import {
 } from "../providers/OwnedCommandCleanup.js";
 import { runWithExecutionLimits } from "./PlaywrightElectronExecution.js";
 import {
-  ArtifactReaderFailure,
-  bindArtifactFileCleanup,
+  artifactFileCleanupError,
   ArtifactResourceScope,
 } from "../resources/index.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ElectronCaptureCleanup } from "./ElectronCaptureCleanup.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
@@ -27,7 +25,10 @@ import type {
   CanonicalElectronActiveObservationInput,
   ElectronActiveObservationPort,
 } from "../ports/javascript/ElectronActiveObservationPort.js";
-import type { ElectronActiveObservationResult } from "../domain/javascript/electronActiveObservation.js";
+import type {
+  ElectronActiveObservationResult,
+  ElectronActivePartialObservation,
+} from "../domain/javascript/electronActiveObservation.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -78,12 +79,10 @@ type ElectronPaths = {
   readonly root: string;
 };
 
-/** Launch an owned Electron application through the official Playwright API. */
 export class PlaywrightElectronActiveProvider implements ElectronActiveObservationPort {
   readonly #resources = new ArtifactResourceScope();
   readonly #shutdown = new AbortController();
 
-  /** Stop admitting work, cancel and join captures, then retry exact retained resource owners. */
   async close(): Promise<void> {
     this.#shutdown.abort(new Error("Electron active provider is closing"));
     try {
@@ -95,11 +94,9 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
 
   constructor(
     private readonly environment: Readonly<Record<string, string | undefined>>,
-    // Load Playwright only when a capture launches; MCP startup stays off its module graph.
     private readonly launch: typeof electron.launch = async (options) =>
       (await import("playwright-core"))._electron.launch(options),
     private readonly readFuseImage: typeof readElectronFuseImage = readElectronFuseImage,
-    // The host the application launches and is cleaned up on.
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {}
 
@@ -133,7 +130,6 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
     let lineage: ProcessLineageObservation | undefined;
     let capture: ElectronActiveObservationResult | undefined;
     let paths: ElectronPaths | undefined;
-    // The latest completed snapshot, retained when a later stage fails.
     let retained:
       | {
           readonly stage: "initial" | "final";
@@ -166,7 +162,12 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
           readFuseImage: this.readFuseImage,
         },
       ).catch((cause: unknown) => {
-        throw electronFuseFailure(cause, input.executable_path, OPERATION);
+        throw electronFuseFailure(
+          cause,
+          input.executable_path,
+          OPERATION,
+          "executable_path",
+        );
       });
       try {
         await runWithExecutionLimits(
@@ -175,8 +176,6 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
           startupDeadline,
         );
       } catch (interruption: unknown) {
-        // A startup interruption cannot abandon an admitted descriptor's final
-        // close. Its physical/cleanup failure takes precedence over the race.
         await preflight;
         throw interruption;
       }
@@ -242,9 +241,6 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
       );
       retained = { stage: "initial", state: initialState };
       refuseHandedOffInstance(initialState.hookSnapshot);
-      // A lock refused while actions run stops the path that would open their
-      // windows, so the refusal also ends pending actions; the final snapshot
-      // then reports it.
       const handedOff = watchSingleInstanceLockRefusal(application);
       const actionOutcome = await runElectronActions(
         application,
@@ -261,9 +257,24 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
       actions = actionOutcome.actions;
       if (actionOutcome.cleanupError !== undefined)
         throw actionOutcome.cleanupError;
-      const state = await readFinalApplicationState(
-        application,
-        options.signal,
+      const signal = options.signal;
+      const actionCancellation = actionOutcome.actionCancellation;
+      const cancelledInAction =
+        signal?.aborted === true &&
+        actionCancellation !== undefined &&
+        Object.is(actionCancellation.cause, signal.reason);
+      const state = await readFinalApplicationState(application, signal).catch(
+        (cause: unknown) => {
+          const failure = providerError(cause);
+          if (
+            cancelledInAction &&
+            !failure.cleanupIncomplete &&
+            !(failure instanceof AnalysisCancelledError) &&
+            failure.userCategory !== "cancelled"
+          )
+            throw actionCancellation.retainSecondaryFailure(failure);
+          throw failure;
+        },
       );
       const finalCapture = projectElectronActiveCapture(paths, actions, state);
       retained = { stage: "final", state };
@@ -293,7 +304,7 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
         error.retainPartialObservation({
           kind: "electron-active-observation",
           capture,
-        });
+        } satisfies ElectronActivePartialObservation);
       outcome = err(error);
     }
     if (application !== undefined) {
@@ -345,7 +356,7 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
                           },
                         }
                       : capture,
-                  },
+                  } satisfies ElectronActivePartialObservation,
                 }),
           },
         );
@@ -372,16 +383,10 @@ export class PlaywrightElectronActiveProvider implements ElectronActiveObservati
           ],
         });
     }
-    // Cleanup failures returned above keep precedence; a completed capture
-    // observed under late cancellation is retained as partial Evidence.
     return captureOutcomeWithCancellation(outcome, options.signal);
   }
 }
 
-/**
- * A launch that was refused the app's single-instance lock was handed to the
- * instance holding it; the launched process is not the target, so stop.
- */
 const refuseHandedOffInstance = (snapshot: ElectronHookSnapshot): void => {
   if (snapshot.single_instance_lock_refused === true)
     throw new BrowserObservationError(
@@ -396,7 +401,6 @@ const refuseHandedOffInstance = (snapshot: ElectronHookSnapshot): void => {
     );
 };
 
-/** Normalize only explicit facts emitted by the inspection owner. */
 const inspectOwnership = async <T>(
   inspect: () => Promise<T> | undefined,
   resources: ArtifactResourceScope,
@@ -411,7 +415,6 @@ const inspectOwnership = async <T>(
   }
 };
 
-/** Keep existing failures and their cleanup owners when cancellation arrives later. */
 const captureOutcomeWithCancellation = (
   outcome: Result<ElectronActiveObservationResult, AnalysisError>,
   signal: AbortSignal | undefined,
@@ -439,7 +442,10 @@ const cancelledCapture = (
 ): BrowserObservationError =>
   new BrowserObservationError(OPERATION, "cancelled", {
     cause: reason,
-    partialObservation: { kind: "electron-active-observation", capture },
+    partialObservation: {
+      kind: "electron-active-observation",
+      capture,
+    } satisfies ElectronActivePartialObservation,
   });
 
 export const safeElectronEnvironment = (
@@ -520,15 +526,12 @@ const forwardLaunchRejection = (
   reason: Error,
   hadExternalListener: boolean,
 ): void => {
-  // Listeners present at the original event already observed it. When the
-  // holding listener was the only listener, restore Node's fatal behavior.
   if (!hadExternalListener)
     process.nextTick(() => {
       throw reason;
     });
 };
 
-/** Playwright leaves rejected launch promises unhandled; absorb only those that repeat this launch's failure. */
 const containLaunchRejections = async <T>(
   launch: () => Promise<T>,
 ): Promise<T> => {
@@ -567,16 +570,12 @@ const containLaunchRejections = async <T>(
 
 const providerError = (cause: unknown): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const failure = new ProviderCleanupError(
-      PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY.id,
-      cause.cleanup.resources,
-      { reason: cause.cleanup.reason },
-      { operation: OPERATION, cause },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
+  const fileCleanup = artifactFileCleanupError(
+    cause,
+    PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY.id,
+    OPERATION,
+  );
+  if (fileCleanup !== undefined) return fileCleanup;
   return new ProviderAdapterError(
     PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY.id,
     OPERATION,

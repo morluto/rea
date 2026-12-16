@@ -18,6 +18,7 @@ import {
   readArtifactFileChunks,
   abortIfNeeded,
   artifactFileAdmissionFailure,
+  malformedArtifact,
 } from "../../resources/index.js";
 import {
   pyInstallerMemberStream,
@@ -34,8 +35,6 @@ import {
   type CArchiveBytecodeHeader,
 } from "./PythonBytecode.js";
 
-// Each outer-compressed image retains one inode and its identity until close.
-// This is a per-reader filesystem capacity budget, independent of byte budgets.
 const MAX_PRIVATE_PYZ_IMAGES = 128;
 
 interface StoredImage {
@@ -48,7 +47,6 @@ export interface PyInstallerMemberSource {
   readonly close?: (primary?: unknown) => Promise<void>;
 }
 
-/** The reader's operation scope drains work before retiring these private files. */
 export class PyInstallerPyzStore {
   #root: string | undefined;
   #serial = 0;
@@ -117,11 +115,11 @@ export class PyInstallerPyzStore {
     archiveStart: number,
     entry: CArchiveEntry,
     signal?: AbortSignal,
-  ): Promise<{ handle: FileHandle; start: number }> {
+  ): Promise<{ handle: FileHandle; start: number; size: number }> {
     abortIfNeeded(signal);
     if (entry.compressedSize === 0)
-      throw new ArtifactReaderFailure(
-        "format",
+      throw malformedArtifact(
+        "pyinstaller",
         "Compressed PYZ image has no zlib bytes",
       );
     this.#root ??= await mkdtemp(join(tmpdir(), "rea-pyz-"));
@@ -144,8 +142,6 @@ export class PyInstallerPyzStore {
     });
     const copied = this.#writeImage(writer, stream.output, signal);
     const outcomes = await Promise.allSettled([stream.completion, copied]);
-    // A failed native write can retire the upstream stream. Preserve that I/O
-    // failure instead of replacing it with a secondary premature-close error.
     const copy = outcomes[1];
     if (copy?.status === "rejected") throw copy.reason;
     const decoded = outcomes[0];
@@ -154,7 +150,7 @@ export class PyInstallerPyzStore {
     abortIfNeeded(signal);
     const { handle: opened, initial } = await this.#admit(path, signal);
     this.#images.set(opened, { path, initial });
-    return { handle: opened, start: 0 };
+    return { handle: opened, start: 0, size: initial.size };
   }
 
   async release(handle: FileHandle): Promise<void> {
@@ -243,8 +239,6 @@ export class PyInstallerPyzStore {
       const source = await openRegularFile(path, {
         symlinks: "reject",
         signal,
-        // REA just wrote this private image. Settling would wait out a fresh
-        // Windows ChangeTime once per image; external archives still settle.
         changeTime: "as-written",
       });
       this.#retain(path, new OwnedFileHandle(source.handle));
@@ -269,8 +263,6 @@ export class PyInstallerPyzStore {
   ): Promise<void> {
     let position = 0;
     for await (const chunk of source as AsyncIterable<Buffer>) {
-      // Stop writing after cancellation; drain only already-produced bytes so
-      // the descriptor source can report its in-flight I/O outcome truthfully.
       if (signal?.aborted) continue;
       let offset = 0;
       try {

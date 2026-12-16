@@ -1,3 +1,4 @@
+import { expectResultValue } from "../../tests/support/expectResultValue.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { expect, it } from "vitest";
 
@@ -8,14 +9,10 @@ import {
 } from "./ClientRegistration.js";
 import { clientRegistrationEnvironment } from "./ClientRegistrationEnvironment.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import {
-  parseClientConfiguration,
-  clientConfigurationRecordSchema,
-} from "./ClientConfigurationDocument.js";
-import {
-  supportedClientRegistrationProfile,
-  type SetupClient,
-} from "./SupportedClients.js";
+import { parseClientConfiguration } from "./ClientConfigurationDocument.js";
+import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
+import type { SetupClient } from "./SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
 import { mcpClientRegistrationProfile } from "./McpRegistrationCatalog.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { ClientRegistrationTarget } from "./ClientRegistrationProfile.js";
@@ -139,9 +136,11 @@ it.each([{ envs: { KEEP: "1" } }, {}])(
 );
 
 it("keeps a native Goose leading-zero string when normalizing the env alias", () => {
-  const parsed = parseClientConfiguration(
-    "extensions:\n  rea:\n    cmd: old\n    env:\n      VALUE: 0123\n",
-    "goose",
+  const parsed = expectResultValue(
+    parseClientConfiguration(
+      "extensions:\n  rea:\n    cmd: old\n    env:\n      VALUE: 0123\n",
+      "goose",
+    ),
   );
   const result = replaceClientRegistrationLauncher(
     gooseTarget,
@@ -162,29 +161,24 @@ it("normalizes an explicitly empty Goose env alias to one canonical field", () =
   expect(result.value).not.toHaveProperty("env");
 });
 
-it.each([
-  { env: { KEEP: "1" }, envs: { KEEP: "1" } },
-  { env: { KEEP: "old" }, envs: { KEEP: "new" } },
-])(
-  "refuses both Goose environment aliases even when their contents agree: %j",
-  (previous) => {
-    const result = replaceClientRegistrationLauncher(
-      gooseTarget,
-      ["fixture"],
-      previous,
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Ambiguous Goose aliases were admitted");
-    expect(result.error).toBeInstanceOf(ConfigurationError);
-    expect(result.error.message).toContain("envs or its env alias, not both");
-    expect(result.error.settings).toEqual([
-      {
-        setting: "envs",
-        constraint: "env and envs declare the same native field",
-      },
-    ]);
-  },
-);
+it("refuses both Goose environment aliases even when their contents agree", () => {
+  const result = replaceClientRegistrationLauncher(gooseTarget, ["fixture"], {
+    env: { KEEP: "1" },
+    envs: { KEEP: "1" },
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "ConfigurationError",
+      settings: [
+        {
+          setting: "envs",
+          constraint: expect.stringMatching(/\benv\b.*\benvs\b/u),
+        },
+      ],
+    },
+  });
+});
 
 it.each([null, 42, ["value"], { VALUE: 123 }])(
   "refuses a malformed Goose env alias: %j",
@@ -211,7 +205,7 @@ it.each([
   "reads a null Goose env alias as a malformed environment, not an empty one: %j",
   (text) => {
     const result = clientRegistrationEnvironment(
-      parseClientConfiguration(text, "goose"),
+      expectResultValue(parseClientConfiguration(text, "goose")),
       {
         name: "goose",
         registrationProfile: supportedClientRegistrationProfile("goose"),
@@ -311,4 +305,54 @@ it("reads policy from the selected nested Cline launcher", () => {
   expect(parsed.value.command).toBe("selected");
   expect(parsed.value.args).toEqual(["mcp"]);
   expect(parsed.value.disabled).toBe(true);
+});
+
+const museTarget: ClientRegistrationTarget = {
+  dialect: "muse",
+  profile: mcpClientRegistrationProfile("muse-code"),
+};
+
+it.each([{}, { type: "stdio" }, { transport: "stdio" }])(
+  "admits Muse stdio selected by command with %j",
+  (selector) => {
+    expect(
+      admitClientStdioConnection(
+        { ...selector, command: "/fixture/rea", args: ["mcp"] },
+        museTarget,
+      ),
+    ).toEqual({ ok: true, value: { command: "/fixture/rea", args: ["mcp"] } });
+  },
+);
+
+it.each([
+  { url: "https://example.invalid/mcp" },
+  { type: "stdio", transport: "stdio" },
+  { type: "http" },
+  { transport: "streamable_http" },
+  { type: null },
+])("refuses conflicting Muse transport selectors %j", (selector) => {
+  const value = { ...selector, command: "/fixture/rea", args: ["mcp"] };
+  expect(parseClientRegistrationLauncher(value, museTarget).ok).toBe(true);
+  expect(admitClientStdioConnection(value, museTarget).ok).toBe(false);
+});
+
+it("canonicalizes Muse's legacy selector without dropping caller policy", () => {
+  const policy = {
+    args: ["mcp"],
+    env: { KEEP: "1" },
+    cwd: "/fixture",
+    required: false,
+  };
+  const result = replaceClientRegistrationLauncher(
+    museTarget,
+    ["/fixture/rea", "mcp"],
+    { ...policy, command: "old", transport: "stdio" },
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value).toEqual({
+    ...policy,
+    type: "stdio",
+    command: "/fixture/rea",
+  });
+  expect(admitClientStdioConnection(result.value, museTarget).ok).toBe(true);
 });

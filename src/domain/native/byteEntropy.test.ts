@@ -1,11 +1,17 @@
 import { expect, it } from "vitest";
 import {
-  computeBlockEntropy,
+  createBlockEntropyCalculator,
+  countByteValues,
+  entropyFromCounts,
   inspectByteEntropyInputSchema,
   mergeEntropyRuns,
+  wholeFileByteCounts,
 } from "./byteEntropy.js";
 
 it("computes known Shannon answers including partial and empty blocks", () => {
+  const computeBlockEntropy = createBlockEntropyCalculator(
+    wholeFileByteCounts(),
+  );
   expect(computeBlockEntropy(new Uint8Array(4096))).toBe(0);
   expect(
     computeBlockEntropy(Uint8Array.from({ length: 256 }, (_, i) => i)),
@@ -50,4 +56,12 @@ it("rejects unsafe windows, unknown fields and unsupported block sizes", () => {
         .success,
     ).toBe(false);
   }
+});
+it("counts a repeated byte past 2^32 without wrapping", () => {
+  const counts = wholeFileByteCounts();
+  const chunk = new Uint8Array(2 ** 16).fill(0);
+  counts[0] = 2 ** 32 - 2 ** 15;
+  countByteValues(chunk, counts);
+  expect(counts[0]).toBe(2 ** 32 + 2 ** 15);
+  expect(entropyFromCounts(counts, counts[0]!)).toBe(0);
 });

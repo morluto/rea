@@ -19,7 +19,6 @@ import { OwnedCommandFailure } from "../../../../src/process/OwnedCommand.js";
 import type { ProviderProcessSupervisor } from "../../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-// Exercise real filesystem publication; the Android process reply is simulated.
 vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../../src/adb/AdbProcess.js")
@@ -27,7 +26,6 @@ vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   runAdbProcess: (await import("../../../support/adb/adbProcessDouble.js"))
     .runAdbProcessDouble,
 }));
-// A running adb server makes `adb start-server` a successful no-op.
 vi.mock("../../../../src/adb/AdbServer.js", () => ({
   startAdbServer: async () => ({ ok: true, value: undefined }),
 }));
@@ -141,7 +139,6 @@ test("retains a completed archive after failed publication and later provider wo
   expect(await readFile(retainedPath, "utf8")).toBe("bugreport-bytes");
   expect(await readFile(existing, "utf8")).toBe("existing evidence");
 
-  // New work and terminal cleanup must not reclaim the retained acquisition.
   const next = await f.provider.execute(f.request);
   if (!next.ok) throw next.error;
   expect(next.value.result).toMatchObject({

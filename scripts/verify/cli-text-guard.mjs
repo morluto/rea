@@ -1,9 +1,3 @@
-// Services name the contract field they refuse or ask the caller to change,
-// and a failure binds its per-call control as `limit`; the CLI layer owns
-// option and command spellings (projectCliInputFields adds `cli_flag`). A
-// `--flag`, "on the CLI" or `rea <command>` written outside src/cli copies
-// that mapping into output MCP clients also receive, including text built
-// from a template such as `--${name}` or `rea inspect-... <path>`.
 const cliText =
   /\(CLI\b[^)\n]*|\bon the CLI\b|\bor (?:use|pass) (?:--[a-z]|rea [a-z][a-z-]*)|\bcli(?:Flag|Total|PerFile)?:\s*"--[a-z]|(?:message|userMessage):\s*["`]--[a-z]|`rea [a-z][a-z-]*/gu;
 
@@ -13,7 +7,7 @@ const cliText =
  * where it is (maintainer decision on #11476).
  * @type {ReadonlyMap<string, string>}
  */
-export const HOST_ONLY_COMMANDS = new Map([
+const HOST_ONLY_COMMANDS = new Map([
   [
     "doctor",
     "Checks the host installation and provider readiness; no MCP operation does this.",
@@ -33,7 +27,7 @@ export const HOST_ONLY_COMMANDS = new Map([
  * options. Each entry gives the reason.
  * @type {ReadonlyMap<string, string>}
  */
-export const CLI_ONLY_FILES = new Map([
+const CLI_ONLY_FILES = new Map([
   [
     "src/application/Doctor.ts",
     "Setup and doctor run only through the CLI, so their recovery may name CLI options such as --skill=false.",
@@ -46,9 +40,6 @@ export const cliTextGuardSelects = (path) =>
   !/^src\/cli[^/]*\.ts$/u.test(path) &&
   !CLI_ONLY_FILES.has(path);
 
-// One `rea <command>` with the arguments written after it. They end at a
-// closing backtick or parenthesis, a comma or semicolon, or the next
-// `rea <command>`, so one exemption never removes another command.
 const reaCommand = /\brea ([a-z][a-z-]*)(?:(?!\brea [a-z])[^`)\n,;])*/gu;
 const remainingCliText = /--[a-z]|\brea [a-z]|\bon the CLI\b/u;
 

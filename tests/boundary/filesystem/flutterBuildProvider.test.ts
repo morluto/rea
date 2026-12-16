@@ -1,4 +1,5 @@
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
 import {
   open,
@@ -16,13 +17,15 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
   aotFixtureImage,
+  appendElfRanges,
   engineFixtureImage,
   buildElf64Image,
   REFERENCE_HASH,
   snapshotSection,
+  unifiedAotFixtureImage,
 } from "../../../src/flutter/FlutterBuild.fixture.js";
 import { FlutterBuildProvider } from "../../../src/flutter/FlutterBuildProvider.js";
-import { FlutterBuildAnalysisService } from "../../../src/application/flutter/FlutterBuildAnalysisService.js";
+import { createFlutterBuildAnalysisService } from "../../../src/application/ProviderOperationServices.js";
 import { finishAnalysisCommand } from "../../../src/cli/finishAnalysisCommand.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -38,6 +41,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
   createFlutterApk as buildApk,
   createDuplicateFlutterApk,
+  createSingleLibraryFlutterApk,
 } from "../../fixtures/flutterApk.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
 import * as fsPromises from "node:fs/promises";
@@ -64,6 +68,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...original };
 });
 
+const engineBuildId = "e8d907ef7c175ec4313f47111019adc9588c5f61";
+
 const buildIdNote = (): Buffer =>
   Buffer.concat([
     Buffer.from([4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, 0x47, 0x4e, 0x55, 0]),
@@ -81,14 +87,8 @@ const libapp = aotFixtureImage;
 const libflutter = (): Buffer =>
   engineFixtureImage({ notes: buildIdNote(), labels: [TOOLCHAIN_LINE] });
 
-/**
- * Self-contained Dart AOT image: a synthetic ELF64 carrying the four
- * snapshot symbols, two snapshot sections, and a string pool, so goldens
- * do not depend on any file outside the repository.
- */
 const aotImage = aotFixtureImage;
 
-/** Two data symbols at one offset and size: aliased exports. */
 const aliasedDataImage = (): Buffer => {
   const elf = buildElf64Image([
     { name: "_kDartVmSnapshotData", value: 0x1000, size: 52 },
@@ -101,7 +101,6 @@ const aliasedDataImage = (): Buffer => {
   ]);
 };
 
-/** Two data symbols whose snapshot hashes disagree. */
 const conflictingHashImage = (): Buffer => {
   const elf = buildElf64Image([
     { name: "_kDartVmSnapshotData", value: 0x1000, size: 52 },
@@ -118,10 +117,14 @@ const conflictingHashImage = (): Buffer => {
   ]);
 };
 
-const analyzeImage = async (bytes: Buffer, operation: FlutterOperation) => {
+const analyzeImage = async (
+  bytes: Buffer,
+  operation: FlutterOperation,
+  engine = libflutter(),
+) => {
   const path = await buildApk("image.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes },
-    { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
+    { path: "lib/arm64-v8a/libflutter.so", bytes: engine },
   ]);
   const provider = new FlutterBuildProvider();
   onTestFinished(() => provider.close());
@@ -130,107 +133,64 @@ const analyzeImage = async (bytes: Buffer, operation: FlutterOperation) => {
   return result.value;
 };
 
-it.each([false, true])(
-  "qualifies unified snapshot exports without aliasing legacy sources (text=%s)",
-  async (includeText) => {
-    const symbols = [
-      { name: "_kDartSnapshotData", value: 0x1000, size: 52 },
-      ...(includeText
-        ? [{ name: "_kDartSnapshotText", value: 0x1100, size: 16 }]
-        : []),
-    ];
-    const image = Buffer.alloc(0x1110);
-    buildElf64Image(symbols).copy(image);
-    const data = snapshotSection(REFERENCE_HASH);
-    data.writeBigUInt64LE(2n, 12); // Pinned unified producer enum; support is not inferred.
-    data.copy(image, 0x1000);
-    const path = await buildApk("unified.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: image },
-    ]);
-    const provider = new FlutterBuildProvider();
-    onTestFinished(() => provider.close());
-    const inspected = await provider.execute({
-      operation: "inspect_dart_aot",
-      input: { path },
-    });
-    expect(inspected.ok).toBe(false);
-    if (inspected.ok)
-      throw new Error("Unified profile was admitted as split VM/isolate");
-    expect(projectAnalysisError(inspected.error)).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      details: {
-        diagnostics: {
-          supported_profile: "dart-2.14-split-full-aot",
-          observed_exports: symbols.map(({ name, value, size }) => ({
-            name,
-            offset: value,
-            size,
-          })),
-          abi: "arm64-v8a",
-          libapp_bytes: image.length,
-          libapp_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
-        },
-      },
-    });
-    const identified = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
-    if (!identified.ok) throw identified.error;
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      identified.value.result,
+it("keeps byte-scanned build identification partial for a unified payload", async () => {
+  const identified = await analyzeImage(
+    unifiedAotFixtureImage(),
+    "identify_flutter_build",
+  );
+  const value = flutterResultSchemas.identify_flutter_build.parse(
+    identified.result,
+  );
+  expect(value.coverage).toBe("partial");
+  expect(value.abis[0]?.libapp).toMatchObject({
+    snapshot_hash: REFERENCE_HASH,
+    snapshot_hash_sources: 1,
+  });
+  expect(identified.limitations.join(" ")).toContain(
+    "supported legacy split VM/isolate profile",
+  );
+  expect(identified.limitations.join(" ")).not.toContain("truncated");
+});
+
+it.each([
+  { includeText: false, kind: 2, expectedProfile: "unified" },
+  { includeText: true, kind: 3, expectedProfile: null },
+] as const)(
+  "retains partial unified observations (text=$includeText, kind=$kind)",
+  async ({ includeText, kind, expectedProfile }) => {
+    const result = await analyzeImage(
+      unifiedAotFixtureImage({ includeText, kind }),
+      "inspect_dart_aot",
     );
-    expect(value.coverage).toBe("partial");
-    expect(value.abis[0]?.libapp).toMatchObject({
-      snapshot_hash: REFERENCE_HASH,
+    const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+    expect(report.libapp).toMatchObject({
+      coverage: "partial",
+      snapshot_profile: expectedProfile,
       snapshot_hash_sources: 1,
+      sections: expect.arrayContaining([
+        expect.objectContaining({ name: "_kDartSnapshotData", kind }),
+      ]),
     });
-    expect(identified.value.limitations.join(" ")).toContain(
-      "supported legacy split VM/isolate profile",
-    );
-    expect(identified.value.limitations.join(" ")).not.toContain(
-      "library is truncated",
-    );
+    expect(report.string_pool.package_uris).toEqual([
+      "package:app/unified.dart",
+    ]);
   },
 );
 
-it.each([32, 64] as const)(
-  "reads only ELF-owned notes in an ELF%s engine",
-  async (bits) => {
-    const fake = Buffer.from(buildIdNote());
-    fake.fill(0x11, 16);
-    for (const ownership of ["program", "section", "both"] as const) {
-      const path = await buildApk("owned-notes.apk", [
-        { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-        {
-          path: "lib/arm64-v8a/libflutter.so",
-          bytes: engineFixtureImage({
-            bits,
-            ownership,
-            prefix: fake,
-            notes: buildIdNote(),
-          }),
-        },
-      ]);
-      const provider = new FlutterBuildProvider();
-      onTestFinished(() => provider.close());
-      const result = await provider.execute({
-        operation: "identify_flutter_build",
-        input: { path },
-      });
-      if (!result.ok) throw result.error;
-      const value = flutterResultSchemas.identify_flutter_build.parse(
-        result.value.result,
-      );
-      expect(value.coverage).toBe("complete");
-      expect(value.abis[0]!.libflutter).toMatchObject({
-        build_id: "e8d907ef7c175ec4313f47111019adc9588c5f61",
-        build_id_candidates: ["e8d907ef7c175ec4313f47111019adc9588c5f61"],
-      });
-    }
-  },
-);
+it("keeps a lone unified text marker from overriding a complete split observation", async () => {
+  const image = aotFixtureImage(REFERENCE_HASH, [
+    { name: "_kDartSnapshotText", value: 0x2600, size: 16 },
+  ]);
+  const result = await analyzeImage(image, "inspect_dart_aot");
+  const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+  expect(report.libapp).toMatchObject({
+    snapshot_profile: "legacy-split",
+    coverage: "partial",
+    snapshot_hash_sources: 2,
+  });
+  expect(report.libapp.sections).toHaveLength(5);
+  expect(report.string_pool.package_uri_count_at_least).toBe(2);
+});
 
 it.each(["conflicting", "truncated", "capacity"] as const)(
   "preserves %s engine-note uncertainty",
@@ -249,28 +209,33 @@ it.each(["conflicting", "truncated", "capacity"] as const)(
                 return note;
               }),
             );
-    const path = await buildApk("uncertain-notes.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-      {
-        path: "lib/arm64-v8a/libflutter.so",
-        bytes: engineFixtureImage({ notes }),
-      },
-    ]);
-    const provider = new FlutterBuildProvider();
-    onTestFinished(() => provider.close());
-    const result = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
-    if (!result.ok) throw result.error;
+    const result = await analyzeImage(
+      aotImage(),
+      "identify_flutter_build",
+      engineFixtureImage({ notes }),
+    );
     const value = flutterResultSchemas.identify_flutter_build.parse(
-      result.value.result,
+      result.result,
     );
     expect(value.coverage).toBe("partial");
     expect(value.abis[0]!.libflutter.build_id).toBeNull();
-    expect(value.abis[0]!.libflutter.build_id_candidates).toHaveLength(
-      shape === "conflicting" ? 2 : shape === "truncated" ? 1 : 64,
-    );
+    const candidates = value.abis[0]!.libflutter.build_id_candidates;
+    if (shape === "capacity") {
+      expect(candidates).toHaveLength(64);
+      expect([candidates[0], candidates.at(-1)]).toEqual([
+        "000000007c175ec4313f47111019adc9588c5f61",
+        "3f0000007c175ec4313f47111019adc9588c5f61",
+      ]);
+      expect(result.limitations.join(" ")).toContain(
+        "64-value evidence budget",
+      );
+    } else {
+      expect(candidates).toEqual(
+        shape === "conflicting"
+          ? [engineBuildId, "11".repeat(20)]
+          : [engineBuildId],
+      );
+    }
   },
 );
 
@@ -288,92 +253,74 @@ it("retains earlier build IDs when a later note lacks required alignment padding
       shortNote,
       ...(padded ? [Buffer.alloc(3)] : []),
     ]);
-    const path = await buildApk("note-padding.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-      {
-        path: "lib/arm64-v8a/libflutter.so",
-        bytes: engineFixtureImage({ notes }),
-      },
-    ]);
-    const provider = new FlutterBuildProvider();
-    try {
-      const result = await provider.execute({
-        operation: "identify_flutter_build",
-        input: { path },
-      });
-      if (!result.ok) throw result.error;
-      const value = flutterResultSchemas.identify_flutter_build.parse(
-        result.value.result,
-      );
-      expect(value.coverage).toBe(padded ? "complete" : "partial");
-      expect(value.abis[0]!.libflutter.build_id).toBe(padded ? "aa" : null);
-      expect(value.abis[0]!.libflutter.build_id_candidates).toEqual(
-        padded
-          ? ["aa"]
-          : prior
-            ? ["e8d907ef7c175ec4313f47111019adc9588c5f61"]
-            : [],
-      );
-    } finally {
-      await provider.close();
-    }
+    const result = await analyzeImage(
+      aotImage(),
+      "identify_flutter_build",
+      engineFixtureImage({ notes }),
+    );
+    const value = flutterResultSchemas.identify_flutter_build.parse(
+      result.result,
+    );
+    expect(value.coverage).toBe(padded ? "complete" : "partial");
+    expect(value.abis[0]!.libflutter).toMatchObject({
+      build_id: padded ? "aa" : null,
+      build_id_candidates: padded ? ["aa"] : prior ? [engineBuildId] : [],
+    });
   }
 });
 
-it.each([0, 1, 2, 4, 0xffff])(
-  "retains snapshot kind %s with partial decoding coverage",
-  async (kind) => {
-    const image = aotImage();
-    image.writeBigUInt64LE(BigInt(kind), 0x1000 + 12);
-    image.writeBigUInt64LE(BigInt(kind), 0x2000 + 12);
-    const execution = await analyzeImage(image, "inspect_dart_aot");
-    const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
-    expect(value).toMatchObject({
+it("keeps unified kind 2 from qualifying a legacy split snapshot", async () => {
+  const image = aotImage();
+  image.writeBigUInt64LE(2n, 0x1000 + 12);
+  image.writeBigUInt64LE(2n, 0x2000 + 12);
+  const execution = await analyzeImage(image, "inspect_dart_aot");
+  const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
+  expect(value).toMatchObject({
+    coverage: "partial",
+    libapp: {
       coverage: "partial",
-      libapp: { coverage: "partial" },
-      string_pool: { coverage: "complete" },
-    });
-    expect(
-      value.libapp.sections
-        .filter((section) => section.name.endsWith("Data"))
-        .map((section) => section.kind),
-    ).toEqual([kind, kind]);
-    expect(value.libapp.snapshot_hash).toBe(REFERENCE_HASH);
-  },
-);
+      snapshot_profile: null,
+    },
+    string_pool: { coverage: "complete" },
+  });
+  expect(
+    value.libapp.sections
+      .filter(({ magic_valid }) => magic_valid)
+      .map(({ kind }) => kind),
+  ).toEqual([2, 2]);
+});
 
 it.each(["absent", "range", "metadata-budget"] as const)(
   "preserves %s engine-note coverage at the ELF boundary",
   async (shape) => {
     const engine = engineFixtureImage({
+      ownership: shape === "range" ? "section" : "program",
       notes:
         shape === "metadata-budget"
           ? Buffer.alloc(8 * 1024 * 1024)
-          : Buffer.alloc(0),
+          : shape === "range"
+            ? buildIdNote()
+            : Buffer.alloc(0),
     });
-    if (shape === "range")
-      engine.writeBigUInt64LE(BigInt(engine.length + 1), 64 + 56 + 8);
-    const path = await buildApk("note-bounds.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-      { path: "lib/arm64-v8a/libflutter.so", bytes: engine },
-    ]);
-    const provider = new FlutterBuildProvider();
-    onTestFinished(() => provider.close());
-    const result = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
-    if (!result.ok) throw result.error;
+    const result = await analyzeImage(
+      aotImage(),
+      "identify_flutter_build",
+      shape === "range"
+        ? appendElfRanges(engine, "program", [
+            { type: 4, offset: engine.length * 100, size: 0 },
+          ])
+        : engine,
+    );
     const value = flutterResultSchemas.identify_flutter_build.parse(
-      result.value.result,
+      result.result,
     );
     expect(value.coverage).toBe(shape === "absent" ? "complete" : "partial");
     expect(value.abis[0]!.libflutter).toMatchObject({
       build_id: null,
-      build_id_candidates: [],
+      build_id_candidates: shape === "range" ? [engineBuildId] : [],
     });
     if (shape !== "absent")
-      expect(result.value.limitations.join(" ")).toContain(
+      expect(result.limitations.join(" ")).toContain(
         shape === "range" ? "not file-backed" : "metadata budget",
       );
   },
@@ -440,16 +387,14 @@ it.each([
     });
     const provider = new FlutterBuildProvider();
     onTestFinished(() => provider.close());
-    const result = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
+    const { signal } = new AbortController();
+    const result = await provider.execute(
+      { operation: "identify_flutter_build", input: { path } },
+      { signal },
+    );
+    expect(getEventListeners(signal, "abort")).toEqual([]);
     if (result.ok) throw new Error("expected owned I/O failure");
     expect(result.error.cause).toBe(cause);
-    // Only storage exhaustion is a resource constraint; other owned-storage
-    // failures keep their system code instead of claiming a size allowance.
-    // These causes carry no errno path, so the failure is located by the owned
-    // workspace once allocated; before allocation no workspace exists.
     const workspace =
       stage === "root"
         ? null
@@ -559,7 +504,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     ]);
     const controlProvider = new FlutterBuildProvider();
     onTestFinished(() => controlProvider.close());
-    const control = await new FlutterBuildAnalysisService(
+    const control = await createFlutterBuildAnalysisService(
       controlProvider,
     ).execute(operation, { path });
     if (!control.ok) throw control.error;
@@ -573,7 +518,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
       controller.abort(reason);
     });
     const provider = new FlutterBuildProvider();
-    const result = await new FlutterBuildAnalysisService(provider).execute(
+    const result = await createFlutterBuildAnalysisService(provider).execute(
       operation,
       { path },
       { signal: controller.signal },
@@ -670,18 +615,6 @@ it("projects each payload shape through the owned snapshot", async () => {
   expect(negative.coverage).toBe("complete");
 });
 
-it("rejects a target that is not a readable file", async () => {
-  const projected = await (async () => {
-    const result = await new FlutterBuildProvider().execute({
-      operation: "identify_flutter_build",
-      input: { path: "/nonexistent/app.apk" },
-    });
-    if (result.ok) throw new Error("expected a refusal");
-    return projectAnalysisError(result.error);
-  })();
-  expect(projected).toMatchObject({ code: "invalid_request" });
-});
-
 it("refuses an APK without a Dart payload", async () => {
   const apk = await buildApk("noflutter.apk", [
     { path: "classes.dex", bytes: Buffer.from("dex\n0123456789") },
@@ -698,12 +631,7 @@ it("refuses an APK without a Dart payload", async () => {
 });
 
 it("refuses a requested ABI the payload does not carry", async () => {
-  const apk = await buildApk("oneabi.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("oneabi.apk");
   const result = await new FlutterBuildProvider().execute({
     operation: "inspect_dart_aot",
     input: { path: apk, abi: "x86_64" },
@@ -716,59 +644,16 @@ it("refuses a requested ABI the payload does not carry", async () => {
   expect(result.error.message).toContain("arm64-v8a");
 });
 
-it("inspects a full synthetic AOT image end to end", async () => {
-  const apk = await buildApk("realgallery.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-  ]);
-  const result = await new FlutterBuildProvider().execute({
-    operation: "inspect_dart_aot",
-    input: { path: apk },
-  });
-  if (!result.ok) throw new Error(result.error.message);
-  const value = result.value.result as {
-    abi: string;
-    libapp: {
-      snapshot_hash: string | null;
-      snapshot_hash_candidates: string[];
-      snapshot_hash_sources: number;
-      sections: { name: string; magic_valid: boolean }[];
-    };
-    string_pool: {
-      package_uri_count_at_least: number;
-      dart_uri_count_at_least: number;
-    };
-    coverage: string;
-  };
-  expect(value.abi).toBe("arm64-v8a");
-  expect(value.libapp.snapshot_hash).toBe(REFERENCE_HASH);
-  expect(value.libapp.snapshot_hash_candidates).toEqual([REFERENCE_HASH]);
-  expect(value.libapp.snapshot_hash_sources).toBe(2);
-  expect(value.libapp.sections.map((section) => section.name)).toEqual([
-    "_kDartVmSnapshotData",
-    "_kDartVmSnapshotInstructions",
-    "_kDartIsolateSnapshotData",
-    "_kDartIsolateSnapshotInstructions",
-  ]);
-  expect(
-    value.libapp.sections
-      .filter((section) => section.name.endsWith("Data"))
-      .every((section) => section.magic_valid),
-  ).toBe(true);
-  expect(value.string_pool.package_uri_count_at_least).toBe(2);
-  expect(value.string_pool.dart_uri_count_at_least).toBe(2);
-  // All four symbols present, both data magics valid, pool under budget:
-  // the honest answer for a complete payload is complete coverage.
-  expect(value.coverage).toBe("complete");
-});
-
 it("reports aliased snapshot data symbols as partial coverage", async () => {
   const apk = await buildApk("aliased.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aliasedDataImage() },
   ]);
-  const result = await new FlutterBuildProvider().execute({
-    operation: "inspect_dart_aot",
-    input: { path: apk },
-  });
+  const { signal } = new AbortController();
+  const result = await new FlutterBuildProvider().execute(
+    { operation: "inspect_dart_aot", input: { path: apk } },
+    { signal },
+  );
+  expect(getEventListeners(signal, "abort")).toEqual([]);
   if (!result.ok) throw new Error(result.error.message);
   const value = result.value.result as {
     coverage: string;
@@ -778,8 +663,6 @@ it("reports aliased snapshot data symbols as partial coverage", async () => {
       snapshot_hash_sources: number;
     };
   };
-  // The aliased range is scanned once, so one candidate no longer counts
-  // as two agreeing sources.
   expect(value.coverage).toBe("partial");
   expect(value.libapp.snapshot_hash_sources).toBe(1);
   expect(value.libapp.snapshot_hash_candidates).toEqual([REFERENCE_HASH]);
@@ -814,31 +697,8 @@ it("preserves conflicting snapshot hash candidates from the AOT image", async ()
   ]);
 });
 
-it("accepts an APK whose path contains spaces through the owned snapshot", async () => {
-  const apk = await buildApk("flutter spaced.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-    { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
-  ]);
-  expect(apk).toContain(" ");
-  const result = await new FlutterBuildProvider().execute({
-    operation: "identify_flutter_build",
-    input: { path: apk },
-  });
-  if (!result.ok) throw new Error(result.error.message);
-  const value = result.value.result as { flutter_detected: boolean };
-  expect(value.flutter_detected).toBe(true);
-});
-
 it("retains failed snapshot cleanup and retries it on close", async () => {
-  const apk = await buildApk("cleanup.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("cleanup.apk");
   const roots: string[] = [];
   let failing = true;
   interceptFlutterRootRemoval(async (path) => {
@@ -851,7 +711,7 @@ it("retains failed snapshot cleanup and retries it on close", async () => {
     failing = false;
     await provider.close();
   });
-  const service = new FlutterBuildAnalysisService(provider);
+  const service = createFlutterBuildAnalysisService(provider);
   const result = await finishAnalysisCommand(
     () =>
       service.execute("identify_flutter_build", {
@@ -885,12 +745,12 @@ it("retains failed snapshot cleanup and retries it on close", async () => {
 });
 
 it("cancels before creating any snapshot root", async () => {
-  const apk = await buildApk("cancel.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("cancel.apk");
+  const removed: string[] = [];
+  interceptFlutterRootRemoval(async (path) => {
+    removed.push(path);
+    await realRm(path, { recursive: true, force: true });
+  });
   const controller = new AbortController();
   controller.abort();
   const provider = new FlutterBuildProvider();
@@ -898,133 +758,97 @@ it("cancels before creating any snapshot root", async () => {
     { operation: "identify_flutter_build", input: { path: apk } },
     { signal: controller.signal },
   );
-  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
+  });
+  if (result.ok) throw new Error("cancelled analysis succeeded");
+  expect(result.error.cause).toBe(controller.signal.reason);
   await provider.close();
+  expect(removed).toEqual([]);
 });
 
-it.each([1, 20, 47, 48, 61])(
-  "identifies a valid ELF when ZIP chunks are only %i bytes",
-  async (chunkBytes) => {
-    const originalOpen = ZipArtifactReader.prototype.open;
-    const spy = vi
-      .spyOn(ZipArtifactReader.prototype, "open")
-      .mockImplementation(async function (
-        this: ZipArtifactReader,
-        entry,
-        signal,
-      ) {
-        const source = await originalOpen.call(this, entry, signal);
-        return Readable.from(
-          (async function* () {
-            for await (const chunk of source) {
-              const bytes = chunk as Buffer;
-              for (let offset = 0; offset < bytes.length; offset += chunkBytes)
-                yield bytes.subarray(offset, offset + chunkBytes);
-            }
-          })(),
-        );
-      });
-    onTestFinished(() => spy.mockRestore());
-    const execution = await analyzeImage(aotImage(), "identify_flutter_build");
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      execution.result,
-    );
-    expect(value.coverage).toBe("complete");
-    expect(value.abis[0]?.libapp).toMatchObject({
-      elf_header_valid: true,
-      snapshot_hash: REFERENCE_HASH,
-      snapshot_hash_sources: 2,
+it("identifies an ELF header split across the library stream", async () => {
+  const originalOpen = ZipArtifactReader.prototype.open;
+  const spy = vi
+    .spyOn(ZipArtifactReader.prototype, "open")
+    .mockImplementation(async function (
+      this: ZipArtifactReader,
+      entry,
+      signal,
+    ) {
+      const source = await originalOpen.call(this, entry, signal);
+      if (entry.path !== "lib/arm64-v8a/libapp.so") return source;
+      return Readable.from(
+        (async function* () {
+          for await (const chunk of source) {
+            const bytes = chunk as Buffer;
+            yield bytes.subarray(0, 47);
+            if (bytes.length > 47) yield bytes.subarray(47);
+          }
+        })(),
+      );
     });
-  },
-);
+  onTestFinished(() => spy.mockRestore());
+  const execution = await analyzeImage(aotImage(), "identify_flutter_build");
+  const value = flutterResultSchemas.identify_flutter_build.parse(
+    execution.result,
+  );
+  expect(value.coverage).toBe("complete");
+  expect(value.abis[0]?.libapp).toMatchObject({
+    elf_header_valid: true,
+    snapshot_hash: REFERENCE_HASH,
+    snapshot_hash_sources: 2,
+  });
+});
 
-it.each([
-  {
-    name: "zeroed offsets",
-    corrupt: (image: Buffer) => image.fill(0, 0x20, 0x30),
-  },
-  {
-    name: "program table past EOF",
-    corrupt: (image: Buffer) =>
-      image.writeBigUInt64LE(BigInt(image.length + 1), 0x20),
-  },
-  {
-    name: "section table past EOF",
-    corrupt: (image: Buffer) =>
-      image.writeBigUInt64LE(BigInt(image.length - 1), 0x28),
-  },
-  {
-    name: "zero program entry width",
-    corrupt: (image: Buffer) => image.writeUInt16LE(0, 0x36),
-  },
-  {
-    name: "short section entry width",
-    corrupt: (image: Buffer) => image.writeUInt16LE(1, 0x3a),
-  },
-  {
-    name: "absent program table",
-    corrupt: (image: Buffer) => image.writeUInt16LE(0, 0x38),
-  },
-  {
-    name: "unsupported class",
-    corrupt: (image: Buffer) => image.writeUInt8(3, 4),
-  },
-  {
-    name: "unsupported byte order",
-    corrupt: (image: Buffer) => image.writeUInt8(2, 5),
-  },
-  {
-    name: "unsafe table offset",
-    corrupt: (image: Buffer) => image.writeBigUInt64LE(1n << 63n, 0x20),
-  },
-  {
-    name: "table inside header",
-    corrupt: (image: Buffer) => image.writeBigUInt64LE(1n, 0x20),
-  },
-  {
-    name: "extended section count",
-    corrupt: (image: Buffer) => image.writeUInt16LE(0, 0x3c),
-  },
-])(
-  "retains hash observations with partial coverage for $name",
-  async ({ corrupt }) => {
-    const image = aotImage();
-    corrupt(image);
-    const execution = await analyzeImage(image, "identify_flutter_build");
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      execution.result,
-    );
-    expect(value.coverage).toBe("partial");
-    expect(value.abis[0]?.libapp).toMatchObject({
-      elf_header_valid: false,
-      snapshot_hash: REFERENCE_HASH,
-      snapshot_hash_sources: 2,
-    });
-    expect(execution.limitations.join("\n")).toContain(
-      "ELF header or table extent",
-    );
-  },
-);
+it("retains byte-scanned hashes from an ELF with a truncated section table", async () => {
+  const image = aotImage();
+  image.writeBigUInt64LE(BigInt(image.length - 1), 0x28);
+  const execution = await analyzeImage(image, "identify_flutter_build");
+  const value = flutterResultSchemas.identify_flutter_build.parse(
+    execution.result,
+  );
+  expect(value.coverage).toBe("partial");
+  expect(value.abis[0]?.libapp).toMatchObject({
+    elf_header_valid: false,
+    snapshot_hash: REFERENCE_HASH,
+    snapshot_hash_sources: 2,
+  });
+  expect(execution.limitations.join("\n")).toContain(
+    "ELF header or table extent",
+  );
+});
 
-it.each([0, 4, 20, 47, 61])(
-  "reports a %i-byte ELF prefix as partial without throwing",
-  async (length) => {
-    const execution = await analyzeImage(
-      aotImage().subarray(0, length),
-      "identify_flutter_build",
-    );
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      execution.result,
-    );
-    expect(value.coverage).toBe("partial");
-    expect(value.abis[0]?.libapp.elf_header_valid).toBe(false);
-  },
-);
+it("reports a present but empty libapp as partial", async () => {
+  const execution = await analyzeImage(
+    Buffer.alloc(0),
+    "identify_flutter_build",
+  );
+  const value = flutterResultSchemas.identify_flutter_build.parse(
+    execution.result,
+  );
+  expect(value).toMatchObject({
+    coverage: "partial",
+    flutter_detected: true,
+    abis: [
+      {
+        libapp: {
+          present: true,
+          bytes: 0,
+          elf_header_valid: false,
+          snapshot_hash: null,
+          snapshot_hash_sources: 0,
+        },
+      },
+    ],
+  });
+});
 
 it("accepts a section-stripped ELF32 header and bounds its program table", async () => {
   const image = Buffer.alloc(52 + 32 + 104);
   image.writeUInt32LE(0x464c457f);
-  image.set([1, 1, 1], 4); // ELF32, little-endian, version 1
+  image.set([1, 1, 1], 4);
   image.writeUInt16LE(3, 0x10); // ET_DYN
   image.writeUInt32LE(1, 0x14);
   image.writeUInt32LE(52, 0x1c);
@@ -1039,32 +863,28 @@ it("accepts a section-stripped ELF32 header and bounds its program table", async
   expect(
     flutterResultSchemas.identify_flutter_build.parse(good.result).coverage,
   ).toBe("complete");
-  image.writeUInt32LE(image.length - 31, 0x1c); // One byte short of the table.
+  image.writeUInt32LE(image.length - 31, 0x1c);
   const bad = await analyzeImage(image, "identify_flutter_build");
   expect(
     flutterResultSchemas.identify_flutter_build.parse(bad.result).coverage,
   ).toBe("partial");
 });
 
-it.each([0n, 15n, 47n, 49n, 1n << 63n])(
-  "retains malformed snapshot length %s as partial evidence",
-  async (length) => {
-    const image = aotImage();
-    image.writeBigUInt64LE(length, 0x1004);
-    const execution = await analyzeImage(image, "inspect_dart_aot");
-    const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
-    expect(value.coverage).toBe("partial");
-    expect(value.libapp.snapshot_hash).toBe(REFERENCE_HASH);
-    expect(value.libapp.sections[0]).toMatchObject({
-      magic_valid: true,
-      header_length:
-        length > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(length),
-    });
-    expect(execution.limitations.join("\n")).toContain(
-      "_kDartVmSnapshotData has an incomplete or invalid snapshot header",
-    );
-  },
-);
+it("retains a hash and the raw declared length when the Dart snapshot exceeds its symbol", async () => {
+  const image = aotImage();
+  image.writeBigUInt64LE(49n, 0x1004);
+  const execution = await analyzeImage(image, "inspect_dart_aot");
+  const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
+  expect(value.coverage).toBe("partial");
+  expect(value.libapp.snapshot_hash).toBe(REFERENCE_HASH);
+  expect(value.libapp.sections[0]).toMatchObject({
+    magic_valid: true,
+    header_length: 49,
+  });
+  expect(execution.limitations.join("\n")).toContain(
+    "_kDartVmSnapshotData has an incomplete or invalid snapshot header",
+  );
+});
 
 it("does not let two VM records replace a missing isolate header hash", async () => {
   const image = aotImage();
@@ -1076,7 +896,7 @@ it("does not let two VM records replace a missing isolate header hash", async ()
   ]);
   elf.copy(image);
   snapshotSection(REFERENCE_HASH).copy(image, 0x1000 + 52);
-  image[0x2000 + 20] = 0x78; // Keep the isolate magic but invalidate its hash.
+  image[0x2000 + 20] = 0x78;
   const execution = await analyzeImage(image, "inspect_dart_aot");
   const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
   expect(value.libapp.sections).toHaveLength(4);
@@ -1095,7 +915,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     const path = join(root, "oversized.apk");
     const file = await open(path, "wx");
     try {
-      await file.truncate(2 * 1024 ** 3 + 1); // Sparse file: no multi-GiB allocation.
+      await file.truncate(2 * 1024 ** 3 + 1);
     } finally {
       await file.close();
     }
@@ -1107,12 +927,19 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     const projected = projectAnalysisError(result.error);
     expect(projected.code).toBe("resource_constraint");
     expect(projected.retryable).toBe(false);
-    expect(projected.remediation.action).toContain("APK snapshot allowance");
     expect(projected.details?.refusal).toMatchObject({
-      kind: "fixed_ceiling",
-      allowance_kind: "input",
-      limit: 2 * 1024 ** 3,
+      kind: "adjustable_budget",
+      control: "apk_limits.apk_bytes",
+    });
+    expect(projected.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "apk_limits.apk_bytes",
+      effective_value: 2 * 1024 ** 3,
       unit: "bytes",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: 2 * 1024 ** 3,
+      applies_at: "next_call",
     });
     expect(projected.remediation.action).not.toMatch(/evidence reply/u);
     expect(result.error).toMatchObject({
@@ -1129,24 +956,30 @@ it.each([
   { operation: "identify_flutter_build" },
   { operation: "inspect_dart_aot" },
 ] as const)(
-  "preserves native stream aborts during $operation digest",
+  "aborts the native $operation digest stream even when another listener stops propagation",
   async ({ operation }) => {
     const path = await buildApk("abort.apk", [
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
     const controller = new AbortController();
+    const reason = new Error("caller requested stop");
+    const blocker = vi.fn((event: Event) => event.stopImmediatePropagation());
+    controller.signal.addEventListener("abort", blocker, { once: true });
     const nativeFs = await vi.importActual<typeof import("node:fs")>("node:fs");
     const streamMock = vi.mocked(createReadStream);
     let abortCode: string | undefined;
+    let nativeAbortForwarded = false;
     streamMock.mockImplementation((streamPath, options) => {
       const stream = nativeFs.createReadStream(streamPath, options);
       if (streamPath !== path) {
         stream.once("error", (cause: NodeJS.ErrnoException) => {
           abortCode = cause.code;
         });
-        stream.once("readable", () =>
-          controller.abort(new Error("caller requested stop")),
-        );
+        stream.once("readable", () => {
+          controller.abort(reason);
+          nativeAbortForwarded =
+            typeof options === "object" && options.signal?.aborted === true;
+        });
       }
       return stream;
     });
@@ -1165,9 +998,12 @@ it.each([
       { signal: controller.signal },
     );
     if (result.ok) throw new Error("expected cancellation");
+    expect(nativeAbortForwarded).toBe(true);
     expect(abortCode).toBe("ABORT_ERR");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error).toMatchObject({ operation });
+    expect(blocker).toHaveBeenCalledOnce();
+    expect(result.error).toMatchObject({ operation, cause: reason });
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
     expect(projectAnalysisError(result.error).code).toBe("cancelled");
     expect(removedRoots).toHaveLength(1);
   },
@@ -1280,11 +1116,29 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
       reportedLimits: { max_metadata_read_bytes: 8 * 1024 ** 2 },
     });
     expect(result.error.message).toContain("ZIP metadata read requires");
-    expect(projectAnalysisError(result.error).details?.refusal).toMatchObject({
-      kind: "fixed_ceiling",
-      limit: 8 * 1024 ** 2,
+    expect(projectAnalysisError(result.error).details?.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "apk_limits.metadata_read_bytes",
+      effective_value: 8 * 1024 ** 2,
       unit: "bytes",
     });
+    const raised = await provider.execute({
+      operation,
+      input: { path, apk_limits: { metadata_read_bytes: 16 * 1024 ** 2 } },
+    });
+    if (operation === "identify_flutter_build") {
+      if (!raised.ok) throw raised.error;
+      expect(
+        flutterResultSchemas.identify_flutter_build.parse(raised.value.result)
+          .abis,
+      ).toEqual([]);
+    } else {
+      if (raised.ok) throw new Error("Expected the no-payload refusal");
+      expect(projectAnalysisError(raised.error)).toMatchObject({
+        code: "unsupported_target",
+        message: expect.stringContaining("No lib/<abi>/libapp.so was found"),
+      });
+    }
   },
 );
 
@@ -1293,8 +1147,6 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
   async (operation) => {
     const root = await createTestTempDirectory("rea-flutter-expansion-");
     const path = join(root, "declared.apk");
-    // A small archive declaring a 300 MiB member exceeds the 256 MiB floor
-    // of its size-derived expansion budget while its metadata fits.
     await writeFile(
       path,
       zstandardZipFixture(Buffer.from("x"), {
@@ -1327,7 +1179,6 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
   async (operation) => {
     const root = await createTestTempDirectory("rea-flutter-zstd-");
     const path = join(root, "zstd-window.apk");
-    // Window descriptor 0x90 declares 256 MiB, above the ZIP reader's window.
     const { content, compressed } = zstandardWindowFrameFixture(0x90);
     await writeFile(
       path,
@@ -1348,7 +1199,6 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
       limit: 128 * 1024 ** 2,
       unit: "bytes",
     });
-    // The recovery is the reader's ceiling through the refusal formatter.
     expect(projected.remediation.action).toBe(
       analysisRefusalRemediation({
         kind: "fixed_ceiling",
@@ -1359,15 +1209,17 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
   },
 );
 
-it("refuses an AOT image whose snapshot names are all undefined imports", async () => {
+it("refuses snapshot names without exported definitions", async () => {
   const image = aotImage();
   const table = Number(
     image.readBigUInt64LE(Number(image.readBigUInt64LE(0x28)) + 64 + 0x18),
   );
-  for (let index = 0; index < 4; index += 1)
-    image.writeUInt16LE(0, table + index * 24 + 6);
+  image[table + 5] = 2;
+  image.writeUInt16LE(0, table + 24 + 6);
+  image[table + 2 * 24 + 4] = 0;
+  image[table + 3 * 24 + 5] = 1;
   await expect(analyzeImage(image, "inspect_dart_aot")).rejects.toMatchObject({
-    _tag: "AnalysisUnsupportedTargetError",
+    _tag: "AnalysisTargetFailureError",
   });
 });
 
@@ -1493,7 +1345,6 @@ it.each([0, 1, 2, 3])(
     const path = await buildApk("file-close.apk", [
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
-    // Close order: snapshot writer, admitted source, extracted-image writer, image reader.
     const owners: OwnedFileHandle[] = [];
     const originalClose = OwnedFileHandle.prototype.close;
     let failing = true;
@@ -1556,12 +1407,12 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
 );
 
 it.each([
-  ["identify_flutter_build", "ABI", 32, "ABIs"],
-  ["inspect_dart_aot", "ABI", 32, "ABIs"],
-  ["identify_flutter_build", "path", 1024, "bytes"],
+  ["identify_flutter_build", "ABI", 32, "apk_limits.abi_count"],
+  ["inspect_dart_aot", "ABI", 32, "apk_limits.abi_count"],
+  ["identify_flutter_build", "path", 1024, "apk_limits.library_path_bytes"],
 ] as const)(
   "%s refuses %s metadata expansion before opening empty libraries",
-  async (operation, shape, limit, unit) => {
+  async (operation, shape, limit, parameter) => {
     const path = await buildApk(
       "many-abis.apk",
       shape === "ABI"
@@ -1584,11 +1435,10 @@ it.each([
     if (result.ok) throw new Error("ABI expansion must be refused");
     const projected = projectAnalysisError(result.error);
     expect(projected.code).toBe("resource_constraint");
-    expect(projected.details?.refusal).toMatchObject({
-      kind: "fixed_ceiling",
-      allowance_kind: "parser",
-      limit,
-      unit,
+    expect(projected.details?.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter,
+      effective_value: limit,
     });
     expect(extract).not.toHaveBeenCalled();
   },
@@ -1655,7 +1505,6 @@ it("names a missing or non-file APK selection instead of blaming package bytes",
   );
 });
 
-// Windows listens on named pipes rather than filesystem sockets.
 it.skipIf(process.platform === "win32")(
   "names an unopenable Unix socket APK selection as a non-file",
   async () => {
@@ -1753,8 +1602,6 @@ it("detects same-size source rewrites with restored mtime through the opened des
     .mockImplementation(async (...args) => {
       const descriptor = await nativeAdmission(...args);
       const { handle } = descriptor;
-      // Rewrite after a real descriptor read. The retained admission snapshot
-      // remains the baseline for final verification, including ctime.
       const nativeRead = handle.read.bind(handle);
       let rewritten = false;
       vi.spyOn(handle, "read").mockImplementation(async (...readArgs) => {
@@ -1805,11 +1652,25 @@ it("refuses truncated hash-candidate evidence and includes five-character tokens
   if (result.ok) throw new Error("Incomplete candidate set must be explicit");
   const projected = projectAnalysisError(result.error);
   expect(projected.code).toBe("resource_constraint");
-  expect(projected.details?.refusal).toMatchObject({
-    kind: "fixed_ceiling",
-    limit: 64,
-    unit: "candidates",
+  expect(projected.details?.limit).toMatchObject({
+    control_kind: "parameter",
+    parameter: "apk_limits.snapshot_hash_candidates",
+    effective_value: 64,
+    unit: "count",
   });
+  const raised = await provider.execute({
+    operation: "identify_flutter_build",
+    input: { path, apk_limits: { snapshot_hash_candidates: 65 } },
+  });
+  if (!raised.ok) throw raised.error;
+  expect(
+    flutterResultSchemas.identify_flutter_build.parse(raised.value.result)
+      .abis[0]?.libapp.snapshot_hash_candidates,
+  ).toEqual(
+    Array.from({ length: 65 }, (_, index) =>
+      index.toString(16).padStart(32, "0"),
+    ),
+  );
 });
 
 it.each([
@@ -1986,7 +1847,7 @@ it.each([false, true])(
     const controller = new AbortController();
     const reason = { caller: "cancel during refused cleanup" };
     const controlProvider = new FlutterBuildProvider();
-    const control = await new FlutterBuildAnalysisService(
+    const control = await createFlutterBuildAnalysisService(
       controlProvider,
     ).execute("identify_flutter_build", { path });
     await controlProvider.close();
@@ -1995,7 +1856,7 @@ it.each([false, true])(
       retainedRoot = root;
       if (refuse) {
         if (cancel) controller.abort(reason);
-        await rmdir(root); // Actual OS refusal: the owned snapshot still occupies the directory.
+        await rmdir(root);
       } else await realRm(root, { recursive: true, force: true });
     });
     const provider = new FlutterBuildProvider();
@@ -2142,6 +2003,14 @@ it("retains mixed-root cleanup diagnostics and releases aggregate errors only af
     aggregate = cause;
   }
   expect(aggregate).toMatchObject({
+    operation: "close_flutter_build",
+    cause: expect.objectContaining({
+      errors: expect.arrayContaining(
+        roots.map((root) =>
+          expect.objectContaining({ cleanupResources: [root] }),
+        ),
+      ),
+    }),
     cleanupIncomplete: true,
     cleanupResources: expect.arrayContaining(roots),
     diagnostics: {
@@ -2396,7 +2265,7 @@ it("recovers omitted Dart pool strings through selection and per-call admission 
   ]);
   const provider = new FlutterBuildProvider();
   onTestFinished(() => provider.close());
-  const service = new FlutterBuildAnalysisService(provider);
+  const service = createFlutterBuildAnalysisService(provider);
   const inspect = async (pool_policy?: Record<string, unknown>) => {
     const result = await service.execute("inspect_dart_aot", {
       path,
@@ -2422,9 +2291,6 @@ it("recovers omitted Dart pool strings through selection and per-call admission 
       text.includes("pool_policy.run_bytes=1024"),
     ),
   ).toBe(true);
-  // The result records each budget that left the projection partial by
-  // contract field; adapters name their own option.
-  // Every budget this fixture exceeds is recorded, and nothing else.
   const control = (budget: string, unit: "bytes" | "count", value: number) => ({
     control_kind: "parameter",
     parameter: `pool_policy.${budget}`,

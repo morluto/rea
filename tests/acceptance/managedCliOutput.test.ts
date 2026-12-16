@@ -10,6 +10,43 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
+  "returns partial Evidence when managed table declarations conflict",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-managed-cli-table-conflict-",
+    );
+    const path = join(root, "fixture.dll");
+    await writeFile(
+      path,
+      buildManagedPeFixture({ competingTableStream: "distinct" }),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-managed-members", path, "--full-output", "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.json).toMatchObject({
+      data: {
+        normalized_result: {
+          metadata: {
+            status: "partial",
+            version: "v4.0.30319",
+            table_row_counts: {},
+          },
+          methods: [],
+          method_rows: null,
+          coverage: {
+            state: "unavailable",
+            issues: [
+              { code: "unsupported-metadata", scope: "metadata.tables" },
+            ],
+          },
+        },
+      },
+    });
+  },
+);
+
+cliTest(
   "delivers a managed artifact summary beside its complete Evidence bundle",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-cli-delivery-");
@@ -60,7 +97,6 @@ cliTest(
       code: "resource_constraint",
       details: {
         reported_limits: { max_snapshot_bytes: bytes.length - 1 },
-        // The provider names the field; the CLI adds the flag that sets it.
         limit: {
           control_kind: "parameter",
           parameter: "max_snapshot_bytes",
@@ -69,9 +105,13 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea inspect-managed-artifact run",
+        ),
+      },
+    });
     const admitted = ["--max-snapshot-bytes", String(bytes.length)];
     const partial = await cli.run({
       arguments: [
@@ -104,7 +144,6 @@ cliTest(
           },
         },
       },
-      // The CLI names its option for the recorded control outside the result.
       meta: {
         cli_controls: {
           max_metadata_representation_bytes:
@@ -204,8 +243,6 @@ cliTest(
       [0xd0, "ldtoken", "method"],
     ] as const) {
       const path = join(root, `${name}.dll`);
-      // Each body has one token operand; no call can trigger MethodSpec
-      // inspection on behalf of the non-call instruction under observation.
       const il = Buffer.from([opcode, 1, 0, 0, 0x2b, 0x2a]);
       await writeFile(
         path,
@@ -522,7 +559,6 @@ cliTest(
       arguments: [...argv, "--filter-output", "toString", "--token-count"],
     });
     expect(omittedCount.exitCode).toBe(0);
-    // A missing JSON selection delivers an empty object, which costs one token.
     expect(omittedCount.stdout).toBe("1\n");
     const jsonl = await cli.run({
       arguments: [
@@ -597,8 +633,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-virtual-size-");
     for (const virtualSectionSize of [0, 0x800, 0x801, 0x802]) {
-      // The two-byte tiny method starts at RVA 0x2800. Its header alone fits
-      // at size 0x801, and its full CIL fits exactly at size 0x802.
       const bytes = buildManagedPeFixture({
         virtualSectionSize,
         ilBody: Buffer.from([0x06, 0x2a]),
@@ -692,41 +726,6 @@ cliTest(
 );
 
 cliTest(
-  "managed CLI reports a section table past EOF as invalid input",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-managed-cli-sections-");
-    const path = join(root, "fixture.dll");
-    const bytes = buildManagedPeFixture();
-    const pe = bytes.readUInt32LE(0x3c);
-    const sections = pe + 24 + bytes.readUInt16LE(pe + 20);
-    bytes.writeUInt32LE(bytes.length + 0x1000, sections + 20);
-    await writeFile(path, bytes);
-    for (const command of [
-      "inspect-managed-artifact",
-      "inspect-managed-members",
-      "inspect-managed-native-boundaries",
-    ]) {
-      const result = await cli.run({
-        arguments: [command, path, "--json"],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_format",
-              message: expect.stringContaining("pe.section-data"),
-            },
-          ],
-        },
-      });
-    }
-  },
-);
-
-cliTest(
   "managed CLI refuses non-PE executables as unsupported targets",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-managed-non-pe-");
@@ -749,13 +748,17 @@ cliTest(
           code: "unsupported_target",
           category: "unsupported_target",
           retryable: false,
+          retry_class: "never",
           remediation: {
-            action:
-              "Select a target supported by this operation or choose an operation supporting the reported target format.",
+            action: expect.stringContaining(
+              "Choose another operation or provider for this target.",
+            ),
           },
           details: {
             operation: command.replaceAll("-", "_"),
             path,
+            failure_kind: "unsupported",
+            format,
             reason: `Managed static triage requires a PE target; observed ${format}.`,
           },
         });

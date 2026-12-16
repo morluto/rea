@@ -14,10 +14,10 @@ import {
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { occurrenceAt } from "../fixtures/artifactEvidence.js";
+import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const BOOTLOADER = {
@@ -25,7 +25,6 @@ const BOOTLOADER = {
   bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
 };
 
-/** A table without an MD5 whose first entry has these label bytes. */
 const labelBytes = (bytes: readonly number[]): Buffer => {
   const table = Buffer.from(
     partitionTable(TWO_OTA_PARTITIONS, { md5: "absent" }),
@@ -35,27 +34,14 @@ const labelBytes = (bytes: readonly number[]): Buffer => {
   return table;
 };
 
-/** Inspect files and compare their inventories through one MCP session. */
 const comparisonSession = async () => {
   const root = await createTestTempDirectory("rea-esp-flash-comparison-");
-  const { call } = await connectLocalToolsMcp();
+  const { call, inspect: inspectPath } = await connectArtifactComparisonMcp();
   const inspect = async (name: string, bytes: Buffer): Promise<Evidence> => {
     const path = join(root, name);
     await writeFile(path, bytes);
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const response = await call("inspect_artifact", {});
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const inventory = artifactInspectionResultSchema
-      .parse(parseEvidence(response.structuredContent).normalized_result)
-      .substeps.find(
-        ({ operation }) => operation === "inventory_artifact",
-      )?.evidence;
-    if (inventory === undefined) throw new Error("Missing inventory Evidence");
-    return parseEvidence(inventory);
+    return inspectPath(path);
   };
-  // Inline flash-dump inventories exceed the default MCP input element
-  // allowance, so compare the Evidence the session retained.
   const compare = async (left: Evidence, right: Evidence) => {
     const response = await call("compare_artifacts", {
       left: { kind: "retained-evidence", evidence_id: left.evidence_id },
@@ -69,14 +55,6 @@ const comparisonSession = async () => {
   return { inspect, compare };
 };
 
-const occurrence = (evidence: Evidence, path: string) => {
-  const found = artifactInventoryResultSchema
-    .parse(evidence.normalized_result)
-    .occurrences.find(({ logical_path }) => logical_path === path);
-  if (found === undefined) throw new Error(`Missing ${path}`);
-  return found;
-};
-
 const changedPaths = (result: { changes: { logical_path: string }[] }) =>
   result.changes
     .map(({ logical_path }) => logical_path)
@@ -88,7 +66,6 @@ it("reports an ESP partition whose declaration alone changed", async () => {
   const dump = (table: Buffer) =>
     espFlashDump({ bootloader: BOOTLOADER, table });
 
-  // The same partition bytes, with nvs declared read-only.
   const readonly = TWO_OTA_PARTITIONS.map((part) =>
     part.label === "nvs" ? { ...part, flags: 0x2 } : part,
   );
@@ -97,8 +74,8 @@ it("reports an ESP partition whose declaration alone changed", async () => {
     dump(partitionTable(TWO_OTA_PARTITIONS)),
   );
   const right = await inspect("readonly.bin", dump(partitionTable(readonly)));
-  const leftNvs = occurrence(left, "partitions/nvs.bin");
-  const rightNvs = occurrence(right, "partitions/nvs.bin");
+  const leftNvs = occurrenceAt(left, "partitions/nvs.bin");
+  const rightNvs = occurrenceAt(right, "partitions/nvs.bin");
   expect(rightNvs.artifact_id).toBe(leftNvs.artifact_id);
   expect(leftNvs.format_metadata).toMatchObject({ readonly: false });
   expect(rightNvs.format_metadata).toMatchObject({ readonly: true });
@@ -117,25 +94,24 @@ it("reports an ESP partition whose declaration alone changed", async () => {
     right_artifact_id: rightNvs.artifact_id,
     evidence_links: [left.evidence_id, right.evidence_id],
   });
-  // Only the table's bytes and the declaration it gives nvs changed.
   expect(changedPaths(changed)).toEqual([
     "partition-table.bin",
     "partitions/nvs.bin",
   ]);
 
-  // Labels that are not UTF-8 compare by their bytes.
   const first = await inspect("label-a.bin", dump(labelBytes([0xff, 0x01])));
   const second = await inspect("label-b.bin", dump(labelBytes([0xfe, 0x01])));
-  expect(occurrence(first, "partitions/0.bin").format_metadata).toMatchObject({
-    label: null,
-    label_hex: "ff01",
-  });
+  expect(occurrenceAt(first, "partitions/0.bin").format_metadata).toMatchObject(
+    {
+      label: null,
+      label_hex: "ff01",
+    },
+  );
   expect(changedPaths(await compare(first, second))).toEqual([
     "partition-table.bin",
     "partitions/0.bin",
   ]);
 
-  // Equal declarations leave every partition unchanged.
   const same = await compare(
     left,
     await inspect("copy.bin", dump(partitionTable(TWO_OTA_PARTITIONS))),
@@ -146,14 +122,11 @@ it("reports an ESP partition whose declaration alone changed", async () => {
 it("classifies every partition of two dumps that end inside their last partition", async () => {
   const { inspect, compare } = await comparisonSession();
   const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
-  // The same app with its DRAM segment loading 8 KiB higher.
   const moved = espImage({
     segments: ESP32C3_APP_SEGMENTS.map((segment, index) =>
       index === 1 ? { ...segment, address: segment.address + 0x2000 } : segment,
     ),
   });
-  // Like esptool merge-bin: the file ends after the last part written, here
-  // inside ota_0, and ota_1 lies past its end.
   const mergeBin = (factory: Buffer) =>
     flashImage(0x2_0000 + app.length, [
       BOOTLOADER,
@@ -165,23 +138,19 @@ it("classifies every partition of two dumps that end inside their last partition
   const right = await inspect("right.bin", mergeBin(moved));
   const inventory = artifactInventoryResultSchema.parse(left.normalized_result);
   expect(inventory.coverage.status).toBe("complete");
-  expect(occurrence(left, "partitions/ota_0.bin").limitations).toEqual([
+  expect(occurrenceAt(left, "partitions/ota_0.bin").limitations).toEqual([
     `partitions/ota_0.bin is truncated: the dump holds ${String(app.length)} of its 65536 bytes.`,
   ]);
 
   const result = await compare(left, right);
   expect(result.status).toBe("changed");
   expect(changedPaths(result)).toEqual(["partitions/factory.bin"]);
-  // The bootloader, the table, nvs, otadata, phy_init, the truncated ota_0
-  // and ota_1, which neither file holds, are the same on both sides.
   expect(result.summary).toMatchObject({
     unchanged: 7,
     changed: 2,
     unknown: 0,
   });
 
-  // A full dump of the same parts holds ota_0 whole and ota_1 erased: those
-  // entries change, and no partition is added or removed.
   const full = await inspect(
     "full.bin",
     flashImage(0x4_0000, [
@@ -202,7 +171,7 @@ it("classifies every partition of two dumps that end inside their last partition
     ["partitions/ota_0.bin", "changed"],
     ["partitions/ota_1.bin", "changed"],
   ]);
-  expect(occurrence(left, "partitions/ota_1.bin").limitations).toEqual([
+  expect(occurrenceAt(left, "partitions/ota_1.bin").limitations).toEqual([
     expect.stringMatching(/partitions\/ota_1\.bin.*outside.*65536/iu),
   ]);
 });

@@ -1,5 +1,9 @@
-import { registerMcpClientOnHost } from "../../tests/fixtures/mcpRegistration.js";
-import { chmod, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  globalClient,
+  registerMcpClientOnHost,
+  registrationSettingsFixture,
+} from "../../tests/fixtures/mcpRegistration.js";
+import { chmod, readFile, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,11 +12,7 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { registerMcpClient } from "./McpClientRegistration.js";
 import { parseGooseConfigurationYaml } from "./GooseConfigurationYaml.js";
-import { clientConfigurationRecordSchema } from "./ClientConfigurationDocument.js";
-import {
-  mcpClientRegistrationProfile,
-  type McpRegistrationClient,
-} from "./McpRegistrationCatalog.js";
+import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 
 let resources: ArtifactResourceScope;
 beforeEach(() => {
@@ -25,24 +25,7 @@ const launcher = {
   command: "/fixture/server path",
   args: ["", "a'b", "--mcp"],
 };
-const clientFor = (
-  path: string,
-  format: McpRegistrationClient["format"],
-  id: McpRegistrationClient["id"],
-): McpRegistrationClient => ({
-  id,
-  displayName: id,
-  registrationProfile: mcpClientRegistrationProfile(id),
-  configPath: path,
-  format,
-  scope: "global",
-});
-const settingsFixture = async (original: string) => {
-  const directory = await createTestTempDirectory("rea-native-registration-");
-  const path = join(directory, "settings.json");
-  await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-native-registration-");
 
 it.each([
   {
@@ -97,7 +80,7 @@ it.each([
   async ({ format, id, text, expected }) => {
     const { path } = await settingsFixture(text);
     const result = await registerMcpClientOnHost(
-      clientFor(path, format, id),
+      globalClient(path, format, id),
       launcher,
       undefined,
       resources,
@@ -121,44 +104,47 @@ it.each([
   },
 );
 
-it("secures fx permissions on owned directory and staged file, including a semantic no-op", async () => {
-  const { path, directory } = await settingsFixture(
-    '{"mcp":{"rea":{"type":"local","command":["/fixture/server path","","a\'b","--mcp"],"enabled":true}}}',
-  );
-  await chmod(directory, 0o755);
-  await chmod(path, 0o644);
-  const client = {
-    ...clientFor(path, "fx", "fx"),
-    privateProfile: { home: tmpdir() },
-  } as const;
-  const result = await registerMcpClientOnHost(
-    client,
-    launcher,
-    undefined,
-    resources,
-  );
-  expect(result).toMatchObject({
-    ok: true,
-    value: {
-      status: "configured",
-      permissions: {
-        kind: "verified_posix_modes",
-        directoryMode: 0o700,
-        fileMode: 0o600,
+it.skipIf(process.platform === "win32")(
+  "secures fx permissions on owned directory and staged file, including a semantic no-op",
+  async () => {
+    const { path, directory } = await settingsFixture(
+      '{"mcp":{"rea":{"type":"local","command":["/fixture/server path","","a\'b","--mcp"],"enabled":true}}}',
+    );
+    await chmod(directory, 0o755);
+    await chmod(path, 0o644);
+    const client = {
+      ...globalClient(path, "fx", "fx"),
+      privateProfile: { home: tmpdir() },
+    } as const;
+    const result = await registerMcpClientOnHost(
+      client,
+      launcher,
+      undefined,
+      resources,
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        status: "configured",
+        permissions: {
+          kind: "verified_posix_modes",
+          directoryMode: 0o700,
+          fileMode: 0o600,
+        },
       },
-    },
-  });
-  expect((await stat(directory)).mode & 0o777).toBe(0o700);
-  expect((await stat(path)).mode & 0o777).toBe(0o600);
-  const before = await stat(path);
-  expect(
-    await registerMcpClientOnHost(client, launcher, undefined, resources),
-  ).toMatchObject({
-    ok: true,
-    value: { status: "unchanged" },
-  });
-  expect((await stat(path)).ino).toBe(before.ino);
-});
+    });
+    expect((await stat(directory)).mode & 0o777).toBe(0o700);
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    const before = await stat(path);
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({
+      ok: true,
+      value: { status: "unchanged" },
+    });
+    expect((await stat(path)).ino).toBe(before.ino);
+  },
+);
 
 it.each([
   {
@@ -182,12 +168,17 @@ it.each([
     text: '{"mcp":{"rea":{"type":"local","command":["old"],"enabled":false,"environment":{"KEEP":"1"}},"servers":{"peer":{"type":"local","command":["peer"]}}}}',
     native: true,
   },
+  {
+    name: "V1 disabled fallback migrated into native V2",
+    text: '{"mcp":{"rea":{"type":"local","command":["old"],"disabled":true,"environment":{"KEEP":"1"}},"servers":{"peer":{"type":"local","command":["peer"]}}}}',
+    native: true,
+  },
 ])(
   "retains OpenCode activation policy from $name",
   async ({ text, native, ...control }) => {
     const { path } = await settingsFixture(text);
     const result = await registerMcpClientOnHost(
-      clientFor(path, "opencode", "opencode"),
+      globalClient(path, "opencode", "opencode"),
       launcher,
       undefined,
       resources,
@@ -231,7 +222,7 @@ it.each([
     );
     expect(
       await registerMcpClientOnHost(
-        clientFor(path, "goose", "goose"),
+        globalClient(path, "goose", "goose"),
         launcher,
         undefined,
         resources,
@@ -260,7 +251,7 @@ it.runIf(process.platform === "win32")(
   async () => {
     const { path } = await settingsFixture("{}");
     const client = {
-      ...clientFor(path, "fx", "fx"),
+      ...globalClient(path, "fx", "fx"),
       privateProfile: { home: tmpdir() },
     } as const;
     const result = await registerMcpClientOnHost(
@@ -281,7 +272,7 @@ it.runIf(process.platform === "win32")(
       },
     });
     const published = await readFile(path, "utf8");
-    expect(JSON.parse(published).mcp.rea.command).toEqual([
+    expect(JSON.parse(published).mcpServers.rea.command).toEqual([
       launcher.command,
       ...launcher.args,
     ]);
@@ -308,11 +299,17 @@ it.each([
       tools: ["fixture"],
     };
     const original = `{\n// retained settings need native strict JSON\n"mcpServers":{"rea":${JSON.stringify(entry)},},\n}\n`;
-    const { path } = await settingsFixture(original);
-    const client = {
-      ...clientFor(path, format, "github-copilot-cli"),
-      scope,
-    } as const;
+    const { path, directory } = await settingsFixture(original);
+    const registration = globalClient(path, format, "github-copilot-cli");
+    const client =
+      scope === "project"
+        ? {
+            ...registration,
+            scope,
+            projectRoot: directory,
+            readOnlyConfigPaths: [],
+          }
+        : { ...registration, scope };
     const first = await registerMcpClientOnHost(
       client,
       launcher,
@@ -341,7 +338,10 @@ it.skipIf(process.platform === "win32")(
     await symlink(dirname(directory), join(links, "parent"));
     const linked = join(links, "parent", basename(directory), basename(path));
     const result = await registerMcpClientOnHost(
-      { ...clientFor(linked, "fx", "fx"), privateProfile: { home: directory } },
+      {
+        ...globalClient(linked, "fx", "fx"),
+        privateProfile: { home: directory },
+      },
       launcher,
       undefined,
       resources,
@@ -355,46 +355,47 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("retains the private directory close owner during a semantic no-op", async () => {
-  const { path } = await settingsFixture("{}");
-  const client = {
-    ...clientFor(path, "fx", "fx"),
-    privateProfile: { home: tmpdir() },
-  } as const;
-  expect(
-    await registerMcpClientOnHost(client, launcher, undefined, resources),
-  ).toMatchObject({ ok: true });
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      if ((await this.handle.stat()).isDirectory())
-        throw new Error("fixture private directory close denied");
-      return originalClose.call(this);
-    });
-  try {
-    const result = await registerMcpClientOnHost(
-      client,
-      launcher,
-      undefined,
-      resources,
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { cleanupIncomplete: true },
-    });
-    expect(resources.hasPending).toBe(true);
-    await expect(resources.close()).rejects.toBeDefined();
-    expect(resources.hasPending).toBe(true);
-  } finally {
-    close.mockRestore();
-  }
-  await resources.close();
-  expect(resources.hasPending).toBe(false);
-});
+it.skipIf(process.platform === "win32")(
+  "retains the private directory close owner during a semantic no-op",
+  async () => {
+    const { path } = await settingsFixture("{}");
+    const client = {
+      ...globalClient(path, "fx", "fx"),
+      privateProfile: { home: tmpdir() },
+    } as const;
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({ ok: true });
+    const originalClose = OwnedFileHandle.prototype.close;
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        if ((await this.handle.stat()).isDirectory())
+          throw new Error("fixture private directory close denied");
+        return originalClose.call(this);
+      });
+    try {
+      const result = await registerMcpClientOnHost(
+        client,
+        launcher,
+        undefined,
+        resources,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: { cleanupIncomplete: true },
+      });
+      expect(resources.hasPending).toBe(true);
+      await expect(resources.close()).rejects.toBeDefined();
+      expect(resources.hasPending).toBe(true);
+    } finally {
+      close.mockRestore();
+    }
+    await resources.close();
+    expect(resources.hasPending).toBe(false);
+  },
+);
 
-// Fx v0.0.16's profile reader chooses mcp over mcpServers. Its native writer
-// keeps the sole existing key, creates mcpServers, and refuses both keys.
 it.each(["mcp", "mcpServers"])(
   "preserves Fx peers and selected metadata in a sole %s profile table",
   async (key) => {
@@ -411,7 +412,7 @@ it.each(["mcp", "mcpServers"])(
     };
     const { path } = await settingsFixture(JSON.stringify(original));
     const result = await registerMcpClientOnHost(
-      clientFor(path, "fx", "fx"),
+      globalClient(path, "fx", "fx"),
       launcher,
       undefined,
       resources,
@@ -425,7 +426,6 @@ it.each(["mcp", "mcpServers"])(
         rea: { ...previous, command: [launcher.command, ...launcher.args] },
       },
     });
-    // Match the independent native reader's selected table, including its peers.
     const nativeServers = document.mcp ?? document.mcpServers;
     expect(nativeServers.peer).toEqual({ command: "peer" });
     expect(nativeServers.rea.environment).toEqual({ KEEP: "1" });
@@ -437,7 +437,7 @@ it.each(["mcp", "mcpServers"])(
     const before = await stat(path);
     expect(
       await registerMcpClientOnHost(
-        clientFor(path, "fx", "fx"),
+        globalClient(path, "fx", "fx"),
         launcher,
         undefined,
         resources,
@@ -451,7 +451,7 @@ it("creates Fx registrations in the native writer's mcpServers profile table", a
   const { path } = await settingsFixture("{}");
   expect(
     await registerMcpClientOnHost(
-      clientFor(path, "fx", "fx"),
+      globalClient(path, "fx", "fx"),
       launcher,
       undefined,
       resources,
@@ -480,7 +480,7 @@ it.each([
     const original = JSON.stringify(document);
     const { path } = await settingsFixture(original);
     const result = await registerMcpClientOnHost(
-      clientFor(path, "fx", "fx"),
+      globalClient(path, "fx", "fx"),
       launcher,
       undefined,
       resources,
@@ -508,7 +508,7 @@ it.each(["mcp", "mcpServers"])(
     };
     const original = `{\n// retained source needs strict Fx JSON\n"${key}":{"rea":${JSON.stringify(entry)},"peer":{"command":"peer"},},\n"theme":"dark",\n}\n`;
     const { path } = await settingsFixture(original);
-    const client = clientFor(path, "fx", "fx");
+    const client = globalClient(path, "fx", "fx");
     expect(
       await registerMcpClientOnHost(client, launcher, undefined, resources),
     ).toMatchObject({ ok: true, value: { status: "configured" } });

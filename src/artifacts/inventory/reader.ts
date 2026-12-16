@@ -43,7 +43,6 @@ export const createReader = (
   });
 };
 
-/** Decide traversal scope and availability once, independently of diagnostic wording. */
 export const inventoryCoverage = (
   format: ArtifactOccurrence["artifact_format"],
   reader: ArtifactReader | undefined,
@@ -67,25 +66,18 @@ export const inventoryCoverage = (
       ],
     };
   const absent = artifactFormatDescriptor(format)?.absentInventory ?? "root";
-  // dmg and pkg reach here only after classifyRootFormat matched their bytes.
-  if (absent === "platform")
+  const limitation =
+    absent === "platform"
+      ? `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`
+      : absent === "universal"
+        ? "Universal Mach-O slices require the native macOS lipo adapter."
+        : absent === "unavailable"
+          ? `${format} child inventory reader is unavailable.`
+          : undefined;
+  if (limitation !== undefined)
     return {
       coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`,
-      ],
-    };
-  if (absent === "universal")
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        "Universal Mach-O slices require the native macOS lipo adapter.",
-      ],
-    };
-  if (absent === "unavailable")
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [`${format} child inventory reader is unavailable.`],
+      limitations: [limitation],
     };
   return {
     coverage: { scope: "root", status: "complete" },

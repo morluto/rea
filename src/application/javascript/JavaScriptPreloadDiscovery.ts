@@ -6,7 +6,7 @@ import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
-import { translateArtifactFailure } from "../../resources/index.js";
+import { translateArtifactOperationFailure } from "../../resources/index.js";
 import type { JavaScriptArtifactFileSet } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptSourceAnalysisLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
@@ -15,16 +15,11 @@ import { createJavaScriptPackageTypeLookup } from "./JavaScriptArtifactAnalysis.
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
 
-/** Declared preload identities, with the discovery gaps that may hide others. */
 export interface JavaScriptPreloadDiscovery {
   readonly paths: ReadonlySet<string>;
   readonly limitations: readonly string[];
 }
 
-/** Resolve declared preload identities before choosing any .js file's loader.
- * Discovery uses the same bounded worker and path owner as normal analysis.
- * It never infers a loader from renderer API text in the selected file.
- */
 export const discoverJavaScriptPreloadPaths = async (
   fileSet: JavaScriptArtifactFileSet,
   limits: JavaScriptSourceAnalysisLimits,
@@ -73,10 +68,6 @@ export const discoverJavaScriptPreloadPaths = async (
         const { error } = result.error;
         if (signal?.aborted === true || error instanceof AnalysisCancelledError)
           throw error;
-        // Normal analysis meets the same source and owns its failure and the
-        // partial Evidence. A per-source limit only loses this source's
-        // declarations; any other failure would stop that pass here too. The
-        // gap stays reported even if normal analysis then reads the source.
         const skipped =
           error instanceof AnalysisResourceConstraintError &&
           error.reportedLimits?.parent_result_budget_exhausted !== true;
@@ -118,8 +109,6 @@ export const discoverJavaScriptPreloadPaths = async (
     outcome = { kind: "failed", cause };
     throw cause;
   } finally {
-    // The scoped port parks a healthy process; the following checkout resets
-    // its per-analysis accounting, and scope cleanup still owns failed closes.
     const cleanup = await scope.release({
       kind: "javascript-source-analysis",
       analysis: worker,
@@ -129,7 +118,7 @@ export const discoverJavaScriptPreloadPaths = async (
       if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError)
         throw analysisErrorWithCleanupFailure(
           outcome.cause,
-          translateArtifactFailure(
+          translateArtifactOperationFailure(
             "analyze_javascript_application",
             scope.cleanupFailure({ kind: "completed" }, [cleanup]),
           ),

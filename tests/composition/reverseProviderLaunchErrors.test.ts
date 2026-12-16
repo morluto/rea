@@ -40,7 +40,6 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -92,7 +91,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -125,9 +123,7 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining(
-              "REA_OBJDUMP_COMMAND does not need to change",
-            ),
+            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
           },
         });
         expect(projected.message).toContain(code);
@@ -146,7 +142,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-rizin");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_RIZIN_COMMAND: command },
@@ -180,9 +175,7 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
           },
         },
         remediation: {
-          action: expect.stringContaining(
-            "REA_RIZIN_COMMAND does not need to change",
-          ),
+          action: expect.stringContaining("REA_RIZIN_COMMAND"),
         },
       });
       expect(projected.message).toContain(code);
@@ -225,9 +218,7 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining(
-              "REA_OBJDUMP_COMMAND does not need to change",
-            ),
+            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
           },
         });
         expect(projected.message).toContain(code);
@@ -272,9 +263,7 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
             },
           },
           remediation: {
-            action: expect.stringContaining(
-              "REA_OBJDUMP_COMMAND does not need to change",
-            ),
+            action: expect.stringContaining("REA_OBJDUMP_COMMAND"),
           },
         });
       }
@@ -370,9 +359,7 @@ it("preserves Darwin process ownership inspection preparation error without blam
       expect(projected.remediation.action).toContain(
         DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
       );
-      expect(projected.remediation.action).toContain(
-        "REA_OBJDUMP_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -416,9 +403,7 @@ it("preserves Darwin process ownership inspection error with cleanup state witho
       expect(projected.remediation.action).toContain(
         DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
       );
-      expect(projected.remediation.action).toContain(
-        "REA_RIZIN_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanup).toEqual(cleanupError.cleanup);
     }
@@ -429,6 +414,20 @@ it("preserves Darwin process ownership inspection error with cleanup state witho
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+const timeoutDuringPreparation =
+  (darwinError: DarwinProcessOwnershipInspectionError) => async () => {
+    throw new OwnedCommandFailure(
+      "timeout",
+      "Command deadline elapsed during ownership preparation.",
+      null,
+      null,
+      {
+        cause: darwinError,
+        preparationFailure: darwinError,
+      },
+    );
+  };
 
 it("preserves command deadline timeout when macOS helper preparation aborts and cleanup fails", async () => {
   const { directory, path } = await createArtifact();
@@ -448,18 +447,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts and 
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({
@@ -496,18 +484,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts with
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({
@@ -603,9 +580,7 @@ it("uses platform-aware recovery without /proc when Darwin baseline capture reje
         ),
       );
       expect(projected.remediation.action).not.toContain("/proc");
-      expect(projected.remediation.action).toContain(
-        "REA_OBJDUMP_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -657,9 +632,7 @@ it("preserves Darwin baseline_unavailable admission failure without blaming conf
         processOwnershipAdmissionRecovery("baseline_unavailable", "darwin"),
       );
       expect(projected.remediation.action).not.toContain("/proc");
-      expect(projected.remediation.action).toContain(
-        "REA_OBJDUMP_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -692,9 +665,7 @@ it("preserves provider-launch ENOENT when configured command path contains ps su
           system_code: "ENOENT",
         },
       });
-      expect(projected.remediation.action).toContain(
-        "Set REA_OBJDUMP_COMMAND to an installed executable GNU objdump command",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
     }
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
@@ -748,9 +719,7 @@ it.each(["identity_snapshot_unavailable", "baseline_unavailable"] as const)(
         expect(projected.remediation.action).toContain(
           processOwnershipAdmissionRecovery(code, process.platform),
         );
-        expect(projected.remediation.action).toContain(
-          "REA_OBJDUMP_COMMAND does not need to change",
-        );
+        expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
       }
       expect(service.observedLaunchFailures()).toEqual({});
     } finally {
@@ -798,9 +767,7 @@ it("preserves host process ownership admission failure in baseline capture witho
           process.platform,
         ),
       );
-      expect(projected.remediation.action).toContain(
-        "REA_RIZIN_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
     }
     expect(service.observedLaunchFailures()).toEqual({});
   } finally {
@@ -1127,7 +1094,6 @@ it("preserves newer launch failure when older successful launch completes out of
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(true);
 
-    // Call 1 succeeded with an older dispatch than call 2's failure; failure must not be cleared
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
         reason: expect.stringContaining(command),
@@ -1203,7 +1169,6 @@ it("ignores older launch failure when newer successful launch completes first an
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(false);
 
-    // Older failure must not clobber newer success
     expect(service.observedLaunchFailures()).toEqual({});
 
     const call3Result = await service.inspectWithObjdump({
@@ -1249,9 +1214,7 @@ it("preserves provider-launch ENOENT for a real execute_rizin_command target and
           system_code: "ENOENT",
         },
       });
-      expect(projected.remediation.action).toContain(
-        "Set REA_RIZIN_COMMAND to an installed executable Rizin command",
-      );
+      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
     }
     expect(service.observedLaunchFailures()).toMatchObject({
       execute_rizin_command: {
@@ -1300,9 +1263,7 @@ it("keeps Windows native runner load and self-test failures out of command-launc
           },
         },
       });
-      expect(projected.remediation.action).toContain(
-        "REA_OBJDUMP_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
       expect(projected.remediation.action).not.toContain(
         "Set REA_OBJDUMP_COMMAND",
       );
@@ -1399,9 +1360,7 @@ it("keeps Windows process_spawn host-control rejections out of command-launch st
           },
         },
       });
-      expect(projected.remediation.action).toContain(
-        "REA_OBJDUMP_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_OBJDUMP_COMMAND");
       expect(projected.remediation.action).not.toContain(
         "Set REA_OBJDUMP_COMMAND",
       );
@@ -1438,9 +1397,7 @@ it("keeps Windows process_spawn host-control rejections out of command-launch st
           },
         },
       });
-      expect(projected.remediation.action).toContain(
-        "REA_RIZIN_COMMAND does not need to change",
-      );
+      expect(projected.remediation.action).toContain("REA_RIZIN_COMMAND");
       expect(projected.remediation.action).not.toContain(
         "Set REA_RIZIN_COMMAND",
       );

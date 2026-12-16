@@ -10,6 +10,7 @@ import { sourceRangesEqual } from "../../domain/javascript/javascriptStaticAnaly
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -20,7 +21,6 @@ import {
   unknownSemanticEvidence,
 } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** File-local graph state needed by return, capture, and frontier projection. */
 export interface SemanticFlowProjectionContext {
   readonly file: JavaScriptArtifactFile;
   readonly ir: JavaScriptSemanticIr;
@@ -28,6 +28,7 @@ export interface SemanticFlowProjectionContext {
   readonly moduleNode: JavaScriptSemanticGraphNode;
   readonly bindingNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly callableNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
+  readonly callableNodeId: (id: string | null) => string | null;
   readonly callSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly returnSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly readNodes: JavaScriptSemanticGraphNode[];
@@ -41,7 +42,6 @@ export interface SemanticFlowProjectionContext {
   ) => JavaScriptSemanticGraphNode | undefined;
 }
 
-/** Project result destructuring consistently for timers, child processes, and requests. */
 export const projectSemanticResultBindings = (
   context: Pick<SemanticFlowProjectionContext, "state" | "bindingNodes">,
   source: JavaScriptSemanticGraphNode | undefined,
@@ -67,31 +67,25 @@ export const projectSemanticResultBindings = (
     });
 };
 
-/** Project explicit static Promise/task ownership without runtime claims. */
 export const projectSemanticPromises = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const promiseNodes = new Map(
-    context.ir.promiseOperations.flatMap((operation) => {
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
-      const node = retainSemanticGraphNode(context.state, context.file, {
+  const promiseNodes = indexRetainedSemanticNodes(
+    context.ir.promiseOperations,
+    (operation) =>
+      retainSemanticGraphNode(context.state, context.file, {
         kind: operation.kind === "awaited-expression" ? "task" : "promise",
         roleKey: operation.promiseId,
         location: operation.location,
         label: promiseLabel(operation),
-        functionNodeId: owner?.node_id ?? null,
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
         properties: {
           method: operation.method,
           operation_kind: operation.kind,
           ownership: operation.ownership,
           source_resolution: operation.sourceResolution,
         },
-      });
-      return node === null ? [] : [[operation.promiseId, node] as const];
-    }),
+      }),
   );
   for (const operation of context.ir.promiseOperations) {
     const promise = promiseNodes.get(operation.promiseId);
@@ -139,22 +133,14 @@ const projectPromiseSources = (
 ): void => {
   for (const sourceId of operation.sourcePromiseIds) {
     const source = promiseNodes.get(sourceId);
-    if (operation.kind === "aggregate")
-      addSemanticGraphRelation(context.state, {
-        source: promise,
-        target: source,
-        relation: "aggregates",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
-    else
-      addSemanticGraphRelation(context.state, {
-        source,
-        target: promise,
-        relation: "chains",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
+    const aggregate = operation.kind === "aggregate";
+    addSemanticGraphRelation(context.state, {
+      source: aggregate ? promise : source,
+      target: aggregate ? source : promise,
+      relation: aggregate ? "aggregates" : "chains",
+      resolution:
+        operation.sourceResolution === "complete" ? "resolved" : "candidate",
+    });
   }
 };
 
@@ -167,40 +153,27 @@ const projectPromiseOwnership = (
     operation.ownerCallableId === null
       ? context.moduleNode
       : context.callableNodes.get(operation.ownerCallableId);
-  if (operation.ownership === "awaited")
+  const { ownership } = operation;
+  if (ownership === "awaited" || ownership === "detached")
     addSemanticGraphRelation(context.state, {
       source: owner,
       target: promise,
-      relation: "awaits",
+      relation: ownership === "awaited" ? "awaits" : "detaches-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "assigned")
+  else if (ownership === "assigned" || ownership === "returned") {
+    const assigned = ownership === "assigned";
+    const id = assigned ? operation.ownerBindingId : operation.returnSiteId;
     addSemanticGraphRelation(context.state, {
       source:
-        operation.ownerBindingId === null
+        id === null
           ? undefined
-          : context.bindingNodes.get(operation.ownerBindingId),
+          : (assigned ? context.bindingNodes : context.returnSiteNodes).get(id),
       target: promise,
-      relation: "owns",
+      relation: assigned ? "owns" : "returns-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "returned")
-    addSemanticGraphRelation(context.state, {
-      source:
-        operation.returnSiteId === null
-          ? undefined
-          : context.returnSiteNodes.get(operation.returnSiteId),
-      target: promise,
-      relation: "returns-task",
-      resolution: "resolved",
-    });
-  else if (operation.ownership === "detached")
-    addSemanticGraphRelation(context.state, {
-      source: owner,
-      target: promise,
-      relation: "detaches-task",
-      resolution: "resolved",
-    });
+  }
 };
 
 const addPromiseUnknown = (
@@ -231,11 +204,6 @@ interface ObjectReadIndex {
 
 const objectReadIndexes = new WeakMap<JavaScriptSemanticIr, ObjectReadIndex>();
 
-/**
- * The object projection owns a member read's occurrence. Index it once per
- * file so return and argument flow can connect that expression without
- * scanning every property read again.
- */
 const objectReadOccurrences = (
   context: SemanticFlowProjectionContext,
 ): ReadonlyMap<string, JavaScriptSemanticGraphNode> => {
@@ -263,7 +231,6 @@ const objectReadOccurrences = (
   return nodes;
 };
 
-/** Return the retained read occurrence for one unwrapped member expression. */
 export const semanticObjectReadOccurrence = (
   context: SemanticFlowProjectionContext,
   location: JavaScriptSourceRange | null,
@@ -272,7 +239,6 @@ export const semanticObjectReadOccurrence = (
     ? undefined
     : objectReadOccurrences(context).get(javascriptSourceRangeKey(location));
 
-/** Link direct return expressions to their retained semantic references. */
 export const projectSemanticReturnValues = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -284,12 +250,13 @@ export const projectSemanticReturnValues = (
   for (const callable of context.ir.callables)
     for (const site of callable.returnSites) {
       const returnNode = context.returnSiteNodes.get(site.returnSiteId);
+      const valueLocation = site.valueExpressionLocation ?? site.location;
       const references =
         site.valueExpressionLocation !== null &&
         expressions.has(javascriptSourceRangeKey(site.valueExpressionLocation))
           ? []
           : context
-              .referenceNodesWithin(site.location)
+              .referenceNodesWithin(valueLocation)
               .filter(
                 (reference) =>
                   reference.function_node_id === returnNode?.function_node_id,
@@ -320,7 +287,6 @@ export const projectSemanticReturnValues = (
     }
 };
 
-/** Link each captured binding to the callable at the exact reference site. */
 export const projectSemanticClosureCaptures = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -337,13 +303,11 @@ export const projectSemanticClosureCaptures = (
     });
 };
 
-/** Retain bounded unresolved dynamic-call, dynamic-property and dynamic-scope frontiers. */
 export function* projectSemanticFrontiers(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
   for (const [index, frontier] of context.ir.frontiers.entries()) {
     if (index % 64 === 0) yield;
-    // Dynamic environments leave identifier reads and writes unresolved.
     const family =
       frontier.kind === "dynamic-call"
         ? "call-flow"
@@ -358,10 +322,8 @@ export function* projectSemanticFrontiers(
           : (["reads-property", "writes-property"] as const);
     addSemanticGraphUnknown(context.state, {
       node_id:
-        frontier.callableId === null
-          ? context.moduleNode.node_id
-          : (context.callableNodes.get(frontier.callableId)?.node_id ??
-            context.moduleNode.node_id),
+        context.callableNodeId(frontier.callableId) ??
+        context.moduleNode.node_id,
       family,
       relation_kinds: [...relationKinds],
       reason: frontier.kind,

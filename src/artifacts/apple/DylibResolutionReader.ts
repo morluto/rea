@@ -1,3 +1,5 @@
+import { compareUtf16Strings as compare } from "../../domain/canonicalOrdering.js";
+import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BigIntStats } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
@@ -24,6 +26,7 @@ import {
   assertArtifactReadActive,
   targetDigestChangedFailure,
   DirectoryArtifactReader,
+  unsupportedArtifact,
 } from "../../resources/index.js";
 import { ArtifactTraversalObservation } from "../ArtifactTraversalObservation.js";
 import { consumeWithOrderedReads } from "../OrderedReads.js";
@@ -33,12 +36,9 @@ import {
 } from "./DylibFileAccess.js";
 
 const OPERATION = "trace_dylib_resolution";
-// Resolution reads paths on this host's filesystem.
 const WINDOWS = HOST_PLATFORM.platform === "win32";
-/** Concurrent four-byte magic reads while enumerating bundle roots. */
 const MAGIC_READ_CONCURRENCY = 8;
 
-/** Lazily probed, symlink-preserving view of one analyzed directory. */
 class FilesystemTreeView implements DylibTreeView {
   readonly #entries = new Map<string, Promise<DylibTreeEntry | undefined>>();
   readonly #images = new Map<string, Promise<MachoImageFacts>>();
@@ -81,16 +81,16 @@ class FilesystemTreeView implements DylibTreeView {
     return pending;
   }
 
-  /** Identity of the file whose header bytes `image()` parsed. */
+  seedImage(path: string, facts: MachoImageFacts, identity: BigIntStats): void {
+    if (this.#images.has(path)) return;
+    this.#images.set(path, Promise.resolve(facts));
+    this.#identities.set(path, identity);
+  }
+
   identity(path: string): BigIntStats | undefined {
     return this.#identities.get(path);
   }
 
-  /**
-   * Host path of a root-relative dyld path. The resolver passes only plain
-   * components, so a path that lands outside the root is a reader defect and
-   * is refused before any file is opened.
-   */
   hostPath(path: string): string {
     const absolute = join(this.root, path);
     const inside = relative(this.root, absolute);
@@ -110,8 +110,6 @@ class FilesystemTreeView implements DylibTreeView {
 
   async #readEntry(path: string): Promise<DylibTreeEntry | undefined> {
     assertArtifactReadActive(this.signal);
-    // A dyld path component is a POSIX name. Windows reads `\` as a separator
-    // and `:` as a stream delimiter, so no file in this tree has that name.
     if (WINDOWS && /[\\:]/u.test(path)) return undefined;
     const absolute = this.hostPath(path);
     try {
@@ -123,7 +121,6 @@ class FilesystemTreeView implements DylibTreeView {
         if (observed.text === null)
           return { kind: "symlink", target: null, targetHex: observed.hex };
         const target = observed.text;
-        // Windows link text separates components with `\`.
         return {
           kind: "symlink",
           target: WINDOWS ? target.replaceAll("\\", "/") : target,
@@ -132,13 +129,12 @@ class FilesystemTreeView implements DylibTreeView {
       if (metadata.isDirectory()) return { kind: "directory" };
       return metadata.isFile() ? { kind: "file" } : undefined;
     } catch (cause: unknown) {
-      if (missing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
   }
 }
 
-/** Resolve dyld load paths for the active Mach-O or every executable in its bundle. */
 export const traceDylibResolution = async (options: {
   readonly rootPath: string;
   readonly targetPath: string;
@@ -158,8 +154,6 @@ export const traceDylibResolution = async (options: {
     );
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   return await resources.run(async () => {
-    // Canonicalization is inside the translated region: a revoked permission
-    // keeps its reason and path.
     let root = options.rootPath;
     try {
       assertArtifactReadActive(options.signal);
@@ -199,7 +193,6 @@ export const traceDylibResolution = async (options: {
           : { architecture: parsed.data.architecture }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
-      // Each digest must describe the same file whose headers were parsed.
       const digests = new Map<string, string>();
       for (const { path } of trace.images)
         digests.set(
@@ -231,11 +224,6 @@ export const traceDylibResolution = async (options: {
   });
 };
 
-/**
- * Every Mach-O in the bundle with an executable slice is its own process root.
- * Mach-O files that do not parse are returned separately: whether they are
- * executables is unknown, so they make coverage partial instead of vanishing.
- */
 const executableRoots = async (
   root: string,
   view: FilesystemTreeView,
@@ -252,8 +240,6 @@ const executableRoots = async (
   const traversal = new ArtifactTraversalObservation();
   let symlinks = 0;
   let firstSymlink: string | undefined;
-  // Bundles hold tens of thousands of files and few Mach-O images, so the
-  // magic reads overlap the walk while results are classified in walk order.
   const reader = new DirectoryArtifactReader(root);
   let outcome:
     | { readonly kind: "completed" }
@@ -265,21 +251,19 @@ const executableRoots = async (
       traversal.entries(reader, signal),
       MAGIC_READ_CONCURRENCY,
       (entry) => {
-        // The ordered-read owner skips consume() when read() returns undefined.
-        // Discovery facts for skipped entries belong at this selection boundary.
         if (entry.kind === "symlink") {
           symlinks += 1;
           firstSymlink ??= entry.path;
         }
         return entry.kind === "file"
-          ? files.startsWithMachoMagic(entry)
+          ? files.readMachoIfMagic(entry)
           : undefined;
       },
-      async (entry, macho) => {
-        if (!macho) return;
-        const facts = await view.image(entry.path);
-        if (facts.status === "malformed" || facts.status === "unsupported")
-          unclassified.push(entry.path);
+      async (entry, observed) => {
+        if (observed === undefined) return;
+        view.seedImage(entry.path, observed.facts, observed.identity);
+        const { facts } = observed;
+        if (facts.status === "failed") unclassified.push(entry.path);
         else if (
           facts.status === "parsed" &&
           machoImageSlices(facts).some(
@@ -315,31 +299,24 @@ const executableRoots = async (
   };
 };
 
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-/**
- * Resolve each root segment by segment, as dependency candidates are, so a
- * symlink in an intermediate directory cannot lead outside the analyzed root.
- * A root the caller selected that fails is an input error on that root; a
- * root REA derived itself keeps reporting an artifact failure.
- */
 const requireMachoRoots = async (
   view: FilesystemTreeView,
   roots: readonly string[],
   callerSelected: boolean,
 ): Promise<string[]> => {
-  const resolved: string[] = [];
+  const resolved = new Set<string>();
   for (const [index, path] of roots.entries()) {
     const reject = (
-      reason: "path" | "format",
+      reason: "path" | "unsupported",
       message: string,
     ): AnalysisInputError | ArtifactReaderFailure =>
       callerSelected
         ? new AnalysisInputError(OPERATION, undefined, [
             { path: ["roots", index], reason: "invalid_value", message },
           ])
-        : new ArtifactReaderFailure(reason, message);
+        : reason === "unsupported"
+          ? unsupportedArtifact("macho", message)
+          : new ArtifactReaderFailure(reason, message);
     const lookup = await resolveTreePath(view, path);
     if (lookup.kind === "escapes")
       throw reject("path", `Root ${path} resolves outside the analyzed root`);
@@ -354,13 +331,8 @@ const requireMachoRoots = async (
         `Root ${path} is not a regular file in the analyzed root`,
       );
     if ((await view.image(lookup.path)).status === "not-mach-o")
-      throw reject("format", `Root ${path} is not a Mach-O image`);
-    if (!resolved.includes(lookup.path)) resolved.push(lookup.path);
+      throw reject("unsupported", `Root ${path} is not a Mach-O image`);
+    resolved.add(lookup.path);
   }
-  return resolved;
+  return [...resolved];
 };
-
-const missing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");

@@ -1,4 +1,4 @@
-/** Synthetic ELF and Mach-O images with known initializer slots. */
+import { name16 } from "../apple/MachoName.fixture.js";
 
 const elfIdent = (
   file: Buffer,
@@ -111,7 +111,6 @@ const cStringTable = (
   return { bytes: Buffer.concat(parts), offsets };
 };
 
-/** Linked ELF64 with two unmapped targets beside a one-byte mapped constructor. */
 export const elfUnmappedInitializerTargets = (
   options: { readonly type?: 2 | 3; readonly metadataAllocated?: boolean } = {},
 ): Buffer => {
@@ -155,11 +154,10 @@ export const elfUnmappedInitializerTargets = (
   return file;
 };
 
-/**
- * ELF64 PIE: DT_INIT, RELATIVE init_array, one import, one RELR fini slot.
- * `needed` prepends that many DT_NEEDED entries, which repeat by design.
- */
-export const elf64PieInitializers = (needed = 0): Buffer => {
+export const elf64PieInitializers = (
+  needed = 0,
+  relrTags: "standard" | "android" = "standard",
+): Buffer => {
   const file = Buffer.alloc(0xc00);
   const dynstr = cStringTable(["imp_init"]);
   const strtab = cStringTable(["ctor_a", "ctor_b", "fini_fn"]);
@@ -186,7 +184,7 @@ export const elf64PieInitializers = (needed = 0): Buffer => {
   file.writeUInt16LE(12, 60);
   file.writeUInt16LE(11, 62);
   phdr64(file, 64, 1, 7, 0, 0, file.length);
-  phdr64(file, 120, 2, 6, 0x300, 0x300, (19 + needed) * 16);
+  phdr64(file, 120, 2, 6, 0x300, 0x300, (20 + needed) * 16);
   file.writeBigUInt64LE(0x120n, 0x220);
   file.writeBigUInt64LE(0x100n, 0x240);
   [
@@ -202,15 +200,19 @@ export const elf64PieInitializers = (needed = 0): Buffer => {
     [7, 0x480],
     [8, 96],
     [9, 24],
-    [36, 0x500],
-    [35, 8],
-    [37, 8],
+    [relrTags === "android" ? 0x6fffe000 : 36, 0x500],
+    [relrTags === "android" ? 0x6fffe001 : 35, 8],
+    [relrTags === "android" ? 0x6fffe003 : 37, 8],
     [6, 0x520],
     [5, 0x560],
     [10, dynstr.bytes.length],
     [11, 24],
+    [4, 0x780],
     [0, 0],
   ].forEach(([tag, value], index) => dyn64(file, index, tag ?? 0, value ?? 0));
+  [1, 2, 1, 0, 0].forEach((value, index) =>
+    file.writeUInt32LE(value, 0x780 + index * 4),
+  );
   rela64(file, 0x480, 0, 0, 0, 0);
   rela64(file, 0x498, 0x200, 0, 8, 0x100);
   rela64(file, 0x4b0, 0x208, 0, 8, 0x110);
@@ -228,7 +230,7 @@ export const elf64PieInitializers = (needed = 0): Buffer => {
   shdr64(file, 2, 0x800, name(1), 16, 2, 0x240, 0x240, 8);
   shdr64(file, 3, 0x800, name(2), 14, 2, 0x200, 0x200, 24);
   shdr64(file, 4, 0x800, name(3), 15, 2, 0x220, 0x220, 8);
-  shdr64(file, 5, 0x800, name(4), 6, 2, 0x300, 0x300, 19 * 16);
+  shdr64(file, 5, 0x800, name(4), 6, 2, 0x300, 0x300, 20 * 16);
   shdr64(file, 6, 0x800, name(5), 4, 2, 0x480, 0x480, 96, 7, 24);
   shdr64(file, 7, 0x800, name(6), 11, 2, 0x520, 0x520, 48, 8, 24);
   shdr64(file, 8, 0x800, name(7), 3, 2, 0x560, 0x560, dynstr.bytes.length);
@@ -238,16 +240,13 @@ export const elf64PieInitializers = (needed = 0): Buffer => {
   return file;
 };
 
-/** Two initializer addresses share source bytes; only the original has a section RELA write. */
 export const elf64AliasedInitializers = (): Buffer => {
   const file = elf64PieInitializers();
   file.writeUInt16LE(3, 56);
   phdr64(file, 176, 1, 6, 0x200, 0x1200, 24);
-  // Observe both mappings through independent dynamic array declarations.
   dyn64(file, 2, 25, 0x1200);
   dyn64(file, 3, 27, 8);
   dyn64(file, 6, 32, 0x200);
-  // Exercise the allocated section-relocation fallback rather than DT_RELA.
   for (let index = 8; index <= 10; index++)
     dyn64(file, index, 0x70000000 + index, 0);
   return file;
@@ -296,7 +295,6 @@ const shdr32 = (
   file.writeUInt32LE(entsize, at + 36);
 };
 
-/** ELF32 image whose one init_array slot is an in-place R_386_RELATIVE addend. */
 export const elf32RelativeInitializers = (): Buffer => {
   const file = Buffer.alloc(0x480);
   const strtab = cStringTable(["ctor"]);
@@ -344,11 +342,6 @@ export const elf32RelativeInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * ET_REL object: every section starts at address 0. `.ctors` holds sentinel -1,
- * one R_X86_64_64 slot against `ctor`, and sentinel 0. `.init_array` holds one
- * slot against the `.text` section symbol plus addend 8, where `init_b` lives.
- */
 export const elfRelocatableCtors = (): Buffer => {
   const file = Buffer.alloc(0x740);
   const strtab = cStringTable(["ctor", "init_b"]);
@@ -388,10 +381,37 @@ export const elfRelocatableCtors = (): Buffer => {
   return file;
 };
 
-const name16 = (text: string): Buffer => {
-  const bytes = Buffer.alloc(16);
-  bytes.write(text, 0, "utf8");
-  return bytes;
+export const elfMips64RelocatableInitializer = (relocated = true): Buffer => {
+  const file = Buffer.alloc(0x4c0);
+  const names = cStringTable([
+    ".text",
+    ".init_array",
+    ".rela.init_array",
+    ".symtab",
+    ".strtab",
+    ".shstrtab",
+  ]);
+  elfIdent(file, 64, 1, 8);
+  file.writeUInt32LE(0x60000000, 48);
+  file.writeBigUInt64LE(0x300n, 40);
+  file.writeUInt16LE(64, 52);
+  file.writeUInt16LE(64, 58);
+  file.writeUInt16LE(7, 60);
+  file.writeUInt16LE(6, 62);
+  file.writeBigUInt64LE(0xfeedn, 0x88);
+  file[0x9f] = 18;
+  file.writeBigInt64LE(0x1234n, 0xa0);
+  sym64(file, 0xd8, 0, 3, 1, 0);
+  names.bytes.copy(file, 0x110);
+  const name = (index: number): number => names.offsets[index] ?? 0;
+  shdr64(file, 1, 0x300, name(0), 1, 6, 0, 0x80, 8);
+  shdr64(file, 2, 0x300, name(1), 14, 3, 0, 0x88, 8);
+  if (relocated)
+    shdr64(file, 3, 0x300, name(2), 4, 0x40, 0, 0x90, 24, 4, 24, 2);
+  shdr64(file, 4, 0x300, name(3), 2, 0, 0, 0xc0, 48, 5, 24, 2);
+  shdr64(file, 5, 0x300, name(4), 3, 0, 0, 0x100, 2);
+  shdr64(file, 6, 0x300, name(5), 3, 0, 0, 0x110, names.bytes.length);
+  return file;
 };
 
 const segment64 = (
@@ -435,7 +455,6 @@ const section64 = (
   file.writeUInt32LE(flags, at + 64);
 };
 
-/** Little-endian arm64 image with one chained initializer, one offset, one raw terminator. */
 export const machoArm64Initializers = (): Buffer => {
   const file = Buffer.alloc(0x8000);
   const base = 0x100000000n;
@@ -519,7 +538,6 @@ export const machoArm64Initializers = (): Buffer => {
   return file;
 };
 
-/** Universal Mach-O whose arm64 slice is `machoArm64Initializers`. */
 export const machoArm64FatInitializers = (): Buffer => {
   const thin = machoArm64Initializers();
   const file = Buffer.alloc(0x1000 + thin.length);
@@ -534,22 +552,15 @@ export const machoArm64FatInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * The arm64 image with LC_DYLD_INFO_ONLY in place of chained fixups: a legacy
- * rebase opcode covers the `__mod_init_func` slot, which stores its target.
- */
 export const machoArm64LegacyRebaseInitializers = (): Buffer => {
   const file = machoArm64Initializers();
-  // Turn LC_DYLD_CHAINED_FIXUPS into a 16-byte LC_SOURCE_VERSION.
   file.writeUInt32LE(0x2a, 496);
   file.writeBigUInt64LE(0n, 504);
-  // Append LC_DYLD_INFO_ONLY after LC_SYMTAB.
   file.writeUInt32LE(5, 16);
   file.writeUInt32LE(504 + 48, 20);
   file.writeUInt32LE(0x80000022, 536);
   file.writeUInt32LE(48, 540);
   file.writeUInt32LE(0x3300, 544);
-  // SET_TYPE_IMM(pointer), SET_SEGMENT_AND_OFFSET_ULEB(__DATA, 0), DO_REBASE_IMM_TIMES(1), DONE.
   const rebase = Buffer.from([0x11, 0x21, 0x00, 0x51, 0x00]);
   file.writeUInt32LE(rebase.length, 548);
   rebase.copy(file, 0x3300);
@@ -557,11 +568,6 @@ export const machoArm64LegacyRebaseInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * i386 MH_EXECUTE with one `__mod_init_func` slot storing `_init` and an
- * LC_DYLD_INFO_ONLY whose bind stream has `bindSize` bytes. 32-bit images have
- * no fixup decoder here.
- */
 export const macho32Initializers = (bindSize: number): Buffer => {
   const file = Buffer.alloc(0x2000);
   file.writeUInt32LE(0xfeedface, 0);
@@ -629,12 +635,6 @@ export const macho32Initializers = (bindSize: number): Buffer => {
   return file;
 };
 
-/**
- * x86-64 MH_OBJECT: `_before` at 0x0 and `_startup` at 0x10 in `__text`. The
- * first `__mod_init_func` slot stores 0 under an external
- * X86_64_RELOC_UNSIGNED against `_startup`; the second stores 0 under a
- * section-ordinal entry, so its stored address names `_before`.
- */
 export const machoX8664ObjectInitializers = (): Buffer => {
   const file = Buffer.alloc(0x300);
   file.writeUInt32LE(0xfeedfacf, 0);
@@ -648,10 +648,8 @@ export const machoX8664ObjectInitializers = (): Buffer => {
   section64(file, 184, "__mod_init_func", "__DATA", 0x20n, 16, 0x220, 0x9);
   file.writeUInt32LE(0x240, 184 + 56);
   file.writeUInt32LE(2, 184 + 60);
-  // r_address 0, r_symbolnum 1 (_startup), r_length 3, r_extern 1, UNSIGNED.
   file.writeUInt32LE(0, 0x240);
   file.writeUInt32LE(1 | (3 << 25) | (1 << 27), 0x244);
-  // r_address 8, r_symbolnum 1 (section __text), r_length 3, r_extern 0.
   file.writeUInt32LE(8, 0x248);
   file.writeUInt32LE(1 | (3 << 25), 0x24c);
   file.writeUInt32LE(0x2, 264);
@@ -673,7 +671,37 @@ export const machoX8664ObjectInitializers = (): Buffer => {
   return file;
 };
 
-/** Sparse bind runs bracket the initializer slots without binding any of them. */
+export const machoIndirectInitializerGolden = (): Buffer =>
+  Buffer.from(
+    "z/rt/gcAAAEDAAAAAQAAAAMAAABQAQAAAAAAAAAAAAAZAAAA6AAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+      "AAAAAAAAABgAAAAAAAAAcAEAAAAAAAAYAAAAAAAAAAcAAAAHAAAAAgAAAAAAAABfX3RleHQAAAAA" +
+      "AAAAAAAAX19URVhUAAAAAAAAAAAAAAAAAAAAAAAACQAAAAAAAABwAQAAAAAAAAAAAAAAAAAAAAQA" +
+      "gAAAAAAAAAAAAAAAAF9fbW9kX2luaXRfZnVuYwBfX0RBVEEAAAAAAAAAAAAAEAAAAAAAAAAIAAAA" +
+      "AAAAAIABAAADAAAAiAEAAAEAAAAJAAAAAAAAAAAAAAAAAAAAAgAAABgAAACQAQAAAgAAALABAAAY" +
+      "AAAACwAAAFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACQkJCQkJCQkMMAAAAAAAAACAAAAAAAAAAAAAAAAQAA" +
+      "BgEAAAALAAAACAAAAAAAAAAIAAAAAQAAAAAAAAAAAAAAAF9hbGlhcwBfZXh0ZXJuYWwAAAAAAAAA",
+    "base64",
+  );
+
+export const machoInitializerSymbolKinds = (type: number): Buffer => {
+  const file = Buffer.alloc(0x400);
+  machoX8664ObjectInitializers().copy(file);
+  file.writeBigUInt64LE(0x10n, 0x228);
+  file.writeUInt8(type | 1, 0x254);
+  file.writeUInt8(type === 0x0e ? 1 : 0, 0x255);
+  file.writeBigUInt64LE(0x10n, 0x258);
+  file.writeUInt32LE(0x20, 0x260);
+  const strings = Buffer.alloc(0x30);
+  strings.write("_alias", 1);
+  strings.write("_external", 0x10);
+  strings.write("_startup", 0x20);
+  file.writeUInt32LE(0x300, 280);
+  file.writeUInt32LE(strings.length, 284);
+  strings.copy(file, 0x300);
+  return file;
+};
+
 export const machoSparseBindInitializers = (count: number): Buffer => {
   const uleb = (value: number): Buffer => {
     let n = BigInt(value);

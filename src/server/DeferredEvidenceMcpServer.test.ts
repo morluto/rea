@@ -1,10 +1,26 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import type { Tool, ServerContext } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import { REA_MCP_META_KEY } from "../contracts/toolContractTypes.js";
+import { presentAdvertisedOutputSchema } from "../contracts/compactOutputSchema.js";
+import { COMPACT_OUTPUT_SCHEMA_PRESENTATION } from "../contracts/mcpSchemaPresentation.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import { DeferredEvidenceMcpServer } from "./DeferredEvidenceMcpServer.js";
+import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { waitFor } from "../../tests/support/testWait.js";
+import {
+  DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
+  parseMcpToolsListPageBudget,
+  type McpToolsListPageBudget,
+} from "../config/mcpToolsListPageBudget.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
 import {
@@ -15,6 +31,7 @@ import {
 
 const input = z.strictObject({ n: z.number().int().nonnegative().default(3) });
 const output = z.strictObject({ n: z.number().int() });
+const familyMeta = { [REA_MCP_META_KEY]: { family: "artifact" } };
 const parameters = {
   document: {
     description: "Document name",
@@ -46,8 +63,11 @@ const catalog: RecordedMcpCatalog = {
         io: "input",
       }) as Tool["inputSchema"],
       outputSchema: z.toJSONSchema(output),
+      _meta: familyMeta,
     },
   ],
+  toolFamilies: { fixture: "artifact" },
+  promptRequirements: { explain: ["fixture"] },
   evidenceReferenceAlternatives: [],
   prompts: [
     {
@@ -68,7 +88,6 @@ afterEach(async () => {
 
 const fixture = async (
   options: {
-    /** Holds deferred runtime loading after its cleanup is owned. */
     readonly startup?: PhaseGate;
     readonly analysisSettings?: AnalysisSettings;
     readonly execute?: () => Promise<void>;
@@ -77,10 +96,13 @@ const fixture = async (
     readonly invalidOutput?: boolean;
     readonly failAfterTool?: boolean;
     readonly maximumInputElements?: number;
+    readonly toolsListPageBudget?: McpToolsListPageBudget;
     readonly evidenceReferenceAlternative?: boolean;
     readonly progressive?: boolean;
     readonly unionOutput?: boolean;
     readonly mode?: "legacy" | "auto";
+    readonly outputProfile?: "compact";
+    readonly compactOutputSchema?: Record<string, unknown>;
   } = {},
 ) => {
   const calls = vi.fn<(n: number, context: ServerContext) => void>();
@@ -95,6 +117,9 @@ const fixture = async (
       ...tool,
       outputSchema: z.toJSONSchema(canonicalOutput),
     })),
+    ...(options.compactOutputSchema === undefined
+      ? {}
+      : { compactOutputSchemas: { fixture: options.compactOutputSchema } }),
   };
   const server = new DeferredEvidenceMcpServer(
     options.evidenceReferenceAlternative
@@ -106,7 +131,7 @@ const fixture = async (
       target.ownRuntimeCleanup(async () => {
         closed();
         if (options.failClose?.()) throw new Error("cleanup denied");
-        await target.closePartialRuntime();
+        await target.closeRuntimeHooks();
       });
       await options.startup?.hold();
       if (options.failLoad) throw new Error("PRIVATE startup cause");
@@ -114,7 +139,11 @@ const fixture = async (
       target.materialize(() => {
         target.registerTool(
           "fixture",
-          { inputSchema: input, outputSchema: canonicalOutput },
+          {
+            inputSchema: input,
+            outputSchema: canonicalOutput,
+            _meta: familyMeta,
+          },
           async (args, context) => {
             calls(args.n, context);
             await options.execute?.();
@@ -152,7 +181,13 @@ const fixture = async (
         );
       });
     },
-    { maximumInputElements: options.maximumInputElements },
+    {
+      maximumInputElements: options.maximumInputElements,
+      toolsListPageBudget: options.toolsListPageBudget,
+      ...(options.outputProfile === undefined
+        ? {}
+        : { outputProfile: options.outputProfile }),
+    },
   );
   const client = new Client(
     { name: "deferred-fixture-client", version: "1" },
@@ -179,6 +214,51 @@ const fixture = async (
   };
 };
 
+it("compacts live discovery output and serves the recorded compact schema", async () => {
+  const budget = parseMcpToolsListPageBudget("524288");
+  if (!budget.ok) throw budget.error;
+  const recordedOutput = {
+    type: "object",
+    properties: {
+      n: { type: "integer", description: "recorded nested guidance" },
+    },
+    required: ["n"],
+    additionalProperties: false,
+  };
+  const canonical = DISCOVER_TOOLS.outputSchema["~standard"].jsonSchema.output({
+    target: "draft-2020-12",
+  });
+  if (!isRecord(canonical)) throw new Error("discover_tools output schema");
+  expect(canonical.type).toBe("object");
+  const f = await fixture({
+    progressive: true,
+    outputProfile: "compact",
+    compactOutputSchema: recordedOutput,
+    toolsListPageBudget: budget.value,
+  });
+  expect(f.server.toolsListPageBudget.bytes).toBe(524288);
+  const discovery = (await f.client.listTools()).tools.find(
+    (tool) => tool.name === "discover_tools",
+  );
+  expect(discovery?.outputSchema).toEqual(
+    presentAdvertisedOutputSchema(
+      canonical,
+      COMPACT_OUTPUT_SCHEMA_PRESENTATION,
+    ),
+  );
+  expect(discovery?.outputSchema).not.toEqual(canonical);
+  const loaded = await f.client.callTool({
+    name: "discover_tools",
+    arguments: { names: ["fixture"] },
+  });
+  expect(loaded.isError).not.toBe(true);
+  expect(f.loads()).toBe(0);
+  expect(
+    (await f.client.listTools()).tools.find((tool) => tool.name === "fixture")
+      ?.outputSchema,
+  ).toEqual(recordedOutput);
+});
+
 it("loads cold definitions without initializing analysis and preserves canonical validation and identity", async () => {
   const f = await fixture({ progressive: true });
   const identity = f.server.catalogIdentity;
@@ -186,9 +266,9 @@ it("loads cold definitions without initializing analysis and preserves canonical
     catalog.identity.digests.combined_sha256,
   );
   expect(identity.counts.mcp_tools).toBe(2);
-  expect((await f.client.listTools()).tools.map(({ name }) => name)).toEqual([
-    "discover_tools",
-  ]);
+  const initial = (await f.client.listTools()).tools;
+  expect(initial.map(({ name }) => name)).toEqual(["discover_tools"]);
+  expect(initial[0]?._meta?.[REA_MCP_META_KEY]).toBeUndefined();
   const changed = vi.fn();
   f.client.setNotificationHandler("notifications/tools/list_changed", changed);
   const discover = () =>
@@ -197,6 +277,11 @@ it("loads cold definitions without initializing analysis and preserves canonical
       arguments: { names: ["fixture"] },
     });
   expect((await discover()).isError).not.toBe(true);
+  expect(f.loads()).toBe(0);
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.loads()).toBe(0);
   expect(changed).toHaveBeenCalledTimes(1);
   await discover();
@@ -211,12 +296,28 @@ it("loads cold definitions without initializing analysis and preserves canonical
     (await f.client.callTool({ name: "fixture", arguments: {} }))
       .structuredContent,
   ).toEqual({ n: 3 });
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.server.catalogIdentity).toEqual(identity);
   expect(changed).toHaveBeenCalledTimes(1);
   const independent = await fixture({ progressive: true });
   expect(
     (await independent.client.listTools()).tools.map(({ name }) => name),
   ).toEqual(["discover_tools"]);
+});
+
+it("honors a selected tools/list page budget instead of the default", async () => {
+  const parsed = parseMcpToolsListPageBudget("524288");
+  if (!parsed.ok) throw parsed.error;
+  const selected = await fixture({ toolsListPageBudget: parsed.value });
+  expect(selected.server.toolsListPageBudget.bytes).toBe(524288);
+  expect(selected.server.toolsListPageBudget.source).toBe("setting");
+  const baseline = await fixture();
+  expect(baseline.server.toolsListPageBudget).toEqual(
+    DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
+  );
 });
 
 it("refuses excess input before loading a deferred runtime, then admits a valid call", async () => {
@@ -270,10 +371,10 @@ it("discovers without initialization, then shares one canonical runtime and pres
   const startup = phaseGate();
   const f = await fixture({ startup });
   const before = await f.client.listTools();
-  // Listings omit the recorded output schemas (the default `off` profile).
   expect(before.tools).toEqual(
     catalog.tools.map(({ outputSchema: _output, ...tool }) => tool),
   );
+  expect(before.tools[0]?._meta).toEqual(familyMeta);
   expect((await f.client.listPrompts()).prompts).toEqual(
     catalog.prompts.map(({ parameters: _parameters, ...prompt }) => prompt),
   );
@@ -342,8 +443,6 @@ it.each(["legacy", "auto"] as const)(
       name: "fixture",
       arguments: {},
     });
-    // The handler actually returned malformed data. A server-side validation
-    // error must arrive, rather than success or only a client-validator throw.
     expect(invalid.calls).toHaveBeenCalledOnce();
     expect(rejected.isError).toBe(true);
     expect(rejected.structuredContent).toBeUndefined();
@@ -352,8 +451,9 @@ it.each(["legacy", "auto"] as const)(
   },
 );
 
-it("initializes through prompt retrieval or completion without an internal client", async () => {
+it("completes a prompt argument as the first operation", async () => {
   const f = await fixture();
+  expect(f.loads()).toBe(0);
   expect(
     (
       await f.client.complete({
@@ -362,24 +462,21 @@ it("initializes through prompt retrieval or completion without an internal clien
       })
     ).completion.values,
   ).toEqual(["Example"]);
-  expect(
-    (
-      await f.client.getPrompt({
-        name: "explain",
-        arguments: { document: "Example" },
-      })
-    ).messages[0]?.content,
-  ).toEqual({ type: "text", text: "Example" });
   expect(f.loads()).toBe(1);
 });
 
 it("retrieves a prompt as the first operation", async () => {
   const f = await fixture();
+  expect(f.loads()).toBe(0);
   const result = await f.client.getPrompt({
     name: "explain",
     arguments: { document: "Example" },
   });
   expect(result.messages).toHaveLength(1);
+  expect(result.messages[0]?.content).toEqual({
+    type: "text",
+    text: "Example",
+  });
   expect(f.loads()).toBe(1);
 });
 
@@ -398,7 +495,9 @@ it("does not execute a tool cancelled while canonical loading is pending", async
     { name: "fixture", arguments: {} },
     { signal: controller.signal },
   );
-  const rejected = expect(pending).rejects.toBeDefined();
+  const rejected = expect(pending).rejects.toMatchObject({
+    code: SdkErrorCode.RequestTimeout,
+  });
   try {
     await startup.reached(pending, "cancelled caller initialization");
     controller.abort();
@@ -491,15 +590,70 @@ it("joins late initialization during close and prevents target execution", async
   }
 });
 
+it("cancels in-flight initialization when the server closes", async () => {
+  const startupSignals: AbortSignal[] = [];
+  const server = new DeferredEvidenceMcpServer(
+    catalog,
+    new ToolResultDelivery(1024 * 1024),
+    async (_target, signal) => {
+      startupSignals.push(signal);
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+  );
+  const loading = server.ensureRuntime();
+  await waitFor(() => expect(startupSignals).toHaveLength(1));
+  await server.close();
+  await loading;
+  expect(startupSignals[0]?.aborted).toBe(true);
+  expect(startupSignals[0]?.reason).toBe(OwnerCancellation.ownerClosed);
+});
+
 it("retains failed cleanup for retry without loading a replacement runtime", async () => {
   let denied = true;
   const f = await fixture({ failClose: () => denied });
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const callResult = await f.client.callTool({
+    name: "fixture",
+    arguments: {},
+  });
+  expect(callResult.isError).not.toBe(true);
   await expect(f.server.close()).rejects.toThrow("cleanup");
   await expect(f.server.ensureRuntime()).rejects.toThrow("closed");
   denied = false;
   await f.server.close();
   expect(f.closed).toHaveBeenCalledTimes(2);
+  expect(f.loads()).toBe(1);
+});
+
+it("runs every deferred close hook and keeps failures available for retry", async () => {
+  const f = await fixture();
+  await f.server.ensureRuntime();
+  let failing = true;
+  const first = new Error("first close hook failed");
+  const second = new Error("second close hook failed");
+  const completed: string[] = [];
+  f.server.registerCloseHook(() => {
+    if (failing) throw first;
+    return Promise.resolve();
+  });
+  f.server.registerCloseHook(async () => {
+    await Promise.resolve();
+    completed.push("second");
+    if (failing) throw second;
+  });
+
+  const result: unknown = await f.server
+    .close()
+    .catch((cause: unknown) => cause);
+  failing = false;
+  await f.server.close();
+
+  expect(result).toBeInstanceOf(AggregateError);
+  expect((result as AggregateError).errors).toEqual([
+    expect.objectContaining({ errors: [first, second] }),
+  ]);
+  expect(completed).toEqual(["second", "second"]);
   expect(f.loads()).toBe(1);
 });
 
@@ -558,6 +712,22 @@ it("keeps one accepted settings snapshot through a deferred handler while the ne
     await Promise.allSettled([pending]);
   }
   expect((await pending).isError).not.toBe(true);
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const second = await f.client.callTool({ name: "fixture", arguments: {} });
+  expect(second.isError).not.toBe(true);
   expect(seen).toEqual([undefined, 33554432]);
+});
+
+it("suggests advertised deferred tools for an unknown tool call without loading the runtime", async () => {
+  const f = await fixture();
+  let message = "";
+  try {
+    await f.client.callTool({ name: "fixture-call", arguments: {} });
+    expect.unreachable("expected unknown tool call to fail");
+  } catch (error) {
+    expect(error).toMatchObject({ code: -32602 });
+    message = error instanceof Error ? error.message : String(error);
+  }
+  expect(message).toContain("Closest advertised tool: fixture.");
+  expect(f.loads()).toBe(0);
+  expect(f.calls).not.toHaveBeenCalled();
 });

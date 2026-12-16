@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { ArtifactFormatMetadata } from "../artifactFormatMetadata.js";
 import {
   espAppDescriptorSchema,
   espBootloaderDescriptorSchema,
@@ -7,27 +8,20 @@ import {
   espFlashImageMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
-  uint8,
-  uint32,
-  type ArtifactFormatMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
+import { uint8, uint32 } from "../formatMetadata/primitives.js";
 import { summarizeAndroidOtaPayload } from "./androidOtaPayloadSummary.js";
+import { summarizeAndroidVbmeta } from "./androidVbmetaSummary.js";
+import { summarizeMcuboot } from "./mcubootSummary.js";
+import { summarizeUbiImage } from "./ubiImageSummary.js";
 
 type EspFlashImageFacts = z.infer<typeof espFlashImageFactsSchema>;
 
-/**
- * One ESP image in a flash layout's summary view: what tells two app slots
- * apart, where its segments go and its integrity. The complete Evidence
- * keeps its full facts, segments and signature blocks included.
- */
 const espImageSummarySchema = z.strictObject({
   status: espFlashImageFactsSchema.shape.status,
-  /** The chip target, from the header's `chip_id`; null when unknown. */
   chip: espImageMetadataSchema.shape.chip.unwrap().shape.target.nullable(),
   entry_addr: uint32.nullable(),
-  /** The header's segment count. */
   segment_count: uint8.nullable(),
-  /** Where each segment that is mapped, loaded or unclassified goes. */
   load_ranges: z.array(
     z.strictObject({
       address: uint32,
@@ -39,7 +33,6 @@ const espImageSummarySchema = z.strictObject({
     }),
   ),
   signature_block_count: uint8,
-  /** The descriptor's identifying fields; null without one. */
   descriptor: z
     .discriminatedUnion("kind", [
       espAppDescriptorSchema.pick({
@@ -65,10 +58,6 @@ const espImageSummarySchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/**
- * An ESP flash layout's root facts in the summary view, under their own
- * kind: each nested image is a `summary` instead of its full `facts`.
- */
 export const espFlashImageSummaryMetadataSchema =
   espFlashImageMetadataSchema.extend({
     kind: z.literal("esp-flash-image-summary"),
@@ -125,36 +114,32 @@ const summarizeImage = (
   limitations: [...facts.limitations],
 });
 
-/**
- * Root facts for the summary view: compact for an ESP flash layout and an
- * Android OTA payload.
- */
+const summarizeSlot = <Slot extends { facts: EspFlashImageFacts }>({
+  facts,
+  ...slot
+}: Slot) => ({ ...slot, summary: summarizeImage(facts) });
+
 export const summaryRootMetadata = (
   metadata: ArtifactFormatMetadata,
 ):
   | ArtifactFormatMetadata
   | EspFlashImageSummaryMetadata
-  | ReturnType<typeof summarizeAndroidOtaPayload> => {
+  | ReturnType<typeof summarizeAndroidOtaPayload>
+  | ReturnType<typeof summarizeAndroidVbmeta>
+  | ReturnType<typeof summarizeMcuboot>
+  | ReturnType<typeof summarizeUbiImage> => {
   if (metadata.kind === "android-ota-payload")
     return summarizeAndroidOtaPayload(metadata);
+  if (metadata.kind === "android-vbmeta")
+    return summarizeAndroidVbmeta(metadata);
+  if (metadata.kind === "mcuboot") return summarizeMcuboot(metadata);
+  if (metadata.kind === "ubi-image") return summarizeUbiImage(metadata);
   if (metadata.kind !== "esp-flash-image") return metadata;
   const { bootloader, apps, ...rest } = metadata;
   return {
     ...rest,
     kind: "esp-flash-image-summary",
-    bootloader:
-      bootloader === null
-        ? null
-        : {
-            path: bootloader.path,
-            flash_address: bootloader.flash_address,
-            region_size: bootloader.region_size,
-            summary: summarizeImage(bootloader.facts),
-          },
-    apps: apps.map(({ path, partition_index, facts }) => ({
-      path,
-      partition_index,
-      summary: summarizeImage(facts),
-    })),
+    bootloader: bootloader === null ? null : summarizeSlot(bootloader),
+    apps: apps.map(summarizeSlot),
   };
 };

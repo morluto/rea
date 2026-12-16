@@ -12,7 +12,9 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
 import type { AndroidJniLibraries } from "./AndroidJniLibraries.js";
 import {
@@ -30,7 +32,6 @@ import {
   normalizeJadxText,
 } from "./JadxProtocol.js";
 
-/** The adapter consumes tool payloads, never provider RPC details outside this layer. */
 export interface JadxToolPort {
   listClasses(input: {
     readonly query: string;
@@ -51,7 +52,6 @@ type Engine = z.infer<
   typeof androidResultSchemas.inspect_android_package
 >["engine"];
 type ClassSummary = z.infer<typeof jadxClassSchema>;
-/** Session facts shared by every request, and the caller's optional mapping. */
 export interface JadxAnalysisContext {
   readonly loaded: z.infer<typeof jadxLoadSchema> | undefined;
   readonly engine: Engine;
@@ -78,7 +78,6 @@ const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
   });
 };
 
-/** Mapping lookups use the bridge's raw DEX identities, never display aliases. */
 const classQuery = (summary: ClassSummary): AndroidMappingQuery => ({
   kind: "class",
   name: summary.full_name,
@@ -113,7 +112,6 @@ const fieldQueries = (summary: ClassSummary): AndroidMappingQuery[] =>
     dex_type: field.dex_type,
   }));
 
-/** The optional mapping block; absent unless the caller selected a mapping. */
 const mappingOf = (
   mapping: AndroidMappingSource | undefined,
   queries: () => AndroidMappingQuery[],
@@ -149,26 +147,18 @@ const parsedClassSummary = (
   raw: JsonValue,
   request: ClassRequest,
 ): ClassSummary => {
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "reference_target" in raw
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      "External prototypes are not an APK class definition",
-    );
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof raw.error === "string"
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      `JADX class summary failed: ${raw.error}`,
-    );
+  if (isRecord(raw)) {
+    if ("reference_target" in raw)
+      throw new AnalysisOutputError(
+        request.operation,
+        "External prototypes are not an APK class definition",
+      );
+    if (typeof raw.error === "string")
+      throw new AnalysisOutputError(
+        request.operation,
+        `JADX class summary failed: ${raw.error}`,
+      );
+  }
   const summary = jadxClassSchema.safeParse(raw);
   if (!summary.success)
     throw new AnalysisOutputError(
@@ -224,12 +214,7 @@ const referenceSummary = async (
     method_name: request.input.method_name,
     reference_target: true,
   });
-  if (
-    raw === null ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    raw.reference_target !== "external"
-  )
+  if (!isRecord(raw) || raw.reference_target !== "external")
     return parsedClassSummary(raw, request);
   const parsed = jadxExternalReferenceSummarySchema.safeParse(raw);
   if (!parsed.success)
@@ -297,10 +282,14 @@ const searchClasses = async (
   loaded: z.infer<typeof jadxLoadSchema>,
   engine: Engine,
 ): Promise<JsonValue> => {
+  const matchOffset = request.input.offset ?? 0;
+  const matchLimit = request.input.limit;
+  const stopAfter = matchOffset + matchLimit;
   const matches: string[] = [];
-  const pageSize = 4096;
+  const maximumPageSize = 4096;
   let offset = 0;
   do {
+    const pageSize = Math.min(maximumPageSize, stopAfter - matches.length + 1);
     const page = await tools.listClasses({
       query: request.input.query,
       offset,
@@ -316,7 +305,8 @@ const searchClasses = async (
       page.items.length > page.next_offset - offset ||
       (request.input.query === "" &&
         page.items.length !== page.next_offset - offset) ||
-      page.items.some((name) => !name.includes(request.input.query))
+      (request.input.query !== "" &&
+        page.items.some((name) => !name.includes(request.input.query)))
     )
       throw new AnalysisOutputError(
         request.operation,
@@ -332,9 +322,14 @@ const searchClasses = async (
       );
     matches.push(...page.items);
     offset = page.next_offset;
+    if (matches.length > stopAfter) break;
   } while (offset < loaded.class_count);
+  const pagedMatches = matches.slice(matchOffset, stopAfter);
+  const nextOffset = matches.length > stopAfter ? stopAfter : null;
+  const truncated =
+    pagedMatches.length < matches.length || offset < loaded.class_count;
   const occurrences = new Map<string, number>();
-  for (const name of matches)
+  for (const name of pagedMatches)
     occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
   const duplicateNames = [...occurrences]
     .filter(([, count]) => count > 1)
@@ -343,9 +338,10 @@ const searchClasses = async (
     engine,
     query: request.input.query,
     total_classes: loaded.class_count,
-    matches,
+    matches: pagedMatches,
+    next_offset: nextOffset,
     duplicate_names: duplicateNames,
-    coverage: "complete",
+    coverage: truncated ? "partial" : "complete",
   });
 };
 
@@ -368,7 +364,6 @@ const matchingMethods = (
   return candidates;
 };
 
-/** The method name matched several overloads and no overload_index chose one. */
 const ambiguousOverload = (
   request: AndroidRequest,
   candidates: ReturnType<typeof matchingMethods>,
@@ -418,7 +413,6 @@ const inspectMethod = async (
       class_name: request.input.class_name,
       method_name: request.input.method_name,
       overload_index: index,
-      smali_fallback: true,
     }),
   );
   if (
@@ -437,11 +431,22 @@ const inspectMethod = async (
     class_name: summary.full_name,
     method: selected,
     overload_count: candidates.length,
-    representation: body.mode,
-    body_status: body.body.length === 0 ? "not_available" : "available",
-    fell_back: body.fell_back,
-    markers: body.markers,
-    source: normalizeJadxText(body.body),
+    ...(body.mode === "unavailable"
+      ? {
+          representation: null,
+          body_status: "not_available",
+          body_unavailable_reason: body.body_unavailable_reason,
+          fell_back: false,
+          markers: ["disassembly_failed"],
+          source: null,
+        }
+      : {
+          representation: body.mode,
+          body_status: body.body.length === 0 ? "not_available" : "available",
+          fell_back: body.fell_back,
+          markers: body.markers,
+          source: normalizeJadxText(body.body),
+        }),
     ...mappingOf(mapping, () => [
       classQuery(summary),
       ...methodQueries(summary).filter(
@@ -453,7 +458,6 @@ const inspectMethod = async (
   });
 };
 
-/** Normalize only the selected analyst outcome and reject ambiguous engine selectors. */
 export const analyzeJadxRequest = async (
   tools: JadxToolPort,
   request: AndroidRequest,
@@ -482,11 +486,14 @@ export const analyzeJadxRequest = async (
         "memory",
         "JNI relationship facts exceed the bounded retained report allowance.",
         { limit_bytes: ANDROID_JNI_REPORT_BYTES },
-        {
-          retryable: false,
-          remediationAction:
-            "Select fewer ABI or library occurrences; raw declaration uniqueness remains global.",
-        },
+        fixedAllowanceOptions(
+          "The Android JNI relationship report allowance",
+          "report",
+          {
+            limit: ANDROID_JNI_REPORT_BYTES,
+            unit: "bytes",
+          },
+        ),
       );
     return androidResultSchemas.inspect_android_jni_bindings.parse({
       ...projected.value,
@@ -569,8 +576,6 @@ const traceReferences = async (
         ...(methodName === undefined
           ? {}
           : { method_name: methodName, overload_index: index }),
-        limit: 2_147_483_647,
-        resolve_line: false,
       },
     ),
   );

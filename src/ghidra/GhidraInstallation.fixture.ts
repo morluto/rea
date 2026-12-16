@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { parseConfig } from "../config/parseConfig.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
 import { join, parse, relative } from "node:path";
@@ -11,31 +12,39 @@ import type {
   GhidraJavaProbeFailure,
 } from "./GhidraJavaProbe.js";
 import type { GhidraInstallationHost } from "./GhidraInstallation.js";
+import {
+  SUPPORTED_GHIDRA_JAVA_MAJOR,
+  SUPPORTED_GHIDRA_VERSION,
+} from "./GhidraReleasePolicy.js";
 
-/** Simulated valid installation for profile tests; never starts Ghidra or Java. */
+export const verifiedGhidraApplicationProperties = `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`;
+
+export const verifiedGhidraJavaObservation = (
+  home = "/jdk-25",
+): GhidraJavaObservation => ({
+  version: `${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}.0.1`,
+  major: SUPPORTED_GHIDRA_JAVA_MAJOR,
+  home,
+  bits: 64,
+  runtime: "jdk",
+  osArch: "amd64",
+  osName: "Linux",
+});
+
+export const ghidraProfileConfig = (environment: NodeJS.ProcessEnv) => {
+  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value;
+};
+
 export const ghidraProfileInstallationHost: GhidraInstallationHost = {
   platform: "linux",
   architecture: "x64",
-  readText: () => "application.version=12.1.4\napplication.java.min=21\n",
+  readText: () => verifiedGhidraApplicationProperties,
   executable: () => true,
-  probeJava: () =>
-    javaProbeOk<GhidraJavaObservation>({
-      version: "21.0.11",
-      major: 21,
-      home: "/jdk-21",
-      bits: 64,
-      runtime: "jdk",
-      osArch: "amd64",
-      osName: "Linux",
-    }),
+  probeJava: () => javaProbeOk(verifiedGhidraJavaObservation()),
 };
 
-/**
- * A temporary installation directory the simulated Linux host accepts as
- * absolute. On Windows it is made under the working directory and spelled as a
- * POSIX path on that drive; other hosts get an ordinary test directory. The
- * caller owns and disposes the native directory.
- */
 export const createSimulatedInstallDirectory = async (
   prefix: string,
 ): Promise<{
@@ -59,7 +68,6 @@ export const createSimulatedInstallDirectory = async (
   };
 };
 
-/** Own the simulated directory for a single test. */
 export const simulatedInstallDirectory = async (
   prefix: string,
 ): Promise<string> => {
@@ -68,7 +76,6 @@ export const simulatedInstallDirectory = async (
   return directory.path;
 };
 
-/** A confirmed absent Java command for installation admission fixtures. */
 export const missingJavaProbe = err<GhidraJavaProbeFailure>({
   _tag: "GhidraJavaProbeFailure",
   code: "runtime_missing",

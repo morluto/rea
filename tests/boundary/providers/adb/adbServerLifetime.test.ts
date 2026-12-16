@@ -4,25 +4,14 @@ import { expect, onTestFinished, test } from "vitest";
 
 import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../../support/process/observePosixProcess.js";
 import { waitFor } from "../../../support/testWait.js";
 
 const posix = test.skipIf(process.platform === "win32");
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/**
- * A Node adb stand-in. `start-server` forks a detached server, as adb forks
- * its daemon into a new session, and records its PID. Device commands log
- * their argv, and `shell spawn-child` leaves a detached descendant behind;
- * `shell hold` waits until stopped, recording the signal that stopped it.
- */
 const adbFixture = async (root: string): Promise<string> => {
   const adb = join(root, "adb");
   await writeFile(
@@ -101,11 +90,9 @@ posix(
       (await readFile(join(root, "argv.log"), "utf8")).split("\n"),
     ).toEqual(["version", "start-server", "devices -l", ""]);
     const server = Number(await readFile(join(root, "server.pid"), "utf8"));
-    // The device command's owned cleanup has finished; the server REA
-    // started is an external shared service and keeps running.
-    expect(alive(server)).toBe(true);
+    await expectProcessRunning(server);
     await provider.close();
-    expect(alive(server)).toBe(true);
+    await expectProcessRunning(server);
   },
 );
 
@@ -120,7 +107,7 @@ posix(
     const replacement = Number(
       await readFile(join(root, "replacement-server.pid"), "utf8"),
     );
-    expect(alive(replacement)).toBe(true);
+    await expectProcessRunning(replacement);
   },
 );
 
@@ -135,7 +122,9 @@ posix(
     const descendant = Number(
       await readFile(join(root, "descendant.pid"), "utf8"),
     );
-    await waitFor(() => expect(alive(descendant)).toBe(false));
+    await waitFor(async () =>
+      expect(await processHasStopped(descendant)).toBe(true),
+    );
   },
 );
 

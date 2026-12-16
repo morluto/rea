@@ -1,3 +1,4 @@
+import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { addAbortListener } from "node:events";
 import { isAbortOf } from "../process/SignalAbort.js";
 import type { Readable } from "node:stream";
@@ -18,7 +19,7 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import { ownCliProcessResource } from "./cliResources.js";
+import { registerCliScopeCleanup } from "./cliResources.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
@@ -27,10 +28,12 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -38,29 +41,13 @@ import {
   JSON_INPUT_RESOURCE_REMEDIATION,
   parseUtf8Json,
 } from "../application/Utf8JsonInput.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
-/**
- * Scopes of JSON-input files whose close still failed after their owner's
- * retry. The process owns them until final CLI cleanup retries the close, so
- * a handle never loses its owner when parsing returns, and a later read never
- * inherits an earlier file's cleanup.
- */
-const retainedJsonInputs = new Set<ArtifactResourceScope>();
-ownCliProcessResource("json-input", async () => {
-  const failures: unknown[] = [];
-  for (const resources of retainedJsonInputs)
-    try {
-      await resources.close();
-      retainedJsonInputs.delete(resources);
-    } catch (cause: unknown) {
-      failures.push(cause);
-    }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(failures, "JSON input cleanup failed");
-});
+const retainJsonInput = registerCliScopeCleanup(
+  "json-input",
+  "JSON input cleanup failed",
+);
 
-/** Parse inline JSON, standard input ('-'), or one local JSON file, honoring optional caller cancellation. */
 export const parseCliJsonInput = async (
   value: string,
   operation: string,
@@ -81,7 +68,6 @@ export const parseCliJsonInput = async (
     },
   });
   if (signal?.aborted) return cancelled(signal.reason);
-  // Lets the file's owner retry a refused close before reporting it.
   const resources = new ArtifactResourceScope();
   try {
     const inline = safeParseJson(value);
@@ -108,24 +94,35 @@ export const parseCliJsonInput = async (
             resources,
             options?.snapshot ?? false,
           );
-    if (parsed.ok && signal?.aborted) return cancelled(signal.reason);
-    return parsed.ok
-      ? { ok: true, value: parsed.value }
+    const finalized = finalizedResult(
+      await runOwned(async () => parsed, {
+        providerId: "rea",
+        operation,
+        signal,
+        diagnostics: () => undefined,
+      }),
+    );
+    return finalized.ok
+      ? { ok: true, value: finalized.value }
       : {
           ok: false,
           error: {
             error: "Application workflow failed",
-            ...projectAnalysisError(parsed.error),
-            input_path: value,
-            input_reason:
-              parsed.error._tag === "AnalysisInputError"
-                ? "invalid-json"
-                : "too-large",
+            ...projectAnalysisError(finalized.error),
+            ...(parsed.ok
+              ? {}
+              : {
+                  input_path: value,
+                  input_reason:
+                    parsed.error._tag === "AnalysisInputError"
+                      ? "invalid-json"
+                      : "too-large",
+                }),
           },
         };
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) {
-      retainedJsonInputs.add(resources);
+      retainJsonInput(resources);
       return jsonFileCleanupError(value, operation, cause);
     }
     if (cause instanceof JsonInputCancellationFailure)
@@ -174,9 +171,8 @@ const readCliJsonStdin = async (
       options?.snapshot,
     );
     if (requiredBytes > heap.total_available_size)
-      throw new AnalysisResourceConstraintError(
+      throw measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read and parse the complete JSON stdin document",
         {
           input_path: "-",
@@ -185,10 +181,9 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
-  // Destroying the reader wakes an idle next(); polling inside the loop cannot.
   const abort =
     signal === undefined
       ? undefined
@@ -214,11 +209,15 @@ const readCliJsonStdin = async (
                 input_bytes: totalBytes,
                 max_stdin_bytes: maxBytes,
               },
-              { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+              fixedAllowanceOptions("The CLI JSON stdin allowance", "input", {
+                limit: maxBytes,
+                unit: "bytes",
+                narrowing: "Pass a local JSON file path as the argument.",
+              }),
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (cause: unknown) {
       if (
@@ -232,7 +231,6 @@ const readCliJsonStdin = async (
       abort?.[Symbol.dispose]();
     }
     signal?.throwIfAborted();
-    // Recheck live headroom before concatenation, UTF-8 decoding and JSON.parse.
     requireHeadroom();
     const parsed = parseUtf8Json(
       Buffer.concat(chunks, totalBytes),
@@ -279,32 +277,16 @@ const accessDeniedSystemCode = (
     : undefined;
 };
 
-/**
- * A `file:` URL or `scheme://` URL is not an operator-relative filesystem path.
- * One-letter prefixes stay paths so Windows drive paths resolve normally.
- */
 const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
 const URL_REFERENCE = new RegExp(`^${URL_REFERENCE_SOURCE}`, "u");
 
-/**
- * A caller-path field of a CLI JSON document as the CLI admits it: any
- * nonempty local spelling, which it resolves, but not a URL, which it leaves
- * for the contract to refuse. The pattern spells case-insensitivity out so
- * JSON Schema, which carries no regex flags, advertises the same rule.
- */
-export const cliJsonCallerPathSchema = localPathStringSchema.regex(
-  new RegExp(`^(?!${URL_REFERENCE_SOURCE})`, "u"),
-  "must be a local path, not a URL",
-);
+export const cliJsonCallerPathSchema = localPathStringSchema
+  .regex(/\S/u, "must be a nonblank local path")
+  .regex(
+    new RegExp(`^(?!${URL_REFERENCE_SOURCE})`, "u"),
+    "must be a local path, not a URL",
+  );
 
-/**
- * Resolve named string fields of CLI-supplied JSON against the operator
- * working directory. Each entry is a key path from the document root; only
- * fields holding nonblank, non-URL strings are resolved, everything else passes
- * through untouched so shared schemas can reject blank paths and URLs. Shared MCP
- * contracts reject relative paths, so CLI workflows resolve operator-relative
- * values before validation.
- */
 export const resolveCliJsonPaths = (
   value: unknown,
   paths: ReadonlyArray<ReadonlyArray<string>>,
@@ -359,12 +341,6 @@ const inputError = (operation: string): JsonValue => ({
   ),
 });
 
-/**
- * The file's final close failed after its owner's retry, so the handle
- * stays retained with the process until final CLI cleanup. Report the
- * incomplete cleanup and the file, keeping why the read stopped (its typed
- * refusal, descriptor failure or cancellation) as the primary failure.
- */
 const jsonFileCleanupError = (
   path: string,
   operation: string,
@@ -397,7 +373,6 @@ const jsonFileCleanupError = (
   };
 };
 
-/** Translate the read's recorded outcome once, before cleanup is composed. */
 const jsonFileCleanupPrimary = (
   path: string,
   operation: string,
@@ -420,7 +395,6 @@ const jsonFileCleanupPrimary = (
         : cause,
     );
   }
-  // The read's own refusal, returned as a failed result.
   const decoded = outcome.value as
     | { readonly ok?: unknown; readonly error?: unknown }
     | undefined;
@@ -431,7 +405,6 @@ const jsonFileCleanupPrimary = (
     : cancelledBy(operation, carriedReason(cancellation.reason));
 };
 
-/** A descriptor or selection failure, refused as access or as an unreadable input. */
 const jsonFileReadFailure = (
   path: string,
   operation: string,
@@ -459,21 +432,15 @@ const jsonFileReadError = (
   },
 });
 
-/** Preserve file-selection and system failures alongside the requested path. */
 const readFailureIssue = (path: string, cause: unknown) => {
-  const code =
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    typeof cause.code === "string"
-      ? ` (${cause.code})`
-      : "";
+  const code = reportedSystemCode(cause);
+  const suffix = code === undefined ? "" : ` (${code})`;
   return {
     path: [],
     reason: "invalid_value" as const,
     message:
-      cause instanceof NonRegularFileReadError && cause.code === "ENOTFILE"
-        ? `The JSON input must be a regular file${code}: ${path}`
-        : `The JSON input file could not be read${code}: ${path}`,
+      cause instanceof NonRegularFileReadError && code === "ENOTFILE"
+        ? `The JSON input must be a regular file${suffix}: ${path}`
+        : `The JSON input file could not be read${suffix}: ${path}`,
   };
 };

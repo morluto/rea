@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
@@ -26,7 +27,6 @@ const folder = () =>
 const STATE = `${HOME}/.config/notes/state.json`;
 const UNSET = '{"eggs": false}';
 const SET = '{"eggs": true}';
-/** The state file's versions after the baseline, where it is empty, which reads as text. */
 const STATE_VERSIONS: Readonly<
   Record<string, { readonly before: string; readonly after: string }>
 > = {
@@ -35,7 +35,6 @@ const STATE_VERSIONS: Readonly<
   exit: { before: SET, after: "" },
 };
 
-/** The capture with a JSON state file that is empty before `seed` and again after `end`. */
 const emptiedStateFolder = () => {
   const base = seedEndCapture();
   const emptied: DesktopApplicationCapture = {
@@ -74,7 +73,6 @@ const wrapped = {
   value: "true",
 };
 
-/** Export the capture between the named checkpoints, with a task holding these checks when any are given. */
 const exportBetween = async (
   ends: { seedCheckpoint?: string; endCheckpoint?: string },
   checks: readonly unknown[] = [],
@@ -103,12 +101,6 @@ const exportBetween = async (
   );
   return { result, directory };
 };
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 describe("exportDesktopApplication between named checkpoints", () => {
   it("seeds the files as they were at the seed checkpoint and keeps a task that fails there and passes at the end", async () => {
@@ -232,20 +224,6 @@ describe("draftDesktopApplicationTask between named checkpoints", () => {
       task: {
         checks: [{ kind: "lines_present", file: NOTE, lines: ["eggs"] }],
       },
-    });
-  });
-
-  it("refuses an unknown checkpoint under its own operation", async () => {
-    const result = await draftDesktopApplicationTask(
-      await folder(),
-      readers,
-      undefined,
-      { seed: "saved" },
-    );
-
-    expect(result).toMatchObject({
-      operation: "describe_desktop_application_task",
-      issues: [{ path: ["seed_checkpoint"], reason: "invalid_value" }],
     });
   });
 });

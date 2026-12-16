@@ -1,47 +1,83 @@
 import type { FixedCeilingFacts } from "./fixedAllowanceRemediation.js";
 import {
+  lastAtOrBelow,
   resolveMappedFileOffset,
+  spansOverlap,
   type FileMapping,
   type ZeroFillMapping,
 } from "./virtualFileMapping.js";
 import type { PeDataDirectory } from "./peOptionalHeader.js";
 import { decodeLimit, ParseFailureError } from "./parseFailure.js";
+import type {
+  FormatTargetFailureKind,
+  TruncatedExtent,
+} from "./targetFailure.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
-/** Native container facts a format failure can name. */
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
+
+export const hasElfMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x7f &&
+  bytes[1] === 0x45 &&
+  bytes[2] === 0x4c &&
+  bytes[3] === 0x46;
+
+export const hasXarMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 4 &&
+  bytes[0] === 0x78 &&
+  bytes[1] === 0x61 &&
+  bytes[2] === 0x72 &&
+  bytes[3] === 0x21;
+
 interface BinaryFormatFailureFacts {
-  /** The image holds the metadata, in a form this reader cannot decode. */
   readonly undecodedContent?: boolean;
-  /** The native format, when the reader knows it. */
   readonly format?: string;
   readonly offset?: number;
   readonly field?: string;
+  readonly extent?: TruncatedExtent;
 }
 
-/** Distinguish corrupt recognized binaries from containers outside parser coverage. */
-export class BinaryFormatFailure extends ParseFailureError<
-  "malformed" | "truncated" | "unsupported"
-> {
+export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKind> {
   constructor(
-    kind: "malformed" | "truncated" | "unsupported",
+    kind: FormatTargetFailureKind,
     message: string,
     facts: BinaryFormatFailureFacts = {},
   ) {
-    const { undecodedContent = false, format = "native-binary", ...at } = facts;
+    const {
+      undecodedContent = false,
+      format = "native-binary",
+      extent,
+      ...at
+    } = facts;
     super(
       kind === "unsupported"
         ? { kind, format, detail: message, undecodedContent, ...at }
-        : { kind, format, detail: message, ...at },
+        : kind === "truncated" && extent !== undefined
+          ? { kind, format, detail: message, ...at, extent }
+          : { kind, format, detail: message, ...at },
     );
     this.name = "BinaryFormatFailure";
   }
 
-  /** The image holds the metadata, in a form this reader cannot decode. */
   get undecodedContent(): boolean {
     return this.failure.kind === "unsupported" && this.failure.undecodedContent;
   }
 }
 
-/** A missing file span is a candidate miss; conflicting owners are malformed. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
+  value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
+
+export const exactBinaryNumber = (value: bigint, label: string): number =>
+  safeUnsignedBinaryNumber(value) ??
+  rejectMalformedBinary(`${label} exceeds exact host precision`);
+
 export class BinaryMappingFailure extends BinaryFormatFailure {
   constructor(
     readonly reason: "unmapped" | "ambiguous",
@@ -51,11 +87,6 @@ export class BinaryMappingFailure extends BinaryFormatFailure {
   }
 }
 
-/**
- * Resource boundary exceeded while decoding metadata or native container
- * structure. `allowance` names the exhausted allowance in the failure's
- * `LimitRef`; it defaults to the boundary when a decoder has only one.
- */
 export class BinaryResourceFailure extends ParseFailureError<"limit"> {
   /**
    * @param maximum_bytes The exceeded maximum, in `unit`. Despite its name,
@@ -68,18 +99,46 @@ export class BinaryResourceFailure extends ParseFailureError<"limit"> {
     message: string,
     allowance: string = boundary,
     readonly unit?: "bytes" | "entries",
+    required?: number | bigint,
   ) {
     super({
       kind: "limit",
       format: "native-binary",
       detail: message,
-      limit: { name: allowance, maximum: maximum_bytes },
+      limit: {
+        name: allowance,
+        maximum: maximum_bytes,
+        ...(required === undefined ? {} : { required }),
+      },
     });
     this.name = "BinaryResourceFailure";
   }
 }
 
-/** The exceeded maximum as fixed-ceiling facts; the unit only when its producer named it. */
+export const DEFAULT_NATIVE_STRUCTURE_BYTES = 16 * 1024 * 1024;
+
+export const NATIVE_STRUCTURE_LIMIT = "max_structure_bytes";
+
+export const nativeStructureFailure = (
+  what: string,
+  requiredBytes: bigint | number,
+  maximumBytes: number,
+): BinaryResourceFailure =>
+  new BinaryResourceFailure(
+    "structure",
+    maximumBytes,
+    `${what} requires ${String(requiredBytes)} bytes, above max_structure_bytes (${String(maximumBytes)})`,
+    NATIVE_STRUCTURE_LIMIT,
+    "bytes",
+    requiredBytes,
+  );
+
+export const isNativeStructureFailure = (
+  cause: unknown,
+): cause is BinaryResourceFailure =>
+  cause instanceof BinaryResourceFailure &&
+  cause.failure.limit.name === NATIVE_STRUCTURE_LIMIT;
+
 export const binaryResourceCeiling = (
   failure: BinaryResourceFailure,
 ): FixedCeilingFacts => ({
@@ -87,7 +146,6 @@ export const binaryResourceCeiling = (
   ...(failure.unit === undefined ? {} : { unit: failure.unit }),
 });
 
-/** The failure's allowance when it is one of `allowances`, else `null`. */
 export const binaryResourceAllowance = <Allowance extends string>(
   failure: BinaryResourceFailure,
   allowances: readonly Allowance[],
@@ -95,13 +153,10 @@ export const binaryResourceAllowance = <Allowance extends string>(
   allowances.find((allowance) => allowance === failure.failure.limit.name) ??
   null;
 
-/** Limit name of the fixed per-string NUL-termination read allowance. */
 const STRING_READ_LIMIT = "string-read-bytes";
 
-/** A string read stopped at its allowance; this does not prove invalid text. */
 export type BinaryStringReadLimit = ParseFailureError<"limit">;
 
-/** A bounded read could not establish termination within `maximumBytes`. */
 export const binaryStringReadLimit = (
   maximumBytes: number,
 ): BinaryStringReadLimit =>
@@ -111,7 +166,6 @@ export const binaryStringReadLimit = (
     { name: STRING_READ_LIMIT, maximum: maximumBytes },
   );
 
-/** Whether a cause is a string read that stopped at its allowance. */
 export const isBinaryStringReadLimit = (
   cause: unknown,
 ): cause is BinaryStringReadLimit =>
@@ -119,27 +173,28 @@ export const isBinaryStringReadLimit = (
   cause.failure.kind === "limit" &&
   cause.failure.limit.name === STRING_READ_LIMIT;
 
-/** Recognized format failures and bounded string-read failures. */
 export const isBinaryFormatOrStringLimitFailure = (
   cause: unknown,
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
 
-/** Native loader region facts; language-specific fallback selection belongs to consumers. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
+
 export interface LoadRegion {
   readonly mapping: FileMapping;
   readonly memory_size: bigint;
   readonly read: boolean;
   readonly write: boolean;
   readonly execute: boolean;
-  /** Raw Mach-O VM_PROT masks preserve bits not represented by booleans. */
   readonly protection_masks?: {
     readonly current: number;
     readonly maximum: number;
   };
 }
 
-/** Parsed section facts; consumer metadata validity is separate from native structure. */
 export type ImageSection = {
   readonly offset: number;
   readonly size: number;
@@ -149,7 +204,6 @@ export type ImageSection = {
 } & (
   | {
       readonly format: "elf";
-      /** Null when the ELF name table is unavailable or this name is unreadable. */
       readonly name: string | null;
       readonly type: number;
       readonly flags: bigint;
@@ -181,46 +235,46 @@ export type ImageSection = {
       };
       readonly segment_mapping: FileMapping | null;
       readonly segment_unmapped: boolean;
-      /** Non-zero-fill bytes within the file and the segment's file range. */
       readonly on_disk: boolean;
-      /** Declared `reloff` and `nreloc`, which only object files populate. */
       readonly relocations: { readonly offset: number; readonly count: number };
     }
 );
 
-/** Declared PT_DYNAMIC file extent, before consumer-specific admission. */
+export const imageSectionHoldsInstructions = (
+  section: ImageSection,
+): boolean => {
+  switch (section.format) {
+    case "elf":
+      return (section.flags & 0x4n) !== 0n;
+    case "pe":
+      return (section.characteristics & 0x20000020) !== 0;
+    case "macho":
+      return (section.flags & 0x80000400) !== 0;
+  }
+};
+
 export interface ElfDynamicSegment {
   readonly offset: bigint;
   readonly size: bigint;
+  readonly virtual_address: bigint;
 }
 
-/** Native container facts, without language metadata search policy. */
 interface BinaryContainerFacts {
   readonly architecture: string;
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
-  /** Declared PE preferred base, when available. */
   readonly image_base?: bigint;
-  /**
-   * File-backed PE headers (`SizeOfHeaders`, clipped to the file), which the
-   * loader maps at the image base. Kept apart from section `mappings`.
-   */
   readonly pe_header_mapping?: FileMapping;
-  /** PE optional-header data directories, indexed as declared. */
   readonly pe_data_directories?: readonly PeDataDirectory[];
-  /** Mach-O load-command observation, when available. */
   readonly macho_chained_fixups?: boolean;
-  /** Section-name lookup was incomplete; absence by name is not established. */
   readonly section_names_limitation?: string;
   readonly mappings: readonly FileMapping[];
   readonly load_regions?: readonly LoadRegion[];
-  /** File-backed ranges the native loader marks executable. */
   readonly executable_mappings?: readonly FileMapping[];
   readonly zero_fills: readonly ZeroFillMapping[];
   readonly sections: readonly ImageSection[];
 }
 
-/** ELF identity and dynamic declarations are present only for an ELF container. */
 export type BinaryContainer = BinaryContainerFacts &
   (
     | {
@@ -232,10 +286,23 @@ export type BinaryContainer = BinaryContainerFacts &
         };
       }
     | { readonly format: "pe" }
-    | { readonly format: "macho"; readonly macho_cpu_type: number }
+    | {
+        readonly format: "macho";
+        readonly macho_cpu_type: number;
+        readonly macho_file_type: number;
+        readonly macho_segments: readonly MachoSegmentDeclaration[];
+      }
   );
 
-/** All declared file-backed image memory, including PE headers at the image base. */
+export interface MachoSegmentDeclaration {
+  readonly name: string;
+  readonly address: bigint;
+  readonly memory_size: bigint;
+  readonly file_offset: bigint;
+  readonly file_size: bigint;
+  readonly protection: number;
+}
+
 export const imageFileMappings = (
   container: BinaryContainer,
 ): readonly FileMapping[] =>
@@ -243,23 +310,78 @@ export const imageFileMappings = (
     ? container.mappings
     : [container.pe_header_mapping, ...container.mappings];
 
-/** Reader that checks every structural range before decoding numeric fields. */
+export const readUint16At = (
+  bytes: Uint8Array,
+  offset: number,
+  little: boolean,
+): number =>
+  little
+    ? bytes[offset]! | (bytes[offset + 1]! << 8)
+    : (bytes[offset]! << 8) | bytes[offset + 1]!;
+
+export const readInt32At = (
+  bytes: Uint8Array,
+  offset: number,
+  little: boolean,
+): number =>
+  little
+    ? bytes[offset]! |
+      (bytes[offset + 1]! << 8) |
+      (bytes[offset + 2]! << 16) |
+      (bytes[offset + 3]! << 24)
+    : (bytes[offset]! << 24) |
+      (bytes[offset + 1]! << 16) |
+      (bytes[offset + 2]! << 8) |
+      bytes[offset + 3]!;
+
+export const readUint32At = (
+  bytes: Uint8Array,
+  offset: number,
+  little: boolean,
+): number => readInt32At(bytes, offset, little) >>> 0;
+
+export const readUint64At = (
+  bytes: Uint8Array,
+  offset: number,
+  little: boolean,
+): bigint => {
+  const lo = readUint32At(bytes, little ? offset : offset + 4, little);
+  const hi = readUint32At(bytes, little ? offset + 4 : offset, little);
+  return (BigInt(hi) << 32n) | BigInt(lo);
+};
+
+export const readInt64At = (
+  bytes: Uint8Array,
+  offset: number,
+  little: boolean,
+): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
+
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 export class BinaryReader {
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,
-    /** The native format these bytes hold, named in every failure. */
     readonly format: string,
   ) {}
 
-  range(offset: number, size: number, label: string): Buffer {
-    if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(size) ||
-      offset < 0 ||
-      size < 0 ||
-      offset > this.bytes.length
-    )
+  #checkRange(offset: number, size: number, label: string): void {
+    if (!isSafeByteRange(offset, size) || offset > this.bytes.length)
       throw new BinaryFormatFailure(
         "malformed",
         `${label} range is truncated or outside the file`,
@@ -275,23 +397,78 @@ export class BinaryReader {
         `${label} range is truncated or outside the file`,
         { format: this.format, offset, field: label },
       );
+  }
+
+  range(offset: number, size: number, label: string): Buffer {
+    this.#checkRange(offset, size, label);
     return this.bytes.subarray(offset, offset + size);
   }
 
+  u8(offset: number): number {
+    this.#checkRange(offset, 1, "8-bit field");
+    return this.bytes.readUInt8(offset);
+  }
+
+  i8(offset: number): number {
+    this.#checkRange(offset, 1, "8-bit field");
+    return this.bytes.readInt8(offset);
+  }
+
   u16(offset: number): number {
-    const value = this.range(offset, 2, "16-bit field");
-    return this.little ? value.readUInt16LE() : value.readUInt16BE();
+    this.#checkRange(offset, 2, "16-bit field");
+    return this.little
+      ? this.bytes.readUInt16LE(offset)
+      : this.bytes.readUInt16BE(offset);
+  }
+
+  i16(offset: number): number {
+    this.#checkRange(offset, 2, "16-bit field");
+    return this.little
+      ? this.bytes.readInt16LE(offset)
+      : this.bytes.readInt16BE(offset);
   }
 
   u32(offset: number): number {
-    const value = this.range(offset, 4, "32-bit field");
-    return this.little ? value.readUInt32LE() : value.readUInt32BE();
+    this.#checkRange(offset, 4, "32-bit field");
+    return this.little
+      ? this.bytes.readUInt32LE(offset)
+      : this.bytes.readUInt32BE(offset);
+  }
+
+  i32(offset: number): number {
+    this.#checkRange(offset, 4, "32-bit field");
+    return this.little
+      ? this.bytes.readInt32LE(offset)
+      : this.bytes.readInt32BE(offset);
+  }
+
+  i64(offset: number): bigint {
+    this.#checkRange(offset, 8, "64-bit field");
+    return this.little
+      ? this.bytes.readBigInt64LE(offset)
+      : this.bytes.readBigInt64BE(offset);
+  }
+
+  f32(offset: number): number {
+    this.#checkRange(offset, 4, "32-bit field");
+    return this.little
+      ? this.bytes.readFloatLE(offset)
+      : this.bytes.readFloatBE(offset);
+  }
+
+  f64(offset: number): number {
+    this.#checkRange(offset, 8, "64-bit field");
+    return this.little
+      ? this.bytes.readDoubleLE(offset)
+      : this.bytes.readDoubleBE(offset);
   }
 
   word(offset: number, bits: 32 | 64): bigint {
     if (bits === 32) return BigInt(this.u32(offset));
-    const value = this.range(offset, 8, "64-bit field");
-    return this.little ? value.readBigUInt64LE() : value.readBigUInt64BE();
+    this.#checkRange(offset, 8, "64-bit field");
+    return this.little
+      ? this.bytes.readBigUInt64LE(offset)
+      : this.bytes.readBigUInt64BE(offset);
   }
 
   fileRange(offset: bigint, size: bigint, label: string): FileMapping {
@@ -320,21 +497,41 @@ export class BinaryReader {
     return result;
   }
 
-  table(offset: bigint, count: number, width: number, label: string): number {
+  table(
+    offset: bigint,
+    count: number,
+    width: number,
+    label: string,
+    structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
+  ): number {
     const size = BigInt(count) * BigInt(width);
-    if (size > 16n * 1024n * 1024n)
-      throw new BinaryResourceFailure(
-        "structure",
-        16 * 1024 * 1024,
-        `${label} exceeds the 16 MiB structural decoding budget`,
-        "structure",
-        "bytes",
-      );
-    return this.fileRange(offset, size, label).offset;
+    const range = this.fileRange(offset, size, label);
+    requireBinaryTableBudget(size, label, structureBytes);
+    return range.offset;
   }
 }
 
-/** Admit a declared file span, or mark it unbacked when it leaves the file. */
+export const createBinaryReaderCache = (little: boolean, format: string) => {
+  const readers = new WeakMap<Uint8Array, BinaryReader>();
+  return (bytes: Uint8Array): BinaryReader => {
+    let reader = readers.get(bytes);
+    if (reader === undefined) {
+      reader = new BinaryReader(bufferView(bytes), little, format);
+      readers.set(bytes, reader);
+    }
+    return reader;
+  };
+};
+
+export const requireBinaryTableBudget = (
+  size: bigint,
+  label: string,
+  structureBytes: number = DEFAULT_NATIVE_STRUCTURE_BYTES,
+): void => {
+  if (size > BigInt(structureBytes))
+    throw nativeStructureFailure(label, size, structureBytes);
+};
+
 export const declaredFileRange = (
   fileBytes: number,
   offset: bigint,
@@ -360,7 +557,6 @@ export const declaredFileRange = (
   };
 };
 
-/** Translate the domain mapping result into native parser failure classes. */
 export const mappedFileOffset = (
   mappings: readonly FileMapping[],
   address: bigint,
@@ -375,19 +571,6 @@ export const mappedFileOffset = (
   throw new BinaryMappingFailure(reason, message);
 };
 
-/** Index of the last sorted value at or below `value`, or -1. */
-const lastAtOrBelow = (sorted: readonly bigint[], value: bigint): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((sorted[middle] as bigint) <= value) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-};
-
-/** Sorted starts with the furthest end reached by any span starting at or before each. */
 const prefixReach = (
   spans: readonly { readonly start: bigint; readonly end: bigint }[],
 ): { readonly starts: bigint[]; readonly reach: bigint[] } => {
@@ -405,14 +588,6 @@ const prefixReach = (
   return { starts, reach };
 };
 
-/**
- * Indexed `mappedFileOffset` for parsers that translate many spans in one
- * image. Construction is O(n log n) over mappings; each lookup is O(log n), so
- * hostile section counts cannot multiply the cost of every table entry. It
- * accepts, rejects and translates exactly the spans `mappedFileOffset` does;
- * a span that is both a conflicting file alias and a zero-fill overlap may be
- * refused under either ambiguity message.
- */
 export const createFileMappingIndex = (
   mappings: readonly FileMapping[],
   zeroFills: readonly ZeroFillMapping[] = [],
@@ -432,8 +607,6 @@ export const createFileMappingIndex = (
         end: zeroFill.address + zeroFill.size,
       })),
   );
-  // Elementary intervals between every mapping boundary, each with the single
-  // file translation shared by all mappings covering it (or none/ambiguous).
   const events = new Map<bigint, { add: bigint[]; remove: bigint[] }>();
   const event = (at: bigint) => {
     let entry = events.get(at);
@@ -451,7 +624,6 @@ export const createFileMappingIndex = (
     left < right ? -1 : left > right ? 1 : 0,
   );
   const active = new Map<bigint, number>();
-  // Undefined is a gap; null is an overlap with conflicting translations.
   const translations: (bigint | null | undefined)[] = [];
   for (const boundary of boundaries) {
     const entry = events.get(boundary);
@@ -470,7 +642,6 @@ export const createFileMappingIndex = (
           : null,
     );
   }
-  // runEnd[i]: end of the maximal run of intervals sharing interval i's translation.
   const runEnd: bigint[] = boundaries.map(() => 0n);
   for (let index = boundaries.length - 1; index >= 0; index--) {
     const next = boundaries[index + 1];
@@ -508,7 +679,7 @@ export const createFileMappingIndex = (
     if (typeof translations[index] === "bigint") next = index;
     nextMapped[index] = next;
   }
-  const offset = (address: bigint, size: number): number => {
+  const tryOffset = (address: bigint, size: number): number | undefined => {
     if (!Number.isSafeInteger(size) || size <= 0)
       return mappedFileOffset(mappings, address, size, zeroFills);
     const end = address + BigInt(size);
@@ -517,7 +688,6 @@ export const createFileMappingIndex = (
     const upper = lastAtOrBelow(boundaries, end - 1n);
     const first = nextMapped[lower] ?? translations.length;
     const last = previousMapped[upper] ?? -1;
-    // Like the scan, conflicts anywhere in the requested span win over gaps.
     if (
       (ambiguousPrefix[upper + 1] ?? 0) - (ambiguousPrefix[lower] ?? 0) > 0 ||
       (first <= upper &&
@@ -530,10 +700,7 @@ export const createFileMappingIndex = (
       );
     const translation = translations[interval];
     if (typeof translation !== "bigint" || (runEnd[interval] as bigint) < end)
-      throw new BinaryMappingFailure(
-        "unmapped",
-        "Virtual address or string range is not file mapped",
-      );
+      return undefined;
     const zeroFill = lastAtOrBelow(zeroFilled.starts, end - 1n);
     if (zeroFill >= 0 && (zeroFilled.reach[zeroFill] as bigint) > address)
       throw new BinaryMappingFailure(
@@ -542,92 +709,136 @@ export const createFileMappingIndex = (
       );
     return Number(address + translation);
   };
+  const offset = (address: bigint, size: number): number => {
+    const resolved = tryOffset(address, size);
+    if (resolved === undefined)
+      throw new BinaryMappingFailure(
+        "unmapped",
+        "Virtual address or string range is not file mapped",
+      );
+    return resolved;
+  };
+  const prefix = (
+    address: bigint,
+    maximumBytes: number,
+  ): FileMapping | null => {
+    if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1) return null;
+    const interval = lastAtOrBelow(boundaries, address);
+    const translation = translations[interval];
+    if (typeof translation !== "bigint") return null;
+    const zeroFill = lastAtOrBelow(zeroFilled.starts, address);
+    if (zeroFill >= 0 && (zeroFilled.reach[zeroFill] as bigint) > address)
+      return null;
+    const mappingEnd = runEnd[interval] as bigint;
+    const zeroFillStart = zeroFilled.starts[zeroFill + 1];
+    const backingEnd =
+      zeroFillStart !== undefined && zeroFillStart < mappingEnd
+        ? zeroFillStart
+        : mappingEnd;
+    const limit = address + BigInt(maximumBytes);
+    const end = backingEnd < limit ? backingEnd : limit;
+    return {
+      address,
+      offset: Number(address + translation),
+      size: Number(end - address),
+    };
+  };
   const access: MappedStringAccess = {
     offset,
-    mappingAt: (address) => {
+    rangeAt: (address, maximum) => {
       const start = offset(address, 1);
       const interval = lastAtOrBelow(boundaries, address);
       return {
-        address,
         offset: start,
-        size: Number((runEnd[interval] as bigint) - address),
+        size: Math.min(maximum, Number((runEnd[interval] as bigint) - address)),
       };
     },
   };
   return {
     offset,
-    readCString: (bytes, address, maximumBytes) =>
-      readMappedString(bytes, access, address, maximumBytes),
+    tryOffset,
+    prefix,
+    readCString(bytes, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "buffered",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(bytes.subarray(offset, offset + size));
+      }
+      return step.value;
+    },
+    async readCStringFromReader(readPrefix, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "positional",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(await readPrefix(offset, size));
+      }
+      return step.value;
+    },
   };
 };
 
-/** One immutable image's indexed mappings and bounded string access. */
 export interface FileMappingIndex {
   readonly offset: (address: bigint, size: number) => number;
+  readonly tryOffset: (address: bigint, size: number) => number | undefined;
+  readonly prefix: (
+    address: bigint,
+    maximumBytes: number,
+  ) => FileMapping | null;
   readonly readCString: (
     bytes: Buffer,
     address: bigint,
     maximumBytes: number,
   ) => Buffer;
+  readonly readCStringFromReader: (
+    readPrefix: (offset: number, maximum: number) => Promise<Buffer>,
+    address: bigint,
+    maximumBytes: number,
+  ) => Promise<Buffer>;
 }
 
 interface MappedStringAccess {
-  readonly mappingAt: (address: bigint) => FileMapping | undefined;
+  readonly rangeAt: (
+    address: bigint,
+    maximum: number,
+  ) => Pick<FileMapping, "offset" | "size">;
   readonly offset: (address: bigint, size: number) => number;
 }
 
-/** Read a bounded NUL-terminated string while retaining mapping/alias semantics. */
-export const readMappedCString = (
-  bytes: Buffer,
-  image: BinaryContainer,
-  address: bigint,
-  maximumBytes: number,
-): Buffer => {
-  const mappings = imageFileMappings(image);
-  return readMappedString(
-    bytes,
-    {
-      mappingAt: (cursor) =>
-        mappings.find(
-          (range) =>
-            range.address <= cursor &&
-            cursor < range.address + BigInt(range.size),
-        ),
-      offset: (cursor, size) =>
-        mappedFileOffset(mappings, cursor, size, image.zero_fills),
-    },
-    address,
-    maximumBytes,
-  );
-};
-
-const readMappedString = (
-  bytes: Buffer,
+function* mappedStringReads(
   access: MappedStringAccess,
   address: bigint,
   maximumBytes: number,
-): Buffer => {
+  mode: "buffered" | "positional",
+): Generator<Pick<FileMapping, "offset" | "size">, Buffer, Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
   while (length <= maximumBytes) {
     const cursor = address + BigInt(length);
-    const mapping = access.mappingAt(cursor);
-    if (mapping === undefined) {
-      access.offset(cursor, 1);
-      throw new BinaryMappingFailure(
-        "unmapped",
-        "String range is not file mapped",
+    const range = access.rangeAt(cursor, maximumBytes + 1 - length);
+    const chunk = yield range;
+    if (
+      mode === "positional" &&
+      (chunk.length === 0 || chunk.length > range.size)
+    )
+      throw new BinaryFormatFailure(
+        "truncated",
+        "Mapped string reader did not supply an admitted byte prefix",
       );
-    }
-    const size = Math.min(
-      maximumBytes + 1 - length,
-      Number(mapping.address + BigInt(mapping.size) - cursor),
-    );
-    const offset = mapping.offset + Number(cursor - mapping.address);
-    const chunk = bytes.subarray(offset, offset + size);
+    const advance = mode === "positional" ? chunk.length : range.size;
     const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? size : terminator + 1;
-    access.offset(cursor, consumed);
+    access.offset(cursor, terminator < 0 ? advance : terminator + 1);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);
       if (chunks.length === 0) return tail;
@@ -635,12 +846,11 @@ const readMappedString = (
       return Buffer.concat(chunks, length + terminator);
     }
     chunks.push(chunk);
-    length += size;
+    length += advance;
   }
   throw binaryStringReadLimit(maximumBytes);
-};
+}
 
-/** Recognize a wholly zero-filled span while refusing even partial file aliases. */
 export const isZeroFilledSpan = (
   mappings: readonly FileMapping[],
   zeroFills: readonly ZeroFillMapping[],
@@ -665,14 +875,3 @@ export const isZeroFilledSpan = (
   }
   return true;
 };
-
-const spansOverlap = (
-  address: bigint,
-  size: bigint,
-  otherAddress: bigint,
-  otherSize: bigint,
-): boolean =>
-  size > 0n &&
-  otherSize > 0n &&
-  address < otherAddress + otherSize &&
-  otherAddress < address + size;

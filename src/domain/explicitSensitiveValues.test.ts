@@ -15,9 +15,9 @@ it.each([
   ["secret context", ["secret"], "[REDACTED] context"],
   ["secret context", ["secret", "REDACTED"], "… context"],
   ["secret context", ["secret", "[", "…"], " context"],
-  // Overlapping declarations redact as one span, leaving no fragment between.
   ["secretable context", ["secret", "able", "table"], "[REDACTED] context"],
   ["secretsecret context", ["secret", "…", "REDACTED"], " context"],
+  ["x]zz", ["]z"], ""],
 ] as const)(
   "keeps declared literals out of replacement text: %s",
   (input, values, expected) => {
@@ -156,7 +156,6 @@ it("spells a declared value in each selected encoding", () => {
           .includes(spelling),
       ),
     ).toBe(true);
-  // URL serializers write an unpaired surrogate as U+FFFD.
   expect(explicitTextSpellings("\ud800", ["uri-component"])).toEqual([
     "%EF%BF%BD",
   ]);

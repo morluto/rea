@@ -1,12 +1,14 @@
+import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
+import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
+import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { z } from "zod";
 import { expect, it, vi } from "vitest";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
-import type { AdbDeviceAnalysisPort } from "../../../src/application/adb/AdbDeviceAnalysisPort.js";
-import type { ApktoolResourceAnalysisPort } from "../../../src/application/apktool/ApktoolResourceAnalysisPort.js";
 import { ok } from "../../../src/domain/result.js";
 import { registerAdbCommands } from "../../../src/cli/adbCommands.js";
 import { registerApktoolCommands } from "../../../src/cli/apktoolCommands.js";
@@ -28,23 +30,19 @@ const registry = () => {
     ok(createAnalysisExecution({}, identity)),
   );
   const runDirectAnalysis = vi.fn(async () => failure);
-  const adbProvider: AdbDeviceAnalysisPort = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+  const inspectAvailability = async () => ({
+    status: "available" as const,
+    code: null,
+    reason: null,
+    diagnostics: {},
+  });
+  const adbProvider: RequestAnalysisPort<AdbRequest> = {
+    inspectAvailability,
     close: async () => {},
     execute: adbExecute,
   };
-  const apktoolProvider: ApktoolResourceAnalysisPort = {
-    inspectAvailability: async () => ({
-      status: "available",
-      code: null,
-      reason: null,
-      diagnostics: {},
-    }),
+  const apktoolProvider: RequestAnalysisPort<ApktoolRequest> = {
+    inspectAvailability,
     close: async () => {},
     execute: apktoolExecute,
   };
@@ -54,23 +52,12 @@ const registry = () => {
   registerCoreBinaryCommands(cli, silentLogger, runDirectAnalysis, {});
   registerSqliteCommands(cli, silentLogger, {});
   const serve = async (argv: readonly string[]): Promise<unknown> => {
-    let stdout = "";
-    await cli.serve([...argv, "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    });
+    const { stdout } = await serveInProcessCli(cli, [...argv, "--json"]);
     return JSON.parse(stdout);
   };
   return { cli, serve, adbExecute, apktoolExecute, runDirectAnalysis };
 };
 
-/**
- * ADB local-path arguments (#9714). `before` holds the argv up to the
- * value under test; `after` holds the argv that follows it.
- */
 const adbLocalPathCases: readonly {
   readonly label: string;
   readonly field: string;
@@ -234,10 +221,6 @@ it("admits --table with --column and --row-limit to runtime validation", async (
     await createTestTempDirectory("rea-sqlite-admission-"),
     "missing.db",
   );
-  // The SQLite worker only runs from the built CLI, so this boundary test
-  // proves admission with a missing snapshot: CLI validation passes and the
-  // runtime refuses the absent file instead of the option combination. The
-  // end-to-end read is covered by tests/acceptance/sqliteDatabaseCli.test.ts.
   expect(
     await serve([
       "inspect-sqlite-database",

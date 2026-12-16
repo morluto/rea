@@ -2,12 +2,12 @@ import { digestCanonicalValue } from "../canonicalDigest.js";
 
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import type { JavaScriptSemanticGraphNode } from "./javascriptSemanticGraphSchemas.js";
+import { getSemanticGraphIndex } from "./javascriptSemanticGraphIndex.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { JavaScriptSemanticQueryInput } from "./javascriptSemanticQuerySchemas.js";
 import { semanticCallLiteralValues } from "./javascriptSemanticCallLiterals.js";
 
-/** Derive the stable identity for one graph-bound query. */
 export const javaScriptSemanticQueryIdentifier = (
   graph: JavaScriptSemanticGraph,
   input: JavaScriptSemanticQueryInput,
@@ -33,11 +33,12 @@ export const javaScriptSemanticQueryIdentifier = (
   )}`;
 };
 
-/** Resolve deterministic seed candidates without applying traversal limits. */
 export const resolveJavaScriptSemanticQuerySeeds = (
   graph: JavaScriptSemanticGraph,
   input: JavaScriptSemanticQueryInput,
 ): string[] => {
+  const index = getSemanticGraphIndex(graph);
+  if (index !== undefined) return resolveIndexedSeeds(index, input.seed);
   const fingerprintFunctions = new Set(
     input.seed.kind === "function"
       ? graph.fingerprints
@@ -82,6 +83,29 @@ export const resolveJavaScriptSemanticQuerySeeds = (
     .sort(compareUnicodeCodePoints);
 };
 
+const resolveIndexedSeeds = (
+  index: NonNullable<ReturnType<typeof getSemanticGraphIndex>>,
+  seed: JavaScriptSemanticQueryInput["seed"],
+): string[] => {
+  if (seed.kind === "semantic-node") {
+    const node = index.getNodesById().get(seed.node_id);
+    return node === undefined ? [] : [node.node_id];
+  }
+  const seeds = index.getSeedIndex();
+  if (seed.kind === "application-node")
+    return [...(seeds.byApplicationNodeId.get(seed.node_id) ?? [])];
+  if (seed.kind === "function")
+    return [...(seeds.byFingerprint.get(seed.fingerprint_sha256) ?? [])];
+  if (seed.kind === "literal")
+    return [...(seeds.byLiteral.get(seed.value) ?? [])];
+  if (seed.kind === "property")
+    return [...(seeds.byProperty.get(seed.name) ?? [])];
+  if (seed.kind === "endpoint")
+    return [...(seeds.byEndpoint.get(seed.value) ?? [])];
+  if (seed.kind === "event") return [...(seeds.byEvent.get(seed.name) ?? [])];
+  return [...(seeds.byBoundaryField.get(seed.field) ?? [])];
+};
+
 const seedMatches = (
   node: JavaScriptSemanticGraphNode,
   input: JavaScriptSemanticQueryInput,
@@ -111,9 +135,6 @@ const seedMatches = (
       return node.properties.name === seed.name;
     if (node.kind !== "expression") return false;
     const path = node.properties.property_path;
-    // Older retained graphs did not record slot resolution. Their existing
-    // source-bound unknown establishes an unresolved access without guessing
-    // from an absent or resource-omitted relation.
     const slotless =
       node.properties.property_slot_resolution === "unresolved" ||
       (node.properties.property_slot_resolution === undefined &&

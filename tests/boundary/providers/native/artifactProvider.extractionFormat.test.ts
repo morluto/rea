@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createPackage } from "@electron/asar";
 import { inesFixture } from "../../../fixtures/ines.js";
 import { nativeAotPeFixture } from "../../../fixtures/nativeaotPe.js";
@@ -24,7 +25,6 @@ import {
 import { cArchiveExecutable } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
-import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 
 it.each(["plist", "pe"] as const)(
   "refuses iNES bytes after a non-extractable %s target is replaced",
@@ -48,14 +48,16 @@ it.each(["plist", "pe"] as const)(
     expect(result).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisUnsupportedTargetError",
+        _tag: "AnalysisTargetFailureError",
         operation: "extract_artifact",
-        reason: expect.stringContaining(
-          "Artifact format has no extraction reader:",
-        ),
+        failure: {
+          detail: expect.stringContaining(
+            "Artifact format has no extraction reader:",
+          ),
+        },
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -91,7 +93,7 @@ describe("artifact extraction format support", () => {
           reason: "integrity",
         },
       });
-      await expect(access(output)).rejects.toThrow();
+      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 
@@ -116,7 +118,7 @@ describe("artifact extraction format support", () => {
         reason: "integrity",
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses a currently unsupported format before child inventory or output", async () => {
@@ -139,10 +141,10 @@ describe("artifact extraction format support", () => {
     expect(await extract()).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisUnsupportedTargetError",
+        _tag: "AnalysisTargetFailureError",
         operation: "extract_artifact",
         path: alias,
-        reason: "Artifact format has no extraction reader: dmg",
+        failure: { detail: "Artifact format has no extraction reader: dmg" },
       },
     });
     const controller = new AbortController();
@@ -151,7 +153,7 @@ describe("artifact extraction format support", () => {
       ok: false,
       error: { _tag: "ArtifactOperationError", reason: "cancelled" },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -169,13 +171,13 @@ describe("artifact extraction executable formats", () => {
     ).toMatchObject({
       ok: false,
       error: {
-        _tag: "AnalysisUnsupportedTargetError",
+        _tag: "AnalysisTargetFailureError",
         operation: "extract_artifact",
         path: binary,
-        reason: "Artifact format has no extraction reader: mach-o",
+        failure: { detail: "Artifact format has no extraction reader: mach-o" },
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("keeps a thin Mach-O PyInstaller onefile extractable", async () => {
@@ -284,9 +286,3 @@ describe("artifact extraction reader selection", () => {
     },
   );
 });
-
-const admittedTarget = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};

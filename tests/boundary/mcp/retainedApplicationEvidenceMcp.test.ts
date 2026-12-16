@@ -12,7 +12,10 @@ import {
   SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE,
 } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
+import { STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/staticObservedEndpointExample.js";
+import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -25,7 +28,7 @@ const application = JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application;
 const pair = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
 const exportPair = JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE;
 
-async function connect(profile?: "compact") {
+async function connect() {
   const session = createTestBinarySession(() => {
     throw new Error("references must not launch a provider");
   });
@@ -34,7 +37,7 @@ async function connect(profile?: "compact") {
     clientIdentity: { name: "retained-evidence-test", version: "1" },
     schemaValidator: schemaValidation,
     serverOptions: {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
+      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
     },
   });
   return { client, session };
@@ -64,64 +67,76 @@ it("advertises semantic discovery paging and validates the returned Evidence", a
   });
 });
 
-it.each(["compact"] as const)(
-  "advertises the primitive literal seeds accepted by semantic tracing (%s)",
-  async (profile) => {
-    const { client } = await connect(profile);
-    const { tools } = await client.listTools();
-    const tool = tools.find(
-      ({ name }) => name === "trace_javascript_semantics",
-    );
-    if (tool === undefined) throw new Error("Semantic trace tool is missing");
-    const validate = new Ajv2020({
-      strict: false,
-      validateFormats: false,
-    }).compile(tool.inputSchema);
-    const cases = [
-      { value: "literal", expectedPrimitive: true },
-      { value: 42, expectedPrimitive: true },
-      { value: true, expectedPrimitive: true },
-      { value: null, expectedPrimitive: true },
-      { value: {}, expectedPrimitive: false },
-      { value: [], expectedPrimitive: false },
-    ] as const;
-    let malformedChecks = 0;
-    for (const { value, expectedPrimitive } of cases) {
-      const arguments_ = {
-        application,
-        query: {
-          seed: { kind: "literal", value },
-          direction: "backward-provenance",
-        },
-      };
-      if (expectedPrimitive)
-        expect(validate(arguments_), JSON.stringify(value)).toBe(
-          expectedPrimitive,
-        );
-      const result = await client.callTool({
-        name: tool.name,
-        arguments: arguments_,
-      });
-      if (expectedPrimitive) expect(result.isError).not.toBe(true);
-      else {
-        malformedChecks += 1;
-        expect(parseMcpToolError(result).error).toMatchObject({
-          code: "invalid_request",
-          category: "invalid_input",
-        });
-      }
-    }
-    expect(malformedChecks).toBe(2);
-  },
-);
+it("advertises and uses primitive literal seeds for semantic tracing", async () => {
+  const { client } = await connect();
+  const { tools } = await client.listTools();
+  const tool = tools.find(({ name }) => name === "trace_javascript_semantics");
+  if (tool === undefined) throw new Error("Semantic trace tool is missing");
+  const validate = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(tool.inputSchema);
+  const request = (value: unknown) => ({
+    name: tool.name,
+    arguments: {
+      application,
+      query: {
+        seed: { kind: "literal", value },
+        direction: "backward-provenance",
+      },
+    },
+  });
+  for (const value of ["literal", 42, true, null]) {
+    const input = request(value);
+    expect(validate(input.arguments), JSON.stringify(value)).toBe(true);
+    const result = await client.callTool(input);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      parameters: { query: { seed: { kind: "literal", value } } },
+    });
+  }
+  for (const value of [{}, []])
+    expect(
+      parseMcpToolError(await client.callTool(request(value))).error,
+    ).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      details: {
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["query", "seed", "value"] }),
+        ]),
+      },
+    });
+});
 
-it("runs the same trace/compare workflows with inline and retained application Evidence", async () => {
+it("runs the same application workflows with inline Evidence, retained records, and retained summaries", async () => {
   const { client, session } = await connect();
   expect(session.recordEvidence(pair.left).ok).toBe(true);
   expect(session.recordEvidence(pair.right).ok).toBe(true);
   expect(session.recordEvidence(exportPair.left).ok).toBe(true);
   expect(session.recordEvidence(exportPair.right).ok).toBe(true);
+  const endpoints = STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE;
+  expect(session.recordEvidence(endpoints.application).ok).toBe(true);
+  expect(session.recordEvidence(endpoints.capture).ok).toBe(true);
+  const applicationIds = new Set(
+    session
+      .exportEvidenceBundle()
+      .records.filter(
+        ({ operation }) => operation === "analyze_javascript_application",
+      )
+      .map(({ evidence_id }) => evidence_id),
+  );
   const scenarios = [
+    {
+      name: "compare_static_and_observed_endpoints",
+      inline: { ...endpoints, detail: "complete" },
+      refs: {
+        ...endpoints,
+        application: retained(endpoints.application.evidence_id),
+        capture: retained(endpoints.capture.evidence_id),
+        detail: "complete",
+      },
+    },
     {
       name: "trace_application_feature",
       inline: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -137,6 +152,7 @@ it("runs the same trace/compare workflows with inline and retained application E
         left: retained(pair.left.evidence_id),
         right: retained(pair.right.evidence_id),
       },
+      mixed: { left: pair.left, right: retained(pair.right.evidence_id) },
     },
     {
       name: "compare_javascript_export_shapes",
@@ -181,26 +197,108 @@ it("runs the same trace/compare workflows with inline and retained application E
     expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
     const validate = ajv.compile(tool.inputSchema);
     expect(validate(scenario.inline), scenario.name).toBe(true);
-    expect(validate(scenario.refs), scenario.name).toBe(true);
     const inline = await client.callTool({
       name: scenario.name,
       arguments: scenario.inline,
     });
     expect(inline.isError, scenario.name).not.toBe(true);
+    const summaryRefs = Object.fromEntries(
+      await Promise.all(
+        Object.entries(scenario.refs).map(async ([field, value]) => {
+          const parsed = retainedEvidenceReferenceSchema.safeParse(value);
+          if (!parsed.success || !applicationIds.has(parsed.data.evidence_id))
+            return [field, value] as const;
+          const view = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: { source: parsed.data, view: { kind: "summary" } },
+          });
+          expect(view.isError, scenario.name).not.toBe(true);
+          const summary = parseEvidence(view.structuredContent);
+          expect(summary.normalized_result).toMatchObject({
+            kind: "summary",
+            parent_evidence_id: parsed.data.evidence_id,
+          });
+          return [field, retained(summary.evidence_id)] as const;
+        }),
+      ),
+    );
     const recordsBefore = session.exportEvidenceBundle().records;
-    const referenced = await client.callTool({
-      name: scenario.name,
-      arguments: scenario.refs,
-    });
-    expect(referenced.isError, scenario.name).not.toBe(true);
-    expect(referenced.structuredContent).toEqual(inline.structuredContent);
-    expect(session.exportEvidenceBundle().records).toEqual(recordsBefore);
+    for (const input of [
+      scenario.refs,
+      summaryRefs,
+      ...("mixed" in scenario ? [scenario.mixed] : []),
+    ]) {
+      expect(validate(input), scenario.name).toBe(true);
+      const referenced = await client.callTool({
+        name: scenario.name,
+        arguments: input,
+      });
+      expect(referenced.isError, scenario.name).not.toBe(true);
+      expect(referenced.structuredContent, scenario.name).toEqual(
+        inline.structuredContent,
+      );
+      expect(session.exportEvidenceBundle().records, scenario.name).toEqual(
+        recordsBefore,
+      );
+    }
   }
-  const mixed = await client.callTool({
-    name: "compare_application_versions",
-    arguments: { left: pair.left, right: retained(pair.right.evidence_id) },
+});
+
+it("preserves capture admission for a retained application summary", async () => {
+  const { client, session } = await connect();
+  const input = STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE;
+  expect(session.recordEvidence(input.application).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(input.application.evidence_id),
+      view: { kind: "summary" },
+    },
   });
-  expect(mixed.isError).not.toBe(true);
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const comparison = await client.callTool({
+    name: "compare_static_and_observed_endpoints",
+    arguments: { ...input, capture: retained(summary.evidence_id) },
+  });
+  expect(parseMcpToolError(comparison)).toMatchObject({
+    error: {
+      details: {
+        operation: "compare_static_and_observed_endpoints",
+        path: summary.evidence_id,
+        reason: expect.stringContaining(
+          "parent operation inspect_analysis_view",
+        ),
+      },
+    },
+  });
+});
+
+it("resolves a retained application summary inside a runtime reconciliation layer", async () => {
+  const { client, session } = await connect();
+  const input = JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE;
+  const [layer] = input.static_layers;
+  if (layer === undefined) throw new Error("Missing static-layer fixture");
+  expect(session.recordEvidence(layer.analysis).ok).toBe(true);
+  const view = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: retained(layer.analysis.evidence_id),
+      view: { kind: "summary" },
+    },
+  });
+  expect(view.isError).not.toBe(true);
+  const summary = parseEvidence(view.structuredContent);
+  const run = (args: Record<string, unknown>) =>
+    client.callTool({ name: "reconcile_javascript_runtime", arguments: args });
+  const inline = await run(input);
+  expect(inline.isError).not.toBe(true);
+  const summarized = await run({
+    ...input,
+    static_layers: [{ ...layer, analysis: retained(summary.evidence_id) }],
+  });
+  expect(summarized.isError).not.toBe(true);
+  expect(summarized.structuredContent).toEqual(inline.structuredContent);
 });
 
 it("keeps references connection-scoped through close and expires them on explicit investigation reset", async () => {
@@ -304,35 +402,20 @@ it("preserves validation for the referenced record's operation, predicate, and s
     ...application,
     provider: { ...application.provider, id: "tampered" },
   };
-  expect(() => parseEvidence(tampered)).toThrow();
+  expect(() => parseEvidence(tampered)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["evidence_id"],
+          message: "Evidence semantic identifier does not match its record",
+        }),
+      ],
+    }),
+  );
   expect(session.recordEvidence(tampered).ok).toBe(false);
   const response = await client.callTool({
     name: "trace_application_feature",
     arguments: { ...JAVASCRIPT_FEATURE_TRACE_EXAMPLE, application: tampered },
   });
   expect(response.isError).toBe(true);
-});
-
-it("projects a retained JavaScript summary without graph or semantic_graph", async () => {
-  const { client, session } = await connect();
-  expect(session.recordEvidence(application).ok).toBe(true);
-  const inline = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: { kind: "inline", evidence: application },
-      view: { kind: "summary" },
-    },
-  });
-  const referenced = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: retained(application.evidence_id),
-      view: { kind: "summary" },
-    },
-  });
-  expect(inline.isError).not.toBe(true);
-  expect(referenced.structuredContent).toEqual(inline.structuredContent);
-  expect(inline.structuredContent).not.toHaveProperty(
-    "normalized_result.summary.semantic_graph",
-  );
 });

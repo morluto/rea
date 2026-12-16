@@ -18,6 +18,7 @@ import {
 import {
   rizinCommand,
   rizinCommandLimitations,
+  RIZIN_VERSION_PROBE,
   rizinCommandRejection,
 } from "../rizin/RizinCommand.js";
 import {
@@ -54,11 +55,11 @@ export const createReverseEngineeringCommandPort = (
         rejection: rizinCommandRejection,
         identity: RIZIN_PROVIDER_IDENTITY,
         repair: RIZIN_COMMAND_REPAIR,
+        versionProbe: RIZIN_VERSION_PROBE,
       },
     ),
 });
 
-/** Bind the configured executable, resolving Windows bare names on PATH. */
 const selectCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -79,7 +80,6 @@ const selectCommand = (
   });
 };
 
-/** Compose BYO reverse-engineering commands without acquiring tools at import time. */
 export const createReverseEngineeringService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   options: ReverseEngineeringServiceRuntimeOptions = {},

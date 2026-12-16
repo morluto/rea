@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
 import {
   androidMethodSelectorSchema,
@@ -12,7 +12,6 @@ import {
   dexTypeSchema,
 } from "../domain/android/dexTypes.js";
 const count = z.int().nonnegative();
-/** Typed allocation failures authored before upstream erases the JVM exception. */
 const jadxMemoryFailureSchema = z.strictObject({
   kind: z.literal("jvm-memory-failure"),
   memory_area: z.enum(["heap", "unknown"]),
@@ -20,7 +19,6 @@ const jadxMemoryFailureSchema = z.strictObject({
   message: z.string().optional(),
   max_heap_bytes: z.int().positive().safe(),
 });
-/** Selector failures authored by REA's bridge, separate from arbitrary engine errors. */
 const jadxInputFailureSchema = z.strictObject({
   kind: z.literal("invalid-input"),
   field: z.enum(["class_name", "method_name", "overload_index"]),
@@ -37,20 +35,12 @@ const bridgeFailureSchema = z.discriminatedUnion("kind", [
   jadxReferenceLimitSchema,
 ]);
 
-/**
- * HotSpot's heap-exhaustion `OutOfMemoryError` reasons. Before the bridge
- * answers there is no named failure, so a launcher's retained stderr is the
- * only evidence. Other reasons (metaspace, direct buffers, native threads) are
- * not remedied by the worker heap setting.
- */
 const JADX_HEAP_EXHAUSTION =
   /java\.lang\.OutOfMemoryError: (?:Java heap space|GC overhead limit exceeded)/u;
 
-/** Whether a launcher's retained stderr reports JVM heap exhaustion. */
 export const jadxHeapExhausted = (text: string): boolean =>
   JADX_HEAP_EXHAUSTION.test(text);
 
-/** Arbitrary upstream failure text stays text unless it matches a named bridge contract. */
 export const parseJadxFailure = (
   text: string,
 ): z.infer<typeof bridgeFailureSchema> | undefined => {
@@ -59,7 +49,6 @@ export const parseJadxFailure = (
   const parsed = bridgeFailureSchema.safeParse(decoded.value);
   return parsed.success ? parsed.data : undefined;
 };
-/** Values observed inside the exact JVM producing the analysis. */
 export const jadxRuntimeSchema = z.object({
   engine_reported_version: z.string().min(1),
   max_heap_bytes: z.int().positive().safe(),
@@ -92,10 +81,9 @@ const jadxClassPageSchema = z
     limit: count,
     items: z.array(z.string()),
   })
-  .catchall(jsonValueSchema);
+  .catchall(ownedJsonValueSchema);
 export type JadxClassPage = z.infer<typeof jadxClassPageSchema>;
 
-/** Validate a decoded page without dropping observed JSON members such as __proto__. */
 export const parseJadxClassPage = (value: JsonValue): JadxClassPage => {
   jadxClassPageSchema.parse(value);
   return value as JadxClassPage;
@@ -129,28 +117,36 @@ export const jadxClassSchema = z.object({
     }),
   ),
   inner_classes: z.array(z.string()),
-  /** Original binary names, index-aligned with the display names above. */
   inner_class_raw_names: z.array(z.string()),
 });
-/** Reference-only prototypes are not an external class definition or field inventory. */
 export const jadxExternalReferenceSummarySchema = z.object({
   reference_target: z.literal("external"),
   class_name: z.string().min(1),
   observed_method_count: count,
   prototypes: z.array(jadxMethodMetadataSchema).min(1),
 });
-export const jadxMethodSchema = z.object({
+const jadxMethodIdentity = {
   class_name: z.string(),
   method_name: z.string(),
   full_name: z.string(),
   overload_index: count,
   overload_count: count,
   dex_descriptor: dexDescriptorSchema,
-  mode: z.enum(["java", "smali"]),
-  fell_back: z.boolean(),
-  markers: z.array(z.string()),
-  body: z.string(),
-});
+};
+export const jadxMethodSchema = z.discriminatedUnion("mode", [
+  z.object({
+    ...jadxMethodIdentity,
+    mode: z.enum(["java", "smali"]),
+    fell_back: z.boolean(),
+    markers: z.array(z.string()),
+    body: z.string(),
+  }),
+  z.strictObject({
+    ...jadxMethodIdentity,
+    mode: z.literal("unavailable"),
+    body_unavailable_reason: z.string().min(1),
+  }),
+]);
 export const jadxXrefsSchema = z.object({
   target: z.string(),
   reference_target: z.literal("external").optional(),
@@ -162,27 +158,37 @@ export const jadxXrefsSchema = z.object({
   count,
   resolve_line: z.literal(false),
   items: z.array(
-    z.object({
-      kind: z.string(),
-      name: z.string(),
-      full_name: z.string(),
-      containing_class: z.string(),
-      top_class: z.string(),
-      def_pos: z.int(),
-      source_selector: androidMethodSelectorSchema.optional(),
-      direct_invokes_exhaustive: z.boolean().optional(),
-      direct_invokes: z
-        .array(
-          z.object({
-            dex_entry: z.string().min(1),
-            source_raw_method_id: z.string().min(1),
-            dex_code_unit_offset: count,
-            dex_method_index: count,
-            opcode: z.string().regex(/^INVOKE_/u),
-          }),
-        )
-        .optional(),
-    }),
+    z
+      .object({
+        kind: z.string(),
+        name: z.string(),
+        full_name: z.string(),
+        containing_class: z.string(),
+        top_class: z.string(),
+        def_pos: z.int(),
+        source_selector: androidMethodSelectorSchema.optional(),
+        direct_invokes_exhaustive: z.boolean().optional(),
+        direct_invokes: z
+          .array(
+            z.object({
+              dex_entry: z.string().min(1),
+              source_raw_method_id: z.string().min(1),
+              dex_code_unit_offset: count,
+              dex_method_index: count,
+              opcode: z.string().regex(/^INVOKE_/u),
+            }),
+          )
+          .optional(),
+      })
+      .refine(
+        (item) =>
+          item.direct_invokes_exhaustive === undefined ||
+          item.direct_invokes !== undefined,
+        {
+          message: "Invoke coverage requires a direct invoke site list",
+          path: ["direct_invokes_exhaustive"],
+        },
+      ),
   ),
 });
 const toolResponse = z
@@ -190,13 +196,12 @@ const toolResponse = z
     content: z.tuple([
       z
         .object({ type: z.literal("text"), text: z.string() })
-        .catchall(jsonValueSchema),
+        .catchall(ownedJsonValueSchema),
     ]),
     isError: z.boolean().exactOptional(),
   })
-  .catchall(jsonValueSchema);
+  .catchall(ownedJsonValueSchema);
 
-/** Parse the upstream text-only envelope, preserving errors at the producing boundary. */
 export const parseJadxEnvelope = (
   response: JsonValue,
   operation: AndroidOperation,
@@ -207,15 +212,13 @@ export const parseJadxEnvelope = (
       operation,
       "JADX returned an unsupported MCP content envelope",
     );
-  // The schema establishes the shape; its object copy would omit __proto__.
   return response as z.infer<typeof toolResponse>;
 };
 
-/** Decode an upstream JSON text payload without trusting its contents. */
 export const parseJadxJson = (
   text: string,
   operation: AndroidOperation,
-): z.infer<typeof jsonValueSchema> => {
+): z.infer<typeof ownedJsonValueSchema> => {
   const decoded = parseJsonWithDuplicatePolicy(text, "reject");
   if (!decoded.ok) {
     if (decoded.duplicate !== undefined)
@@ -230,7 +233,7 @@ export const parseJadxJson = (
     );
   }
   try {
-    return jsonValueSchema.parse(decoded.value);
+    return ownedJsonValueSchema.parse(decoded.value);
   } catch (cause) {
     throw new AnalysisOutputError(
       operation,
@@ -240,7 +243,6 @@ export const parseJadxJson = (
   }
 };
 
-/** Upstream byte truncation is reported rather than promoted to a complete source. */
 export const normalizeJadxText = (
   text: string,
 ): {

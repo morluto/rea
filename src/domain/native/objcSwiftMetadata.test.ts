@@ -352,3 +352,59 @@ it("requires the Swift ABI type-reference kind on every conformance", () => {
   expect(field.safeParse(0).success).toBe(true);
   expect(field.safeParse(undefined).success).toBe(false);
 });
+
+describe("dispatch implementation composite-key ordering parity", () => {
+  it("orders quotes, backslashes, punctuation, null addresses, categories, and code points per the composite-key contract regardless of inventory order", () => {
+    const entries = [
+      { address: "0x1000", name: '-[Class"A sel:]' },
+      { address: "0x1000", name: "-[Class!A sel:]" },
+      { address: "0x1000", name: "-[ClassA(Cat) sel:]" },
+      { address: "0x1000", name: "-[ClassA sel:]" },
+      { address: "0x2000", name: "-[ClassA sel:]" },
+      { address: "", name: "-[ClassA sel:]" },
+      { address: "0x1000", name: "-[Class\\A sel:]" },
+      { address: "0x1000", name: "+[ClassA sel:]" },
+      { address: "0x1000", name: "-[ClassA alt:]" },
+      { address: "0x1000", name: "-[Class\uE000 sel:]" },
+      { address: "0x1000", name: "-[Class\u{10000} sel:]" },
+    ];
+    const expected = [
+      ["Class!A", "sel:", "instance", "0x1000", null],
+      ["ClassA", "alt:", "instance", "0x1000", null],
+      ["ClassA", "sel:", "class", "0x1000", null],
+      ["ClassA", "sel:", "instance", null, null],
+      ["ClassA", "sel:", "instance", "0x1000", "Cat"],
+      ["ClassA", "sel:", "instance", "0x1000", null],
+      ["ClassA", "sel:", "instance", "0x2000", null],
+      ['Class"A', "sel:", "instance", "0x1000", null],
+      ["Class\\A", "sel:", "instance", "0x1000", null],
+      ["Class\uE000", "sel:", "instance", "0x1000", null],
+      ["Class\u{10000}", "sel:", "instance", "0x1000", null],
+    ];
+    const project = (
+      metadata: ReturnType<typeof inspectNativeDispatchMetadata>,
+    ) =>
+      metadata.objc_dispatch_implementations.map(
+        ({
+          class_name,
+          selector,
+          method_type,
+          implementation_address,
+          category,
+        }) => [
+          class_name,
+          selector,
+          method_type,
+          implementation_address,
+          category ?? null,
+        ],
+      );
+    const forward = inspectNativeDispatchMetadata(entries, entries.length);
+    const reversed = inspectNativeDispatchMetadata(
+      [...entries].reverse(),
+      entries.length,
+    );
+    expect(project(forward)).toEqual(expected);
+    expect(project(reversed)).toEqual(expected);
+  });
+});

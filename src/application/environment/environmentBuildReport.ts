@@ -22,11 +22,9 @@ import {
 } from "../../domain/recordedTransportUrl.js";
 import type { WebNetworkCaptureRecord } from "../../domain/webNetworkCapture.js";
 
-/** A note the build report carries; warnings never change what is built. */
 export type EnvironmentBuildWarning =
   EnvironmentBuildReport["warnings"][number];
 
-/** Whole name segments that name credentials; `author` is not `auth`. */
 const CREDENTIAL_SEGMENTS = new Set([
   "accesstoken",
   "apikey",
@@ -61,31 +59,69 @@ const CREDENTIAL_PAIRS = new Set([
   "ssh key",
 ]);
 
-/** Split a member name into lowercase segments at case changes and separators. */
-const nameSegments = (name: string): string[] =>
-  name
-    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1 $2")
-    .replaceAll(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/u)
-    .filter((segment) => segment.length > 0);
+const LONGEST_SEGMENT = Math.max(
+  ...[
+    ...CREDENTIAL_SEGMENTS,
+    ...[...CREDENTIAL_PAIRS].join(" ").split(" "),
+  ].map((segment) => segment.length),
+);
 
-/** Whether a member, header or query name looks like it holds a credential. */
+const upper = (code: number): boolean => code >= 0x41 && code <= 0x5a;
+const lower = (code: number): boolean => code >= 0x61 && code <= 0x7a;
+const digit = (code: number): boolean => code >= 0x30 && code <= 0x39;
+
 export const credentialNamed = (name: string): boolean => {
-  const segments = nameSegments(name);
-  return segments.some(
-    (segment, index) =>
-      CREDENTIAL_SEGMENTS.has(segment) ||
-      (index > 0 && CREDENTIAL_PAIRS.has(`${segments[index - 1]} ${segment}`)),
-  );
+  let previous: string | null = null;
+  let segment = "";
+  let open = false;
+  let long = false;
+  const close = (): boolean => {
+    if (!open) return false;
+    const word = long ? null : segment;
+    const found =
+      word !== null &&
+      (CREDENTIAL_SEGMENTS.has(word) ||
+        (previous !== null && CREDENTIAL_PAIRS.has(`${previous} ${word}`)));
+    previous = word;
+    segment = "";
+    open = false;
+    long = false;
+    return found;
+  };
+  const append = (letter: string): void => {
+    open = true;
+    if (long) return;
+    if (segment.length === LONGEST_SEGMENT) {
+      long = true;
+      segment = "";
+    } else segment += letter;
+  };
+  for (let index = 0; index < name.length; index++) {
+    const code = name.charCodeAt(index);
+    if (upper(code)) {
+      const before = name.charCodeAt(index - 1);
+      if (
+        (lower(before) ||
+          digit(before) ||
+          (upper(before) && lower(name.charCodeAt(index + 1)))) &&
+        close()
+      )
+        return true;
+      append(String.fromCharCode(code + 0x20));
+    } else if (lower(code) || digit(code)) append(name[index]!);
+    else if (code === 0x212a) append("k");
+    else if (code === 0x130) {
+      append("i");
+      if (close()) return true;
+    } else if (close()) return true;
+  }
+  return close();
 };
 
-/** Bodies larger than this are not scanned. */
 const SCAN_BODY_LIMIT_BYTES = 4 * 1024 * 1024;
-/** Pointers the report lists; the count covers every match. */
+const SCAN_VALUE_BUDGET = 524_288;
 const REPORTED_POINTERS = 20;
 
-/** A held value: a non-empty string, or an array holding one. */
 const holdsValue = (value: unknown): boolean =>
   (typeof value === "string" && value !== "") ||
   (Array.isArray(value) &&
@@ -96,15 +132,13 @@ const member = (value: unknown, name: string): unknown =>
     ? Reflect.get(value, name)
     : undefined;
 
-/** A recorded body: JSON or form fields to walk, or a body the scan could not examine. */
 type ScannedBody =
-  | { readonly kind: "json"; readonly value: unknown }
-  | { readonly kind: "form"; readonly fields: readonly [string, string][] }
+  | { readonly kind: "json" | "form"; readonly text: string }
   | { readonly kind: "skipped" };
 
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
+const JSON_WHITESPACE = new Set([0x20, 0x09, 0x0a, 0x0d]);
 
-/** The parser a recorded media type names; otherwise JSON by its first character, or a form when it has `=` and no whitespace, which form encoding never leaves raw. */
 const bodyFormat = (
   text: string,
   mediaType: unknown,
@@ -118,8 +152,34 @@ const bodyFormat = (
   return text.includes("=") && !/\s/u.test(text) ? "form" : undefined;
 };
 
-/** A recorded body as JSON or form fields, skipped when it is cut or over the limit, or undefined when it is neither. */
-const parsedBody = (
+const valueBound = (
+  text: string,
+  format: "json" | "form",
+  limit: number,
+): number => {
+  let values = 0;
+  let pieceStart = true;
+  for (
+    let index = format === "form" && text.startsWith("?") ? 1 : 0;
+    index < text.length && values <= limit;
+    index++
+  ) {
+    const code = text.charCodeAt(index);
+    if (format === "form") {
+      if (code === 0x26) pieceStart = true;
+      else if (pieceStart) {
+        values++;
+        pieceStart = false;
+      }
+      continue;
+    }
+    if (values === 0 && !JSON_WHITESPACE.has(code)) values++;
+    if (code === 0x5b || code === 0x7b || code === 0x2c) values++;
+  }
+  return values;
+};
+
+const scannableBody = (
   text: unknown,
   mediaType: unknown,
   cut = false,
@@ -127,18 +187,10 @@ const parsedBody = (
   if (typeof text !== "string") return undefined;
   if (cut || Buffer.byteLength(text, "utf8") > SCAN_BODY_LIMIT_BYTES)
     return { kind: "skipped" };
-  const format = bodyFormat(text, mediaType);
-  if (format === "form")
-    return { kind: "form", fields: [...new URLSearchParams(text)] };
-  if (format === undefined) return undefined;
-  try {
-    return { kind: "json", value: JSON.parse(text) };
-  } catch {
-    return undefined;
-  }
+  const kind = bodyFormat(text, mediaType);
+  return kind === undefined ? undefined : { kind, text };
 };
 
-/** Unproven body sources remain unscanned; binary bytes hold no JSON or form text. */
 const decodedBody = (
   body: RecordedResponseBodyRead,
   mediaType: unknown,
@@ -147,20 +199,8 @@ const decodedBody = (
     ? { kind: "skipped" }
     : body.bodyEncoding === "base64"
       ? undefined
-      : parsedBody(body.bodyText, mediaType, body.bodyCut === true);
+      : scannableBody(body.bodyText, mediaType, body.bodyCut === true);
 
-/** Name/value pairs such as HAR headers and query strings. */
-const namedValues = (value: unknown): (readonly [string, unknown])[] =>
-  Array.isArray(value)
-    ? value.flatMap((entry: unknown) => {
-        const name = member(entry, "name");
-        return typeof name === "string"
-          ? [[name, member(entry, "value")] as const]
-          : [];
-      })
-    : [];
-
-/** A count of matches and the first of their pointers. */
 interface ScanTally {
   count: number;
   readonly pointers: string[];
@@ -175,16 +215,40 @@ const tallied = (tally: ScanTally, pointer: string): void => {
   if (tally.pointers.length < REPORTED_POINTERS) tally.pointers.push(pointer);
 };
 
-/**
- * The tallies both capture readers fill: a named value counts when its name
- * looks like a credential and it holds a value. The body walk keeps its own
- * stack, so nesting depth cannot overflow it.
- */
 const credentialTally = () => {
   const matches: ScanTally = { count: 0, pointers: [] };
   const skipped: ScanTally = { count: 0, pointers: [] };
+  let remaining = SCAN_VALUE_BUDGET;
+  const charge = (values: number, label: string): boolean => {
+    if (values > remaining) {
+      tallied(skipped, label);
+      return false;
+    }
+    remaining -= values;
+    return true;
+  };
   const field = (pointer: string, name: string, value: unknown): void => {
     if (credentialNamed(name) && holdsValue(value)) tallied(matches, pointer);
+  };
+  const entries = (
+    items: unknown,
+    label: string,
+    each: (name: string, value: unknown) => void,
+  ): void => {
+    if (!Array.isArray(items) || !charge(items.length, label)) return;
+    for (const entry of items as unknown[]) {
+      const name = member(entry, "name");
+      if (typeof name === "string") each(name, member(entry, "value"));
+    }
+  };
+  const query = (
+    text: string,
+    label: string,
+    each: (name: string, value: string) => void,
+  ): void => {
+    if (!charge(valueBound(text, "form", remaining), label)) return;
+    for (const [name, value] of iterateUrlQueryParameters(text))
+      each(name, value);
   };
   const walk = (root: unknown, label: string): void => {
     const stack: [unknown, string][] = [[root, ""]];
@@ -206,24 +270,33 @@ const credentialTally = () => {
     }
   };
   const body = (scanned: ScannedBody | undefined, label: string): void => {
-    if (scanned?.kind === "skipped") tallied(skipped, label);
-    else if (scanned?.kind === "json") walk(scanned.value, label);
-    else if (scanned?.kind === "form")
-      for (const [name, value] of scanned.fields)
+    if (scanned === undefined) return;
+    if (scanned.kind === "skipped") {
+      tallied(skipped, label);
+      return;
+    }
+    if (!charge(valueBound(scanned.text, scanned.kind, remaining), label))
+      return;
+    if (scanned.kind === "form") {
+      for (const [name, value] of new URLSearchParams(scanned.text))
         field(`${label} /${escapeJsonPointerToken(name)}`, name, value);
+      return;
+    }
+    try {
+      walk(JSON.parse(scanned.text), label);
+    } catch {
+      // Text that does not parse as JSON holds no members to scan.
+    }
   };
   return {
     field,
+    entries,
+    query,
     body,
     result: (): CredentialScan => ({ ...matches, skipped }),
   };
 };
 
-/**
- * Credential-named members that hold a value in recorded JSON and form
- * bodies, headers and query strings: a count and the first pointers, never
- * values, and the bodies too large to scan by record and side.
- */
 export const scanCredentialNames = (
   records: readonly WebNetworkCaptureRecord[],
 ): CredentialScan => {
@@ -236,27 +309,31 @@ export const scanCredentialNames = (
       ["request", request],
       ["response", response],
     ] as const)
-      for (const [name, value] of namedValues(member(message, "headers")))
-        scan.field(`record ${ordinal} ${side} header ${name}`, name, value);
-    for (const [name, value] of namedValues(member(request, "queryString")))
-      scan.field(`record ${ordinal} request query ${name}`, name, value);
+      scan.entries(
+        member(message, "headers"),
+        `record ${ordinal} ${side} headers`,
+        (name, value) =>
+          scan.field(`record ${ordinal} ${side} header ${name}`, name, value),
+      );
+    scan.entries(
+      member(request, "queryString"),
+      `record ${ordinal} request query`,
+      (name, value) =>
+        scan.field(`record ${ordinal} request query ${name}`, name, value),
+    );
     const postData = member(request, "postData");
     const text = member(postData, "text");
-    // A HAR may record form fields only as structured params; each occurrence counts, as in a form body.
-    scan.body(
-      typeof text !== "string"
-        ? {
-            kind: "form",
-            fields: namedValues(member(postData, "params")).flatMap(
-              ([name, value]) =>
-                typeof value === "string"
-                  ? [[name, value] as [string, string]]
-                  : [],
-            ),
-          }
-        : parsedBody(text, member(postData, "mimeType")),
-      `record ${ordinal} request`,
-    );
+    const label = `record ${ordinal} request`;
+    const scanned =
+      typeof text === "string" && text.length > 0
+        ? scannableBody(text, member(postData, "mimeType"))
+        : undefined;
+    if (scanned === undefined)
+      scan.entries(member(postData, "params"), label, (name, value) => {
+        if (typeof value === "string")
+          scan.field(`${label} /${escapeJsonPointerToken(name)}`, name, value);
+      });
+    else scan.body(scanned, label);
     scan.body(
       decodedBody(
         readRecordedResponseBody(record, SCAN_BODY_LIMIT_BYTES),
@@ -268,12 +345,6 @@ export const scanCredentialNames = (
   return scan.result();
 };
 
-/**
- * The same scan over a browser scenario's retained events, by index in
- * `events.items`: every network-content event's headers and body, whether or
- * not a record represents its transaction, and each transaction URL's query
- * once.
- */
 export const scanScenarioCredentialNames = (
   events: readonly BrowserScenarioEvent[],
 ): CredentialScan => {
@@ -284,8 +355,9 @@ export const scanScenarioCredentialNames = (
     if (event.kind === "network-content") {
       const side = `${label} ${event.phase}`;
       if (event.headers.state === "captured")
-        for (const { name, value } of event.headers.items)
-          scan.field(`${side} header ${name}`, name, value);
+        scan.entries(event.headers.items, `${side} headers`, (name, value) =>
+          scan.field(`${side} header ${name}`, name, value),
+        );
       if (event.body.state === "captured")
         scan.body(
           decodedBody(
@@ -295,21 +367,21 @@ export const scanScenarioCredentialNames = (
           side,
         );
     } else if ("transaction_id" in event) {
-      // Every event of a transaction repeats its URL; a response attached mid-flight may be the only one.
       const key = `${event.transaction_id} ${event.url.url}`;
       if (urls.has(key)) continue;
       urls.add(key);
       const { query } = parseRecordedTransportUrl(event.url.url, {
         includeQuery: true,
       });
-      for (const [name, value] of iterateUrlQueryParameters(query ?? ""))
-        scan.field(`${label} ${event.kind} query ${name}`, name, value);
+      if (typeof query === "string")
+        scan.query(query, `${label} ${event.kind} query`, (name, value) =>
+          scan.field(`${label} ${event.kind} query ${name}`, name, value),
+        );
     }
   }
   return scan.result();
 };
 
-/** The credential-name scan's warnings: what it found, and the bodies it could not scan. */
 export const credentialScanWarnings = (capture: {
   readonly records: readonly WebNetworkCaptureRecord[];
   readonly scenarioEvents: readonly BrowserScenarioEvent[] | null;
@@ -328,7 +400,7 @@ export const credentialScanWarnings = (capture: {
   if (scanned.skipped.count > 0)
     warnings.push({
       code: "credential-scan-incomplete",
-      message: `${String(scanned.skipped.count)} recorded bodies could not be completely scanned for credential-like names (4 MiB limit or unavailable response-body source); evidence.json ships their retained representation, so review it before sharing.`,
+      message: `${String(scanned.skipped.count)} recorded bodies, header lists or query strings were not scanned: each is cut, over 4 MiB of text, past the 524288 values the credential-name scan reads in all, or a response body whose retained source is unavailable; evidence.json ships what was retained, so review it before sharing.`,
       pointers: scanned.skipped.pointers,
     });
   return warnings;
@@ -348,7 +420,6 @@ const scenarioSaves = z.object({
   ),
 });
 
-/** A browser scenario's saved values named like credentials but not marked secret, which the capture records unredacted. */
 export const savedCredentialWarnings = (
   parameters: unknown,
 ): EnvironmentBuildWarning[] => {
@@ -386,7 +457,6 @@ export const savedCredentialWarnings = (
       ];
 };
 
-/** Whether an origin's host is a loopback name or an IP literal, which says nothing about the application. */
 export const anonymousOrigin = (origin: string): boolean => {
   let host: string;
   try {
@@ -403,7 +473,6 @@ export const anonymousOrigin = (origin: string): boolean => {
   );
 };
 
-/** A kebab-case name from a capture file's name: `grafana.har` and `grafana.capture.json` become `grafana`. */
 export const nameFromCaptureFile = (path: string): string =>
   basename(path)
     .replace(/\.(?:har|json)$/iu, "")

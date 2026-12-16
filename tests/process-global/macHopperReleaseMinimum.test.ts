@@ -10,8 +10,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 const PACKAGE_URL =
   "https://www.hopperapp.com:443/downloader/public/Hopper-6.6.1-demo.dmg";
-// The public macOS release row observed on 2026-11-01, without its changelog
-// and Sparkle signatures.
 const FEED = JSON.stringify({
   "OS X": {
     version: "6.6.1",
@@ -24,7 +22,6 @@ const FEED = JSON.stringify({
   },
 });
 
-/** Approved Hopper-only setup on a Mac without Hopper; vendor responses are local. */
 const setupHopperOnMacos = async (version: string) => {
   const fetch = vi.fn<typeof globalThis.fetch>((input) =>
     Promise.resolve(
@@ -40,11 +37,9 @@ const setupHopperOnMacos = async (version: string) => {
         platform: "darwin",
         macosVersion: () => Promise.resolve(version),
         executable: () => Promise.resolve(false),
-        validTarget: () => Promise.resolve(false),
       }),
       { HOME: "/fixture/home", USERPROFILE: "/fixture/home" },
     ),
-    // Keep the runtime gate independent of the Node.js running the suite.
     nodeVersion: "24.22.1",
   };
   try {
@@ -77,8 +72,6 @@ it.each(["12.0", "12.3"])(
       code: "incompatible_host_version",
       appliedActions: [],
     });
-    // Recovery and installer detail are delivered from their owners; the
-    // observed facts are checked independently of that wording.
     expect(result.remediation).toContain(
       setupInstallFailure("incompatible_host_version").remediation,
     );

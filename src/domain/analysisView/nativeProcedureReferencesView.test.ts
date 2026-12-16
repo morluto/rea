@@ -15,6 +15,7 @@ const selected = {
 };
 const parentFor = (
   references: readonly Record<string, unknown>[],
+  procedure = selected,
 ): AnalysisViewParent => ({
   evidenceId: `ev_${"a".repeat(64)}`,
   operation: "procedure_references",
@@ -22,7 +23,7 @@ const parentFor = (
   limitations: [],
   parameters: {},
   normalizedResult: {
-    procedure: selected,
+    procedure,
     direction: "outgoing",
     reference_kinds_available: false,
     unresolved_calls: [],
@@ -32,43 +33,53 @@ const parentFor = (
 const edge = (
   sourceAddress: string,
   target: Record<string, unknown> | null,
+  source: typeof selected | null = selected,
 ) => ({
   source_address: sourceAddress,
   target_address: "0x2000",
-  source_procedure: selected,
+  source_procedure: source,
   target_procedure: target,
   kind: { available: false as const, reason: "not reported" },
 });
-const viewFor = (limit: number) =>
-  procedureReferenceViewRequests.references.parse({
-    kind: "native-procedure-references",
-    collection: "references",
-    offset: 0,
-    limit,
-  });
-const pageBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-
-it("omits an endpoint that no accepted row uses", () => {
+const referencePage = (
+  references: readonly Record<string, unknown>[],
+  limit: number,
+  procedure = selected,
+) => {
   const projected = projectNativeProcedureReferencesView(
-    parentFor([
-      edge("0x1001", null),
-      edge("0x1002", {
-        ...selected,
-        address: "0x3000",
-        name: "x".repeat(1_048_000),
-      }),
-    ]),
-    viewFor(8),
+    parentFor(references, procedure),
+    procedureReferenceViewRequests.references.parse({
+      kind: "native-procedure-references",
+      collection: "references",
+      offset: 0,
+      limit,
+    }),
   );
   if (!projected.ok) throw projected.error;
   if (projected.value.kind !== "native-procedure-references")
     throw new Error("Expected a procedure-reference page");
   if (projected.value.items.collection !== "references")
     throw new Error("Expected reference rows");
-  expect(projected.value.byte_limited).toBe(true);
-  expect(projected.value.items.rows).toHaveLength(1);
-  expect(projected.value.items.endpoints).toEqual([]);
-  expect(pageBytes(projected.value)).toBeLessThanOrEqual(PAGE_BYTES);
+  return { ...projected.value, items: projected.value.items };
+};
+const pageBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+it("omits an endpoint that no accepted row uses", () => {
+  const page = referencePage(
+    [
+      edge("0x1001", null),
+      edge("0x1002", {
+        ...selected,
+        address: "0x3000",
+        name: "x".repeat(1_048_000),
+      }),
+    ],
+    8,
+  );
+  expect(page.byte_limited).toBe(true);
+  expect(page.items.rows).toHaveLength(1);
+  expect(page.items.endpoints).toEqual([]);
+  expect(pageBytes(page)).toBeLessThanOrEqual(PAGE_BYTES);
 });
 
 it("recognizes a multibyte selected procedure after the page is partly full", () => {
@@ -81,61 +92,30 @@ it("recognizes a multibyte selected procedure after the page is partly full", ()
     address: "0x3000",
     name: "y".repeat(150_000),
   };
-  const projected = projectNativeProcedureReferencesView(
-    {
-      ...parentFor([edge("0x1001", filler), edge("0x1002", multibyte)]),
-      normalizedResult: {
-        procedure: multibyte,
-        direction: "outgoing",
-        reference_kinds_available: false,
-        unresolved_calls: [],
-        references: [
-          {
-            ...edge("0x1001", filler),
-            source_procedure: null,
-          },
-          {
-            ...edge("0x1002", multibyte),
-            source_procedure: null,
-          },
-        ],
-      },
-    },
-    viewFor(8),
+  const page = referencePage(
+    [edge("0x1001", filler, null), edge("0x1002", multibyte, null)],
+    8,
+    multibyte,
   );
-  if (!projected.ok) throw projected.error;
-  if (projected.value.kind !== "native-procedure-references")
-    throw new Error("Expected a procedure-reference page");
-  if (projected.value.items.collection !== "references")
-    throw new Error("Expected reference rows");
-  expect(projected.value.items.rows).toHaveLength(2);
-  expect(projected.value.items.rows[1]?.target_procedure).toEqual({
+  expect(page.items.rows).toHaveLength(2);
+  expect(page.items.rows[1]?.target_procedure).toEqual({
     kind: "selected-procedure",
   });
-  expect(projected.value.items.endpoints).toHaveLength(1);
+  expect(page.items.endpoints).toHaveLength(1);
 });
 
 it("counts distinct shared endpoints inside the page allowance", () => {
-  const projected = projectNativeProcedureReferencesView(
-    parentFor(
-      Array.from({ length: 40 }, (_, index) =>
-        edge(`0x${(0x2000 + index).toString(16)}`, {
-          ...selected,
-          address: `0x${(0x8000 + index).toString(16)}`,
-          name: "endpoint".repeat(4_000),
-        }),
-      ),
+  const page = referencePage(
+    Array.from({ length: 40 }, (_, index) =>
+      edge(`0x${(0x2000 + index).toString(16)}`, {
+        ...selected,
+        address: `0x${(0x8000 + index).toString(16)}`,
+        name: "endpoint".repeat(4_000),
+      }),
     ),
-    viewFor(40),
+    40,
   );
-  if (!projected.ok) throw projected.error;
-  if (projected.value.kind !== "native-procedure-references")
-    throw new Error("Expected a procedure-reference page");
-  if (projected.value.items.collection !== "references")
-    throw new Error("Expected reference rows");
-  expect(projected.value.byte_limited).toBe(true);
-  expect(projected.value.items.endpoints).toHaveLength(
-    projected.value.items.rows.length,
-  );
-  expect(pageBytes(projected.value)).toBeLessThanOrEqual(PAGE_BYTES);
+  expect(page.byte_limited).toBe(true);
+  expect(page.items.endpoints).toHaveLength(page.items.rows.length);
+  expect(pageBytes(page)).toBeLessThanOrEqual(PAGE_BYTES);
 });

@@ -15,16 +15,11 @@ import {
 } from "../parseFailure.js";
 import { projectPlistValue } from "./plistValue.js";
 
-/**
- * The selected file is intact but is another kind of file, so another tool
- * applies. A malformed NSKeyedArchiver archive is not this error.
- */
 export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   override readonly name = "KeyedArchiveKindError";
 
   constructor(
     message: string,
-    /** What the selected file is instead. */
     readonly fileKind: "nib-archive" | "property-list",
   ) {
     super({
@@ -36,12 +31,23 @@ export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   }
 }
 
-/** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
-  path: localPathStringSchema.default("."),
+  path: localPathStringSchema
+    .optional()
+    .describe(
+      'Archive path relative to the active app bundle; required for bundles. For a standalone archive, omit it or use "." or the archive basename.',
+    ),
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
-  limit: z.number().int().min(1).max(20_000).default(20_000),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(20_000)
+    .default(256)
+    .describe(
+      "Maximum objects per page. Defaults to 256; page with offset and the result next_offset, up to 20000 per page.",
+    ),
 });
 const linkSchema = z.strictObject({
   source: z.int().nonnegative().nullable(),
@@ -50,13 +56,13 @@ const linkSchema = z.strictObject({
   status: z.enum(["resolved", "nil", "unresolved", "malformed"]),
   raw: jsonValueSchema,
 });
-/** Archive object identity is its original $objects index, never a recursive copy. */
 export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
   z.string(),
   {
     archive_path: z.string(),
     archive_sha256: z.string(),
     archive_format: z.enum(["binary-plist", "xml-plist"]),
+    archiver: z.string(),
     roots: jsonObjectSchema,
     objects: z.array(
       z.strictObject({
@@ -100,13 +106,20 @@ const record = (
   !wrappedScalars.has(value)
     ? value
     : undefined;
-/** Only producer-marked binary UIDs or the XML UID convention form references. */
-const uid = (
-  value: JsonValue | undefined,
+
+const keyedArchiver = (
+  archive: Record<string, JsonValue> | undefined,
   wrappedScalars: WeakSet<object>,
-): number | undefined => {
-  const object = record(value, wrappedScalars);
-  return object === undefined ? undefined : plistUidValue(object);
+): string | undefined => {
+  const archiver = archive?.$archiver;
+  if (typeof archiver !== "string") return undefined;
+  const top = archive?.$top;
+  return archiver === "NSKeyedArchiver" ||
+    (Array.isArray(archive?.$objects) &&
+      record(top, wrappedScalars) !== undefined &&
+      plistUidValue(top) === undefined)
+    ? archiver
+    : undefined;
 };
 
 const archiverMismatch = (
@@ -115,31 +128,28 @@ const archiverMismatch = (
   if (archive === undefined) return "its root is not a dictionary";
   if (!Object.hasOwn(archive, "$archiver")) return "it has no $archiver key";
   return typeof archive.$archiver === "string"
-    ? `its $archiver is ${JSON.stringify(archive.$archiver)}`
+    ? `its $archiver is ${JSON.stringify(archive.$archiver)} without an $objects table and $top roots`
     : "its $archiver is not a string";
 };
 
 const KEYED_ARCHIVE_FORMAT = "keyed-archive";
-/** Decode allowances for one archive; this release has no runtime override. */
 const MAX_OBJECT_TABLE_ENTRIES = 200_000;
 const MAX_VALUES_PER_SCAN = 200_000;
 const MAX_REFERENCE_EDGES = 200_000;
 
-/** Interpret decoded Foundation values without instantiating archive classes. */
 export const projectKeyedArchive = (
   value: unknown,
   selection: { root?: string | undefined; offset: number; limit: number },
 ) => {
-  // Classify generated scalar wrappers by their producer identity, never by
-  // a caller-controlled $plist_type field in an ordinary dictionary.
   const wrappedScalars = new WeakSet<object>();
   const projected = projectPlistValue(value, (scalar) =>
     wrappedScalars.add(scalar),
   );
   const archive = record(projected.value, wrappedScalars);
-  if (archive?.$archiver !== "NSKeyedArchiver")
+  const archiver = keyedArchiver(archive, wrappedScalars);
+  if (archive === undefined || archiver === undefined)
     throw new KeyedArchiveKindError(
-      `Selected property list is not an NSKeyedArchiver archive: ${archiverMismatch(archive)}`,
+      `Selected property list is not a keyed archive: ${archiverMismatch(archive)}`,
       "property-list",
     );
   if (!Array.isArray(archive.$objects))
@@ -182,12 +192,18 @@ export const projectKeyedArchive = (
       : { [selection.root]: top[selection.root] ?? null };
   const references: z.infer<typeof linkSchema>[] = [];
   type Pending = { value: JsonValue; path: (string | number)[] };
-  // Nesting needs no bound here: projectPlistValue above refuses the whole
-  // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
-  // levels below the archive root ($top or $objects, then its key or index).
-  // `initial` is popped from the end, so callers list it in reverse order.
-  const scan = (source: number | null, initial: Pending[]) => {
-    const pending = initial;
+  const enqueueFields = (
+    fields: Record<string, JsonValue>,
+    path: Pending["path"],
+    pending: Pending[] = [],
+  ): Pending[] => {
+    for (const key of Object.keys(fields).sort().reverse()) {
+      const value = fields[key];
+      if (value !== undefined) pending.push({ value, path: [...path, key] });
+    }
+    return pending;
+  };
+  const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
       const item = pending.pop();
@@ -202,7 +218,8 @@ export const projectKeyedArchive = (
           },
         );
 
-      const target = uid(item.value, wrappedScalars);
+      const fields = record(item.value, wrappedScalars);
+      const target = plistUidValue(fields);
       if (target !== undefined) {
         const index =
           Number.isSafeInteger(target) && target >= 0 ? target : null;
@@ -226,14 +243,8 @@ export const projectKeyedArchive = (
           if (child !== undefined)
             pending.push({ value: child, path: [...item.path, index] });
         }
-      } else {
-        const fields = record(item.value, wrappedScalars);
-        if (fields !== undefined)
-          for (const key of Object.keys(fields).sort().reverse()) {
-            const child = fields[key];
-            if (child !== undefined)
-              pending.push({ value: child, path: [...item.path, key] });
-          }
+      } else if (fields !== undefined) {
+        enqueueFields(fields, item.path, pending);
       }
       if (references.length > MAX_REFERENCE_EDGES)
         throw decodeLimit(
@@ -246,24 +257,11 @@ export const projectKeyedArchive = (
         );
     }
   };
-  // Root names belong to the `$top` map, not to the encoded value. Scanning
-  // that wrapper makes a sole scalar root named `UID` look like a UID marker.
-  // Seed one scan with each value under its key to preserve paths and share
-  // the existing aggregate visit budget across every root.
-  scan(
-    null,
-    Object.keys(roots)
-      .sort()
-      .reverse()
-      .flatMap((key) => {
-        const value = roots[key];
-        return value === undefined ? [] : [{ value, path: [key] }];
-      }),
-  );
+  scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
     const fields = record(value, wrappedScalars);
-    const classUid = uid(fields?.$class, wrappedScalars);
+    const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
     const classId =
       classUid !== undefined && Number.isSafeInteger(classUid) && classUid >= 0
         ? classUid
@@ -306,6 +304,7 @@ export const projectKeyedArchive = (
     negativeZeroRealCount: projected.negativeZeroRealCount,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
+    archiver,
     roots,
     objects: page,
     references: references.filter(

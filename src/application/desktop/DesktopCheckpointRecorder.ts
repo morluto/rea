@@ -11,7 +11,6 @@ import {
 import type { CaptureContentStore } from "../../ports/CaptureContentStore.js";
 import type { DesktopCaptureProvider } from "../../ports/DesktopApplicationSession.js";
 
-/** Where each checkpoint walks and which paths count as application state. */
 export interface CheckpointScope {
   readonly roots: readonly string[];
   readonly contentRoots: readonly string[];
@@ -42,17 +41,14 @@ const sameVersion = (left: DesktopPathState, right: DesktopPathState) =>
   left.mtime_ns === right.mtime_ns &&
   left.inode === right.inode;
 
-/** Walks, diffs and retains state for each checkpoint in turn. */
 export class CheckpointRecorder {
   readonly checkpoints: DesktopCheckpoint[] = [];
   readonly baselineNonFiles: {
     path: string;
     type: "directory" | "symlink" | "other";
   }[] = [];
-  /** Mount points any walk recorded without entering. */
   readonly mountPoints = new Set<string>();
   #previous: DesktopWalk = EMPTY_WALK;
-  /** Digests keyed by path, valid only for the file version they were read from. */
   readonly #hashes = new Map<
     string,
     { readonly sha256: string; readonly state: DesktopPathState }
@@ -74,7 +70,6 @@ export class CheckpointRecorder {
     const outcome = await this.store.retain(path, state, signal);
     if (outcome.kind === "omitted") return null;
     retained.push({ path, sha256: outcome.sha256, size: outcome.size });
-    this.#hashes.set(path, { sha256: outcome.sha256, state });
     return outcome.sha256;
   }
 
@@ -96,7 +91,6 @@ export class CheckpointRecorder {
         sameVersion(known.state, before)
           ? known.sha256
           : null;
-      this.#hashes.delete(path);
       const afterHash =
         after?.type === "file"
           ? await this.#retain(path, after, retained, signal)
@@ -113,30 +107,34 @@ export class CheckpointRecorder {
     return { changes, unconfirmed };
   }
 
-  /** Walk the roots and record one checkpoint; the first one is the baseline. */
   async record(
     name: string,
     trigger: DesktopCheckpoint["trigger"],
     atMs: number,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<DesktopCheckpoint> {
     const { roots, excluded, maxEntries, contentRoots } = this.scope;
     const walk = await this.walkHome(roots, excluded, maxEntries, signal);
-    for (const mountPoint of walk.mountPoints) this.mountPoints.add(mountPoint);
+    const nonFiles: typeof this.baselineNonFiles = [];
     const retained: DesktopCheckpoint["retained"] = [];
     let changes: DesktopCheckpoint["changes"] = [];
     let unconfirmed = 0;
     if (trigger === "baseline") {
       for (const [path, state] of walk.entries) {
-        if (state.type !== "file")
-          this.baselineNonFiles.push({ path, type: state.type });
+        if (state.type !== "file") nonFiles.push({ path, type: state.type });
         if (state.type === "file" && isWithinAny(path, contentRoots))
           await this.#retain(path, state, retained, signal);
       }
     } else
       ({ changes, unconfirmed } = await this.#changes(walk, retained, signal));
+    // Publish the walk and its digest index together after every retention succeeds.
+    for (const { path } of changes) this.#hashes.delete(path);
+    for (const { path, sha256 } of retained)
+      this.#hashes.set(path, { sha256, state: walk.entries.get(path)! });
+    for (const entry of nonFiles) this.baselineNonFiles.push(entry);
+    for (const mountPoint of walk.mountPoints) this.mountPoints.add(mountPoint);
     this.#previous = walk;
-    this.checkpoints.push({
+    const checkpoint: DesktopCheckpoint = {
       name,
       trigger,
       at_ms: atMs,
@@ -147,6 +145,8 @@ export class CheckpointRecorder {
       unconfirmed_changes: unconfirmed,
       changes,
       retained,
-    });
+    };
+    this.checkpoints.push(checkpoint);
+    return checkpoint;
   }
 }

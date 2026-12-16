@@ -1,24 +1,19 @@
 #!/usr/bin/env node
 
-import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  compiledRuntimeExists,
+  missingCompiledRuntimeMessage,
+} from "./lib/cli-compiled-runtime.mjs";
 import { prepareCliProcessEnvironment } from "./lib/cli-process-environment.mjs";
 import { unsupportedRuntimeMessage } from "./lib/runtime-admission.mjs";
 
-// Route production MCP before importing Incur. Incur owns registration helpers
-// such as `mcp add`, while the MCP runtime serves the tool catalog over stdio
-// or, with `--http`, over streamable HTTP.
 const args = process.argv.slice(2);
 const { default: packageJson } = await import("../package.json", {
   with: { type: "json" },
 });
-// Admit the runtime before the first compiled import. Compiled modules import
-// Node APIs that absent releases only reject while linking, so an unsupported
-// release previously surfaced as a module error from every command, including
-// `--version` and `doctor`. `process.exit` is required here: setting exitCode
-// would still reach the imports below.
 const unsupportedRuntime = unsupportedRuntimeMessage(
   packageJson.engines?.node,
   process.versions.node,
@@ -34,35 +29,21 @@ prepareCliProcessEnvironment(
 );
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const builtinArgumentRuntime = "dist/cli-runtime/cliBuiltinArguments.js";
-const builtinArguments = (await compiledRuntimeExists([builtinArgumentRuntime]))
+const builtinArguments = (await compiledRuntimeExists(packageRoot, [
+  builtinArgumentRuntime,
+]))
   ? await import("../dist/cli-runtime/cliBuiltinArguments.js")
   : undefined;
-const isShellCompletion =
-  builtinArguments?.cliCompletionShell?.(process.env) !== undefined;
-const doctorArguments = isShellCompletion
-  ? undefined
-  : builtinArguments?.productionMcpDoctorArguments(args);
-const isMcpEntry =
-  !isShellCompletion && (args[0] === "--mcp" || args[0] === "mcp");
-const isMcpMode = isMcpEntry && args.length === 1;
-const isMcpDoctorMode = doctorArguments !== undefined;
-// Only flags may follow the entry: `mcp add --http` stays Incur's `mcp add`,
-// while `mcp -h --http` reaches the HTTP entry's own help.
-const isMcpHttpMode =
-  isMcpEntry &&
-  (args[1]?.startsWith("-") ?? false) &&
-  args.slice(1).includes("--http");
-/** How long an exiting command may wait for its remaining handles to close. */
+const entry = builtinArguments?.classifyCliEntrypoint(args, process.env);
 const EXIT_DRAIN_GRACE_MS = 1_000;
-/** Exit status of a writer terminated by SIGPIPE (128 + 13). */
 const SIGPIPE_EXIT_STATUS = 141;
-// Set once the reader of CLI output has closed the pipe.
 let stdoutClosed = false;
+let pendingStdoutWrite = Promise.resolve();
 const runtimeFiles = [
   builtinArgumentRuntime,
-  ...(isMcpMode || isMcpHttpMode
+  ...(entry?.kind === "mcp-stdio" || entry?.kind === "mcp-http"
     ? ["dist/mcp/main.js"]
-    : isMcpDoctorMode
+    : entry?.kind === "mcp-doctor"
       ? ["dist/mcp/main.js", "dist/cli-runtime/mcpDoctor.js"]
       : [
           "dist/cli-runtime/cli.js",
@@ -71,23 +52,18 @@ const runtimeFiles = [
         ]),
 ];
 
-if (!(await compiledRuntimeExists(runtimeFiles))) {
-  process.stderr.write(
-    `REA's compiled runtime is missing. Run \`npm ci && npm run build:cached\` in ${packageRoot} to install dependencies and build REA, then restart it. If this is an installed package, reinstall rea-agents.\n`,
-  );
+if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
+  process.stderr.write(missingCompiledRuntimeMessage(packageRoot));
   process.exitCode = 1;
-} else if (isMcpMode) {
+} else if (entry?.kind === "mcp-stdio") {
   const { runEntrypoint } = await import("../dist/mcp/main.js");
   await runEntrypoint();
-} else if (isMcpHttpMode) {
+} else if (entry?.kind === "mcp-http") {
   const { runMcpHttpEntrypoint } = await import("../dist/mcp/main.js");
-  await runMcpHttpEntrypoint(args.slice(1));
-} else if (isMcpDoctorMode) {
+  await runMcpHttpEntrypoint(entry.command);
+} else if (entry?.kind === "mcp-doctor") {
   guardClosedStdout();
-  // Doctor runs outside the command dispatcher, so the launcher measures its
-  // timing global, which the global argument reader has taken out.
-  const { arguments: doctorCliArguments, timings: timingRequested } =
-    doctorArguments;
+  const { arguments: doctorCliArguments, timings: timingRequested } = entry;
   const started = performance.now();
   try {
     const { runProductionMcpDoctorCli } =
@@ -110,12 +86,11 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
   guardClosedStdout();
   let dispatchFailure;
   let closeCliResources;
-  // Incur can exit from the callback below before this function returns.
-  // That callback owns the status, including a closed-pipe exit of 141.
   let exiting = false;
   try {
     await runOneShotCli(args, {
       environment: process.env,
+      persistentUserConfig: true,
       runtime: {
         packageName: packageJson.name,
         packageVersion: packageJson.version,
@@ -127,6 +102,7 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
       resultDestination: process.stdout,
       closedStdoutStatus: SIGPIPE_EXIT_STATUS,
       writeStdout,
+      finishStdout: () => pendingStdoutWrite,
       writeStderr: (text) => {
         process.stderr.write(text);
       },
@@ -140,10 +116,8 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
         closeCliResources = close;
       },
       exitRequested: () => exiting,
-      // A command failure caused by the closed pipe keeps the pipe's status.
-      // Worker shutdown is shared with the dispatch finally below. A failed
-      // shutdown is reported here because this callback is what exits.
       exit: (code, finishOutput) => {
+        if (exiting) return;
         exiting = true;
         void (async () => {
           let status = code;
@@ -162,10 +136,6 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
               process.stderr.write(`${cleanupFailureText(cause)}\n`);
             if (status === 0) status = 1;
           }
-          // process.exit() shuts the platform down without tearing the
-          // isolate down, so a V8 compile thread waiting for a collection can
-          // deadlock that shutdown. Let the event loop drain instead, and force
-          // the exit only when a handle outlives a short grace.
           process.exitCode = stdoutClosed ? SIGPIPE_EXIT_STATUS : status;
           setTimeout(
             () => process.exit(process.exitCode),
@@ -181,20 +151,22 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
     }
     dispatchFailure = cause;
   } finally {
-    // Serve and output rendering can throw after a worker is parked. Stop it
-    // on that path too, and keep the dispatch failure when both fail.
     try {
       await closeCliResources?.();
     } catch (cleanup) {
-      // The exit callback reports this same shared failure and then exits.
       if (!exiting) {
-        dispatchFailure =
-          dispatchFailure === undefined
-            ? cleanup
-            : new AggregateError(
-                [dispatchFailure, cleanup],
-                "CLI dispatch failed and the JavaScript analysis worker remained owned",
-              );
+        if (dispatchFailure === undefined) {
+          process.stderr.write(
+            `Failed to close CLI resources: ${cleanupFailureText(cleanup)}\n`,
+          );
+          if (process.exitCode === undefined || process.exitCode === 0)
+            process.exitCode = 1;
+        } else {
+          dispatchFailure = new AggregateError(
+            [dispatchFailure, cleanup],
+            "CLI dispatch failed and the JavaScript analysis worker remained owned",
+          );
+        }
       }
     }
   }
@@ -206,12 +178,6 @@ if (!(await compiledRuntimeExists(runtimeFiles))) {
     throw dispatchFailure;
 }
 
-/**
- * A reader that closes the pipe early, as `rea ... | head` does, has declined
- * the rest of the output. Stop writing without reporting a failure, and exit
- * with the status a SIGPIPE-terminated writer reports. MCP stdio keeps its own
- * client lifecycle.
- */
 function cleanupFailureText(cleanup) {
   if (cleanup instanceof Error) return cleanup.stack ?? cleanup.message;
   return String(cleanup);
@@ -224,40 +190,17 @@ function guardClosedStdout() {
       process.exitCode = SIGPIPE_EXIT_STATUS;
       return;
     }
-    // Other failures stay unhandled unless a pending JSON write reports them.
     if (process.stdout.listenerCount("error") === 1) throw cause;
   });
 }
 
-/**
- * A write failure that means the stdout reader has gone. A pipe reports EPIPE;
- * macOS can report ENOTCONN when the reader closes a socket-pair stdout.
- */
 function isClosedReaderFailure(cause) {
   return cause?.code === "EPIPE" || cause?.code === "ENOTCONN";
 }
 
 function writeStdout(output) {
-  if (!stdoutClosed) process.stdout.write(output);
-}
-
-async function compiledRuntimeExists(paths) {
-  for (const path of paths) {
-    try {
-      await access(resolve(packageRoot, path));
-    } catch (cause) {
-      if (isMissing(cause)) return false;
-      throw cause;
-    }
-  }
-  return true;
-}
-
-function isMissing(cause) {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === "ENOENT"
-  );
+  if (stdoutClosed || output.length === 0) return;
+  pendingStdoutWrite = new Promise((done) => {
+    process.stdout.write(output, () => done());
+  });
 }

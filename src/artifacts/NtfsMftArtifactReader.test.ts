@@ -1,22 +1,23 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { truncate, writeFile } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 
 import { assertArtifactReadActive } from "../resources/ArtifactFileOperation.js";
 import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
 
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-// The constructed FILE records intentionally use the 1024-byte default.
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 import { linkedMftFixture } from "../../tests/fixtures/ntfsMftExtension.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
-import { ArtifactFileSource } from "../resources/index.js";
+import {
+  ArtifactFileSource,
+  translateArtifactFailure,
+} from "../resources/index.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
-/** A 1 KiB FILE record whose update sequence array covers both sectors. */
 const recordBytes = (options: {
   readonly sequenceNumber?: number;
   readonly flags?: number;
@@ -58,12 +59,8 @@ const recordBytes = (options: {
   return record;
 };
 
-const writeMft = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-ntfs-mft-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeMft = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-ntfs-mft-", name, bytes);
 
 it("reports a $MFT stream's record headers as the root occurrence", async () => {
   const inventory = await scanCanonicalArtifactInventory(
@@ -84,7 +81,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
   expect(limitations).toContain(
     "Nonresident list values and file contents are not recovered",
   );
-  // A record stream declares no members, so the root is its whole inventory.
   expect(inventory.occurrences.map((row) => row.logical_path)).toEqual(["."]);
   expect(inventory.occurrences[0]).toMatchObject({
     artifact_format: "ntfs-mft",
@@ -113,7 +109,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
 
 it("names a failed fixup in the coverage limitations", async () => {
   const record = recordBytes({ sequenceNumber: 4 });
-  // A trailer that is not the sequence number marks the sector as not cleanly written.
   record.writeUInt16LE(0x1234, 510);
   const inventory = await scanCanonicalArtifactInventory(
     await writeMft("$MFT", record),
@@ -323,6 +318,53 @@ it("does not finish a traversal when close begins during final source verificati
     expect(calls).toBe(2);
   } finally {
     closeRead.release();
+    spy.mockRestore();
+    await reader.close();
+  }
+});
+
+it("reports a $MFT stream that shrinks during decoding as a changed file, not malformed", async () => {
+  const path = await writeMft(
+    "$MFT",
+    Buffer.concat([recordBytes({}), recordBytes({ index: 1 })]),
+  );
+  const reader = new NtfsMftArtifactReader(path);
+  const read = ArtifactFileSource.prototype.read;
+  const spy = vi
+    .spyOn(ArtifactFileSource.prototype, "read")
+    .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
+      const admitted = await read.call(this, signal);
+      await truncate(path, MFT_DEFAULT_RECORD_BYTES);
+      return admitted;
+    });
+  try {
+    const failure = await reader
+      .entries()
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+    expect(failure).toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+    expect(
+      projectAnalysisError(
+        translateArtifactFailure(
+          "inspect_artifact",
+          "/selected/artifact",
+          failure,
+        ),
+      ),
+    ).toMatchObject({
+      code: "artifact_changed",
+      retry_class: "same_call",
+      retryable: true,
+      details: { failure_kind: "changed" },
+    });
+  } finally {
     spy.mockRestore();
     await reader.close();
   }

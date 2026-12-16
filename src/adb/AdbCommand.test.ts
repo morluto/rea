@@ -19,7 +19,6 @@ const selection = {
   resources,
 } as const;
 
-/** A real owned process standing in for adb, running `script` under Node. */
 const scripted = (
   script: string,
   observe?: (stream: "stdout" | "stderr", text: string) => void,
@@ -40,7 +39,6 @@ const scripted = (
   },
 });
 
-/** adb exits on its own with this output and status. */
 const exits = (
   code: number,
   output: { readonly stdout?: string; readonly stderr?: string } = {},
@@ -51,7 +49,6 @@ const exits = (
       `process.exitCode = ${String(code)};`,
   );
 
-/** The host refuses to start adb with this launcher error. */
 const refused = (failure: unknown): AdbCommandHost => ({
   ...selection,
   launcher: async () => {
@@ -87,9 +84,9 @@ it("classifies the complete diagnostic before shortening its displayed reason", 
   ).resolves.toMatchObject({
     ok: false,
     error: {
-      _tag: "AnalysisUnsupportedTargetError",
+      _tag: "AnalysisTargetFailureError",
       path: localPath,
-      reason: `${stderr.slice(0, 512)}…`,
+      failure: { detail: `${stderr.slice(0, 512)}…` },
     },
   });
 });
@@ -363,7 +360,6 @@ it("reports an adb that never started without claiming an exit code", async () =
 
 it.each([
   ["EAGAIN", "capacity", true, { boundary: "host-capacity" }],
-  // Device commands carry request operands, so the request may shrink too.
   [
     "E2BIG",
     "transport",
@@ -432,9 +428,9 @@ it("keeps a completed adb refusal primary when post-exit cleanup fails or is can
   );
   if (cancelledResult.ok) throw new Error("Expected refusal");
   expect(primaryAnalysisError(cancelledResult.error)).toMatchObject({
-    _tag: "AnalysisUnsupportedTargetError",
+    _tag: "AnalysisTargetFailureError",
     path: "emulator-5554",
-    reason: "INSTALL_FAILED_INVALID_APK",
+    failure: { detail: "INSTALL_FAILED_INVALID_APK" },
   });
   expect(cancelledResult.error.secondaryFailures).toMatchObject([
     { _tag: "AnalysisCancelledError", cause: "late abort during sweep" },
@@ -473,9 +469,9 @@ it("keeps a completed adb refusal primary when post-exit cleanup fails or is can
   );
   if (cleanupResult.ok) throw new Error("Expected refusal with cleanup error");
   expect(primaryAnalysisError(cleanupResult.error)).toMatchObject({
-    _tag: "AnalysisUnsupportedTargetError",
+    _tag: "AnalysisTargetFailureError",
     path: "emulator-5554",
-    reason: "INSTALL_FAILED_INVALID_APK",
+    failure: { detail: "INSTALL_FAILED_INVALID_APK" },
   });
   expect(projectAnalysisError(cleanupResult.error)).toMatchObject({
     code: "cleanup_incomplete",

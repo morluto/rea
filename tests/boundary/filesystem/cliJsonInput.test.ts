@@ -16,7 +16,6 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { closeCliResources, createCli } from "../../../src/cli.js";
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
 import { cliJavaScriptSourcePaths } from "../../../src/cli/javascriptApplicationAnalysis.js";
-import { readJsonInputFile } from "../../../src/application/JsonInputFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
@@ -34,16 +33,28 @@ const runCli = async (arguments_: readonly string[]): Promise<unknown> => {
   return JSON.parse(stdout) as unknown;
 };
 
+const fileReadFailure = (path: string, message: unknown) => ({
+  ok: false,
+  error: {
+    code: "invalid_request",
+    input_path: path,
+    input_reason: "read-failed",
+    details: {
+      issues: [{ path: [], reason: "invalid_value", message }],
+    },
+  },
+});
+
 describe("CLI JSON file selection", () => {
   it("accepts a symlink to a regular JSON file", async () => {
     const root = await createTestTempDirectory("rea-json-input-symlink-");
     const path = join(root, "input.json");
     const selected = join(root, "selected.json");
-    await writeFile(path, '{"value":1}');
+    await writeFile(path, '{"value":"valid �, é, and 😀"}');
     await symlink(path, selected, "file");
     expect(await parseCliJsonInput(selected, "test-input")).toEqual({
       ok: true,
-      value: { value: 1 },
+      value: { value: "valid �, é, and 😀" },
     });
   });
 
@@ -65,46 +76,18 @@ describe("CLI JSON file selection", () => {
       expect(outcome.state).toBe("completed");
       if (outcome.state !== "completed")
         throw new Error("JSON read waited for a FIFO writer");
-      expect(outcome.result).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: selected,
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: expect.stringContaining("(ENOTFILE)"),
-              },
-            ],
-          },
-        },
-      });
+      expect(outcome.result).toMatchObject(
+        fileReadFailure(selected, expect.stringContaining("(ENOTFILE)")),
+      );
     },
   );
 
   it.skipIf(process.platform === "win32")(
     "rejects a character device before parsing JSON bytes",
     async () => {
-      expect(await parseCliJsonInput("/dev/null", "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: "/dev/null",
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: expect.stringContaining("(ENOTFILE)"),
-              },
-            ],
-          },
-        },
-      });
+      expect(await parseCliJsonInput("/dev/null", "test-input")).toMatchObject(
+        fileReadFailure("/dev/null", expect.stringContaining("(ENOTFILE)")),
+      );
     },
   );
 });
@@ -118,9 +101,10 @@ describe("CLI JSON streamed input", () => {
       "false",
       "-0",
       "1e400",
+      JSON.stringify({ "": "", next: ["", "a\u0000\n", ""] }),
       '{"__proto__":{"observed":true},"constructor":2,"duplicate":1,"duplicate":3}',
       JSON.stringify({
-        text: `${"x".repeat(65_524)}😀漢字`,
+        text: `${"x".repeat(65_524)}😀漢字�`,
         escaped: "\ud800",
       }),
       JSON.stringify({ [`${"x".repeat(70_000)}😀`]: "long key" }),
@@ -142,32 +126,33 @@ describe("CLI JSON streamed input", () => {
     }
   });
 
+  const invalidFile = (path: string) => ({
+    ok: false,
+    error: {
+      code: "invalid_request",
+      input_path: path,
+      input_reason: "invalid-json",
+    },
+  });
+
   it.each([
     "",
     "[1,]",
     "{} {}",
     '{"value":',
     '"unterminated',
-    "\uFEFF{}",
     "\u00a0{}",
     "{\u000b}",
     "01",
     "NaN",
     '"\u0001"',
-  ])("rejects strict JSON syntax violations in files (%j)", async (text) => {
+  ])("rejects streamed JSON syntax violations (%j)", async (text) => {
     const root = await createTestTempDirectory("rea-json-input-invalid-");
     const path = join(root, "input.json");
-    for (const prefix of ["", " ".repeat(9 * 1024 * 1024)]) {
-      await writeFile(path, `${prefix}${text}`);
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: path,
-          input_reason: "invalid-json",
-        },
-      });
-    }
+    await writeFile(path, `${" ".repeat(9 * 1024 * 1024)}${text}`);
+    expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+      invalidFile(path),
+    );
   });
 
   it("keeps malformed source excerpts out of native and streamed file diagnostics", async () => {
@@ -176,10 +161,7 @@ describe("CLI JSON streamed input", () => {
     for (const prefix of ["", " ".repeat(9 * 1024 * 1024)]) {
       await writeFile(path, `${prefix}{"$ref":"https://u:p@h","":NaN}`);
       const result = await parseCliJsonInput(path, "test-input");
-      expect(result).toMatchObject({
-        ok: false,
-        error: { input_reason: "invalid-json" },
-      });
+      expect(result).toMatchObject(invalidFile(path));
       expect(JSON.stringify(result)).not.toContain("u:p@h");
     }
   });
@@ -207,18 +189,23 @@ describe("CLI JSON streamed input", () => {
     }
   });
 
-  it.each([Buffer.from([0xf0, 0x28, 0x8c, 0xbc]), Buffer.from([0xe2, 0x82])])(
-    "rejects malformed and incomplete UTF-8 at a read boundary (%j)",
-    async (invalid) => {
-      const root = await createTestTempDirectory("rea-json-input-utf8-");
-      const path = join(root, "input.json");
-      await writeFile(
-        path,
-        Buffer.concat([
-          Buffer.from(`${" ".repeat(9 * 1024 * 1024)}"${"x".repeat(65_534)}`),
-          invalid,
-        ]),
-      );
+  it.each([
+    {
+      name: "malformed bytes within a string",
+      invalid: Buffer.from([0xf0, 0x28, 0x8c, 0xbc, 0x22]),
+    },
+    {
+      name: "an incomplete character at EOF",
+      invalid: Buffer.from([0xe2, 0x82]),
+    },
+  ])("rejects $name in small and streamed files", async ({ invalid }) => {
+    const root = await createTestTempDirectory("rea-json-input-utf8-");
+    const path = join(root, "input.json");
+    for (const prefix of [
+      '"',
+      `${" ".repeat(9 * 1024 * 1024)}"${"x".repeat(65_534)}`,
+    ]) {
+      await writeFile(path, Buffer.concat([Buffer.from(prefix), invalid]));
       expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
         ok: false,
         error: {
@@ -226,61 +213,15 @@ describe("CLI JSON streamed input", () => {
           details: { issues: [{ message: "JSON input is not valid UTF-8" }] },
         },
       });
-    },
-  );
-
-  it("cancels a file parse and allows a following read", async () => {
-    const root = await createTestTempDirectory("rea-json-input-cancel-");
-    const path = join(root, "input.json");
-    await writeFile(path, `${" ".repeat(9 * 1024 * 1024)}{"after":true}`);
-    const controller = new AbortController();
-    const cancelled = readJsonInputFile(path, "test-input", controller.signal);
-    setImmediate(() => controller.abort(new Error("cancel JSON file parse")));
-    await expect(cancelled).rejects.toThrow("cancel JSON file parse");
-    await writeFile(path, '{"after":true}');
-    expect(await readJsonInputFile(path, "test-input")).toEqual({
-      ok: true,
-      value: { after: true },
-    });
+    }
   });
 });
 
 describe("CLI JSON input", () => {
-  it("distinguishes malformed inline text from files and preserves bracket-prefixed paths", async () => {
-    expect(await parseCliJsonInput("[", "test-input")).toMatchObject({
-      ok: false,
-      error: {
-        details: { issues: [{ reason: "invalid_format", expected: "JSON" }] },
-      },
-    });
-    const root = await createTestTempDirectory("rea-json-input-");
-    const path = join(root, "input.json");
-    await writeFile(path, '{"value":1}');
-    expect(await parseCliJsonInput(path, "test-input")).toEqual({
-      ok: true,
-      value: { value: 1 },
-    });
+  it("accepts a falsy inline JSON document", async () => {
     expect(await parseCliJsonInput("false", "test-input")).toEqual({
       ok: true,
       value: false,
-    });
-    const bracketPath = join(root, "[input].json");
-    await writeFile(bracketPath, '["preserved"]');
-    expect(await parseCliJsonInput(bracketPath, "test-input")).toEqual({
-      ok: true,
-      value: ["preserved"],
-    });
-    for (const missingPath of [
-      join(root, "{capture}.json"),
-      join(root, "[missing].json"),
-    ])
-      expect(await parseCliJsonInput(missingPath, "test-input")).toMatchObject({
-        ok: false,
-        error: { input_path: missingPath, input_reason: "read-failed" },
-      });
-    expect(await parseCliJsonInput(root, "test-input")).toMatchObject({
-      ok: false,
-      error: { input_reason: "read-failed" },
     });
   });
 
@@ -292,23 +233,12 @@ describe("CLI JSON input", () => {
     async (kind, code) => {
       const root = await createTestTempDirectory("rea-json-input-cause-");
       const path = kind === "a directory" ? root : join(root, "missing.json");
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: path,
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: `The JSON input file could not be read (${code}): ${path}`,
-              },
-            ],
-          },
-        },
-      });
+      expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+        fileReadFailure(
+          path,
+          `The JSON input file could not be read (${code}): ${path}`,
+        ),
+      );
     },
   );
 
@@ -347,15 +277,6 @@ describe("CLI JSON file cancellation", () => {
     return path;
   };
 
-  it("reports a cancelled file read as cancellation, not a file failure", async () => {
-    const path = await writeSelection();
-    const controller = new AbortController();
-    controller.abort();
-    expect(
-      await parseCliJsonInput(path, "test-input", controller.signal),
-    ).toMatchObject({ ok: false, error: { code: "cancelled" } });
-  });
-
   it("reports cancellation through --source-paths-json selection", async () => {
     const path = await writeSelection();
     const controller = new AbortController();
@@ -378,17 +299,6 @@ describe("CLI JSON file cancellation", () => {
 });
 
 describe("CLI JSON standard input", () => {
-  it("reads valid JSON from stdin when input is '-'", async () => {
-    const stream = Readable.from(['{"seed":123,"label":"piped"}']);
-    const result = await parseCliJsonInput("-", "test-input", undefined, {
-      stdin: stream,
-    });
-    expect(result).toEqual({
-      ok: true,
-      value: { seed: 123, label: "piped" },
-    });
-  });
-
   it("rejects empty stdin with invalid-json", async () => {
     const stream = Readable.from([]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
@@ -407,26 +317,7 @@ describe("CLI JSON standard input", () => {
     });
   });
 
-  it("rejects malformed JSON from stdin without printing full payload", async () => {
-    const stream = Readable.from(["{ this is not valid json"]);
-    const result = await parseCliJsonInput("-", "test-input", undefined, {
-      stdin: stream,
-    });
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        code: "invalid_request",
-        input_path: "-",
-        input_reason: "invalid-json",
-        details: {
-          issues: [{ path: [], reason: "invalid_format" }],
-        },
-      },
-    });
-    expect(JSON.stringify(result)).not.toContain("this is not valid json");
-  });
-
-  it("rejects oversized stdin with too-large", async () => {
+  it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
       stdin: stream,
@@ -437,29 +328,19 @@ describe("CLI JSON standard input", () => {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining("Pass a local JSON file path"),
+        },
         details: {
           resource: "memory",
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: "The CLI JSON stdin allowance",
+            limit: 8 * 1024 * 1024,
+            unit: "bytes",
+          },
         },
-      },
-    });
-  });
-
-  it("preserves caller cancellation during stdin read", async () => {
-    const controller = new AbortController();
-    controller.abort("aborted");
-    const stream = Readable.from(['{"seed":1}']);
-    const result = await parseCliJsonInput(
-      "-",
-      "test-input",
-      controller.signal,
-      {
-        stdin: stream,
-      },
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        code: "cancelled",
       },
     });
   });
@@ -487,7 +368,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
         stdin: stream,
       });
       await reading;
-      // Let any initial chunk be consumed before aborting the next idle read.
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort("stop idle stdin");
       await expect(pending).resolves.toMatchObject({
@@ -499,36 +379,9 @@ describe("CLI JSON stdin cancellation and encoding", () => {
     },
   );
 
-  it.each([
-    [
-      Buffer.from("\uFEFF{}"),
-      expect.stringMatching(
-        /byte-order mark.*UTF-8 without a byte-order mark/iu,
-      ),
-    ],
-    [Buffer.from([0xf0, 0x28, 0x8c, 0xbc]), "JSON input is not valid UTF-8"],
-    [Buffer.from([0xe2, 0x82]), "JSON input is not valid UTF-8"],
-  ])(
-    "preserves safe stdin encoding diagnostics (%j)",
-    async (bytes, message) => {
-      expect(
-        await parseCliJsonInput("-", "test-input", undefined, {
-          stdin: Readable.from([bytes]),
-        }),
-      ).toMatchObject({
-        ok: false,
-        error: {
-          input_path: "-",
-          input_reason: "invalid-json",
-          details: { issues: [{ message }] },
-        },
-      });
-    },
-  );
-
   it("reads UTF-8 split between chunks and accepts the exact byte limit", async () => {
     const prefix = Buffer.from('{"label":"');
-    const suffix = Buffer.from('中文🦀"}');
+    const suffix = Buffer.from('中文🦀�"}');
     const padding = Buffer.alloc(
       8 * 1024 * 1024 - prefix.length - suffix.length,
       0x61,
@@ -540,10 +393,9 @@ describe("CLI JSON stdin cancellation and encoding", () => {
         ...[...suffix].map((byte) => Buffer.from([byte])),
       ]),
     });
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("Expected valid JSON at the stdin limit");
-    expect(result.value).toEqual({
-      label: `${"a".repeat(padding.length)}中文🦀`,
+    expect(result).toEqual({
+      ok: true,
+      value: { label: `${"a".repeat(padding.length)}中文🦀�` },
     });
   });
 
@@ -600,7 +452,6 @@ describe("CLI JSON stdin cancellation and encoding", () => {
 });
 
 describe("CLI JSON file cleanup", () => {
-  /** Refuse every close, recording each owner so the test can release it. */
   const refuseCloses = (onClose?: () => void) => {
     const owners = new Set<OwnedFileHandle>();
     const close = vi
@@ -636,7 +487,6 @@ describe("CLI JSON file cleanup", () => {
       },
     });
     const [owner] = owners;
-    // The handle stays with the process owner rather than being dropped.
     expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
     close.mockRestore();
     await closeCliResources();

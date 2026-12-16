@@ -2,8 +2,6 @@ import { z } from "zod";
 import type { createCatalogIdentity } from "./catalogIdentity.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-// Retained views are loaded like producers: their full cross-domain output
-// contract is unnecessary until a task actually queries retained analysis.
 export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "binary_session",
   "open_binary",
@@ -11,8 +9,6 @@ export const HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "get_evidence_bundle",
 ]);
 
-// One page activates at most 20 schemas: callers can page a broad search instead
-// of inadvertently expanding the entire catalog into their client's context.
 const MAX_DISCOVERY_TOOLS = 20;
 const DEFAULT_DISCOVERY_PAGE_SIZE = 3;
 const pageSize = z
@@ -27,7 +23,7 @@ const inputSchema = z
       .trim()
       .optional()
       .describe(
-        "Case-insensitive words matched against tool names and descriptions; all words must match. Omit to browse.",
+        "Case-insensitive words matched against tool names and descriptions, ranked by matched words (tools matching all words rank first). Omit to browse.",
       ),
     names: z
       .array(z.string().min(1))
@@ -62,7 +58,7 @@ const outputSchema = z.strictObject({
       description: z
         .string()
         .describe(
-          "Abbreviated canonical description; read tools/list for the complete contract.",
+          "Complete advertised tool description for exact-name lookups. Keyword searches return an abbreviated description.",
         ),
       input_schema: z
         .record(z.string(), z.unknown())
@@ -74,10 +70,12 @@ const outputSchema = z.strictObject({
   next_step: z.string(),
 });
 
+export const DISCOVERY_REFRESH_GUIDANCE =
+  "If your client caches the tool list, refresh tools/list after discovery or reconnect with REA_MCP_TOOL_CATALOG_PROFILE=full.";
+
 export const DISCOVER_TOOLS = {
   name: "discover_tools",
-  description:
-    "Find and load REA tools on demand. Search by task keywords (for example javascript, sqlite, strings, imports), or supply exact names. Returned tools become callable with their original names and full schemas after your client refreshes tools/list. Loaded tools remain available for this connection. This only changes catalog visibility; it does not run analysis or grant execution authority. If tools do not appear, enable MCP catalog refresh in your client or use REA_MCP_TOOL_CATALOG_PROFILE=full.",
+  description: `Find and load REA tools on demand. Search by task keywords (for example javascript, sqlite, strings, imports), or supply exact names. Returned tools become callable with their original names and full schemas. Loaded tools remain available for this connection. This only changes catalog visibility; it does not run analysis or grant execution authority. ${DISCOVERY_REFRESH_GUIDANCE}`,
   inputSchema,
   outputSchema,
   annotations: {
@@ -90,7 +88,6 @@ export const DISCOVER_TOOLS = {
 export type CatalogIdentity = ReturnType<typeof createCatalogIdentity>;
 const digest = (value: unknown): string => sha256Hex(JSON.stringify(value));
 
-/** Identity covers the discoverable inventory and policy, not mutable visibility. */
 export const progressiveCatalogIdentity = (
   base: CatalogIdentity,
 ): CatalogIdentity => {

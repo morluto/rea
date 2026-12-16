@@ -45,6 +45,9 @@ describe("resolveAdbBinary", () => {
     await expect(
       resolveAdbBinary({ [ADB_BINARY_ENV]: "tools/adb" }, "linux"),
     ).rejects.toThrow(/must be an absolute path/u);
+    await expect(
+      resolveAdbBinary({ [ADB_BINARY_ENV]: "\\tools\\adb.exe" }, "win32"),
+    ).rejects.toThrow(/must be an absolute path/u);
   });
 });
 

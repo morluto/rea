@@ -1,6 +1,5 @@
 import { describe, expect } from "vitest";
 
-import { nativeDataTypeInputSchema } from "../../../src/domain/native/nativeDataType.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const selectors = [
@@ -13,6 +12,11 @@ const selectors = [
   ["search", "pattern", "search_strings"],
   ["trace", "query", "trace_feature"],
 ] as const;
+
+const selectorRunOptions = (command: string, selection: readonly string[]) => ({
+  arguments: [command, "does-not-exist", ...selection, "--format", "json"],
+  environment: { REA_LOG_LEVEL: "silent" },
+});
 
 describe("CLI analysis selector boundaries", () => {
   cliTest(
@@ -55,16 +59,7 @@ describe("CLI analysis selector boundaries", () => {
           [[], "missing_argument"],
           [["first", `--${option}=-second`], "invalid_value"],
         ] as const) {
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
+          const result = await cli.run(selectorRunOptions(command, selection));
           expect(result.exitCode).not.toBe(0);
           expect(result.json).toMatchObject({
             code: "invalid_request",
@@ -78,16 +73,7 @@ describe("CLI analysis selector boundaries", () => {
       async ({ cli }) => {
         for (const selection of [[""], [`--${option}=`]]) {
           const label = `${command} ${JSON.stringify(selection)}`;
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
+          const result = await cli.run(selectorRunOptions(command, selection));
           expect(result.exitCode, label).not.toBe(0);
           expect(result.json, label).toMatchObject({
             code: "VALIDATION_ERROR",
@@ -98,16 +84,9 @@ describe("CLI analysis selector boundaries", () => {
     cliTest(
       `keeps named ${command} dash values out of global-option parsing`,
       async ({ cli }) => {
-        const result = await cli.run({
-          arguments: [
-            command,
-            "does-not-exist",
-            `--${option}=--help`,
-            "--format",
-            "json",
-          ],
-          environment: { REA_LOG_LEVEL: "silent" },
-        });
+        const result = await cli.run(
+          selectorRunOptions(command, [`--${option}=--help`]),
+        );
         expect(result.exitCode).not.toBe(0);
         expect(result.json).toMatchObject({ code: "target_unavailable" });
       },
@@ -124,16 +103,7 @@ describe("CLI analysis selector boundaries", () => {
           ["selector", `--${option}=selector`],
         ]) {
           const label = `${command} ${selection.join(" ")}`;
-          const result = await cli.run({
-            arguments: [
-              command,
-              "does-not-exist",
-              ...selection,
-              "--format",
-              "json",
-            ],
-            environment: { REA_LOG_LEVEL: "silent" },
-          });
+          const result = await cli.run(selectorRunOptions(command, selection));
           expect(result.exitCode, label).not.toBe(0);
           expect(result.json, label).toMatchObject({
             code: "target_unavailable",
@@ -161,31 +131,27 @@ cliTest(
   },
 );
 
-const dataTypeChoiceMessage = (): string => {
-  const parsed = nativeDataTypeInputSchema.safeParse({});
-  if (parsed.success)
-    throw new Error("nativeDataTypeInputSchema accepted empty input");
-  const issue = parsed.error.issues.find((item) => item.path.length === 0);
-  if (issue === undefined)
-    throw new Error("nativeDataTypeInputSchema omitted root selector issue");
-  return issue.message;
-};
-
 cliTest(
   "admits exactly one nonempty native data type selector before opening a target",
   async ({ cli }) => {
-    const message = dataTypeChoiceMessage();
-    expect(message).toContain("type");
-    expect(message).toContain("address");
-    const invalid = (issue: Record<string, unknown>) => ({
+    const choice = {
       code: "invalid_request",
-      details: { operation: "inspect_native_data_type", issues: [issue] },
-    });
-    const choice = invalid({ path: [], reason: "invalid_value", message });
+      details: {
+        operation: "inspect_native_data_type",
+        issues: [
+          {
+            path: [],
+            reason: "invalid_value",
+            message: expect.stringMatching(
+              /exactly one.*\btype\b.*\baddress\b/iu,
+            ),
+          },
+        ],
+      },
+    };
     for (const [selection, expected] of [
       [[], choice],
       [["--type", "/MyStruct", "--address", "0x1000"], choice],
-      // Each selector's own constraint is an argv constraint.
       [["--type", ""], { code: "VALIDATION_ERROR" }],
       [["--address", ""], { code: "VALIDATION_ERROR" }],
       [["--type", "/MyStruct"], { code: "target_unavailable" }],

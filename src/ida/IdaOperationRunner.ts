@@ -6,13 +6,13 @@ import {
   nativeDisassemblySchema,
   nativeCalleesSchema,
   nativeXrefsSchema,
-  nativeLiteralSearchPattern,
 } from "./IdaNativeProtocol.js";
 import {
   analysisSearchPredicate,
   analysisSearchQuerySchema,
   type AnalysisSearchQuery,
 } from "../domain/analysisSearch.js";
+import { extractRequiredRegexLiteral } from "../domain/regexLiteralCandidate.js";
 import {
   matchRegexValues,
   launchRegexMatchingLimitation,
@@ -34,7 +34,7 @@ import {
   IDA_CALLEE_DISCOVERY,
   unavailableCallGraph,
 } from "./IdaCallGraph.js";
-import type { IdaMcpConnection } from "./IdaMcpConnection.js";
+import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
 import type { IdaOperation } from "./IdaProviderCapabilities.js";
 import {
   IDA_LIMITATIONS,
@@ -44,6 +44,7 @@ import type { EvidenceLocation } from "../domain/evidence.js";
 import {
   idaAddressSchema,
   idaFunctionSchema,
+  idaLiteralSearchPattern,
   idaStringsPageSchema,
   modernCalleesSchema,
   modernDecompileSchema,
@@ -59,11 +60,11 @@ import {
   type IdaFunction,
 } from "./IdaProtocolValues.js";
 
-/** One operation's raw source observations, retained alongside normalized results. */
 export interface IdaRawObservation {
   readonly tool: string;
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly result: JsonValue;
+  readonly output?: { readonly stdout: string; readonly stderr: string };
 }
 
 const unknownBody = {
@@ -85,7 +86,6 @@ interface IdaRelationships {
     | { readonly available: false; readonly reason: string };
 }
 
-/** The only lookup answers upstream reports for a name or address that is not a function. */
 const MISSING_PROCEDURE_ANSWERS: ReadonlySet<string> = new Set([
   "Not found",
   "Not a function",
@@ -93,13 +93,28 @@ const MISSING_PROCEDURE_ANSWERS: ReadonlySet<string> = new Set([
 const lines = (asm: IdaDisassembly) =>
   asm.lines.map(({ address, instruction }) => `${address}: ${instruction}`);
 
-/** Translate explicit analyst questions into a closed set of read-only upstream requests. */
+export class IdaDecompilePaginationRejection extends IdaToolRejection {}
+
+const rejectsDecompilePagination = (failure: IdaToolRejection): boolean => {
+  const reason = failure.diagnostics?.reason;
+  if (typeof reason !== "string") return false;
+  const names =
+    /^\s*Invalid params:\s*unexpected parameters:\s*\[([^\]\r\n]+)\]/iu.exec(
+      reason,
+    )?.[1];
+  const parameters = names?.split(",").map((name) => name.trim()) ?? [];
+  return ["offset", "max_lines"].every(
+    (name) =>
+      parameters.includes("'" + name + "'") ||
+      parameters.includes('"' + name + '"'),
+  );
+};
+
 export class IdaOperationRunner {
   readonly raw: IdaRawObservation[] = [];
   readonly locations: EvidenceLocation[] = [];
   readonly limitations: string[] = [];
   relationshipCoverage: RelationshipCoverage | undefined;
-  /** The upstream cap flag of the last `xrefs_to` read, when the producer reported one. */
   referencesTruncated: boolean | undefined;
   constructor(
     private readonly connection: IdaMcpConnection,
@@ -110,14 +125,14 @@ export class IdaOperationRunner {
       readonly regexMatchingDeadline?: RegexMatchingDeadline | undefined;
       readonly regexWorkerHeapRequest?: RegexWorkerHeapRequest | undefined;
       readonly selectorOrigin?: "provider" | undefined;
-      /** False when the loaded processor may not be x86, so `callees` cannot be trusted alone. */
       readonly x86Only?: boolean;
-      /** False when the upstream server does not advertise `callgraph`. */
       readonly callGraphAvailable?: boolean;
-      /** False when the upstream server does not advertise `survey_binary`. */
       readonly surveyAvailable?: boolean;
-      /** The program identity REA admitted, reported by `list_documents`. */
       readonly admittedDocument?: string;
+      readonly invoke?: (
+        tool: string,
+        args: Readonly<Record<string, JsonValue>>,
+      ) => Promise<IdaRawObservation>;
     } = {},
   ) {}
 
@@ -129,22 +144,38 @@ export class IdaOperationRunner {
       throw cancelledBy(tool, this.options.signal);
     const scoped =
       this.database === undefined ? args : { ...args, database: this.database };
-    const result = await this.connection.call(tool, scoped, {
-      signal: this.options.signal,
-    });
-    this.raw.push({ tool, arguments: scoped, result });
+    const observation =
+      this.options.invoke === undefined
+        ? {
+            tool,
+            arguments: scoped,
+            result: await this.connection.call(tool, scoped, {
+              signal: this.options.signal,
+            }),
+          }
+        : await this.options.invoke(tool, scoped);
+    this.raw.push(observation);
     if (this.options.signal?.aborted)
       throw cancelledBy(tool, this.options.signal);
-    return result;
+    return observation.result;
   }
 
-  async functions(): Promise<IdaFunction[]> {
+  private get isHexRaysBridge(): boolean {
+    return this.options.invoke !== undefined;
+  }
+
+  async functions(candidatePattern?: string): Promise<IdaFunction[]> {
     const result: IdaFunction[] = [];
+    const count = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
       const current: number = offset;
+      const queries =
+        candidatePattern !== undefined && this.isHexRaysBridge
+          ? { offset, count, filter: candidatePattern }
+          : { offset, count };
       const value = modernPageSchema.parse(
-        await this.call("list_funcs", { queries: { offset, count: 100 } }),
+        await this.call("list_funcs", { queries }),
       )[0];
       if (value === undefined)
         throw new AnalysisProtocolError("IDA MCP omitted its function page.");
@@ -154,15 +185,6 @@ export class IdaOperationRunner {
     return result;
   }
 
-  /**
-   * Resolves a procedure. When `requestedBy` names the caller's operation, an
-   * upstream "not found" or "not a function" answer is reported as invalid
-   * input; every other failed lookup stays a producer fault. `run()` passes
-   * `requestedBy` only for caller-supplied selectors. Provider-derived
-   * selectors, such as the addresses composed workflows revisit, and the
-   * callee resolution inside `relationships()` pass none, because those
-   * addresses were reported by IDA itself.
-   */
   async resolve(query: string, requestedBy?: string): Promise<IdaFunction> {
     if (query.startsWith("file-offset:"))
       throw new AnalysisInputError(
@@ -183,7 +205,6 @@ export class IdaOperationRunner {
     return this.lookupFunction(query, item, requestedBy);
   }
 
-  /** Parse one lookup row: a function, an expected "missing" answer, or a producer failure. */
   private lookupOutcome(
     query: string,
     item: z.infer<typeof modernLookupBatchSchema>[number] | undefined,
@@ -216,24 +237,44 @@ export class IdaOperationRunner {
       throw new AnalysisProtocolError(
         `IDA function lookup failed for ${query}: ${outcome.missing}`,
       );
+    const message = `IDA could not resolve procedure ${JSON.stringify(query)}: ${outcome.missing}.`;
     throw new AnalysisInputError(
       requestedBy,
       {
         cause: new AnalysisProtocolError(
           `IDA function lookup failed for ${query}: ${outcome.missing}`,
         ),
+        userMessage: message,
+        conformsToInputContract: true,
+        related: { operations: ["list_procedures", "search_procedures"] },
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current IDA inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text: "An inventory miss leaves the function's presence in the artifact unknown.",
+          },
+        ],
       },
       [
         {
-          path: [],
+          path: ["procedure"],
           reason: "invalid_value",
-          message: `IDA could not resolve procedure ${JSON.stringify(query)}: ${outcome.missing}.`,
+          message,
+          observed: { procedure: query },
         },
       ],
     );
   }
 
-  /** The containing function of an address, or why none contains it. */
   private async containingProcedure(address: string): Promise<JsonValue> {
     const item = modernLookupSchema.parse(
       await this.call("lookup_funcs", { queries: [address] }),
@@ -255,7 +296,6 @@ export class IdaOperationRunner {
     };
   }
 
-  /** Segment membership from the database-scoped minimal survey; a missing fact is a failure. */
   private async addressInSegment(address: string): Promise<boolean> {
     if (this.options.surveyAvailable === false)
       throw new AnalysisProtocolError(
@@ -268,7 +308,6 @@ export class IdaOperationRunner {
     return segments.some(({ start, end }) => start <= value && value < end);
   }
 
-  /** True only for modern callee reads on targets not proven x86-only; x86 reads never reach the graph code. */
   private readsCallGraph(direction: "callers" | "callees"): boolean {
     return (
       this.protocol === "modern" &&
@@ -277,7 +316,6 @@ export class IdaOperationRunner {
     );
   }
 
-  /** Add processor-neutral function callees on targets where upstream `callees` is unsound. */
   private async addCallGraphCallees(
     fn: IdaFunction,
     result: Map<string, ReturnType<typeof identity>>,
@@ -297,22 +335,22 @@ export class IdaOperationRunner {
   }
 
   async strings(
-    nativePattern?: string,
+    candidatePattern?: string,
   ): Promise<{ address: string; value: string }[]> {
     if (this.protocol === "native")
       this.limitations.push(IDA_NATIVE_STRING_LIMITATION);
     const result: { address: string; value: string }[] = [];
+    const limit = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
       const current: number = offset;
       const page = idaStringsPageSchema.parse(
         await this.call("find_regex", {
           pattern:
-            this.protocol === "native"
-              ? (nativePattern ?? "[\\s\\S]*")
-              : "(?s).*",
+            candidatePattern ??
+            (this.protocol === "native" ? "[\\s\\S]*" : "(?s).*"),
           offset,
-          limit: 100,
+          limit,
         }),
       );
       if (page.error !== undefined && page.error !== null)
@@ -327,8 +365,22 @@ export class IdaOperationRunner {
     return result;
   }
 
+  private async stringAt(
+    address: string,
+  ): Promise<{ address: string; value: string }[]> {
+    const page = idaStringsPageSchema.parse(
+      await this.call("string_at", { addr: address }),
+    );
+    if (page.error !== undefined && page.error !== null)
+      throw new AnalysisProtocolError(
+        `IDA string lookup failed: ${page.error}`,
+      );
+    return page.matches.map((s) => ({ address: s.addr, value: s.string }));
+  }
+
   async assembly(fn: IdaFunction): Promise<IdaDisassembly> {
     let result: IdaDisassembly | undefined;
+    const maxInstructions = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
       const page = (
@@ -339,7 +391,7 @@ export class IdaOperationRunner {
         await this.call("disasm", {
           addr: fn.address,
           offset,
-          max_instructions: 100,
+          max_instructions: maxInstructions,
         }),
       );
       if (page.asm === null || page.error !== undefined)
@@ -382,15 +434,30 @@ export class IdaOperationRunner {
       return page.pseudocode;
     }
     const result: string[] = [];
+    const maxLines = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
-      const page = modernDecompileSchema.parse(
-        await this.call("decompile", {
+      let reply: JsonValue;
+      try {
+        reply = await this.call("decompile", {
           addr: fn.address,
           offset,
-          max_lines: 100,
-        }),
-      );
+          max_lines: maxLines,
+        });
+      } catch (cause) {
+        if (
+          this.database !== undefined &&
+          !this.isHexRaysBridge &&
+          cause instanceof IdaToolRejection &&
+          rejectsDecompilePagination(cause)
+        )
+          throw new IdaDecompilePaginationRejection(cause.message, {
+            cause,
+            diagnostics: cause.diagnostics,
+          }).bindCleanupResourceOwner(cause);
+        throw cause;
+      }
+      const page = modernDecompileSchema.parse(reply);
       if (page.code === null || page.error !== undefined)
         throw new AnalysisProtocolError(
           `IDA decompilation failed: ${page.error ?? "missing code"}`,
@@ -401,11 +468,7 @@ export class IdaOperationRunner {
     return result.join("\n");
   }
 
-  async xrefs(
-    address: string,
-  ): Promise<
-    { address: string; type: string; function: IdaFunction | null }[]
-  > {
+  async xrefs(address: string): Promise<string[]> {
     const page = (
       this.protocol === "native" ? nativeXrefsSchema : modernXrefsSchema
     ).parse(await this.call("xrefs_to", { addrs: [address], limit: 1000 }))[0];
@@ -418,11 +481,7 @@ export class IdaOperationRunner {
       this.limitations.push(
         "Upstream xrefs_to capped results at 1000 references; additional references remain unknown.",
       );
-    return page.xrefs.map((xref) => ({
-      address: xref.addr,
-      type: xref.type,
-      function: xref.fn,
-    }));
+    return [...new Set(page.xrefs.map(({ addr }) => addr))];
   }
 
   async relationships(
@@ -435,7 +494,6 @@ export class IdaOperationRunner {
       return {
         items: [...result.values()],
         coverage,
-        // An observed graph is available even when its coverage is unknown.
         availability:
           this.options.callGraphAvailable === false &&
           coverage.status === "unknown"
@@ -458,6 +516,7 @@ export class IdaOperationRunner {
           status: "unknown",
           reason:
             "Upstream xrefs do not establish direct caller relationships.",
+          limited_directions: ["callers"],
         },
       };
     }
@@ -478,6 +537,7 @@ export class IdaOperationRunner {
             status: "unknown" as const,
             reason:
               "Upstream callees omitted an explicit truncation marker; additional callees remain unknown.",
+            limited_directions: ["callees"] as const,
           }
         : page.more
           ? {
@@ -564,8 +624,18 @@ export class IdaOperationRunner {
       operation === "search_procedures" || operation === "search_strings"
         ? analysisSearchQuerySchema.parse(parameters)
         : undefined;
+    const candidateLiteral =
+      query === undefined
+        ? undefined
+        : query.mode === "literal"
+          ? query.pattern
+          : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
+    const candidatePattern =
+      candidateLiteral === undefined || query === undefined
+        ? undefined
+        : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
     if (operation === "list_procedures" || operation === "search_procedures") {
-      const items = (await this.functions()).map((fn) => ({
+      const items = (await this.functions(candidatePattern)).map((fn) => ({
         address: fn.address,
         value: fn.name,
       }));
@@ -576,11 +646,9 @@ export class IdaOperationRunner {
         query === undefined && parameters.address !== undefined
           ? idaAddressSchema.parse(parameters.address)
           : undefined;
-      const nativePattern =
-        this.protocol === "native" && query?.mode === "literal"
-          ? nativeLiteralSearchPattern(query.pattern, query.case_sensitive)
-          : undefined;
-      const items = await this.strings(nativePattern);
+      if (selectedAddress !== undefined && this.isHexRaysBridge)
+        return this.stringAt(selectedAddress);
+      const items = await this.strings(candidatePattern);
       return query !== undefined
         ? this.searchItems(operation, items, query)
         : selectedAddress === undefined
@@ -600,7 +668,7 @@ export class IdaOperationRunner {
     if (operation === "xrefs") {
       const inspectedAddress = idaAddressSchema.parse(parameters.address);
       this.locations.push({ kind: "address", address: inspectedAddress });
-      return (await this.xrefs(inspectedAddress)).map(({ address }) => address);
+      return this.xrefs(inspectedAddress);
     }
     const fn = await this.resolve(
       z.string().min(1).parse(parameters.procedure),

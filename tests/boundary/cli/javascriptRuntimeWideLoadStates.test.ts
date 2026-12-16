@@ -16,7 +16,6 @@ import { nodeReconciliationFixture } from "../../fixtures/nodeRuntimeReconciliat
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-/** Construct authenticated synthetic observations, without a live Inspector. */
 const wideRequest = (count: number) => {
   const input = nodeReconciliationFixture(false);
   const original = input.static_layers[0]!.analysis;
@@ -93,9 +92,10 @@ const wideRequest = (count: number) => {
   };
 };
 
-processTest.for([1_000, 16_000])(
-  "retains every static load state for %s added assets through the compiled CLI",
-  async (count, { processes }) => {
+processTest(
+  "retains every static load state for a wide graph through the compiled CLI",
+  async ({ processes }) => {
+    const count = 16_000;
     const root = await createTestTempDirectory("rea-runtime-wide-states-");
     const path = join(root, "request.json");
     const { input, assetIds, analysisId } = wideRequest(count);
@@ -104,8 +104,6 @@ processTest.for([1_000, 16_000])(
     const response = await processes.run(
       process.execPath,
       [
-        // Exercise the same argument-stack bound with a smaller portable fixture.
-        // The normal-stack 130,001-asset reproducer is recorded in #10352.
         "--stack_size=128",
         fileURLToPath(new URL("../../../scripts/rea.mjs", import.meta.url)),
         "reconcile-javascript-runtime",

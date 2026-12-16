@@ -1,11 +1,10 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import {
   absoluteXdgConfigHome,
+  mcporterExpandHome,
   mcporterXdgConfigHome,
+  vscodeUserDirectory,
   xdgConfigHomeOrDefault,
 } from "./ClientConfigRoots.js";
 
@@ -39,20 +38,72 @@ it.each([
   );
 });
 
-// Client root semantics differ per reader, so they are derived only here.
-it("keeps client configuration-root variables in one owner", async () => {
-  const directory = fileURLToPath(new URL(".", import.meta.url));
-  const offenders: string[] = [];
-  for (const name of await readdir(directory)) {
-    if (
-      !name.endsWith(".ts") ||
-      name.endsWith(".test.ts") ||
-      name === "ClientConfigRoots.ts"
-    )
-      continue;
-    const text = await readFile(join(directory, name), "utf8");
-    if (/\.(?:XDG_CONFIG_HOME|VSCODE_APPDATA|VSCODE_PORTABLE)\b/u.test(text))
-      offenders.push(name);
-  }
-  expect(offenders).toEqual([]);
+it("expands MCPorter home paths and VS Code POSIX user directories using the target platform", () => {
+  expect(mcporterExpandHome("~/sub/dir", "C:\\Users\\user", "win32")).toBe(
+    "C:\\Users\\user\\sub\\dir",
+  );
+  expect(mcporterExpandHome("~/sub/dir", "/home/user", "linux")).toBe(
+    "/home/user/sub/dir",
+  );
+  expect(
+    mcporterXdgConfigHome({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { XDG_CONFIG_HOME: " ~/xdg " },
+    }),
+  ).toBe("C:\\Users\\user\\xdg");
+  expect(
+    vscodeUserDirectory({
+      home,
+      platform: "linux",
+      env: { VSCODE_APPDATA: "/vscode-data" },
+    }),
+  ).toBe("/vscode-data/Code/User");
+  expect(
+    vscodeUserDirectory({
+      home,
+      platform: "darwin",
+      env: { VSCODE_PORTABLE: "/portable" },
+    }),
+  ).toBe("/portable/user-data/User");
+  expect(vscodeUserDirectory({ home, platform: "linux", env: {} })).toBe(
+    "/home/user/.config/Code/User",
+  );
+});
+
+it.each(["linux", "darwin"] as const)(
+  "resolves relative VS Code data against a qualified %s cwd",
+  (platform) => {
+    expect(
+      vscodeUserDirectory({
+        home: "/home/user",
+        platform,
+        env: { VSCODE_APPDATA: "data", VSCODE_CWD: "/work" },
+      }),
+    ).toBe("/work/data/Code/User");
+  },
+);
+
+it("keeps qualified Windows VS Code roots independent of the host", () => {
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_APPDATA: "D:\\data" },
+    }),
+  ).toBe("D:\\data\\Code\\User");
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_APPDATA: "data", VSCODE_CWD: "D:\\work" },
+    }),
+  ).toBe("D:\\work\\data\\Code\\User");
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_PORTABLE: "\\\\server\\share\\portable" },
+    }),
+  ).toBe("\\\\server\\share\\portable\\user-data\\User");
 });

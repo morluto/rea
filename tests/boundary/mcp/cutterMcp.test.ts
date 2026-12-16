@@ -48,7 +48,6 @@ const assertUncertainEvidence = async (
     execution_state: "unknown",
     error: "transport-response-missing",
     message: expect.stringContaining("do not retry automatically"),
-    // No reply was read, so the generation after the command is unknown.
     document_generation: null,
     output_truncated: null,
   });
@@ -245,6 +244,7 @@ it("preserves live Cutter command Evidence and parity through the MCP boundary",
   expect(discovery.structuredContent).toMatchObject({
     discovery_status: "sessions_found",
     sessions: [{ session_id: sessionId, document_generation: 3 }],
+    limitations: [],
   });
 
   const command = await client.callTool({

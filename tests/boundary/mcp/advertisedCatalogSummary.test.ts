@@ -1,59 +1,78 @@
 import { expect, it } from "vitest";
+import { advertisedSchemaPatterns } from "../../../src/contracts/advertisedDialect.js";
 
 import {
   describeSummaryChanges,
   summarizeAdvertisedCatalogs,
+  type AdvertisedCatalog,
 } from "../../../scripts/lib/advertised-catalog-summary.mjs";
 
-const PATH_PATTERN = "^/";
-const patternsOf = (schema: unknown) =>
-  JSON.stringify(schema).includes("path") ? [{ pattern: PATH_PATTERN }] : [];
+const inputSchema = {
+  type: "object",
+  properties: { path: { type: "string", pattern: "^/" } },
+};
 
-const catalog = (tools: readonly string[]) => [
-  {
-    profile: { input: "compact", output: "compact" },
-    tools: tools.map((name) => ({
-      name,
-      inputSchema: { properties: { path: { type: "string" }, name } },
-    })),
-  },
-];
+const inputTool = (name: string) => ({ name, inputSchema });
+
+const summarizeTools = (tools: AdvertisedCatalog["tools"]) =>
+  summarizeAdvertisedCatalogs(
+    [
+      {
+        profile: { input: "compact", output: "compact" },
+        tools,
+      },
+    ],
+    advertisedSchemaPatterns,
+  );
 
 it("records each tool's digests and patterns in its own summary", () => {
-  const summary = summarizeAdvertisedCatalogs(
-    catalog(["inspect_b", "inspect_a"]),
-    patternsOf,
-  );
-  expect(Object.keys(summary)).toEqual(["inspect_a", "inspect_b"]);
-  expect(summary.inspect_a).toEqual({
-    schemas: { "input compact": expect.stringMatching(/^[0-9a-f]{16}$/u) },
-    patterns: { input: [PATH_PATTERN] },
+  const summary = summarizeTools([
+    inputTool("inspect_b"),
+    {
+      ...inputTool("inspect_a"),
+      outputSchema: {
+        type: "object",
+        properties: { id: { type: "string", pattern: "^[0-9]+$" } },
+      },
+    },
+  ]);
+  expect(summary).toEqual({
+    inspect_a: {
+      schemas: {
+        "input compact": "a63d0fe203a4d4f2",
+        "output compact": "3a5e69a0536580e9",
+      },
+      patterns: { input: ["^/"], output: ["^[0-9]+$"] },
+    },
+    inspect_b: {
+      schemas: { "input compact": "a63d0fe203a4d4f2" },
+      patterns: { input: ["^/"] },
+    },
   });
 });
 
 it("leaves existing tool summaries unchanged when a tool is added", () => {
-  const before = summarizeAdvertisedCatalogs(
-    catalog(["inspect_a"]),
-    patternsOf,
-  );
-  const after = summarizeAdvertisedCatalogs(
-    catalog(["inspect_a", "inspect_new"]),
-    patternsOf,
-  );
-  // The added tool touches only its own record, so two such PRs cannot
-  // conflict in another tool's file.
+  const before = summarizeTools([inputTool("inspect_a")]);
+  const after = summarizeTools([
+    inputTool("inspect_a"),
+    inputTool("inspect_new"),
+  ]);
   expect(after.inspect_a).toEqual(before.inspect_a);
   expect(describeSummaryChanges(before, after)).toEqual([
-    `1 tool schemas gained pattern /${PATH_PATTERN}/: inspect_new input`,
+    "1 tool schemas gained pattern /^//: inspect_new input",
     "1 tools changed their input compact schema: inspect_new",
   ]);
 });
 
 it("aggregates a pattern reaching many tools into one review line", () => {
   const tools = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-  const before = summarizeAdvertisedCatalogs(catalog([]), patternsOf);
-  const after = summarizeAdvertisedCatalogs(catalog(tools), patternsOf);
-  expect(describeSummaryChanges(before, after)[0]).toBe(
-    `10 tool schemas gained pattern /${PATH_PATTERN}/: a input, b input, c input, d input, e input, f input, g input, h input and 2 more`,
-  );
+  const before = summarizeTools([]);
+  const after = summarizeTools(tools.map(inputTool));
+  expect(
+    describeSummaryChanges(before, after).filter((line) =>
+      line.includes("gained pattern"),
+    ),
+  ).toEqual([
+    "10 tool schemas gained pattern /^//: a input, b input, c input, d input, e input, f input, g input, h input and 2 more",
+  ]);
 });

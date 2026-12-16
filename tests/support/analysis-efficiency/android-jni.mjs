@@ -1,4 +1,3 @@
-/** Public SDK/stdio JNI investigation, checked against independent NDK/DEX facts. */
 import { selectedOutputContracts } from "./selected-output-contracts.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -118,7 +117,17 @@ const expectedSlots = (candidate, row) => {
     assert.equal(slot.address, gold.address);
     assert.equal(slot.file_offset, Number(BigInt(gold.file_offset)));
     assert.equal(slot.value, gold.resolved_word);
-    assert.equal(slot.relocation?.encoding, gold.encoding.toLowerCase());
+    assert.equal(
+      slot.relocation?.encoding,
+      gold.logical_encoding ?? gold.encoding.toLowerCase(),
+    );
+    if (gold.packing !== undefined) {
+      assert.deepEqual(slot.relocation?.packing, gold.packing);
+      assert.equal(
+        slot.relocation?.record_file_offset,
+        gold.record_file_offset,
+      );
+    }
   }
 };
 
@@ -157,14 +166,9 @@ function checkFixture(report, query) {
     assert.equal(library.sha256, gold.sha256);
     assert.equal(library.abi, library.path.split("/")[1]);
     assert.equal(library.failure, null);
-    if (values.variant === "aps2") {
-      assert.notEqual(library.coverage.tables_status, "complete");
-      assert.ok(library.unknowns.some((text) => /APS2|packed/i.test(text)));
-    } else {
-      assert.ok(["complete", "partial"].includes(library.coverage.status));
-      if (library.coverage.status === "partial")
-        assert.ok(library.unknowns.length > 0);
-    }
+    assert.ok(["complete", "partial"].includes(library.coverage.status));
+    if (library.coverage.status === "partial")
+      assert.ok(library.unknowns.length > 0);
   }
   const selectedMethods = report.declarations.filter(
     (row) =>
@@ -608,8 +612,6 @@ async function qualifyRetainedRemoval(invoke) {
     await unlink(ownedCopy);
     copyOwned = false;
     await assert.rejects(stat(ownedCopy), { code: "ENOENT" });
-    // After deletion only retained views and a bundle export are requested.
-    // No target-analysis call or caller's original path is used for recovery.
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
@@ -671,11 +673,10 @@ async function qualifyRetainedRemoval(invoke) {
         (row) => row.table != null,
       ).length;
     }
-    if (values.variant !== "aps2")
-      assert.ok(
-        tableEntries > 0,
-        "Relocated slot evidence must remain available after APK removal",
-      );
+    assert.ok(
+      tableEntries > 0,
+      "Relocated slot evidence must remain available after APK removal",
+    );
     const proof = join(output, "retained-removal-evidence.json");
     await invoke("export_evidence_bundle", { path: proof });
     const bundle = JSON.parse(await readFile(proof, "utf8"));
@@ -740,7 +741,6 @@ const environment = {
         ? "android,session"
         : "android",
   REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-  // The run validates each result against the selected revision's output contract.
   ...outputContracts.environment,
 };
 const transport = new StdioClientTransport({
@@ -1018,8 +1018,6 @@ try {
   }
 }
 
-// CLI parity runs once after the MCP transport has joined its provider cleanup,
-// keeping a second JVM out of the live warm-session measurement and memory set.
 if (values.cli) {
   const { path: _path, ...query } = queries[0];
   const proof = join(output, "cli-evidence.json");
