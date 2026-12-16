@@ -446,6 +446,9 @@
     "@stryker-mutator/core": {
       "minimatch": "11.0.10"
     },
+    "frida": {
+      "minimatch": "11.0.10"
+    },
     "release-please": {
       "node-html-parser": "9.0.22"
     },
