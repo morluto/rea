@@ -91,10 +91,10 @@ of a field.
 its decoded byte length, its row count, `rows_without_member` (row paths that
 name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
 listed and not verified. `rows_without_member` holds at most `max_entries`
-paths. `rows_without_member_omitted` counts the rest. Each row has three
-fields: a nonempty path, an empty or `algorithm=digest` hash, and a size field
-that can be empty. The report counts malformed rows in a limitation and omits
-them. When a path has more than one row, members are compared with the first.
+paths. `rows_without_member_omitted` counts the rest. Each row contains a
+nonempty path, an empty or `algorithm=digest` hash, and a size field that can
+be empty. The report counts malformed rows in a limitation and omits them. When a path has more than one
+row, members are compared with the first.
 
 A `verified` member matches the digest the wheel itself declares. That does not
 establish who built the wheel or that it is the file a package index published;
