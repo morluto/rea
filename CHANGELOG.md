@@ -78,6 +78,8 @@
 
 ### Fixes
 
+- Parse native value-flow metadata only for Evidence summary rows that are returned.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.

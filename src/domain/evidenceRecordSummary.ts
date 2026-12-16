@@ -100,23 +100,30 @@ export const evidenceBundleSummarySchema = z.strictObject({
 });
 export type EvidenceBundleSummary = z.infer<typeof evidenceBundleSummarySchema>;
 
+const readNativeMetadata = (evidence: Evidence) => {
+  if (evidence.operation !== "analyze_function") return undefined;
+  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
+  return parsed.success ? parsed.data : undefined;
+};
+
 const nativeSummary = (
   evidence: Evidence,
+  native = readNativeMetadata(evidence),
 ): z.infer<typeof nativeSummarySchema> => {
   if (evidence.operation !== "analyze_function")
     return { available: false, reason: "different-operation" };
-  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
-  if (!parsed.success)
+  if (native === undefined)
     return { available: false, reason: "not-recorded-or-incompatible" };
-  const flow = nativeValueFlowMetadataSchema.safeParse(
-    parsed.data.native_value_flow,
-  );
+  const flow =
+    native.native_value_flow == null
+      ? undefined
+      : nativeValueFlowMetadataSchema.safeParse(native.native_value_flow);
   return {
     available: true,
-    procedure_address: parsed.data.procedure.address,
-    procedure_name: parsed.data.procedure.name ?? null,
+    procedure_address: native.procedure.address,
+    procedure_name: native.procedure.name ?? null,
     value_flow:
-      parsed.data.native_value_flow == null
+      flow === undefined
         ? { status: "not-recorded" }
         : !flow.success
           ? {
@@ -160,11 +167,10 @@ const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
   const native =
     filters.procedure_address === undefined
       ? undefined
-      : nativeSummary(evidence);
+      : readNativeMetadata(evidence);
   if (
     filters.procedure_address !== undefined &&
-    (native?.available !== true ||
-      filters.procedure_address !== native.procedure_address)
+    filters.procedure_address !== native?.procedure.address
   )
     return undefined;
   return { evidence, native };
@@ -261,7 +267,7 @@ export const summarizeEvidenceBundle = (
       analysis_profile_digest: evidence.analysis_profile?.digest ?? null,
       retention: "complete-record",
       limitation_count: evidence.limitations.length,
-      native_dossier: native ?? nativeSummary(evidence),
+      native_dossier: nativeSummary(evidence, native),
     });
   }
   return {
