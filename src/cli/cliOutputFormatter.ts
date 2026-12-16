@@ -331,14 +331,12 @@ const escapeTableCell = (value: string): string =>
 const encodeMarkdownWhitespace = (whitespace: string): string =>
   whitespace.replace(/\s/g, (character) => `&#${character.charCodeAt(0)};`);
 
-const isAsciiInlineSpace = (character: string): boolean =>
-  character === " " || character === "\t";
+const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
 
-const encodeMarkdownEdges = (
-  value: string,
-  predicate: (character: string) => boolean,
-): string => {
-  const { start, end } = edgeSpan(value, predicate);
+const encodeMarkdownEdges = (value: string): string => {
+  const { start, end } = edgeSpan(value, (character) =>
+    markdownEdgeWhitespace.test(character),
+  );
   return start === 0 && end === value.length
     ? value
     : encodeMarkdownWhitespace(value.slice(0, start)) +
@@ -352,19 +350,13 @@ const escapeMarkdownText = (value: string): string =>
     escapeTableCell(value)
       .replace(/^(\s*)([-+=])/, "$1\\$2")
       .replace(/^(\s*\d{1,9})([.)])(?=\s|$)/, "$1\\$2"),
-    isAsciiInlineSpace,
   );
 
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t \p{Z}\ufeff]/u;
-
-/** Encode edge spacing that Markdown can represent as character references. */
 const encodeMarkdownTableCell = (value: string): string =>
-  encodeMarkdownEdges(escapeTableCell(value), (character) =>
-    markdownEdgeWhitespace.test(character),
-  );
+  encodeMarkdownEdges(escapeTableCell(value));
 
 // Keep ordinary tables aligned, but don't spend more than three empty cells
 // or padding characters per populated cell or character.
