@@ -1,5 +1,6 @@
 import type { TOOL_CONTRACTS } from "./toolContracts.js";
 import { z } from "zod";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 import {
   NON_BLANK_MESSAGE,
@@ -121,7 +122,7 @@ export const renderGuidedPrompt = (
   const requested = Object.fromEntries(
     Object.entries(arguments_)
       .filter((entry): entry is [string, string] => entry[1].length > 0)
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+      .sort(([left], [right]) => compareUtf16Strings(left, right)),
   );
   const workflow = contract.steps
     .map(
