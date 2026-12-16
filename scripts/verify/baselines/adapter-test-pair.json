@@ -62,7 +62,6 @@
   "tests/boundary/cli/guidanceCli.test.ts + tests/boundary/mcp/guidanceMcp.test.ts": 1,
   "tests/boundary/cli/guidedWorkflowsCli.test.ts + tests/boundary/mcp/guidedWorkflowsMcp.test.ts": 1,
   "tests/boundary/cli/jebCli.test.ts + tests/boundary/mcp/jebMcp.test.ts": 1,
-  "tests/boundary/cli/keyedArchiveXmlExtensionCli.test.ts + tests/boundary/mcp/keyedArchiveXmlExtensionMcp.test.ts": 1,
   "tests/boundary/cli/managedEvidenceReferencesCli.test.ts + tests/boundary/mcp/managedEvidenceReferencesMcp.test.ts": 1,
   "tests/boundary/cli/managedMemberSummaryCli.test.ts + tests/boundary/mcp/managedMemberSummaryMcp.test.ts": 1,
   "tests/boundary/cli/nativeDemangleCli.test.ts + tests/boundary/mcp/nativeDemangleMcp.test.ts": 1,
