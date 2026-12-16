@@ -26,8 +26,15 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { evidenceResult } from "../../support/mcp/toolResult.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { cliCommandFor } from "../../../src/contracts/cliCommandNames.js";
+
+const sessionToolContract = (name: string) => {
+  const contract = SESSION_TOOL_CONTRACTS.find((item) => item.name === name);
+  if (contract === undefined)
+    throw new Error(`Missing session contract ${name}`);
+  return contract;
+};
 
 import {
   managedEvidenceReferenceCases,
@@ -160,6 +167,22 @@ cliTest.for(managedReferenceCases)(
     expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
     parseManagedWorkflow(initial, scenario.name);
     const original = parseEvidence(initial.structuredContent);
+
+    // Compare the normalized CLI result with the packaged MCP result for the
+    // same managed Evidence inputs. `compare_managed_members` takes file paths
+    // on the CLI, so only the Evidence-document workflows compare here.
+    if (scenario.name !== "compare_managed_members") {
+      const cliInline = await cli.run({
+        arguments: [
+          cliCommandFor(scenario.name),
+          JSON.stringify(scenario.inline),
+          "--json",
+        ],
+      });
+      expect(cliInline.exitCode, cliInline.stderr).toBe(0);
+      const cliEvidence = parseEvidence(cliInline.json);
+      expect(cliEvidence.normalized_result).toEqual(original.normalized_result);
+    }
     const summarize = async (value: unknown): Promise<unknown> => {
       if (Array.isArray(value)) return Promise.all(value.map(summarize));
       if (
@@ -213,7 +236,7 @@ cliTest(
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       return parseEvidenceBundle(
-        toolContract("get_evidence_bundle").outputSchema.parse(
+        sessionToolContract("get_evidence_bundle").outputSchema.parse(
           response.structuredContent,
         ).result,
       );
