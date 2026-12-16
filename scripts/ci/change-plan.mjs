@@ -113,7 +113,6 @@ const matchesAny = (file, patterns) =>
 const isTestFile = (file) =>
   /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
 
-// Keep this aligned with the test exclusions in tsconfig.build.json.
 const isTestFileExcludedFromBuild = (file) =>
   isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
 
@@ -572,8 +571,6 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
-    // Fast test-only PRs still build and run tests. They cannot change the
-    // advertised schemas or the verifier's inputs.
     advertisedSchemaChecks:
       selected.code &&
       !(
