@@ -26,7 +26,6 @@ import { err, ok, type Result } from "../result.js";
  * bytes). Partition bytes are never decompressed, executed or altered.
  */
 export const TRX_MAGIC = 0x30524448;
-export const TRX_MAGIC_TEXT = "HDR0";
 /** `crc32` covers the image from `flag_version` to `len`. */
 export const TRX_CRC_START = 12;
 /** The version 1 header: magic, len, crc32, flag_version and three offsets. */
