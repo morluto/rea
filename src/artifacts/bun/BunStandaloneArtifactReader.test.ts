@@ -104,9 +104,13 @@ it("admits a unique nine-module layout at its exact budget", async () => {
   }
 });
 
-it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
+it.each([
+  ["bun-1.3.3", 0x5a],
+  ["bun-1.3.9", 0x5a],
+  ["bun-1.3.9", 0],
+] as const)(
   "reports unknown coverage for %s graph bytes no module references",
-  async (revision) => {
+  async (revision, fill) => {
     const payload = bunModuleGraphPayload({
       revision,
       modules: [
@@ -119,7 +123,7 @@ it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
     const dataLength = payload.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
     const gapped = Buffer.concat([
       payload.subarray(0, dataLength),
-      Buffer.alloc(4096, 0x5a),
+      Buffer.alloc(4096, fill),
       payload.subarray(dataLength),
     ]);
     gapped.writeBigUInt64LE(BigInt(dataLength + 4096), dataLength + 4096);
