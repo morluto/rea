@@ -1,3 +1,4 @@
+import { Budget } from "./budget.js";
 import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
@@ -181,9 +182,31 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   if (buffer !== "") yield buffer;
 }
 
+const STRING_CHUNK_CHARACTERS = 8192;
+
+/** Reuse short JSON keys within one document, up to one string chunk of text. */
+export class JsonKeyEncoder {
+  readonly #keys = new Map<string, string>();
+  readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
+
+  encode(key: string): string | undefined {
+    if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
+    const saved = this.#keys.get(key);
+    if (saved !== undefined) return saved;
+    const text = JSON.stringify(key);
+    if (this.#budget.tryCharge(text.length)) this.#keys.set(key, text);
+    return text;
+  }
+
+  clear(): void {
+    this.#keys.clear();
+    this.#budget.restore(0);
+  }
+}
+
 /** Keep a surrogate pair in the same JSON.stringify and UTF-8 write. */
 export const jsonStringChunkEnd = (value: string, start: number): number => {
-  const end = Math.min(start + 8192, value.length);
+  const end = Math.min(start + STRING_CHUNK_CHARACTERS, value.length);
   return splitsSurrogatePair(value, end) ? end - 1 : end;
 };
 
@@ -217,7 +240,9 @@ interface ContainerFrame {
 /** Encoded text of a scalar, or undefined for a container or a long string. */
 const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
-    return value.length <= 8192 ? JSON.stringify(value) : undefined;
+    return value.length <= STRING_CHUNK_CHARACTERS
+      ? JSON.stringify(value)
+      : undefined;
   if (value === null) return "null";
   return isValidJsonScalar(value) ? String(value) : undefined;
 };
@@ -294,6 +319,7 @@ function* encodeValue(
   const ancestors = new Set<object>();
   const stack: ContainerFrame[] = [];
   let buffer = "";
+  let keys: JsonKeyEncoder | undefined;
   let pending: unknown = root;
   let hasPending = true;
   while (true) {
@@ -313,6 +339,10 @@ function* encodeValue(
           ancestors,
           canonical,
         );
+        // Object rows often have identical keys. Keep scalar and flat-object
+        // output free of a per-document map.
+        if (keys === undefined && !frame.array && stack.at(-1)?.array)
+          keys = new JsonKeyEncoder();
         stack.push(frame);
         buffer += frame.array ? "[" : "{";
       }
@@ -349,7 +379,10 @@ function* encodeValue(
       continue;
     }
     if (frame.memberKey !== undefined) {
-      const key = scalarText(frame.memberKey);
+      const key =
+        keys === undefined
+          ? scalarText(frame.memberKey)
+          : keys.encode(frame.memberKey);
       if (key !== undefined) buffer += key;
       else {
         if (buffer !== "") yield buffer;
