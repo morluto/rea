@@ -62,14 +62,9 @@ const PT_NOTE = 4;
 const SHT_STRTAB = 3;
 const HEX_DESCRIPTOR_LIMIT = 64;
 
-/** The existing Linux note layouts do not establish another declared ABI. */
 const isLinuxCoreProfile = (header: ElfFixedHeader): boolean =>
   (header.osAbi === 0 || header.osAbi === 3) && header.abiVersion === 0;
 
-/**
- * The note text, hash, and scan ceiling. It equals the admitted image length
- * plus decoded section names, so host memory cannot raise it.
- */
 export const ELF_NOTE_TEXT_ALLOWANCE =
   "The ELF note text, hash, and scan allowance (derived from the image length and section names)";
 
@@ -89,7 +84,6 @@ interface TextBudget {
   readonly scans: Map<string, number>;
 }
 
-// The image's bytes, not the request, violate the format: a target refusal.
 const fail = (message: string): never => {
   throw malformedInput("elf", message);
 };
@@ -300,7 +294,6 @@ const decodeGnu = (
   };
 };
 
-// Linux v7.3 include/uapi/linux/auxvec.h, plus the arch-wide AT_SYSINFO_EHDR.
 const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0: "AT_NULL",
   1: "AT_IGNORE",
@@ -333,8 +326,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   51: "AT_MINSIGSTKSZ",
 };
 
-// Linux ELF32 core-writer ABIs with established NT_PRPSINFO UID/GID widths.
-// The native and compatibility writers store sizeof(elf_prpsinfo).
 const LINUX_ELF32_PRPSINFO_ID_WIDTH: Readonly<Partial<Record<number, 2 | 4>>> =
   {
     2: 2, // EM_SPARC
@@ -485,7 +476,6 @@ const decodeCoreFile = (
   }
   text.scans.set(scanKey, count);
 
-  // Charge retained rows only after every pathname is framed.
   const rowBytes = count * (bits === 64 ? 54 : 30);
   chargeText(text, rowBytes + totalPathBytes * 3);
 
@@ -771,7 +761,6 @@ const decodeAndroid = (
   };
 };
 
-/** Frame every admitted declaration before projecting the notes a consumer needs. */
 const parseElfNoteSteps = function* (
   fileSize: number,
   input: ElfNoteScanInput,
@@ -961,8 +950,6 @@ const parseElfNoteSteps = function* (
           return fail("ELF offset or size exceeds a safe integer.");
         const fileOffset = Number(program.offset);
         const tableSize = Number(program.fileSize);
-        // A program header cannot make compressed bytes a raw note stream.
-        // Validate its full extent and let the section own the unsupported outcome.
         if (
           compressedOverlap !== undefined &&
           compressedOverlap({ offset: fileOffset, size: tableSize }) !== "none"
@@ -1141,9 +1128,6 @@ const decodeElfNoteStepsFromSource = async <T>(
   decode: CooperativeElfSectionNameDecoder,
   pause: ZstandardFramePause,
 ): Promise<T> => {
-  // Adjacent note declarations commonly alias one table, including a
-  // PT_NOTE followed by its SHT_NOTE. Retain at most one table and project
-  // each declaration independently.
   let recentTable:
     | { readonly offset: number; readonly bytes: Buffer }
     | undefined;
@@ -1185,7 +1169,6 @@ const decodeElfNoteStepsFromSource = async <T>(
   return next.value;
 };
 
-/** Decode PT_NOTE and SHT_NOTE tables positionally over a bounded file handle. */
 export const parseElfNotesFromHandle = (
   source: PrefixedByteSource,
   artifact: ElfNotes["artifact"],
@@ -1245,7 +1228,6 @@ const readElfBuildIdSteps = function* (
   };
 };
 
-/** Read GNU build IDs with the same framing and entry allowance as full note inspection. */
 export const readElfBuildIds = (
   bytes: Buffer,
   input: ElfNoteScanInput,
@@ -1256,7 +1238,6 @@ export const readElfBuildIds = (
     readElfBuildIdSteps(bytes.length, input, maximumBuildIdBytes),
   );
 
-/** Read GNU build IDs positionally over a bounded file handle. */
 export const readElfBuildIdsFromHandle = (
   source: PrefixedByteSource,
   input: ElfNoteScanInput,
@@ -1340,7 +1321,6 @@ const NT_GNU_PROPERTY_TYPE_0 = 5;
 const GNU_PROPERTY_AARCH64_FEATURE_1_AND = 0xc0000000;
 const GNU_PROPERTY_X86_FEATURE_1_AND = 0xc0000002;
 
-/** One note table. `alignment` is the declared `sh_addralign` or `p_align`. */
 export interface ElfNoteTableWalk {
   readonly offset: number;
   readonly size: number;
@@ -1369,7 +1349,6 @@ const readNoteWindow = function* (
   return bytes;
 };
 
-/** Frame all admitted notes, then decode GNU properties without retaining payloads. */
 export function* readGnuPropertyWordsSteps(
   fileSize: number,
   little: boolean,

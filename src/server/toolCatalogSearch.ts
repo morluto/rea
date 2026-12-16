@@ -1,3 +1,5 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
+
 export interface AdvertisedToolDescriptor {
   readonly name: string;
   readonly description?: string | undefined;
@@ -70,7 +72,7 @@ export const rankCatalogToolMatches = (
       right.matchedWords - left.matchedWords ||
       right.nameScore - left.nameScore ||
       right.leadMatch - left.leadMatch ||
-      (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+      compareUtf16Strings(left.name, right.name),
   );
   return ranked.map((entry) => entry.name);
 };

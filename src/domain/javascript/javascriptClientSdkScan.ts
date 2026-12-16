@@ -7,10 +7,6 @@ import type {
 } from "./javascriptClientSdkTypes.js";
 import { createSupabaseSdkScan } from "./javascriptSupabaseSdkProfile.js";
 
-/**
- * Create the provider-neutral client SDK call-shape scanner for one source.
- * Additional SDK profiles register here and share the same endpoint contract.
- */
 export const createJavaScriptClientSdkScan = (
   source: string,
   index: JavaScriptBindingIndex,

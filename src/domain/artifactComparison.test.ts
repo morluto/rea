@@ -46,7 +46,6 @@ const expectedPathChange = (
 const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
   observedFileInventoryEvidence(inventory, "packing-observation");
 
-/** Recommit observation variants so comparisons exercise valid Evidence carriers. */
 const commit = (inventory: ArtifactInventoryResult) => {
   const graphSha256 = artifactGraphDigest({
     nodes: inventory.nodes,
@@ -538,7 +537,6 @@ type FormatMetadata = NonNullable<ArtifactOccurrence["format_metadata"]>;
 const declared = (formatMetadata: FormatMetadata) =>
   observation({ hash_status: "verified", format_metadata: formatMetadata });
 
-/** One metadata record in a container; a content digit gives it a node. */
 const recordObservation = (
   formatMetadata: FormatMetadata | undefined,
   record: {
@@ -630,7 +628,6 @@ it("compares MetaTrader resource declarations with identical payload bytes", () 
       ),
       JSON.stringify(changed),
     ).toMatchObject(changedDimensions("metadata"));
-  // The table position is layout, not a declaration.
   expect(
     compareArtifacts(
       left,
@@ -655,7 +652,6 @@ it("keeps an unreadable MetaTrader resource name unknown", () => {
     recordObservation(resource, content),
   );
   expect(result).toMatchObject(unknownAvailabilityChange());
-  // Facts that remain readable still compare.
   expect(
     compareArtifacts(
       recordObservation({ ...resource, name: null }, content),
@@ -919,7 +915,6 @@ it("compares an Amiga hunk's memory and allocated size", () => {
     status: "changed",
     changes: [{ classification: "changed", dimensions: ["metadata"] }],
   });
-  // Same bytes and size, different raw memory flags: still a changed hunk.
   expect(
     compareArtifacts(
       declared({ ...amigaHunkEntry, memory: "extended", extended_flags: 2 }),
@@ -941,7 +936,6 @@ it("compares a UBI volume declaration without its PEB placement", () => {
       }),
     ),
   ).toMatchObject({ status: "unchanged", changes: [] });
-  // A renumbered volume keeps its path and bytes but not its lookup identity.
   expect(
     compareArtifacts(declared(ubiVolume), declared({ ...ubiVolume, id: 1 })),
   ).toMatchObject(changedDimensions("metadata"));
@@ -981,7 +975,6 @@ it("compares a romfs hard link by its target path, not its header offsets", () =
       dimensions: ["metadata"],
     }),
   ]);
-  // An unresolved target cannot establish equality.
   expect(
     compareArtifacts(
       recordObservation({ ...romfsHardlink, hardlink_target: null }),
@@ -1003,7 +996,6 @@ it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
     header_checksum_valid: true,
     source_name: "\u00e9",
   };
-  // Byte e9 shown as Latin-1 and UTF-8 c3a9 share a display spelling.
   expect(
     compareArtifacts(
       recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
@@ -1034,7 +1026,6 @@ it("compares a romfs name by its stored spelling, not its NFC path", () => {
     header_checksum_valid: true,
     source_name: "\u00e9",
   };
-  // Composed and decomposed spellings share the NFC logical path.
   expect(
     compareArtifacts(
       recordObservation(romfsFile),
@@ -1059,7 +1050,6 @@ it("retains a changed declaration when content is unavailable", () => {
       }),
     ),
   ).toMatchObject(changedDimensions("metadata", "availability"));
-  // Declared dimensions keep the schema order, ahead of availability.
   expect(
     compareArtifacts(
       declared(espImageSegment),
@@ -1130,8 +1120,6 @@ it("does not compare HEX region metadata, which the region's path encodes", () =
     first_line: 1,
     last_line: 2,
   };
-  // Record and line counts are layout, and equal bytes stay unchanged beside
-  // an observation without the metadata, such as an extracted region.
   for (const other of [
     declared({ ...region, record_count: 4, first_line: 3, last_line: 6 }),
     observation({ hash_status: "verified" }),
@@ -1144,7 +1132,6 @@ it("does not compare HEX region metadata, which the region's path encodes", () =
 });
 
 it("compares a node-less record of any compared kind by its declaration", () => {
-  // No reader emits such a record; the rule follows the table, not a format.
   expect(
     compareArtifacts(
       recordObservation(espImageSegment),
@@ -1172,7 +1159,6 @@ it("compares node-less records by declaration and keeps content changes", () => 
       recordObservation({ ...runtimeOption, source_name: "pyi-python-flag O" }),
     ).changes,
   ).toEqual([expectedPathChange("record", "changed", "metadata")]);
-  // Equal declarations do not hide a change in content that a record names.
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { content: "a" }),
@@ -1182,7 +1168,6 @@ it("compares node-less records by declaration and keeps content changes", () => 
 });
 
 it("compares a node-less record's occurrence fields but not its limitations", () => {
-  // A PYZ namespace record and the reader's caveat for it.
   const namespace: FormatMetadata = {
     ...runtimeOption,
     container: "pyz",
@@ -1193,7 +1178,6 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
   const caveat =
     "Namespace package has no importable bytecode; its declared payload is not materialized.";
   const plain = recordObservation(namespace, { limitations: [caveat] });
-  // A known encryption change survives a declaration that one side omits.
   const result = compareArtifacts(
     plain,
     recordObservation(undefined, { encrypted: true, limitations: [caveat] }),
@@ -1210,14 +1194,12 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
       /metadata declarations are missing.*complete declaration unavailable/u,
     ),
   ]);
-  // A record's `executable` marking is a declared field like `encrypted`.
   expect(
     compareArtifacts(
       plain,
       recordObservation(namespace, { executable: true, limitations: [caveat] }),
     ).changes,
   ).toEqual([expectedPathChange("record", "changed", "executable")]);
-  // Limitations describe the observation, so a caveat alone is no change.
   expect(compareArtifacts(plain, recordObservation(namespace))).toMatchObject({
     status: "unchanged",
     changes: [],
@@ -1225,8 +1207,6 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
 });
 
 it("compares a node-less record's recorded ASAR storage", () => {
-  // No reader records storage on a metadata record. A recorded value is a
-  // declared fact like `encrypted`, and an omitted one stays unknown.
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { unpacked: false }),
@@ -1361,7 +1341,6 @@ it("reports stored directory filename spelling changes on symlinks and unavailab
 });
 
 it("reads, projects, and compares saved inventories whose effective_limits omit android_dtbo", () => {
-  // Every current group except the later android_dtbo policy.
   const { android_dtbo: _dtbo, ...historicalLimits } =
     resolveArtifactReaderLimits();
   const makeHistoricalEvidence = (secondContent: string) => {

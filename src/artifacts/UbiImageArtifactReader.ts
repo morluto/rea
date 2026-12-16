@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
@@ -88,7 +89,10 @@ export class UbiImageArtifactReader implements ArtifactReader {
     this.#assertOpen(signal);
     options?.onCoverage?.({
       status:
-        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
+        this.#image?.volumeTable.copiesAgree === false ||
+        (this.#image?.corruptPebCount ?? 0) > 0
+          ? "unknown"
+          : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -220,7 +224,7 @@ function volumeStream(
         try {
           while (true) {
             const result = await chunks.next();
-            if (signal.aborted || result.done) break;
+            if (isAborted(signal) || result.done) break;
             yield result.value;
           }
         } catch (cause) {
@@ -254,7 +258,7 @@ function volumeStream(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return source;
 }
 

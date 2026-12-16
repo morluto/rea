@@ -72,7 +72,6 @@ it.each([
   expect(() => parseArtifactInventoryEvidence(carrier)).toThrow(
     EvidenceIntegrityError,
   );
-  // The same authenticated page must fail graph validation inside a sealed inspection.
   const nested = freezeJsonSnapshot({
     ...inspection,
     substeps: [
@@ -95,9 +94,6 @@ it("accepts an inspection whose carrier, declaration, and substep identities agr
 });
 
 it("reuses an admitted snapshot instead of authenticating it twice", () => {
-  // Adapters seal their admitted record once; every later parse of that same
-  // object is a snapshot hit, so the nested inventory is never re-hashed a
-  // second time on the way into a workflow.
   const sealed = immutableEvidence(inspectionEvidence(inspection));
   const parsed = parseArtifactInventoryEvidence(sealed);
   expect(parsed.evidence[0]).toBe(sealed);
@@ -165,7 +161,6 @@ it("keeps the supplied sealed inventory Evidence as the inspection's substep and
   ]);
   expect(artifactInspectionSources(inspection)[0]).toBe(sealed);
 
-  // An unsealed copy is authenticated and sealed before it is kept.
   const copy = structuredClone(inventoryEvidence);
   const kept = createArtifactInspection(copy).substeps[0]!.evidence;
   expect(isImmutableEvidence(kept)).toBe(true);

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Streaming SHA-256 over the canonical bytes used by stored REA evidence. */
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
@@ -16,10 +15,6 @@ export const digestCanonicalValue = (
     return sha256Hex(encoded);
   }
   const hash = createHash("sha256");
-  // Batch small emitted parts to cut hash.update crossings. A large part is
-  // hashed as is: appending it to the buffer would hold a second copy of it
-  // while the concatenation flattens. Flush cuts only at part boundaries, so
-  // the hashed byte stream is unchanged.
   let buffered = "";
   const flush = (): void => {
     if (buffered.length === 0) return;
@@ -41,11 +36,9 @@ export const digestCanonicalValue = (
   return hash.digest("hex");
 };
 
-/** Attach a caller-selected identity prefix to the canonical digest of its facts. */
 export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
   `${prefix}_${digestCanonicalValue(facts)}`;
 
-/** Preserve existing evidence identities, including escaped unpaired UTF-16. */
 export const serializeCanonicalValue = (value: unknown): string | undefined => {
   let text = "";
   const encoded = emitCanonical(
@@ -58,7 +51,6 @@ export const serializeCanonicalValue = (value: unknown): string | undefined => {
   return encoded ? text : undefined;
 };
 
-/** Serialize a required JSON value with the caller's diagnostic when no text can be produced. */
 export const canonicalJsonSerializer =
   <Value = unknown>(failureMessage: string) =>
   (value: Value): string => {
@@ -69,7 +61,6 @@ export const canonicalJsonSerializer =
 
 type Emit = (part: string) => void;
 
-/** Canonical-JSON refusal. The code is the stable identity. */
 export class CanonicalDigestError extends Error {
   readonly _tag = "CanonicalDigestError";
 
@@ -112,7 +103,6 @@ const emitCanonical = (
       let keys = rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
-        // Preserve canonicalize's sparse-array and unsupported-value behavior.
         if (!(index in value)) continue;
         const item: unknown = value[index];
         if (
