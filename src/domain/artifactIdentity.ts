@@ -4,8 +4,8 @@ import {
 } from "./artifactIntegrity.js";
 import { posix } from "node:path";
 
-import { digestCanonicalValue } from "./canonicalDigest.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { digestCanonicalValue } from "./canonicalDigest.js";
 import type {
   ArtifactEdge,
   ArtifactNode,
