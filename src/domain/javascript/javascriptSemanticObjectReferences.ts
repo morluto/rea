@@ -403,9 +403,7 @@ const objectReceiverOwner = (
       continue;
     }
     if (t.isObjectProperty(parent) && parent.value === current) {
-      projection.push(
-        semanticStaticPropertyKey(parent.key, parent.computed),
-      );
+      projection.push(semanticStaticPropertyKey(parent.key, parent.computed));
       const container = state.parentsByNode.get(parent);
       if (t.isObjectExpression(container)) {
         current = container;
