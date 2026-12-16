@@ -170,7 +170,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     options: ServerCloseHookOptions = {},
   ): void {
     this.closeHooks.push({
-      close,
+      close: async () => close(),
       failureMessage: options.failureMessage,
       alwaysAggregate: options.alwaysAggregate === true,
     });
@@ -205,15 +205,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   /** Settle all registered close hooks without closing the underlying transport. */
   protected async closeRegisteredHooks(): Promise<void> {
     if (this.closeHooks.length === 0) return;
-    await this.settleCloseTasks(
-      this.closeHooks.map(async (hook) => hook.close()),
-    );
+    await this.settleCloseTasks(this.closeHooks.map((hook) => hook.close()));
   }
 
   override async close(): Promise<void> {
     await this.settleCloseTasks([
       this.closeProtocol(),
-      ...this.closeHooks.map(async (hook) => hook.close()),
+      ...this.closeHooks.map((hook) => hook.close()),
     ]);
   }
 
