@@ -289,6 +289,7 @@
 * **elf:** reject unordered GNU property records ([#19458](https://github.com/morluto/rea/issues/19458)) ([8068bf6](https://github.com/morluto/rea/commit/8068bf6528453bb5a3a61884467103ae39017b6f))
 * **elf:** skip unrelocated FDE starts in relocatable objects ([#19542](https://github.com/morluto/rea/issues/19542)) ([19d2aa5](https://github.com/morluto/rea/commit/19d2aa5514c8c9e3a903aa7c6eb1fa61311b8448))
 * **enhanced:** verify Objective-C binding producer identity ([#7242](https://github.com/morluto/rea/issues/7242)) ([84ed987](https://github.com/morluto/rea/commit/84ed987062b27e62dbced972db67416cce5d8710))
+* **environment:** reject duplicate collection templates in served state ([#20082](https://github.com/morluto/rea/issues/20082)) ([87b37be](https://github.com/morluto/rea/commit/87b37bebfa7a29af931235c289e0016d4b921336))
 * **environment:** report served-environment budget refusals as typed facts ([#19316](https://github.com/morluto/rea/issues/19316)) ([824f752](https://github.com/morluto/rea/commit/824f7524e08bc9e728d6cc9d8e5e2bf6ddac4979)), refs [#14234](https://github.com/morluto/rea/issues/14234)
 * **errors:** ask for one argument set when the input completes several alternatives ([#18348](https://github.com/morluto/rea/issues/18348)) ([7b51c6e](https://github.com/morluto/rea/commit/7b51c6eda54f79c02dcad962a9803070a9b3dfc2))
 * **errors:** deliver partial observations without their undefined members ([d6a2a7c](https://github.com/morluto/rea/commit/d6a2a7c30d1fe993598f0a7a59af75df5ef1327b))
