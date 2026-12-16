@@ -168,6 +168,36 @@ it("rejects a malformed selected atom table instead of using an earlier table", 
   await expect(parse(repeated)).rejects.toThrow(/truncated/);
 });
 
+it("decodes local rows from the last LocT chunk with or without a resolved atom", async () => {
+  const selected = Buffer.alloc(28);
+  [2, 2, 1, 11, 99, 2, 12].forEach((field, index) =>
+    selected.writeUInt32BE(field, index * 4),
+  );
+  const artifact = erlangBeamLegacyAtomsFixture();
+  const extension = erlangBeamChunksFixture([
+    ["LocT", Buffer.alloc(4)],
+    ["LocT", selected],
+  ]);
+  const bytes = Buffer.concat([artifact, extension.subarray(12)]);
+  bytes.writeUInt32BE(bytes.length - 8, 4);
+
+  const report = await parse(bytes);
+  expect(report.locals).toEqual([
+    { function_index: 2, function: "ÿ", arity: 1, label: 11 },
+    { function_index: 99, function: null, arity: 2, label: 12 },
+  ]);
+  expect(
+    report.chunks
+      .filter(({ name }) => name === "LocT")
+      .map(({ payload }) => payload.bytes),
+  ).toEqual([4, 28]);
+  expect((await parse(artifact)).locals).toBeNull();
+  expect((await parse(erlangBeamOtp29Fixture())).locals).toEqual([]);
+  await expect(
+    parse(erlangBeamChunksFixture([["LocT", Buffer.alloc(0)]])),
+  ).rejects.toThrow(beamFailure("truncated", "BEAM local table is truncated."));
+});
+
 it("falls back from an empty AtU8 to legacy Atom, while nonempty alternates keep precedence", async () => {
   const control = await parse(erlangBeamLegacyAtomsFixture());
   const empty = await parse(erlangBeamLegacyAtomsFixture(Buffer.alloc(0)));
@@ -397,14 +427,15 @@ it.each([
 });
 
 it("checks aggregate table capacity after each table is framed", async () => {
-  const below = Math.floor(ERLANG_BEAM_TABLE_ROWS_DEFAULT / 2);
-  const overflow = ERLANG_BEAM_TABLE_ROWS_DEFAULT - below * 2 + 1;
+  const share = Math.floor(ERLANG_BEAM_TABLE_ROWS_DEFAULT / 4);
+  const overflow = ERLANG_BEAM_TABLE_ROWS_DEFAULT - share * 3 + 1;
   await expect(
     parse(
       erlangBeamRowsFixture([
-        ["ExpT", below],
-        ["ImpT", below],
-        ["FunT", overflow],
+        ["ExpT", share],
+        ["ImpT", share],
+        ["LocT", overflow],
+        ["FunT", share],
       ]),
     ),
   ).rejects.toThrow(
@@ -432,6 +463,7 @@ it("checks aggregate table capacity after each table is framed", async () => {
   for (const [chunk, label] of [
     ["ExpT", "export"],
     ["ImpT", "import"],
+    ["LocT", "local"],
     ["FunT", "lambda"],
   ] as const) {
     const count = Buffer.alloc(4);
@@ -511,6 +543,7 @@ it.each([
   ["AtU8", Buffer.from([0xff, 0xff, 0xff, 0xff, 0x10, 0x61])],
   ["ExpT", Buffer.alloc(4)],
   ["ImpT", Buffer.alloc(4)],
+  ["LocT", Buffer.alloc(4)],
   ["FunT", Buffer.alloc(4)],
 ] as const)(
   "reports unexamined bytes inside a selected %s table",
@@ -526,7 +559,13 @@ it.each([
     expect(report.limitations).toContain(
       `The selected ${name} table has 1 trailing byte that was not examined.`,
     );
-    for (const field of ["atoms", "exports", "imports", "lambdas"] as const)
+    for (const field of [
+      "atoms",
+      "exports",
+      "imports",
+      "locals",
+      "lambdas",
+    ] as const)
       expect(report[field]).toEqual(control[field]);
   },
 );

@@ -19,7 +19,7 @@ export const MAX_INSPECT_ERLANG_BEAM_FILE_BYTES = 536870912;
 export const MAX_INSPECT_ERLANG_BEAM_CHUNKS = 256;
 /** Hard ceiling on decoded atom-table entries. */
 export const MAX_INSPECT_ERLANG_BEAM_ATOMS = 65536;
-/** Hard ceiling on export, import, and lambda rows combined. */
+/** Hard ceiling on export, local function, import, and lambda rows combined. */
 export const MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS = 1_048_576;
 
 /** The per-call budgets of `inspect_erlang_beam`. */
@@ -42,7 +42,7 @@ export const ERLANG_BEAM_BUDGETS = {
     default_value: 4096,
     unit: "count",
   },
-  /** Export, import and lambda rows combined; each is retained in the report. */
+  /** Export, local function, import, and lambda rows combined. */
   max_table_rows: {
     minimum: 1,
     maximum: MAX_INSPECT_ERLANG_BEAM_TABLE_ROWS,
@@ -73,7 +73,7 @@ export const inspectErlangBeamInputSchema = z.strictObject({
   max_table_rows: parameterBudgetSchema(
     ERLANG_BEAM_BUDGETS.max_table_rows,
   ).describe(
-    "Maximum export, import and lambda rows combined (default 65536); exceeding the budget fails without partial success",
+    "Maximum export, local function, import, and lambda rows combined (default 65536); exceeding the budget fails without partial success",
   ),
 });
 
@@ -82,7 +82,7 @@ const atomSchema = z.strictObject({
   name: z.string(),
 });
 
-const exportSchema = z.strictObject({
+const functionEntrySchema = z.strictObject({
   function_index: uint,
   function: z.string().nullable(),
   arity: uint,
@@ -97,7 +97,7 @@ const importSchema = z.strictObject({
   arity: uint,
 });
 
-const lambdaSchema = exportSchema.extend({
+const lambdaSchema = functionEntrySchema.extend({
   index: uint,
   free_vars: uint,
   old_unique: uint,
@@ -124,7 +124,9 @@ export const erlangBeamSchema = z.strictObject({
   chunks: z.array(chunkSchema),
   atoms: z.array(atomSchema).nullable(),
   atom_encoding: z.enum(["latin1", "utf8"]).nullable(),
-  exports: z.array(exportSchema).nullable(),
+  exports: z.array(functionEntrySchema).nullable(),
+  // Reports predating LocT inspection carry no locals fact.
+  locals: z.array(functionEntrySchema).nullable().optional(),
   imports: z.array(importSchema).nullable(),
   lambdas: z.array(lambdaSchema).nullable(),
   code: z

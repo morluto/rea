@@ -43,7 +43,7 @@ const beam: ErlangBeam = {
   limitations: [],
 };
 
-it.each(["atoms", "exports", "imports", "lambdas"] as const)(
+it.each(["atoms", "exports", "locals", "imports", "lambdas"] as const)(
   "distinguishes unavailable BEAM %s from a decoded empty table",
   (collection) => {
     for (const available of [false, true]) {
@@ -70,6 +70,24 @@ it.each(["atoms", "exports", "imports", "lambdas"] as const)(
     }
   },
 );
+
+it("keeps local functions unknown when viewing BEAM Evidence that omits locals", () => {
+  const result = projectAnalysisView(parent("inspect_erlang_beam", beam), {
+    kind: "beam",
+    collection: "locals",
+    offset: 0,
+    limit: 1,
+  });
+  if (!result.ok) throw result.error;
+  if (result.value.kind !== "beam") throw new Error("Expected a BEAM view");
+  expect(result.value.beam.counts).not.toHaveProperty("locals");
+  expect(result.value.page).toEqual({ collection: "locals", items: [] });
+  expect(result.value.coverage).toMatchObject({
+    status: "unavailable",
+    total: null,
+    exhausted: false,
+  });
+});
 
 const model: ModelArtifact = {
   artifact: {

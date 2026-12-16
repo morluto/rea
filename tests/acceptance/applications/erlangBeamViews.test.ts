@@ -12,6 +12,7 @@ import {
   erlangBeamFixture,
   erlangBeamChunksFixture,
 } from "../../../src/erlang/Beam.fixture.js";
+import { uint32BE } from "../../../src/native/BinaryInteger.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
@@ -45,6 +46,14 @@ const checkSelectors = async (
       [],
     ],
     [{ collection: "exports", offset: 999, fields: [] }, []],
+    [
+      {
+        collection: "locals",
+        names: ["start"],
+        fields: ["function", "arity", "label"],
+      },
+      [{ source_index: 0, function: "start", arity: 2, label: 3 }],
+    ],
     [
       {
         collection: "atoms",
@@ -103,17 +112,29 @@ const checkSelectors = async (
 };
 
 cliTest(
-  "queries same-name BEAM export arities through CLI/MCP after deleting the source",
+  "queries BEAM export arities and local functions through CLI/MCP after deleting the source",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-beam-views-");
     const path = join(root, "app.beam");
-    await writeFile(path, erlangBeamFixture("views"));
+    const localTable = erlangBeamChunksFixture([
+      // One row for start/2 at label 3, with function atom index 3.
+      ["LocT", Buffer.concat([1, 3, 2, 3].map(uint32BE))],
+    ]);
+    const bytes = Buffer.concat([
+      erlangBeamFixture("views"),
+      localTable.subarray(12),
+    ]);
+    bytes.writeUInt32BE(bytes.length - 8, 4);
+    await writeFile(path, bytes);
     const run = cli.run.bind(cli);
     const complete = await run({
       arguments: ["inspect-erlang-beam", path, "--json"],
     });
     expect(complete.exitCode, complete.stderr).toBe(0);
     const parent = completeSchema.parse(complete.json);
+    expect(parent.normalized_result.locals).toEqual([
+      { function_index: 3, function: "start", arity: 2, label: 3 },
+    ]);
     const bundle = join(root, "source.bundle.json");
     const view = {
       kind: "beam",
@@ -167,8 +188,15 @@ cliTest(
         ],
       },
       beam: {
-        counts: { atoms: 5, exports: 3, imports: 1, lambdas: 1, chunks: 5 },
-        coverage: { status: "complete", examined_chunks: 5 },
+        counts: {
+          atoms: 5,
+          exports: 3,
+          imports: 1,
+          locals: 1,
+          lambdas: 1,
+          chunks: 6,
+        },
+        coverage: { status: "complete", examined_chunks: 6 },
       },
       coverage: { examined: 1, total: 2, next_offset: 1, exhausted: false },
     });
@@ -253,6 +281,7 @@ cliTest(
           atoms: null,
           exports: 0,
           imports: 1,
+          locals: null,
           lambdas: null,
           chunks: 3,
         },
@@ -280,6 +309,7 @@ cliTest(
         1,
       ],
       ["exports", [], 0],
+      ["locals", [], null],
       ["lambdas", [], null],
     ] as const) {
       const result = await call("inspect_analysis_view", {

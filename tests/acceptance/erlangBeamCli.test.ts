@@ -276,6 +276,7 @@ cliTest(
       { function_index: 5, function: "module_info", arity: 0, label: 4 },
       { function_index: 2, function: "hello", arity: 1, label: 2 },
     ]);
+    expect(control.normalized_result.locals).toEqual([]);
     expect(
       control.normalized_result.imports?.map((row) => [
         row.module,
