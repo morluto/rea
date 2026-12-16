@@ -1,20 +1,12 @@
 import { z } from "zod";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * What `describeValidationFailure` states in prose, as facts a caller can act
- * on without reading the description.
- */
 export interface ValidationIssueFacts {
-  /** The first issue's location. */
   readonly path: readonly (string | number)[];
-  /** The constraint a custom refinement named on the first issue. */
   readonly constraint: string | undefined;
-  /** Further issues the description summarizes as "(N more issues)". */
   readonly remainingIssueCount: number;
 }
 
-/** The first schema issue's facts, when the cause is a schema failure. */
 export const firstValidationIssue = (
   cause: unknown,
 ): ValidationIssueFacts | undefined => {
@@ -32,7 +24,6 @@ export const firstValidationIssue = (
   };
 };
 
-/** Locate the first schema issue, or keep a thrown constraint message. */
 export const describeValidationFailure = (cause: unknown): string => {
   if (!(cause instanceof z.ZodError)) return errorMessage(cause);
   const [first, ...rest] = cause.issues;

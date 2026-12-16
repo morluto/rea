@@ -158,7 +158,6 @@ it("reports names whose stored hash ResourceReader would not find", async () => 
     alpha: resourceInt32(1),
     beta: resourceInt32(2),
   });
-  // Swap the two hashes: both now mismatch and the table is unsorted.
   const tableStart = bytes.indexOf(Buffer.from("PAD"));
   const aligned = tableStart + ((8 - (tableStart % 8)) % 8);
   const first = bytes.readInt32LE(aligned);
@@ -189,7 +188,6 @@ it("skips a value that overruns its data and keeps the others", async () => {
     a: resourceBytes(Buffer.of(1, 2, 3)),
     b: resourceInt32(7),
   });
-  // "a" is first in the data section: claim more bytes than it holds.
   const payloadLength = bytes.indexOf(Buffer.of(0x20, 3, 0, 0, 0)) + 1;
   bytes.writeInt32LE(100, payloadLength);
   const result = await inspect(bytes);
@@ -249,20 +247,17 @@ it("bounds names that several table entries share and keeps the prefix", async (
     xc: resourceInt32(3),
     xd: resourceInt32(4),
   });
-  // Point every name position at the first record, as a crafted set can.
   const dataField = bytes.indexOf(Buffer.of(0x04, 0x78, 0x00)) - 4;
   const positions = dataField - 4 * 4;
   for (let index = 0; index < 4; index += 1)
     bytes.writeInt32LE(0, positions + index * 4);
   const result = await inspect(bytes, { retained_name_bytes: 8 });
-  // Each shared name retains its own 4 UTF-16 bytes.
   expect(result.entries).toHaveLength(2);
   expect(result.failure).toMatchObject({
     reason: "limit",
     readerLimit: {
       parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
       effective_value: 8,
-      // Every reference counts: four 4-byte names need 16 bytes.
       required_value: 16,
       unit: "bytes",
     },

@@ -58,7 +58,6 @@ const failed = (
   return result.error;
 };
 
-/** A decoded image whose descriptor walk stopped on a malformed descriptor. */
 const stopped = (bytes: Buffer) => {
   const image = parsed(bytes);
   const failure = image.metadata.descriptor_failure;
@@ -473,7 +472,6 @@ it("admits a descriptor table past the default count when the caller raises it",
 });
 
 it("reports a declared extent the file cannot hold before any admission budget", () => {
-  // A raised budget cannot repair these inputs, so they never report a limit.
   const header = androidVbmetaHeader({
     authenticationDataBlockSize: DEFAULTS.authentication_block_bytes + 64,
   });
@@ -488,7 +486,6 @@ it("reports a declared extent the file cannot hold before any admission budget",
       }),
     ).failure,
   ).toMatchObject({ kind: "malformed", field: "descriptors" });
-  // The same over-budget descriptor table, fully present, is a limit.
   const auxiliary = DEFAULTS.descriptor_bytes + 64;
   const fits = Buffer.concat([
     androidVbmetaHeader({

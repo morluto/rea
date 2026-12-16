@@ -11,7 +11,6 @@ export const countValues = <Key>(values: Iterable<Key>): Map<Key, number> => {
   return counts;
 };
 
-/** Consume one occurrence and remove its key when the count is exhausted. */
 export const consumeCount = <Key>(counts: Map<Key, number>, key: Key) => {
   const remaining = counts.get(key) ?? 0;
   if (remaining === 0) return false;

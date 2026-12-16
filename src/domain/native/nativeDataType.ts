@@ -6,12 +6,9 @@ import {
   MINIMUM_GHIDRA_C_TEXT_UTF16,
 } from "../analysisResourceLimits.js";
 
-// A cross-field rule no schema keyword carries, so the refusal and the
-// tool description state the same text.
 export const NATIVE_DATA_TYPE_SELECTOR_RULE =
   "Supply exactly one of type or address.";
 
-/** Select a database type by exact category path or a defined typed data address. */
 export const nativeDataTypeInputSchema = z
   .strictObject({
     type: z.string().min(1).optional(),
@@ -22,7 +19,6 @@ export const nativeDataTypeInputSchema = z
     (value) => (value.type === undefined) !== (value.address === undefined),
     NATIVE_DATA_TYPE_SELECTOR_RULE,
   );
-/** C definitions of the types a caller adds to the analysis database. */
 export const nativeDataTypeDefinitionsInputSchema = z.strictObject({
   declarations: z
     .string()
@@ -40,18 +36,15 @@ export const nativeDataTypeDefinitionsInputSchema = z.strictObject({
     ),
 });
 
-/** A pure qualifier in caller C text, which Ghidra's types cannot record. */
 export const droppedCQualifierSchema = z.strictObject({
   qualifier: z.enum(["const", "volatile", "restrict", "__unaligned", "__w64"]),
   line: z.int().positive(),
   column: z.int().positive().describe("UTF-16 column in the caller's text"),
 });
 
-/** Present only when the caller's text held qualifiers that were not recorded. */
 export const droppedCQualifiersDescription =
   "Qualifiers in the caller's text (const, volatile, restrict, __unaligned, __w64) that Ghidra has no representation for and did not record; absent when there were none";
 
-/** Readback of each type one atomic definition call stored or found unchanged. */
 export const nativeDataTypeDefinitionsSchema = z.strictObject({
   types: z
     .array(
@@ -82,7 +75,6 @@ export const nativeDataTypeDefinitionsSchema = z.strictObject({
   }),
 });
 
-/** Types and component identities remain analysis database observations. */
 export const nativeDataTypeSchema = z.strictObject({
   status: z.enum(["available", "unavailable"]),
   reason: z.string().nullable(),

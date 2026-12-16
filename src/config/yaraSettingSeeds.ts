@@ -8,7 +8,6 @@ const seed = (name: keyof typeof YARA_SETTING_BOUNDS) =>
     "must be a positive decimal integer",
   );
 
-/** Launch seeds of the yara settings, parsed by the shared configuration owner. */
 export const YARA_SETTING_SEEDS = {
   REA_YARA_COMMAND_TIMEOUT_MS: seed("command_timeout_ms"),
   REA_YARA_MAX_OUTPUT_BYTES: seed("max_output_bytes"),

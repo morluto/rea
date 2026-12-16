@@ -11,6 +11,88 @@ import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { getterExpansionSource } from "../../../tests/fixtures/javascriptGetterExpansion.js";
 
+const classAndState = (source: string) => {
+  const parsed = parseJavaScriptSource(source);
+  if (parsed === null) throw new Error("Expected a parsed class fixture");
+  const klass = parsed.program.body.find((node) => t.isClassDeclaration(node));
+  if (!t.isClassDeclaration(klass)) throw new Error("Expected a class");
+  return {
+    klass,
+    state: completeSemanticSteps(indexJavaScriptBindingsSteps(parsed.program)),
+  };
+};
+
+it.each([
+  { count: 170, limited: false },
+  { count: 171, limited: true },
+  { count: 510, limited: true },
+])(
+  "deduplicates $count convergent getters with limited=$limited",
+  ({ count, limited }) => {
+    const getters = Array.from(
+      { length: count },
+      (_, index) => `get g${index}() { return this.leaf; }`,
+    ).join("\n");
+    const { klass, state } = classAndState(`
+    const shared = {};
+    class C { ${getters} get leaf() { return shared; } }
+  `);
+    const references = semanticClassPropertyReferences(
+      { owner: klass, kind: "instance" },
+      [null],
+      state,
+    );
+    expect(references).toHaveLength(1);
+    expect(references[0]).toMatchObject({
+      node: { type: "Identifier", name: "shared" },
+      path: [],
+    });
+    expect(references[0]?.escapes === true).toBe(limited);
+    expect(state.observations.getterResourceLimits.size).toBe(limited ? 1 : 0);
+    expect([...state.observations.getterResourceLimits]).toEqual(
+      limited ? ["getter-expansion"] : [],
+    );
+  },
+);
+
+it("keeps distinct remaining paths when getter expansions converge", () => {
+  const { klass, state } = classAndState(`
+    const shared = {};
+    class C {
+      get left() { return this.leaf.x; }
+      get right() { return this.leaf.y; }
+      get leaf() { return shared; }
+    }
+  `);
+  const references = semanticClassPropertyReferences(
+    { owner: klass, kind: "instance" },
+    [null],
+    state,
+  );
+  const paths = references.map(({ path }) => path);
+  expect(paths).toHaveLength(3);
+  expect(paths).toEqual(expect.arrayContaining([[], ["x"], ["y"]]));
+  expect(state.observations.getterResourceLimits.size).toBe(0);
+});
+
+it("collapses dynamic getter permutations to distinct escaped references", () => {
+  const { klass, state } = classAndState(getterExpansionSource(30));
+  const references = semanticClassPropertyReferences(
+    { owner: klass, kind: "instance" },
+    ["field0"],
+    state,
+  );
+  expect(references).toHaveLength(1);
+  expect(references[0]).toMatchObject({
+    node: { type: "Identifier", name: "shared" },
+    path: [],
+    escapes: true,
+  });
+  expect([...state.observations.getterResourceLimits]).toEqual([
+    "getter-expansion",
+  ]);
+});
+
 const objectAndState = (source: string) => {
   const parsed = parseJavaScriptSource(source, "object.js");
   if (parsed === null) throw new Error("Expected a parsed fixture");
@@ -72,7 +154,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
   const fixture = objectAndState(
     `const o = { a: 1, ...base, b: 2, a: 3, [dynamic]: 4, __proto__: proto, ...{ b: 5 }, get c() { return 6; }, c: 7 };`,
   );
-  // Later definite own fields exclude earlier computed-key alternatives.
   expect(spelled(fixture, "a")).toEqual([
     ["{ b: 5 }", '["a"]'],
     ["4", "[]"],
@@ -86,7 +167,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
     ["4", "[]"],
     ["base", '["missing"]'],
   ]);
-  // A wildcard keeps possible slots, excluding data replaced by a known spread.
   expect(spelled(fixture, null)).toEqual([
     ["7", "[]"],
     ["{ b: 5 }", '[{"excludedKeys":["c"]}]'],
@@ -95,7 +175,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
     ["3", "[]"],
     ["base", '[{"excludedKeys":["a","b","c"]}]'],
   ]);
-  // Numeric keys use the same exact spelling as string keys.
   expect(
     spelled(objectAndState(`const o = { 1: "one", 2: "two" };`), 1),
   ).toEqual([['"one"', "[]"]]);
@@ -289,6 +368,29 @@ it("preserves references through a small static getter permutation", () => {
     ),
   );
   expect(references).toHaveLength(distinctReferences.size);
+});
+
+it("retains large instance field reference lists without argument spreading", () => {
+  const count = 600_000;
+  const klass = t.classExpression(
+    null,
+    null,
+    t.classBody(
+      Array.from({ length: count }, (_, index) =>
+        t.classProperty(t.identifier(`field${index}`), t.identifier("shared")),
+      ),
+    ),
+  );
+  const state = completeSemanticSteps(
+    indexJavaScriptBindingsSteps(t.program([])),
+  );
+  const references = semanticClassPropertyReferences(
+    { owner: klass, kind: "instance", fieldsOnly: true },
+    [null, "value"],
+    state,
+  );
+  expect(references).toHaveLength(count);
+  expect(references[0]).toMatchObject({ path: ["value"] });
 });
 
 it("widens a large static getter permutation to one escaped reference", () => {

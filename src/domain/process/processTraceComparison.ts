@@ -11,7 +11,6 @@ import {
   type ProcessTraceSpecification,
 } from "./processTraceSpecification.js";
 
-/** Compare two captures against an explicit finite trace language. */
 export const evaluateProcessTraceComparison = (
   left: ProcessCapture,
   right: ProcessCapture,
@@ -63,7 +62,6 @@ export const evaluateProcessTraceComparison = (
   };
 };
 
-/** Whether trace conformance or raw declared order differs across captures. */
 export const processTraceOutcomesDiffer = (
   comparison: Pick<ProcessTraceComparisonResult, "left" | "right">,
 ): boolean =>

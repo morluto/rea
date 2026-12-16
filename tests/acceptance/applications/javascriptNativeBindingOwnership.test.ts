@@ -84,7 +84,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       native_addon_bindings: 5,
       resolved_native_addon_bindings: 5,
     });
-    // Loading and assigning an addon are separate: compound stores keep their load edge.
     const dependencies = result.graph.edges.filter(
       (edge) =>
         (edge.relation === "imports" || edge.relation === "loads") &&

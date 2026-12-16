@@ -9,7 +9,6 @@ import { occurrenceAt } from "../fixtures/artifactEvidence.js";
 import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** A ZIP member with the Unix mode its external attributes declare. */
 interface ZipMember {
   readonly name: string;
   readonly data: string;
@@ -17,7 +16,6 @@ interface ZipMember {
   readonly password?: string;
 }
 
-/** Inspect ZIP archives and compare their inventories through MCP. */
 const connectZipComparison = async () => {
   const root = await createTestTempDirectory("rea-zip-comparison-");
   const { inspect: inspectFile, compare } =
@@ -41,14 +39,11 @@ const connectZipComparison = async () => {
   return { inspect, compare };
 };
 
-/** The archive root differs whenever members do; compare members only. */
 const memberChanges = (result: ArtifactComparisonResult) =>
   result.changes.filter(({ logical_path }) => logical_path !== ".");
 
 it("reports a ZIP member that becomes a symlink", async () => {
   const { inspect, compare } = await connectZipComparison();
-  // A symlink member stores its target as data, so both members hold the
-  // same bytes; only the declared entry kind differs.
   const file = await inspect("file.zip", [
     { name: "current", data: "target.txt", mode: 0o100644 },
   ]);
@@ -60,7 +55,6 @@ it("reports a ZIP member that becomes a symlink", async () => {
     hash_status: "verified",
     executable: false,
   });
-  // REA does not read symlink targets, so the link has no content.
   expect(occurrenceAt(link, "current")).toMatchObject({
     entry_kind: "symlink",
     artifact_id: null,
@@ -68,7 +62,6 @@ it("reports a ZIP member that becomes a symlink", async () => {
     executable: false,
   });
 
-  // The entry kind change is known; whether the content changed is not.
   expect(memberChanges(await compare(file, link))).toMatchObject([
     {
       logical_path: "current",
@@ -78,7 +71,6 @@ it("reports a ZIP member that becomes a symlink", async () => {
       right_occurrence_id: occurrenceAt(link, "current").occurrence_id,
     },
   ]);
-  // Without a known difference, unread content stays unknown.
   expect(memberChanges(await compare(link, link))).toMatchObject([
     {
       logical_path: "current",
@@ -93,7 +85,6 @@ it("reports an executable mode change on an encrypted ZIP member", async () => {
   const tool = { name: "tool", data: "#!/bin/sh\n", password: "fixture" };
   const plain = await inspect("plain.zip", [{ ...tool, mode: 0o100644 }]);
   const marked = await inspect("marked.zip", [{ ...tool, mode: 0o100755 }]);
-  // REA does not decrypt members, so neither side has content.
   for (const [evidence, executable] of [
     [plain, false],
     [marked, true],
@@ -105,7 +96,6 @@ it("reports an executable mode change on an encrypted ZIP member", async () => {
       executable,
     });
 
-  // The mode change is known; whether the encrypted bytes changed is not.
   expect(memberChanges(await compare(plain, marked))).toMatchObject([
     {
       logical_path: "tool",
@@ -113,7 +103,6 @@ it("reports an executable mode change on an encrypted ZIP member", async () => {
       dimensions: ["executable", "availability"],
     },
   ]);
-  // Without a known difference, the encrypted bytes stay unknown.
   expect(memberChanges(await compare(plain, plain))).toMatchObject([
     {
       logical_path: "tool",

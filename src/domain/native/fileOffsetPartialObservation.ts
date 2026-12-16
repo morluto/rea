@@ -1,4 +1,3 @@
-/** Native mapping facts retained through source verification and finalization. */
 export type FileOffsetPartialObservation = {
   readonly operation: "address_to_file_offset";
   readonly address: string;

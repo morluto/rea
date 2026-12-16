@@ -23,7 +23,6 @@ import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { readMachoImage } from "../../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
 
-/** One owner for dyld descriptor admission, physical identity and finalization. */
 export class DylibFileAccess {
   constructor(
     private readonly resources: ArtifactResourceScope,
@@ -31,10 +30,6 @@ export class DylibFileAccess {
     private readonly signal?: AbortSignal,
   ) {}
 
-  /**
-   * Check the 4-byte Mach-O magic and, on a match, parse the image headers on
-   * the same open descriptor so root discovery avoids a second open/stat cycle.
-   */
   readMachoIfMagic(entry: ArtifactEntry): Promise<
     | {
         readonly facts: Awaited<ReturnType<typeof readMachoImage>>;
@@ -90,8 +85,6 @@ export class DylibFileAccess {
       if (expected !== undefined && !sameRegularFileState(expected, initial))
         throw changed(path);
       const hash = createHash("sha256");
-      // Admit the extent plus one byte to detect growth without following an
-      // actively appended file indefinitely. The descriptor remains owned.
       const source = readArtifactFileChunks(file, {
         end: initial.size,
         signal: this.signal,
@@ -117,8 +110,6 @@ export class DylibFileAccess {
           const initial = await file.stat({ bigint: true });
           assertArtifactReadActive(this.signal);
           const result = await operation(file, initial);
-          // Parsed headers, magic and digest must refer to the same physical
-          // version still selected by the pathname when the read completes.
           const opened = await file.stat({ bigint: true });
           let named: BigIntStats;
           try {
@@ -142,7 +133,6 @@ export class DylibFileAccess {
   }
 }
 
-/** Normalize dyld admission and permission facts inside their physical outcome. */
 export const classifyDylibReadFailure = (
   root: string,
   cause: unknown,

@@ -13,15 +13,12 @@ import { ParseFailureError } from "../parseFailure.js";
 import type { Result } from "../result.js";
 import { err, ok } from "../result.js";
 
-/** Launch seed for the shared Zstandard frame allowance. */
 export const ZSTD_MAX_FRAMES_ENVIRONMENT = "REA_ZSTD_MAX_FRAMES";
 
-/** Registered analysis setting that owns this allowance. */
 export const ZSTD_MAX_FRAMES_SETTING = "zstd.max_frames" as const;
 
 export type ZstandardFrameSource = "default" | "setting" | "runtime";
 
-/** The frame allowance in force for one decode, and where it came from. */
 export interface ZstandardFrameAllowance {
   readonly maxFrames: number;
   readonly source: ZstandardFrameSource;
@@ -29,7 +26,6 @@ export interface ZstandardFrameAllowance {
 
 const constraint = `${ZSTD_MAX_FRAMES_ENVIRONMENT} must be a decimal integer from ${String(MINIMUM_ZSTD_MAX_FRAMES)} to ${String(MAXIMUM_ZSTD_MAX_FRAMES)} frames; the default is ${String(DEFAULT_ZSTD_MAX_FRAMES)}.`;
 
-/** Environment seed for `zstd.max_frames`, shared with launch admission. */
 export const zstandardMaxFramesSchema = positiveDecimalIntegerSchema(
   MINIMUM_ZSTD_MAX_FRAMES,
   MAXIMUM_ZSTD_MAX_FRAMES,
@@ -49,11 +45,6 @@ const invalidSeed = (): ConfigurationError =>
     ],
   });
 
-/**
- * Resolve the allowance for one decode. A runtime override wins, then the
- * launch seed, then the default. An invalid seed is refused; it is not
- * replaced by the default.
- */
 export const resolveZstandardFrameAllowance = (
   environment: Readonly<Record<string, string | undefined>>,
   override: number | undefined = currentAnalysisSettingOverride(
@@ -71,13 +62,11 @@ export const resolveZstandardFrameAllowance = (
     : err(invalidSeed());
 };
 
-/** Allowance for the operation on this stack, or the process launch environment. */
 export const currentZstandardFrameAllowance = (): Result<
   ZstandardFrameAllowance,
   ConfigurationError
 > => resolveZstandardFrameAllowance(process.env);
 
-/** Facts a work refusal carries so callers do not restate the registry. */
 export const zstandardWorkLimitFacts = (
   allowance: ZstandardFrameAllowance,
 ): {
@@ -96,10 +85,6 @@ export const zstandardWorkLimitFacts = (
   maximum: MAXIMUM_ZSTD_MAX_FRAMES,
 });
 
-/**
- * Decoder-work refusal. Distinct from malformed framing: the bytes were not
- * shown to be invalid, and the named setting can admit a larger frame count.
- */
 export class ZstandardFrameAllowanceError extends ParseFailureError<"limit"> {
   readonly reason = "work_limit" as const;
   readonly setting = ZSTD_MAX_FRAMES_SETTING;
@@ -118,7 +103,6 @@ export class ZstandardFrameAllowanceError extends ParseFailureError<"limit"> {
       detail,
       offset,
       field: facts.reason,
-      // Frames are counted while decoding; the stream declares no total.
       limit: { name: facts.setting, maximum: facts.value },
     });
     this.name = "ZstandardFrameAllowanceError";
@@ -130,7 +114,6 @@ export class ZstandardFrameAllowanceError extends ParseFailureError<"limit"> {
   }
 }
 
-/** Read the frame refusal carried by a raw parser or its public projection. */
 export const zstandardFrameAllowanceCause = (cause: unknown) =>
   cause instanceof ZstandardFrameAllowanceError
     ? cause
@@ -139,11 +122,6 @@ export const zstandardFrameAllowanceCause = (cause: unknown) =>
       ? cause.cause
       : undefined;
 
-/**
- * The public resource refusal for one frame-cap. Callers keep the setting,
- * effective value, source, and range instead of rewriting the error as I/O
- * or malformed content.
- */
 export const projectZstandardFrameAllowance = (
   operation: string,
   error: ZstandardFrameAllowanceError,

@@ -210,8 +210,6 @@ it.each(
     const retained = evidenceOwner.candidates;
     observing = false;
 
-    // The child remains alive with readable foreign identity/token evidence
-    // after the reused launcher exits. Its stale relation must not block cleanup.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -807,8 +805,6 @@ it.each(["none", "unresolved", "known"] as const)(
     const retained = evidenceOwner.candidates;
     phase = "cleanup";
 
-    // The unrelated replacement stays alive and listed. Its foreign token
-    // must not keep the exited generation's cleanup pending or authorize a signal.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,
@@ -871,8 +867,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
                       }
                     : nativeIdentity(row),
               ];
-            // This unrelated relation belongs to a new or unproven generation.
-            // It cannot disprove the old ancestry of the surviving descendant.
             return [
               row.pid,
               {
@@ -893,9 +887,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
     const lineage = await observeOwnedProcessLineage(ownership, host);
     const retained = evidenceOwner.candidates;
     phase = "omitted";
-    // The original ancestor has exited, but its replacement and detached
-    // descendant stay alive. Only the descendant remains in this run's scope.
-    // Losing that descendant would falsely certify cleanup from an empty table.
     await expect(
       cleanupOwnedProcessGroup(ownership, host),
     ).resolves.toMatchObject({
@@ -1089,8 +1080,6 @@ it.each(
     const tokenReadsAfterAbsence = [...tokenReads];
     phase = "reused";
 
-    // The replacement remains alive with a foreign token after table omission.
-    // Cleanup must not wait for its exit or acquire authority from the stale row.
     await expect(cleanupOwnedProcessGroup(ownership, host)).resolves.toEqual({
       cleaned: true,
       signaled: false,

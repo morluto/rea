@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { posix } from "node:path";
 
-// This owner supplies both tracer selection and target interpretation. Kinds
-// describe syscall argument semantics, never catalog positions or output PIDs.
 const pidTargetKinds = new Map([
   ...[
     "prlimit64",
@@ -128,7 +126,6 @@ const readsMetadata = (line, root, names) => {
   );
 };
 
-/** Check resolved PID references; cwd-relative legacy paths remain unqualified. */
 export function assertHistoricalPidAccess({
   trace,
   historicalPid,
@@ -140,23 +137,15 @@ export function assertHistoricalPidAccess({
   const pathReference = new RegExp(`${root}(?=[/">]|$)`, "u");
   const referencesHistoricalPath = (line) => {
     if (pathReference.test(line)) return true;
-    // strace prints the ASCII /proc, PID and dot segments literally. Keep the
-    // original line as evidence while recognizing lexical path aliases too.
     for (const quoted of line.matchAll(/"((?:[^"\\]|\\.)*)"/gu))
       if (
         quoted[1].startsWith("/proc/") &&
         pathReference.test(posix.normalize(quoted[1]))
       )
         return true;
-    // -yy owns the current dirfd identity, including descriptor reuse. Resolve
-    // each FD/path argument pair, not just openat: failed readlinkat, statx and
-    // newfstatat attempts have no returned descriptor to reveal their target.
     for (const relative of line.matchAll(
       /(?:\(|, )(?:-?\d+|AT_FDCWD)<(\/[^>]*)>, ("(?:[^"\\]|\\.)*")/gu,
     )) {
-      // strace prints ASCII separators, dot segments, /proc and decimal PIDs
-      // literally. Other C-escaped bytes remain opaque path components; JSON
-      // decoding would incorrectly reject valid non-ASCII caller paths.
       const pathname = relative[2].slice(1, -1);
       const path = posix.resolve(relative[1], pathname);
       if (path === root || path.startsWith(`${root}/`)) return true;
@@ -184,7 +173,6 @@ export function assertHistoricalPidAccess({
         "wchan",
         "environ",
       ]) ||
-        // procps reads the PID directory's UID without opening a directory FD.
         new RegExp(
           `^newfstatat\\([^,]+, "${root}", .*?, (?:0|AT_SYMLINK_NOFOLLOW)\\)`,
           "u",

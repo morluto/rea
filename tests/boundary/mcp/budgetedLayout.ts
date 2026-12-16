@@ -10,13 +10,11 @@ import { BINARY_LAYOUT_TEST_PROVIDER } from "../../fixtures/binaryDiagnostics/la
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-/** Connect an in-memory layout provider whose full result exceeds the minimum budget. */
 export const connectBudgetedLayout = async (
   name: string,
   inspect: (layout: BinaryLayout) => Result<BinaryLayout, AnalysisError> = ok,
 ) => {
   const fixture = analysisViewLayoutFixture();
-  // Enough symbol rows to exceed the smallest budget.
   const layout = {
     ...fixture,
     symbols: [

@@ -105,7 +105,10 @@ The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
 variant attributes are not interpreted.
 A variant whose category is `platform` or `enforced-platform`
-marks its constraints `platform: true`. `available-at` is not fetched. URL
+marks its constraints `platform: true`. When a dependency declares its own
+`org.gradle.category`, its row preserves that value as `requested_category`.
+For example, a library variant can request a BOM with category `platform`.
+`available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.
@@ -143,7 +146,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `unresolved_records` (65,536 property-reference and
+summed over every row), `rejected_versions` (65,536 Gradle version rejection
+entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).
 A refusal reports the field, its effective value and range in `details.limit`;

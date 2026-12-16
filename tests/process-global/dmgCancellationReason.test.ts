@@ -8,14 +8,10 @@ import { processHasStopped } from "../support/process/observePosixProcess.js";
 const state = vi.hoisted(() => ({
   marker: "",
   calls: 0,
-  /** Run until stopped; otherwise exit at once. */
   hang: true,
-  /** Withhold owned cleanup until the test allows it. */
   cleanupAllowed: true,
-  /** When set, exit 1 at once with this hdiutil diagnostic on stderr. */
   diagnostic: undefined as string | undefined,
 }));
-// Stand in for hdiutil at the launch boundary, under production supervision.
 vi.mock("../../src/process/ProviderProcess.js", async (importOriginal) => {
   const { cleanupOwnedProcessGroup } =
     await import("../../src/process/ProcessOwnership.js");
@@ -116,7 +112,6 @@ it.skipIf(process.platform !== "darwin").each([false, true])(
         ).toBe(reason);
         const pid = Number(await readFile(state.marker, "utf8"));
         expect(await processHasStopped(pid)).toBe(true);
-        // hdiutil is asked to stop with SIGTERM before owned cleanup kills it.
         expect(await readFile(`${state.marker}.term`, "utf8")).toBe(
           "rolled back",
         );
@@ -151,7 +146,6 @@ it.skipIf(process.platform !== "darwin")(
       expect(state.calls).toBe(1);
       const pid = Number(await readFile(state.marker, "utf8"));
 
-      // The retained process blocks close and names its owned identities.
       const refused = await reader.close().catch((cause: unknown) => cause);
       expect(refused).toBeInstanceOf(ArtifactReaderFailure);
       expect((refused as ArtifactReaderFailure).cleanup?.resources).toEqual(
@@ -176,7 +170,6 @@ it.skipIf(process.platform !== "darwin")(
     state.calls = 0;
     state.hang = false;
     state.cleanupAllowed = false;
-    // A transient refusal is retried; its exit status survives failed cleanup.
     state.diagnostic =
       "hdiutil: verify failed - Resource temporarily unavailable\n";
     const reader = new NativeDmgArtifactReader("fixture.dmg", {});
@@ -187,7 +180,6 @@ it.skipIf(process.platform !== "darwin")(
         }
       })().catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-      // The retry waited for the retained cleanup, which is still withheld.
       expect(state.calls).toBe(1);
       expect((failure as ArtifactReaderFailure).cleanup?.resources).toEqual(
         expect.arrayContaining([`pid:${await readFile(state.marker, "utf8")}`]),

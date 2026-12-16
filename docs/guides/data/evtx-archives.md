@@ -29,14 +29,16 @@ resolved.
 
 ## Page through the records
 
-Every record in the file is walked and counted, but one call lists at most
+The walk inventories records across the whole file, but one call lists at most
 `max_records` of them (default and maximum 20,000), starting at the zero-based
 file-order ordinal `offset` (default 0). The ceiling bounds the retained
 Evidence, which grows by roughly 240 bytes of JSON per listed record. Chunk
 facts and diagnostics always cover the whole file.
 
 `page` reports `offset`, `limit` (the effective `max_records`), `returned`,
-`total` records in the file and `next_offset` (null when no records remain).
+`total` records inventoried and `next_offset` (null when no records remain).
+`summary.events` counts the records the walk inventoried across all pages,
+matching `page.total` rather than the listed page size, in every page.
 When records remain, a `record-limit-reached` diagnostic names the
 `offset=` value for the next call. The file tail starts at the larger of 0 and
 `page.total` minus `max_records`. For a 33,227-record log:
@@ -65,6 +67,16 @@ chunk whose first record identifier disagrees with the identifier in that
 record makes it `partial`, and each cause appears in `diagnostics`. Records
 left out by `offset` or `max_records` were examined and do not make it
 `partial`.
+
+File and chunk header checksums are checked when enabled. A stored file-header
+checksum that does not match its first 120 bytes, a dirty flag (the log was not
+cleanly closed, so its chunk count and tail records may be stale), first and last
+chunk numbers that do not span the declared chunk count, and, on a clean walk
+that observed records, a next record identifier that is not one past the
+highest observed record identifier are each diagnostics and make coverage
+`partial`; the readable records are still listed. A full flag is named in
+`limitations` instead: if the log wrapped, earlier records may have been
+overwritten and file order may not be oldest first.
 
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
