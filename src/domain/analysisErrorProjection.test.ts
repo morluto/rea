@@ -987,6 +987,9 @@ describe("analysis error projection: default recovery", () => {
   ] as const)("separates recovery from the $0._tag outcome", (error, lead) => {
     for (const caller of ["invocation", "continuing"] as const) {
       const projected = projectAnalysisError(error, caller);
+      expect(projected.remediation.action).toBe(
+        error.ownPresentation().remediation,
+      );
       expect(projected.remediation.action).not.toBe(projected.message);
       expect(projected.remediation.action.split(" ")[0]).toBe(lead);
       expect(projected.remediation.action).not.toContain("rea doctor");

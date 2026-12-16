@@ -1,7 +1,9 @@
 import {
+  ANALYSIS_CANCELLED_CLASSIFICATION,
   AnalysisCapabilityUnavailableError,
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
+  UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
 } from "./analysisErrorCore.js";
 import {
   TARGET_FAILURE_KINDS,
@@ -82,16 +84,8 @@ const classified = (
 ): AnalysisErrorClassification => ({ code, category, retry });
 
 const STATIC_ERROR_CLASSIFICATIONS = {
-  AnalysisProtocolError: classified(
-    "unreadable_output",
-    "execution_failure",
-    "never",
-  ),
-  AnalysisOutputError: classified(
-    "unreadable_output",
-    "execution_failure",
-    "never",
-  ),
+  AnalysisProtocolError: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+  AnalysisOutputError: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
   AnalysisInputError: classified(
     "invalid_request",
     "invalid_input",
@@ -112,7 +106,7 @@ const STATIC_ERROR_CLASSIFICATIONS = {
     "unsupported_provider",
     "never",
   ),
-  AnalysisCancelledError: classified("cancelled", "cancelled", "same_call"),
+  AnalysisCancelledError: ANALYSIS_CANCELLED_CLASSIFICATION,
   AnalysisTimeoutError: classified("provider_timeout", "timeout", "same_call"),
   AnalysisResourceConstraintError: classified(
     "resource_constraint",
@@ -440,9 +434,6 @@ const EVIDENCE_REFERENCE_MISSING = classified(
   "change_first",
 );
 
-/** Any error the caller's cancellation caused reports as that cancellation. */
-const CANCELLED = classified("cancelled", "cancelled", "same_call");
-
 const PROCESS_CAPTURE_FAILED = classified(
   "process_capture_failed",
   "execution_failure",
@@ -497,7 +488,7 @@ export const classifyAnalysisError = (
     return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
   if (error instanceof BrowserObservationError)
     return error.userCategory === "cancelled"
-      ? CANCELLED
+      ? ANALYSIS_CANCELLED_CLASSIFICATION
       : BROWSER_OBSERVATION_CLASSIFICATIONS[error.reason];
   if (error instanceof ArtifactOperationError) {
     // A reader limit says whether the caller can raise it; a release-fixed
@@ -549,7 +540,7 @@ export const classifyAnalysisError = (
     return UNKNOWN_REGISTRY_CLASSIFICATIONS[error.reason];
   if (error._tag === "ProcessCaptureError")
     return error.userCategory === "cancelled"
-      ? CANCELLED
+      ? ANALYSIS_CANCELLED_CLASSIFICATION
       : "retryable" in error && error.retryable === true
         ? { ...PROCESS_CAPTURE_FAILED, retry: "same_call" }
         : PROCESS_CAPTURE_FAILED;
@@ -695,7 +686,7 @@ export const analysisErrorCatalogue =
     catalogueRow(
       "BrowserObservationError",
       "caused by cancellation",
-      CANCELLED,
+      ANALYSIS_CANCELLED_CLASSIFICATION,
     ),
     ...reasonRows("EvidenceFileError", EVIDENCE_FILE_CLASSIFICATIONS),
     catalogueRow(
@@ -709,7 +700,11 @@ export const analysisErrorCatalogue =
       EVIDENCE_REFERENCE_MISSING,
     ),
     catalogueRow("ProcessCaptureError", "", PROCESS_CAPTURE_FAILED),
-    catalogueRow("ProcessCaptureError", "caused by cancellation", CANCELLED),
+    catalogueRow(
+      "ProcessCaptureError",
+      "caused by cancellation",
+      ANALYSIS_CANCELLED_CLASSIFICATION,
+    ),
     ...reasonRows("ProviderSelectionError", PROVIDER_SELECTION_CLASSIFICATIONS),
     ...reasonRows("UnknownRegistryError", UNKNOWN_REGISTRY_CLASSIFICATIONS),
   ];

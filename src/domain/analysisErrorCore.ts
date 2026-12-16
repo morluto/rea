@@ -445,9 +445,25 @@ export type ResourceConstraintRecovery =
       readonly retryable?: false;
     };
 
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
 /** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
 /**
@@ -564,6 +580,16 @@ export class AnalysisOutputError extends AnalysisError {
     this.remediationAction = options?.remediationAction;
     this.cleanupOnly = options?.cleanupOnly ?? false;
   }
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation:
+        this.remediationAction ??
+        this.userMessage ??
+        REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
 /** Selected provider cannot execute a declared analysis operation. */
@@ -621,6 +647,12 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   }
 }
 
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
+
 /**
  * Cancellation, by the caller or by REA closing the work's owner, won before
  * provider-neutral work completed. Build it with `cancelledBy`, which requires
@@ -638,6 +670,13 @@ export class AnalysisCancelledError extends AnalysisError {
   ) {
     super(`Analysis operation was cancelled: ${operation}`, options);
     this.userMessage = options?.userMessage;
+  }
+
+  override ownPresentation() {
+    return {
+      ...ANALYSIS_CANCELLED_CLASSIFICATION,
+      remediation: this.userMessage ?? "Start the analysis again when ready.",
+    };
   }
 }
 
