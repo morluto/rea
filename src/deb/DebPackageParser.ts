@@ -703,7 +703,10 @@ const parseTar = (
       group,
       link_target: type === "symlink" || type === "hardlink" ? link : null,
     });
-    if (type === "file") files.set(path.length === 0 ? "." : path, payload);
+    // Only control.tar consumers read file bodies. The data inventory and
+    // md5sums cross-check use entry metadata, even for partial archives.
+    if (type === "file" && byteBudget.resource === "max_control_bytes")
+      files.set(path.length === 0 ? "." : path, payload);
     longname = undefined;
     longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
