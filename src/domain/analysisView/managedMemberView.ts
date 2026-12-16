@@ -446,8 +446,7 @@ export const projectManagedMemberView = createReportProjector(
               state: report.user_strings.state,
               issues: report.user_strings.issues,
             }
-          : view.collection === "accessors" &&
-              report.accessors != null
+          : view.collection === "accessors" && report.accessors != null
             ? {
                 state: report.accessors.state,
                 issues: report.accessors.issues,
