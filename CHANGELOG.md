@@ -104,6 +104,8 @@
 
 - Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
 
+- Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
+
 - Refresh REA in large JSON launcher configurations faster while preserving unrelated settings and their original formatting. [#19823](https://github.com/morluto/rea/pull/19823). Thanks @ShuaixinHuang.
 
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
@@ -156,6 +158,8 @@
 
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
+- Require complete qualification job history and known rerun attempts before resuming release recovery. [#19927](https://github.com/morluto/rea/pull/19927). Thanks @ShuaixinHuang01.
+
 - Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
 
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
@@ -193,6 +197,8 @@
 - **Evidence publication:** Preserve hard-link publication refusals and their system codes, with destination-specific recovery and overwrite guidance only for operations that support it. ([#19508](https://github.com/morluto/rea/pull/19508)) Keep refusal recovery and retry policy with the publishing writer through cleanup and redaction.
 
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
+
+- Reuse the current cleanup attempt when a worker shutdown callback calls stop or close again. [#19936](https://github.com/morluto/rea/pull/19936). Thanks @ShuaixinHuang01.
 
 - Release timed-out MCP HTTP drain attempts while keeping unfinished requests tracked for the next drain. [#19620](https://github.com/morluto/rea/pull/19620). Thanks @ShuaixinHuang.
 
@@ -413,6 +419,8 @@
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
+
+- Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
 
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 

@@ -261,8 +261,12 @@ export class OwnedWorkerRuntime {
 
   stop(): Promise<ProviderProcessStopResult> {
     if (this.#stopAttempt !== undefined) return this.#stopAttempt;
-    const attempt = this.#stop();
-    this.#stopAttempt = attempt;
+    const attempt = beginCleanup<ProviderProcessStopResult>(
+      (pending) => {
+        this.#stopAttempt = pending;
+      },
+      () => this.#stop(),
+    );
     void attempt
       .finally(() => {
         if (this.#stopAttempt === attempt) this.#stopAttempt = undefined;
@@ -280,8 +284,12 @@ export class OwnedWorkerRuntime {
 
   #ensureCloseAttempt(): Promise<void> {
     if (this.#closeAttempt !== undefined) return this.#closeAttempt;
-    const attempt = this.#close();
-    this.#closeAttempt = attempt;
+    const attempt = beginCleanup<void>(
+      (pending) => {
+        this.#closeAttempt = pending;
+      },
+      () => this.#close(),
+    );
     void attempt
       .finally(() => {
         if (this.#closeAttempt === attempt) this.#closeAttempt = undefined;
@@ -477,4 +485,20 @@ export class OwnedWorkerRuntime {
       },
     );
   }
+}
+
+/** Publish before callbacks can reenter, but capture acquisition before start registers its own promise. */
+function beginCleanup<T>(
+  publish: (pending: Promise<T>) => void,
+  run: () => Promise<T>,
+): Promise<T> {
+  let begin!: () => void;
+  const pending = new Promise<T>((resolve, reject) => {
+    begin = () => {
+      void run().then(resolve, reject);
+    };
+  });
+  publish(pending);
+  begin();
+  return pending;
 }

@@ -17,7 +17,6 @@ import { processHasStopped } from "../../../tests/support/process/observePosixPr
 const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const budget = { nodes: 100, unknowns: 100 };
 
-/** Launch a stand-in worker script under the real owned-process launcher. */
 const standInWorker = (script: string) => {
   const pids: number[] = [];
   const spawned = phaseArrival();
@@ -49,7 +48,6 @@ it("refuses a worker that emits facts before its ready frame and stops it", asyn
   expect(primary).toBeInstanceOf(AnalysisOutputError);
   expect(refused.error.error.cleanupIncomplete).toBe(false);
   expect(worker.canReuse()).toBe(false);
-  // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
   expect(fixture.pids.length).toBeGreaterThan(0);
   for (const pid of fixture.pids)
@@ -94,7 +92,6 @@ const expectWorkerTimeout = async (
     details: { diagnostics: { phase } },
   });
   expect(refused.error.error.cleanupIncomplete).toBe(false);
-  // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
   expect(fixture.pids.length).toBeGreaterThan(0);
   for (const pid of fixture.pids)

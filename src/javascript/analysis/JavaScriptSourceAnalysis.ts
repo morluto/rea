@@ -65,15 +65,11 @@ const workerCleanupFor = (
 };
 
 export interface JavaScriptSourceAnalysisAcquisition {
-  /** Keep a healthy worker until this scope closes. */
   readonly scope?: ArtifactResourceScope;
-  /** Test seam. Reuse keeps the process already launched for the scope. */
   readonly launcher?: typeof spawnOwnedProviderProcess;
-  /** Test seam. Allow scope source caching even with a custom launcher. */
   readonly reuseCachedSources?: boolean;
 }
 
-/** Construct the inert artifact analyzer; resources are acquired on the first source. */
 export const createJavaScriptSourceAnalysis = (
   limits: JavaScriptSourceAnalysisLimits,
   sourceCount: number,
@@ -120,9 +116,6 @@ const checkoutJavaScriptSourceAnalysis = async (
     try {
       await current.worker.close();
     } catch (cause) {
-      // The old process is still alive. Keep it owned and fail this request
-      // before another worker is constructed, including on MCP where the
-      // analysis result is returned without a later cleanup retry.
       if (retained.get(scope) === undefined) {
         retained.set(scope, {
           worker: current.worker,
@@ -145,9 +138,6 @@ const checkoutJavaScriptSourceAnalysis = async (
     sourceCount,
     workerCleanupFor(scope),
   );
-  // A concurrent analysis may have parked another healthy worker while the
-  // replaced process was closing. Claim the slot only when it is still empty.
-  // This extra process is closed through the port returned below.
   if (retained.get(scope) === undefined)
     retained.set(scope, { worker, limits, busy: true });
   return new ScopeJavaScriptSourceAnalysis(scope, worker, limits, cache);
@@ -172,11 +162,6 @@ const registerJavaScriptSourceAnalysisClose = (
   });
 };
 
-/**
- * Whether a parked worker was built for the same result-affecting choices. Its
- * requests carry the limits it was built with, so every choice that changes a
- * result belongs here, including the member-mutation allowance.
- */
 const sameLimits = (
   left: JavaScriptSourceAnalysisLimits,
   right: JavaScriptSourceAnalysisLimits,
@@ -208,10 +193,6 @@ const sameLimits = (
   );
 };
 
-/**
- * Park a healthy worker on its scope. The next checkout with the same limits
- * reuses that process; scope close is what actually stops it.
- */
 class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
   #failed = false;
   #closed = false;
@@ -307,7 +288,6 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
       purpose,
       prepare,
     );
-    // canReuse still checks the process before parking.
     if (
       !result.ok &&
       !isRecoverableJavaScriptWorkerFailure(resolvedPurpose, result)
@@ -354,8 +334,6 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
         current.busy = false;
         return;
       }
-      // Release the scope's ownership only after the process stopped; a
-      // failed close stays owned by the scope's close hook.
       await this.worker.close();
       if (
         current?.worker === this.worker &&

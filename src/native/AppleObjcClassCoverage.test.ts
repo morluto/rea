@@ -13,7 +13,6 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   const pointer = (offset: number, target: number) =>
     bytes.writeBigUInt64LE(base + BigInt(target), offset);
 
-  // Link the valid root class to a separate, equally valid metaclass object.
   pointer(0x200, 0xa00);
   pointer(0xa20, 0xa40);
   bytes.writeUInt32LE(2, 0xa40);

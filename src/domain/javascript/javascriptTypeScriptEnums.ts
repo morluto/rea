@@ -13,26 +13,11 @@ import {
 import type { SymbolicValue } from "./javascriptSymbolicValues.js";
 
 interface TypeScriptEnum {
-  /**
-   * Call that creates and fills the object; a read must follow its
-   * completion. Effects on the binding inside it belong to the recognized
-   * shape.
-   */
   readonly call: t.CallExpression;
-  /** The empty object literal that the call fills and returns. */
   readonly object: t.ObjectExpression;
   readonly value: SymbolicValue;
 }
 
-/**
- * Recognize the binding of a compiled TypeScript enum: tsc's
- * `var E; (function (E) { E["A"] = "a"; E[E["B"] = 0] = "B"; })(E || (E = {}));`
- * or the `var E = function (E) {...; return E; }(E || {})` of Babel and
- * esbuild. Any other write to the binding or escape of its object is a fact
- * the caller must still check. An `export enum` stores the object on an
- * export receiver inside the initializer, where a setter could change it, so
- * that shape stays unrecognized.
- */
 export const typeScriptEnumInitializer = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
@@ -53,7 +38,6 @@ export const typeScriptEnumInitializer = (
     : undefined;
 };
 
-/** `var E = function (E) {...}(E || {})`. */
 const initializedEnum = (
   initializer: t.Node,
   binding: JavaScriptSemanticBindingState,
@@ -66,7 +50,6 @@ const initializedEnum = (
     state.conditionallySkippedExpressions.has(initializer)
   )
     return undefined;
-  // The binding is still undefined while its own initializer runs.
   const argument = unwrapJavaScriptExpression(call.arguments[0]!).node;
   const fresh =
     t.isLogicalExpression(argument, { operator: "||" }) &&
@@ -76,7 +59,6 @@ const initializedEnum = (
   return fresh === undefined ? undefined : enumObject(call, fresh, true, state);
 };
 
-/** `var E; (function (E) {...})(E || (E = {}))`. */
 const assignedEnum = (
   object: t.Node,
   binding: JavaScriptSemanticBindingState,
@@ -103,11 +85,6 @@ const assignedEnum = (
     : undefined;
 };
 
-/**
- * Whether the call runs whenever the body declaring the binding does: as its
- * own statement, possibly negated or in a comma sequence, directly in that
- * module, script or function body.
- */
 const runsInBindingBody = (
   call: t.CallExpression,
   binding: JavaScriptSemanticBindingState,
@@ -131,13 +108,6 @@ const runsInBindingBody = (
   return scope?.scopeId === binding.scopeId;
 };
 
-/**
- * The record of members that a one-parameter function assigns to that
- * parameter. Each statement or comma operand must assign a string or number
- * literal to a fixed key or add a numeric reverse mapping, as in
- * `E[E["B"] = 0] = "B"`. The function may end by returning the parameter,
- * and must when its result is the binding's value.
- */
 const enumObject = (
   call: t.CallExpression,
   object: t.ObjectExpression,
@@ -166,13 +136,10 @@ const enumObject = (
     )
       return null;
     const property = unwrapJavaScriptExpression(target.property).node;
-    // The inner write runs first; its number keys the outer name.
     const forward =
       target.computed && t.isAssignmentExpression(property)
         ? reverse && typeof value === "string" && assign(property, false)
         : undefined;
-    // Any other computed key must be a literal: an expression that only
-    // evaluates to a fixed key, such as `void (E.A = "b")`, may still write.
     const literalKey =
       !target.computed ||
       t.isStringLiteral(property) ||
@@ -196,7 +163,6 @@ const enumObject = (
       ? last.argument
       : undefined
     : callee.body;
-  // Minified output folds the writes into the returned comma sequence.
   const results = result == null ? [] : operands(result);
   const returned = results.pop();
   const writes = statements.flatMap((statement): t.Node[] =>
