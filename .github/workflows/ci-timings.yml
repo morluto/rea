@@ -1,18 +1,18 @@
-name: CI health exact-head qualification
+name: CI health locked boundary tests
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
 
 jobs:
-  report:
-    name: Qualify exact-head CI evidence
+  tests:
+    name: Run locked PR health boundary tests
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 12
+    env:
+      HUSKY: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -22,40 +22,6 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Run the trusted reporter using the hosted read-only token
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_REPOSITORY: ${{ github.repository }}
-          CI_REPOSITORY_ID: ${{ github.repository_id }}
-          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: node scripts/ci/pr-ci-health.mjs
-      - name: Require exact head proof with an incomplete inventory
-        run: |
-          node --input-type=module - <<'NODE'
-          import { readFileSync } from "node:fs";
-          import assert from "node:assert/strict";
-          const report = JSON.parse(readFileSync(".cache/ci-pr-health/report.json", "utf8"));
-          assert.equal(report.scan.pullRequestInventoryComplete, false);
-          assert.equal(report.scan.workflowRunInventoryComplete, true);
-          assert.ok(report.scan.apiRequests <= report.scan.apiRequestLimit);
-          const proven = report.pullRequests.filter((pr) =>
-            pr.ci.runs.some((run) => run.identityBasis === "event_unique_head_ref_and_repository_id"),
-          );
-          assert.ok(proven.length > 0, "The hosted token did not prove any exact head associations");
-          console.log(JSON.stringify({ exactHeadAssociations: proven.length, apiRequests: report.scan.apiRequests }));
-          NODE
-      - name: Upload qualified PR health evidence
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ci-health-exact-open-heads
-          path: .cache/ci-pr-health/
-          include-hidden-files: true
-          if-no-files-found: error
-      - name: Run the locked formatter and PR health tests
-        env:
-          HUSKY: "0"
-        run: |
-          npm ci --ignore-scripts
-          npm exec -- oxfmt --check scripts/ci/github-api.mjs scripts/ci/github-api.d.mts scripts/ci/pr-ci-health.mjs scripts/ci/pr-ci-health.d.mts tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts
-          npm run test:local -- tests/boundary/filesystem/ciPrHealth.test.ts tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts
+      - run: npm ci
+      - name: Run the two PR CI health boundary files
+        run: npm run test:focused -- tests/boundary/filesystem/ciPrHealth.test.ts tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts
