@@ -87,6 +87,30 @@ export async function verifyBrowserNetworkEvidence(
       parseEvidence(JSON.parse(stdout)).normalized_result,
     );
     const cliProof = assertBrowserNetworkEvidence(cli, site.origin);
+    const timing = structuredClone(cli);
+    const request = timing.events.items.find(
+      (event) => event.kind === "request",
+    );
+    const finished = timing.events.items.find(
+      (event) => event.kind === "request-finished",
+    );
+    assert.ok(request && finished);
+    const verifyTiming = () =>
+      assertBrowserNetworkEvidence(timing, site.origin);
+    const observed = request.observed_at;
+    request.observed_at = 0;
+    assert.throws(verifyTiming, /has no observation time/);
+    request.observed_at = observed;
+    const started = finished.started_at;
+    finished.started_at = 0;
+    assert.throws(verifyTiming, /has no browser start or duration/);
+    finished.started_at = started;
+    for (const duration of [NaN, Infinity, -1]) {
+      finished.elapsed_ms = duration;
+      assert.throws(verifyTiming, /has no browser start or duration/);
+    }
+    finished.elapsed_ms = 0;
+    verifyTiming();
     // The oracle must reject a deliberately incorrect same-URL association.
     const swapped = structuredClone(cli);
     const responses = swapped.events.items.filter(
