@@ -387,7 +387,11 @@ export function createGitHubApi({
       );
       if (!Array.isArray(page.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
         throw new Error("job_list_incomplete_or_malformed");
-      return page.jobs;
+      return parseAttemptJobs(
+        JSON.stringify([page]),
+        { runId: Number(runId), runAttempt: Number(runAttempt) },
+        { requireTotalCount: true },
+      );
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
