@@ -133,6 +133,37 @@ it("refuses a fully framed path over the remaining metadata budget", async () =>
   }
 });
 
+it("counts partial overlaps once when the directory repeats physical extents", async () => {
+  const md5 = Buffer.alloc(16);
+  const pack = buildGodotPck(4, [
+    { path: "whole.txt", data: "abcdefgh", md5 },
+    { path: "inside.txt", data: "", offset: 2n, size: 4n, md5 },
+    { path: "alias.txt", data: "", offset: 0n, size: 8n, md5 },
+    { path: "prefix.txt", data: "", offset: 0n, size: 4n, md5 },
+    { path: "alias-prefix.txt", data: "", offset: 0n, size: 4n, md5 },
+  ]);
+  await withReader(pack, async (reader) => {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(
+      entries.map(({ byteOffset, declaredSize }) => [byteOffset, declaredSize]),
+    ).toEqual([
+      [104, 8],
+      [106, 4],
+      [104, 8],
+      [104, 4],
+      [104, 4],
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 Godot PCK member extent(s) overlap another member extent; those claims were not used to establish complete coverage.",
+        ],
+      },
+    ]);
+  });
+});
+
 it("applies selected aggregate work before yielding Godot members", async () => {
   const path = await writePck(
     buildGodotPck(4, [{ path: "res://main.gd", data: "extends Node\n" }]),
