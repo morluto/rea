@@ -77,12 +77,8 @@ export const createOccurrence = (
           ? classifyArtifactPath(path)
           : ({ kind: "unknown", format: "unknown" } as const);
   return {
-    occurrence_id: `occ_${digestCanonicalValue(
-      duplicateOrdinal === 0
-        ? { path, kind: entry.kind }
-        : { path, kind: entry.kind, duplicate_ordinal: duplicateOrdinal },
-      "Artifact",
-    )}`,
+    // Snapshot finalization replaces this scan key with the root-bound ID.
+    occurrence_id: `scan:${entry.kind}:${String(duplicateOrdinal)}:${path}`,
     artifact_id: null,
     parent_occurrence_id: parent,
     logical_path: path,
