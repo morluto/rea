@@ -705,6 +705,7 @@
 * **setup:** suggest analysis tools only on compatible hosts ([#19534](https://github.com/morluto/rea/issues/19534)) ([7c44a0d](https://github.com/morluto/rea/commit/7c44a0da2e4ac3d5237ddbde3c31a2970c29dfeb))
 * **skill:** protect credentials in AgentEnv recording guidance ([#19392](https://github.com/morluto/rea/issues/19392)) ([57b1400](https://github.com/morluto/rea/commit/57b1400d36893c14c727e059c5cf4ab60937cdaf))
 * **sqlite:** deliver inspect_sqlite_database within the agent result budget ([3db2630](https://github.com/morluto/rea/commit/3db2630aac2943cc37acb65a87aad4b94cf96048))
+* **sqlite:** distinguish foreign files from damaged databases ([#19764](https://github.com/morluto/rea/issues/19764)) ([9aeab0c](https://github.com/morluto/rea/commit/9aeab0c81e64d31788372858de012036951ec72c))
 * **sqlite:** preserve canonical index owner names ([#4021](https://github.com/morluto/rea/issues/4021)) ([02dd8ed](https://github.com/morluto/rea/commit/02dd8edc22edd22ff2078a15b15ac6635f4810f4))
 * **sqlite:** preserve large cells when inspecting UTF-16 databases ([#19103](https://github.com/morluto/rea/issues/19103)) ([12d687b](https://github.com/morluto/rea/commit/12d687b943c680bec1caeaac5e17c27569899200))
 * **swift:** guide incomplete procedure inventories to available metadata ([#19734](https://github.com/morluto/rea/issues/19734)) ([ef56394](https://github.com/morluto/rea/commit/ef563942e5177631fba895a2801de1491e6edb77))
