@@ -384,7 +384,7 @@
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
-- Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. Thanks @Plastic-time.
+- Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
 
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 
