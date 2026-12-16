@@ -183,9 +183,12 @@ const resourceConstraintRecoveryFrom = (
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
-  options?: Omit<AnalysisErrorOptions, "limit">,
-): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
+  options?: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly requestSent?: boolean;
+  },
+): AnalysisResourceConstraintError => {
+  const requestSent = options?.requestSent ?? error.requestSent;
+  return new AnalysisResourceConstraintError(
     operation,
     error.resource,
     error.reason,
@@ -194,11 +197,10 @@ export const reattributedResourceConstraint = (
       ...options,
       ...resourceConstraintRecovery(error),
       ...(error.related === undefined ? {} : { related: error.related }),
-      ...(error.requestSent === undefined
-        ? {}
-        : { requestSent: error.requestSent }),
+      ...(requestSent === undefined ? {} : { requestSent }),
     },
   );
+};
 
 export const fixedCeilingConstraint = (
   operation: string,

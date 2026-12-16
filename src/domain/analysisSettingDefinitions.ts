@@ -557,10 +557,14 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "hopper",
-    relatedProviders: ["ghidra"],
-    operations: hopperAndGhidraBridgeOperations,
+    relatedProviders: ["ghidra", "cutter"],
+    operations: [
+      ...hopperAndGhidraBridgeOperations,
+      "list_cutter_sessions",
+      "cutter_command",
+    ],
     budgetRecoveryContext:
-      "Request a smaller page or narrower selection. The oversized reply ended the bridge connection. Start a new provider session before retrying.",
+      "Request a smaller page or narrower selection where supported. The oversized reply ended the bridge connection. Start a new provider session before retrying a Hopper or Ghidra operation.",
   },
   "debugger.command_deadline_ms": {
     updateMode: "runtime",

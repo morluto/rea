@@ -137,20 +137,3 @@ export const bridgeRequestLimitMismatchError = (
     },
   });
 };
-
-export const bridgeResponseOversizeError = (
-  limit: BridgeMaxRequestBytes,
-): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, "Cutter");
-  return new AnalysisResourceConstraintError(
-    "cutter_command",
-    "transport",
-    `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes. ${recovery}`,
-    limitFacts(limit),
-    {
-      retryable: false,
-      limit: bridgeRequestLimit(limit),
-      requestSent: true,
-    },
-  );
-};

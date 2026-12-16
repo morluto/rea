@@ -9,19 +9,23 @@ import {
   bridgeReplyOversizeError,
   BRIDGE_MAX_REPLY_BYTES_SETTING,
   DEFAULT_BRIDGE_MAX_REPLY,
+  parseBridgeMaxReplyBytes,
 } from "./bridgeMaxReplyBytes.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { parseConfig } from "./parseConfig.js";
 import { runtimeAnalysisConfig } from "./runtimeAnalysisSettings.js";
 
-it("advertises the reply ceiling for every Hopper and Ghidra operation", () => {
+it("advertises the reply ceiling for Hopper, Ghidra and Cutter operations", () => {
   const advertised = new Set(
     analysisSettingDefinition("bridge.max_reply_bytes").operations,
   );
   expect(
-    [...HOPPER_OPERATIONS, ...GHIDRA_OPERATIONS].filter(
-      (operation) => !advertised.has(operation),
-    ),
+    [
+      ...HOPPER_OPERATIONS,
+      ...GHIDRA_OPERATIONS,
+      "list_cutter_sessions",
+      "cutter_command",
+    ].filter((operation) => !advertised.has(operation)),
   ).toEqual([]);
 });
 
@@ -89,3 +93,16 @@ it.each(["Ghidra", "Hopper"] as const)(
     );
   },
 );
+
+it("parses the launch seed a peer without the composed configuration reads", () => {
+  expect(parseBridgeMaxReplyBytes(undefined)).toEqual({
+    ok: true,
+    value: DEFAULT_BRIDGE_MAX_REPLY,
+  });
+  expect(parseBridgeMaxReplyBytes("2097152")).toEqual({
+    ok: true,
+    value: { maximumBytes: 2_097_152, source: "setting" },
+  });
+  const malformed = parseBridgeMaxReplyBytes("1024");
+  expect(malformed.ok).toBe(false);
+});
