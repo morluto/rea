@@ -14,6 +14,7 @@ import {
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
 import type { ObjcProtocolListResult } from "./AppleObjcProtocols.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { estimateDispatchRowBytes } from "./AppleSwiftDispatchFacets.js";
 
 const CLASS_SYMBOL = /^_OBJC_(?:META)?CLASS_\$_(.+)$/u;
 
@@ -170,6 +171,8 @@ export const decodeObjcCategories = (input: {
   readonly result: ObjcSwiftMetadata;
   readonly issues: DecodeIssue[];
   readonly admit: () => boolean;
+  /** Charges one retained row's estimate within the representation allowance. */
+  readonly admitRepresentation: (estimatedBytes: number) => boolean;
   /** Decode a method list into implementations attributed to the category. */
   readonly methods: (
     list: bigint,
@@ -281,6 +284,7 @@ export const decodeObjcCategories = (input: {
         const properties = readObjcPropertiesOf(read, category + 40n, {
           owner: `category ${name}`,
           admit: input.admit,
+          admitRepresentation: input.admitRepresentation,
           issues: input.issues,
           onTruncated,
         });
@@ -297,6 +301,32 @@ export const decodeObjcCategories = (input: {
           ...(classProperties === null ? [] : [classProperties.code]),
           ...(budgetTruncated ? ["max_records_reached"] : []),
         ];
+        // The category row copies its method selectors again after the
+        // implementation rows charged them, so this charge counts them too.
+        const categoryEvidence = read.evidence(
+          category,
+          "Objective-C category_t record",
+        );
+        if (
+          !input.admitRepresentation(
+            estimateDispatchRowBytes(categoryEvidence, [
+              name,
+              className,
+              ...instanceMethods,
+              ...classMethods,
+              ...(protocols.ok ? protocols.value : protocols.error.names),
+              ...properties.flatMap(
+                ({ name: property, type_encoding, getter, setter }) => [
+                  property,
+                  type_encoding,
+                  getter,
+                  setter,
+                ],
+              ),
+            ]),
+          )
+        )
+          break;
         result.objc_categories.push({
           name,
           class_name: className,
@@ -315,7 +345,7 @@ export const decodeObjcCategories = (input: {
             decodeReasons.length === 0
               ? { status: "decoded", reason: null }
               : { status: "partial", reason: decodeReasons.join("; ") },
-          evidence: read.evidence(category, "Objective-C category_t record"),
+          evidence: categoryEvidence,
         });
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;

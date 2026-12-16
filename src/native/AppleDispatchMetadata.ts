@@ -19,8 +19,10 @@ import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
   DEFAULT_DISPATCH_METADATA_INPUT_BYTES,
   DEFAULT_DISPATCH_METADATA_RECORDS,
+  DEFAULT_DISPATCH_METADATA_REPRESENTATION_BYTES,
   MAX_DISPATCH_METADATA_RECORDS,
   MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
+  MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
   objcSwiftMetadataSchema,
   nativeDispatchMetadataResultSchema,
   type DispatchMetadataInputAdmission,
@@ -62,6 +64,9 @@ import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
   createSwiftRelativeReader,
   decodeSwiftDispatchFacets,
+  estimateDispatchRowBytes,
+  formatRepresentationStopReason,
+  type DispatchRepresentationFamily,
   type DispatchRecordBudget,
   type SwiftRelativeTargetLocation,
 } from "./AppleSwiftDispatchFacets.js";
@@ -84,8 +89,14 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
  */
 const LONG_METADATA_STRING_BYTES = 4096;
 
-/** Characters of long metadata strings a decode may hold or repeat per requested record. */
+/**
+ * Characters of long metadata strings a decode may hold or repeat per requested record.
+ */
 const LONG_STRING_CHARACTERS_PER_RECORD = 4096;
+
+/** Fixed estimate for one retained class-import binding row: its address,
+ * binding source, library ordinal, weak flag and addend fields. */
+const IMPORT_BINDING_ROW_BYTES = 192;
 
 const longStringAllowance = (maxRecords: number) =>
   maxRecords * LONG_STRING_CHARACTERS_PER_RECORD;
@@ -146,6 +157,7 @@ export function* decodeAppleDispatchMetadataSteps(
   objcClassImportAddresses?: readonly string[],
   objcClassImportAddressesComplete?: boolean,
   admittedSlice?: AdmittedMachoSlice,
+  maxRepresentationBytes = DEFAULT_DISPATCH_METADATA_REPRESENTATION_BYTES,
 ): Generator<void, ObjcSwiftMetadata, void> {
   const selected = selectMachoSlice(bytes, {
     mode: "admitted",
@@ -267,28 +279,9 @@ export function* decodeAppleDispatchMetadataSteps(
       strings.set(address, value);
       return value;
     };
-    const result = objcSwiftMetadataSchema.parse({
-      db_save_result: null,
-      target_selection: {
-        kind: "macho-selected-image-v1",
-        container: layout.selectedImage.container,
-        offset: layout.selectedImage.offset,
-        byte_length: layout.selectedImage.byteLength,
-        cpu_type: layout.selectedImage.cpuType,
-        cpu_subtype: layout.selectedImage.cpuSubtype,
-        container_table_sha256: layout.selectedImage.containerTableSha256,
-      },
-      ...(objcClassImportAddresses === undefined
-        ? {}
-        : {
-            objc_class_import_bindings: objcClassImports.bindings,
-            objc_class_import_binding_coverage: {
-              facet: "objc_class_import_bindings",
-              ...objcClassImports.coverage,
-            },
-          }),
-    });
     let records = 0;
+    let representationBytes = 0;
+    const representationStopped = new Set<DispatchRepresentationFamily>();
     const budget: DispatchRecordBudget = {
       truncated: false,
       isFull: () => records >= maxRecords,
@@ -303,7 +296,78 @@ export function* decodeAppleDispatchMetadataSteps(
         records++;
         return true;
       },
+      admitRepresentation: (family, estimatedBytes) => {
+        // A family that already stopped keeps stopping: later smaller rows
+        // do not resume a family whose coverage reports the stop.
+        if (representationStopped.has(family)) return false;
+        if (representationBytes + estimatedBytes > maxRepresentationBytes) {
+          representationStopped.add(family);
+          return false;
+        }
+        representationBytes += estimatedBytes;
+        return true;
+      },
+      isRepresentationStopped: (family) => representationStopped.has(family),
     };
+    /** Charge one fixed-family facet's rows through the shared allowance. */
+    const familyAdmitter =
+      (family: DispatchRepresentationFamily) => (estimate: number) =>
+        budget.admitRepresentation(family, estimate);
+    const representationStopReason = () =>
+      formatRepresentationStopReason(
+        maxRepresentationBytes,
+        MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
+      );
+    // The caller-requested class-import bindings enter the result before any
+    // row is decoded. They are all retained or all withheld as one charge.
+    const importBindingsEstimate = objcClassImports.bindings.reduce(
+      (total, binding) =>
+        total +
+        IMPORT_BINDING_ROW_BYTES +
+        Buffer.byteLength(binding.symbol, "utf8") +
+        (binding.library === null
+          ? 0
+          : Buffer.byteLength(binding.library, "utf8")),
+      0,
+    );
+    const importBindingsWithheld =
+      objcClassImportAddresses !== undefined &&
+      !budget.admitRepresentation(
+        "objc_class_import_bindings",
+        importBindingsEstimate,
+      );
+    const result = objcSwiftMetadataSchema.parse({
+      db_save_result: null,
+      target_selection: {
+        kind: "macho-selected-image-v1",
+        container: layout.selectedImage.container,
+        offset: layout.selectedImage.offset,
+        byte_length: layout.selectedImage.byteLength,
+        cpu_type: layout.selectedImage.cpuType,
+        cpu_subtype: layout.selectedImage.cpuSubtype,
+        container_table_sha256: layout.selectedImage.containerTableSha256,
+      },
+      ...(objcClassImportAddresses === undefined
+        ? {}
+        : {
+            objc_class_import_bindings: importBindingsWithheld
+              ? []
+              : objcClassImports.bindings,
+            objc_class_import_binding_coverage: {
+              facet: "objc_class_import_bindings",
+              ...objcClassImports.coverage,
+              ...(importBindingsWithheld
+                ? {
+                    status: "partial" as const,
+                    reason:
+                      objcClassImports.coverage.reason === null
+                        ? representationStopReason()
+                        : `${objcClassImports.coverage.reason}; ${representationStopReason()}`,
+                  }
+                : {}),
+            },
+          }),
+    });
     const readers = {
       u32,
       i32: (address: bigint) => metadata.i32(offset(address, 4)),
@@ -387,6 +451,7 @@ export function* decodeAppleDispatchMetadataSteps(
         location,
         evidence,
         admit,
+        admitRepresentation: familyAdmitter("swift_class_vtable_descriptors"),
         executable,
       },
     });
@@ -403,6 +468,7 @@ export function* decodeAppleDispatchMetadataSteps(
         evidence,
         executable,
         admit,
+        admitRepresentation: familyAdmitter("swift_declarations"),
       },
     });
     pushDispatchCoverage({
@@ -414,6 +480,11 @@ export function* decodeAppleDispatchMetadataSteps(
       objcListScanTruncated,
       objcClassListScanTruncated,
       truncated: budget.truncated,
+      representation: {
+        stopped: [...representationStopped],
+        allowanceBytes: maxRepresentationBytes,
+        maximumBytes: MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
+      },
       fixups,
       declarations,
       vtables: vtables.facts(),
@@ -496,6 +567,8 @@ export interface AppleDispatchMetadataOptions {
   readonly objcClassImportAddressesComplete?: boolean | undefined;
   /** Caller-selected input budget; the default applies when omitted. */
   readonly maxInputBytes?: number | undefined;
+  /** Caller-selected retained-representation budget; the default applies when omitted. */
+  readonly maxRepresentationBytes?: number | undefined;
 }
 
 /**
@@ -555,6 +628,7 @@ export const inspectAppleDispatchMetadata = async (
     options.objcClassImportAddresses,
     options.objcClassImportAddressesComplete,
     target.format === "mach-o-universal" ? target.universalSlice : undefined,
+    options.maxRepresentationBytes,
   );
   let next = steps.next();
   while (!next.done) {

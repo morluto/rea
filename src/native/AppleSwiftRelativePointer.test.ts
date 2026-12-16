@@ -39,6 +39,8 @@ const relativeFixture = (read: SwiftDispatchReaders) => {
       isFull: () => false,
       markTruncated: () => undefined,
       admit: () => true,
+      admitRepresentation: () => true,
+      isRepresentationStopped: () => false,
     },
     result,
   });

@@ -218,6 +218,7 @@ export class EnhancedTools {
           objcClassImportAddressesComplete:
             call.input.objc_class_import_addresses_complete,
           maxInputBytes: call.input.max_input_bytes,
+          maxRepresentationBytes: call.input.max_representation_bytes,
         });
       case "get_objc_classes":
         return this.#objcClasses(call.input.pattern, signal);

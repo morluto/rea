@@ -12,6 +12,7 @@ import {
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
+import { estimateDispatchRowBytes } from "./AppleSwiftDispatchFacets.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -55,11 +56,18 @@ const protocolClassPropertyReason = (
     : `protocol class properties are bound to ${list.symbol} and are not decoded`;
 };
 
+/**
+ * Fixed estimate for one nested protocol method entry retained in a record:
+ * its type, address, required and optional fields beyond the selector, which
+ * the charge counts. Each method appears in both retained protocol records.
+ */
+const PROTOCOL_METHOD_OBJECT_BYTES = 96;
+
 /** Read protocol lists and absolute protocol method declarations with cycle-safe identities. */
 export const createObjcProtocolReader = (input: {
   readers: Pick<
     SwiftNominalReaders,
-    "u32" | "string" | "location" | "evidence" | "admit"
+    "u32" | "string" | "location" | "evidence" | "admit" | "admitRepresentation"
   > & {
     pointer(address: bigint): bigint;
     /** Fixup outcomes for protocol lists and `_classProperties`. */
@@ -339,6 +347,34 @@ export const createObjcProtocolReader = (input: {
         ...(skipped.length === 0 ? [] : ["protocol_method_selector_empty"]),
         ...(budgetTruncated ? ["max_records_reached"] : []),
       ];
+      // The record copies its method selectors twice (the public protocol
+      // row and this located record), so the charge counts them twice too.
+      const protocolRecordEvidence = read.evidence(
+        address,
+        "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
+      );
+      const protocolRecordStrings = [
+        protocolName,
+        ...required.flatMap(({ selector }) => [selector, selector]),
+        ...optional.flatMap(({ selector }) => [selector, selector]),
+        ...(adopted.ok ? adopted.value : adopted.error.names),
+        ...properties.flatMap(({ name, type_encoding, getter, setter }) => [
+          name,
+          type_encoding,
+          getter,
+          setter,
+        ]),
+      ];
+      if (
+        !read.admitRepresentation(
+          estimateDispatchRowBytes(
+            protocolRecordEvidence,
+            protocolRecordStrings,
+          ) +
+            (required.length + optional.length) * PROTOCOL_METHOD_OBJECT_BYTES,
+        )
+      )
+        return;
       result.objc_protocols.push({
         name: protocolName,
         methods: required,
@@ -355,10 +391,7 @@ export const createObjcProtocolReader = (input: {
           decodeReasons.length === 0
             ? { status: "decoded", reason: null }
             : { status: "partial", reason: decodeReasons.join("; ") },
-        evidence: read.evidence(
-          address,
-          "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
-        ),
+        evidence: protocolRecordEvidence,
       });
     } catch (cause) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;

@@ -29,6 +29,8 @@ export const inspectNativeDispatch = async (
     readonly objcClassImportAddressesComplete?: boolean | undefined;
     /** Binary metadata input budget; symbol-only inventories ignore it. */
     readonly maxInputBytes?: number | undefined;
+    /** Retained-representation budget; symbol-only inventories ignore it. */
+    readonly maxRepresentationBytes?: number | undefined;
   } = {},
 ): EnhancedResult => {
   const {
@@ -36,10 +38,14 @@ export const inspectNativeDispatch = async (
     objcClassImportAddresses,
     objcClassImportAddressesComplete,
     maxInputBytes,
+    maxRepresentationBytes,
   } = options;
   const input = {
     max_records: maxRecords,
     ...(maxInputBytes === undefined ? {} : { max_input_bytes: maxInputBytes }),
+    ...(maxRepresentationBytes === undefined
+      ? {}
+      : { max_representation_bytes: maxRepresentationBytes }),
     ...(objcClassImportAddresses === undefined
       ? {}
       : {

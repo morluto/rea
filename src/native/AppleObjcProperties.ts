@@ -4,11 +4,18 @@ import type { z } from "zod";
 
 import type { objcPropertySchema } from "../domain/native/objcSwiftMetadata.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
+import { estimateDispatchRowBytes } from "./AppleSwiftDispatchFacets.js";
 import {
   issue,
   type DecodeIssue,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+
+/**
+ * Fixed estimate for one retained `{name, value}` property attribute object.
+ * A type encoding of many comma tokens retains one object per token.
+ */
+const PROPERTY_ATTRIBUTE_OBJECT_BYTES = 64;
 
 /** Presence of an undecoded `_classProperties` pointer slot. */
 export type UndecodedClassPropertyList =
@@ -149,6 +156,8 @@ export const readObjcPropertyList = (
   list: bigint,
   admit: () => boolean,
   onTruncated?: () => void,
+  /** Charges one retained property row; omitted when the owning record charges its strings. */
+  admitRepresentation?: (estimatedBytes: number) => boolean,
 ): {
   readonly properties: ObjcProperty[];
   readonly issues: PropertyListIssue[];
@@ -178,6 +187,27 @@ export const readObjcPropertyList = (
         name,
         read.string(read.pointer(entry + 8n)),
       );
+      if (
+        admitRepresentation !== undefined &&
+        !admitRepresentation(
+          estimateDispatchRowBytes(
+            [],
+            [
+              decoded.property.name,
+              decoded.property.type_encoding,
+              decoded.property.getter,
+              decoded.property.setter,
+              ...decoded.property.attributes.flatMap(({ name, value }) => [
+                name,
+                value,
+              ]),
+            ],
+          ) +
+            decoded.property.attributes.length *
+              PROPERTY_ATTRIBUTE_OBJECT_BYTES,
+        )
+      )
+        break;
       properties.push(decoded.property);
       if (!decoded.complete)
         issues.push({
@@ -206,6 +236,8 @@ export const readObjcPropertiesOf = (
     readonly admit: () => boolean;
     readonly issues: DecodeIssue[];
     readonly onTruncated?: () => void;
+    /** Charges one retained property row within the representation allowance. */
+    readonly admitRepresentation?: (estimatedBytes: number) => boolean;
   },
 ): ObjcProperty[] => {
   let location = `0x${field.toString(16)}`;
@@ -217,6 +249,7 @@ export const readObjcPropertiesOf = (
       list,
       context.admit,
       context.onTruncated,
+      context.admitRepresentation,
     );
     for (const item of issues)
       context.issues.push(

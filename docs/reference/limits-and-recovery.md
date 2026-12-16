@@ -140,6 +140,10 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `max_output_bytes`/`max_output_files`, and `block_size` or `length`).
 `inspect_devicetree` bounds its estimated decoded representation with
 `max_decoded_bytes` (default 32 MiB, at most 256 MiB).
+`inspect_native_dispatch_metadata` bounds its retained representation with
+`max_representation_bytes` (default 64 MiB, at most 256 MiB). When the next row
+would pass the allowance, the reader stops keeping rows of that family and
+reports partial coverage naming the control, its effective value and its maximum.
 `inspect_elf_dependencies`, `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
