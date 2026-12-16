@@ -17,23 +17,9 @@ import ghidra.app.util.headless.HeadlessScript;
 import ghidra.program.model.listing.Program;
 import ghidra.util.classfinder.ClassSearcher;
 
-/**
- * Disable the named auto-analyzers before default auto-analysis.
- *
- * The single argument is the path of a UTF-8 regular file that REA wrote from
- * REA_GHIDRA_DISABLED_ANALYZERS, one analyzer name per line. The setting is
- * process-wide, but Ghidra registers only the installed analyzers whose
- * canAnalyze(program) accepts this program. A name an installed analyzer
- * provides without being registered here is not applicable and is recorded
- * instead of rejected; a name no installed analyzer provides aborts the import.
- * The outcome is stored as a program property that the bridge reports during
- * its handshake.
- */
 public final class ReaGhidraAnalysisOptions extends HeadlessScript {
     static final String REPORT_OPTION = "REA disabled analyzers";
     private static final String SETTING = "REA_GHIDRA_DISABLED_ANALYZERS";
-    // REA writes at most 32 ASCII names of 120 characters, each ending in LF
-    // (3,872 bytes); the bound leaves headroom.
     private static final int MAX_LIST_BYTES = 8192;
 
     @Override
@@ -106,7 +92,6 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
         println("REA disabled analyzers: " + report);
     }
 
-    /** REA classifies this marker as a configuration error naming the setting. */
     static IllegalArgumentException rejected(String setting, String constraint) {
         JsonObject rejection = new JsonObject();
         rejection.addProperty("setting", setting);
@@ -114,7 +99,6 @@ public final class ReaGhidraAnalysisOptions extends HeadlessScript {
         return new IllegalArgumentException("REA setting rejected: " + rejection);
     }
 
-    /** The same analyzer universe AutoAnalysisManager filters by canAnalyze(program). */
     static Set<String> installedAnalyzerNames() {
         Set<String> names = new HashSet<>();
         for (Analyzer analyzer : ClassSearcher.getInstances(Analyzer.class)) {

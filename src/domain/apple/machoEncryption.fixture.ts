@@ -1,8 +1,3 @@
-/**
- * A thin arm64 executable whose __TEXT segment maps file 0x0-0x8000 at VM
- * 0x100000000 and whose LC_ENCRYPTION_INFO_64 marks file 0x4000-0x8000
- * (VM 0x100004000-0x100008000) with `cryptid`.
- */
 export const encryptedMacho = (cryptid: number): Buffer => {
   const image = Buffer.alloc(0x8000);
   image.writeUInt32LE(0xfeedfacf, 0);
@@ -27,10 +22,8 @@ export const encryptedMacho = (cryptid: number): Buffer => {
   return image;
 };
 
-/** Input file offset of the arm64 slice in {@link encryptedUniversalMacho}. */
 export const ENCRYPTED_UNIVERSAL_SLICE_OFFSET = 0x4000;
 
-/** A one-slice FAT container holding {@link encryptedMacho} at 0x4000. */
 export const encryptedUniversalMacho = (cryptid: number): Buffer => {
   const slice = encryptedMacho(cryptid);
   const image = Buffer.alloc(ENCRYPTED_UNIVERSAL_SLICE_OFFSET + slice.length);
@@ -45,7 +38,6 @@ export const encryptedUniversalMacho = (cryptid: number): Buffer => {
   return image;
 };
 
-/** A FAT file whose plaintext arm64 slice is at 0x4000 and encrypted x86_64 slice at 0xc000. */
 export const plaintextBesideEncryptedSlice = (): Buffer => {
   const arm64 = encryptedMacho(0);
   const x86 = encryptedMacho(1);

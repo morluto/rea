@@ -1,18 +1,5 @@
 import ts from "typescript6";
 
-// A refusal names the owner of the limit that stopped it: a registered
-// setting or per-call parameter (`limit`), a fixed ceiling whose format,
-// protocol or representation reason is registered (`fixedAllowance`), or an
-// observed exhaustion (`measuredExhaustion`). These helpers find the two
-// constructions that bypass that ownership: a fixed-ceiling declaration,
-// which must be listed with its reason, and a refusal whose only recovery is
-// authored prose, which names no control a caller can adjust.
-
-/**
- * Helpers that declare a fixed ceiling, with the index of the argument that
- * names (or is) the allowance. A wrapper that forwards its own parameter is
- * listed here so its callers are checked, not only the wrapper.
- */
 const FIXED_CEILING_HELPERS = new Map([
   ["fixedAllowanceOptions", 0],
   ["fixedNativeAllowance", 0],
@@ -20,7 +7,6 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
-/** Option keys that bind a refusal to its owner. */
 const OWNER_KEYS = new Set([
   "limit",
   "fixedAllowance",
@@ -43,7 +29,6 @@ const namedProperty = (literal, name) =>
       ts.isPropertyAssignment(property) && propertyName(property) === name,
   );
 
-/** The allowance a declaration names: the helper's first argument or the literal's `name`. */
 const allowanceText = (node, source) => {
   if (!ts.isObjectLiteralExpression(node)) return normalized(node, source);
   const name = namedProperty(node, "name");
@@ -52,10 +37,6 @@ const allowanceText = (node, source) => {
     : normalized(name.initializer, source);
 };
 
-/**
- * How many visible option literals author recovery without naming an owner.
- * A conditional chooses between option objects, so each branch counts.
- */
 const authoredOnly = (options) => {
   if (options === undefined) return 0;
   if (ts.isParenthesizedExpression(options))

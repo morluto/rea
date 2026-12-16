@@ -18,8 +18,8 @@ const WORKFLOWS = [
 const LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const MAX_RUNS_PER_WORKFLOW = 100;
 const TIME_BUDGET_MS = 240_000;
+const MAX_CONCURRENT_RUNS = 4;
 
-/** Collect a bounded recent sample of completed CI and Release attempts. */
 export async function collectJobTimingsBatch({
   repository,
   outputDirectory = OUTPUT_DIRECTORY,
@@ -112,7 +112,6 @@ export async function collectJobTimingsBatch({
           continue;
         }
         if (createdAtMs < cutoffMs) continue;
-        // The run and attempt own a single output directory across both workflows.
         const key = `${run.id}-${run.run_attempt}`;
         if (attempts.has(key)) {
           manifest.errors.push({
@@ -148,13 +147,7 @@ export async function collectJobTimingsBatch({
 
   selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
-  for (const { run } of selected) {
-    if (budgetExpired()) {
-      manifest.truncation.push(
-        "Time budget reached before all selected runs were collected.",
-      );
-      break;
-    }
+  const collectRun = async (run) => {
     const runRecord = {
       ...run,
       status: "pending",
@@ -189,22 +182,36 @@ export async function collectJobTimingsBatch({
     } catch (cause) {
       runRecord.status = "error";
       runRecord.error = errorMessage(cause);
+    }
+  };
+  // Admit the newest attempts first and keep their manifest order even when
+  // requests finish out of order. Every worker shares the same deadline.
+  let nextRun = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(MAX_CONCURRENT_RUNS, selected.length) },
+      async () => {
+        while (nextRun < selected.length && !budgetExpired())
+          await collectRun(selected[nextRun++].run);
+      },
+    ),
+  );
+  for (const run of manifest.runs) {
+    if (run.status === "error")
       manifest.errors.push({
         scope: "run",
         runId: run.id,
         runAttempt: run.runAttempt,
-        message: runRecord.error,
+        message: run.error,
       });
-    }
   }
-  if (budgetExpired() && manifest.runs.length < manifest.coverage.selectedRuns)
+  if (nextRun < selected.length)
     manifest.truncation.push(
       "Time budget reached; selected runs remain unattempted.",
     );
   return await writeManifest(outputDirectory, manifest, started, now, env);
 }
 
-// A successful classifier upload identifies an actual cap-only candidate.
 function selectionShadowCost(jobs) {
   const classifier = jobs.find((job) => job.name === "Classify changes");
   if (

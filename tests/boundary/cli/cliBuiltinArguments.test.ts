@@ -96,7 +96,6 @@ describe("project-scoped Amp registration guard", () => {
     expect(
       projectScoped(["mcp", "add", "--no-global", "--agent=claude-code"]),
     ).toBe(false);
-    // A --command value is never read as an agent, even in equals form.
     const options = ["--no-global", "--command=--agent"];
     expect(projectScoped(["mcp", "add", ...options])).toBe(true);
     expect(projectScoped(["mcp", "add", ...options, "amp"])).toBe(false);

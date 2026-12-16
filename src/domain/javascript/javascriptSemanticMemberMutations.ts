@@ -1398,10 +1398,12 @@ export function* collectSemanticMemberMutationsSteps(
             captureSelectionIdentity,
           ]);
           const previous = selections.get(selectionIdentity);
-          const excludedKeys =
-            previous === undefined
-              ? selector.excludedKeys
-              : previous.filter((key) => selector.excludedKeys.includes(key));
+          let excludedKeys = selector.excludedKeys;
+          if (previous !== undefined) {
+            if (previous.length === 0) continue;
+            const incoming = new Set(selector.excludedKeys);
+            excludedKeys = previous.filter((key) => incoming.has(key));
+          }
           if (previous !== undefined && excludedKeys.length === previous.length)
             continue;
           selections.set(selectionIdentity, excludedKeys);

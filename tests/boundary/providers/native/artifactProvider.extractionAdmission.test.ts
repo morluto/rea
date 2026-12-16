@@ -213,7 +213,6 @@ it.each([
             error: { _tag: "ArtifactOperationError", reason: "integrity" },
           });
           expect(hashesAtMutation).toBeDefined();
-          // Initial admission may hash; facts known stale after close must not.
           expect(hash).toHaveBeenCalledTimes(hashesAtMutation!);
           await expect(access(output)).rejects.toMatchObject({
             code: "ENOENT",
