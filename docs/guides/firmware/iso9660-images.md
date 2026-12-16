@@ -148,9 +148,16 @@ require a continuation area and names outside UTF-8 are omitted.
 
 ## Not decoded
 
-Rock Ridge symlinks and permissions, UDF bridge structures, El Torito boot catalogs and
+Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
+`RE` entries), UDF bridge structures, El Torito boot catalogs and
 boot images, path tables, and extended attribute records are not decoded.
 Hybrid MBR or GPT data in the system area is not interpreted.
+
+ECMA-119 allows eight directory levels, the root included, so a Rock Ridge
+writer such as bsdtar moves a deeper directory into `rr_moved` and leaves an
+empty file record in its place. When REA walks the primary tree, it lists both
+as stored there: the record as an empty file, and the directory and its
+contents under `RR_MOVED`, the ISO 9660 identifier of `rr_moved`.
 
 ## Verification scope
 
