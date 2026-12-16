@@ -53,6 +53,12 @@ export function cursorPluginBundleIssues(
   input: CursorPluginBundleInput,
 ): readonly CursorPluginBundleIssue[];
 
+export function pinnedSkillText(
+  content: string,
+  packageName: string,
+  packageVersion: string,
+): string;
+
 export function syncCursorPluginSkill(options: {
   readonly root: string;
   readonly check: boolean;

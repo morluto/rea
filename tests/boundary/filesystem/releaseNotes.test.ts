@@ -46,6 +46,18 @@ let seed: ReleaseNotesSeed | undefined;
 let seedWorkspaceRoot: string | undefined;
 
 const githubActionsExample = "examples/github-actions/rea-analysis.yml";
+const authoredCursorSkill = ".agents/skills/reverse-engineer-anything/SKILL.md";
+const generatedCursorSkill =
+  ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md";
+const cursorSkill = (version: string) =>
+  [
+    "# REA",
+    "Run `npx rea-agents@latest setup` to update.",
+    `For setup notes, run \`npx rea-agents@${version} inspect-artifact setup.bin\`.`,
+    `Use \`npx -y rea-agents@${version}\` when no CLI is installed.`,
+    "Keep other-package@latest and not-rea-agents@latest unchanged.",
+    "",
+  ].join("\n");
 const exampleWorkflow = (version: string, runner = "ubuntu-24.04") =>
   `on: workflow_dispatch
 jobs:
@@ -116,7 +128,7 @@ beforeAll(async () => {
   await writeFile(join(directory, "product.txt"), "base");
   await writeFile(
     join(directory, "package.json"),
-    JSON.stringify({ version: "6.3.0" }),
+    JSON.stringify({ name: "rea-agents", version: "6.3.0" }),
   );
   await writeFile(
     join(directory, ".release-please-manifest.json"),
@@ -147,6 +159,13 @@ beforeAll(async () => {
     join(directory, githubActionsExample),
     exampleWorkflow("6.3.0"),
   );
+  for (const [path, text] of [
+    [authoredCursorSkill, cursorSkill("latest")],
+    [generatedCursorSkill, cursorSkill("6.3.0")],
+  ] as const) {
+    await mkdir(join(directory, dirname(path)), { recursive: true });
+    await writeFile(join(directory, path), text);
+  }
   await git(directory, ["add", "."]);
   await git(directory, ["commit", "-m", "chore: baseline"]);
   const base = await git(directory, ["rev-parse", "HEAD"]);
@@ -264,7 +283,7 @@ afterAll(async () => {
     await removeTestWorkspace(seedWorkspaceRoot);
 });
 
-async function fixture() {
+async function fixture(files: Readonly<Record<string, string>> = {}) {
   const initial = seed;
   if (initial === undefined)
     throw new Error("Release notes seed was not initialized");
@@ -273,7 +292,26 @@ async function fixture() {
     recursive: true,
     dereference: true,
   });
-  const { base, target } = initial;
+  const { base } = initial;
+  let target = initial.target;
+  if (Object.keys(files).length > 0) {
+    for (const [path, text] of Object.entries(files))
+      await writeFile(join(directory, path), text);
+    await git(directory, ["add", ...Object.keys(files)]);
+    await git(directory, ["commit", "-m", "fix: selected product input"]);
+    target = await git(directory, ["rev-parse", "HEAD"]);
+    const metadataPath = join(directory, "github.json");
+    const metadata = z
+      .object({ commits: z.record(z.string(), z.unknown()) })
+      .passthrough()
+      .parse(JSON.parse(await readFile(metadataPath, "utf8")));
+    metadata.commits[target] = {
+      oid: target,
+      authors: page([author("alice")]),
+      associatedPullRequests: page([]),
+    };
+    await writeFile(metadataPath, JSON.stringify(metadata));
+  }
   const bin = join(directory, "bin");
   const manifest = join(directory, "inventory.json");
   const invoke = (args: string[]) =>
@@ -548,6 +586,107 @@ it("allows the example's release version pin and rejects a changed workflow", as
   await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
     stderr: expect.stringContaining(
       `Product changed after notes target; regenerate inventory: ${githubActionsExample}`,
+    ),
+  });
+});
+
+it.each(["\n", "\r\n"])(
+  "accepts only the generated Cursor skill pins with %j line endings",
+  async (newline) => {
+    const f = await fixture();
+    await writeFile(
+      join(f.directory, generatedCursorSkill),
+      cursorSkill("6.4.0").replaceAll("\n", newline),
+    );
+    await git(f.directory, ["add", "CHANGELOG.md", generatedCursorSkill]);
+    await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+    await f.check("--source", "HEAD");
+  },
+);
+
+it.each([
+  ["prose", cursorSkill("6.4.0").replace("# REA", "# Other instructions")],
+  ["command", cursorSkill("6.4.0").replace("inspect-artifact", "setup")],
+  ["setup pin", cursorSkill("6.4.0").replace("@latest setup", "@6.4.0 setup")],
+  ["partial pin", cursorSkill("6.4.0").replace("@6.4.0`", "@6.3.0`")],
+  [
+    "other package",
+    cursorSkill("6.4.0").replace("other-package@latest", "other-package@6.4.0"),
+  ],
+  [
+    "package prefix",
+    cursorSkill("6.4.0").replace(
+      "not-rea-agents@latest",
+      "not-rea-agents@6.4.0",
+    ),
+  ],
+])("rejects a Cursor skill release that changes %s", async (_name, text) => {
+  const f = await fixture();
+  await writeFile(join(f.directory, generatedCursorSkill), text);
+  await git(f.directory, ["add", "CHANGELOG.md", generatedCursorSkill]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${generatedCursorSkill}`,
+    ),
+  });
+});
+
+it.each([
+  {
+    name: "noncanonical old skill",
+    files: { [generatedCursorSkill]: cursorSkill("6.3.0") + "Old drift\n" },
+  },
+  {
+    name: "wrong package",
+    files: {
+      "package.json": JSON.stringify({
+        name: "other-package",
+        version: "6.3.0",
+      }),
+    },
+  },
+  {
+    name: "invalid base version",
+    files: {
+      "package.json": JSON.stringify({ name: "rea-agents", version: "latest" }),
+    },
+  },
+])("rejects Cursor pin updates from $name", async ({ files }) => {
+  const f = await fixture(files);
+  await writeFile(
+    join(f.directory, generatedCursorSkill),
+    cursorSkill("6.4.0"),
+  );
+  await git(f.directory, ["add", "CHANGELOG.md", generatedCursorSkill]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${generatedCursorSkill}`,
+    ),
+  });
+});
+
+it("rejects authored Cursor skill edits even when the generated copy agrees", async () => {
+  const f = await fixture();
+  await writeFile(
+    join(f.directory, authoredCursorSkill),
+    cursorSkill("latest") + "New instructions\n",
+  );
+  await writeFile(
+    join(f.directory, generatedCursorSkill),
+    cursorSkill("6.4.0") + "New instructions\n",
+  );
+  await git(f.directory, [
+    "add",
+    "CHANGELOG.md",
+    authoredCursorSkill,
+    generatedCursorSkill,
+  ]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${authoredCursorSkill}, ${generatedCursorSkill}`,
     ),
   });
 });
