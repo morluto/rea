@@ -76,7 +76,7 @@
 
 ### Fixes
 
-- Pull the pinned Node container for native client checks from the Docker Official Images mirror on Amazon ECR Public.
+- Try the Google Artifact Registry cache for the pinned Node image in native client checks, and fall back to the Docker Official Images mirror on Amazon ECR Public.
 
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
