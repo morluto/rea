@@ -5,13 +5,17 @@ import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
-import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectArtifactTraversal as collect,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
 import * as artifactPaths from "../../resources/ArtifactPaths.js";
 import { BunStandaloneArtifactReader } from "../BunStandaloneArtifactReader.js";
 import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { resolveArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import {
+  BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   elfBunSection,
@@ -95,6 +99,74 @@ it("admits a unique nine-module layout at its exact budget", async () => {
     expect((await buffer(await reader.open(entries[8]!))).toString()).toBe(
       "source-8",
     );
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
+  "reports unknown coverage for %s graph bytes no module references",
+  async (revision) => {
+    const payload = bunModuleGraphPayload({
+      revision,
+      modules: [
+        {
+          name: "/$bunfs/root/main.js",
+          contents: Buffer.from("console.log(1)"),
+        },
+      ],
+    });
+    const dataLength = payload.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
+    const gapped = Buffer.concat([
+      payload.subarray(0, dataLength),
+      Buffer.alloc(4096, 0x5a),
+      payload.subarray(dataLength),
+    ]);
+    gapped.writeBigUInt64LE(BigInt(dataLength + 4096), dataLength + 4096);
+    const path = await createTestTempFile(
+      "rea-bun-graph-gap-",
+      "app",
+      elfAppendedBunPayload(gapped),
+    );
+    const reader = new BunStandaloneArtifactReader(path);
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual([
+        "$bunfs/root/main.js",
+      ]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `4096 byte(s) in 1 range(s), the first at offset ${String(elfPrefix().length + dataLength)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reports complete coverage when every Bun graph byte is referenced", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-graph-complete-", {
+    compileExecArgv: "--smol",
+    modules: [
+      {
+        name: "/$bunfs/root/main.js",
+        contents: Buffer.from("console.log(1)"),
+        sourcemap: Buffer.from("map"),
+        bytecode: Buffer.from([1, 2]),
+        moduleInfo: Buffer.from([3]),
+        bytecodeOrigin: "origin",
+      },
+      { name: "empty.js", contents: Buffer.alloc(0) },
+    ],
+  });
+  const reader = new BunStandaloneArtifactReader(path);
+  try {
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
   } finally {
     await reader.close();
   }
