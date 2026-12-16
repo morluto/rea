@@ -865,7 +865,7 @@ it("publishes each hosted npm download cache from one writer", async () => {
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
-    { file: "ci.yml", job: "build", save: "true" },
+    { file: "ci.yml", job: "build", save: expect.any(String) },
     {
       file: "ci.yml",
       job: "package-e2e",
@@ -879,7 +879,17 @@ it("publishes each hosted npm download cache from one writer", async () => {
   ]);
   const ci = workflows.find(({ file }) => file === "ci.yml");
   expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
-  expect(ci?.workflow.jobs?.build?.["runs-on"]).toBe("ubuntu-latest");
+  const buildWriter = writers.find(({ job }) => job === "build");
+  for (const [os, arch, saves] of [
+    ["Linux", "X64", true],
+    ["Linux", "ARM64", false],
+    ["macOS", "X64", false],
+    ["Windows", "X64", false],
+  ] as const) {
+    expect(
+      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+    ).toBe(saves);
+  }
   expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
   expect(ci?.workflow.jobs?.build?.permissions).toEqual({
     contents: "read",

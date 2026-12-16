@@ -586,7 +586,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          save: "true"
+          save: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
       - run: npm ci
       - name: Confirm whether selected tests require macOS
         id: apple-tests
