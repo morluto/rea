@@ -1,12 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import type { VerifierCommandExitError } from "../../../scripts/lib/verify-commands.mjs";
-import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
+import {
+  compileIbtoolFixture,
+  xcodeIbtoolAvailable,
+} from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
 import { analyzeInterfaceBuilderBundle } from "../../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
@@ -19,33 +19,6 @@ import {
   interfaceBuilderUidCases,
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const compileNib = async (xib: string, nib: string): Promise<void> => {
-  const commands = await createVerifierCommands();
-  onTestFinished(() => commands.close());
-  await withVerifierCleanup(async () => {
-    try {
-      await commands.exec(
-        "/usr/bin/xcrun",
-        ["ibtool", "--errors", "--warnings", "--compile", nib, xib],
-        { timeout: 90_000 },
-      );
-    } catch (cause: unknown) {
-      // ibtool writes its structured diagnostic plist to stdout.
-      if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
-        const { stdout } = (cause as VerifierCommandExitError).snapshot;
-        if (stdout.text.length > 0)
-          throw new Error(
-            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
-            {
-              cause,
-            },
-          );
-      }
-      throw cause;
-    }
-  }, [() => commands.close()]);
-};
 
 const compileNestedViews = async (
   depth: number,
@@ -82,19 +55,21 @@ const compileNestedViews = async (
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compileNib(xib, nib);
+  await compileIbtoolFixture(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   () => {
-    it("includes ibtool stdout when compilation fails", async () => {
+    it("includes the ibtool exit code and diagnostic plist when compilation fails", async () => {
       const root = await createTestTempDirectory("rea-nib-invalid-source-");
       const xib = join(root, "Broken.xib");
       await writeFile(xib, "<document><objects><invalid");
-      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
-        "com.apple.ibtool.errors",
+      await expect(
+        compileIbtoolFixture(xib, join(root, "Broken.nib")),
+      ).rejects.toThrow(
+        /ibtool exited with code [1-9]\d* compiling [\s\S]*stdout:[\s\S]*com\.apple\.ibtool\.errors/u,
       );
     });
 
