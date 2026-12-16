@@ -7,7 +7,11 @@ import { z } from "zod";
 
 import type { ScreenJudge } from "../domain/desktop/appTaskScreen.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -75,7 +79,7 @@ export class ScreenJudgeProcess {
         },
       );
     }
-    if (signal.aborted) throw cancelledBy("check_build_task", signal);
+    if (isAborted(signal)) throw cancelledBy("check_build_task", signal);
     const python = await agentEnvInterpreter(
       this.environment,
       "check_build_task",
