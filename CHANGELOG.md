@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reuse the matching Unknown heads when paging the same filters.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -208,6 +206,8 @@
 - Keep weekly CodeQL scans queued when new changes push to main.
 
 - Let active Scorecard scans publish while replacing superseded pending push runs and keeping weekly scans independent.
+
+- Reuse the matching Unknown heads when paging the same filters.
 
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
