@@ -208,8 +208,6 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
-// Numeric coercion admits each spelling within the field's bounds:
-// "0x1" as 1 entry, "1e1" as 10 entries and "0x1000" as 4096 bytes.
 cliTest.for([
   ["max_entries", "0x1"],
   ["max_entries", "1e1"],
@@ -263,8 +261,6 @@ cliTest.for(["--max-entries", "--max_entries"])(
 cliTest(
   "names an unpacked resources/app Electron folder ahead of the managed helpers it bundles",
   async ({ cli }) => {
-    // GitHub Desktop's Windows layout: an unpacked app folder with Git's
-    // managed helpers deep inside it, and no app.asar.
     const root = await realpath(
       await createTestTempDirectory("rea-desktop-electron-dir-"),
     );
@@ -276,8 +272,6 @@ cliTest(
       JSON.stringify({ name: "desktop", main: "main.js" }),
     );
     await writeFile(join(app, "main.js"), "require('electron');\n");
-    // Git Credential Manager names itself with a runtimeconfig, which makes
-    // its probe application priority too; the Electron probe still leads.
     await writeFile(
       join(helpers, "git-credential-manager.dll"),
       buildManagedPeFixture(),

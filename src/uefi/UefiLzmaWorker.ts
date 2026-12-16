@@ -42,16 +42,9 @@ const loadLzmaCodec = async (): Promise<LzmaCodec> => {
   return { lzma, version };
 };
 
-/** A verdict about the stream; worker faults are reported as `decoder`. */
 const replyReason = (refusal: Lzma1Refusal): "output-limit" | "malformed" =>
   refusal.kind === "output-limit" ? "output-limit" : "malformed";
 
-/**
- * EFI_LZMA_CUSTOM_DECOMPRESS sections carry an LZMA-Alone stream: the EDK II
- * `LZMA_HEADER_SIZE` (13-byte) header, then the coded bytes. The shared
- * LZMA1 owner decides every fact about the stream; this worker keeps only the
- * UEFI x86 branch filter and the reply protocol.
- */
 const decodeStreamPayload = (
   codec: LzmaCodec,
   payload: Buffer,
@@ -67,7 +60,6 @@ const decodeStreamPayload = (
         })
       : header;
   } catch (cause: unknown) {
-    // Not a verdict about the stream: a fault in this worker's decoding.
     return {
       reply: { ok: false, reason: "decoder", message: errorMessage(cause) },
     };

@@ -77,8 +77,6 @@ describe.skipIf(process.platform !== "darwin")(
         );
         await copyFile("/usr/bin/true", target);
         const client = await openProductionTarget(mcp, onTestFinished, target);
-        // Embedded Swift ($e) decoding depends on the installed toolchain, so
-        // only manglings every supported demangler decodes are expected valid.
         const decodable = ["_T0", "$S", "_$S"];
         const prefixes = [...decodable, "$e", "_$e"];
 
@@ -89,8 +87,6 @@ describe.skipIf(process.platform !== "darwin")(
               ...decodable.map((prefix) => `${prefix}4main3FooV`),
               ...prefixes.map((prefix) => `${prefix}Bogus`),
               "_Tprintf",
-              // Current swift-demangle prints these undecoded names as
-              // _T0Bogus, __stack_chk_fail and $strlen.
               "__T0Bogus",
               "___stack_chk_fail",
               "strlen",
@@ -110,9 +106,6 @@ describe.skipIf(process.platform !== "darwin")(
           "unchanged",
           "unchanged",
         ]);
-        // Toolchain versions can differ in their undecoded spelling. Compare
-        // retained Evidence with the actual producer instead of rewriting it
-        // to match the input or requiring one toolchain's adjustment.
         const command = result.provenance.find(
           ({ tool }) => tool === "swift-demangle",
         )?.command;

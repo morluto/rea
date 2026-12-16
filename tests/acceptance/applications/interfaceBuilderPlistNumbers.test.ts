@@ -94,8 +94,6 @@ cliTest.for(scenarios)(
               ),
           );
     if (scenario === "binary") {
-      // The builder emits an unsafe JS number as a real. Replace that one
-      // 8-byte scalar with an exact signed integer of the same byte width.
       const marker = Buffer.alloc(9);
       marker[0] = 0x23;
       marker.writeDoubleBE(9007199254740992, 1);

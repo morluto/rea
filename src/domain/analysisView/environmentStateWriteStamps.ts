@@ -340,15 +340,15 @@ export const createdMadeObject = (
   )
     return undefined;
   const id = scalarText(ownMember(evidence.entity, evidence.idField));
+  const varying = new Set(clocks);
   const own = keys.filter(
     (key) =>
-      !clocks.includes(key) &&
-      id !== undefined &&
-      scalarText(value[key]) === id,
+      !varying.has(key) && id !== undefined && scalarText(value[key]) === id,
   );
+  for (const key of own) varying.add(key);
   const held = heldObjects(evidence.type, field);
   const counts = keys.flatMap((key) => {
-    if (clocks.includes(key) || own.includes(key)) return [];
+    if (varying.has(key)) return [];
     const integer = sequenceNumber(value[key]);
     const largest = largestAt(held, key, value[key]);
     return integer !== undefined &&
@@ -357,11 +357,7 @@ export const createdMadeObject = (
       ? [{ member: key, start: integer }]
       : [];
   });
-  const varying = new Set([
-    ...clocks,
-    ...own,
-    ...counts.map(({ member }) => member),
-  ]);
+  for (const { member } of counts) varying.add(member);
   const alike = held.every((object) =>
     [...new Set([...Object.keys(object), ...keys])].every(
       (key) =>

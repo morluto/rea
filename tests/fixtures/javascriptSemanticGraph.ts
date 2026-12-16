@@ -5,7 +5,6 @@ import { analyzeJavaScriptSemantics } from "../../src/domain/javascript/javascri
 
 const SHA256 = "a".repeat(64);
 
-/** Build a semantic graph from one source file for application-level tests. */
 export const graphForJavaScript = (
   source: string,
   ir: JavaScriptSemanticIr = analyzeJavaScriptSemantics(source),

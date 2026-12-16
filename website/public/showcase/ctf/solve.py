@@ -51,7 +51,6 @@ def decode_mask(runs):
 codes = [Int(f'code_{i}') for i in range(36)]
 solver = Solver()
 solver.set(timeout=60000)
-# Analyst assumptions about a conventional flag's format and alphabet.
 alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_{}'
 for code in codes:
     solver.add(Or(*[code == ord(char) for char in alphabet]))

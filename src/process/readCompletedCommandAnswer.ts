@@ -1,6 +1,5 @@
 import { OwnedCommandFailure } from "./OwnedCommand.js";
 
-/** Decode a complete stdout answer when the command exited successfully before finalization failed. */
 export const readCompletedCommandAnswer = <Answer>(
   cause: unknown,
   decode: (stdout: string) => Answer,
