@@ -109,6 +109,7 @@ const fixture = async (
     };
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
@@ -167,6 +168,7 @@ const probeCleanupFixture = async (rereadCloseFailure = false) => {
     });
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
