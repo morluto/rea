@@ -32,13 +32,13 @@ export const ownedCommandOutputFromSnapshot = (
   return {
     stdout: captured.stdout,
     stderr: captured.stderr,
-    outputTruncated: snapshot.diagnosticTruncated === true,
+    outputTruncated: captured.truncated,
     stdoutInvalidUtf8: snapshot.stdout.invalidUtf8 === true,
     stderrInvalidUtf8: snapshot.stderr.invalidUtf8 === true,
     stdoutBytes: snapshot.stdout.bytes,
     stderrBytes: snapshot.stderr.bytes,
-    code: snapshot.exitCode ?? null,
-    signal: snapshot.signal ?? null,
+    code: captured.exit_code ?? null,
+    signal: captured.signal ?? null,
   };
 };
 
@@ -184,8 +184,7 @@ export const createOwnedCommandOutputRunner =
         stderr: output?.stderr ?? "",
         code,
         signal: output?.signal ?? null,
-        outputTruncated:
-          output?.outputTruncated === true || cause.reason === "output-limit",
+        outputTruncated: output?.outputTruncated === true,
         stdoutInvalidUtf8: output?.stdoutInvalidUtf8 === true,
         stderrInvalidUtf8: output?.stderrInvalidUtf8 === true,
         stdoutBytes: output?.stdoutBytes ?? 0,
