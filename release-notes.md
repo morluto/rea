@@ -292,6 +292,7 @@
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
 * **ci:** run docs checks when docs scripts change ([#19529](https://github.com/morluto/rea/issues/19529)) ([9125aaa](https://github.com/morluto/rea/commit/9125aaa5b718393aa73a239e170c14f5ebf3effb))
 * **ci:** run npm lifecycle hooks in selected host lanes ([#15169](https://github.com/morluto/rea/issues/15169)) ([91380cf](https://github.com/morluto/rea/commit/91380cff6a6ce8b82b042ceb4e5013f3cc87a9d0))
+* **ci:** run target-failure conformance when reader fixtures change ([#19765](https://github.com/morluto/rea/issues/19765)) ([b9cdcd2](https://github.com/morluto/rea/commit/b9cdcd26edaa2a96d61d3e40685ddd3d6c6e366f))
 * **ci:** select built CLI tests that join the launcher path ([#19362](https://github.com/morluto/rea/issues/19362)) ([1c3aa24](https://github.com/morluto/rea/commit/1c3aa245da7e59c9c9087484c0f8b0437c845bee))
 * **ci:** use the Ubuntu Azure archive on Noble and Resolute ([#17341](https://github.com/morluto/rea/issues/17341)) ([cff9edb](https://github.com/morluto/rea/commit/cff9edbfbcf4bc859a0e17e847ef05b960271c61))
 * **ci:** verify Windows coverage for all-skipped portable test selections ([#19389](https://github.com/morluto/rea/issues/19389)) ([90bfd69](https://github.com/morluto/rea/commit/90bfd699bf8d99b5a4f610979ec675002e2bef49))
