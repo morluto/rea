@@ -276,21 +276,35 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
+const sqliteKeyIndexes = (
+  columns: readonly JsonValue[],
+  key: readonly JsonValue[],
+): readonly number[] => {
+  if (key.length < 64) return key.map((column) => columns.indexOf(column));
+
+  // Index only key columns, stopping once their first positions are known.
+  const remaining = new Set(key);
+  const positions = new Map<JsonValue, number>();
+  for (
+    let index = 0;
+    index < columns.length && remaining.size > 0;
+    index += 1
+  ) {
+    if (!(index in columns)) continue;
+    const column = columns[index]!;
+    if (remaining.delete(column) && !Number.isNaN(column))
+      positions.set(column, index);
+  }
+  return key.map((column) => positions.get(column) ?? -1);
+};
+
 /** Resolve primary-key columns once. A nullable key cannot identify a row. */
 export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
 ) => {
   if (key.length === 0) return () => undefined;
-  // Keep indexOf's first occurrence, including for repeated column labels.
-  const first = new Map<JsonValue, number>();
-  if (key.length > 1)
-    columns.forEach((column, index) => {
-      if (!Number.isNaN(column) && !first.has(column)) first.set(column, index);
-    });
-  const indexes = key.map((column) =>
-    key.length === 1 ? columns.indexOf(column) : (first.get(column) ?? -1),
-  );
+  const indexes = sqliteKeyIndexes(columns, key);
   if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
