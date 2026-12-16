@@ -67,6 +67,13 @@ fileInspectionTest(
     expect(evidence.normalized_result.coverage.status).toBe("complete");
     expect(evidence.parameters).toEqual({ path });
     expect(evidence.subject?.identity).toMatchObject({ format: "elf" });
+    // The ELF header and three section headers precede the .rodata payload.
+    const rodata = 64 + 3 * 64;
+    expect(evidence.locations).toEqual([
+      { kind: "artifact-path", path },
+      { kind: "file-offset-range", start: rodata + 1, end: rodata + 14 },
+      { kind: "file-offset-range", start: rodata + 15, end: rodata + 47 },
+    ]);
   },
 );
 
