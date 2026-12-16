@@ -829,6 +829,7 @@
 * **png:** reconstruct scanlines with one filter dispatch ([#11818](https://github.com/morluto/rea/issues/11818)) ([901d9a1](https://github.com/morluto/rea/commit/901d9a188efc96fb726c338d2820334a36ba8f7d))
 * **png:** reuse inflated scanline storage in screenshot comparisons ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **png:** reuse scanline storage in screenshot comparisons ([#15215](https://github.com/morluto/rea/issues/15215)) ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
+* **png:** reuse single IDAT chunks during screenshot decoding ([#19730](https://github.com/morluto/rea/issues/19730)) ([a2e9613](https://github.com/morluto/rea/commit/a2e9613638feea564754cba4594ba2246ec99a3a))
 * **process:** bound buffer overhead for fragmented binary stdout ([#19612](https://github.com/morluto/rea/issues/19612)) ([f6f0996](https://github.com/morluto/rea/commit/f6f0996b48df3c31e4ff8733d371948370df28df))
 * **process:** check split output tokens before joining diagnostic context ([#19614](https://github.com/morluto/rea/issues/19614)) ([4436b47](https://github.com/morluto/rea/commit/4436b47585ddf0b0f2a09ceeda34fd1ae643990e))
 * **process:** grow fragmented control lines with received bytes ([#19603](https://github.com/morluto/rea/issues/19603)) ([94c5e5f](https://github.com/morluto/rea/commit/94c5e5f0e4b03384b81aa527e9914ec17d16e46d))
