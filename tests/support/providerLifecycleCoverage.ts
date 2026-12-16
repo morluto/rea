@@ -1729,7 +1729,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/machoFunctionStartsCli.test.ts",
-        "reads Mach-O function starts identically over CLI and MCP",
+        "reads Mach-O function starts identically over CLI and packaged MCP",
       ),
     ),
     typedFailures("src/native/apple/MachoFunctionStartsProvider.test.ts"),
