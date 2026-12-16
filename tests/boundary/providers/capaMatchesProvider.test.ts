@@ -20,6 +20,10 @@ import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../src/domain/result.js";
+import {
+  ASK_BEFORE_INSTALLING,
+  EXTERNAL_TOOL_ABOUT,
+} from "../../../src/domain/toolSetupRemediation.js";
 import { OwnedDirectoryHandle } from "../../../src/filesystem/OwnedDirectoryHandle.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
@@ -276,6 +280,14 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       expect(result.error.userMessage).toContain("invalid rule");
       if (rules)
         expect(result.error.userMessage).toContain(join(rulesPath, "bad.yml"));
+      else
+        for (const text of [
+          result.error.userMessage,
+          projectAnalysisError(result.error).remediation?.action,
+        ]) {
+          expect(text).toContain(EXTERNAL_TOOL_ABOUT.capa);
+          expect(text).toContain(ASK_BEFORE_INSTALLING);
+        }
     },
   );
 
@@ -945,6 +957,13 @@ describe("inspect_capa_matches with a capa stand-in", () => {
         expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
         expect(result.error.message).toContain(reason);
         expect(result.error.userMessage).toContain("REA_CAPA_COMMAND");
+        for (const text of [
+          result.error.userMessage,
+          projectAnalysisError(result.error).remediation?.action,
+        ]) {
+          expect(text).toContain(EXTERNAL_TOOL_ABOUT.capa);
+          expect(text).toContain(ASK_BEFORE_INSTALLING);
+        }
       } finally {
         createRuntime.mockRestore();
       }

@@ -15,6 +15,7 @@ import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 
 import {
   CAPA_COMMAND_REMEDIATION,
+  CAPA_RULES_REMEDIATION,
   CAPA_PROVIDER_IDENTITY,
 } from "./CapaProviderIdentity.js";
 import { parseCapaResult, type CapaParsedResult } from "./CapaOutput.js";
@@ -458,9 +459,8 @@ const ruleRefusal = (
       `The capa command ${command} has no usable rules (${reason}).`,
       {
         ...details,
-        userMessage: `${message} Pass rules_path to a capa rules directory, or install the standalone capa release, which includes its rules.`,
-        remediationAction:
-          "Pass rules_path to a local capa rules directory, or install the standalone capa release, which includes its rules. Then retry.",
+        userMessage: `${message} ${CAPA_RULES_REMEDIATION}`,
+        remediationAction: CAPA_RULES_REMEDIATION,
       },
     );
   return new AnalysisInputError(
