@@ -12,93 +12,93 @@ import {
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
-const scenarioFor = (browser, origin) =>
-  browserScenarioSchema.parse({
-    browser,
-    start_url: { url: `${origin}/storage-main` },
-    actions: [
+/** Raw request: the CLI parses it, and provider calls parse their variants. */
+const scenarioInputFor = (browser, origin) => ({
+  browser,
+  start_url: { url: `${origin}/storage-main` },
+  actions: [
+    {
+      step_id: "frame-ready",
+      action: "wait_for",
+      locator: { kind: "css", selector: "#frame-report[data-ready='true']" },
+      state: "attached",
+      timeout_ms: 10_000,
+    },
+    {
+      step_id: "top-level-partition",
+      action: "goto",
+      destination: {
+        url: `${origin.replace("127.0.0.1", "localhost")}/storage-top`,
+      },
+      wait_until: "load",
+    },
+    {
+      step_id: "return-to-origin",
+      action: "goto",
+      destination: { url: `${origin}/storage-main` },
+      wait_until: "load",
+    },
+  ],
+  storage: {
+    local_storage: [
       {
-        step_id: "frame-ready",
-        action: "wait_for",
-        locator: { kind: "css", selector: "#frame-report[data-ready='true']" },
-        state: "attached",
-        timeout_ms: 10_000,
+        origin,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "main-initial" },
+          },
+          {
+            name: "rea_storage_remove",
+            value: { source: "literal", value: "main-remove-seed" },
+          },
+        ],
       },
       {
-        step_id: "top-level-partition",
-        action: "goto",
-        destination: {
-          url: `${origin.replace("127.0.0.1", "localhost")}/storage-top`,
-        },
-        wait_until: "load",
-      },
-      {
-        step_id: "return-to-origin",
-        action: "goto",
-        destination: { url: `${origin}/storage-main` },
-        wait_until: "load",
+        origin: origin.replace("127.0.0.1", "localhost"),
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "frame-initial" },
+          },
+          {
+            name: "rea_storage_remove",
+            value: { source: "literal", value: "frame-remove-seed" },
+          },
+        ],
       },
     ],
-    storage: {
-      local_storage: [
-        {
-          origin,
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "main-initial" },
-            },
-            {
-              name: "rea_storage_remove",
-              value: { source: "literal", value: "main-remove-seed" },
-            },
-          ],
-        },
-        {
-          origin: origin.replace("127.0.0.1", "localhost"),
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "frame-initial" },
-            },
-            {
-              name: "rea_storage_remove",
-              value: { source: "literal", value: "frame-remove-seed" },
-            },
-          ],
-        },
-      ],
-      session_storage: [
-        {
-          origin,
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "main-session-initial" },
-            },
-            {
-              name: "rea_storage_empty",
-              value: { source: "literal", value: "main-empty-seed" },
-            },
-          ],
-        },
-        {
-          origin: origin.replace("127.0.0.1", "localhost"),
-          entries: [
-            {
-              name: "rea_storage_probe",
-              value: { source: "literal", value: "frame-session-initial" },
-            },
-            {
-              name: "rea_storage_empty",
-              value: { source: "literal", value: "frame-empty-seed" },
-            },
-          ],
-        },
-      ],
-    },
-    capture: { after_each_step: ["dom"], at_end: ["dom"] },
-  });
+    session_storage: [
+      {
+        origin,
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "main-session-initial" },
+          },
+          {
+            name: "rea_storage_empty",
+            value: { source: "literal", value: "main-empty-seed" },
+          },
+        ],
+      },
+      {
+        origin: origin.replace("127.0.0.1", "localhost"),
+        entries: [
+          {
+            name: "rea_storage_probe",
+            value: { source: "literal", value: "frame-session-initial" },
+          },
+          {
+            name: "rea_storage_empty",
+            value: { source: "literal", value: "frame-empty-seed" },
+          },
+        ],
+      },
+    ],
+  },
+  capture: { after_each_step: ["dom"], at_end: ["dom"] },
+});
 
 const raceWithTimeout = (operation, timeoutMs, onTimeout = () => undefined) => {
   const controller = new AbortController();
@@ -222,7 +222,7 @@ export async function verifyScenarioStorage({
 }
 
 const verifyLaunchStorage = async (executable, origin) => {
-  const scenario = scenarioFor(
+  const scenario = scenarioInputFor(
     { mode: "launch", executable_path: executable },
     origin,
   );
@@ -286,7 +286,7 @@ const assertLaunchStorageStates = (capture) => {
 };
 
 const verifyConnectedStorage = async (endpoint, targetId, origin) => {
-  const scenario = scenarioFor(
+  const scenario = scenarioInputFor(
     { mode: "connect", cdp_endpoint: endpoint, target_id: targetId },
     origin,
   );

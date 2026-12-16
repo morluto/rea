@@ -31,6 +31,7 @@ import {
 import {
   assertScenarioCapture,
   browserScenario,
+  browserScenarioInput,
   runScenarioCli,
   scenarioProfiles,
   verifyScenarioFailureEvidence,
@@ -236,21 +237,20 @@ await withVerifierCleanup(async () => {
     target,
     origin: site.origin,
   });
-  const attachedScenarioInput = browserScenario(
-    {
-      mode: "connect",
-      cdp_endpoint: endpoint,
-      target_id: target,
-    },
-    site.origin,
-  );
+  const attachedBrowser = {
+    mode: "connect",
+    cdp_endpoint: endpoint,
+    target_id: target,
+  };
   let attachedScenario;
   try {
-    attachedScenario = await runScenarioCli(attachedScenarioInput);
+    attachedScenario = await runScenarioCli(
+      browserScenarioInput(attachedBrowser, site.origin),
+    );
   } catch (cliError) {
     const direct = await createBrowserScenarioProvider(
       process.env,
-    ).captureScenario(attachedScenarioInput);
+    ).captureScenario(browserScenario(attachedBrowser, site.origin));
     if (!direct.ok) {
       const underlying = direct.error.cause;
       const details =

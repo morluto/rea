@@ -48,9 +48,9 @@ const duplicateOriginStorage = (origin) => ({
   ],
 });
 
-/** Build the source-owned full-capture browser scenario. */
-export function browserScenario(browser, origin) {
-  return browserScenarioSchema.parse({
+/** Build the raw full-capture scenario request that CLI and MCP parse once. */
+export function browserScenarioInput(browser, origin) {
+  return {
     browser,
     start_url: {
       url: `${origin}/app`,
@@ -128,7 +128,12 @@ export function browserScenario(browser, origin) {
         "downloads",
       ],
     },
-  });
+  };
+}
+
+/** The same scenario parsed, for direct provider calls. */
+export function browserScenario(browser, origin) {
+  return browserScenarioSchema.parse(browserScenarioInput(browser, origin));
 }
 
 /** Run scenario capture through the public one-shot CLI. */

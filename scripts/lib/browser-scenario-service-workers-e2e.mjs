@@ -118,27 +118,29 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       }
     }
     assert.ok(page, "External fixture page disappeared");
-    const scenarioFor = (url, actions = [], policy = "block") =>
-      browserScenarioSchema.parse({
-        browser: {
-          mode: "connect",
-          cdp_endpoint: endpoint,
-          target_id: targetId,
-        },
-        start_url: { url },
-        environment: { service_workers: policy },
-        actions:
-          actions.length === 0
-            ? [
-                {
-                  step_id: "settle",
-                  action: "wait_for_timeout",
-                  duration_ms: 1,
-                },
-              ]
-            : actions,
-        capture: { events: [], after_each_step: ["dom"], at_end: ["dom"] },
-      });
+    // Raw request for the CLI; the provider receives the parsed scenario.
+    const scenarioInputFor = (url, actions = [], policy = "block") => ({
+      browser: {
+        mode: "connect",
+        cdp_endpoint: endpoint,
+        target_id: targetId,
+      },
+      start_url: { url },
+      environment: { service_workers: policy },
+      actions:
+        actions.length === 0
+          ? [
+              {
+                step_id: "settle",
+                action: "wait_for_timeout",
+                duration_ms: 1,
+              },
+            ]
+          : actions,
+      capture: { events: [], after_each_step: ["dom"], at_end: ["dom"] },
+    });
+    const scenarioFor = (...request) =>
+      browserScenarioSchema.parse(scenarioInputFor(...request));
     const assertRestored = async () => {
       assert.equal(page.isClosed(), false);
       assert.equal(
@@ -172,7 +174,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
 
     // A fresh attached origin blocks registration, then restores both the
     // current document and future documents when its transport disconnects.
-    const clean = scenarioFor(`${first.origin}/register`, [
+    const cleanInput = scenarioInputFor(`${first.origin}/register`, [
       {
         step_id: "registration-rejected",
         action: "wait_for",
@@ -180,9 +182,10 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
         state: "visible",
       },
     ]);
+    const clean = browserScenarioSchema.parse(cleanInput);
     let cleanCapture;
     try {
-      cleanCapture = (await runScenarioCli(clean)).normalized_result;
+      cleanCapture = (await runScenarioCli(cleanInput)).normalized_result;
     } catch (cause) {
       // Retain the original failure. One bounded replay navigates only this
       // verifier-owned target and exposes causes the CLI does not serialize.
