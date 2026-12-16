@@ -47,6 +47,7 @@ function run(overrides: Record<string, unknown> = {}) {
     conclusion: "success",
     path: ".github/workflows/ci.yml@main",
     event: "schedule",
+    run_attempt: 1,
     created_at: new Date(now - 120_000).toISOString(),
     head_sha: validSha,
     head_branch: "main",
@@ -227,6 +228,11 @@ const rejectedCandidates: Array<
       }),
   ],
   ["rerun without a verifiable start", artifact, () => run({ run_attempt: 2 })],
+  [
+    "receipt without a verified producer attempt",
+    artifact,
+    () => run({ run_attempt: undefined }),
+  ],
   ["failed run", artifact, () => run({ conclusion: "failure" })],
   [
     "old producer rerun with a fresh artifact",

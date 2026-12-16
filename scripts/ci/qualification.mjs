@@ -136,7 +136,7 @@ function admit() {
         }
         // A rerun keeps the run ID, so an older attempt may have left a receipt.
         const uploaded = parseGitHubTimestamp(artifact.created_at);
-        const attempt = run.run_attempt === undefined ? 1 : run.run_attempt;
+        const attempt = run.run_attempt;
         if (
           !isGitHubId(attempt) ||
           !(uploaded >= parseGitHubTimestamp(run.created_at)) ||
