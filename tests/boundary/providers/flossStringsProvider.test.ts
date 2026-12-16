@@ -22,11 +22,6 @@ import { testWaitDeadline } from "../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/**
- * The stand-in's PID within the test deadline. When `running` is given, an
- * inspection that settles before the stand-in publishes its PID fails the
- * wait with that result instead of waiting out the deadline.
- */
 const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
   const published = waitForTestPidFile(`${args}.pid`, testWaitDeadline());
   if (running === undefined) return published;
@@ -231,7 +226,6 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
     expect(result.error.userMessage).toContain(
       "supports the following formats",
     );
-    // The private snapshot path is replaced by the caller's path.
     expect(result.error.userMessage).toContain(sample);
   });
 
@@ -251,7 +245,6 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
     const result = await service.inspect({ path: sample });
     expect(!result.ok && result.error._tag).toBe("AnalysisOutputError");
     if (result.ok) return;
-    // The refused document stays in the failure's captured stdout.
     expect(result.error.capturedOutput).toMatchObject({
       stdout: "this is not json\n",
       stdout_bytes: Buffer.byteLength("this is not json\n"),
@@ -283,7 +276,6 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       expect(result.error.cleanupIncomplete).toBe(false);
       await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
     } finally {
-      // Stop and join the run even when the wait or an assertion failed.
       controller.abort();
       await pending;
       await service.close();
@@ -334,7 +326,6 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       );
       await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
     } finally {
-      // Closing retries any cleanup the run retained.
       await service.close();
     }
   });

@@ -10,11 +10,6 @@ import { FLOSS_STRING_TYPES } from "../domain/floss/flossStrings.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * The parts of FLOSS's JSON result document (`floss -j`, FLOSS 2.1 and later)
- * this tool reports. Unknown fields are ignored so newer FLOSS releases that
- * add fields keep parsing; a document without these fields is refused.
- */
 const count = z.int().nonnegative();
 const optionalCount = count.nullish();
 const optionalText = z.string().nullish();
@@ -74,7 +69,6 @@ const resultDocument = z.object({
   }),
 });
 
-/** What one FLOSS result document reports, with strings bounded overall. */
 export interface FlossParsedResult {
   readonly run: FlossRun;
   readonly classes: readonly FlossStringClass[];
@@ -148,9 +142,6 @@ const appendBounded = <Entry>(
 ): CollectedClassStrings | undefined => {
   if (source === undefined || source === null) return undefined;
   const limit = Math.min(source.length, room);
-  // Construct and append one row at a time: only rows within the remaining
-  // maxStrings budget are allocated, and pushing individually avoids the
-  // engine's argument limit on large classes.
   for (let index = 0; index < limit; index += 1) {
     const entry = source[index];
     if (entry !== undefined) listed.push(toRow(entry));
@@ -158,10 +149,6 @@ const appendBounded = <Entry>(
   return { count: source.length, listed: limit };
 };
 
-/**
- * Count the strings FLOSS listed for one class and append at most `room` rows,
- * or return undefined when FLOSS omitted that class's result array.
- */
 const collectClassStrings = (
   document: ResultDocument,
   type: FlossStringType,
@@ -193,15 +180,6 @@ const runtime = (
   type: FlossStringType,
 ): number | null => value(document.metadata.runtime?.[`${type}_strings`]);
 
-/**
- * Parse FLOSS's JSON result document. Requested classes are listed in
- * `FLOSS_STRING_TYPES` order; at most `maxStrings` strings are listed across
- * them and the rest are counted. A class FLOSS did not enable is reported as
- * not examined rather than as zero strings, and a requested class FLOSS
- * enabled without a result array refuses the document instead of reading as
- * zero strings. A class the caller did not request is not counted, so it is
- * not reported even if FLOSS ran it.
- */
 export const parseFlossResult = (
   stdout: string,
   requested: readonly FlossStringType[],

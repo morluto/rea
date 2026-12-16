@@ -8,7 +8,6 @@ const seed = (name: keyof typeof FLOSS_SETTING_BOUNDS) =>
     "must be a positive decimal integer",
   );
 
-/** Launch seeds of the floss settings, parsed by the shared configuration owner. */
 export const FLOSS_SETTING_SEEDS = {
   REA_FLOSS_COMMAND_TIMEOUT_MS: seed("command_timeout_ms"),
   REA_FLOSS_MAX_OUTPUT_BYTES: seed("max_output_bytes"),

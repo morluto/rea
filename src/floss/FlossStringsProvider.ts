@@ -90,15 +90,12 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 const OPERATION = INSPECT_FLOSS_STRINGS_OPERATION;
 const PROVIDER_ID = FLOSS_PROVIDER_IDENTITY.id;
-/** Names the admission whose byte limit refused the selected file. */
 const FLOSS_SCAN_FORMAT = "floss-scan";
 
-/** Starts the floss process under owned supervision; tests substitute one. */
 export type FlossLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
-/** The executable to launch, or why the configured command cannot be used. */
 export type FlossCommandSelection = () => Result<string, AnalysisError>;
 
 export interface FlossStringsProviderOptions {
@@ -112,21 +109,10 @@ export interface FlossStringsProviderOptions {
   readonly openSnapshotFile?: (path: string) => Promise<FileHandle>;
 }
 
-/** The analyzed file's identity once its staging pass completes. */
 interface CompletedAdmittedFiles {
   target: CompletedFileIdentity | undefined;
 }
 
-/**
- * The argv FLOSS receives: JSON output, the minimum length and format, the
- * selected classes, then `--` so the snapshot path is never read as a class.
- * Every path is absolute, so none parses as an option.
- *
- * Without `--large-file` (FLOSS 2.1 and later), FLOSS refuses stack, tight and
- * decoded strings for files over 16 MiB. REA's `max_file_bytes` already admits
- * the file and `command_timeout_ms` bounds the run, so FLOSS's own size guard
- * is lifted rather than duplicated as a second, unnamed limit.
- */
 const flossArguments = (
   input: InspectFlossStringsInput,
   target: StagedSnapshotFile,
@@ -142,25 +128,15 @@ const flossArguments = (
   target.snapshotPath,
 ];
 
-/**
- * FLOSS's `main` returns -1 (exit 255 on POSIX, 0xFFFFFFFF on Windows) after
- * logging why it stopped. It refuses the selected bytes with one of these
- * WorkspaceLoadError messages from `floss/main.py`: the file is not PE or ELF
- * and no shellcode format was given, or vivisect has no loader for it. An
- * uncaught vivisect or emulator exception exits 1 with a traceback and stays
- * a provider failure, whatever its text says.
- */
 const FLOSS_REFUSAL_EXIT_CODES: ReadonlySet<number> = new Set([
   255, -1, 0xffff_ffff,
 ]);
 const FLOSS_FILE_REFUSAL =
   /\bfailed to analyze sample: (?:FLOSS currently supports the following formats for string decoding and stackstrings\b|unsupported file type for vivisect workspace\b)/u;
 
-/** Replace the internal snapshot path with the caller's selected path in FLOSS text. */
 const restoreCallerPath = (text: string, target: StagedSnapshotFile): string =>
   text.replaceAll(target.snapshotPath, target.callerPath);
 
-/** The last lines FLOSS wrote to stderr, which state why it stopped. */
 const stderrReason = (stderr: string, target: StagedSnapshotFile): string => {
   const lines = stderr
     .split(/\r?\n/u)
@@ -169,11 +145,6 @@ const stderrReason = (stderr: string, target: StagedSnapshotFile): string => {
   return restoreCallerPath(lines.slice(-5).join(" "), target);
 };
 
-/**
- * On Windows, the child runs from the snapshot path's root. A drive-relative
- * rooted path such as `\\sample` would resolve against REA's current drive
- * when checked, so Windows paths must be drive-qualified or UNC.
- */
 const pathInputRefusal = (
   input: InspectFlossStringsInput,
   platform: NodeJS.Platform,
@@ -199,7 +170,6 @@ const pathInputRefusal = (
   );
 };
 
-/** A file FLOSS refused to analyze is the caller's selection. */
 const fileRefusal = (
   detail: string,
   details: AnalysisErrorOptions,
@@ -222,7 +192,6 @@ const fileRefusal = (
     ],
   );
 
-/** What one floss outcome means; owner-observed facts are shared. */
 const flossOutcomeContext = (
   input: InspectFlossStringsInput,
   target: StagedSnapshotFile,
@@ -340,11 +309,6 @@ const limitations = (
     : []),
 ];
 
-/**
- * The supervisor does not capture stdout when a sink consumes it, so a run
- * whose document is refused reports the bytes the sink received, which
- * `max_output_bytes` already bounds.
- */
 const sinkCapturedOutput = (
   snapshot: ProviderProcessSnapshot,
   stdout: OwnedCommandStdoutBytes,
@@ -357,14 +321,12 @@ const sinkCapturedOutput = (
   };
 };
 
-/** Runs the caller-selected floss command against one stable local file. */
 export class FlossStringsProvider implements FlossStringsPort {
   readonly identity = FLOSS_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   constructor(readonly options: FlossStringsProviderOptions) {}
 
-  /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
     return closeArtifactScope(
       this.#resources,
@@ -479,10 +441,7 @@ export class FlossStringsProvider implements FlossStringsPort {
             completed,
           ),
         );
-      } catch {
-        // A snapshot that changed or could not be re-verified keeps only the
-        // analyzed file's hash on the primary failure.
-      }
+      } catch {}
     };
     let observed: FlossParsedResult | undefined;
     try {
@@ -498,7 +457,6 @@ export class FlossStringsProvider implements FlossStringsPort {
         },
       );
       observed = parsed;
-      // The snapshot must be unchanged before matches are bound to its digest.
       await assertStableArtifactState(
         target.snapshotPath,
         target.state,
@@ -553,7 +511,6 @@ export class FlossStringsProvider implements FlossStringsPort {
     };
     let snapshot: ProviderProcessSnapshot;
     try {
-      // Ownership preparation has its own deadline; it does not spend floss's.
       await prepareOwnedCommand(signal);
       snapshot = await runOwnedCommand(
         {
@@ -561,10 +518,6 @@ export class FlossStringsProvider implements FlossStringsPort {
           arguments: flossArguments(input, target),
           cwd: pathApi.parse(target.snapshotPath).root,
           runId: `rea-floss-${randomUUID()}`,
-          // pip installs floss as a Python entry script, so the process table
-          // shows the interpreter rather than the selected path. Match by
-          // process group and run identity only, as other interpreter-driven
-          // providers do; argv-prefix matching would refuse cleanup.
           expectedCommand: null,
           hostEnvironment: {
             ...snapshotEnvironment(this.options.environment, platform),

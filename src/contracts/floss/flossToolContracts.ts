@@ -6,7 +6,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Strings recovered by the caller-selected FLOSS command. */
 export const FLOSS_TOOL_CONTRACTS = [
   {
     name: "inspect_floss_strings",

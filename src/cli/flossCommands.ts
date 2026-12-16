@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Recover FLOSS strings for an operator-selected file, as over MCP. */
 export const registerFlossCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -24,7 +23,6 @@ export const registerFlossCommands = (
       callerPaths: ["path"],
       fields: {
         path: { description: "Local file to analyze" },
-        // --format is the global output flag, as for inspect-artifact.
         format: {
           name: "target-format",
           description:

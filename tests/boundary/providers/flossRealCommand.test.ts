@@ -18,7 +18,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 
-/** `name` from REA's override variable, else from PATH; undefined when absent. */
 const find = (name: string, override?: string): string | undefined => {
   if (process.platform === "win32") return undefined;
   const configured = override === undefined ? undefined : process.env[override];
@@ -32,7 +31,6 @@ const find = (name: string, override?: string): string | undefined => {
 };
 
 const command = find("floss", "REA_FLOSS_COMMAND");
-/** The PE lane builds its sample with MinGW, so it also needs the compiler. */
 const mingw = find("i686-w64-mingw32-gcc");
 const mingwNm = find("i686-w64-mingw32-nm");
 const peSkipReason =
@@ -47,17 +45,6 @@ const completeFlossEvidenceSchema = contractNamed(
   "inspect_floss_strings",
 ).outputSchema.safeExtend({ normalized_result: flossStringsSchema });
 
-/**
- * Authored 32-bit shellcode with one function that builds "ReaStackStr!" on
- * its stack, four bytes per `mov dword [ebp-x], imm32`, and passes it to a
- * second function. FLOSS's sc32 input format needs no compiler.
- *
- *   push ebp; mov ebp, esp; sub esp, 0x40
- *   mov dword [ebp-0x20], "ReaS"; [ebp-0x1c], "tack"; [ebp-0x18], "Str!"
- *   mov dword [ebp-0x14], 0; lea eax, [ebp-0x20]; push eax; call sink
- *   add esp, 4; leave; ret
- *   sink: ret
- */
 const STACK_STRING_SHELLCODE = Buffer.from(
   "5589e583ec40c745e052656153c745e47461636bc745e853747221c745ec000000008d45e050e80500000083c404c9c3c3",
   "hex",
@@ -67,12 +54,6 @@ const XOR_KEY = 0x5a;
 const DECODED = "ReaXorDecoded!";
 const STACK = "ReaStackString!";
 
-/**
- * A 32-bit Windows program with one function that assembles STACK byte by
- * byte on its stack and another that XOR-decodes DECODED from a global
- * buffer. Neither string is stored in the file. The repository commits no
- * binaries, so the lane compiles this source when it runs.
- */
 const PE_SOURCE = String.raw`#include <windows.h>
 
 static const unsigned char encoded[] = { ${[...Buffer.from(DECODED, "latin1")]
@@ -103,7 +84,6 @@ int main(void) {
 interface BuiltPe {
   readonly root: string;
   readonly path: string;
-  /** Virtual addresses of the producing functions, from the symbol table. */
   readonly decode: number;
   readonly stackString: number;
 }
@@ -128,7 +108,6 @@ const buildPe = async (): Promise<BuiltPe> => {
   };
 };
 
-/** Both recovered strings, each bound to the function FLOSS says produced it. */
 const expectRecoveredPeStrings = (report: FlossStrings, pe: BuiltPe) => {
   expect(report.artifact.path).toBe(pe.path);
   expect(report.classes).toEqual(
@@ -154,9 +133,6 @@ const expectRecoveredPeStrings = (report: FlossStrings, pe: BuiltPe) => {
   expect(report.coverage.status).toBe("complete");
 };
 
-// Runs only where FLOSS is installed. The stand-in tests cover argv, parsing
-// and failure classification; this lane checks that the installed command
-// recovers known strings and that its result document parses.
 it.skipIf(command === undefined)(
   command === undefined
     ? "recovers a stack string with installed floss (skipped: set REA_FLOSS_COMMAND or put floss on PATH)"
@@ -196,8 +172,6 @@ it.skipIf(command === undefined)(
   },
 );
 
-// FLOSS refuses stack, tight and decoded strings for files over 16 MiB unless
-// `--large-file` is passed; REA's own max_file_bytes admits this file.
 it.skipIf(command === undefined)(
   command === undefined
     ? "recovers a stack string from a file over FLOSS's 16 MiB guard (skipped: set REA_FLOSS_COMMAND or put floss on PATH)"

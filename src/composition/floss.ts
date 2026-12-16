@@ -21,11 +21,6 @@ const FLOSS_COMMAND: ProviderCommandIdentity = {
   remediation: FLOSS_COMMAND_REMEDIATION,
 };
 
-/**
- * Compose caller-supplied floss analysis. Construction performs no lookup,
- * acquisition or target I/O; the command is resolved when a run starts,
- * before any selected file is read.
- */
 export const createFlossStringsService = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   settings?: AnalysisSettingsReader,

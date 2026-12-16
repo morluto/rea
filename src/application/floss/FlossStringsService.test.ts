@@ -122,10 +122,8 @@ it("refuses a report whose path, classes or coverage differ from the request", a
     }).port,
     {},
   );
-  // An unexamined requested class must make coverage partial.
   const wrong = await hidden.inspect(INPUT);
   expect(!wrong.ok && wrong.error._tag).toBe("AnalysisOutputError");
-  // Every reported class must be a requested one.
   const extra = await new FlossStringsService(
     provider({
       ...observed,

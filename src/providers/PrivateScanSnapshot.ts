@@ -23,17 +23,14 @@ import {
   runtimeControlCapabilityError,
 } from "../domain/runtimeControlUnavailableError.js";
 
-/** The private root a scan stages its inputs under. */
 export type PrivateScanRoot = Pick<PrivateRuntimeRoot, "path" | "close">;
 
-/** One selected file's completed digest and byte count before later failures. */
 export interface CompletedFileIdentity {
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
 }
 
-/** One selected file staged into the private snapshot with its hashed identity. */
 export interface StagedSnapshotFile {
   readonly callerPath: string;
   readonly snapshotPath: string;
@@ -42,11 +39,9 @@ export interface StagedSnapshotFile {
   readonly state: BigIntStats;
 }
 
-/** The provider that owns one scan's private snapshot, and its test seams. */
 export interface PrivateScanOwner {
   readonly providerId: string;
   readonly operation: string;
-  /** Prefix of the private runtime root directory name. */
   readonly prefix: string;
   readonly platform: NodeJS.Platform;
   readonly createRuntime?: (() => Promise<PrivateScanRoot>) | undefined;
@@ -55,10 +50,6 @@ export interface PrivateScanOwner {
     | undefined;
 }
 
-/**
- * Per-scan cleanup owner: closes child file handles and any retained command
- * before removing the private snapshot root, and retries in that order.
- */
 export class PrivateScanSnapshot {
   readonly files = new ArtifactResourceScope();
   #rootClosed = false;
@@ -117,11 +108,6 @@ const createScanRoot = async (
   }
 };
 
-/**
- * Stream one stable caller file into the snapshot while hashing it. The
- * identity is reported as soon as the source read completes, even when a later
- * stability check fails.
- */
 export const stageSnapshotFile = async (
   owner: PrivateScanOwner,
   snapshot: PrivateScanSnapshot,
@@ -132,7 +118,6 @@ export const stageSnapshotFile = async (
   },
   signal: AbortSignal | undefined,
   options?: {
-    /** Sees every byte staged, unchanged, in order. */
     readonly observe?: (chunk: Buffer) => void;
     readonly onIdentity?: (identity: CompletedFileIdentity) => void;
   },
@@ -211,14 +196,6 @@ export const stageSnapshotFile = async (
   );
 };
 
-/**
- * Run `work` in a fresh private snapshot owned by `resources`, then remove the
- * snapshot. The root is never removed while child handles or the child
- * process remain open: the ordered per-scan owner is retained so a later close
- * retries child cleanup first and root removal second. A cleanup failure is
- * composed with the work's own failure, and a completed result is kept as the
- * partial observation of a cleanup or cancellation failure.
- */
 export const scanInPrivateSnapshot = async <
   T extends AnalysisPartialObservation,
 >(

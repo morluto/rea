@@ -8,11 +8,6 @@ import {
 } from "../../../src/floss/FlossStringsProvider.js";
 import { ok } from "../../../src/domain/result.js";
 
-/**
- * A FLOSS result document. Static strings are present but disabled, as FLOSS
- * reports them when `--only` leaves them out; tight strings are enabled and
- * empty.
- */
 export const FLOSS_STUB_DOCUMENT = {
   metadata: {
     file_path: "sample.exe",
@@ -76,10 +71,6 @@ export const FLOSS_STUB_DOCUMENT = {
   },
 };
 
-/**
- * A FLOSS stand-in. FLOSS_STUB_MODE selects the behavior; the last argument
- * is the analyzed path. FLOSS_STUB_ARGS, when set, records argv and cwd.
- */
 export const FLOSS_STUB = String.raw`
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -123,7 +114,6 @@ export const FLOSS_STUB_SAMPLE = Buffer.from(
   "latin1",
 );
 
-/** Write the stand-in as an executable node script named `floss-stub.cjs`. */
 export const writeFlossStub = async (root: string): Promise<string> => {
   const command = join(root, "floss-stub.cjs");
   await writeFile(command, `#!${process.execPath}\n${FLOSS_STUB}`, {
@@ -132,10 +122,6 @@ export const writeFlossStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/**
- * A service whose provider runs `command` through the production launcher.
- * The stand-in runs under node, like a pip-installed floss under Python.
- */
 export const flossStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,

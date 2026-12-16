@@ -82,8 +82,6 @@ describe("parseFlossResult", () => {
       },
     ]);
     expect(parsed.value.totalStrings).toBe(3);
-    // FLOSS ran static and tight strings too, but REA did not count them, so
-    // they are not reported as examined with zero strings.
     expect(parsed.value.classes.map((entry) => entry.type)).toEqual([
       "stack",
       "decoded",
