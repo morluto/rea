@@ -1464,3 +1464,19 @@ it("keeps legacy imported client paths unresolved when only their origin is know
     result?.promotedCalls.map((call) => call.resolvedValue).sort(),
   ).toEqual(["/rest/v1/items", "/rest/v1/rpc/ping"]);
 });
+
+it("keeps the endpoint and distinct payload keys for a generated bulk insert", () => {
+  const rows = "{id:1},".repeat(135_000);
+  const found = sdkEndpoints(`
+    import {createClient} from "@supabase/supabase-js";
+    const client = createClient("https://proj123.supabase.co", "public");
+    await client.from("items").insert([${rows}{title:"last"}]);
+  `);
+  expect(found).toContainEqual(
+    expect.objectContaining({
+      method: "POST",
+      target_name: "items",
+      argument_keys: ["id", "title"],
+    }),
+  );
+});
