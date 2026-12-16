@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { bufferByteSource } from "../domain/byteSource.js";
-import { ByteSourceZipReader } from "./ByteSourceZipReader.js";
+import { RandomAccessZipReader } from "./RandomAccessZipReader.js";
 
 it("keeps ZIP source EOF clamping distinct from an out-of-range offset", async () => {
-  const reader = new ByteSourceZipReader(
+  const reader = new RandomAccessZipReader(
     bufferByteSource(Buffer.from([1, 2, 3, 4])),
     "/sample.zip",
   );
@@ -20,7 +20,7 @@ it("keeps ZIP source EOF clamping distinct from an out-of-range offset", async (
 });
 
 it("keeps a short admitted source read as an integrity failure", async () => {
-  const reader = new ByteSourceZipReader(
+  const reader = new RandomAccessZipReader(
     { size: 4, readRange: async () => Buffer.from([1]) },
     "/sample.zip",
   );

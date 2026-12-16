@@ -45,7 +45,7 @@ import { parseNugetNupkg } from "../nuget/NugetNupkgParser.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
-  ByteSourceZipReader,
+  RandomAccessZipReader,
   Zip64TailReader,
   isZipFileEntry,
   readBoundedZipMember,
@@ -668,7 +668,9 @@ const parseSetup = async (
   );
   const payloadSha256 = await sha256Of(bundle, context.signal);
   const reader = new ZipReader(
-    new Zip64TailReader(new ByteSourceZipReader(bundle, context.artifact.path)),
+    new Zip64TailReader(
+      new RandomAccessZipReader(bundle, context.artifact.path),
+    ),
     ZIP_READER_OPTIONS,
   );
   try {

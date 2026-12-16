@@ -176,7 +176,6 @@ export {
   targetDigestChangedFailure,
   withArtifactTargetIdentity,
 } from "./withArtifactTargetIdentity.js";
-export { ByteSourceZipReader } from "./ByteSourceZipReader.js";
 export {
   isZipFileEntry,
   readBoundedZipMember,
