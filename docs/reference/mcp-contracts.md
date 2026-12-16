@@ -109,6 +109,11 @@ selection. The compact input schema can omit nested shapes and parameter
 descriptions. Refreshing the catalog does not restore those missing shapes; do
 not invent selectors from an opaque object declaration.
 
+For repeated pages from an Evidence bundle, call `import_evidence_bundle` once
+with its `path` if the whole bundle belongs in the current MCP investigation.
+Then page the same `evidence_id` with `source.kind: "retained-evidence"`. Each
+`evidence-file` call reads and authenticates the bundle again.
+
 Text pages use UTF-16 code units; row pages count the selected retained
 collection. Source coverage and retained-page coverage remain distinct. A
 source's null or unavailable collection stays unknown, while an exhausted
