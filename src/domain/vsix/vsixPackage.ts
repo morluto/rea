@@ -1,4 +1,3 @@
-import { zipLogicalPath as vsixPackageLogicalPath } from "../zipLogicalPath.js";
 import {
   parameterBudgetLimitFor,
   parameterBudgetSchema,
@@ -10,6 +9,7 @@ import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { zipLogicalPath } from "../zipLogicalPath.js";
 
 /** Format identity for typed VS Code extension package parse failures. */
 export const VSIX_PACKAGE_FORMAT = "vsix-package";
@@ -95,7 +95,7 @@ export const isVsixInterestingMemberKind = (
 
 /** True when a ZIP name leaves the package root or is an absolute path. */
 export const vsixPackagePathTraverses = (name: string): boolean => {
-  const logical = vsixPackageLogicalPath(name);
+  const logical = zipLogicalPath(name);
   if (logical.startsWith("/") || /^[a-zA-Z]:(?:\/|$)/u.test(logical))
     return true;
   return logical.split("/").includes("..");
@@ -108,7 +108,7 @@ const fileName = (logical: string): string => {
 
 /** Folder and suffix conventions for one ZIP member name. */
 export const vsixPackagePathKind = (name: string): VsixMemberKind => {
-  const logical = vsixPackageLogicalPath(name);
+  const logical = zipLogicalPath(name);
   const lower = logical.toLowerCase();
   if (lower === "[content_types].xml") return "content_types";
   if (lower === "extension.vsixmanifest") return "vsixmanifest";
