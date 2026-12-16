@@ -151,7 +151,9 @@ it("stops delivering queued frames in the same chunk once onmessage closes the t
       },
     }),
   );
+  expect(owned.pid).toBeNull();
   await owned.start();
+  expect(owned.pid).toBe(child.pid);
   let closeNotifications = 0;
   const seenIds: unknown[] = [];
   owned.onclose = () => {
@@ -171,6 +173,7 @@ it("stops delivering queued frames in the same chunk once onmessage closes the t
   cleanupFails = false;
   await expect(owned.close()).resolves.toBeUndefined();
   expect(closeNotifications).toBe(1);
+  expect(owned.pid).toBe(child.pid);
 });
 
 it.each([
