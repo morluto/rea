@@ -1151,13 +1151,13 @@ jobs:
           REA_READINESS_REPORT_PATH: readiness-report.json
         run: |
           set -o pipefail
-          npm run verify:readiness | tee readiness-summary.json
+          npm run verify:readiness | tee readiness.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: reconstruction-readiness
           path: |
-            readiness-summary.json
+            readiness.log
             readiness-report.json
           if-no-files-found: error
           retention-days: 30
