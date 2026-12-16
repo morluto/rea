@@ -37,10 +37,10 @@ import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "./ArtifactClassificationPr
 import { PyInstallerPyzStore } from "./pyinstaller/PyInstallerPyzStore.js";
 import { pyInstallerMemberStream } from "./pyinstaller/PyInstallerMemberStream.js";
 import {
-  carchiveMemberGaps,
   observePyInstallerCookie,
   readCArchiveToc,
   type CArchiveEntry,
+  type CArchiveToc,
   type PyInstallerCookie,
 } from "./pyinstaller/CArchiveLayout.js";
 import {
@@ -391,7 +391,12 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     const cookie =
       this.#admission?.cookie ?? (await this.#cookie(handle, size, signal));
     state.budget = artifactExpansionBudgetBytes(cookie.packageLength);
-    const toc = await this.#toc(handle, cookie, size, signal);
+    const { entries: toc, gaps } = await this.#toc(
+      handle,
+      cookie,
+      size,
+      signal,
+    );
     for (const entry of toc) {
       this.#charge(state, entry.uncompressedSize);
       this.#reserveMetadata(state, { ...entry }, false);
@@ -423,7 +428,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
       if (image.archive.kind === "opaque") opaqueImages++;
     // Member offsets are archive-relative, so the account's offsets are
     // rebased onto the archive start the entries themselves are reported at.
-    const gaps = carchiveMemberGaps(toc, cookie.tocOffset);
     const limitations = [
       ...(opaqueImages === 0
         ? []
@@ -498,7 +502,7 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     cookie: PyInstallerCookie,
     fileSize: number,
     signal?: AbortSignal,
-  ): Promise<readonly CArchiveEntry[]> {
+  ): Promise<CArchiveToc> {
     const toc = await readCArchiveToc(handle, cookie, signal, fileSize);
     if (!toc.ok) throw failure(toc.error);
     return toc.value;
