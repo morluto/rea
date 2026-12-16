@@ -286,6 +286,8 @@
 
 - Trace arm64 dylib loads using the process platform. When platform metadata is missing and the supported slice rankings disagree, report the load as undetermined. [#11839](https://github.com/morluto/rea/pull/11839). Thanks @djrk935.
 
+- Resolve Apple dylib dependencies through symlink targets with many path segments. [#19827](https://github.com/morluto/rea/pull/19827). Thanks @ShuaixinHuang01.
+
 - Reject invalid file ranges before slicing a cached prefix, using the same validation as direct reads. [#19431](https://github.com/morluto/rea/pull/19431). Thanks @ShuaixinHuang.
 
 - Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
