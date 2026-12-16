@@ -445,3 +445,32 @@ it.each([20, 100])(
     expect(input.artifacts).not.toContain(id);
   },
 );
+
+it.each([
+  { duplicateName: "Other checks", mainIds: [20], matchedRun: 20 },
+  { duplicateName: "Static checks", mainIds: [20, 21], matchedRun: 21 },
+])(
+  "keeps usable main evidence when $duplicateName is ambiguous",
+  async ({ duplicateName, mainIds, matchedRun }) => {
+    const input = fixture(mainIds, 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      if (Number(args[1]) !== 20) return jobs;
+      const duplicates = jobs.map((job) => ({
+        ...job,
+        name: duplicateName,
+        conclusion: "success",
+      }));
+      return duplicateName === "Static checks"
+        ? [...jobs, ...duplicates]
+        : [...jobs, ...duplicates, ...duplicates];
+    };
+
+    const result = await report(input);
+    expect(result.failures).toMatchObject([
+      { runId: 100, classification: "matching-main-diagnostics" },
+    ]);
+    expect(input.artifacts).toEqual([100, matchedRun]);
+  },
+);
