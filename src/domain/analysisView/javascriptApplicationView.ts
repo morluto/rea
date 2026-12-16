@@ -151,10 +151,12 @@ type ModulePageRequest = {
 const paginateModuleEntries = (
   iterable: Iterable<ModuleEntry>,
   view: ModulePageRequest,
+  sources?: ReadonlySet<string>,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const entries: ModuleEntry[] = [];
   let total = 0;
   for (const entry of iterable) {
+    if (sources !== undefined && !sources.has(entry.node.node_id)) continue;
     if (view.where?.kind !== undefined && entry.node.kind !== view.where.kind)
       continue;
     const selectedPath = view.where?.path;
@@ -182,6 +184,17 @@ const modulePage = (
   view: ModulePageRequest,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const index = getModuleIndex(analysis);
+  const target = view.where?.imports_node_id;
+  if (target !== undefined) {
+    // Only retained direct edges count. Multiple imported bindings from the
+    // same module must occupy one row, even across page boundaries.
+    const sources = new Set<string>();
+    for (const edge of analysis.graph.edges)
+      if (edge.relation === "imports" && edge.target_node_id === target)
+        sources.add(edge.source_node_id);
+    const entries = index?.moduleEntries ?? moduleEntries(analysis.graph.nodes);
+    return paginateModuleEntries(entries, view, sources);
+  }
   if (index === undefined)
     return paginateModuleEntries(moduleEntries(analysis.graph.nodes), view);
   const selectedKind = view.where?.kind;
