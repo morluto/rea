@@ -1435,20 +1435,16 @@ it.each([
       ["archive/constants/0", Buffer.alloc(24)],
       ["archive/constants/1", Buffer.alloc(8)],
     ],
-    coverage: "partial",
-    limitations: 1,
   },
   {
     case: "is the empty tuple torch.jit.save writes without constant tensors",
     constants: [
       ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
     ],
-    coverage: "complete",
-    limitations: 0,
   },
 ] as const)(
-  "reports $coverage tensor coverage when a TorchScript constants.pkl $case",
-  async ({ constants, coverage, limitations }) => {
+  "keeps data tensors available at the data opcode budget when constants.pkl $case",
+  async ({ constants }) => {
     const members = [
       ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
       ["archive/data/0", Buffer.alloc(24)],
@@ -1460,19 +1456,22 @@ it.each([
       storage_sizes: "complete",
       tensor_ranges: "complete",
     });
-    const report = await inspected(storedZip([...members, ...constants]));
+    const opcodeBudget = control.pickle?.streams[0]?.opcode_count;
+    if (opcodeBudget === undefined)
+      throw new Error("Missing data pickle facts");
+    const report = await inspected(storedZip([...members, ...constants]), {
+      max_pickle_opcodes: opcodeBudget,
+    });
     expect(report.tensors.map((row) => row.name)).toEqual(
       control.tensors.map((row) => row.name),
     );
     expect(report.coverage).toMatchObject({
-      storage_sizes: coverage,
-      tensor_ranges: coverage,
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
     });
-    expect(
-      report.limitations.filter((text) =>
-        text.includes("archive/constants.pkl"),
-      ),
-    ).toHaveLength(limitations);
+    expect(report.limitations).toContain(
+      "REA skipped archive/constants.pkl. Tensor and storage coverage excludes that stream.",
+    );
   },
 );
 
