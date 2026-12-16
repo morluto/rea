@@ -49,11 +49,11 @@ export const estimateJsonStorage = (
         serializedCharacters += jsonStringCodeUnits(item);
     } else if (Array.isArray(item)) {
       valueBytes += 128 + item.length * 16;
-      serializedCharacters += 2 + Math.max(0, item.length - 1);
+      if (serialized) serializedCharacters += 2 + Math.max(0, item.length - 1);
       if (item.length > 0) stack.push({ kind: "array", value: item, index: 0 });
     } else if (typeof item === "object" && item !== null) {
       valueBytes += 128;
-      serializedCharacters += 2;
+      if (serialized) serializedCharacters += 2;
       const keys = Object.keys(item);
       if (keys.length > 0)
         stack.push({
@@ -64,14 +64,15 @@ export const estimateJsonStorage = (
         });
     } else {
       valueBytes += 16;
-      serializedCharacters +=
-        typeof item === "number"
-          ? String(item).length
-          : item === true
-            ? 4
-            : item === false
-              ? 5
-              : 4;
+      if (serialized)
+        serializedCharacters +=
+          typeof item === "number"
+            ? String(item).length
+            : item === true
+              ? 4
+              : item === false
+                ? 5
+                : 4;
     }
   };
   visit(value);

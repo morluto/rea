@@ -20,6 +20,24 @@ it("stops a bounded representation scan before visiting an over-budget tail", ()
   });
   expect(measured.valueBytes).toBeGreaterThan(512);
 });
+it("measures storage without sizing serialized text when disabled", () => {
+  const value = [{ a: [1, 2] }, ['a"é\ud800', { "\t": true }], { c: [] }];
+  expect(estimateJsonStorage(value)).toEqual({
+    valueBytes: 1326,
+    serializedUtf16Bytes: JSON.stringify(value).length * 2,
+  });
+  expect(estimateJsonStorage(value, { includeSerialized: false })).toEqual({
+    valueBytes: 1326,
+    serializedUtf16Bytes: 0,
+  });
+  expect(
+    estimateJsonStorage(value, {
+      maximumValueBytes: 562,
+      includeSerialized: false,
+    }),
+  ).toEqual({ valueBytes: 722, serializedUtf16Bytes: 0 });
+});
+
 it("checks escaped complete JSON against serialization capacity independently of heap", () => {
   const value = {
     normalized_result: { wat: '\0"\\😀'.repeat(30), imports: ["\0"] },
