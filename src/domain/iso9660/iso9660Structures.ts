@@ -20,7 +20,7 @@ import {
  * volume descriptor parser. Both-endian fields are decoded from both halves
  * and must agree, except a directory record's data length, whose
  * little-endian half is used and whose disagreeing big-endian copy is kept.
- * Rock Ridge (SUSP) system-use fields are not decoded.
+ * System Use bytes remain available to the selected tree's name reader.
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
@@ -117,6 +117,7 @@ export interface Iso9660DirectoryRecord {
   readonly interleaveGapSize: number;
   readonly volumeSequenceNumber: number;
   readonly identifier: Buffer;
+  readonly systemUse?: Buffer;
 }
 
 export type Iso9660ExtentLayout = "contiguous" | "fragmented" | "interleaved";
@@ -305,6 +306,7 @@ export const iso9660DirectoryRecordAt = (
       base + at + 1,
       "extended_attribute_length",
     );
+  const systemUseStart = identifierEnd + (padded ? 1 : 0);
   const dataLength = bothEndianHalves(bytes, at + 10, 4);
   return {
     offset: base + at,
@@ -323,6 +325,9 @@ export const iso9660DirectoryRecordAt = (
       base,
       "volume_sequence_number",
     ),
+    ...(systemUseStart < at + length
+      ? { systemUse: bytes.subarray(systemUseStart, at + length) }
+      : {}),
     identifier: Buffer.from(
       bytes.subarray(at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES, identifierEnd),
     ),
