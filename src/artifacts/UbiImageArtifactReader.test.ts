@@ -95,6 +95,78 @@ it("reports unknown inventory coverage when valid layout copies name different v
   expect(snapshot.coverage.status).toBe("unknown");
 });
 
+it.each([
+  ["erased", 0, 0, "complete"],
+  ["ignored", 0, 1, "complete"],
+  ["bad EC", 1, 0, "unknown"],
+  ["bad VID", 1, 0, "unknown"],
+] as const)(
+  "preserves the complete volume beside a PEB classified as %s",
+  async (kind, corruptPebCount, ignoredLebCount, status) => {
+    const records: UbiFixtureVolumeRecord[] = [
+      { id: 0, name: "rootfs", type: "static", reservedPebs: 1 },
+    ];
+    const kept = Buffer.from("kept");
+    const tail: UbiFixturePeb =
+      kind === "erased"
+        ? { kind: "erased" }
+        : {
+            kind: "leb",
+            volId: 7,
+            lnum: 0,
+            data: Buffer.from("unclassified"),
+            sqnum: 3n,
+            ...(kind === "bad EC" ? { ecCrc: 0 } : {}),
+            ...(kind === "bad VID" ? { vidCrc: 0 } : {}),
+          };
+    const path = await writeCarrier(
+      "skipped.ubi",
+      ubiImage([
+        ...ubiLayoutPebs(records),
+        {
+          kind: "leb",
+          volId: 0,
+          lnum: 0,
+          data: kept,
+          sqnum: 2n,
+          volType: "static",
+          usedEbs: 1,
+        },
+        tail,
+      ]),
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe(status);
+    expect(snapshot.occurrences[0]?.format_metadata).toMatchObject({
+      kind: "ubi-image",
+      corrupt_peb_count: corruptPebCount,
+      ignored_leb_count: ignoredLebCount,
+      volume_table_copies_agree: true,
+    });
+    expect(
+      snapshot.limitations.includes(UBI_IMAGE_LIMITATIONS.corruptPebs),
+    ).toBe(corruptPebCount > 0);
+    const reader = new UbiImageArtifactReader(path);
+    try {
+      const entries = await collectEntries(reader);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        path: "volumes/rootfs",
+        declaredSize: kept.length,
+        formatMetadata: {
+          extractable: true,
+          source_ranges: [{ lnum: 0, peb: 2, offset: 4224, length: 4 }],
+        },
+      });
+      expect((await buffer(await reader.open(entries[0]!))).equals(kept)).toBe(
+        true,
+      );
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("inventories the volume table and reassembled volumes", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("nand.ubi", twoVolumeUbiImage()),
