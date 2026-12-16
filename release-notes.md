@@ -126,6 +126,7 @@
 * **website:** tease re: machines above the homepage headline ([81eba7f](https://github.com/morluto/rea/commit/81eba7f779c7cf3373cbbc33e766f2978ab8c5c9))
 * **website:** translate the re: machines teaser ([e590125](https://github.com/morluto/rea/commit/e5901250c53716e1c28d3f8a575ebd89267aae1c))
 * **website:** use the v2 social preview under a new image URL ([#16796](https://github.com/morluto/rea/issues/16796)) ([785883b](https://github.com/morluto/rea/commit/785883b01d586b0b1f6fe4f3b75c9298d849824d))
+* **yara:** drive YARA-X yr when it is the available command ([#19531](https://github.com/morluto/rea/issues/19531)) ([fd273d0](https://github.com/morluto/rea/commit/fd273d08e8005d98952777b8b43ce10e2bef51ab))
 
 
 ### Bug Fixes
@@ -4134,6 +4135,7 @@
 
 ### Continuous Integration
 
+* add OpenSSF Scorecard analysis workflow ([#4920](https://github.com/morluto/rea/issues/4920)) ([62eb5c0](https://github.com/morluto/rea/commit/62eb5c088cf657197ed5c4b47f2433bbbbc1c70f))
 * **android:** check the real metadata bridge on native ARM and x64 hosts ([#19554](https://github.com/morluto/rea/issues/19554)) ([4343672](https://github.com/morluto/rea/commit/43436729ccc2b9205efb2731f289c01222431433))
 * **android:** qualify native arm64 CLI and MCP workflows on demand ([#19555](https://github.com/morluto/rea/issues/19555)) ([7e1a1d7](https://github.com/morluto/rea/commit/7e1a1d7ff00718a913a9ff7b89e08451b64b6d13))
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
