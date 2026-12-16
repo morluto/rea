@@ -76,8 +76,6 @@
 
 ### Fixes
 
-- Reduce per-member ZIP expansion accounting while preserving exact byte limits.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -228,6 +226,8 @@
 - Merge portable CI test reports on Linux ARM64 to reduce delays in publishing test diagnostics and timing history.
 
 - Cancel superseded native MCP registration runs for the same pull request.
+
+- Reduce per-member ZIP expansion accounting while preserving exact byte limits.
 
 - Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.
 
