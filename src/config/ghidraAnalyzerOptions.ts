@@ -1,3 +1,4 @@
+import { compareStrings as compareNames } from "../domain/compareStrings.js";
 import { z } from "zod";
 
 export const MAX_GHIDRA_ANALYZER_OPTIONS = 32;
@@ -50,9 +51,6 @@ const ghidraAnalyzerOptionsObjectSchema = z.record(
 );
 
 /** Sorted by analyzer, then option, so equal settings commit equal profiles. */
-const compareNames = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /**
  * Parse `REA_GHIDRA_ANALYZER_OPTIONS`, a JSON object keyed by exact Ghidra
  * analyzer name and then exact option name, for example
