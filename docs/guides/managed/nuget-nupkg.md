@@ -72,7 +72,9 @@ results are unknown.
 (backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,
 an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `native`, `analyzers`, `build`, `buildTransitive`, `buildMultiTargeting`,
-`content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
+`buildCrossTargeting`, `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or
+`unknown`). `buildCrossTargeting` is the deprecated folder name that NuGet still
+imports as multi-targeting build files, like `buildMultiTargeting`. `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
 properties `.psmdcp`. `nuspec` marks a `.nuspec` at the package root; NuGet
