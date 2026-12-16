@@ -66,6 +66,7 @@ const LIMITATIONS = [
 
 const MODULE_BITS = V8_CODE_CACHE_MODULE_BIT | V8_CODE_CACHE_LEGACY_MODULE_BIT;
 
+/** Printable ASCII and horizontal tab, the run alphabet of one observation. */
 const isPrintable = (byte: number): boolean =>
   (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 

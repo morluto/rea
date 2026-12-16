@@ -159,6 +159,7 @@ export function selectRecoveryRelease({
   };
 }
 
+/** Bind existing npm bytes to the original qualified archive, without rebuilding it. */
 export async function verifyRecoveryPackage({
   directory,
   sourceSha,

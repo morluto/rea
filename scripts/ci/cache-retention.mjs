@@ -21,6 +21,7 @@ const PREFIX_PATTERNS = [
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
 ];
 
+/** Reject prefixes that could match npm downloads or another platform. */
 function assertRetentionPrefix(prefix) {
   if (
     typeof prefix !== "string" ||

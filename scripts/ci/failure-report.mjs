@@ -270,6 +270,9 @@ async function compareCandidate({
   });
 }
 
+// Each verified main run/attempt owns its lazy jobs and parsed evidence for this
+// report only. Cache nulls and rejected reads too; retries cannot spend the budget
+// repeatedly on an immutable observation that was unavailable or invalid.
 function mainEvidenceLookup(repository, api, entry, run) {
   let jobs;
   const evidence = new Map();

@@ -130,6 +130,8 @@ function admit() {
         } catch {
           continue;
         }
+        // An old run can upload a new artifact when only its gate is rerun.
+        // Bound the original run age as well so retries cannot renew stale proof.
         if (
           isRecent(run.created_at, Date.now(), MAX_AGE_MS) &&
           run.id === artifact.workflow_run.id &&
