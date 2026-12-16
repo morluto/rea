@@ -25,7 +25,7 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-export const RUST_AUDITABLE_FORMAT_VERSIONS = [0, 1, 8] as const;
+export const RUST_AUDITABLE_FORMAT_VERSIONS = [0, 1, 2, 8] as const;
 export const DEFAULT_RUSTC_HASH_LIMIT = 64;
 
 const index = z.int().nonnegative();
