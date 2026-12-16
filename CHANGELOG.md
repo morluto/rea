@@ -84,6 +84,8 @@
 
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
+- Avoid repeated XML run lookups when drafting desktop text checks. [#19934](https://github.com/morluto/rea/pull/19934). Thanks @ShuaixinHuang01.
+
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).

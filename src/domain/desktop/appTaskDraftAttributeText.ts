@@ -166,18 +166,18 @@ export const textAttributes = (
 export const readsText =
   (checked: readonly { readonly element: string; readonly key: string }[]) =>
   (pointer: string, view: JsonValue | null): boolean => {
-    let run: JsonValue | undefined;
-    let resolved = false;
-    const attribute = attributeKeyOf(pointer);
+    // undefined defers the lookup. Null records that the pointer has no fact.
+    let attribute: string | null | undefined;
+    let runAttributes: Readonly<Record<string, JsonValue>> | null | undefined;
     for (const { element, key } of checked) {
       if (!pointer.startsWith(`${element}/`)) continue;
+      if (attribute === undefined) attribute = attributeKeyOf(pointer) ?? null;
       if (attribute === key) return true;
-      if (!resolved) {
-        run = resolvePointer(view, pointer, "xml");
-        resolved = true;
+      if (runAttributes === undefined) {
+        const run = resolvePointer(view, pointer, "xml");
+        runAttributes = isXmlElement(run) ? run.attributes : null;
       }
-      if (isXmlElement(run) && typeof run.attributes[key] === "string")
-        return true;
+      if (typeof runAttributes?.[key] === "string") return true;
     }
     return false;
   };
