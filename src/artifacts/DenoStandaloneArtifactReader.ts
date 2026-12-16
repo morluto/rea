@@ -210,7 +210,6 @@ const denoSectionCoverage = (
   sectionOffset: number,
   section: DenoParsedSection,
 ): ArtifactReaderTraversal => {
-  const vfs = section.vfsFileData;
   const limitations: string[] = [];
   if (section.vfs.listing === "unsupported")
     limitations.push(UNLISTED_VFS_LIMITATION);
@@ -218,15 +217,18 @@ const denoSectionCoverage = (
     limitations.push(
       `${String(section.npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(sectionOffset + section.npmSnapshot.sectionOffset)}, were not decoded and were not exposed as entries.`,
     );
-  const unaccounted = unaccountedBytes(
-    vfs.sectionOffset,
-    vfs.sectionOffset + vfs.length,
-    denoVfsMemberExtents(vfs.sectionOffset, section.vfs.members),
-  );
-  if (unaccounted.firstOffset !== null)
-    limitations.push(
-      `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(sectionOffset + unaccounted.firstOffset)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+  if (section.vfs.listing === "listed") {
+    const vfs = section.vfsFileData;
+    const unaccounted = unaccountedBytes(
+      vfs.sectionOffset,
+      vfs.sectionOffset + vfs.length,
+      denoVfsMemberExtents(vfs.sectionOffset, section.vfs.members),
     );
+    if (unaccounted.firstOffset !== null)
+      limitations.push(
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(sectionOffset + unaccounted.firstOffset)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+      );
+  }
   return {
     status: limitations.length === 0 ? "complete" : "unknown",
     limitations,

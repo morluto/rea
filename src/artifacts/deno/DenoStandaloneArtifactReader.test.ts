@@ -475,6 +475,9 @@ it("reports unknown coverage when the virtual filesystem cannot be listed", asyn
       expect.stringContaining("virtual filesystem could not be listed"),
     ]),
   );
+  expect(snapshot.limitations).not.toContainEqual(
+    expect.stringContaining("outside every Deno virtual filesystem member"),
+  );
 });
 
 /** Absolute start of the virtual filesystem file-data region. */
