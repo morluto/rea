@@ -80,7 +80,8 @@ export const parseDevicetree = (
         input.max_decoded_bytes,
       );
   };
-  const reservations: Devicetree["reservations"] = [];
+  const reservationFacts: { offset: number; address: bigint; size: bigint }[] =
+    [];
   let cursor = header.off_mem_rsvmap;
   for (;;) {
     if (cursor > reservationEnd - 16)
@@ -89,15 +90,26 @@ export const parseDevicetree = (
       size = reader.word(cursor + 8, 64);
     cursor += 16;
     if (address === 0n && size === 0n) break;
-    if (reservations.length >= input.max_properties)
+    if (reservationFacts.length >= input.max_properties)
       throw devicetreeLimitFailure("max_properties", input.max_properties);
     admit(128);
-    reservations.push({
-      offset: cursor - 16,
-      address: hexLiteral(address),
-      size: hexLiteral(size),
-    });
+    reservationFacts.push({ offset: cursor - 16, address, size });
   }
+  // DTSpec 5.3.2 forbids overlap. Sort a copy so reported rows keep file order.
+  let previousReservationEnd = 0n;
+  for (const { address, size } of reservationFacts.toSorted((left, right) =>
+    left.address < right.address ? -1 : left.address > right.address ? 1 : 0,
+  )) {
+    if (size === 0n) continue;
+    if (address < previousReservationEnd)
+      malformed("Overlapping FDT memory reservations");
+    previousReservationEnd = address + size;
+  }
+  const reservations = reservationFacts.map(({ offset, address, size }) => ({
+    offset,
+    address: hexLiteral(address),
+    size: hexLiteral(size),
+  }));
   const text = (
     start: number,
     stop: number,
