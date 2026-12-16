@@ -807,7 +807,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
             canonical, = [node.attrs["href"] for node in nodes if node.attrs.get("rel") == "canonical"]
             picker = next(node for node in nodes if node.attrs.get("data-language") == "zh-CN")
             alternate = next(node for node in nodes if node.attrs.get("hreflang") == "zh-CN")
-            # The filesystem may store the accented directory name decomposed.
             stored, = path.parent.parent.iterdir()
             suffix = stored.name.removeprefix("Notes #1?%23 ")
             self.assertIn(suffix, ("café", "cafe\u0301"))
