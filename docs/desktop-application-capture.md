@@ -133,9 +133,11 @@ Progress lines on stderr are JSON, `{"rea_progress": {"phase":
 once a checkpoint has been taken, the baseline, `stop` and `exit` included,
 with the paths walked, the paths changed since the checkpoint before, the
 files retained, and up to ten of the files (not folders) that changed,
-home-relative: those under a `--state-path` or absolute `--argument` first,
-then those the application held open, then those in its state directories,
-then the rest, and last caches (a folder whose name ends in `cache`, such as
+home-relative: those an application window's title has named so far first,
+then those a `--state-path` or absolute `--argument` names itself, then those
+the application held open, then those under a selected folder, then those in
+its state directories, then the rest, and last caches (a folder whose name
+ends in `cache`, such as
 `~/.cache`) and WebKit or Chromium storage, each by path, with a count of the
 rest. An application can rewrite dozens of cache files on a save, and KDE's
 holds its service cache open, so the saved document would otherwise fall past
