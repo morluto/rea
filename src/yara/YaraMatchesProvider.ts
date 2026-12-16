@@ -262,12 +262,15 @@ const restoreCallerPaths = (text: string, staged: StagedScanInputs): string => {
   let restored = text;
   for (const rule of staged.rules) {
     restored = restored
-      .replaceAll(`${RULE_NAMESPACE}:${rule.snapshotPath}`, rule.callerPath)
-      .replaceAll(rule.snapshotPath, rule.callerPath);
+      .replaceAll(
+        `${RULE_NAMESPACE}:${rule.snapshotPath}`,
+        () => rule.callerPath,
+      )
+      .replaceAll(rule.snapshotPath, () => rule.callerPath);
   }
   return restored.replaceAll(
     staged.target.snapshotPath,
-    staged.target.callerPath,
+    () => staged.target.callerPath,
   );
 };
 
