@@ -74,6 +74,8 @@
 
 ### Fixes
 
+- Apply the configured reply ceiling independently to Cutter bridge responses. [#17048](https://github.com/morluto/rea/pull/17048). Thanks @DeryFerd.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
