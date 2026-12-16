@@ -41,11 +41,13 @@ import type {
 } from "../domain/browserCaptureComparison.js";
 import { commitBrowserScenarioNormalization } from "../domain/browserScenarioNormalization.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
-import type {
-  CaptureWebScreenshotInput,
-  CompareWebScreenshotsInput,
-  WebScreenshot,
-  WebScreenshotDiff,
+import {
+  isOwnedWebScreenshotInput,
+  type CaptureWebScreenshotInput,
+  type CompareWebScreenshotsInput,
+  type PassiveCaptureWebScreenshotInput,
+  type WebScreenshot,
+  type WebScreenshotDiff,
 } from "../domain/webScreenshot.js";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -105,12 +107,16 @@ export const createBrowserEvidence = (
   const comparison =
     operation === "compare_web_captures" ||
     operation === "compare_web_screenshots";
+  const ownedScreenshot =
+    operation === "capture_web_screenshot" &&
+    "lifecycle" in observed &&
+    observed.lifecycle?.mode === "owned";
   return createEvidence(browserSubject(operation, observed), provider, {
     predicateType: browserPredicates[operation],
     operation,
     evidenceLinks: report.evidenceLinks ?? [],
     parameters: {
-      ...browserParameters(input, result),
+      ...browserParameters(operation, input, result),
       ...(comparison
         ? {
             comparison_input_sha256: digestCanonicalValue(
@@ -130,7 +136,7 @@ export const createBrowserEvidence = (
             id: `${observed.browser.product}@${observed.browser.revision}`,
             platform: "unknown",
             architecture: "unknown",
-            isolation: "none",
+            isolation: ownedScreenshot ? "process" : "none",
           }
         : null,
     limitations: [
@@ -138,7 +144,7 @@ export const createBrowserEvidence = (
       ...(acquisition && result.source_maps.limitation !== undefined
         ? [result.source_maps.limitation]
         : []),
-      ...("browser" in observed
+      ...("browser" in observed && !ownedScreenshot
         ? ["Browser host platform and architecture were not observed."]
         : []),
     ],
@@ -177,8 +183,44 @@ const browserSubject = (
   throw new Error(`Browser ${operation} result does not report its document`);
 };
 
+type PassiveBrowserEvidenceInput =
+  | Exclude<BrowserEvidenceInput, CaptureWebScreenshotInput>
+  | PassiveCaptureWebScreenshotInput;
+
 const browserParameters = (
+  operation: BrowserEvidenceOperation,
   input: BrowserEvidenceInput,
+  result: BrowserEvidenceResult,
+): EvidenceObservation["parameters"] => {
+  if (operation === "capture_web_screenshot") {
+    const screenshot = input as CaptureWebScreenshotInput;
+    if (isOwnedWebScreenshotInput(screenshot)) {
+      return {
+        mode: "owned",
+        url: sanitizeBrowserUrl(screenshot.url).url,
+        viewport: screenshot.viewport ?? { width: 1280, height: 720 },
+        allowed_origins:
+          screenshot.allowed_origins.length > 0
+            ? screenshot.allowed_origins
+            : [new URL(screenshot.url).origin],
+        ...(screenshot.command_timeout_ms === undefined
+          ? {}
+          : { command_timeout_ms: screenshot.command_timeout_ms }),
+      };
+    }
+    return passiveBrowserParameters(
+      screenshot as PassiveCaptureWebScreenshotInput,
+      result,
+    );
+  }
+  return passiveBrowserParameters(
+    input as Exclude<BrowserEvidenceInput, CaptureWebScreenshotInput>,
+    result,
+  );
+};
+
+const passiveBrowserParameters = (
+  input: PassiveBrowserEvidenceInput,
   result: BrowserEvidenceResult,
 ): EvidenceObservation["parameters"] => {
   if (!("cdp_endpoint" in input)) {

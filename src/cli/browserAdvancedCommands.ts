@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 import { browserCliError } from "./browserCliError.js";
 import {
   browserTargetProjection,
+  createCliBrowserProvider,
   observeThroughBrowser,
 } from "./browserContractCommands.js";
 import { contractNamed } from "./contractCliDescription.js";
@@ -18,6 +19,7 @@ import {
   registerRoutedCommand,
 } from "./routedContractCommand.js";
 import {
+  captureOwnedWebScreenshot,
   captureWebScreenshot,
   compareParsedWebCaptureEvidence,
   compareWebScreenshotEvidence,
@@ -28,10 +30,14 @@ import {
   isScenarioCaptureDocument,
   type BrowserCaptureComparisonRequest,
 } from "../domain/browserCaptureComparison.js";
+import { isOwnedWebScreenshotInput } from "../domain/webScreenshot.js";
+import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
+import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
 export const registerAdvancedBrowserCommands = (
   cli: CliInstance,
   logger: Logger,
+  environment: Readonly<Record<string, string | undefined>>,
 ): void => {
   const discoverWebMcp = contractNamed(
     BROWSER_TOOL_CONTRACTS,
@@ -51,25 +57,87 @@ export const registerAdvancedBrowserCommands = (
         },
       },
     },
-    observeThroughBrowser(discoverWebMcp, discoverWebMcpTools),
+    observeThroughBrowser(discoverWebMcp, discoverWebMcpTools, environment),
   );
   registerCaptureDiff(cli, logger);
-  const screenshot = contractNamed(
+  registerScreenshot(cli, logger, environment);
+  registerScreenshotDiff(cli, logger);
+};
+
+const registerScreenshot = (
+  cli: CliInstance,
+  logger: Logger,
+  environment: Readonly<Record<string, string | undefined>>,
+): void => {
+  const contract = contractNamed(
     BROWSER_TOOL_CONTRACTS,
     "capture_web_screenshot",
   );
   registerContractCommand(
     cli,
     logger,
-    screenshot,
+    contract,
     {
       description:
-        "Capture one visible page viewport within the supplied origin scope",
-      ...browserTargetProjection,
+        "Capture one visible page viewport from a selected CDP target or a disposable REA-owned headless browser",
+      positionals: ["cdp_endpoint", "target_id"],
+      jsonText: ["viewport"],
+      fields: {
+        cdp_endpoint: {
+          name: "endpoint",
+          description: "Passive mode: loopback CDP endpoint",
+        },
+        target_id: { description: "Target ID from list-browser-targets" },
+        allowed_origins: { description: "Optional exact-origin filter" },
+        url: {
+          description:
+            "Owned mode: absolute HTTP(S) page URL loaded in a disposable headless browser; omit endpoint and targetId",
+        },
+        viewport: {
+          description:
+            "Owned mode: viewport JSON object with positive width and height, default 1280x720",
+        },
+        command_timeout_ms: {
+          description: "Command deadline in milliseconds",
+        },
+      },
     },
-    observeThroughBrowser(screenshot, captureWebScreenshot),
+    async (_input, context) => {
+      const admitted = admittedContractInput(context);
+      if (!admitted.ok) return browserCliError(admitted.error);
+      const input = admitted.value;
+      const { signal } = context;
+      if (isOwnedWebScreenshotInput(input)) {
+        // Load Playwright only for an owned capture, after admission.
+        const { createBrowserScenarioProvider } =
+          await import("../composition/browserScenario.js");
+        const provider = createBrowserScenarioProvider(environment);
+        return finishAnalysisCommand(
+          () => captureOwnedWebScreenshot(provider, input, { signal }),
+          {
+            close: async () => {
+              await provider.close?.();
+            },
+          },
+          provider.identity().id,
+          contract.name,
+          signal,
+        ).then(projectCliAnalysisResult);
+      }
+      const provider = await createCliBrowserProvider(environment);
+      return finishAnalysisCommand(
+        () => captureWebScreenshot(provider, input, { signal }),
+        {
+          close: async () => {
+            await provider.close?.();
+          },
+        },
+        provider.identity().id,
+        contract.name,
+        signal,
+      ).then(projectCliAnalysisResult);
+    },
   );
-  registerScreenshotDiff(cli, logger);
 };
 
 const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {

@@ -14,9 +14,12 @@ import {
 } from "./browserDeadline.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
+  BROWSER_PAGE_URL_ABSOLUTE_RULE,
+  BROWSER_PAGE_URL_CREDENTIALS_RULE,
   browserAllowedFilePathsSchema,
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
+  browserPageUrlSchema,
 } from "./browserObservation.js";
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -43,18 +46,120 @@ export const webScreenshotArtifactSchema = z
   });
 export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 
-/** Input for one read-only visible-viewport screenshot. */
-export const captureWebScreenshotInputSchema = z.strictObject({
-  cdp_endpoint: browserObservationEndpointSchema,
-  allowed_origins: browserAllowedOriginsSchema,
-  allowed_file_paths: browserAllowedFilePathsSchema,
-  discovery_timeout_ms: browserDiscoveryTimeoutSchema,
-  target_id: z.string().min(1),
-  command_timeout_ms: webRuntimeCommandTimeoutSchema,
-});
+const OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE =
+  "Owned mode uses url without cdp_endpoint";
+const OWNED_MODE_WITHOUT_TARGET_ID_RULE =
+  "Owned mode uses url without target_id";
+const OWNED_MODE_ALLOWED_FILE_PATHS_RULE =
+  "Owned mode captures HTTP(S) URLs and accepts no allowed_file_paths";
+const OWNED_MODE_DISCOVERY_TIMEOUT_RULE =
+  "Owned mode launches its own browser and accepts no discovery_timeout_ms";
+const PASSIVE_MODE_VIEWPORT_RULE =
+  "Passive mode inherits the page viewport; pass url to use owned mode";
+const MODE_SELECTION_RULE =
+  "Passive mode requires cdp_endpoint and target_id, or pass url for owned mode";
+// The compact advertisement drops root refinement detail, so each refusal
+// and URL constraint is also stated in the tool's advertised guidance.
+const CAPTURE_WEB_SCREENSHOT_INPUT_RULES = [
+  BROWSER_PAGE_URL_ABSOLUTE_RULE,
+  BROWSER_PAGE_URL_CREDENTIALS_RULE,
+  OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE,
+  OWNED_MODE_WITHOUT_TARGET_ID_RULE,
+  OWNED_MODE_ALLOWED_FILE_PATHS_RULE,
+  OWNED_MODE_DISCOVERY_TIMEOUT_RULE,
+  PASSIVE_MODE_VIEWPORT_RULE,
+  MODE_SELECTION_RULE,
+]
+  .map((rule) => `${rule}.`)
+  .join(" ");
+
+/** Input for one visible-viewport screenshot, passive or REA-owned. */
+export const captureWebScreenshotInputSchema = z
+  .strictObject({
+    cdp_endpoint: browserObservationEndpointSchema.optional(),
+    allowed_origins: browserAllowedOriginsSchema,
+    allowed_file_paths: browserAllowedFilePathsSchema,
+    discovery_timeout_ms: browserDiscoveryTimeoutSchema,
+    target_id: z.string().min(1).optional(),
+    command_timeout_ms: webRuntimeCommandTimeoutSchema,
+    url: browserPageUrlSchema
+      .optional()
+      .describe(
+        "Owned mode: absolute HTTP(S) page URL REA loads in a disposable headless browser before capturing its visible viewport. Omit cdp_endpoint and target_id.",
+      ),
+    viewport: z
+      .strictObject({ width: z.int().positive(), height: z.int().positive() })
+      .optional()
+      .describe(
+        "Owned mode: viewport in CSS pixels; defaults to 1280x720. Passive mode inherits the page viewport.",
+      ),
+  })
+  .superRefine((input, context) => {
+    const owned = input.url !== undefined;
+    if (owned) {
+      if (input.cdp_endpoint !== undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["cdp_endpoint"],
+          message: OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE,
+        });
+      if (input.target_id !== undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["target_id"],
+          message: OWNED_MODE_WITHOUT_TARGET_ID_RULE,
+        });
+      if (input.allowed_file_paths.length > 0)
+        context.addIssue({
+          code: "custom",
+          path: ["allowed_file_paths"],
+          message: OWNED_MODE_ALLOWED_FILE_PATHS_RULE,
+        });
+      if (input.discovery_timeout_ms !== undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["discovery_timeout_ms"],
+          message: OWNED_MODE_DISCOVERY_TIMEOUT_RULE,
+        });
+      return;
+    }
+    if (input.viewport !== undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["viewport"],
+        message: PASSIVE_MODE_VIEWPORT_RULE,
+      });
+    if (input.cdp_endpoint === undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["cdp_endpoint"],
+        message: MODE_SELECTION_RULE,
+      });
+    if (input.target_id === undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["target_id"],
+        message: MODE_SELECTION_RULE,
+      });
+  })
+  .describe(CAPTURE_WEB_SCREENSHOT_INPUT_RULES);
 export type CaptureWebScreenshotInput = z.infer<
   typeof captureWebScreenshotInputSchema
 >;
+export type OwnedCaptureWebScreenshotInput = CaptureWebScreenshotInput & {
+  readonly url: string;
+};
+export type PassiveCaptureWebScreenshotInput = CaptureWebScreenshotInput & {
+  readonly cdp_endpoint: NonNullable<CaptureWebScreenshotInput["cdp_endpoint"]>;
+  readonly target_id: string;
+};
+export const isOwnedWebScreenshotInput = (
+  input: CaptureWebScreenshotInput,
+): input is OwnedCaptureWebScreenshotInput => input.url !== undefined;
+export const isPassiveWebScreenshotInput = (
+  input: CaptureWebScreenshotInput,
+): input is PassiveCaptureWebScreenshotInput =>
+  input.cdp_endpoint !== undefined && input.target_id !== undefined;
 
 export const webScreenshotSchema = z.object({
   browser: browserVersionSchema,
@@ -77,6 +182,14 @@ export const webScreenshotSchema = z.object({
         .regex(/^[a-f0-9]{64}$/u)
         .nullable(),
       bytes: z.int().min(0).nullable(),
+    })
+    .optional(),
+  /** Recorded browser ownership when REA launched the browser for this capture. */
+  lifecycle: z
+    .strictObject({
+      mode: z.literal("owned"),
+      process_ownership: z.literal("provider-owned"),
+      cleanup: z.enum(["terminated-owned-process", "incomplete"]),
     })
     .optional(),
   completeness: browserCompletenessSchema,

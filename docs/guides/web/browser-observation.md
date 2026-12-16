@@ -129,7 +129,7 @@ the same omission rule as repeated HTTP samples. WebMCP dropped-tool counts also
 prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
-- `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
+- `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG. Passive mode attaches to a selected CDP target. Owned mode takes `url` and an optional `viewport`, launches a disposable REA-owned headless browser, loads the page, captures, and terminates the browser.
 - `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
@@ -298,7 +298,11 @@ Electron `file://` pages use a separate provider and target boundary; see [elect
 CDP page capture and V8 Inspector observation attach to an already-running
 target without launching it, driving actions, or evaluating target code.
 Playwright scenarios drive actions and capture step snapshots in either a
-provider-owned browser or a caller-selected external browser. Separate providers
+provider-owned browser or a caller-selected external browser. Owned
+`capture_web_screenshot` uses the scenario provider's disposable launch path;
+passive screenshot capture stays on the CDP provider. The
+`capture_web_screenshot` capability is available while either browser provider
+is enabled and loadable. Separate providers
 preserve these authority and lifecycle differences. They share one exclusion
 vocabulary (`BrowserExclusionReason`): every denial reason maps onto it, even
 where a wire schema keeps a narrower historical bucket.
@@ -324,6 +328,9 @@ combined later through
 [JavaScript static/runtime reconciliation](../javascript/javascript-runtime-reconciliation.md).
 
 ## Start a browser
+
+For one screenshot of a URL without an existing page or target, use owned
+`capture-web-screenshot` instead of starting a browser yourself.
 
 Start a separate browser profile with an explicit debugging port. The exact executable name varies by platform and installation:
 
@@ -544,12 +551,49 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
   --json
 ```
 
+Owned mode takes a URL instead of a CDP endpoint and target. Set
+`REA_BROWSER_EXECUTABLE` to an absolute Chromium-family executable path; REA
+installs no browser.
+
+```bash
+rea capture-web-screenshot --url http://127.0.0.1:3000 \
+  --viewport '{"width":1280,"height":720}' --json
+```
+
+Owned mode waits for the load event and captures the visible viewport at device
+scale factor 1 in a disposable provider-owned profile. The default viewport is
+1280x720. `allowed_origins` defaults to the requested URL's origin and refuses
+a redirect outside it. `command_timeout_ms` bounds launch, navigation, the
+version query, and capture. The browser runs headless at locale `en-US`,
+timezone `UTC`, light color scheme, reduced motion, and with service workers
+blocked. Owned requests refuse `cdp_endpoint`, `target_id`, nonempty `allowed_file_paths`,
+and `discovery_timeout_ms` before launch.
+
+Owned Evidence records `parameters.mode: "owned"`, the effective viewport and
+allowed origins, `normalized_result.lifecycle` (`process_ownership:
+"provider-owned"` and `cleanup: "terminated-owned-process"` or `"incomplete"`),
+and `environment.isolation: "process"`. A cleanup failure keeps the screenshot
+with retained cleanup limitations; provider shutdown retries the retained
+browser and profile cleanup. Owned capture does not report a passive attach
+limitation or inspect the host platform and architecture.
+
 ## MCP input
+
+Passive mode:
 
 ```json
 {
   "cdp_endpoint": "http://127.0.0.1:9222",
   "target_id": "TARGET_ID_FROM_LIST_BROWSER_TARGETS"
+}
+```
+
+Owned mode:
+
+```json
+{
+  "url": "http://127.0.0.1:3000",
+  "viewport": { "width": 1280, "height": 720 }
 }
 ```
 

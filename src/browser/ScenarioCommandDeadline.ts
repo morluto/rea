@@ -12,6 +12,7 @@ import {
   type CdpCommandDeadlinePhase,
 } from "../domain/browserDeadline.js";
 import type { BrowserScenario } from "../domain/browserScenario.js";
+import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 
 const OPERATION = "capture_browser_scenario" as const;
 type ScenarioCommandDeadlinePhase =
@@ -38,15 +39,20 @@ const playwrightTimedOut = (cause: unknown): cause is Error => {
 const scenarioCommandDeadlineRecovery = (
   timeoutMs: number,
   phase: ScenarioCommandDeadlinePhase,
-  method?: string,
+  method: string | undefined,
+  browserOperation: BrowserObservationOperation,
 ): { readonly userMessage: string; readonly remediationAction: string } => {
   const userMessage =
     phase === "launch"
       ? `Browser launch and persistent-context startup exceeded its ${String(timeoutMs)} ms command_timeout_ms deadline (deadlineExpired). This is not the caller observation window, the ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms CDP discovery deadline, or the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace.`
       : cdpCommandDeadlineRecovery(timeoutMs, phase, method).userMessage;
+  const control =
+    browserOperation === OPERATION
+      ? "in the capture-browser-scenario JSON"
+      : "";
   const increase =
     timeoutMs < MAX_NODE_TIMER_DELAY_MS
-      ? `Set command_timeout_ms in the capture-browser-scenario JSON above ${String(timeoutMs)} (integer milliseconds from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)}; omitted means ${String(DEFAULT_CDP_COMMAND_TIMEOUT_MS)}).`
+      ? `Set command_timeout_ms ${control ? `${control} ` : ""}above ${String(timeoutMs)} (integer milliseconds from 1 to ${String(MAX_NODE_TIMER_DELAY_MS)}; omitted means ${String(DEFAULT_CDP_COMMAND_TIMEOUT_MS)}).`
       : `command_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms; do not increase it further.`;
   return {
     userMessage,
@@ -74,8 +80,8 @@ const releasableCommandResult = (
 
 export const releaseLateScenarioCommand = async (
   cause: unknown,
+  pending: Promise<unknown> | undefined = scenarioCommandPending(cause),
 ): Promise<void> => {
-  const pending = scenarioCommandPending(cause);
   if (pending === undefined) return;
   let value: unknown;
   try {
@@ -98,6 +104,7 @@ export const withScenarioCommandDeadline = async <T>(
   method?: string,
   launchExecutablePath?: string,
   additionalDiagnostics: Readonly<Record<string, JsonValue>> = {},
+  browserOperation: BrowserObservationOperation = OPERATION,
 ): Promise<T> => {
   const startedAt = performance.now();
   const elapsedMs = (): number =>
@@ -112,8 +119,13 @@ export const withScenarioCommandDeadline = async <T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
   const deadlineFailure = (cause?: Error): BrowserObservationError => {
-    const deadline = scenarioCommandDeadlineRecovery(timeoutMs, phase, method);
-    return new BrowserObservationError(OPERATION, "timeout", {
+    const deadline = scenarioCommandDeadlineRecovery(
+      timeoutMs,
+      phase,
+      method,
+      browserOperation,
+    );
+    return new BrowserObservationError(browserOperation, "timeout", {
       detail: deadline.userMessage,
       remediationAction: deadline.remediationAction,
       cause,

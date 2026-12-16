@@ -54,6 +54,41 @@ export const browserOriginSchema = z
     return origin;
   });
 
+/** URL rules no schema keyword carries, so the refusals and guidance state the same text. */
+export const BROWSER_PAGE_URL_ABSOLUTE_RULE =
+  "Browser page url must be an absolute HTTP(S) URL, such as https://app.example.test/";
+export const BROWSER_PAGE_URL_CREDENTIALS_RULE =
+  "Browser page url must use HTTP(S) and omit credentials";
+
+/** One absolute HTTP(S) page URL without credentials, normalized by URL. */
+export const browserPageUrlSchema = z
+  .string()
+  .min(1)
+  .superRefine((value, context) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch (cause: unknown) {
+      // Invalid input is reported through the zod issue.
+      void cause;
+      context.addIssue({
+        code: "custom",
+        message: BROWSER_PAGE_URL_ABSOLUTE_RULE,
+      });
+      return;
+    }
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username !== "" ||
+      url.password !== ""
+    )
+      context.addIssue({
+        code: "custom",
+        message: BROWSER_PAGE_URL_CREDENTIALS_RULE,
+      });
+  })
+  .transform((value) => new URL(value).toString());
+
 /** Already-normalized HTTP(S) origin retained in provider output. */
 export const recordedBrowserOriginSchema = z
   .string()
