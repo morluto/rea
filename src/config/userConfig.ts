@@ -4,17 +4,8 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { parseEnvironmentValues } from "./environment.js";
 
-/**
- * User-owned provider configuration persisted at
- * `${XDG_CONFIG_HOME:-~/.config}/rea/rea.json`.
- *
- * Precedence is env > config file > auto-detect. Values are merged into the
- * environment snapshot for provider inspection and execution. Retain the
- * names filled in from the file so client registrations can inherit them.
- */
 export const USER_CONFIG_FILE_NAME = "rea.json";
 
-/** Settings a user may persist; env vars keep winning over these. */
 export const PERSISTED_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "JAVA_HOME",
@@ -29,11 +20,6 @@ export const PERSISTED_SETTINGS = [
 
 export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
 
-/**
- * Absolute paths whose environment value the owning provider admits, so a
- * relative value there fails only that provider's lane. A saved value is
- * still refused before it is written.
- */
 const PROVIDER_OWNED_ABSOLUTE_SETTINGS = [
   "REA_JADX_MCP_JAR",
   "REA_WABT_BIN_DIRECTORY",
@@ -43,11 +29,6 @@ export type UserSettings = Partial<Record<PersistedSetting, string>>;
 
 type RawUserConfig = Partial<Record<PersistedSetting, unknown>>;
 
-/**
- * Parse and validate the persisted settings. Unknown keys and non-string
- * values are rejected so a typo'd edit fails loudly instead of silently
- * being ignored.
- */
 export const parseUserConfig = (
   raw: unknown,
 ): Result<UserSettings, ConfigurationError> => {
@@ -112,7 +93,6 @@ export interface UserConfiguration {
   readonly savedDefaults: ReadonlySet<string>;
 }
 
-/** Fill unset variables from validated defaults and retain their origins. */
 export const applyUserConfigurationDefaults = (
   environment: Readonly<NodeJS.ProcessEnv>,
   defaults: UserSettings,

@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import { supabaseSdkEndpointUrl } from "./javascriptSupabaseSdkEndpointUrl.js";
 import * as t from "@babel/types";
 
@@ -555,7 +556,7 @@ const payloadKeys = (node: t.Node | null | undefined): string[] => {
     const keys: string[] = [];
     for (const element of unwrapped.elements) {
       if (element !== null && t.isNode(element) && !t.isSpreadElement(element))
-        keys.push(...objectLiteralKeys(element));
+        appendAll(keys, objectLiteralKeys(element));
     }
     return keys;
   }
@@ -1720,8 +1721,9 @@ export const createSupabaseSdkScan = (
               }
               if (step.method !== "delete") {
                 const payloadArg = step.call.arguments[0];
-                keys.push(
-                  ...payloadKeys(
+                appendAll(
+                  keys,
+                  payloadKeys(
                     resolveObjectExpression(payloadArg, index) ?? payloadArg,
                   ),
                 );
@@ -1739,8 +1741,9 @@ export const createSupabaseSdkScan = (
                 keys.push(col);
             } else if (step.method === "match") {
               const matchArg = step.call.arguments[0];
-              keys.push(
-                ...objectLiteralKeys(
+              appendAll(
+                keys,
+                objectLiteralKeys(
                   resolveObjectExpression(matchArg, index) ?? matchArg,
                 ),
               );

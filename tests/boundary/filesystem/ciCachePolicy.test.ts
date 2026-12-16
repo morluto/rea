@@ -272,6 +272,7 @@ async function exerciseTrustedRetentionWithLegacyTarget(
   const prefix = "rea-static-v1-Linux-X64-";
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
+    total_count: 4,
     actions_caches: [
       {
         id: 1,

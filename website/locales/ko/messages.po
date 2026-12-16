@@ -9253,7 +9253,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "섹션을 Markdown으로 복사"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "직접 복사"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "복사됨"
@@ -17266,6 +17276,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "가이드 검색"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "일치하는 가이드 없음"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "가이드를 검색할 수 없습니다"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "검색 결과 ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

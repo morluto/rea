@@ -227,6 +227,9 @@ it("keeps a shared progress callback registered for the remaining waiter", async
   const { kuna, cache, request } = await fixture();
   const input = await request("program");
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const statuses: KunaExportStatus[] = [];
   const onStatus = (status: KunaExportStatus) => {
     statuses.push(status);
@@ -270,6 +273,9 @@ it("lets a joining request cancel from the status replayed to it", async () => {
   await decompiling.promise;
 
   const leaving = new AbortController();
+  leaving.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const replayed: KunaExportStatus[] = [];
   const second = await cache.build(
     withKunaProjectDeadline({

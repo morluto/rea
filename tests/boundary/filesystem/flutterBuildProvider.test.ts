@@ -1,4 +1,5 @@
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
 import {
   open,
@@ -393,10 +394,12 @@ it.each([
     });
     const provider = new FlutterBuildProvider();
     onTestFinished(() => provider.close());
-    const result = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
+    const { signal } = new AbortController();
+    const result = await provider.execute(
+      { operation: "identify_flutter_build", input: { path } },
+      { signal },
+    );
+    expect(getEventListeners(signal, "abort")).toEqual([]);
     if (result.ok) throw new Error("expected owned I/O failure");
     expect(result.error.cause).toBe(cause);
     // Only storage exhaustion is a resource constraint; other owned-storage
@@ -656,10 +659,12 @@ it("reports aliased snapshot data symbols as partial coverage", async () => {
   const apk = await buildApk("aliased.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aliasedDataImage() },
   ]);
-  const result = await new FlutterBuildProvider().execute({
-    operation: "inspect_dart_aot",
-    input: { path: apk },
-  });
+  const { signal } = new AbortController();
+  const result = await new FlutterBuildProvider().execute(
+    { operation: "inspect_dart_aot", input: { path: apk } },
+    { signal },
+  );
+  expect(getEventListeners(signal, "abort")).toEqual([]);
   if (!result.ok) throw new Error(result.error.message);
   const value = result.value.result as {
     coverage: string;
@@ -965,24 +970,30 @@ it.each([
   { operation: "identify_flutter_build" },
   { operation: "inspect_dart_aot" },
 ] as const)(
-  "preserves native stream aborts during $operation digest",
+  "aborts the native $operation digest stream even when another listener stops propagation",
   async ({ operation }) => {
     const path = await buildApk("abort.apk", [
       { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     ]);
     const controller = new AbortController();
+    const reason = new Error("caller requested stop");
+    const blocker = vi.fn((event: Event) => event.stopImmediatePropagation());
+    controller.signal.addEventListener("abort", blocker, { once: true });
     const nativeFs = await vi.importActual<typeof import("node:fs")>("node:fs");
     const streamMock = vi.mocked(createReadStream);
     let abortCode: string | undefined;
+    let nativeAbortForwarded = false;
     streamMock.mockImplementation((streamPath, options) => {
       const stream = nativeFs.createReadStream(streamPath, options);
       if (streamPath !== path) {
         stream.once("error", (cause: NodeJS.ErrnoException) => {
           abortCode = cause.code;
         });
-        stream.once("readable", () =>
-          controller.abort(new Error("caller requested stop")),
-        );
+        stream.once("readable", () => {
+          controller.abort(reason);
+          nativeAbortForwarded =
+            typeof options === "object" && options.signal?.aborted === true;
+        });
       }
       return stream;
     });
@@ -1001,9 +1012,12 @@ it.each([
       { signal: controller.signal },
     );
     if (result.ok) throw new Error("expected cancellation");
+    expect(nativeAbortForwarded).toBe(true);
     expect(abortCode).toBe("ABORT_ERR");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error).toMatchObject({ operation });
+    expect(blocker).toHaveBeenCalledOnce();
+    expect(result.error).toMatchObject({ operation, cause: reason });
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
     expect(projectAnalysisError(result.error).code).toBe("cancelled");
     expect(removedRoots).toHaveLength(1);
   },

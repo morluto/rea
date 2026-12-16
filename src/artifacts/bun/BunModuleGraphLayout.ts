@@ -58,16 +58,12 @@ import {
 } from "../../resources/index.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** Exact trailer written by Bun's standalone module graph serializer. */
 const BUN_TRAILER = Buffer.from("\n---- Bun! ----\n");
 const BUN_TRAILER_BYTES = BUN_TRAILER.length;
 const BUN_OFFSETS_BYTES = 32;
 const BUN_GRAPH_SUFFIX_BYTES = BUN_OFFSETS_BYTES + BUN_TRAILER_BYTES;
-/** Current compilers prefix a section with this little-endian payload length. */
 export const BUN_LENGTH_PREFIX_BYTES = 8;
-/** Bun 1.3.3 through 1.3.8 module records. */
 export const BUN_RECORD_BYTES_1_3_3 = 36;
-/** Bun 1.3.9 through at least 1.4.4 module records. */
 export const BUN_RECORD_BYTES_1_3_9 = 52;
 
 const MAX_PE_SECTIONS = 96;
@@ -87,13 +83,11 @@ export interface BunStringPointer {
   readonly length: number;
 }
 
-/** Bounded metadata windows; the artifact reader streams stored member bodies. */
 export interface BunGraphData {
   readonly length: number;
   read(offset: number, length: number): Promise<Buffer>;
 }
 
-/** One located graph payload. Pointers are relative to `data`. */
 export interface LocatedBunGraph extends BunGraphClaim {
   readonly data: BunGraphData;
   readonly modules: BunStringPointer;
@@ -102,7 +96,6 @@ export interface LocatedBunGraph extends BunGraphClaim {
   readonly flags: number;
 }
 
-/** A graph whose extent and suffix were validated without reading its data. */
 export interface BunGraphClaim {
   readonly carrier: BunCarrier;
   readonly payloadOffset: number;
@@ -135,28 +128,19 @@ interface SectionWindow {
   readonly carrier: Exclude<BunCarrier, "appended-trailer">;
   readonly fileOffset: number;
   readonly available: number;
-  /** The declared section extent ends past EOF. */
   readonly truncated: boolean;
-  /** The Mach-O table could not be fully framed after this section was located. */
   readonly loadCommandsFailure?: string;
 }
 
 type SectionClaim = SectionWindow | { readonly failure: ArtifactReaderFailure };
 
-/** A rejected slice has no authority over any embedded graph at its offsets. */
 interface RejectedFatSlice {
   readonly rejectedSlice: FatSliceDeclaration;
-  /** Only set when the bounded command metadata actually names a Bun slot. */
   readonly namedFailure?: ArtifactReaderFailure;
 }
 
 type SectionObservation = SectionClaim | RejectedFatSlice;
 
-/**
- * Locate at most one graph claim with bounded reads of headers, length
- * prefixes, and suffixes. Payload data is not read. Multiple real claims are
- * an unsupported ambiguity.
- */
 export const probeBunStandaloneGraph = async (
   input: ByteSource,
   signal?: AbortSignal,
@@ -209,7 +193,6 @@ export const probeBunStandaloneGraph = async (
     : appended;
 };
 
-/** Read a probed payload once and validate its suffix against the claim. */
 export const loadBunStandaloneGraph = async (
   input: ByteSource,
   claim: BunGraphClaim,
@@ -251,7 +234,6 @@ export const loadBunStandaloneGraph = async (
 const METADATA_CACHE_BYTES = 256 * 1024;
 const METADATA_CACHE_ENTRIES = 1024;
 
-/** Exact-range caching avoids page amplification from file-controlled pointers. */
 class BunGraphRangeReader implements BunGraphData {
   readonly #ranges = new Map<string, Buffer>();
   readonly #retained = new Budget(METADATA_CACHE_BYTES);
@@ -266,7 +248,6 @@ class BunGraphRangeReader implements BunGraphData {
     this.#read = new Budget(maximumReadBytes);
   }
 
-  /** Drop the least recently used range and return its retained size. */
   readonly #evictOldest = (): number | undefined => {
     const oldest = this.#ranges.keys().next();
     if (oldest.done === true) return undefined;
@@ -291,7 +272,6 @@ class BunGraphRangeReader implements BunGraphData {
       this.#ranges.set(key, existing);
       return Buffer.from(existing);
     }
-    // Charge physical work before allocation or I/O, including uncached large names.
     this.#read.charge(length, () =>
       artifactReaderLimitFailure(
         "artifact_limits.bun.metadata_read_bytes",
@@ -381,8 +361,6 @@ const evaluateSection = async (
   );
   let prefixBytes = BUN_LENGTH_PREFIX_BYTES;
   let payloadLength = prefix.word(0, 64);
-  // Mach-O and PE writers before Bun 1.3.4 used a u32 length. Validate its
-  // suffix before interpreting payload bytes as the upper half of a u64 prefix.
   if (claim.carrier === "mach-o-section" || claim.carrier === "pe-section") {
     const legacyLength = prefix.u32(0);
     if (
@@ -409,7 +387,6 @@ const evaluateSection = async (
     return presentFailure(bunTruncatedFailure("trailer is truncated"));
   const length = Number(payloadLength);
   const payloadOffset = claim.fileOffset + prefixBytes;
-  // The legacy width is selected only after its suffix has been validated.
   if (prefixBytes === BUN_LENGTH_PREFIX_BYTES) {
     const parsed = await readBunSuffix(input, payloadOffset, length, signal);
     if (!parsed.ok) return presentFailure(parsed.error);
@@ -426,10 +403,6 @@ const evaluateSection = async (
   };
 };
 
-/**
- * Older ELF builds append the graph at EOF without a named section. The
- * trailer has to be the exact final bytes; this does not scan backward.
- */
 const evaluateAppendedTrailer = async (
   source: BunProbeSource,
   rejectedSlices: readonly FatSliceDeclaration[],
@@ -495,7 +468,6 @@ const evaluateAppendedTrailer = async (
 const graphPayloadLength = (offsets: BinaryReader): bigint =>
   offsets.word(0, 64) + BigInt(BUN_GRAPH_SUFFIX_BYTES);
 
-/** Validate framing before exposing the Offsets record at the end of a graph. */
 const readBunSuffix = async (
   input: ByteSource,
   payloadOffset: number,
@@ -602,8 +574,6 @@ const machOClaims = async (
         imageOffset,
         imageSize,
       )) {
-        // A mismatched slice can identify a named declaration from bounded
-        // metadata, but cannot contribute graph bytes or veto another slice.
         if (fat !== undefined && identityIssue !== null)
           return [
             {
@@ -675,7 +645,6 @@ const segmentClaims = (
       Number(section.size),
       imageOffset + imageSize,
     );
-    // A named section with a missing tail already carries its own failure.
     if (admission.ok || window.truncated) claims.push(window);
     else claims.push({ failure: bunFormatFailure(admission.error.message) });
   }
@@ -768,8 +737,6 @@ const peClaims = async (
     const parsed = readPeSectionHeader(entry);
     if (!parsed.ok) continue;
     const section = parsed.value;
-    // Virtual size omits alignment padding. Admit the entire raw span before
-    // exposing only the section's initialized content to the graph decoder.
     const raw = declaredFileRange(
       fileSize,
       BigInt(section.offset),
@@ -805,7 +772,6 @@ const elfClaims = async (
   if (!declarations.ok) return [];
   const { offset, width, count, namesIndex } = declarations.value.sections;
   const sectionWidth = elfSectionHeaderWidth(elfClass);
-  // Unsupported extended numbering does not establish a Bun graph.
   if (
     (width !== 0 && width !== sectionWidth) ||
     offset === 0n ||
@@ -845,8 +811,6 @@ const elfClaims = async (
   if (strings === null || strings.type !== ELF_SHT_STRTAB) return [];
   const stringRange = declaredFileRange(fileSize, strings.offset, strings.size);
   if (!stringRange.file_backed) return [];
-  // Only ".bun" and its terminator are needed. Duplicate offsets share one
-  // bounded lookup, even when the referenced string is much longer.
   const names = new Map<number, boolean>();
   const claims: SectionWindow[] = [];
   for (let index = 0; index < count; index += 1) {

@@ -24,7 +24,7 @@ import {
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { logProjected } from "../cliLogging.js";
+import { logCliResult, logProjected } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
@@ -73,11 +73,6 @@ export const registerUtilityCommands = (
   registerReferenceSourceCommand(cli, logger, environment);
 };
 
-/**
- * Passive observation and active scenarios have different input contracts.
- * Only the scenario command accepts steps, so passive observation rejects
- * them as an unknown flag instead of silently dropping them.
- */
 const registerNativeUiCommands = (register: NativeRegistrar): void => {
   const sessionTarget = { description: "Local native executable or app path" };
   const fields = {
@@ -138,7 +133,10 @@ const registerCapabilityCommands = (
         command === "capabilities"
           ? "List provider capabilities and side effects"
           : "List configured analysis providers",
-      run: () => logProjected(logger, command, () => runSessionStatus(logger)),
+      run: () =>
+        logCliResult(logger, command, "Analysis failed", () =>
+          runSessionStatus(logger),
+        ),
     });
   }
 };
@@ -198,7 +196,6 @@ const invalidReferenceSourceExcludePaths = (
   ),
 });
 
-/** Parse caller exclusions before the import opens the selected tree. */
 const parseReferenceSourceExcludePaths = (
   encoded: string | undefined,
 ):

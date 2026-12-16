@@ -136,7 +136,6 @@ export class JavaScriptSourceAnalysisCache {
   readonly #maxEntryBytes: number;
   readonly #maxTotalBytes: number;
   #dir: string | undefined;
-  #dirCreation: Promise<string> | undefined;
   #pendingTemporaryFile: string | undefined;
   #closed = false;
   #mutationQueue: Promise<void> = Promise.resolve();
@@ -289,19 +288,11 @@ export class JavaScriptSourceAnalysisCache {
   async close(): Promise<void> {
     await this.#enqueue(async () => {
       this.#closed = true;
-      if (this.#dirCreation !== undefined) {
-        try {
-          await this.#dirCreation;
-        } catch {
-          // Ignore directory creation failure on close.
-        }
-      }
       this.#entries.clear();
       const dir = this.#dir;
       if (dir === undefined) return;
       await rm(dir, { recursive: true, force: true });
       this.#dir = undefined;
-      this.#dirCreation = undefined;
       this.#pendingTemporaryFile = undefined;
     });
   }
@@ -323,15 +314,9 @@ export class JavaScriptSourceAnalysisCache {
 
   async #ensureDir(): Promise<string> {
     if (this.#dir !== undefined) return this.#dir;
-    if (this.#dirCreation === undefined) {
-      this.#dirCreation = mkdtemp(join(tmpdir(), "rea-js-source-cache-")).then(
-        (created) => {
-          this.#dir = created;
-          return created;
-        },
-      );
-    }
-    return this.#dirCreation;
+    // Writes and close share the mutation queue. Only cache a successful creation.
+    this.#dir = await mkdtemp(join(tmpdir(), "rea-js-source-cache-"));
+    return this.#dir;
   }
 
   async #evictNow(

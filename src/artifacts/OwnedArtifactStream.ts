@@ -16,7 +16,6 @@ export interface ArtifactMemberLifecycle {
   verify(check: (signal: AbortSignal) => Promise<unknown>): Promise<void>;
 }
 
-/** Close and caller cancellation share one ordering for a reader's member streams. */
 export class ArtifactStreamLifecycle {
   readonly #shutdown = new AbortController();
 
@@ -66,15 +65,8 @@ export class ArtifactStreamLifecycle {
   }
 }
 
-/** Whether a decoded member's producer is between reads, reading, or failed. */
 export type DecodedMemberReadState = "idle" | "pending" | "failed";
 
-/**
- * Serve a member whose bytes are produced by decoding. A pending read or
- * decode owns its own cancellation failure; once the producer is idle (such
- * as paused on backpressure), caller cancellation destroys the source at once
- * so pipeline and reader.close() retire promptly.
- */
 export const decodedArtifactMemberSource = (
   { signal, cancellationFailure }: ArtifactMemberLifecycle,
   produce: (
@@ -98,7 +90,6 @@ export const decodedArtifactMemberSource = (
   return source;
 };
 
-/** Verify the member's byte count and source before stream completion. */
 export const checkedArtifactMemberStream = (
   entry: ArtifactEntry,
   label: string,
@@ -129,7 +120,6 @@ export const checkedArtifactMemberStream = (
   });
 };
 
-/** Keep the carrier and buffered output owned through production and retirement. */
 export const ownArtifactStream = (
   source: Readable,
   output: Transform,
@@ -159,9 +149,6 @@ export const ownArtifactStream = (
   let sourceRetired = false;
   const upstream: Readable = decode ?? source;
   const cancelRetiredSourceDecode = (): boolean => {
-    // Once the source retires its abort listener is gone, while a decoder
-    // paused by a slow consumer can still hold undelivered output. It has
-    // not ended, so the output's final validation has not started.
     if (
       decode === undefined ||
       !sourceRetired ||
@@ -178,9 +165,6 @@ export const ownArtifactStream = (
     (upstream.readableEnded && !upstream.errored && output.writableLength > 0);
   const onAbort = (): void => {
     if (cancelRetiredSourceDecode()) return;
-    // Active I/O and validation own failure precedence; cancellation also
-    // retires buffered output after production completes or when upstream
-    // has ended and output is stalled on readable backpressure before flush.
     if (!canRetireOnAbort() || output.destroyed) return;
     output.destroy(cancellationFailure(signal?.reason));
   };
@@ -206,8 +190,6 @@ export const ownArtifactStream = (
   upstream.once("end", onUpstreamEnd);
   if (signal?.aborted) onAbort();
   output.once("finish", () => {
-    // A successful writable finish follows the transform's final validation.
-    // Pipeline retirement may follow later while readable bytes remain buffered.
     producerComplete = true;
     if (signal?.aborted) onAbort();
   });

@@ -176,23 +176,23 @@ export const riscvIsaDeclaration = (arch: string): RiscvIsaDeclaration => {
     return unavailable(
       "Tag_RISCV_arch does not begin with a canonical rv32/rv64 I or E base",
     );
-  const extensions: string[] = [];
+  const extensions = new Set<string>();
   for (const token of rest) {
     const name = ISA_EXTENSION.exec(token)?.[1];
     if (name === undefined)
       return unavailable(
         `Tag_RISCV_arch contains a non-canonical extension token "${token}"`,
       );
-    if (extensions.includes(name))
+    if (extensions.has(name))
       return unavailable(`Tag_RISCV_arch declares extension ${name} twice`);
-    extensions.push(name);
+    extensions.add(name);
   }
   return {
     status: "declared",
     arch,
     xlen: base[1] === "32" ? 32 : 64,
     base: base[2] === "e" ? "e" : "i",
-    extensions,
+    extensions: [...extensions],
   };
 };
 

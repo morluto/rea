@@ -14,7 +14,18 @@ import {
   LinuxOwnedProcessPrerequisiteError,
   processOwnershipAdmissionRecovery,
 } from "../process/ProcessOwnershipObservation.js";
-import { ownedProcessPrerequisiteAvailability } from "./ownedProcessAvailability.js";
+import {
+  inspectOwnedProcessPrerequisites,
+  ownedProcessPrerequisiteAvailability,
+} from "./ownedProcessAvailability.js";
+import * as ownership from "../process/ProcessOwnershipObservation.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import {
+  AnalysisError,
+  primaryAnalysisError,
+} from "../domain/analysisErrorBase.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 
 describe("Linux process table prerequisite discovery", () => {
@@ -276,4 +287,100 @@ describe("Linux ownership prerequisite discovery", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+it("keeps a failed Swift lookup primary during cancelled session discovery", async () => {
+  const reason = { caller: "stop discovery" };
+  const diagnostic = "Swift toolchain could not locate the macOS SDK";
+  const lookup = new DarwinProcessOwnershipInspectionError(diagnostic, {
+    origin: "physical",
+    cancellation: { reason },
+    capturedOutput: { stdout: "", stderr: diagnostic, truncated: false },
+  });
+  const resources = new ArtifactResourceScope();
+  const prepare = vi
+    .spyOn(ownership, "prepareProcessOwnershipInspection")
+    .mockRejectedValue(lookup);
+  try {
+    const failure: unknown = await inspectOwnedProcessPrerequisites(
+      { platform: "darwin", architecture: "arm64" },
+      resources,
+      AbortSignal.abort(reason),
+      "binary_session",
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected discovery to reject");
+    const primary = primaryAnalysisError(failure);
+    expect(primary).toBeInstanceOf(ProviderAdapterError);
+    expect(primary.cause).toBe(lookup);
+    expect(primary.capturedOutput?.stderr).toBe(diagnostic);
+    expect(primary.secondaryFailures).toHaveLength(1);
+    const [cancellation] = primary.secondaryFailures;
+    expect(cancellation).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancellation?.cause).toBe(reason);
+  } finally {
+    prepare.mockRestore();
+    await resources.close();
+  }
+});
+
+it("joins cancelled session discovery and retains late inspector cleanup for retry", async () => {
+  const resources = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const reason = { caller: "stop discovery" };
+  const cleanup = new ProviderCleanupError(
+    "process-ownership",
+    ["session-inspector"],
+    {},
+    { operation: "prepare_owned_process" },
+  );
+  let denied = true;
+  const owner = {
+    close: vi.fn(async () => {
+      if (denied) throw cleanup;
+      releaseOwnedCleanup(cleanup);
+    }),
+  };
+  let closing: Promise<PromiseSettledResult<void>[]> | undefined;
+  const prepare = vi
+    .spyOn(ownership, "prepareProcessOwnershipInspection")
+    .mockImplementation(async (signal) => {
+      expect(signal).toBe(controller.signal);
+      controller.abort(reason);
+      closing = Promise.allSettled([resources.close()]);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      throw new DarwinProcessOwnershipInspectionError(
+        "late helper cleanup failed",
+        {
+          cancellation: { reason },
+          cleanupFailure: cleanup,
+          cleanupOwner: owner,
+        },
+      );
+    });
+  try {
+    const failure: unknown = await inspectOwnedProcessPrerequisites(
+      { platform: "darwin", architecture: "arm64" },
+      resources,
+      controller.signal,
+      "binary_session",
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected discovery to reject");
+    const primary = primaryAnalysisError(failure);
+    expect(primary).toBeInstanceOf(AnalysisCancelledError);
+    expect(primary.cause).toBe(reason);
+    expect(await closing).toMatchObject([{ status: "rejected" }]);
+    expect(failure.cleanupIncomplete).toBe(true);
+    expect(failure.cleanupResources).toContain("session-inspector");
+    denied = false;
+    await resources.close();
+    expect(owner.close).toHaveBeenCalledTimes(2);
+    expect(failure.cleanupIncomplete).toBe(false);
+  } finally {
+    prepare.mockRestore();
+    denied = false;
+    await closing;
+    await resources.close();
+  }
 });

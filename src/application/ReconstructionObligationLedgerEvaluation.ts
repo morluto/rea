@@ -258,8 +258,6 @@ const evaluateBinding = (
       "missing-parser-type",
       "This boundary requires an explicit parser, schema, and domain type.",
     );
-  // Optional fixture kinds are retained and linked too, so their Evidence
-  // references must resolve even though only required kinds close the claim.
   for (const fixture of binding.fixtures)
     for (const evidenceId of fixture.evidence_ids)
       if (!context.evidence.has(evidenceId))

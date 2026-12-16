@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import { posix } from "node:path";
 
 import type { Result } from "../result.js";
@@ -95,7 +96,7 @@ const searchDirectories = (object: LoadedObject): readonly string[] => {
   const rpaths: string[] = [];
   if (object.dependencies.runpath === undefined)
     for (let at: LoadedObject | undefined = object; at; at = at.loader)
-      rpaths.push(...expanded(at.path, at.dependencies.rpath));
+      appendAll(rpaths, expanded(at.path, at.dependencies.rpath));
   return [
     ...new Set([
       ...rpaths,
