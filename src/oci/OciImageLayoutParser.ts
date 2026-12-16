@@ -1,4 +1,4 @@
-import { detachText as detached } from "../kernel/detachText.js";
+import { detachText } from "../kernel/detachText.js";
 import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
@@ -520,7 +520,7 @@ const envBindings = (
     // A V8 slice keeps the whole NAME=value string alive, so a redacted
     // binding keeps a standalone copy of its name.
     bindings.push({
-      name: envValue === null && separator !== -1 ? detached(name) : name,
+      name: envValue === null && separator !== -1 ? detachText(name) : name,
       value: envValue,
     });
   }
