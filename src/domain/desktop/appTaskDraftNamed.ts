@@ -50,20 +50,17 @@ import {
   type CheckTree,
 } from "./appTaskDraftTree.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
 /** Pointers without a listed descendant: a container listed with its members is suggested through them. */
 export const innermost = (pointers: readonly string[]): readonly string[] => {
+  if (pointers.length < 2) return pointers.slice();
   const parents = new Set<string>();
   const listed = new Set(pointers);
   for (const pointer of listed) {
-    for (
-      let at = pointer.indexOf("/");
-      at >= 0;
-      at = pointer.indexOf("/", at + 1)
-    ) {
-      const prefix = pointer.slice(0, at);
+    for (const prefix of slashPrefixes(pointer)) {
       if (listed.has(prefix)) parents.add(prefix);
     }
   }
