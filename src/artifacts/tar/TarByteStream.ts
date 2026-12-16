@@ -441,12 +441,15 @@ export class GzipTarStream implements TarByteStream {
       }
       this.#inflater?.resume();
       // The next iteration reports cancellation without closing the inflater.
-      const { promise, resolve } = Promise.withResolvers<void>();
-      this.#wake = resolve;
+      let wake!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      this.#wake = wake;
       try {
-        await waitForAbortable(promise, signal);
+        await waitForAbortable(pending, signal);
       } finally {
-        if (this.#wake === resolve) this.#wake = undefined;
+        if (this.#wake === wake) this.#wake = undefined;
       }
     }
   }
