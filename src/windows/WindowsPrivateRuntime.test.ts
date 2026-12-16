@@ -606,40 +606,49 @@ it("keeps runtime cleanup retryable and admission sealed after a file owner rele
   );
 });
 
-it("forwards snapshot cancellation while the native copy is still pending", async () => {
-  const controller = new AbortController();
-  controller.signal.addEventListener("abort", (event) => {
-    event.stopImmediatePropagation();
-  });
-  const failure = nativeFailure(995);
-  let stop!: () => void;
-  const copy = new Promise<never>((_, reject) => {
-    stop = () => reject(failure);
-  });
-  nativeCall.mockImplementation((operation: string) => {
-    if (operation === "runtime_create") return observation;
-    if (operation === "runtime_snapshot") return copy;
-    if (operation === "runtime_snapshot_cancel") stop();
-    return null;
-  });
-  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
-  const pending = runtime.snapshot(
-    "C:\\target.bin",
-    "target.bin",
-    controller.signal,
-  );
-  try {
-    controller.abort(null);
-    expect(nativeCall).toHaveBeenCalledWith("runtime_snapshot_cancel", [
-      observation.handle,
-    ]);
-    await expect(pending).rejects.toMatchObject({
-      reason: null,
-      cause: failure,
+it.each(["before admission", "while pending"])(
+  "forwards snapshot cancellation once when aborted %s",
+  async (timing) => {
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
     });
-  } finally {
-    stop();
-    await pending.catch(() => undefined);
-    await runtime.close();
-  }
-});
+    const failure = nativeFailure(995);
+    let stop!: () => void;
+    const copy = new Promise<never>((_, reject) => {
+      stop = () => reject(failure);
+    });
+    nativeCall.mockImplementation((operation: string) => {
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_snapshot") return copy;
+      if (operation === "runtime_snapshot_cancel") stop();
+      return null;
+    });
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+    if (timing === "before admission") controller.abort(null);
+    const pending = runtime.snapshot(
+      "C:\\target.bin",
+      "target.bin",
+      controller.signal,
+    );
+    try {
+      if (timing === "while pending") controller.abort(null);
+      expect(nativeCall).toHaveBeenCalledWith("runtime_snapshot_cancel", [
+        observation.handle,
+      ]);
+      await expect(pending).rejects.toMatchObject({
+        reason: null,
+        cause: failure,
+      });
+      expect(
+        nativeCall.mock.calls.filter(
+          ([operation]) => operation === "runtime_snapshot_cancel",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      stop();
+      await pending.catch(() => undefined);
+      await runtime.close();
+    }
+  },
+);
