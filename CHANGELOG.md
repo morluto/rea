@@ -74,8 +74,6 @@
 
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
 
-- Speed up printable string scans when UTF-16 is selected.
-
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
@@ -245,6 +243,8 @@
 - Initialize write simulations faster for large recorded collections while retaining the order in Evidence. [#19845](https://github.com/morluto/rea/pull/19845). Thanks @ShuaixinHuang01.
 
 - Skip peer scans when an environment write cannot qualify as a UUID renewal, preserving ownership checks for possible renewals. [#20075](https://github.com/morluto/rea/pull/20075). Thanks @ShuaixinHuang01.
+
+- Speed up printable string scans when UTF-16 is selected.
 
 - Bound retained analysis-view text pages by serialized size across unbounded text views while keeping UTF-16 offsets, surrogate-pair boundaries, single-character continuation on oversized envelopes, and complete text reconstruction. [#19375](https://github.com/morluto/rea/pull/19375). Thanks @xu91102.
 

@@ -294,7 +294,6 @@ export const createFileStringScanner = (options: {
     const littleEndian = encoding === "utf-16le";
     lanes.push({
       push(byte, offset) {
-        // A byte starts one alignment and completes the other.
         const starts = offset % 2 === 0 ? 0 : 1;
         const completes = starts === 0 ? 1 : 0;
         const first = pending[completes];
