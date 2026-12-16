@@ -18,6 +18,7 @@ import {
   createArtifactClassificationProbe,
 } from "../ArtifactClassificationProbe.js";
 import { amigaObjectFile } from "../../domain/amigaHunk.fixture.js";
+import { prefetchFixture } from "../windows/Prefetch.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -670,6 +671,20 @@ it("classifies nested ESP images as containers by bytes", () => {
   expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual(
     classification("resource", "file"),
   );
+});
+
+it("classifies a Prefetch header by its version tag and signature", () => {
+  const prefetch = prefetchFixture({ version: "23" });
+  expect(classifyArtifactBytesAtPath("CUSTOM.PF", prefetch)).toEqual({
+    kind: "container",
+    format: "windows-prefetch",
+  });
+  const noSignature = Buffer.from(prefetch);
+  noSignature[4] = 0x00;
+  expect(classifyArtifactBytesAtPath("CUSTOM.PF", noSignature)).toEqual({
+    kind: "resource",
+    format: "file",
+  });
 });
 
 it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () => {

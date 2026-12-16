@@ -64,6 +64,18 @@ import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
+const prefetchRecognitionBytes = (mam = false): Buffer => {
+  const bytes = Buffer.alloc(512);
+  if (mam) {
+    Buffer.from("MAM", "ascii").copy(bytes, 0);
+    bytes[3] = 4;
+    return bytes;
+  }
+  bytes.writeUInt32LE(23, 0);
+  Buffer.from("SCCA", "ascii").copy(bytes, 4);
+  return bytes;
+};
+
 const headerOnlyInes = (): Buffer => {
   const bytes = Buffer.alloc(16);
   bytes.set([0x4e, 0x45, 0x53, 0x1a, 1, 0]);
@@ -158,6 +170,16 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
     const encoded = n64RomImage({ order }).encoded;
     expect(recognize(encoded)).toMatchObject(recognizedFormat("n64-rom"));
   }
+});
+
+it("recognizes a Prefetch header and its MAM container by signature", () => {
+  for (const bytes of [
+    prefetchRecognitionBytes(),
+    prefetchRecognitionBytes(true),
+  ])
+    expect(recognize(bytes)).toMatchObject(
+      recognizedFormat("windows-prefetch"),
+    );
 });
 
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
