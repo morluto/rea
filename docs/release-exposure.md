@@ -46,6 +46,8 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 `observation.pdb_path_bytes` with the containing image path and an explicit
 unknown encoding. The check can observe the reference even when its text is
 unavailable. CodeView path reads stop at the first 4 KiB of each record.
+A record with an empty path, as `lld-link /build-id` writes without a PDB,
+names no path and does not make the check `unknown`.
 When a CodeView record has no file pointer, its RVA must resolve to
 file-backed content in the declared PE image. Raw section alignment
 padding does not supply an RVA mapping.
