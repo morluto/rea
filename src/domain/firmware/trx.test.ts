@@ -73,8 +73,7 @@ it("reads the fourth offset of a version 2 header", () => {
 });
 
 it("skips zero offset slots", () => {
-  // OpenWrt writes a zero slot when a partition is omitted; Linux's
-  // parser_trx skips it.
+  // OpenWrt writes a zero slot when a partition is omitted.
   const image = buildTrxImage({
     partitions: [Buffer.from("kernel"), Buffer.from("rootfs")],
     offsets: [28, 0, 34],

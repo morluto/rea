@@ -106,10 +106,9 @@ const headerSizeOf = (version: TrxVersion): TrxHeaderSize =>
  * `prefix` must hold the file's first {@link TRX_V2_HEADER_BYTES} bytes, or
  * the whole file when it is shorter.
  *
- * Partitions follow OpenWrt's and Linux's `parser_trx` convention: each
- * nonzero offset starts a partition that ends at the next nonzero offset, and
- * the last ends at `len`. Offsets must therefore rise strictly, start at or
- * after the header and stay inside `len`.
+ * Each nonzero offset starts a partition that ends at the next nonzero
+ * offset, and the last ends at `len`. Offsets must therefore rise strictly,
+ * start at or after the header and stay inside `len`.
  */
 export const parseTrxLayout = (
   prefix: Uint8Array,

@@ -44,12 +44,15 @@ Root `format_metadata` has kind `trx`:
 | `trailing_bytes`         | Bytes in the file after `len`                             |
 
 Inventory exposes one `partition-<slot>.bin` occurrence for each nonzero
-offset slot, with entry metadata `{ kind: "trx-entry", slot }`. As Linux's
-`parser_trx` does, each partition runs from its offset to the next nonzero
-offset, and the last runs to `len`, so alignment padding written by
-`trx -a` stays inside the last partition. Partition names stay neutral
-because vendors put different contents in the same slot; commonly slot 0 is
-an LZMA loader or the kernel, and a later slot is the root filesystem.
+offset slot, with entry metadata `{ kind: "trx-entry", slot }`. Each
+partition runs from its offset to the next nonzero offset, and the last runs
+to `len`, so alignment padding written by `trx -a` stays inside the last
+partition and bytes after `len` are reported as `trailing_bytes`. Linux's
+[TRX parser](https://github.com/torvalds/linux/blob/master/drivers/mtd/parsers/parser_trx.c#L99-L107)
+also ends each partition at the next one, but ends the last at the end of
+the flash device rather than at `len`. Partition names stay neutral because
+vendors put different contents in the same slot; commonly slot 0 is an LZMA
+loader or the kernel, and a later slot is the root filesystem.
 
 ## CRC check and coverage
 
