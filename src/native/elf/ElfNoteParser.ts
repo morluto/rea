@@ -1,4 +1,4 @@
-import { hexLiteral as hexWord } from "../../domain/hexLiteral.js";
+import { hexLiteral } from "../../domain/hexLiteral.js";
 import {
   observeElfStringTableEntry,
   elfStringTableText,
@@ -506,9 +506,9 @@ const decodeCoreFile = (
     const pathBuf = descriptor.subarray(strPos, nullIdx);
     strPos = nullIdx + 1;
     mappings[i] = {
-      start_address: hexWord(start),
-      end_address: hexWord(end),
-      file_offset_pages: hexWord(offsetPages),
+      start_address: hexLiteral(start),
+      end_address: hexLiteral(end),
+      file_offset_pages: hexLiteral(offsetPages),
       path: pathBuf.toString("latin1"),
       path_hex: pathBuf.toString("hex"),
     };
@@ -609,7 +609,7 @@ const decodeCoreAuxv = (
     auxv[i] = {
       type: aType,
       type_name: AUXV_TYPE_NAMES[aType] ?? null,
-      value: hexWord(aVal),
+      value: hexLiteral(aVal),
     };
   }
 
