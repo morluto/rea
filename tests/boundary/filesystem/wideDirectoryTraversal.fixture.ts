@@ -56,7 +56,6 @@ const verifyArtifactTraversal = async (
     children.length + 1,
     (path, controller) => {
       if (marker === undefined) {
-        // Populate the first observed child so one descent witnesses scheduling.
         marker = `${path}/probe.txt`;
         return writeFile(join(root, marker), "scheduled child");
       }
