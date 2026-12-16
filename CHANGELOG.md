@@ -54,6 +54,8 @@
 
 ### Fixes
 
+- Preserve confirmed Rizin command output through exit and cancellation, and report the actual debugger cleanup outcome. [#5516](https://github.com/morluto/rea/pull/5516). Thanks @zerojackhear.
+
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.

@@ -51,6 +51,7 @@ const nextTurn = (): Promise<void> =>
 const startInjected = async (
   stopProcess: typeof stopOwnedDebuggerProcess = async () => ({
     status: "stopped",
+    inferior: { state: "none_observed" },
   }),
 ) => {
   let commandWritten!: (text: string) => void;
@@ -132,14 +133,18 @@ it("retains multiple post-exit NUL frames in partial Evidence until output close
     output_invalid_utf8: true,
   });
   expect(result.value.evidence.normalized_result).toEqual(result.value.result);
-  expect(result.value.evidence.raw_result).toEqual(result.value.result);
+  expect(result.value.evidence.raw_result).toBeNull();
   expect(result.value.evidence.limitations.join(" ")).toContain(
     "Rizin exited before the command-completion marker",
   );
 });
 
 it("accepts a completion marker delivered with post-exit output", async () => {
-  const fixture = await startInjected();
+  const stop = vi.fn<typeof stopOwnedDebuggerProcess>(async () => ({
+    status: "already_exited",
+    inferior: { state: "none_observed" },
+  }));
+  const fixture = await startInjected(stop);
   let settled = false;
   const execution = fixture.manager
     .execute(fixture.sessionId, "dr")
@@ -166,8 +171,9 @@ it("accepts a completion marker delivered with post-exit output", async () => {
     completion_status: "complete",
     output_truncated: false,
   });
+  expect(stop).toHaveBeenCalledTimes(1);
   expect(result.value.evidence.normalized_result).toEqual(result.value.result);
-  expect(result.value.evidence.raw_result).toEqual(result.value.result);
+  expect(result.value.evidence.raw_result).toBeNull();
   fixture.control.closeOutput();
 });
 
@@ -204,20 +210,27 @@ it("bounds post-exit output draining when inherited output remains open", async 
 
 it("cancels post-exit draining promptly and retains the observed tail", async () => {
   const fixture = await startInjected();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let settled = false;
   const abort = new AbortController();
-  const execution = fixture.manager.execute(
-    fixture.sessionId,
-    "dr",
-    abort.signal,
-  );
+  const execution = fixture.manager
+    .execute(fixture.sessionId, "dr", abort.signal)
+    .then((result) => {
+      settled = true;
+      return result;
+    });
   await fixture.written;
   fixture.control.exitLeader();
   await nextTurn();
   fixture.control.output("tail-before-cancellation\0");
   await nextTurn();
   abort.abort();
+  await nextTurn();
+  const settledBeforeTimeout = settled;
+  if (!settled) await vi.advanceTimersByTimeAsync(2_000);
 
   const result = await execution;
+  expect(settledBeforeTimeout).toBe(true);
   if (result.ok) throw new Error("Cancelled command unexpectedly succeeded");
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.partialObservation).toMatchObject({
@@ -225,10 +238,7 @@ it("cancels post-exit draining promptly and retains the observed tail", async ()
       output: "tail-before-cancellation",
       completion_status: "unknown",
     },
-    raw_result: {
-      output: "tail-before-cancellation",
-      completion_status: "unknown",
-    },
+    raw_result: null,
   });
   // Cancellation completes while the fixture's output pipe is still open.
   fixture.control.closeOutput();
@@ -256,6 +266,8 @@ it("preserves completed command facts and verifies cleanup when cancellation fol
           queueMicrotask(() => abort.abort());
         } else if (text.startsWith("olj\n")) {
           control.output(`[]\n${marker}\n\0`);
+        } else if (text.startsWith("!echo ")) {
+          control.output(`${marker}\0`);
         } else {
           throw new Error(`Unexpected injected command: ${text}`);
         }
@@ -296,11 +308,15 @@ it("preserves completed command facts and verifies cleanup when cancellation fol
     output_truncated: false,
     output_invalid_utf8: true,
   });
-  expect(evidence.raw_result).toEqual(evidence.normalized_result);
+  expect(evidence.raw_result).toBeNull();
   // This readback is skipped if cancellation incorrectly poisons the protocol.
   expect(commands.some((command) => command.startsWith("olj\n"))).toBe(true);
+  expect(commands.some((command) => command.startsWith("!echo "))).toBe(false);
   const closed = await manager.close(started.value.session_id);
-  expect(closed).toEqual({ ok: true, value: { target_state: "unknown" } });
+  expect(closed).toEqual({
+    ok: true,
+    value: { target_state: "none_observed" },
+  });
   expect(manager.status(started.value.session_id)).toBeUndefined();
 });
 
@@ -309,8 +325,8 @@ it("retains unknown cleanup without claiming a cancelled debugger was stopped", 
   let cleanupUnverified = true;
   const fixture = await startInjected(async () =>
     cleanupUnverified
-      ? { status: "incomplete", reason }
-      : { status: "stopped" },
+      ? { status: "incomplete", code: "stop-failed", reason }
+      : { status: "stopped", inferior: { state: "none_observed" } },
   );
   const abort = new AbortController();
   const execution = fixture.manager.execute(
@@ -324,25 +340,26 @@ it("retains unknown cleanup without claiming a cancelled debugger was stopped", 
   abort.abort();
 
   const result = await execution;
+  cleanupUnverified = false;
   if (result.ok) throw new Error("Cancelled command unexpectedly succeeded");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toEqual([fixture.sessionId]);
-  expect(result.error.cause).toMatchObject({ _tag: "AnalysisCancelledError" });
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(abort.signal.reason);
   const evidence = evidenceSchema.parse(result.error.partialObservation);
   expect(evidence.normalized_result).toMatchObject({
     output: "partial-before-cancellation",
     completion_status: "unknown",
   });
-  expect(evidence.raw_result).toEqual(evidence.normalized_result);
+  expect(evidence.raw_result).toBeNull();
   expect(evidence.limitations.join(" ")).toContain(reason);
   expect(evidence.limitations.join(" ")).toContain("retained");
   expect(evidence.limitations.join(" ")).not.toContain("was stopped");
   expect(fixture.manager.status(fixture.sessionId)?.state).toBe("closed");
 
-  cleanupUnverified = false;
   expect(await fixture.manager.close(fixture.sessionId)).toEqual({
     ok: true,
-    value: { target_state: "unknown" },
+    value: { target_state: "none_observed" },
   });
   expect(fixture.manager.status(fixture.sessionId)).toBeUndefined();
   expect(result.error.cleanupIncomplete).toBe(false);
@@ -357,7 +374,10 @@ it("keeps Windows platform admission closed before spawning a debugger", async (
     {
       platform: "win32",
       spawnProcess,
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     },
   );
   managers.push(manager);
@@ -405,7 +425,7 @@ it.each([
       completion_status: "unknown",
       output_truncated: false,
     });
-    expect(evidence.raw_result).toEqual(evidence.normalized_result);
+    expect(evidence.raw_result).toBeNull();
     if (protocolFailure) {
       if (result.ok)
         throw new Error("Expected the genuine stdin protocol failure");
