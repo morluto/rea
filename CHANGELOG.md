@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reduce temporary allocations when clustering artifact inventories.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -396,6 +394,8 @@
 - Point unavailable analysis tools at the provider and target reasons already recorded for an unbound binary session. [#8402](https://github.com/morluto/rea/issues/8402).
 
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
+
+- Reduce temporary allocations when clustering artifact inventories.
 
 - Avoid building duplicate occurrence indexes during artifact inventory finalization.
 
