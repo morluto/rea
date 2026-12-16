@@ -103,11 +103,6 @@ const metadata = (
     content: { ...identity, code_units: text.length },
   };
 };
-/**
- * Refuse a page above its byte allowance. A page view selects
- * `view.max_bytes`; a summary uses the fixed default and names that page
- * control as its route.
- */
 const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
   err(
     new AnalysisResourceConstraintError(
@@ -133,10 +128,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
           default_value: DEFAULT_PAGE_BYTES,
           applies_at: "next_call",
         },
-        remediationAction:
-          maxBytes < MAX_SOURCE_MAP_ENCODED_BYTES
-            ? `Select a smaller source-location limit or increase view.max_bytes (maximum ${String(MAX_SOURCE_MAP_ENCODED_BYTES)}) and retry this retained parent. A single metadata row may require a larger allowance; complete Evidence remains available for export.`
-            : "view.max_bytes is already at its supported maximum. Select a smaller source-location limit or export complete parent Evidence; a single metadata row that cannot fit requires export.",
       },
     ),
   );
@@ -182,10 +173,8 @@ const projectSourceText = (
       view.limit,
       Math.max(0, match.content.text.length - view.offset),
     );
-    // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
     if (selectedUnits + 2 > view.max_bytes)
       return tooLarge(view.max_bytes, shared.parent_evidence_id);
-    // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
     const text = analysisTextPage(
       match.content.text,
       view.offset,
@@ -236,7 +225,6 @@ const projectMatches = (
           source_location: context,
           items,
         };
-  // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
   result.coverage.examined = Number.MAX_SAFE_INTEGER;
   result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
   let bytes = viewPageBytesWithDigest(result, maxBytes);
@@ -261,7 +249,6 @@ const projectMatches = (
   result.coverage = pageViewCoverage(offset, items.length, matches.length);
   return ok(result);
 };
-/** Query authenticated source-location facts without reopening any selected artifact. */
 export const projectWebSourceLocationView = createReportProjector(
   webSourceLocationResultSchema,
   ["summary", "source-location"],

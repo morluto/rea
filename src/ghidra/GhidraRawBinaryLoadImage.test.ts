@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { cortexM0Fixture } from "../../tests/conformance/ghidra/cortexM.fixture.mjs";
 import { attestGhidraRawBinaryLoadImage } from "./GhidraLoadImageValues.js";
-import { fixtureRawBinaryLoadImage } from "./GhidraRawBinaryLoadImage.fixture.js";
+import {
+  fixtureRawBinaryLoadImage,
+  fixtureRawBinaryLoadImageForArch,
+} from "./GhidraRawBinaryLoadImage.fixture.js";
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
   GHIDRA_VARIANT_LANGUAGES,
@@ -81,12 +84,10 @@ describe("raw-binary variant Ghidra binding", () => {
   it("keeps the generic ARM decoder when no variant is named", () => {
     expect(ghidraRawBinaryLanguage("arm").languageId).toBe("ARM:LE:32:v7");
   });
-  // Observed on real Ghidra 12.1.4; verify:ghidra:cortex-m checks it.
   it.each(ARCHITECTURE_VARIANT_NAMES)(
     "reports Ghidra's low-overhead-loop flow only for armv8.1-m.main: %s",
     (variant) => {
       const loopFlow = (text: string) => text.includes("low-overhead-loop");
-      // Every lane that loads the variant reads this table.
       expect(GHIDRA_VARIANT_LIMITATIONS[variant].some(loopFlow)).toBe(
         variant === "armv8.1-m.main",
       );
@@ -321,6 +322,7 @@ describe("raw-binary independent load-image checks", () => {
       },
     });
   });
+
   it("verifies mapped bytes at the caller-supplied entry", () => {
     const f = fixtureRawBinaryLoadImage();
     const result = attestGhidraRawBinaryLoadImage(
@@ -349,11 +351,231 @@ describe("raw-binary independent load-image checks", () => {
       f.observation,
     );
     if (!result.ok) throw new Error(result.error);
-    // Pinned at d6f88becd: saved raw-binary Evidence keeps this exact shape.
     expect(
       createHash("sha256").update(JSON.stringify(result.value)).digest("hex"),
     ).toBe("22e87550552b7d26eb5547161f6d7b815ceab8e158642058ee4796bc3848f948");
   });
+});
+
+describe("raw-binary multi-architecture load-image checks", () => {
+  it.each(["x86", "x86_64", "arm", "arm64"] as const)(
+    "verifies mapped bytes across admitted CPU architecture %s",
+    (architecture) => {
+      const f = fixtureRawBinaryLoadImageForArch(architecture);
+      const result = attestGhidraRawBinaryLoadImage(
+        f.snapshot,
+        f.target,
+        f.observation,
+      );
+      const language = ghidraRawBinaryLanguage(architecture);
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          status: "verified",
+          format: "raw-binary",
+          architecture,
+          language_id: language.languageId,
+          compiler_spec_id: language.compilerSpecId,
+          base_address: f.target.rawLoad.baseAddress,
+          file_bytes: f.snapshot.bytes,
+          entry: { address: f.target.rawLoad.entryPoint, file_offset: 0 },
+        },
+      });
+      if (!result.ok) throw new Error(result.error);
+      if (result.value.status !== "verified")
+        throw new Error("Expected verified status");
+      expect(result.value.checks.every((item) => item.matched)).toBe(true);
+    },
+  );
+});
+
+const RAW_BINARY_MISMATCH_CASES = [
+  {
+    label: "mapping.sha256",
+    name: "mapping.sha256",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings[0]!.sha256 = "0".repeat(64);
+    },
+  },
+  {
+    label: "mapping.start",
+    name: "mapping.start",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings[0]!.start = "0x0";
+    },
+  },
+  {
+    label: "mapping.end",
+    name: "mapping.end",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings[0]!.end = "0x8000001";
+    },
+  },
+  {
+    label: "mapping.file_offset",
+    name: "mapping.file_offset",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings[0]!.file_offset = 4;
+    },
+  },
+  {
+    label: "mapping.length",
+    name: "mapping.length",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings[0]!.length = 100;
+    },
+  },
+  {
+    label: "mapping_count (none)",
+    name: "mapping_count",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.mappings = [];
+    },
+  },
+  {
+    label: "mapping_count (extra)",
+    name: "mapping_count",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      const m = f.observation.mappings[0]!;
+      f.observation.mappings = [m, { ...m, block: "ram2" }];
+    },
+  },
+  {
+    label: "modified_file_sha256",
+    name: "modified_file_sha256",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.source_files[0]!.modified_sha256 = "1".repeat(64);
+    },
+  },
+  {
+    label: "original_file_sha256",
+    name: "original_file_sha256",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.source_files[0]!.original_sha256 = "1".repeat(64);
+    },
+  },
+  {
+    label: "source_file_count",
+    name: "source_file_count",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.source_files = [];
+    },
+  },
+  {
+    label: "source_file_size",
+    name: "source_file_size",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.source_files[0]!.size = 9999;
+    },
+  },
+  {
+    label: "image_base",
+    name: "image_base",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.image_base = "0x1000";
+    },
+  },
+  {
+    label: "executable_format",
+    name: "executable_format",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.executable_format = "ELF";
+    },
+  },
+  {
+    label: "relocation_records",
+    name: "relocation_records",
+    mutate: (f: ReturnType<typeof fixtureRawBinaryLoadImage>) => {
+      f.observation.relocations = [
+        {
+          address: "0x8000000",
+          segment: null,
+          offset: null,
+          status: "applied",
+          type: 1,
+          symbol: null,
+          values: [],
+          original_bytes_hex: "00000000",
+          memory_bytes_hex: "1eff2fe1",
+        },
+      ];
+    },
+  },
+] as const;
+
+describe("raw-binary load-image invariant mismatch checks", () => {
+  it.each(RAW_BINARY_MISMATCH_CASES)(
+    "detects mismatch in $label check when raw-binary invariant is violated",
+    ({ name, mutate }) => {
+      const f = fixtureRawBinaryLoadImage();
+      mutate(f);
+      const result = attestGhidraRawBinaryLoadImage(
+        f.snapshot,
+        f.target,
+        f.observation,
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          status: "mismatch",
+          checks: expect.arrayContaining([
+            expect.objectContaining({
+              name,
+              matched: false,
+            }),
+          ]),
+        },
+      });
+    },
+  );
+
+  it.each(["x86", "x86_64", "arm", "arm64"] as const)(
+    "detects language_id and compiler_spec_id drift for %s",
+    (architecture) => {
+      const driftedLanguage = fixtureRawBinaryLoadImageForArch(architecture);
+      driftedLanguage.observation.language_id =
+        architecture === "x86" ? "ARM:LE:32:v7" : "x86:LE:32:default";
+      expect(
+        attestGhidraRawBinaryLoadImage(
+          driftedLanguage.snapshot,
+          driftedLanguage.target,
+          driftedLanguage.observation,
+        ),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          status: "mismatch",
+          checks: expect.arrayContaining([
+            expect.objectContaining({ name: "language_id", matched: false }),
+          ]),
+        },
+      });
+
+      const driftedCspec = fixtureRawBinaryLoadImageForArch(architecture);
+      driftedCspec.observation.compiler_spec_id = "drifted_cspec";
+      expect(
+        attestGhidraRawBinaryLoadImage(
+          driftedCspec.snapshot,
+          driftedCspec.target,
+          driftedCspec.observation,
+        ),
+      ).toMatchObject({
+        ok: true,
+        value: {
+          status: "mismatch",
+          checks: expect.arrayContaining([
+            expect.objectContaining({
+              name: "compiler_spec_id",
+              matched: false,
+            }),
+          ]),
+        },
+      });
+    },
+  );
+});
+
+describe("raw-binary entry point and snapshot identity checks", () => {
   it("retains mismatch evidence for a drifted language", () => {
     const f = fixtureRawBinaryLoadImage();
     f.observation.language_id = "x86:LE:32:default";
@@ -409,8 +631,6 @@ describe("raw-binary independent load-image checks", () => {
   });
 });
 
-// One Cortex-M0 image holds the vector table and the Thumb code its Reset
-// word names; every load below is admitted from these bytes.
 const m0Image = cortexM0Fixture(0x08000000);
 const thumbImage = (rawLoad: RawBinaryLoad, tmode: string | null = "0x1") => {
   const f = fixtureRawBinaryLoadImage(m0Image, rawLoad);
@@ -505,7 +725,6 @@ describe("raw-binary segments load image", () => {
 
   it("refuses verification when Ghidra reports another entry", () => {
     const f = thumbImage(resetLoad);
-    // Applying ARMCortex.pspec's labels would make each vector slot an entry.
     f.observation.entry_points = ["0x4", "0x8", resetLoad.entryPoint];
     expect(
       attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
@@ -565,8 +784,6 @@ describe("raw-binary segments load image", () => {
   });
 
   it("reports the same load image for spellings of the same load", () => {
-    // A reused session keeps the first admitted load; it must report what the
-    // current request would.
     const spelled = (baseAddress: string, vectorTableAddress?: string) => {
       const f = thumbImage(
         admittedRawLoad(

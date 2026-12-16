@@ -102,7 +102,7 @@ const squirrelFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
+                ? { limit: undefined }
                 : {
                     limit: {
                       ...squirrelPackageBudgetLimit(parameter, limit.maximum),

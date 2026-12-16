@@ -8,16 +8,10 @@ import { expect } from "vitest";
 
 import type { GdbSessionManager } from "../../../src/gdb/GdbSessionManager.js";
 
-/** Version every fake GDB reports in its `-gdb-version` banner. */
 export const FAKE_GDB_VERSION = "99.1.rea-fake";
 
-/** The `-gdb-version` reply, before the token's result record. */
 export const fakeGdbVersionStream = `~"GNU gdb (REA fake) ${FAKE_GDB_VERSION}\\n"\n`;
 
-/**
- * Answer the fixed `-gdb-version` startup query for an in-process fake GDB.
- * Returns false for any other command, which the scenario answers.
- */
 export const answerFakeGdbStartup = (
   stdout: { write(text: string): unknown },
   token: string,
@@ -28,14 +22,6 @@ export const answerFakeGdbStartup = (
   return true;
 };
 
-/**
- * Startup preamble for a scripted fake GDB, placed after its shebang. One
- * buffered reader owns stdin: it answers each complete `-gdb-version` line
- * once and hands every other complete line to the scenario's `data`
- * listeners, so a scenario models only its own commands whatever the chunk
- * boundaries or listener count. Lines that arrive before the scenario
- * registers a listener wait for it.
- */
 export const fakeGdbStartupPreamble = String.raw`{
   const listen = process.stdin.on.bind(process.stdin);
   const listeners = [];
@@ -67,21 +53,12 @@ export const fakeGdbStartupPreamble = String.raw`{
   };
 }`;
 
-/** Replies for the commands every fake GDB session sees outside its scenario. */
 export const FAKE_GDB_SESSION_REPLIES: Readonly<Record<string, string>> = {
   "-gdb-set auto-load off": "^done",
   "-list-thread-groups --recurse 1": "^done,groups=[]",
   "-gdb-exit": "^exit",
 };
 
-/**
- * Source for a scripted fake GDB's command table, placed after
- * `fakeGdbStartupPreamble`. It defines `answerModeled(token, command)`, which
- * writes the modeled result record for an exact command. Any other command is
- * appended to `unmodeledPath` and refused with `^error`, so a fake never
- * acknowledges a command its scenario does not model;
- * `expectNoUnmodeledGdbCommands` then names what REA sent.
- */
 export const fakeGdbModeledReplies = (
   unmodeledPath: string,
   replies: Readonly<Record<string, string>> = FAKE_GDB_SESSION_REPLIES,
@@ -97,7 +74,6 @@ const answerModeled = (token, command) => {
   return false;
 };`;
 
-/** Require that a scripted fake GDB received only modeled commands. */
 export const expectNoUnmodeledGdbCommands = async (
   unmodeledPath: string,
 ): Promise<void> => {
@@ -123,7 +99,6 @@ export const expectGdbSessionStarted = async (
   return started;
 };
 
-/** The fixture, unlike GDB, knows these inert provider processes have no real inferior. */
 export const createGdbFixtureOwner = (
   controls: {
     readonly stopOwnedProcess?: (
@@ -149,8 +124,6 @@ export const createGdbFixtureOwner = (
     const outcomes = await Promise.allSettled(
       managers.map((manager) => manager.closeAll()),
     );
-    // The tests intentionally model unknown inferior state. Only that tagged
-    // refusal is discharged by the fixture's independent physical process owner.
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" &&
       !(outcome.reason instanceof OwnedDebuggerCleanupError)
@@ -177,7 +150,6 @@ export const createGdbFixtureOwner = (
     managers.length = 0;
     await removeFiles();
   };
-  /** Each still-owned fake GDB process, for asserting what a close stopped. */
   const ownedProcesses = (): readonly ProviderProcessSupervisor[] => [
     ...processes,
   ];

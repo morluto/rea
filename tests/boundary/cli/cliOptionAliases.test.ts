@@ -38,8 +38,6 @@ describe("CLI option aliases", () => {
       ))
         if (typeof short !== "string" || short.length !== 1)
           invalid.push(`${command} ${option}: ${String(short)}`);
-      // Incur parses `-abc` as stacked one-letter flags, so help must never
-      // advertise a multi-letter single-dash spelling.
       const help = await serve(cli, [command, "--help"]);
       expect(help.exitCode, `${command} --help`).toBe(0);
       expect(help.stdout, `${command} --help`).not.toBe("");
@@ -77,9 +75,6 @@ describe("CLI option aliases", () => {
   });
 
   it("refuses the schema key spelling with the documented flag", async () => {
-    // argvParser.test.ts covers each token shape (bare, inline value,
-    // negation) against the structured flag_spelling failure; this case
-    // checks the public CLI projection documented in getting-started/cli.md.
     const result = await serve(createCli({}), [
       "inspect-plist",
       "/nonexistent/REA.app",

@@ -40,11 +40,10 @@ vi.mock("./CdpTargetSession.js", () => ({
     operation: Parameters<
       import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
     >[1],
-    _signal: unknown,
-    _limits: unknown,
-    owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
+    {
+      owner,
+    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
   ) => {
-    // Admit fake events as CdpConnection does: subscribers read `registered`.
     const { fakeCdpEvents } =
       await import("../../tests/fixtures/fakeCdpEvents.js");
     const events = fakeCdpEvents();
@@ -90,7 +89,6 @@ vi.mock("./PlaywrightScenarioEvents.js", () => ({
       return mocks.hasDiscoveredPopup();
     }
 
-    // This stub does not prove selected event content and privacy have settled.
     captureFinalized() {
       return false;
     }
@@ -267,7 +265,6 @@ const prepareAttachedCleanup = async (
       const closing = disconnectAtBoundary(async () => {
         transitions.push("disconnect");
       });
-      // The first gate check has started, but the transport is still open.
       if (cancelAtRelease) cancellation.abort();
       await closing;
     },
@@ -640,6 +637,9 @@ it.each([false, true])(
     if (!failFirst) mocks.storage = undefined;
     storage.close.mockResolvedValue({ loadingStopped: false });
     const cancellation = new AbortController();
+    cancellation.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const session = await PlaywrightScenarioSession.open(
       connectedScenario("allow"),
       {},
@@ -943,8 +943,6 @@ it("stops navigation through the page when a cancelled capture's main session is
     {},
     { signal: cancellation.signal },
   );
-  // Every command on the main session reports it missing, including the
-  // navigation stop that cancellation requests before restoration.
   mocks.policySend.mockImplementation(
     async (method: string, _params: unknown, target: string) => {
       if (target === "policy-session" && method !== "Target.detachFromTarget")
@@ -971,8 +969,6 @@ it("retires the main policy session when CDP reports it gone during cleanup", as
     {},
     {},
   );
-  // The main session detached while event delivery was stopped, so its
-  // detach notice never arrived; CDP now reports the session missing.
   mocks.policySend.mockImplementation(
     async (method: string, _params: unknown, target: string) => {
       if (
@@ -1223,9 +1219,6 @@ it("retains a detached policy connection until the main realm is restored", asyn
   expect(cleanup.close).toHaveBeenCalledTimes(1);
 });
 
-// The policy owner records its lost connection when CDP reports it; the next
-// step must report that before acting, since its documents would be
-// unprotected.
 it("refuses the next step after the policy session detaches", async () => {
   const { page } = fixture();
   const attached = browserScenarioSchema.parse({

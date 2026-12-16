@@ -145,7 +145,6 @@ cliTest.for(fixtures)(
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const mode of ["directories", "files", "nested"] as const) {
-      // Keep one fresh dispatcher check per family; reuse later commands.
       const run = (invocation: CliInvocation) =>
         cli.run({ ...invocation, freshProcess: mode === "directories" });
       const writer = new ZipWriter(new Uint8ArrayWriter());

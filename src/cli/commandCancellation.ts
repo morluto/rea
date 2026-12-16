@@ -1,13 +1,11 @@
 import { CallerAbort } from "../domain/analysisErrorCore.js";
 
-/** Process signal boundary injectable without emitting signals into a test runner. */
 export interface CommandCancellationHost {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   exitCode?: number | string | null | undefined;
 }
 
-/** Own process signals until both the operation and its resources settle. */
 export class CommandCancellationScope {
   readonly #controller = new AbortController();
   #exitStatus: 130 | 143 | undefined;
@@ -36,13 +34,11 @@ export class CommandCancellationScope {
     if (this.#finished) this.finish();
   }
 
-  /** Publish the disposition while a failed resource close still owns signals. */
   finish(): void {
     this.#finished = true;
     if (this.#exitStatus !== undefined) this.host.exitCode = this.#exitStatus;
   }
 
-  /** Release signal ownership only after the resource owner confirms cleanup. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
@@ -52,7 +48,6 @@ export class CommandCancellationScope {
   }
 }
 
-/** Translate one-shot CLI interrupts into awaited cleanup and conventional exit codes. */
 export const withCommandCancellation = async <Value>(
   operation: (signal: AbortSignal) => Promise<Value>,
   host: CommandCancellationHost = process,

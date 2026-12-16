@@ -2,24 +2,11 @@ import type { JsonValue } from "../jsonValue.js";
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { appendAll } from "../appendAll.js";
 
-/** A file's views at its two ends. */
 interface Ends {
   readonly baseline: JsonValue | null;
   readonly final: JsonValue | null;
 }
 
-/**
- * Whether a value is a count an app keeps of an element's members, as VYM's
- * root `branchCount`, KMyMoney's `<TRANSACTIONS count="5">` or GnuCash's
- * `<gnc:count-data cd:type="transaction">2</gnc:count-data>` in its book:
- * an attribute whose key ends in `count`, or the text of an element whose
- * tag names a count, an integer that changed, at each end equal to how many
- * elements of one tag the element, or for text the element holding it,
- * holds at any depth there, the counter itself left out; or, for a counter
- * the change added, to how many of one tag, more than one, it holds as
- * children, as FreeCAD's `<ObjectDeps Count="2">` its `Dep`s. A count a
- * user enters, as an item's `<count>`, tallies no tag so.
- */
 export const isMemberCount = (
   ends: Ends,
   pointer: string,

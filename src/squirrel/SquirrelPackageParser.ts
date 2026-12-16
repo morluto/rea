@@ -13,8 +13,8 @@ import { joinCoverageStatus, type CoverageStatus } from "../domain/coverage.js";
 import {
   NUGET_NUPKG_BUDGETS,
   NUGET_NUPKG_FORMAT,
-  nugetNupkgLogicalPath,
 } from "../domain/nuget/nupkg.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   decodeLimit,
   ParseFailureError,
@@ -621,10 +621,7 @@ const listZip = async (
       assertArtifactReadActive(signal);
       if (entries.length >= SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum)
         throw budget.exceededRecords(declaredEntries);
-      if (
-        isZipFileEntry(entry) &&
-        nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""
-      ) {
+      if (isZipFileEntry(entry) && zipLogicalPath(zipEntryPath(entry)) !== "") {
         retained++;
         if (retained > budget.remaining)
           throw budget.exceeded(budget.used + declaredEntries);
@@ -728,12 +725,12 @@ const parseSetup = async (
     const listing = await listZip(reader, bundle, budget, context.signal);
     limitations.push(...listing.coverage.limitations);
     const files = listing.entries.flatMap((entry) =>
-      isZipFileEntry(entry) && nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""
+      isZipFileEntry(entry) && zipLogicalPath(zipEntryPath(entry)) !== ""
         ? [
             {
               entry,
               name: zipEntryPath(entry),
-              path: nugetNupkgLogicalPath(zipEntryPath(entry)),
+              path: zipLogicalPath(zipEntryPath(entry)),
             },
           ]
         : [],

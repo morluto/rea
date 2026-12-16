@@ -1,12 +1,5 @@
 import type { CAPABILITY_DECLARATIONS } from "../../src/composition/capabilityDeclarations.js";
 
-/**
- * The public-workflow conformance case for each declared provider capability.
- * A case is a CLI, MCP or acceptance test that exercises one of the
- * capability's operations; an exemption must say why no such case exists.
- * `providerCapabilityConformance.test.ts` iterates the capability
- * declarations, so a newly declared capability fails until it is listed here.
- */
 export type ProviderCapabilityConformance =
   | { readonly cases: readonly [string, ...string[]] }
   | { readonly exempt: string };
@@ -55,17 +48,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/cli/desktopApplicationCli.test.ts"],
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
-  dwarfUnits: {
-    cases: [
-      "tests/acceptance/dwarfUnitsCli.test.ts",
-      "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-    ],
-  },
+  dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
   nativeToolchain: {
-    cases: [
-      "tests/acceptance/nativeToolchainCli.test.ts",
-      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-    ],
+    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
@@ -179,6 +164,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  pythonWheel: { cases: ["tests/acceptance/pythonWheelCli.test.ts"] },
   baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
   protobufDescriptors: {
     cases: ["tests/acceptance/protobufDescriptorsCli.test.ts"],

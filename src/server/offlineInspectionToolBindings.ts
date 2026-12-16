@@ -42,6 +42,7 @@ import type { MavenGradleMetadataService } from "../application/java/MavenGradle
 import type { ModelArtifactService } from "../application/model/ModelArtifactService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { SquirrelPackageService } from "../application/squirrel/SquirrelPackageService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
 import type { BamlService } from "../application/managed/BamlService.js";
@@ -76,10 +77,6 @@ const applicationSummary = (service: {
   summary: (input, options) => service.inspect(input, options),
 });
 
-/**
- * MCP bindings for offline single-artifact inspection services (binary
- * diagnostics, language/runtime packages, archives, and databases).
- */
 export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   byteEntropy: ((service) => ({
     inspect_byte_entropy: {
@@ -261,6 +258,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<SquirrelPackageService>,
+  pythonWheel: ((service) => ({
+    inspect_python_wheel: applicationSummary(service),
+  })) satisfies Bind<PythonWheelService>,
   debPackage: ((service) => ({
     inspect_deb_package: applicationSummary(service),
   })) satisfies Bind<DebPackageService>,

@@ -38,7 +38,6 @@ import { z } from "zod";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Preserve the measured file size while applying the caller's recovery limit policy. */
 export const firmwareInputFileSizeConstraint = (
   operation: string,
   format: string,
@@ -74,11 +73,9 @@ export const firmwareInputFileSizeConstraint = (
   );
 };
 
-/** Fixed firmware allowance. analysis_timeout_ms does not raise it. */
 export const firmwareLimitRecovery = (allowance: string): string =>
   `${allowance}. This release has no runtime override. analysis_timeout_ms (--analysis-timeout-ms in the CLI) does not raise it. Repeating the unchanged request fails the same way.`;
 
-/** Classify a prlimit signal that is not the analysis wall clock. */
 export const firmwareSignalLimitError = (
   operation: string,
   signal: NodeJS.Signals | null | undefined,
@@ -120,7 +117,6 @@ export const firmwareSignalLimitError = (
   );
 };
 
-/** Address-space and CPU ceilings that a wall-clock change cannot raise. */
 export const firmwareProcessLimitRecovery = (
   fileSizeBytes: number,
   fileSizeAdjustable: boolean,
@@ -137,7 +133,6 @@ type FirmwarePublicationProgress = {
   readonly total_files: number;
 };
 
-/** The signal one firmware phase passed to its work, and the deadline that phase armed. */
 export interface FirmwarePhase {
   readonly signal: AbortSignal;
   readonly deadline: FirmwareDeadline;
@@ -147,7 +142,6 @@ export interface FirmwarePhase {
 interface FirmwareFailureContext {
   readonly engine: string;
   readonly operation: string;
-  /** The phase whose signal the failed work observed; absent outside a phase. */
   readonly phase?: FirmwarePhase | undefined;
   readonly treeCleanupLease?: AnalysisCleanupLease | undefined;
 }
@@ -187,10 +181,6 @@ const timeoutFailure = (
         }),
   });
 
-/**
- * The phase deadline's timeout when that deadline, not the caller, aborted the
- * phase signal. The deadline owns its own expiry; no cancellation is reread.
- */
 const deadlineTimeout = (
   operation: string,
   phase: FirmwarePhase,
@@ -208,7 +198,6 @@ const deadlineTimeout = (
       )
     : undefined;
 
-/** What an aborted phase signal reports: its deadline's timeout, else the caller's cancellation. */
 export const firmwareSignalInterruption = (
   operation: string,
   signal: AbortedSignal,
@@ -220,7 +209,6 @@ export const firmwareSignalInterruption = (
     : deadlineTimeout(operation, { signal, deadline, publication })) ??
   cancelledBy(operation, signal);
 
-/** Preserve observed cancellation identity; otherwise enforce the monotonic budget. */
 export const firmwarePhaseInterruption = (
   operation: string,
   signal: AbortSignal,
@@ -233,12 +221,6 @@ export const firmwarePhaseInterruption = (
       ? timeoutFailure(operation, undefined, deadline, publication)
       : undefined;
 
-/**
- * Firmware's dialect for the shared provider failure classifier. A read the
- * phase's deadline cancelled reports that deadline's timeout; a read whose own
- * cleanup failed reports the firmware cleanup error, bound to the extraction
- * tree when the read has no descriptor lease, beside the read's primary.
- */
 export const firmwareFailureDialect = (
   context: FirmwareFailureContext,
 ): ProviderFailureDialect => {

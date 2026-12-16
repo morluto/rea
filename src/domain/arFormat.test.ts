@@ -95,7 +95,6 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
     ok: false,
     error: { kind: "limit", required: 10 },
   });
-  // A GNU table keeps its "/\n" delimiter even when a NUL appears in a name.
   expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual(
     expectedName("a\0b.o"),
   );
@@ -113,7 +112,6 @@ it("reads NUL-terminated names before llvm-lib's newline pad", () => {
     ok: false,
     error: { kind: "reference" },
   });
-  // GNU tables that MinGW and llvm-dlltool pad with a second "\n" stay GNU.
   expect(
     new ArNameTable(Buffer.from("x.o/\nlonger-name.o/\n\n")).resolve(5, 64),
   ).toEqual(expectedName("longer-name.o"));

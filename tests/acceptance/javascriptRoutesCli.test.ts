@@ -15,9 +15,6 @@ const routeViewFromEvidence = (evidence: unknown) =>
     parseEvidence(evidence).normalized_result,
   );
 
-// The owner tests cover the flag matrix. These public controls distinguish
-// unobserved script scope from observed package scope and preserve resolved
-// routes and explicit unknowns through CLI/MCP views.
 const indexRouteCases = [
   ["literal", "", "true", "js", ["/"], "module", false],
   [

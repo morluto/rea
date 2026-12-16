@@ -21,8 +21,6 @@ const requestSchema = z.object({
 
 type EnvelopeEncoding = "structured" | "json-text";
 
-// Exercise the SDK decoder and the public REA tool together. The producer serves
-// both documented envelope encodings without mocking either MCP client.
 const startProducer = async (
   payload: JsonValue,
   encoding: EnvelopeEncoding,
@@ -58,7 +56,6 @@ const startProducer = async (
         };
       } else if (message.method === "tools/call") {
         calls.push(message.params);
-        // Distinct valid fallback detects any loss of structured evidence.
         const text =
           encoding === "structured"
             ? '{"success":false}'

@@ -46,7 +46,6 @@ console.log(JSON.stringify({
   require: resolve(request => require.resolve(request)),
 }));`,
     });
-    // Resolve both loader forms without executing the selected modules.
     const targets = [
       "node_modules/dep/lib/a.js",
       "node_modules/dep/lib/a/.js",

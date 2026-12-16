@@ -20,8 +20,6 @@ it("compares ASAR companion declarations from public MCP inventories and preserv
   await createPackageWithOptions(input, packedPath, {});
   await createPackageWithOptions(input, unpackedPath, { unpack: "*.bin" });
 
-  // This fixture validates advertised SDK-converted input/output schemas and
-  // every structured response against the declared JSON Schema dialect.
   const { inspect, compare } = await connectArtifactComparisonMcp();
   const packed = await inspect(packedPath);
   const unpacked = await inspect(unpackedPath);
@@ -66,8 +64,6 @@ it("compares ASAR companion declarations from public MCP inventories and preserv
     evidence_links: [packed.evidence_id, unpacked.evidence_id],
   });
 
-  // Model an authenticated pre-field snapshot with its original graph commitment,
-  // rather than editing a current Evidence payload without updating its identity.
   const historical = historicalInventoryEvidence(
     packed,
     ({ unpacked: _unpacked, ...occurrence }) => occurrence,

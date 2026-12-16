@@ -189,7 +189,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       const metrics = worker.lastTransferMetrics!;
       expect(metrics.graphBytes).toBeGreaterThan(0);
 
-      // Simulate full application-level discard of file1's graph and partial trim of file2's cached graph.
       worker.settleGraphRetention(null);
       const smallMeta = {
         path: "/tmp/cached-trim.json",
@@ -218,7 +217,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
         fingerprints: [],
       });
 
-      // After refunding file2's discarded 1_000_000-byte graph reservation, a third large graph is still admitted.
       const thirdAdmitted = await worker.admitCachedSource(
         file3,
         "analysis",

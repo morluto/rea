@@ -368,14 +368,6 @@ describe("dispatch implementation composite-key ordering parity", () => {
       { address: "0x1000", name: "-[Class\uE000 sel:]" },
       { address: "0x1000", name: "-[Class\u{10000} sel:]" },
     ];
-    // Canonical order of compositeKey([class_name, selector, method_type, implementation_address ?? "", category ?? null])
-    // under compareUnicodeCodePoints:
-    // - "!" (0x21) precedes "A" (0x41)
-    // - selector "alt:" precedes "sel:"; method_type "class" precedes "instance"
-    // - missing address normalizes to "" (closing quote 0x22 < "0" 0x30)
-    // - quoted category "\"Cat\"" (0x22) precedes null (0x6e "n") at the same address
-    // - JSON escapes "\"" -> "\\\"" (0x5c, 0x22) and "\\" -> "\\\\" (0x5c, 0x5c), placing both after "A" (0x41)
-    // - BMP U+E000 precedes supplementary U+10000 (not UTF-16 lead surrogate 0xD800)
     const expected = [
       ["Class!A", "sel:", "instance", "0x1000", null],
       ["ClassA", "alt:", "instance", "0x1000", null],

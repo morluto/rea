@@ -1,7 +1,5 @@
 import { once } from "node:events";
 
-// Deliver every byte through the real pipe. Hold only the last write callback
-// until the reader acknowledges closing, independently of how stdout chunks it.
 const readerClosed = once(process.stdin, "data");
 const expected = Number(process.env.REA_TEST_DOCUMENT_BYTES);
 let sent = 0;

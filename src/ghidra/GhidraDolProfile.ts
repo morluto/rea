@@ -1,8 +1,8 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { DolHeader } from "../domain/gamecubeDol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Stock Ghidra language for the GameCube/Wii Broadway core, without the GameCubeLoader extension. */
 export const GHIDRA_GAMECUBE_DOL_LANGUAGE: GhidraLanguageOverride = {
   languageId: "PowerPC:BE:32:default",
   compilerSpecId: "default",
@@ -10,11 +10,6 @@ export const GHIDRA_GAMECUBE_DOL_LANGUAGE: GhidraLanguageOverride = {
 
 const DOL_LANGUAGE_PREFIX = "PowerPC:BE:32:";
 
-/**
- * A DOL import is always big-endian 32-bit PowerPC. A caller override may name
- * another variant of that family (for example Gekko_Broadway from the optional
- * extension) but never a different processor or endianness.
- */
 export const ghidraDolLanguageUnsupportedReason = (
   override: GhidraLanguageOverride | undefined,
 ): string | null =>
@@ -22,20 +17,10 @@ export const ghidraDolLanguageUnsupportedReason = (
     ? null
     : `A GameCube DOL import requires a ${DOL_LANGUAGE_PREFIX}* language; ${override.languageId} is not a big-endian 32-bit PowerPC variant.`;
 
-/**
- * The language a DOL import uses. An override without a compiler spec keeps the
- * language's own default spec, which is recorded as `language-default`.
- */
 export const ghidraDolLanguage = (
   override: GhidraLanguageOverride | undefined,
 ): GhidraLanguageOverride => override ?? GHIDRA_GAMECUBE_DOL_LANGUAGE;
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
-
-/**
- * Versioned map consumed by the Java pre-script. Counts establish completeness;
- * section and BSS-gap rows reproduce the domain owner's parsed load ranges.
- */
 export const ghidraDolSectionFile = (header: DolHeader): string =>
   [
     `plan 2 ${String(header.sections.length)} ${String(header.bssGaps.length)}`,
@@ -49,7 +34,6 @@ export const ghidraDolSectionFile = (header: DolHeader): string =>
     `entry ${hex(header.entryPoint)}`,
   ].join("\n") + "\n";
 
-/** Profile parameters that commit the header interpretation to the analysis identity. */
 export const ghidraDolProfileParameters = (
   header: DolHeader,
 ): Readonly<Record<string, JsonValue>> => ({

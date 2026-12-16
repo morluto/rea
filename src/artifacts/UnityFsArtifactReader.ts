@@ -49,11 +49,9 @@ interface UnityFsEntryState {
   readonly entry: UnityFsEntry;
   readonly firstBlock: number;
   readonly lastBlock: number;
-  /** The first block that keeps this member's content unreadable, if any. */
   readonly unavailableBlock: UnityFsBlock | undefined;
 }
 
-/** One descriptor, one admitted directory and one completed decoded-block cache. */
 export class UnityFsArtifactReader implements ArtifactReader {
   readonly format = "unityfs" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -70,6 +68,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
   );
   #header: UnityFsMetadata | undefined;
   #blocks: readonly UnityFsBlock[] = [];
+  #coverageLimitations: readonly string[] = [];
   #dataStart = 0;
   #decodeBytes = new Budget(0);
   #remainingReadOperations = 0;
@@ -104,7 +103,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
       return this.#source.read(signal);
     });
     this.#assertOpen(signal);
-    // Members come from the declared bundle extent, so bytes past it belong to none.
     const bundleEnd = this.#header?.declared_size;
     const trailingBytes =
       bundleEnd === undefined ? 0 : initial.size - bundleEnd;
@@ -137,7 +135,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.(readerCoverageFromLimitations(trailing));
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([
+        ...this.#coverageLimitations,
+        ...trailing,
+      ]),
+    );
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -149,7 +152,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
         state?.entry,
         "UnityFS entry does not match its owning inventory",
       );
-      // Validate carrier freshness even when a cached block or unavailable fact suffices.
       const { handle } = await this.#source.read(signal);
       this.#assertOpen(signal);
       if (state.entry.kind !== "file")
@@ -172,6 +174,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#blocks = [];
+    this.#coverageLimitations = [];
     this.#cachedBlock = undefined;
   }
 
@@ -214,13 +217,11 @@ export class UnityFsArtifactReader implements ArtifactReader {
       await this.#source.read(signal);
       this.#assertOpen(signal);
       this.#header = metadata;
+      this.#coverageLimitations = [];
       return;
     }
-    const { dataHash, blocks, nodes, dataStart } = await readUnityFsBlocksInfo(
-      handle,
-      header,
-      signal,
-    );
+    const { dataHash, blocks, nodes, dataStart, limitations } =
+      await readUnityFsBlocksInfo(handle, header, signal);
     const budget = artifactExpansionBudgetBytes(header.declaredSize);
     let streamBytes = 0n;
     for (const block of blocks) {
@@ -234,8 +235,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
       block_count: blocks.length,
       data_start: dataStart,
     };
-    // Keep the source block count above, but do not revisit zero-output rows
-    // for every member. Parsed stream/compressed offsets remain authoritative.
     const readableBlocks = blocks.filter((block) => block.uncompressedSize > 0);
     const registered = await this.#registerNodes(
       nodes,
@@ -246,6 +245,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = preparedMetadata;
+    this.#coverageLimitations = limitations;
     this.#dataStart = dataStart;
     this.#blocks = readableBlocks;
     this.#decodeBytes = new Budget(budget);
@@ -297,7 +297,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
         compressedSize: null,
         executable: false,
         encrypted: false,
-        // These offsets address a decoded virtual stream, not the carrier.
         byteOffset: null,
         declaredIntegrity: null,
         unpacked: false,
@@ -318,8 +317,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
         unavailableBlock: unavailable,
       });
     }
-    // Four ordinary passes over admitted blocks, nodes and plaintext chunks,
-    // with a small-reader floor. Byte quotas alone cannot bound tiny-block I/O.
     const remainingReadOperations =
       4 *
       Math.max(
@@ -369,8 +366,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
                 this.#dataStart + block.compressedStart + block.compressedSize,
                 signal,
               )
-            : // Cached buffers remain reader-owned; consumers receive independent chunks.
-              Buffer.from(plain.subarray(offset, offset + size));
+            : Buffer.from(plain.subarray(offset, offset + size));
         delivered += chunk.length;
         yield chunk;
       }
@@ -394,7 +390,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
         this.#decodeBytes.remaining,
       );
     if (block.uncompressedSize > this.#decodeBytes.remaining) throw exhausted();
-    // Charge attempts too, before I/O/allocation; failed/cancelled work is not free.
     this.#reserveMemberRead();
     this.#decodeBytes.charge(block.uncompressedSize, exhausted);
     const encoded = await readArtifactFileBytes(
@@ -405,7 +400,6 @@ export class UnityFsArtifactReader implements ArtifactReader {
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
-    // Member admission excluded unsupported blocks, and plain blocks stream directly.
     const bytes = await decodeUnityFsCompressedBlock(
       unityFsBlockCodec(block.compression)!,
       encoded,
@@ -438,7 +432,6 @@ const expansionLimit = (
     `UnityFS ${stage} requires ${String(bytes)} bytes, exceeding the ${String(budget)}-byte plaintext-work budget`,
   );
 
-/** First nonempty block containing the selected virtual byte. */
 const blockEndingAfter = (
   blocks: readonly UnityFsBlock[],
   offset: number,
@@ -450,7 +443,6 @@ const blockEndingAfter = (
   return low < blocks.length ? low : -1;
 };
 
-/** Name the per-block bound that refused a member, with both sizes. */
 const budgetRefusal = (
   index: string,
   compression: string,
@@ -466,7 +458,6 @@ const budgetRefusal = (
   ];
 };
 
-/** Explain, once, why a member's content was not read. */
 const unavailableMember = (
   entry: UnityFsEntry,
   block: UnityFsBlock,
@@ -485,7 +476,6 @@ const unavailableMember = (
   });
 };
 
-/** Prefix counts avoid scanning every block for every small or overlapping node. */
 const firstUnavailableBlock = (
   blocks: readonly UnityFsBlock[],
   first: number,

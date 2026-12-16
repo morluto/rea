@@ -21,8 +21,6 @@ mcpTest.for([
     const directory = await createTestTempDirectory(
       "rea-session-fixture-cleanup-",
     );
-    // Descriptor ownership needs real target bytes, without selecting an
-    // installed deep-analysis engine whose availability varies by host.
     const path = join(directory, "target.plist");
     await writeFile(path, '<?xml version="1.0"?><plist><dict/></plist>');
     const identity = await stat(path);
@@ -59,8 +57,6 @@ mcpTest.for([
         });
       restoreClose = () => close.mockRestore();
 
-      // A successful admission has already closed its read descriptor. Reopen
-      // the same target to leave a real failed close owned by this session.
       const failedOpen = parseMcpToolError(
         await client.callTool({ name: "open_binary", arguments: { path } }),
       );

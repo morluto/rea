@@ -16,8 +16,6 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
 import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
 
-// Extraction-stage assertions use producer-reported gaps. Unclassified byte
-// coverage has its own oracle in the selected-interval workflow below.
 const stageGapsWithContinuations = (
   result: ReturnType<typeof firmwareResultSchemas.extract_firmware.parse>,
 ) => {
@@ -628,8 +626,6 @@ const injectPublishedDirectoryCloseFailure = (persistent: boolean) => {
     .spyOn(SafeOutputTree.prototype, "commit")
     .mockImplementation(async function (this: SafeOutputTree) {
       directoryCloseFailure.mode = persistent ? "persistent" : "transient";
-      // Only the parent descriptor closes after the publication cutoff. A
-      // child/root close failure aborts sync before output becomes published.
       directoryCloseFailure.parent = dirname(this.outputRoot);
       await commit.call(this);
     });
@@ -910,6 +906,9 @@ it("cancels a waiting request promptly while keeping later launches behind the a
   );
   await expect.poll(() => fixture.launches.length).toBe(2);
   const queuedController = new AbortController();
+  queuedController.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const queued = fixture.service.execute(
     "inspect_firmware_regions",
     { path: fixture.path },

@@ -7,8 +7,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** macOS cannot read Hopper's Python setting for a launcher outside an
- * application bundle, so the fixture launcher's readiness stays unknown. */
 const unbundledLauncherChecks =
   process.platform === "darwin"
     ? [
@@ -37,8 +35,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       const environment = {
         ...(process.platform === "linux"
           ? {
-              // Keep the foreign launcher unsupported without reaching the
-              // release network. This qualifies timeout diagnostics only.
               NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
             }
           : {}),
@@ -51,14 +47,11 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
         arguments: ["providers", "--json"],
         environment,
       });
-      // Listing providers does not start native analysis or consume its timeout.
       expect(providers.exitCode).toBe(0);
       const doctor = await cli.run({
         arguments: ["doctor", "--provider", "hopper", "--json"],
         environment,
       });
-      // The host independently rejects this shell fixture: Linux as a Hopper
-      // build, macOS because it is outside an application bundle.
       expect(doctor.exitCode).toBe(1);
       expect(doctor.json).toMatchObject({
         healthy: false,
@@ -160,8 +153,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     await chmod(launcher, 0o700);
     const loaderMarker = join(home, "loader-checked-launcher");
     if (process.platform === "linux") {
-      // A shell fixture needs controlled loader diagnostics on Linux. This
-      // checks discovery and path preservation, not actual Hopper compatibility.
       const loader = join(home, "bin", "ldd");
       await writeFile(
         loader,

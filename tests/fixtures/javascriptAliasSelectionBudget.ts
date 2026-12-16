@@ -1,4 +1,3 @@
-/** Branching inert selectors exceed precise alias work without target execution. */
 export const aliasSelectionBudgetSource = (): string => {
   const source = ["const a0 = {};"];
   for (let index = 1; index <= 30; index++)

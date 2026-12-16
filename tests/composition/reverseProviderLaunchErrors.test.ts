@@ -40,7 +40,6 @@ it.each(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EIO"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -92,7 +91,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-objdump");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_OBJDUMP_COMMAND: command },
@@ -144,7 +142,6 @@ it.each(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"] as const)(
   async (code) => {
     const { directory, path } = await createArtifact();
     const command = resolve(directory, "configured-rizin");
-    // The owned supervisor rethrows the launcher's spawn error unchanged.
     const hostFailure = spawnFailure(code, command);
     const service = new TestReverseEngineeringService({
       environment: { REA_RIZIN_COMMAND: command },
@@ -1097,7 +1094,6 @@ it("preserves newer launch failure when older successful launch completes out of
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(true);
 
-    // Call 1 succeeded with an older dispatch than call 2's failure; failure must not be cleared
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
         reason: expect.stringContaining(command),
@@ -1173,7 +1169,6 @@ it("ignores older launch failure when newer successful launch completes first an
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(false);
 
-    // Older failure must not clobber newer success
     expect(service.observedLaunchFailures()).toEqual({});
 
     const call3Result = await service.inspectWithObjdump({

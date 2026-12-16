@@ -4,11 +4,9 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
   selectEvidenceRecords,
-  selectExactEvidenceRecord,
   type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
-  type EvidenceInspectionRecords,
   type EvidenceLinkInspection,
   type EvidenceRecordFilters,
   type EvidenceRecordSelection,
@@ -16,7 +14,6 @@ import {
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
-/** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
@@ -25,13 +22,11 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-/** Select complete delivery, discovery metadata, complete records, or link membership. */
 export const inspectEvidenceBundle = (
   source:
     | EvidenceBundle
     | (EvidenceRecordLookup & {
         immutableEvidenceBundle(): EvidenceBundle;
-        evidenceInspectionRecords(): EvidenceInspectionRecords;
       }),
   options: {
     readonly detail: InspectionDetail;
@@ -84,39 +79,27 @@ export const inspectEvidenceBundle = (
         }),
       ),
     );
-  if (
-    "immutableEvidenceBundle" in source &&
-    options.detail === "records" &&
-    options.filters?.evidence_id !== undefined
-  )
-    return ok(
-      selectExactEvidenceRecord(
-        source,
-        { ...options.filters, evidence_id: options.filters.evidence_id },
-        options,
-      ),
-    );
   if (options.detail === "complete")
     return ok(
       "immutableEvidenceBundle" in source
         ? source.immutableEvidenceBundle()
         : source,
     );
+  if (options.detail === "summary")
+    return ok(summarizeEvidenceBundle(source, options.filters, options));
+  if (options.detail === "records")
+    return ok(selectEvidenceRecords(source, options.filters, options));
   const bundle =
     "evidenceInspectionRecords" in source
       ? source.evidenceInspectionRecords()
       : source;
-  if (options.detail === "records")
-    return ok(selectEvidenceRecords(bundle, options.filters, options));
-  if (options.detail === "links")
-    return ok(
-      inspectEvidenceLinks(bundle, options.filters, {
-        traversal: options.traversal,
-        linkedEvidenceId: options.linked_evidence_id,
-        linkStatus: options.link_status,
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
-  return ok(summarizeEvidenceBundle(bundle, options.filters, options));
+  return ok(
+    inspectEvidenceLinks(bundle, options.filters, {
+      traversal: options.traversal,
+      linkedEvidenceId: options.linked_evidence_id,
+      linkStatus: options.link_status,
+      offset: options.offset,
+      limit: options.limit,
+    }),
+  );
 };

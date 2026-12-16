@@ -8,7 +8,6 @@ import {
   boundedViewMessages,
 } from "./analysisViewCoverage.js";
 
-/** Counts and pagination state for a bounded native value trace page. */
 export const nativeValueTraceSummarySchema = z.strictObject({
   seed: z.string(),
   target_sha256: z.string(),
@@ -26,7 +25,6 @@ export const nativeValueTraceSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-/** Keep the bounded graph page and its completeness state in source Evidence. */
 export const projectNativeValueTraceView = createSummaryReportProjector(
   nativeValueTraceSchema,
   "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",

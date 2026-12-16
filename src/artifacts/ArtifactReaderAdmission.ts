@@ -10,7 +10,6 @@ import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import type { SquirrelSetupAdmission } from "./SquirrelSetupArtifactReader.js";
 import type { EspFlashAdmission } from "./EspFlashImageArtifactReader.js";
 
-/** Parsed format facts carried with the exact source that established them. */
 export type ArtifactFormatAdmission =
   | AsarAdmission
   | GodotPckAdmission
@@ -27,7 +26,6 @@ export type ArtifactReaderAdmission =
   | StableRegularFileDescriptor
   | ArtifactFormatAdmission;
 
-/** Separate the descriptor from optional format facts without reopening the source. */
 export const splitArtifactReaderAdmission = <
   Format extends ArtifactFormatAdmission,
 >(
