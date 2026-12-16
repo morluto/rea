@@ -92,10 +92,6 @@
 
 - Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
 
-- Show MCP agents how to retrieve complete retained Evidence in one resource read.
-
-- Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
-
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
@@ -219,6 +215,10 @@
 - Keep MCP stdin detached when the transport closes during startup. [#19665](https://github.com/morluto/rea/pull/19665). Thanks @ShuaixinHuang.
 
 - Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
+
+- Show MCP agents how to retrieve complete retained Evidence in one resource read.
+
+- Measure both MCP Evidence resource response limits with one bounded JSON escape per chunk.
 
 - Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
 

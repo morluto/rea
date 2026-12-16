@@ -121,7 +121,8 @@ When you need the complete JSON of one retained record and the MCP client can
 read resources, use `resources/read` with its `complete-evidence` link or
 `rea://evidence/<evidence_id>`. One read returns the same JSON as joining
 every `evidence-json` page. If the connection budget prevents a complete
-read, follow the cursor in `error.data.next`. For selected facts, use the
+read, run the `inspect_analysis_view` call in `error.data.next`. Continue
+from `coverage.next_offset` to read later pages. For selected facts, use the
 producer’s views.
 
 Saved records from the pre-6.6 identity projection that omitted

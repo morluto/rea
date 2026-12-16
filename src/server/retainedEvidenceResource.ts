@@ -46,7 +46,6 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    // One native escape of a bounded part supplies both frame sizes.
     const escaped = JSON.stringify(part);
     bytes += Buffer.byteLength(escaped, "utf8") - 2;
     codeUnits += escaped.length - 2;
