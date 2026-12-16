@@ -16,7 +16,6 @@ export const otlpTraceSummarySchema = otlpTraceSchema
     scope_count: z.int().nonnegative(),
   });
 
-/** Project retained format facts; the complete collection stays in the parent. */
 export const projectOtlpTraceView = createSummaryReportProjector(
   otlpTraceSchema,
   "OtlpTrace Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",

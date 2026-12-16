@@ -4,7 +4,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { evidenceEffects, toolContractMetadata } from "./toolEffects.js";
 import type { ToolContract } from "./toolContractTypes.js";
 
-/** Named, provider-free contract for one caller-supplied OTLP trace export. */
 export const OTLP_TRACE_TOOL_CONTRACTS = [
   {
     name: "inspect_otlp_trace",

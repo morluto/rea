@@ -26,11 +26,9 @@ interface RawCapture {
   readonly pointer: string;
   readonly lossyNumber?: (holder: object, key: string) => boolean;
   problem?: string;
-  /** A recorded value that was kept but could not be fully interpreted. */
   readonly damaged?: (message: string, pointer?: string) => void;
 }
 
-/** Preserve a rejected value, or refuse the inventory if Evidence cannot hold it. */
 const retainedRaw = (
   value: Json,
   capture: RawCapture,
@@ -53,15 +51,12 @@ const retainedRaw = (
   return parsed.data;
 };
 
-/** A repeated field may be omitted when it is empty; a wrong-typed value stays unknown. */
 const elementCount = (value: Json): number | null => {
   if (!isRecord(value)) return null;
   if (value.values === undefined) return 0;
   return Array.isArray(value.values) ? value.values.length : null;
 };
 
-/** A value retained as raw evidence is refused when JSON.parse rounded it into
- * an integer, which would otherwise report a number the export never held. */
 const retainedNumber = (
   rawValue: Json,
   kind: string,
@@ -75,24 +70,15 @@ const retainedNumber = (
   return true;
 };
 
-/** OTLP JSON encodes 64-bit integers as decimal strings. */
 const UINT64_MAX = (1n << 64n) - 1n;
 const INT64_MAX = (1n << 63n) - 1n;
 const INT64_MIN = -(1n << 63n);
-// The longest 64-bit value is 20 digits (19 with a sign). Bounding the digit
-// count first keeps BigInt off arbitrary-length input, whose conversion cost
-// grows with the digits.
 const INT64_MAX_DIGITS = 20;
 
-/** Bound the exponent before expanding it, so a spelling such as "1e999999999"
- * cannot drive a large String.repeat. */
 const MAX_INT64_EXPONENT = 64;
 const PROTOJSON_INTEGER =
   /^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u;
 
-/** The ProtoJSON mapping accepts every JSON number spelling for 64-bit
- * integers, including quoted exponent and fractional forms; the value itself
- * stays exact because a quoted number never passed through JSON.parse. */
 const expandProtoJsonInteger = (source: string): string | null => {
   const match = PROTOJSON_INTEGER.exec(source);
   if (match === null) return null;
@@ -141,7 +127,6 @@ const readUInt64 = (value: Json): string | null => {
   return parsed === null || BigInt(parsed) > UINT64_MAX ? null : parsed;
 };
 
-/** OTLP intValue is a signed 64-bit integer. */
 const readInt64 = (value: Json): string | null => {
   const parsed = readProtoJsonInteger(value, false);
   return parsed === null ||
@@ -151,15 +136,11 @@ const readInt64 = (value: Json): string | null => {
     : parsed;
 };
 
-/** The JSON mapping permits id fields as either hex strings or base64 bytes. */
 const readHexId = (value: Json, bytes: number): string | null => {
   const id = readIdBytes(value, bytes);
-  // trace.proto declares an all-zero trace_id or span_id invalid, and the
-  // zero value is what a producer emits when it never assigned one.
   return id === null || /^0+$/u.test(id) ? null : id;
 };
 
-/** Read an id without judging its value; a parent's zero means "no parent". */
 const readIdBytes = (value: Json, bytes: number): string | null => {
   if (typeof value !== "string" || value.length === 0) return null;
   if (new RegExp(`^[0-9a-fA-F]{${bytes * 2}}$`, "u").test(value))
@@ -196,8 +177,6 @@ const kindName = (value: Json): OtlpSpan["kind"] => {
 };
 
 const statusCode = (value: Json): OtlpSpan["status_code"] => {
-  // OTLP's JSON mapping leaves an omitted code at its zero value, which the
-  // proto declares as UNSET.
   if (value === undefined) return "unset";
   switch (value) {
     case 1:
@@ -213,7 +192,6 @@ const statusCode = (value: Json): OtlpSpan["status_code"] => {
 
 type Attribute = OtlpSpan["attributes"][number];
 
-/** ProtoJSON accepts standard and URL-safe base64, with or without padding. */
 const protoJsonBytesLength = (value: string): number | null => {
   if (/[^A-Za-z0-9+/_=-]/u.test(value) || /=[^=]|===/u.test(value)) return null;
   if (/[+/]/u.test(value) && /[-_]/u.test(value)) return null;
@@ -223,7 +201,6 @@ const protoJsonBytesLength = (value: string): number | null => {
   return Math.floor((symbols * 3) / 4);
 };
 
-/** The members AnyValue declares, in the order OTLP's own JSON mapping lists. */
 const ANY_VALUE_MEMBERS = [
   "stringValue",
   "boolValue",
@@ -242,15 +219,9 @@ export const isOtlpAttribute = (
 ): entry is Record<string, unknown> & { key: string } =>
   isRecord(entry) && typeof entry.key === "string";
 
-/** Check an attribute collection once, naming the reasons a value cannot be read. */
 const attributeCollectionProblem = (value: unknown): "collection" | undefined =>
   value === undefined || Array.isArray(value) ? undefined : "collection";
 
-/**
- * Retain a recorded entry whose key is missing or not a string. The entry stays
- * in the attribute list with its raw source so an unreadable attribute is not
- * reported as an ordinary omission.
- */
 const rejectedAttribute = (entry: Json, capture: RawCapture): Attribute => ({
   key: null,
   value_kind: "empty",
@@ -279,8 +250,6 @@ const readAttribute = (
         ...empty,
         value_kind: "string",
         string_value: typeof value === "string" ? value : null,
-        // A non-string value is still what the export recorded; dropping it
-        // would make a damaged attribute read as an ordinary omission.
         string_value_raw:
           typeof value === "string"
             ? null
@@ -308,8 +277,6 @@ const readAttribute = (
         ...empty,
         value_kind: "int",
         int_value: parsed,
-        // An int64 the inventory cannot read is still evidence the export
-        // recorded; a null alone would read as an omitted value.
         int_value_raw:
           parsed === null ? retainedRaw(value, capture, "attribute") : null,
       };
@@ -320,8 +287,6 @@ const readAttribute = (
         ...empty,
         value_kind: "double",
         double_value: finite ? value : null,
-        // OTLP JSON spells NaN and both infinities as strings, and an overflowed
-        // exponent arrives as a non-finite number; both are recorded values.
         double_value_raw: finite
           ? null
           : retainedRaw(value, capture, "attribute"),
@@ -457,8 +422,6 @@ const parseSpan = (
       ],
     };
   const problems: Problem[] = [];
-  // A numeric parentSpanId above 2^53 is rounded by JSON.parse, so the value in
-  // hand is no longer what the file recorded; timestamps get the same guard.
   if (lossyNumber?.(record, "parentSpanId") === true)
     return {
       ok: false,
@@ -466,7 +429,6 @@ const parseSpan = (
       fatalProblem: `A numeric parentSpanId at ${pointer} cannot be verified exactly within the numeric limits; use the verified source file.`,
     };
   const parentSpanId = readIdBytes(record.parentSpanId, 8);
-  // An empty parentSpanId is the OTLP zero value, which declares no parent.
   const parentRecorded =
     record.parentSpanId !== undefined &&
     record.parentSpanId !== null &&
@@ -478,8 +440,6 @@ const parseSpan = (
         ? "invalid"
         : "valid";
   const rawValue = record.parentSpanId ?? null;
-  // The raw value is nested beneath the inventory's spans array and span object.
-  // Validate in that actual context before Evidence clones the result.
   const parentIssue =
     typeof rawValue === "object" && rawValue !== null
       ? jsonValueValidationIssue({ spans: [{ parent_span_id_raw: rawValue }] })
@@ -514,8 +474,6 @@ const parseSpan = (
     damaged: (message, location = pointer) =>
       problems.push({ code: "invalid-record", pointer: location, message }),
   };
-  // A timestamp the inventory cannot read is kept as recorded so callers can
-  // tell a damaged value from an omitted one and still recover the original.
   const startTimeRaw =
     startTime === null && record.startTimeUnixNano !== undefined
       ? retainedRaw(record.startTimeUnixNano, capture, "timestamp")
@@ -645,8 +603,6 @@ const stringServiceName = (entry: Json): string | undefined => {
     : undefined;
 };
 
-/** The raw prefix the inventory reads. A resource's first string service.name
- * is projected separately and does not consume an attribute slot. */
 export const otlpAttributeSelection = (
   entries: readonly unknown[],
   maximum: number,
@@ -717,7 +673,6 @@ const optionalMessage = (
   return undefined;
 };
 
-/** Retain a bounded prefix before constructing diagnostic messages and hashes. */
 class ProblemCollector {
   readonly retained: Problem[] = [];
   omitted = 0;
@@ -829,8 +784,6 @@ const walkResourceSpans = (
           message: "Resource records a malformed droppedAttributesCount field.",
         })),
     );
-    // OTLP omits an empty repeated field, so a missing scopeSpans is an empty
-    // collection rather than damage; only a present non-array value is.
     if (resourceSpans.scopeSpans === undefined) continue;
     if (!Array.isArray(resourceSpans.scopeSpans)) {
       walked.droppedRecords += 1;
@@ -856,8 +809,6 @@ const walkResourceSpans = (
         `/resourceSpans/${resourceIndex}/scopeSpans/${scopeIndex}/scope`,
         problems,
       );
-      // A value recorded as something other than a string is still evidence the
-      // export carried it: null alone would read as an omitted name.
       const scopeCapture: RawCapture = {
         pointer: `/resourceSpans/${resourceIndex}/scopeSpans/${scopeIndex}/scope`,
         ...(lossyNumber === undefined ? {} : { lossyNumber }),
@@ -1000,9 +951,6 @@ export const parseOtlpTrace = (
   if (problem !== undefined) return { ok: false, problem };
   const byId = new Map<string, OtlpSpan>();
 
-  // A parent link is only meaningful inside its own trace: the same span id may
-  // legitimately appear under different trace ids, and a parent recorded only
-  // in another trace is not this span's parent.
   const spanKey = (traceId: string, spanId: string): string =>
     `${traceId}:${spanId}`;
   for (const span of walked.spans) {
@@ -1016,14 +964,8 @@ export const parseOtlpTrace = (
     }
     byId.set(key, span);
   }
-  // A missing parent is a claim about absence, so it needs the whole export
-  // examined. When the span allowance stops the inventory, a parent may be
-  // present in the source but skipped, and byId cannot tell the two apart.
-  // Report no missing parents then; the limitation states why.
   const orphanParents = new Map<string, string>();
   if (!walked.spansTruncated) {
-    // Keys carry the trace id so two traces cannot suppress each other's
-    // missing-parent report; only the span id is part of the public result.
     for (const span of walked.spans) {
       const parent = span.parent_span_id;
       if (parent === null || parent === "0000000000000000") continue;
@@ -1043,15 +985,9 @@ export const parseOtlpTrace = (
       }));
     }
   }
-  // A span whose recorded parent link is unreadable is not a root: it may be a
-  // damaged child, so only a span that declares no parent counts as a root.
   const roots = walked.spans
     .filter((span) => span.parent_span_id_state === "absent")
     .map((span) => span.span_id);
-  // A captured subtree can be reachable through its recorded root and still not
-  // prove the export is complete: an unrecorded ancestor may still exist.
-  // Walk every edge once instead of replaying each span's whole ancestor chain,
-  // which is quadratic on a deep trace. State 1 means "on the current path".
   const cycles = new Set<OtlpSpan>();
   const state = new Map<string, 1 | 2>();
   for (const start of walked.spans) {
@@ -1060,14 +996,9 @@ export const parseOtlpTrace = (
     const pathSpans: OtlpSpan[] = [];
     let cursor: OtlpSpan | undefined = start;
     while (cursor !== undefined) {
-      // Identity is the record, not the trace/span id: duplicate records that
-      // disagree about their parents must each be walked, or a cycle spanning
-      // two of them would be missed once the first record finished.
       const cursorKey = cursor.source_pointer;
       const seenState = state.get(cursorKey);
       if (seenState === 1) {
-        // The cycle is the portion of the path from the revisited record
-        // onward; report every member, not only the one that closed it.
         for (const member of pathSpans.slice(path.indexOf(cursorKey)))
           cycles.add(member);
         break;
@@ -1113,8 +1044,6 @@ export const parseOtlpTrace = (
       spans: walked.spans,
       orphan_span_ids: [...orphanParents.values()].sort(),
       roots,
-      // A file of malformed groups reaches here with no spans at all, so the
-      // span allowance cannot bound it; cap the diagnostics and say so.
       diagnostics,
       summary: {
         spans: walked.spans.length,

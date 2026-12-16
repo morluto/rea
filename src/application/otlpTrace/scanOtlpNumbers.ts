@@ -7,7 +7,6 @@ import {
   otlpAttributeSelection,
 } from "../../domain/otlpTrace/parseOtlpTrace.js";
 
-/** Bound retained source-coordinate metadata independently of input byte size. */
 export const OTLP_MAX_LOSSY_FIELDS = 16_384;
 type JsonObject = Record<string, unknown>;
 type Plan =
@@ -24,12 +23,7 @@ type Plan =
     }
   | {
       readonly kind: "number";
-      // A field kept as raw evidence holds whatever JSON.parse produced, so a
-      // rounded literal only matters when the value reads as an integer.
       readonly retained?: true;
-      // A ProtoJSON 64-bit field accepts exponent and fractional spellings, so
-      // its exact decimal string never matches the parsed number and must not
-      // be judged by that comparison.
       readonly unsigned?: true;
     };
 
@@ -86,9 +80,6 @@ const root: Plan = {
 
 const record = (value: unknown): value is JsonObject => isRecord(value);
 
-/** Scan source coordinates only for numeric values that the OTLP inventory may read.
- * The native parser has already validated the JSON. Unselected values are skipped
- * without constructing tokens or recursively walking their object representation. */
 export const scanOtlpNumbers = (
   text: string,
   document: unknown,
@@ -138,9 +129,6 @@ export const scanOtlpNumbers = (
     if (plan.kind === "object" && text[position] === "{" && record(node)) {
       position++;
       whitespace();
-      // JSON.parse keeps the last occurrence of each object key. Find those
-      // source coordinates before interpreting children, so overwritten arrays
-      // never acquire metadata for the surviving parsed values.
       const members = new Map<
         string,
         { readonly child: Plan; readonly from: number; readonly end: number }
@@ -174,18 +162,12 @@ export const scanOtlpNumbers = (
         if (child.kind === "number") {
           const current = node[key];
           const sized = child.retained === true || child.unsigned !== undefined;
-          // A quoted ProtoJSON integer — "1e3", "1.5e3" — reaches the reader as
-          // the exact digits it spells, so a value already held as a string is
-          // not the rounded number this scan rejects.
           const numericSource =
             typeof current !== "string" &&
             (text[from] === "-" ||
               (text[from] !== undefined &&
                 text[from]! >= "0" &&
                 text[from]! <= "9"));
-          // A retained or sized field is only at risk when the parsed number is
-          // one the reader consumes; rounding a literal it never turns into a
-          // number is evidence the source file still holds.
           const integral =
             !sized ||
             (typeof current === "number" && Number.isInteger(current));

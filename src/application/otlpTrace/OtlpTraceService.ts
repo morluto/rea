@@ -78,7 +78,6 @@ const inputFailure = (
   );
 };
 
-/** Check the source number, not only its already-rounded JavaScript value. */
 const isExactIntegerNumber = (value: number, source: unknown): boolean => {
   if (
     !Number.isSafeInteger(value) ||
@@ -110,7 +109,6 @@ const isExactIntegerNumber = (value: number, source: unknown): boolean => {
   return exact === BigInt(value);
 };
 
-// Small JSON tokens can dominate heap use while fitting the file byte limit.
 const MAX_OTLP_JSON_VALUES = 1_000_000;
 
 const decodeExport = (
@@ -162,10 +160,6 @@ const decodeExport = (
       ),
     );
   try {
-    // If there are no escapes and no numeric candidate at a key the reader
-    // consumes — whether as a parsed number or as retained raw evidence — the
-    // native fast parser cannot lose an integer. Escaped keys must take the
-    // loss-aware path even when no literal matches.
     if (
       !text.includes("\\") &&
       !/"(?:parentSpanId|startTimeUnixNano|endTimeUnixNano|droppedEventsCount|droppedLinksCount|droppedAttributesCount|intValue|stringValue|boolValue|bytesValue)"\s*:\s*-?[0-9]/u.test(
@@ -294,10 +288,8 @@ const readExport = async (
   }
 };
 
-/** Shared CLI/MCP import: one verified file read, no collector, network or target execution. */
 export interface OtlpTraceInspection {
   readonly evidence: Evidence;
-  /** Observations completed before a cancellation, retained as partial evidence. */
   readonly observation: OtlpTrace["artifact"];
 }
 
@@ -328,8 +320,6 @@ export const inspectOtlpTraceEvidence = async (
   const source = await readExport(input, resources, options.signal);
   if (!source.ok) return source;
   const { bytes, sha256 } = source.value;
-  // The verified read is a completed observation; keep it even when the later
-  // decode or inventory fails, so a malformed export still names its file.
   const retain = <T>(result: Result<T, AnalysisError>) => {
     if (!result.ok)
       result.error.retainPartialObservation({

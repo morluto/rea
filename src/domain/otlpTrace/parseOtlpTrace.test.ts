@@ -52,7 +52,6 @@ describe("parseOtlpTrace", () => {
     expect(report.diagnostics.map((entry) => entry.code)).toContain(
       "missing-parent",
     );
-    // The child stays parented to an unrecorded span; it is not promoted to a root.
     expect(report.summary.roots).toBe(0);
     expect(report.limitations.join(" ")).toContain("Recording completeness");
   });
@@ -285,8 +284,6 @@ describe("parseOtlpTrace attributes", () => {
   });
 
   it("reports an omitted values field as an empty collection", () => {
-    // trace.proto omits an empty repeated field, so a missing `values` is an
-    // empty array. A present value of the wrong type stays unknown.
     const report = parse(
       envelope([
         span({
@@ -316,8 +313,6 @@ describe("parseOtlpTrace attributes", () => {
   });
 
   it("selects the declared value member rather than the first JSON key", () => {
-    // AnyValue names its member; an unknown sibling key is no evidence of the
-    // kind and must not hide the value the export actually recorded.
     const report = parse(
       envelope([
         span({
@@ -336,8 +331,6 @@ describe("parseOtlpTrace attributes", () => {
   });
 
   it("keeps a damaged base64 payload from reading as a short byte string", () => {
-    // Buffer.from silently drops malformed base64, so "!!!!" would otherwise
-    // report zero bytes and look like a recorded empty payload.
     const report = parse(
       envelope([
         span({
@@ -390,9 +383,6 @@ describe("parseOtlpTrace attributes", () => {
   });
 
   it("measures a byte value too large for a repeated-quartet regexp", () => {
-    // A canonical base64 payload this large still fits the 32 MiB input budget;
-    // the base64 check must not recurse per quartet and throw a RangeError that
-    // escapes the parser with no inventory or typed failure.
     const value = "A".repeat(8 * 1024 * 1024);
     const report = parse(
       envelope([
@@ -408,8 +398,6 @@ describe("parseOtlpTrace attributes", () => {
 
 describe("parseOtlpTrace damaged service names", () => {
   it("keeps a service.name value the derived field cannot hold", () => {
-    // `service_name` only carries a string, so a damaged export would
-    // otherwise lose the recorded attribute with nothing left to say so.
     const document = envelope([span({})]) as {
       resourceSpans: { resource: { attributes: unknown[] } }[];
     };
@@ -430,8 +418,6 @@ describe("parseOtlpTrace damaged service names", () => {
   });
 
   it("reads a string service.name that a damaged entry precedes", () => {
-    // The string entry is the only one dropped from the attribute list, so
-    // stopping at a non-string entry would report null and lose the name.
     const document = envelope([span({})]) as {
       resourceSpans: { resource: { attributes: unknown[] } }[];
     };
@@ -473,7 +459,6 @@ describe("parseOtlpTrace damaged service names", () => {
   });
 
   it("keeps a second string service.name visible as an attribute", () => {
-    // The derived field carries one name; the other is still recorded evidence.
     const document = envelope([span({})]) as {
       resourceSpans: { resource: { attributes: unknown[] } }[];
     };
@@ -597,7 +582,6 @@ describe("parseOtlpTrace 64-bit bounds", () => {
     const parsed = report.spans[0]!;
     expect(parsed.start_time_unix_nano).toBeNull();
     expect(parsed.end_time_unix_nano).toBeNull();
-    // A value the reader refuses is kept exactly as spelled, not rounded.
     expect(parsed.start_time_unix_nano_raw).toBe("1e-3");
     expect(parsed.end_time_unix_nano_raw).toBe("1e999");
     const attributes = new Map(parsed.attributes.map((a) => [a.key, a]));
@@ -626,8 +610,6 @@ describe("parseOtlpTrace 64-bit bounds", () => {
   });
 
   it("rejects values outside the 64-bit range without converting them", () => {
-    // A file that fits the size allowance can still carry an arbitrarily long
-    // decimal. It must be refused on its length, not parsed into a BigInt.
     const tooLong = "9".repeat(5_000_000);
     const report = parse(
       envelope([
@@ -646,8 +628,6 @@ describe("parseOtlpTrace 64-bit bounds", () => {
     expect(parsed.start_time_unix_nano).toBeNull();
     expect(parsed.end_time_unix_nano).toBeNull();
     expect(parsed.duration_nano).toBeNull();
-    // A rejected value is still a recorded one: keep it so it cannot be read
-    // as an omitted timestamp.
     expect(parsed.start_time_unix_nano_raw).toBe("18446744073709551616");
     const attributes = new Map(parsed.attributes.map((a) => [a.key, a]));
     expect(attributes.get("overflow")).toMatchObject({
@@ -658,8 +638,6 @@ describe("parseOtlpTrace 64-bit bounds", () => {
       int_value: null,
       int_value_raw: "-9223372036854775809",
     });
-    // The resource and scope facts are retained once, so each rejected value
-    // is preserved rather than silently replaced by null at 256 characters.
     expect(parsed.end_time_unix_nano_raw).toBe("1" + tooLong);
     expect(attributes.get("huge")).toMatchObject({
       int_value: null,
@@ -728,7 +706,6 @@ describe("parseOtlpTrace 64-bit bounds", () => {
       );
       expect(report.summary.spans).toBe(0);
     }
-    // A zero parentSpanId still means "no parent", not an invalid record.
     const child = parse(envelope([span({ parentSpanId: "0".repeat(16) })]));
     expect(child.diagnostics.map((entry) => entry.code)).not.toContain(
       "invalid-record",
@@ -799,11 +776,8 @@ describe("parseOtlpTrace parent links", () => {
         },
       ],
     });
-    // The same span id exists, but under a different trace, so the link is
-    // unrecorded here rather than satisfied by the other trace's span.
     expect(report.orphan_span_ids).toEqual(["f".repeat(16)]);
     expect(report.summary.orphans).toBe(1);
-    // Only the other trace's span is a root; the child here is not promoted.
     expect(report.summary.roots).toBe(1);
   });
 
@@ -846,9 +820,6 @@ describe("parseOtlpTrace parent links", () => {
   });
 
   it("does not claim a parent is missing when the span allowance skipped it", () => {
-    // The child is recorded first, so with a one-span allowance it is retained
-    // and its parent is never examined. The parent is present in the export, so
-    // reporting it as an orphan would be an absence claim the stop cannot back.
     const parsed = parseOtlpTrace(
       envelope([
         span({ spanId: "2".repeat(16), parentSpanId: "1".repeat(16) }),
@@ -1263,7 +1234,6 @@ it("reports a non-array attributes field instead of reading it as absent", () =>
     "/resourceSpans/0/resource/attributes",
     "/resourceSpans/0/scopeSpans/0/spans/0/attributes",
   ]);
-  // The unreadable field is not reported as an ordinary empty list.
   expect(report.spans[0]!.attributes).toEqual([]);
 });
 
@@ -1291,7 +1261,6 @@ it("retains attribute entries whose key is not a string with their source", () =
     ],
   });
   const spanEntries = report.spans[0]!.attributes;
-  // Every recorded entry stays visible: the readable one and the two rejected.
   expect(spanEntries).toHaveLength(3);
   expect(spanEntries[0]).toMatchObject({
     key: "http.method",
@@ -1306,7 +1275,6 @@ it("retains attribute entries whose key is not a string with their source", () =
     value_kind: "empty",
     string_value_raw: "not-an-entry",
   });
-  // The resource keeps the rejected entry too, not just the service.name.
   expect(report.resources[0]!.attributes).toHaveLength(1);
   expect(report.resources[0]!.attributes[0]).toMatchObject({ key: null });
   const attributeDiagnostics = report.diagnostics.filter(
@@ -1345,8 +1313,6 @@ it("omits entries past the attribute allowance without validating them", () => {
     ],
   };
   const parsed = parseOtlpTrace(document, artifact, { maxAttributes: 1 });
-  // A rejected entry past the allowance is proven omitted: it cannot fail the
-  // import even though its source value cannot be represented in Evidence.
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
   const report = otlpTraceSchema.parse(parsed.value);
@@ -1354,9 +1320,6 @@ it("omits entries past the attribute allowance without validating them", () => {
   expect(report.spans[0]!.attributes[0]).toMatchObject({
     key: "http.method",
   });
-  // The resource keeps only its first attributed entry; the overflowing entry
-  // is dropped, not validated, so no rejected-entry diagnostic is raised for
-  // either path.
   expect(report.resources[0]!.attributes).toHaveLength(1);
   expect(report.resources[0]!.attributes[0]).toMatchObject({
     key: "host.name",
