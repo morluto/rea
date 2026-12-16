@@ -35,7 +35,6 @@ const savedReport = () => ({
   summary: {
     chunks: 0,
     events: 1,
-    events_without_xml: 0,
     diagnostics: 0,
   },
   source_coverage: {
@@ -46,7 +45,6 @@ const savedReport = () => ({
     templates: "not-resolved" as const,
     record_checksums: "not-verified" as const,
     network: "not-contacted" as const,
-    xml_projection_limit: "not-reached" as const,
   },
   limitations: [],
 });
@@ -66,6 +64,12 @@ describe("projectEvtxArchiveView", () => {
       kind: "summary",
     });
     if (!result.ok) throw result.error;
+    expect(result.value).not.toHaveProperty(
+      "summary.summary.events_without_xml",
+    );
+    expect(result.value).not.toHaveProperty(
+      "summary.source_coverage.xml_projection_limit",
+    );
     expect(result.value).toMatchObject({
       kind: "summary",
       parent_evidence_id: EVIDENCE_ID,

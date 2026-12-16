@@ -50,8 +50,6 @@ it("accepts zero parent, process-group, and session IDs as native facts", () => 
 });
 
 it("retains identity when Linux teardown reports unavailable group and session IDs", () => {
-  // Linux v6.8 fs/proc/array.c: do_task_stat initializes pgid/sid to -1
-  // and only replaces them while lock_task_sighand succeeds.
   expect(
     parseLinuxProcessStat(
       statRecord({
@@ -123,7 +121,6 @@ it.each(["invalid", "-1", "4.1", "9007199254740992"])(
 );
 
 it("distinguishes a kernel thread from a process sharing its flags", () => {
-  // Field 9 task_flags: PF_KTHREAD is 0x00200000; PF_EXITING stays orthogonal.
   expect(parseLinuxProcessStat(statRecord({ flags: "2097408" }))).toMatchObject(
     {
       kernelThread: true,

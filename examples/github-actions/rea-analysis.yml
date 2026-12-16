@@ -29,7 +29,7 @@ jobs:
           node-version: "24.22.1"
       - name: Install pinned REA
         run: |
-          npm install --prefix "${RUNNER_TEMP}/rea-tool" --no-audit --no-fund --ignore-scripts --save-exact rea-agents@7.0.0 # x-release-please-version
+          npm install --prefix "${RUNNER_TEMP}/rea-tool" --no-audit --no-fund --ignore-scripts --save-exact rea-agents@7.1.0 # x-release-please-version
           echo "${RUNNER_TEMP}/rea-tool/node_modules/.bin" >> "${GITHUB_PATH}"
       - name: Build a known artifact
         id: build

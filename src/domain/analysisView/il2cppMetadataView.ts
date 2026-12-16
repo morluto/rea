@@ -66,16 +66,12 @@ const countsSchema = z.strictObject({
   string_literals: z.number().int().nonnegative().nullable(),
   code_gen_modules: z.number().int().nonnegative().nullable(),
   method_addresses: z.number().int().nonnegative().nullable(),
-  /** method_addresses rows per state; null when native observations were not collected. */
   method_address_states: createStateCountsSchema(),
   return_types: z.number().int().nonnegative().nullable(),
   field_types: z.number().int().nonnegative().nullable(),
   parameter_types: z.number().int().nonnegative().nullable(),
-  /** Null unless generic_instances was requested, or before it was collected. */
   generic_method_instances: z.number().int().nonnegative().nullable(),
-  /** generic_method_instances rows per state; null as above. */
   generic_method_instance_states: createStateCountsSchema(),
-  /** generic_methods.issues rows; null as above. */
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
 
@@ -100,8 +96,6 @@ const summaryRowFieldNames = Object.keys(summaryRowFields);
 export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
   .omit({ ...summaryRowFields, binary: true })
   .extend({
-    // Links retained before generic instances existed omit generic_methods.
-    // Issues page through generic_method_issues; the summary keeps a count.
     binary: il2cppBinaryLinkSchema
       .omit({ code_gen_modules: true })
       .extend({
@@ -148,7 +142,6 @@ const indexPage = {
 const page = { ...indexPage, names: z.array(z.string()).optional() };
 const declaringTypes = z.array(z.number().int().min(-1)).optional();
 
-/** Filters intersect; pages use metadata order and always retain the source row index. */
 export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -205,7 +198,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.literal("generic_method_instances"),
-      /** Metadata method indices of the generic definitions. */
       method_indices: z.array(indexSchema).optional(),
       addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
       states: z.array(il2cppGenericMethodInstanceSchema.shape.state).optional(),
@@ -214,7 +206,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...indexPage,
       collection: z.literal("generic_method_issues"),
-      /** genericMethodTable rows the issues leave unknown. */
       rows: z.array(indexSchema).optional(),
       fields: indexedRows.genericIssue.fields(),
     }),
@@ -234,7 +225,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.literal("parameter_types"),
-      // Owners come from the retained parameters collection.
       method_indices: z.array(indexSchema).optional(),
       fields: indexedRows.typeReference.fields(),
     }),
@@ -354,7 +344,6 @@ const parseMetadataReport = (
   return ok(cachedMetadataFacts(report) ?? buildMetadataFacts(report));
 };
 
-/** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
   const owners = filterSet(
     "declaring_types" in view ? view.declaring_types : undefined,
@@ -379,8 +368,6 @@ const selection = (view: Request, report: Report) => {
       ? view.method_indices
       : undefined,
   );
-  // A parameter type row is owned by the method of the parameter at its
-  // index; parameter and generic instance rows name their method.
   const parameterOwner = (row: Row, index: number) =>
     "method" in row
       ? row.method
@@ -468,7 +455,6 @@ const selection = (view: Request, report: Report) => {
   };
 };
 
-/** Reuse retained facts; source indices stay distinct from filtered page offsets. */
 export const projectIl2cppMetadataView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

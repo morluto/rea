@@ -268,7 +268,6 @@ describe("browser scenario MCP tool", () => {
         alignment: { status: "aligned", aligned_steps: 2 },
       },
     });
-    // The same capture named by its retained Evidence compares identically.
     const capturedId = Reflect.get(
       captured.structuredContent ?? {},
       "evidence_id",
@@ -408,7 +407,6 @@ test("delivers a retained summary and pages its exact steps", async () => {
     "scenario_start",
     "settle",
   ]);
-  // Delivery detail is neither sent to the provider nor recorded as a scenario parameter.
   expect(provider.scenarios[0]).not.toHaveProperty("detail");
   const parent = session.evidenceById(summary.parent_evidence_id);
   expect(parent?.operation).toBe("capture_browser_scenario");

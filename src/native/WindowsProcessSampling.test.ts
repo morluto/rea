@@ -426,8 +426,6 @@ describe("Windows read-only process sampling", () => {
             };
           }
           if (calls === 2) {
-            // Intermediate probe takes longer than remaining duration_ms, so loop exits
-            // after this sample with modules_available: false.
             fakeTime = 520;
             return {
               ok: true,
@@ -487,7 +485,6 @@ describe("Windows read-only process sampling", () => {
       }),
     ]);
 
-    // A non-exit error on the final module probe must fail with partialObservation.
     let errTime = 0;
     let errCalls = 0;
     const failedFinalMod = await sampleWindowsProcess(
@@ -669,6 +666,9 @@ describe("Windows read-only process sampling", () => {
 
   it("stops waiting immediately on abort when a worker probe hangs and preserves the abort reason", async () => {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { phase: "stalled-backing-file-hash" };
     let cleaned = false;
     let markStarted: (() => void) | undefined;
@@ -1015,7 +1015,6 @@ describe("Windows read-only process sampling", () => {
         probe: async () => {
           calls += 1;
           if (calls === 1) {
-            // Setup + SHA-256 takes 1000 ms (> duration_ms of 250 ms).
             fakeTime += 1000;
             return {
               ok: true,
@@ -1100,9 +1099,7 @@ describe("Windows read-only process sampling", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    // Initial was truncated -> cannot claim b.dll was newly loaded.
     expect(res.value.modules.loaded_during_sampling).toEqual([]);
-    // Final was complete -> can truthfully report a.dll unloaded.
     expect(res.value.modules.unloaded_during_sampling).toEqual([
       expect.objectContaining({ path: "C:\\Program Files\\Demo\\a.dll" }),
     ]);
@@ -1165,7 +1162,6 @@ describe("Windows read-only process sampling", () => {
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
       child.once("close", (code) => resolve(code));
-      // Send a bad JSON payload while intentionally keeping stdin open.
       child.stdin.write("{not-json\n");
     });
     expect(exitCode).toBe(1);

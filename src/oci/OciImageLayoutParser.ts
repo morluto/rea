@@ -1,3 +1,5 @@
+import { detachText } from "../kernel/detachText.js";
+import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -70,10 +72,6 @@ const BASE_LIMITATIONS = [
   OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
   OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
 ] as const;
-
-/** Present string as written; blank or whitespace-only values count as absent. */
-const nonempty = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const isStringArray = (value: unknown): value is readonly string[] => {
   if (!Array.isArray(value)) return false;
@@ -480,10 +478,6 @@ const jsonStringBytes = (value: string): number =>
     ? Buffer.byteLength(JSON.stringify(value), "utf8")
     : jsonByteLength(value);
 
-// UTF-16 keeps unpaired surrogates in a name byte-for-byte.
-const detached = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
-
 const nullableStringBytesDelta = (value: string | null): number =>
   value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
 
@@ -526,7 +520,7 @@ const envBindings = (
     // A V8 slice keeps the whole NAME=value string alive, so a redacted
     // binding keeps a standalone copy of its name.
     bindings.push({
-      name: envValue === null && separator !== -1 ? detached(name) : name,
+      name: envValue === null && separator !== -1 ? detachText(name) : name,
       value: envValue,
     });
   }

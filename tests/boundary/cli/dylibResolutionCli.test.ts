@@ -35,7 +35,6 @@ const dylibForPlatform = (platform: number): Uint8Array =>
     commands: [buildVersionCommand(platform)],
   });
 
-/** A caller-selected root that cannot be traced is an input issue on that root. */
 const expectRootInputError = async (
   cli: TestCli,
   {
@@ -52,8 +51,6 @@ const expectRootInputError = async (
 ): Promise<void> => {
   const rejected = await cli.run(dylibJsonRequest(app, "--root", root));
   expect(rejected.exitCode).toBe(1);
-  // The contract's root syntax is checked at argv parsing; facts about the
-  // selected file are checked by the analysis. Both name the CLI option.
   if (reason === "invalid_format") {
     expect(rejected.json).toMatchObject({
       code: "VALIDATION_ERROR",
@@ -78,7 +75,6 @@ const expectRootInputError = async (
   });
 };
 
-/** The CLI option shares the contract's root format, so it refuses an escaping root itself and names the option. */
 const expectEscapingRootRefusedByCli = async (
   cli: TestCli,
   app: string,
@@ -131,7 +127,6 @@ const fixtureApp = async (): Promise<string> => {
 
 const withBrokenHelper = async (app: string): Promise<void> => {
   const broken = machoImage({ commands: [rpathCommand("x")] });
-  // cmdsize 0 makes the command table unreadable.
   new DataView(broken.buffer).setUint32(32 + 4, 0, true);
   await writeFixtureFiles(app, { "Contents/Helpers/broken": broken });
 };
@@ -344,7 +339,6 @@ const loadedSiblingFixture = async (
   });
   if (uncertain) {
     await writeFixtureFiles(app, {
-      // Unknown platform compatibility prevents ruling this candidate out.
       "search/B.dylib": dylibForPlatform(999),
       "fallback/fallback-leaf.dylib": dylibForPlatform(1),
       "search/leaf.dylib": dylibForPlatform(1),
@@ -523,7 +517,6 @@ describe("trace-dylib-resolution CLI", () => {
         (narrowed.json as { normalized_result: { roots: unknown } })
           .normalized_result.roots,
       ).toEqual([{ image: "Contents/MacOS/App", architecture: "arm64" }]);
-      // A root below a symlinked directory that points outside the bundle.
       const outside = await createTestTempDirectory("rea-dylib-outside-");
       await writeFixtureFiles(outside, { Tool: machoImage({}) });
       await symlink(outside, join(app, "Contents/Linked"), "dir");
@@ -533,7 +526,6 @@ describe("trace-dylib-resolution CLI", () => {
         [
           "Contents/Linked/Tool",
           "invalid_value",
-          // Windows link text is outside the POSIX dyld path representation.
           process.platform === "win32"
             ? "is not a regular file in the analyzed root"
             : "resolves outside the analyzed root",
@@ -596,7 +588,6 @@ cliTest(
     const cases = [
       ["no-tools", [buildVersionCommand(1)], "parsed"],
       ["one-tool", [withTool], "parsed"],
-      // The following command and the image's trailing bytes cannot satisfy ntools.
       ["missing-tool", [missingTool, rpathCommand("x")], "malformed"],
       ["excessive-tools", [excessiveTools], "malformed"],
       ["missing-second-tool", [missingSecondTool], "malformed"],
@@ -725,7 +716,6 @@ cliTest(
   },
 );
 
-// This permission fixture requires POSIX mode bits and a non-root caller.
 describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "trace-dylib-resolution permissions",
   () => {
@@ -806,8 +796,6 @@ cliTest(
 cliTest(
   "preserves exact architecture labels and each same-named slice's dyld environment",
   async ({ cli }) => {
-    // Capability variants can share arm64e's display name, while .x1 stays exact.
-    // A plain x86_64 slice keeps the bundle openable on x64 hosts.
     for (const [settings, expected] of [
       [[null, null, "DYLD_PRINT_RPATHS=1"], ["DYLD_PRINT_RPATHS=1"]],
       [
@@ -979,7 +967,6 @@ cliTest(
   },
 );
 
-/** An app bundle whose roots sit among more files than one batch of magic reads. */
 const crowdedApp = async (): Promise<string> => {
   const app = await fixtureApp();
   await withBrokenHelper(app);
@@ -1030,7 +1017,6 @@ describe("trace-dylib-resolution root enumeration", () => {
     },
   );
 
-  // This permission fixture requires POSIX mode bits and a non-root caller.
   cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "reports an unreadable bundle file found while enumerating roots",
     async ({ cli }) => {

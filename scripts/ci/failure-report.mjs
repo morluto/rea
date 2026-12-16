@@ -16,8 +16,8 @@ import {
   validRepoPath,
 } from "./artifacts.mjs";
 import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
-import { parseAttemptJobs } from "./job-timings.mjs";
-import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
+import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
 const BATCH_DIRECTORY = join(".cache", "ci-job-timings");
@@ -141,6 +141,7 @@ async function analyzeFailedRun({
   const jobs = await api.getJobs(repository, entry.id, entry.runAttempt);
   if (jobs.some((job) => !hasJobIdentity(job, entry)))
     throw new Error("workflow_job_identity_mismatch");
+  const ambiguous = ambiguousJobNames(jobs);
   const failedJobs = jobs.filter(
     (job) => job.status === "completed" && isFailedConclusion(job.conclusion),
   );
@@ -157,6 +158,7 @@ async function analyzeFailedRun({
   for (const job of failedJobs) {
     let classification;
     try {
+      if (ambiguous.has(job.name)) throw new Error("ambiguous_job_name");
       classification = await attributeToMain({
         repository,
         defaultBranch,
@@ -271,6 +273,17 @@ async function compareCandidate({
   });
 }
 
+// Static artifacts are addressed by name and attempt, so even successful siblings matter.
+function ambiguousJobNames(jobs) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const { name } of jobs) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 // Each verified main run/attempt owns its lazy jobs and parsed evidence for this
 // report only. Cache nulls and rejected reads too; retries cannot spend the budget
 // repeatedly on an immutable observation that was unavailable or invalid.
@@ -280,7 +293,9 @@ function mainEvidenceLookup(repository, api, entry, run) {
   return (name) => {
     jobs ??= Promise.resolve().then(async () => {
       const items = await api.getJobs(repository, entry.id, entry.runAttempt);
-      return items.some((item) => !hasJobIdentity(item, entry)) ? [] : items;
+      if (items.some((item) => !hasJobIdentity(item, entry))) return [];
+      const ambiguous = ambiguousJobNames(items);
+      return items.filter((item) => !ambiguous.has(item.name));
     });
     if (!evidence.has(name))
       evidence.set(
@@ -326,13 +341,17 @@ function verifiedRunLookup(repository, api) {
 
 function hasRunIdentity(run, entry) {
   return (
-    String(run?.id) === String(entry.id) &&
+    isGitHubId(run?.id) &&
+    isGitHubId(run.run_attempt) &&
+    String(run.id) === String(entry.id) &&
     Number(run.run_attempt) === Number(entry.runAttempt) &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );
 }
 function hasJobIdentity(job, entry) {
   return (
+    isGitHubId(job?.run_id) &&
+    isGitHubId(job.run_attempt) &&
     String(job.run_id) === String(entry.id) &&
     Number(job.run_attempt) === Number(entry.runAttempt)
   );
@@ -361,6 +380,7 @@ export function createGitHubApi({
     async getJobs(repository, id, attempt) {
       const runId = positiveId(id);
       const runAttempt = positiveId(attempt);
+      const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
       if (collectedJobsDirectory) {
         const path = join(
           collectedJobsDirectory,
@@ -368,11 +388,9 @@ export function createGitHubApi({
           "jobs.json",
         );
         try {
-          const jobs = parseAttemptJobs(
-            await readBoundedFile(path),
-            { runId: Number(runId), runAttempt: Number(runAttempt) },
-            { requireTotalCount: true },
-          );
+          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
+            requireTotalCount: true,
+          });
           if (
             jobs.length < JOB_PAGE_SIZE &&
             jobs.every((job) => job.status === "completed")
@@ -385,9 +403,11 @@ export function createGitHubApi({
       const page = await request(
         `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
       );
-      if (!Array.isArray(page.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
+      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
         throw new Error("job_list_incomplete_or_malformed");
-      return page.jobs;
+      return validateAttemptJobPages([page], identity, {
+        requireTotalCount: true,
+      });
     },
     async getStaticEvidence(repository, run, job) {
       const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
@@ -485,7 +505,7 @@ function validateRepository(value) {
     throw new Error("repository must be owner/name");
 }
 function positiveId(value) {
-  if (!Number.isSafeInteger(Number(value)) || Number(value) < 1)
+  if (!isGitHubId(value))
     throw new Error(
       "GitHub run and attempt IDs must be positive safe integers",
     );

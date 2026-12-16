@@ -50,8 +50,6 @@ const capture = (tool: string, stdout: string): NativeCommandCapture => ({
   signal: null,
 });
 
-// Some selector tests stop on lipo admission or a cancelled command; thin
-// images also never need a FAT slice resolver.
 const unexpectedSliceResolution = (): never => {
   throw new Error("Unexpected FAT slice resolution");
 };
@@ -275,7 +273,6 @@ describe("Mach-O tool architecture selection", () => {
       expect(commands.find(({ tool }) => tool === "dyld_info")?.args).toContain(
         selected,
       );
-      // Dispatch metadata reads only the admitted slice and never ranks again.
       const index = names.findIndex((name) => name === selected);
       const admitted = {
         offset: (index + 1) * 4096,
@@ -581,7 +578,6 @@ describe("Mach-O UUID reconciliation", () => {
 describe("Mach-O slice command scheduling", () => {
   const SLICE_TOOLS = ["nm", "dyld_info", "dyld_info", "dwarfdump"];
 
-  /** Finish later-launched slice commands first and record overlap. */
   const reorderingRunner = (failing: ReadonlySet<string> = new Set()) => {
     const fixtures = new NativeFixtureRunner();
     let inFlight = 0;

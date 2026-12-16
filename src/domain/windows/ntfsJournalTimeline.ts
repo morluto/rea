@@ -11,12 +11,10 @@ type TimelineRow = ReadonlySchemaOutput<
 export interface NtfsJournalTimeline {
   readonly rows: readonly TimelineRow[];
   readonly historyCompleteness: "unknown";
-  /** First source offset left out of the delivery window. */
   readonly nextFileOffset: number | null;
   readonly mftLimitations: readonly string[];
 }
 
-/** Compose a bounded source-order page for an explicitly paired acquisition. */
 export const composeNtfsJournalTimeline = (
   mft: MftIndex,
   journal: Buffer,

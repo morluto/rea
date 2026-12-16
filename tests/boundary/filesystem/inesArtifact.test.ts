@@ -67,7 +67,6 @@ it("reuses scanned iNES region bytes for reconstruction without another full rea
       sha256: sha256(bytes),
       verified: true,
     });
-    // Initial root hash, region scan, final freshness hash, plus bounded headers.
     expect(bytesRead).toBeLessThanOrEqual(3 * bytes.length + 64 * 1024);
   } finally {
     read.mockRestore();
@@ -89,7 +88,6 @@ it("rejects region bytes that disagree with stable whole-file hashes", async () 
     const result = await originalRead.call(this, ...args);
     const arguments_: readonly unknown[] = args;
     if (!changed && arguments_[3] === 16n && result.bytesRead === 16_384) {
-      // Alter only the region observation, leaving both whole-file passes intact.
       if (!Buffer.isBuffer(result.buffer))
         throw new Error("Expected byte buffer");
       result.buffer.writeUInt8(result.buffer.readUInt8(0) ^ 0xff, 0);
@@ -222,7 +220,6 @@ it("routes, inventories and extracts NES 2.0 regions with miscellaneous ROM byte
   const path = join(root, "fixture.nes");
   const bytes = nes2Fixture({
     trainer: true,
-    // Submapper 2, mapper bits 8..11 = 1, 8 KiB PRG-RAM, one misc ROM.
     header: { 8: 0x21, 10: 0x07, 14: 1 },
     miscRom: Buffer.from("misc rom bytes"),
   });
@@ -292,8 +289,6 @@ it("routes, inventories and extracts NES 2.0 regions with miscellaneous ROM byte
 it("extracts an exponent-sized PRG-ROM area beside a counted CHR-ROM area", async () => {
   const root = await createTestTempDirectory("rea-nes2-exponent-");
   const path = join(root, "fixture.nes");
-  // Byte 9's PRG nibble 0xf selects the exponent form: 2^10 * (2 * 1 + 1).
-  // Its CHR nibble 0 keeps one counted 8 KiB unit.
   const header = Buffer.from([
     0x4e,
     0x45,
@@ -325,7 +320,6 @@ it("extracts an exponent-sized PRG-ROM area beside a counted CHR-ROM area", asyn
     chr_rom_units_8k: 1,
     chr_rom_bytes: 8_192,
   });
-  // An exponent-sized area has no unit count to report.
   expect(inventory.ines?.header).not.toHaveProperty("prg_rom_units_16k");
   expect(inventory.ines?.reconstruction).toEqual({
     region_order: ["header.bin", "prg.bin", "chr/000.bin"],
@@ -510,8 +504,6 @@ it.each(["truncated", "overwritten"])(
     const root = await createTestTempDirectory("rea-ines-header-race-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    // Same-size overwrites are visible only through timestamps. Age the
-    // fixture so a rewrite inside one clock tick cannot look unchanged.
     await utimes(path, AGED_FIXTURE_TIME, AGED_FIXTURE_TIME);
     const handle = await open(path, "r");
     const reader = new InesArtifactReader(path, {
@@ -519,7 +511,6 @@ it.each(["truncated", "overwritten"])(
       initial: await handle.stat(),
     });
     const originalRead = handle.read.bind(handle);
-    // Mutate the actual file after pre-read validation, at the read boundary.
     const read = vi
       .spyOn(handle, "read")
       .mockImplementationOnce(async (...args) => {
@@ -552,9 +543,6 @@ it.each(["inventory", "target"])(
     for (const change of ["truncated", "counts", "signature"] as const) {
       const bytes = inesFixture();
       await writeFile(path, bytes);
-      // Same-size rewrites are only observable through timestamps. Linux
-      // stamps from a coarse clock, so a rewrite within one tick of creation
-      // can keep every stat field; age the fixture so the rewrite is visible.
       await utimes(path, AGED_FIXTURE_TIME, AGED_FIXTURE_TIME);
       const prototype = await fileReadPrototype(path);
       const originalRead = prototype.read;
@@ -719,7 +707,6 @@ it.each([
       .mockImplementationOnce(async function (this: FileHandle, ...args) {
         if (code === "changed metadata") {
           const metadata = await originalStat.call(this, ...args);
-          // Change the real file between descriptor stat and admission lstat.
           await writeFile(path, "replacement cartridge");
           return metadata;
         }

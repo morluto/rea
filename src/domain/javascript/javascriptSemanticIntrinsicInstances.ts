@@ -17,20 +17,12 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 
-/** An intrinsic constructor whose instances expose methods a reader relies on. */
 interface JavaScriptIntrinsicInstanceMethods {
   readonly constructor: string;
   readonly methods: readonly string[];
-  /** Instance members the constructor itself calls when given arguments. */
   readonly constructionHooks?: readonly string[];
 }
 
-/**
- * Whether a source-visible write or escape may have replaced a member on the
- * intrinsic prototype, on `Object.prototype`, or the prototype link itself.
- * With `read`, only effects that may run before that read count; without it,
- * the answer holds at every read site.
- */
 export const intrinsicPrototypeMemberMayHaveChanged = (
   state: JavaScriptSemanticAnalysisState,
   constructor: string,
@@ -46,14 +38,6 @@ export const intrinsicPrototypeMemberMayHaveChanged = (
     }),
   );
 
-/**
- * Prove that a call invokes an unchanged intrinsic method on an instance that
- * `new <constructor>()` created and stable aliases carried to the call. Every
- * alias in the receiver walk asks the shared member-effect owner whether the
- * method or the instance's prototype link may have changed before the call.
- * Without `index`, a walk through an alias returns undefined: the proof needs
- * the shared member-mutation facts.
- */
 export const isIntrinsicInstanceMethodCall = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   bindings: JavaScriptSemanticAnalysisState,
@@ -108,8 +92,6 @@ export const isIntrinsicInstanceMethodCall = (
     )
   )
     return false;
-  // A hook the constructor invokes can install its own methods on the
-  // instance before the constructed value is read.
   if (
     receiver.arguments.length > 0 &&
     (intrinsic.constructionHooks ?? []).some((hook) =>
@@ -124,19 +106,38 @@ export const isIntrinsicInstanceMethodCall = (
   return index === undefined && seen.size > 0 ? undefined : true;
 };
 
-/** Map construction from an iterable calls the instance's `set` hook. */
-export const isIntrinsicMapLookup = (
-  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  bindings: JavaScriptSemanticAnalysisState,
-  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
-): boolean | undefined =>
-  isIntrinsicInstanceMethodCall(
-    node,
-    bindings,
+const KEYED_COLLECTION_LOOKUPS: readonly JavaScriptIntrinsicInstanceMethods[] =
+  [
     {
       constructor: "Map",
       methods: ["get", "delete"],
       constructionHooks: ["set"],
     },
-    index,
-  );
+    {
+      constructor: "WeakMap",
+      methods: ["get", "delete"],
+      constructionHooks: ["set"],
+    },
+    { constructor: "Set", methods: ["delete"], constructionHooks: ["add"] },
+    { constructor: "WeakSet", methods: ["delete"], constructionHooks: ["add"] },
+    { constructor: "Headers", methods: ["get", "delete"] },
+    { constructor: "URLSearchParams", methods: ["get", "delete"] },
+    { constructor: "FormData", methods: ["get", "delete"] },
+  ];
+
+export const isIntrinsicKeyedCollectionLookup = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  bindings: JavaScriptSemanticAnalysisState,
+  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
+): boolean | undefined => {
+  for (const intrinsic of KEYED_COLLECTION_LOOKUPS) {
+    const proof = isIntrinsicInstanceMethodCall(
+      node,
+      bindings,
+      intrinsic,
+      index,
+    );
+    if (proof !== false) return proof;
+  }
+  return false;
+};

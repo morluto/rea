@@ -979,6 +979,9 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
   await writeFile(imagePath, buildFv({ files: [ffs] }).buffer);
 
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const createRoot = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   let createdRootPath: string | undefined;
   const creating = vi

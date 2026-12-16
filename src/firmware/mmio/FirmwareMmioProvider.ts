@@ -27,7 +27,6 @@ import { inspectSplitImmediate } from "./splitImmediateInspection.js";
 
 const FORMAT = "firmware-mmio";
 
-/** Portable literal-pool and split-immediate firmware MMIO disassembler over one regular file. */
 export class FirmwareMmioProvider implements FirmwareMmioPort {
   readonly identity = FIRMWARE_MMIO_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

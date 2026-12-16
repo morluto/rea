@@ -27,7 +27,6 @@ const executionProgress = z.object({
   }),
 });
 
-/** Buffer complete stderr lines so a progress event cannot borrow fields from another line. */
 const executionReadyReader = () => {
   let pending = "";
   return (chunk: string): boolean => {
@@ -37,7 +36,6 @@ const executionReadyReader = () => {
       try {
         return executionProgress.safeParse(JSON.parse(line)).success;
       } catch {
-        // Other stderr lines are not necessarily JSON progress events.
         return false;
       }
     });

@@ -28,7 +28,6 @@ import { expectRemoved } from "../../tests/support/expectRemoved.js";
 const hasGpgv =
   typeof (await runHostQuery("gpgv", ["--version"], undefined)) === "object";
 
-/** The release both vendor keys signed, and keyring files holding the given keys. */
 const files = async (keyrings: Readonly<Record<string, Buffer>>) => {
   const folder = await createTestTempDirectory("desktop-gpgv-");
   const release = join(folder, "InRelease");
@@ -116,7 +115,6 @@ describe.skipIf(!hasGpgv)("retained signing-key versions", () => {
           return Buffer.from(key.write());
         }),
       );
-      // The signing subkey is in neither the first nor last version, in either order.
       const ordered = source === "file" ? versions : versions.toReversed();
       const keyring = Buffer.concat([
         ordered[0]!,
@@ -162,7 +160,6 @@ describe.skipIf(!hasGpgv)("retained signing-key versions", () => {
       );
       if ("reason" in verified) throw new Error(verified.reason);
       expect(verified.fingerprint).toBe(primary);
-      // Keeping the complete input would make this pass crypto but broaden trust.
       const retainedKeys = await readKeys({ binaryKeys: verified.bytes });
       expect(
         new Set(retainedKeys.map((key) => key.getFingerprint().toUpperCase())),

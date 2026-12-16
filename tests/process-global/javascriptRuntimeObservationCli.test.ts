@@ -148,7 +148,6 @@ cliTest(
     });
     resources.push(inspector);
 
-    // A leaked capture timer would keep a fresh process alive past the test deadline.
     const result = await cli.run({
       freshProcess: true,
       arguments: [

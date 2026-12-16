@@ -98,7 +98,6 @@ const withRetainedExample = <
     },
   ] as const;
 
-/** Provider-neutral graph workflow contracts shared by MCP and CLI adapters. */
 const emptyEvidenceBundleExample = () =>
   ({
     evidence_format: EVIDENCE_FORMAT_REVISION,

@@ -19,8 +19,10 @@ reserved `REA_PROCESS_RUN_ID` name also remains unavailable to scenario override
 
 ## Host support
 
-Capturing a new scenario currently requires Linux or macOS and a working
-native PTY backend. Native Windows capture is unavailable because the PTY
+Capturing a new scenario requires a working native PTY backend on macOS or
+Linux with a glibc-linked Node.js runtime. On musl distributions such as Alpine,
+run REA on a glibc-based Linux distribution or on macOS. Native Windows
+capture is unavailable because the PTY
 adapter does not yet verify descendant cleanup. The native Job Object controls
 used by other REA providers do not establish PTY capture support. Reinstalling
 the Windows PTY binary does not enable this workflow.
@@ -728,6 +730,10 @@ with incomplete coverage in `partial_observation`, alongside the failure.
 File-handle retry uses the exact retained owner. After a directory close rejects,
 Node does not expose enough handle validity to authorize another native close;
 REA retains that unresolved owner and blocks further captures in the session.
+
+On Linux, Chromium-based apps can leave a readable process environment without
+`REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
+belonging to another run. In both cases the token check fails closed.
 
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).

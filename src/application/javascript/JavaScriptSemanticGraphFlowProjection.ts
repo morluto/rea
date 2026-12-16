@@ -21,7 +21,6 @@ import {
   unknownSemanticEvidence,
 } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** File-local graph state needed by return, capture, and frontier projection. */
 export interface SemanticFlowProjectionContext {
   readonly file: JavaScriptArtifactFile;
   readonly ir: JavaScriptSemanticIr;
@@ -43,7 +42,6 @@ export interface SemanticFlowProjectionContext {
   ) => JavaScriptSemanticGraphNode | undefined;
 }
 
-/** Project result destructuring consistently for timers, child processes, and requests. */
 export const projectSemanticResultBindings = (
   context: Pick<SemanticFlowProjectionContext, "state" | "bindingNodes">,
   source: JavaScriptSemanticGraphNode | undefined,
@@ -69,7 +67,6 @@ export const projectSemanticResultBindings = (
     });
 };
 
-/** Project explicit static Promise/task ownership without runtime claims. */
 export const projectSemanticPromises = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -207,11 +204,6 @@ interface ObjectReadIndex {
 
 const objectReadIndexes = new WeakMap<JavaScriptSemanticIr, ObjectReadIndex>();
 
-/**
- * The object projection owns a member read's occurrence. Index it once per
- * file so return and argument flow can connect that expression without
- * scanning every property read again.
- */
 const objectReadOccurrences = (
   context: SemanticFlowProjectionContext,
 ): ReadonlyMap<string, JavaScriptSemanticGraphNode> => {
@@ -239,7 +231,6 @@ const objectReadOccurrences = (
   return nodes;
 };
 
-/** Return the retained read occurrence for one unwrapped member expression. */
 export const semanticObjectReadOccurrence = (
   context: SemanticFlowProjectionContext,
   location: JavaScriptSourceRange | null,
@@ -248,7 +239,6 @@ export const semanticObjectReadOccurrence = (
     ? undefined
     : objectReadOccurrences(context).get(javascriptSourceRangeKey(location));
 
-/** Link direct return expressions to their retained semantic references. */
 export const projectSemanticReturnValues = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -297,7 +287,6 @@ export const projectSemanticReturnValues = (
     }
 };
 
-/** Link each captured binding to the callable at the exact reference site. */
 export const projectSemanticClosureCaptures = (
   context: SemanticFlowProjectionContext,
 ): void => {
@@ -314,13 +303,11 @@ export const projectSemanticClosureCaptures = (
     });
 };
 
-/** Retain bounded unresolved dynamic-call, dynamic-property and dynamic-scope frontiers. */
 export function* projectSemanticFrontiers(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
   for (const [index, frontier] of context.ir.frontiers.entries()) {
     if (index % 64 === 0) yield;
-    // Dynamic environments leave identifier reads and writes unresolved.
     const family =
       frontier.kind === "dynamic-call"
         ? "call-flow"

@@ -45,7 +45,6 @@ const refusedPort: RequestAnalysisPort<AdbRequest> = {
   },
 };
 
-/** An inert adb that lists `lines`, answers `getprop` for any `-s` serial, and logs each argv. */
 const writeFakeAdb = async (
   workspace: TestWorkspace,
   lines: readonly string[],
@@ -152,7 +151,6 @@ it("composes observed Evidence with the caller parameters inline", async () => {
   expect(evidence.operation).toBe("list_adb_devices");
   expect(evidence.parameters).toEqual({});
   expect(evidence.confidence).toBe("observed");
-  // A device REA attaches to is not one it owns, so the observation names the service rather than a replay.
   expect(evidence.authority).toBe("external-service");
 });
 
@@ -290,8 +288,6 @@ it.skipIf(process.platform === "win32").each([false, true])(
   },
 );
 
-// Android renames a wireless-debugging mDNS instance to `adb-<serial>-<id> (2)` while an earlier
-// instance is still advertised, and adb uses that name, space included, as the transport serial.
 it.skipIf(process.platform === "win32")(
   "lists a wireless serial with spaces and passes it back to adb as one argument",
   async () => {
