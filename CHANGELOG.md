@@ -193,6 +193,8 @@
 
 - Keep weekly CodeQL scans queued when new changes push to main.
 
+- Let active Scorecard scans publish while replacing superseded pending push runs and keeping weekly scans independent.
+
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
