@@ -144,3 +144,15 @@ it("renders shared Markdown branches twice and rejects ancestor cycles", () => {
   cycle.self = cycle;
   expect(() => renderCliDocument(cycle, "md", false)).toThrow(TypeError);
 });
+
+it("renders deep Markdown sections and restores the parent path for siblings", () => {
+  const depth = 4000;
+  const leaf = { answer: 42 };
+  let branch: unknown = leaf;
+  for (let i = 0; i < depth; i++) branch = { next: branch };
+  const markdown = renderCliDocument({ branch, sibling: leaf }, "md", false);
+  const table = renderCliDocument(leaf, "md", false).trimEnd();
+  expect(markdown).toBe(
+    `## branch${".next".repeat(depth)}\n\n${table}\n\n## sibling\n\n${table}\n`,
+  );
+});
