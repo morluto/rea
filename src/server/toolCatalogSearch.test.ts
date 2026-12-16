@@ -151,17 +151,26 @@ describe("suggestAdvertisedTools", () => {
     expect(suggestAdvertisedTools("zzzzzz", SAMPLE_CATALOG)).toEqual([]);
   });
 
-  it("ranks Levenshtein suggestions by closest distance first", () => {
-    // Create a catalog where "closer" tool sorts after "zebra_tool" alphabetically
-    // We need to test that distance ranking comes before alphabetical
-    // when two tools have different distances to the typo
+  it("ranks different edit distances before alphabetic order", () => {
     const catalog: readonly AdvertisedToolDescriptor[] = [
-      { name: "zebra_tool", description: "A zebra tool" },
-      { name: "abc_tool", description: "An ABC tool - closer to xyztool" },
+      { name: "abcdaaaa" },
+      { name: "abcdeaaa" },
+      { name: "abcdefga" },
     ];
-    // "xyztool" is distance 3 from "abc_tool" but distance 5 from "zebra_tool"
-    // So with max distance 3, only "abc_tool" matches
-    expect(suggestAdvertisedTools("xyztool", catalog, 1)).toEqual(["abc_tool"]);
+
+    expect(suggestAdvertisedTools("abcdefgx", catalog)).toEqual([
+      "abcdefga",
+      "abcdeaaa",
+    ]);
+    expect(suggestAdvertisedTools("abcdefgx", catalog, 1)).toEqual([
+      "abcdefga",
+    ]);
+  });
+
+  it("compares complete advertised names when a separator is missing", () => {
+    expect(suggestAdvertisedTools("openbinary", SAMPLE_CATALOG)).toEqual([
+      "open_binary",
+    ]);
   });
 
   it("enforces bounds, deduplication, and deterministic slicing", () => {
