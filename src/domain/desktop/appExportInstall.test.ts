@@ -383,6 +383,26 @@ describe("exportInstall with repositories the export leaves out", () => {
     ...extra,
   });
 
+  it("deduplicates large refused inventories while keeping shared and archive libraries in capture order", () => {
+    const names = Array.from({ length: 4096 }, (_, i) => "libvendor" + i);
+    const result = exportInstall(
+      installed(
+        [dropped([...names, ...names]), mirror(["libvendor4", "libvendor1"])],
+        { library_packages: ["libvendor4", "libgbm1", ...names.slice(0, 4)] },
+      ),
+      "typora",
+      "arm64",
+    );
+    if (!result.ok) throw new Error(result.error.reason);
+    expect(result.value.libraryPackages).toEqual([
+      "libvendor4",
+      "libgbm1",
+      "libvendor1",
+    ]);
+    expect(result.value.strandedPackages).toEqual(
+      names.filter((_, i) => i !== 1 && i !== 4).sort(),
+    );
+  });
   it("refuses the program's package when only a repository it leaves out supplies it", () => {
     const refused = exportInstall(
       installed([dropped(["typora-bin"]), mirror([])], {

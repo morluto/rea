@@ -232,21 +232,20 @@ const suppliedLibraries = (
   kept: readonly AptRepository[],
 ): Pick<ExportInstall, "libraryPackages" | "strandedPackages"> => {
   const repositories = installed.apt_repositories ?? [];
+  const declared = new Set(kept);
   const supplied = new Set(
     kept.flatMap((repository) => repository.supplies ?? []),
   );
-  const stranded = [
-    ...new Set(
-      repositories
-        .filter((repository) => !kept.includes(repository))
-        .flatMap((repository) => repository.supplies ?? []),
-    ),
-  ]
-    .filter((name) => !supplied.has(name))
-    .sort();
+  const missing = new Set<string>();
+  for (const repository of repositories) {
+    if (declared.has(repository)) continue;
+    for (const name of repository.supplies ?? [])
+      if (!supplied.has(name)) missing.add(name);
+  }
+  const stranded = [...missing].sort();
   return {
     libraryPackages: (installed.library_packages ?? []).filter(
-      (name) => !stranded.includes(name),
+      (name) => !missing.has(name),
     ),
     ...(stranded.length === 0 ? {} : { strandedPackages: stranded }),
   };
