@@ -8,9 +8,9 @@ import {
   AUTOMATIC_VERIFIERS,
   CI_LANES,
   SHARED_BOUNDARY,
-  WINDOWS_EXECUTABLE_SELECTION_INPUTS,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
+import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -27,8 +27,7 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/cache-retention.yml",
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs. The readiness journey
-// analyzes the built C fixture as well as its own applications.
+// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -52,6 +51,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/job-timings-batch.mjs",
   "scripts/ci/pr-ci-health.d.mts",
   "scripts/ci/pr-ci-health.mjs",
+  "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
@@ -94,6 +94,19 @@ const DOCS_AND_CODE_INPUTS = [
   "scripts/lib/product-catalog.*",
   "scripts/lib/catalog-core.*",
   "scripts/lib/catalog-cli.*",
+];
+// Commands the documentation job runs directly or through its npm scripts.
+const DOCS_CHECK_SCRIPTS = [
+  "artifacts:error-schema",
+  "artifacts:managed-evidence",
+  "artifacts:product-catalog",
+  "docs:check",
+  "docs:check:built",
+  "docs:build",
+  "docs:generate",
+  "docs:prepare",
+  "test:local",
+  "verify:docs:routes",
 ];
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
@@ -182,6 +195,10 @@ export function planChanges(request, repository) {
         tsrs: metadata.devDependencies?.tsrs,
       },
     });
+    const lifecycleChanged = (name) =>
+      [name, `pre${name}`, `post${name}`].some(
+        (key) => beforeScripts?.[key] !== afterScripts?.[key],
+      );
     const compilerScripts = [
       "compile",
       "typecheck",
@@ -190,13 +207,17 @@ export function planChanges(request, repository) {
       "test:prepare",
       "docs:prepare",
       "verify:frida:bindings",
-    ].flatMap((name) => [name, `pre${name}`, `post${name}`]);
+    ];
     selected.package ||=
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
-      compilerScripts.some(
-        (name) => beforeScripts?.[name] !== afterScripts?.[name],
-      );
+      compilerScripts.some(lifecycleChanged);
+    // The metadata fallback selects only code and runtime on fast PRs.
+    selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
+      lifecycleChanged,
+    );
+    selected.readiness ||= lifecycleChanged("verify:readiness");
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       full("Package metadata or dependencies changed");
       return;
@@ -280,7 +301,6 @@ export function planChanges(request, repository) {
           : "fast";
   /** Select the lanes one changed path owns. */
   const classifyFile = (file, base, head) => {
-    selected.package ||= matchesAny(file, WINDOWS_EXECUTABLE_SELECTION_INPUTS);
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
@@ -318,6 +338,11 @@ export function planChanges(request, repository) {
         file.startsWith("docs/") &&
         (/\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file) ||
           file.endsWith("/package.json"));
+      // Authored docs copied into a shipped artifact also own package checks.
+      const packaged =
+        file.startsWith("docs/") && matchesAny(file, CI_LANES.package.paths);
+      selected.package ||= packaged;
+      selected.code ||= packaged;
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
@@ -386,10 +411,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) {
-      selected.fixtures = true;
-      selected.readiness = true;
-    }
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
     if (file.startsWith("tests/")) return;
     if (SHARED_BOUNDARY.test(file)) {
       full(`Shared boundary: ${file}`);
@@ -482,6 +504,8 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
+  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
+  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -562,17 +586,7 @@ export const gitRepository = (cwd = process.cwd()) => {
     execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
   return {
     mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => {
-      try {
-        execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], {
-          cwd,
-          stdio: "ignore",
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     // Disable rename detection so both the removed and added paths participate.
     changedFiles: (base, head) =>
       git("diff", "--name-only", "--no-renames", "-z", base, head)

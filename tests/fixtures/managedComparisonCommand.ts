@@ -36,10 +36,11 @@ export const managedComparisonCommand = (
     rightPath: string,
     options: Readonly<Record<string, unknown>> = {},
   ): Promise<Record<string, unknown>> => {
-    const value = await command.run({
+    const { value } = await command.run({
       args: { leftPath, rightPath },
       options,
       structuredOutput: false,
+      stdoutIsTerminal: false,
     });
     if (!isRecord(value))
       throw new Error("Managed comparison did not return a document");

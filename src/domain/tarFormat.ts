@@ -1,4 +1,4 @@
-import { constants as zlibConstants, gunzipSync } from "node:zlib";
+import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
@@ -202,12 +202,8 @@ export const hasTarHeader = (prefix: Uint8Array): boolean =>
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-const GZIP_MEMBER_TRAILER_BYTES = 8;
-const GZIP_TAR_PROBE_AFTER_HEADER_BYTES =
-  GZIP_TAR_PROBE_INPUT_BYTES + GZIP_MEMBER_TRAILER_BYTES;
 // Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
-const MAX_GZIP_TAR_PROBE_BYTES =
-  12 + 0xffff + GZIP_TAR_PROBE_AFTER_HEADER_BYTES;
+const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
 /**
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
@@ -239,44 +235,52 @@ export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
     const header = gzipHeaderBytes(prefix);
     return header === undefined
       ? MAX_GZIP_TAR_PROBE_BYTES
-      : Math.min(
-          header + GZIP_TAR_PROBE_AFTER_HEADER_BYTES,
-          MAX_GZIP_TAR_PROBE_BYTES,
-        );
+      : Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, MAX_GZIP_TAR_PROBE_BYTES);
   }
   if ((flags & 0x4) === 0) return 0;
-  return (
-    12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_AFTER_HEADER_BYTES
-  );
+  return 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_INPUT_BYTES;
 };
 
+/** RFC 1952 member trailer: CRC32 and ISIZE. */
+const GZIP_MEMBER_TRAILER_BYTES = 8;
+
 /**
- * Whether the leading bytes are a gzip member whose first decompressed block
+ * Whether the leading bytes are a gzip stream whose first decompressed block
  * is a tar header. Only a bounded prefix is inflated; a gzip stream that is
  * not tar is not claimed.
  */
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   if (!hasGzipMagic(prefix)) return false;
   try {
-    // Leave out the last 8 bytes: when the prefix is the whole file they are
-    // the CRC32 and ISIZE trailer, which a probe must not verify. A damaged
-    // trailer is the reader's fact to report, not a reason to forget the tar.
-    // The bound applies to compressed data after the header's optional
+    // The bound applies to compressed data after the first header's optional
     // fields, so a long name or comment does not hide the first block.
-    const header = gzipHeaderBytes(prefix);
-    if (header === undefined) return false;
-    const input = prefix.subarray(
-      0,
-      Math.min(
-        header + GZIP_TAR_PROBE_INPUT_BYTES,
-        prefix.length - GZIP_MEMBER_TRAILER_BYTES,
-      ),
-    );
-    const inflated = gunzipSync(input, {
-      finishFlush: zlibConstants.Z_SYNC_FLUSH,
-      maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES,
-    });
-    return hasTarHeader(inflated);
+    const first = gzipHeaderBytes(prefix);
+    if (first === undefined) return false;
+    const window = prefix.subarray(0, first + GZIP_TAR_PROBE_INPUT_BYTES);
+    // Each member's deflate data is inflated raw and its trailer is skipped
+    // unchecked: a damaged trailer or appended data is the reader's fact to
+    // report, not a reason to forget the tar. Members are joined, so an empty
+    // first member or a header split across members is still found.
+    const inflated: Buffer[] = [];
+    let produced = 0;
+    let offset = 0;
+    while (produced < TAR_BLOCK_BYTES) {
+      const header = gzipHeaderBytes(window.subarray(offset));
+      if (header === undefined) break;
+      const data = window.subarray(offset + header);
+      const { buffer, engine } = inflateRawSync(data, {
+        finishFlush: zlibConstants.Z_SYNC_FLUSH,
+        info: true,
+        maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES - produced,
+      }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      inflated.push(buffer);
+      produced += buffer.length;
+      // Input that ran out inside the member leaves nothing after it to read.
+      if (engine.bytesWritten >= data.length) break;
+      offset += header + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
+      if (!hasGzipMagic(window.subarray(offset))) break;
+    }
+    return hasTarHeader(Buffer.concat(inflated, produced));
   } catch {
     // A corrupt or oversized prefix is not a claim; the bytes stay unrecognized.
     return false;
@@ -398,8 +402,13 @@ export const parsePaxRecords = (
       readonly binary: boolean;
     }
   | { readonly reason: string } => {
-  const values: [string, Uint8Array][] = [];
+  const records = new Map<string, string>();
+  const latin1 = new Set<string>();
+  let binary = false;
+  let invalidValue = false;
   const error = walkPaxRecords(bytes, (key, value) => {
+    // Finish checking framing even after a value error, so framing errors win.
+    if (invalidValue) return;
     const keyword = Buffer.from(key).toString("utf8");
     // libarchive's SCHILY representation stores the attribute value verbatim.
     // Framing has already been checked; the inventory does not restore xattrs.
@@ -410,27 +419,19 @@ export const parsePaxRecords = (
       isStrictUtf8(key)
     )
       return;
-    values.push([keyword, value]);
+    const utf8 = isStrictUtf8(value);
+    if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
+      invalidValue = true;
+      return;
+    }
+    const text = Buffer.from(value).toString(utf8 ? "utf8" : "latin1");
+    records.set(keyword, text);
+    if (utf8) latin1.delete(keyword);
+    else latin1.add(keyword);
+    binary ||= keyword === "hdrcharset" && text === "BINARY";
   });
   if (error !== undefined) return { reason: error.reason };
-  const binary = values.some(
-    ([key, value]) =>
-      key === "hdrcharset" &&
-      Buffer.from(value).toString("latin1") === "BINARY",
-  );
-  const records = new Map<string, string>();
-  const latin1 = new Set<string>();
-  for (const [key, value] of values) {
-    if (isStrictUtf8(value)) {
-      records.set(key, Buffer.from(value).toString("utf8"));
-      latin1.delete(key);
-      continue;
-    }
-    if (!PAX_BINARY_KEYWORDS.has(key))
-      return { reason: "pax record value is not UTF-8" };
-    records.set(key, Buffer.from(value).toString("latin1"));
-    latin1.add(key);
-  }
+  if (invalidValue) return { reason: "pax record value is not UTF-8" };
   return { records, latin1: [...latin1], binary };
 };
 

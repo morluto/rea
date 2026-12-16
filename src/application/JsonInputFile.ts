@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { constants } from "node:buffer";
 import { isAbortWithReason } from "../process/SignalAbort.js";
@@ -133,8 +134,9 @@ const withJsonInputPipeline = async <Value>(
   const cancel = (): void => {
     controller.abort(new JsonInputCancellationFailure(signal.reason));
   };
+  let subscription: Disposable | undefined;
   if (signal.aborted) cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
+  else subscription = addAbortListener(signal, cancel);
   try {
     return await run(controller.signal);
   } catch (cause: unknown) {
@@ -146,7 +148,7 @@ const withJsonInputPipeline = async <Value>(
       throw controller.signal.reason;
     throw cause;
   } finally {
-    signal.removeEventListener("abort", cancel);
+    subscription?.[Symbol.dispose]();
   }
 };
 
@@ -598,8 +600,20 @@ const packJsonScalars = (
   let kind: "keyValue" | "stringValue" | "numberValue" | undefined;
   let length = 0;
   let value = "";
-  let parts: string[] = [];
+  let parts: string | string[] = "";
   let partLength = 0;
+  const appendPart = (part: string): void => {
+    // Most scalars arrive in one fragment, which can be kept as-is.
+    if (typeof parts !== "string") parts.push(part);
+    else parts = parts === "" ? part : [parts, part];
+    partLength += part.length;
+  };
+  const takeParts = (): string => {
+    const text = typeof parts === "string" ? parts : parts.join("");
+    parts = "";
+    partLength = 0;
+    return text;
+  };
   return (token: parser.Token): parser.Token | typeof none => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON parser token");
@@ -622,8 +636,7 @@ const packJsonScalars = (
         length += token.value.length;
         if (length > maxStringCodeUnits)
           throw new RangeError("Invalid string length");
-        parts.push(token.value);
-        partLength += token.value.length;
+        appendPart(token.value);
         if (partLength >= PACKED_TOKEN_PART_CODE_UNITS) {
           // The tokenizer emits short fragments. Coalesce them before retaining
           // a scalar so millions of substring/rope nodes cannot exhaust the heap
@@ -635,9 +648,7 @@ const packJsonScalars = (
             length,
             readHeap,
           );
-          value += parts.join("");
-          parts = [];
-          partLength = 0;
+          value += takeParts();
         }
         break;
       case "endKey":
@@ -651,12 +662,10 @@ const packJsonScalars = (
           length,
           readHeap,
         );
-        const packed = { name: kind, value: value + parts.join("") };
+        const packed = { name: kind, value: value + takeParts() };
         kind = undefined;
         length = 0;
         value = "";
-        parts = [];
-        partLength = 0;
         return packed;
       }
       default:

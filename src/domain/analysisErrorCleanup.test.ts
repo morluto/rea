@@ -12,6 +12,7 @@ import {
   analysisErrorWithCleanupFailure,
   providerCleanupErrorFromFailures,
   withInheritedCleanupOwnership,
+  withProjectedCleanupResources,
   withSecondaryCleanupFailure,
 } from "./analysisErrorCleanup.js";
 import {
@@ -604,6 +605,23 @@ it("defaults the aggregate cause to the owned failures", () => {
   );
   expect((composite.cause as AggregateError).errors).toEqual([only]);
   expect((composite.cause as AggregateError).message).toBe("");
+});
+
+it("tracks the original release while projecting only current cleanup resources", () => {
+  const owner = new ProviderCleanupError("fixture", ["private-path"], {});
+  const projection = { cleanupResources: ["first"] };
+  const wrapper = withProjectedCleanupResources(
+    new ProviderCleanupError("fixture", ["stale"], {}),
+    owner,
+    projection,
+  );
+  expect(wrapper.cleanupResources).toEqual(["first"]);
+  projection.cleanupResources = ["remaining"];
+  expect(wrapper.cleanupResources).toEqual(["remaining"]);
+  expect(wrapper.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(owner);
+  expect(wrapper.cleanupIncomplete).toBe(false);
+  expect(wrapper.cleanupResources).toEqual([]);
 });
 
 it("follows an existing owner's release via withInheritedCleanupOwnership", () => {

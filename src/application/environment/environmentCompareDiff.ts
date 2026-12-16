@@ -2,8 +2,9 @@ import { consumeCount, countValues } from "../../domain/valueCounts.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
+import { identifierCharacterClasses } from "../../domain/analysisView/environmentManifestSpelling.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
-import { matchesClockFormat } from "../../domain/analysisView/environmentStateWriteClockFormats.js";
+import { matchesClockFormat } from "../../domain/environment/environmentStateWriteClockFormats.js";
 import {
   composedPartText,
   composedValue,
@@ -14,7 +15,7 @@ import {
   readClock,
   type ClockFormat,
   type ClockReading,
-} from "../../domain/analysisView/environmentStateWriteValues.js";
+} from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayedBody } from "./environmentSource.js";
 import {
@@ -94,16 +95,7 @@ const clockReading = (
 };
 
 const characterClasses = (text: string): string =>
-  [
-    ...new Set(
-      text
-        .replaceAll(/\d/gu, "0")
-        .replaceAll(/[a-z]/gu, "a")
-        .replaceAll(/[A-Z]/gu, "A"),
-    ),
-  ]
-    .sort()
-    .join("");
+  [...identifierCharacterClasses(text)].sort().join("");
 
 /** A confirmed response field's rule, and the pointer within that field (`*` marks actual array traversal). */
 interface Generation {

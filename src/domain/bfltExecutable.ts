@@ -1,3 +1,5 @@
+import { hexLiteral } from "./hexLiteral.js";
+import { flagNames } from "../kernel/flagNames.js";
 import { readUint32At } from "./binaryContainer.js";
 import type {
   BfltMetadata,
@@ -77,7 +79,7 @@ export interface BfltExecutable {
 export const hasBfltMagic = (prefix: Uint8Array): boolean =>
   BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 /**
  * Start a decoder that retains the admitted file and parses it on finish.
@@ -423,9 +425,7 @@ export const parseBflt = (
       reloc_start: relocStart,
       reloc_count: relocCount,
       flags,
-      flag_names: FLAG_NAMES.filter(([bit]) => (flags & bit) !== 0).map(
-        ([, name]) => name,
-      ),
+      flag_names: flagNames(flags, FLAG_NAMES),
       unknown_flags: unknownFlags,
       // Revision 2 headers end in padding where revision 4 keeps build_date.
       build_date: oldFormat || buildDate === 0 ? null : buildDate,

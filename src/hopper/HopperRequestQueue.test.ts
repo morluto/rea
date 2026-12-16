@@ -333,3 +333,59 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   expect(queue.activity()).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("cancels callers despite stopped abort propagation while keeping the wire serialized", async () => {
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+  const controller = new AbortController();
+  const { signal } = controller;
+  signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const active = queue.run(1, "analyze_function", {}, { signal });
+  const queued = queue.run(2, "set_comment", {}, { signal });
+  const next = queue.run(3, "echo", {}, {});
+
+  controller.abort();
+  expect(queue.activity()).toMatchObject({
+    callerState: "cancelled",
+    queuedRequests: 1,
+  });
+  expect(sent).toEqual([1]);
+  expect(getEventListeners(signal, "abort")).toHaveLength(0);
+  await expect(active).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "HopperCancelledError", requestSent: true },
+  });
+  await expect(queued).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "HopperCancelledError", requestSent: false },
+  });
+  expect(queue.accept(1, ok("late"))).toBe(true);
+  expect(sent).toEqual([1, 3]);
+  queue.accept(3, ok("done"));
+  await expect(next).resolves.toEqual(ok("done"));
+});
+
+it("drains synchronous failures without reentering the sender", async () => {
+  let depth = 0;
+  let peak = 0;
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }, failed) => {
+    sent.push(id);
+    depth += 1;
+    peak = Math.max(peak, depth);
+    if (id !== 1) failed();
+    depth -= 1;
+  });
+  const pending = [1, 2, 3].map((id) => queue.run(id, "ping", {}, {}));
+  expect(sent).toEqual([1]);
+  queue.accept(1, { ok: true, value: null });
+  const results = await Promise.all(pending);
+  expect(results.map((result) => result.ok)).toEqual([true, false, false]);
+  expect(sent).toEqual([1, 2, 3]);
+  expect(peak).toBe(1);
+  expect(queue.activity()).toBe(null);
+});

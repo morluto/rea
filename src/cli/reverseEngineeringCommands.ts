@@ -17,7 +17,7 @@ import type { Result } from "../domain/result.js";
 import { ok } from "../domain/result.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { OBJDUMP_ARTIFACT_OPERATIONS } from "../domain/reverseEngineering.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { withCommandCancellation } from "./commandCancellation.js";
@@ -266,7 +266,7 @@ export const registerReverseEngineeringCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.debugWithGdb, async () => {
+          logProjected(logger, CLI_COMMANDS.debugWithGdb, async () => {
             const delivery = {
               providerId: "gdb",
               operation: "gdb_console",
@@ -361,7 +361,7 @@ export const registerReverseEngineeringCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.debugWithRizin, async () => {
+          logProjected(logger, CLI_COMMANDS.debugWithRizin, async () => {
             const manager = createRizinDebugSessionManager(environment);
             let sessionId: string | undefined;
             return finishAnalysisCommand(

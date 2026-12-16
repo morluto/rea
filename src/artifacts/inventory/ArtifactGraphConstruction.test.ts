@@ -13,7 +13,11 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
 } from "./ArtifactGraphConstruction.js";
-import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
+import {
+  ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  createArtifactClassificationProbe,
+} from "../ArtifactClassificationProbe.js";
+import { amigaObjectFile } from "../../domain/amigaHunk.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -55,6 +59,24 @@ const classification = (
   format: Classification["format"],
 ): Classification => ({ kind, format });
 
+it("retains an Amiga unit name that passes the classification prefix", () => {
+  const bytes = amigaObjectFile([
+    {
+      name: "a".repeat(ARTIFACT_CLASSIFICATION_PREFIX_BYTES),
+      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+    },
+  ]);
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  const evidence = probe.finish(bytes.length);
+  expect(evidence.prefix.length).toBeGreaterThan(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  );
+  expect(classifyArtifactContent("obj.o", evidence, bytes.length).format).toBe(
+    "amiga-hunk",
+  );
+});
+
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
   const probe = createArtifactClassificationProbe();
@@ -92,6 +114,22 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
   expect(
     classifyArtifactContent("native.exe", complete, bytes.length).format,
   ).toBe("pe");
+});
+
+it("keeps PE format when target admission cannot identify the architecture", () => {
+  const bytes = pe(0xffff);
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  expect(
+    classifyArtifactContent(
+      "native.exe",
+      probe.finish(bytes.length),
+      bytes.length,
+    ),
+  ).toMatchObject({
+    contentFormat: "pe",
+    contentArchitecture: null,
+  });
 });
 
 it("classifies original DOS header padding as an executable", () => {

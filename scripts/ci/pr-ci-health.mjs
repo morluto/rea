@@ -2,7 +2,11 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createGhApiRequest, validateRepository } from "./github-api.mjs";
+import {
+  createGhApiRequest,
+  parseGitHubTimestamp,
+  validateRepository,
+} from "./github-api.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
@@ -324,7 +328,8 @@ function matchExplicitPullAssociation(run, pull) {
   );
   if (matchingNumber.length === 0) return "other";
   const exactHead = matchingNumber.find(
-    (item) => item?.head?.sha === pull.head.sha,
+    (item) =>
+      isSha(item?.head?.sha) && item.head.sha.toLowerCase() === pull.head.sha,
   );
   if (exactHead === undefined) {
     return matchingNumber.some(
@@ -465,14 +470,14 @@ function compareRunEvidence(left, right) {
 
 function attemptTime(run) {
   const attempt = positiveInteger(run.run_attempt);
-  const created = Date.parse(run.created_at ?? "");
+  const created = parseGitHubTimestamp(run.created_at);
   if (attempt === 1) return created;
   // Retried runs retain their original creation time. Use the newer start
   // only after the retry has begun, otherwise the API may still describe
   // the previous execution.
   if (attempt === null || !["in_progress", "completed"].includes(run.status))
     return NaN;
-  const started = Date.parse(run.run_started_at ?? "");
+  const started = parseGitHubTimestamp(run.run_started_at);
   return started > created ? started : NaN;
 }
 
@@ -534,8 +539,10 @@ function listOpenPullRequests({ requestGet, identity }) {
   );
 }
 
-function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  return listPages(
+async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  let expected;
+  let countError;
+  const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
@@ -544,6 +551,20 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
+      const count = response.total_count;
+      if (count !== undefined) {
+        if (
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        ) {
+          countError ??= "workflow_run_page_malformed";
+        } else {
+          expected ??= count;
+          if (expected !== count)
+            countError ??= "workflow_run_inventory_incomplete";
+        }
+      }
       return response.workflow_runs;
     },
     (rows) => {
@@ -551,6 +572,21 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       return rows;
     },
   );
+  if (countError !== undefined)
+    return {
+      ...inventory,
+      complete: false,
+      error: inventory.error ?? countError,
+    };
+  if (!inventory.complete || expected === undefined) return inventory;
+  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  return ids.has(null) || ids.size !== expected
+    ? {
+        ...inventory,
+        complete: false,
+        error: "workflow_run_inventory_incomplete",
+      }
+    : inventory;
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -629,6 +665,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }

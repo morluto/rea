@@ -48,6 +48,7 @@ import {
   readValidatedAsarEntry,
   readValidatedAsarRange,
 } from "./AsarEntryStream.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import {
@@ -580,7 +581,9 @@ export class AsarArtifactReader implements ArtifactReader {
       release = resolve;
     });
     try {
-      await waitForOperation(previous, signal);
+      const outcome = await waitForAbortable(previous, signal);
+      if (outcome instanceof AbortedWait)
+        throw asarCancellationFailure(outcome.carried);
     } catch (cause: unknown) {
       void previous.then(release, release);
       throw cause;
@@ -982,31 +985,4 @@ const asarUnpackedEntryFailure = (
       artifactIntegrityDetails(entry.path, entry.declaredIntegrity, null, true),
     );
   return asarFailure(archivePath, `read ${entry.path}`, cause);
-};
-
-const waitForOperation = async (
-  operation: Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> => {
-  if (signal === undefined) return operation;
-  assertAsarReadActive(signal);
-  await new Promise<void>((resolve, reject) => {
-    const removeAbortListener = (): void =>
-      signal.removeEventListener("abort", onAbort);
-    const onAbort = (): void => {
-      removeAbortListener();
-      reject(asarCancellationFailure(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    operation.then(
-      () => {
-        removeAbortListener();
-        resolve();
-      },
-      (cause: unknown) => {
-        removeAbortListener();
-        reject(cause);
-      },
-    );
-  });
 };

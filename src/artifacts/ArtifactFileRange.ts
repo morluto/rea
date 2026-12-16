@@ -1,4 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
+import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
+import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -6,6 +8,7 @@ import {
   truncatedArtifact,
 } from "../resources/index.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
+import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 /**
  * Validate a physical extent before callers apply independent capacity
@@ -22,12 +25,7 @@ export const assertArtifactFileRange = (
     throw invariantViolation(
       `Artifact source end is not a byte count: ${String(end)}`,
     );
-  if (
-    !Number.isSafeInteger(position) ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    position < 0
-  )
+  if (!isSafeByteRange(position, length))
     throw malformedArtifact(
       format,
       `Artifact read range is not a byte range: ${String(position)}+${String(length)}`,
@@ -104,3 +102,48 @@ export const createBoundedArtifactRead =
           end,
           signal,
         );
+
+/** Admit positional reads over a file with an optional already-read prefix. */
+export const artifactFileByteSource = (
+  handle: Pick<FileHandle, "read">,
+  size: number,
+  signal?: AbortSignal,
+  prefix?: Uint8Array,
+): ByteSource => ({
+  size,
+  ...(prefix === undefined
+    ? {}
+    : {
+        prefix: Buffer.from(
+          prefix.buffer,
+          prefix.byteOffset,
+          prefix.byteLength,
+        ),
+      }),
+  readRange: (offset, length) =>
+    readFileHandleRange(handle, offset, length, () =>
+      assertArtifactReadActive(signal),
+    ),
+});
+
+/** Read a declared range without losing short-read or cancellation evidence. */
+export const readExactArtifactSource = async (
+  format: string,
+  source: ByteSource,
+  offset: number,
+  length: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<Buffer> => {
+  assertArtifactReadActive(signal);
+  assertArtifactFileRange(format, offset, length, Math.min(end, source.size));
+  const bytes = await readByteSourceSlice(source, offset, length);
+  assertArtifactReadActive(signal);
+  if (bytes.length !== length)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      "Artifact source ended before its admitted extent",
+      { integrityCheck: "read-coverage" },
+    );
+  return bytes;
+};

@@ -1,5 +1,7 @@
+import { addAbortListener } from "node:events";
 import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { UefiDecodeFormat } from "./FfsSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
@@ -36,6 +38,7 @@ import {
   type UefiInspectResult,
   type UefiNvramInspectResult,
   type UefiRequest,
+  type UefiPartialObservation,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import type {
   UefiImageScanSummary,
@@ -58,6 +61,18 @@ import { UefiLzmaSession } from "./UefiLzmaSession.js";
 import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
 const inflateBounded = promisify(inflate);
+
+const createUefiExecution = (
+  result: UefiInspectResult | UefiNvramInspectResult | UefiExtractResult,
+  path: string,
+  sha256: string,
+  limitations: readonly string[],
+): AnalysisExecution =>
+  createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
+    subject: { path, sha256, format: "file" },
+    locations: [{ kind: "artifact-path", path }],
+    limitations,
+  });
 
 const projectVariableData = (
   image: Buffer,
@@ -243,7 +258,7 @@ const selectTarget = (
  */
 export class UefiAnalysisProvider implements UefiAnalysisPort {
   #closing = false;
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   readonly #resources = new ArtifactResourceScope();
   readonly #workerModulePath: string;
   #lastScan:
@@ -272,7 +287,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    await this.#tail.catch(() => undefined);
+    await this.#operations.drain().catch(() => undefined);
     this.#lastScan = undefined;
     await this.#resources.close();
   }
@@ -298,7 +313,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const signal = options?.signal;
     if (signal?.aborted) return this.#cancelled(request, signal.reason);
     const started = { value: false };
-    const queued = this.#serialize(async () => {
+    const queued = this.#operations.run(async () => {
       started.value = true;
       // A queued request cancelled while waiting must not run behind the active
       // one; skip it when it reaches the head of the queue.
@@ -336,14 +351,14 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         // so its cleanup and completed work are preserved.
         if (!started.value) resolve(this.#cancelled(request, signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = addAbortListener(signal, onAbort);
       queued.then(
         (result) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve(result);
         },
         (cause: unknown) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve({
             ok: false,
             error: classifyProviderFailure(
@@ -354,15 +369,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         },
       );
     });
-  }
-
-  #serialize<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(task, task);
-    this.#tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 
   /** Bound the whole request with one deadline, including every decode stage. */
@@ -384,8 +390,11 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       controller.abort(
         cancelledBy(request.operation, carriedReason(parent?.reason)),
       );
+    const parentAbort =
+      parent?.aborted === false
+        ? addAbortListener(parent, onParentAbort)
+        : undefined;
     if (parent?.aborted) onParentAbort();
-    else parent?.addEventListener("abort", onParentAbort, { once: true });
     const checkpoint = (): void => {
       if (performance.now() >= deadline) expire();
       controller.signal.throwIfAborted();
@@ -409,7 +418,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       };
     } finally {
       clearTimeout(timer);
-      parent?.removeEventListener("abort", onParentAbort);
+      parentAbort?.[Symbol.dispose]();
     }
   }
 
@@ -426,7 +435,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: value.result,
         provenance: jsonValueSchema.parse(value.subject),
-      });
+      } satisfies UefiPartialObservation);
     const finishObservation = (value: AnalysisExecution): AnalysisExecution => {
       try {
         checkpoint();
@@ -598,18 +607,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         coverage: scan.coverage,
         limitations: [...scan.limitations],
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...scan.limitations,
-        "Static cartography only; no executable code is loaded or emulated.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...scan.limitations,
+      "Static cartography only; no executable code is loaded or emulated.",
+    ]);
   }
 
   /** AMI NVAR and EDK2 variable stores are parsed from the raw image. */
@@ -648,18 +649,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
             : "complete",
         limitations,
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...limitations,
-        "Static AMI NVAR and EDK2 variable-store parsing only; variable bytes are reported, never interpreted or executed.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...limitations,
+      "Static AMI NVAR and EDK2 variable-store parsing only; variable bytes are reported, never interpreted or executed.",
+    ]);
   }
 
   async #extract(
@@ -888,7 +881,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: ownedJsonValueSchema.parse(result),
         provenance: { path: input.path, sha256: imageSha256 },
-      });
+      } satisfies UefiPartialObservation);
     }
     const unpublishedCount =
       unpublished.max_output_files + unpublished.max_output_bytes;
@@ -909,22 +902,18 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
                 "; ",
               )}. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
           ];
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: { path: input.path, sha256: imageSha256, format: "file" },
-      locations: [{ kind: "artifact-path", path: input.path }],
-      limitations: [
-        ...budgetLimitation,
-        ...(input.target.kind === "whole-image"
-          ? scan.limitations
-          : gaps
-              // The budget limitation above stands for its per-payload gaps.
-              .filter(
-                (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
-              )
-              .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
-              .map(({ detail }) => detail)),
-      ],
-    });
+    return createUefiExecution(result, input.path, imageSha256, [
+      ...budgetLimitation,
+      ...(input.target.kind === "whole-image"
+        ? scan.limitations
+        : gaps
+            // The budget limitation above stands for its per-payload gaps.
+            .filter(
+              (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
+            )
+            .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
+            .map(({ detail }) => detail)),
+    ]);
   }
 
   async #decodeStream(

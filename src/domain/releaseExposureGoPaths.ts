@@ -1,3 +1,4 @@
+import { appendAll } from "./appendAll.js";
 import type { GoBinary } from "./go/goBinary.js";
 import type { ReleaseExposureNativeImage } from "./releaseExposure.js";
 
@@ -139,7 +140,7 @@ const linkerPaths = (
     const argument = attachedOperand(flag, attached) ?? flags[++index];
     if (!argument) continue;
     if (LINKER_SEARCH_LIST_FLAG.test(flag)) {
-      searchPaths.push(...searchListEntries(argument, format));
+      appendAll(searchPaths, searchListEntries(argument, format));
       continue;
     }
     if (
@@ -214,7 +215,7 @@ const splitForwardedLinkerFlags = (
       if (forwarded !== undefined) linker.push(forwarded);
       index += 1;
     } else if (flag.startsWith("-Wl,"))
-      linker.push(...flag.slice(4).split(","));
+      appendAll(linker, flag.slice(4).split(","));
     else compiler.push(flag);
   }
   return { compiler, linker, paths };
@@ -318,7 +319,7 @@ const goSettingPaths = (
     if (attached !== undefined) {
       const argument = attachedOperand(flag, attached) ?? fields[++index];
       if (argument)
-        paths.push(...goToolOperandPaths(flag, argument, pathFlag, format));
+        appendAll(paths, goToolOperandPaths(flag, argument, pathFlag, format));
       continue;
     }
     const externalFlags = GO_EXTERNAL_LINKER_FLAGS.exec(flag);

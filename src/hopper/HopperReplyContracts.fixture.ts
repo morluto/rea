@@ -24,3 +24,11 @@ export const validatedReply =
         options?.operation ?? method,
       ),
     );
+
+export const procedureIdentity = (address: string) => ({
+  address,
+  name: address,
+  symbol: null,
+  classification: null,
+  body: { available: false as const, reason: "unknown" },
+});
