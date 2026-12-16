@@ -5,6 +5,7 @@ import type { ElectronStaticValue } from "./electronStaticAnalysisTypes.js";
 import {
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
+  unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { electronMemberPath } from "./javascriptElectronMemberWrites.js";
 import { sourceSlice } from "./javascriptStaticAnalysisHelpers.js";
@@ -157,14 +158,11 @@ const literalValue = (
   if (node === null || node === undefined) return { found: false };
   const literal = readExactJavaScriptLiteral(node);
   if (literal.found) return literal;
-  if (
-    t.isUnaryExpression(node, { operator: "-" }) &&
-    t.isNumericLiteral(node.argument)
-  ) {
-    const value = -node.argument.value;
-    return Number.isFinite(value) && !Object.is(value, -0)
-      ? { found: true, value }
-      : { found: false };
-  }
-  return { found: false };
+  const negation = unwrapJavaScriptExpression(node).node;
+  if (!t.isUnaryExpression(negation, { operator: "!" }))
+    return { found: false };
+  const operand = literalValue(negation.argument);
+  return operand.found
+    ? { found: true, value: !operand.value }
+    : { found: false };
 };
