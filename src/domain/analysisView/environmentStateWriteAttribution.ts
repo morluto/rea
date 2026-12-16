@@ -285,7 +285,10 @@ export class WriteEffects {
             if (sent === null || left === null) tools.set(tool, left);
             else {
               const surviving = new Set(left);
-              tools.set(tool, sent.filter((field) => surviving.has(field)));
+              tools.set(
+                tool,
+                sent.filter((field) => surviving.has(field)),
+              );
             }
           }
         }
