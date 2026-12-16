@@ -31,8 +31,6 @@ const expectNoTimingHistory = (root: string) =>
     code: "ENOENT",
   });
 
-// Each report invocation owns its CI state and summary destination. Inherited
-// workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},

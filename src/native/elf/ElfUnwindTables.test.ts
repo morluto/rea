@@ -23,7 +23,6 @@ import { elfSectionTableFixture } from "./ElfSectionTable.fixture.js";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
-// Pass-through spies that count how often symbol names are scanned and decoded.
 const stringTable = vi.hoisted(() => ({
   observed: [] as number[],
   decoded: [] as number[],
@@ -354,7 +353,6 @@ it("keeps earlier FDEs when a later record is truncated", async () => {
   expect(report.ranges.map((range) => range.start)).toEqual([
     address(UNWIND_FN_A),
   ]);
-  // The second CIE is decoded, but no returned range names it.
   expect(report.cies.map((cie) => cie.index)).toEqual([0]);
   expect(report.coverage.total_cies).toBe(2);
   expect(report.limitations).toContain(".eh_frame ended inside a record.");
@@ -927,8 +925,6 @@ it("keeps the GOT unknown when repeated allocated .got.plt sections disagree", a
 it("keeps the GOT unknown when compressed dynamic storage resembles decoded entries", async () => {
   const bytes = elfUnwindFixture({ header: "match", datarel: "dynamic" });
   const section = findSection(bytes, ".dynamic");
-  // The payload still resembles ordinary DT_PLTGOT/DT_NULL entries, but the
-  // declaration makes it opaque compressed storage, not a decoded table.
   bytes.writeBigUInt64LE(0x800n, section.headerOffset + 8);
   const report = await parse(bytes);
   expect(report.ranges.map((range) => range.start)).not.toContain(
@@ -976,7 +972,6 @@ it.each([
   );
   const starts = report.ranges.map((range) => range.start);
   expect(starts).not.toContain(address(UNWIND_FN_A));
-  // The second FDE does not depend on the GOT base.
   expect(starts).toContain(address(UNWIND_FN_B));
   expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(GOT_UNKNOWN);
@@ -990,7 +985,6 @@ it("keeps the GOT unknown when PT_DYNAMIC lies outside the file, even with a .go
     dynamicPrograms: 1,
     dynamicSection: false,
   });
-  // The single Elf64_Phdr ends the file; move its p_offset to end of file.
   bytes.writeBigUInt64LE(BigInt(bytes.length), bytes.length - 56 + 8);
   const report = await parse(bytes);
   expect(report.ranges.map((range) => range.start)).not.toContain(
@@ -1147,11 +1141,6 @@ it("skips an FDE with a raw zero initial location as a discarded entry", async (
 });
 
 it("skips relocatable-object FDEs whose initial locations are unrelocated", async () => {
-  // An i386 ET_REL FDE stores the implicit R_386_PC32 addend in its pcrel
-  // sdata4 initial location: 0x30 for a function at .text+0x30 (S + A, as
-  // llvm-dwarfdump --eh-frame reports pc=00000030...00000040), or zero for
-  // one at .text+0, the value a RELA object stores for every FDE. Adding the
-  // field's own offset 0x20 (P + A) names no function.
   const relocatable = (addend: number): Buffer => {
     const cie = Buffer.from([
       0x14, 0, 0, 0, 0, 0, 0, 0, 1, 0x7a, 0x52, 0, 1, 0x7c, 8, 1, 0x1b, 0x0c, 4,
@@ -1160,13 +1149,13 @@ it("skips relocatable-object FDEs whose initial locations are unrelocated", asyn
     const fde = Buffer.from([
       0x10, 0, 0, 0, 0x1c, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0,
     ]);
-    fde.writeUInt32LE(addend, 8); // the initial location
+    fde.writeUInt32LE(addend, 8);
     const symtab = Buffer.alloc(32);
-    symtab.writeUInt8(0x03, 16 + 12); // STB_LOCAL, STT_SECTION
-    symtab.writeUInt16LE(1, 16 + 14); // .text
+    symtab.writeUInt8(0x03, 16 + 12);
+    symtab.writeUInt16LE(1, 16 + 14);
     const rel = Buffer.alloc(8);
-    rel.writeUInt32LE(cie.length + 8, 0); // the FDE initial-location field
-    rel.writeUInt32LE((1 << 8) | 2, 4); // symbol 1, R_386_PC32
+    rel.writeUInt32LE(cie.length + 8, 0);
+    rel.writeUInt32LE((1 << 8) | 2, 4);
     const bytes = elfSectionTableFixture(
       [
         { name: ".text", type: 1, flags: 6, align: 16, body: Buffer.alloc(64) },
@@ -1183,7 +1172,6 @@ it("skips relocatable-object FDEs whose initial locations are unrelocated", asyn
       ],
       { bits: 32, little: true, type: 1, machine: 3 },
     );
-    // sh_link, sh_info and sh_entsize of .rel.eh_frame (3) and .symtab (4).
     for (const [index, link, info, entrySize] of [
       [3, 4, 2, 8],
       [4, 5, 2, 16],
@@ -1207,7 +1195,6 @@ it("skips relocatable-object FDEs whose initial locations are unrelocated", asyn
       "1 FDE in this relocatable object has an unrelocated initial location; its function start is unknown and it was skipped.",
     );
   }
-  // A linked image stores resolved values, so the same bytes name P + A.
   const linked = relocatable(0x30);
   linked.writeUInt16LE(3, 16); // ET_DYN
   expect((await parse(linked)).ranges).toMatchObject([
@@ -1339,7 +1326,6 @@ it("scans and decodes a symbol name shared by many symbols once, only for FDE st
     total_ranges: 2,
     ranges_with_symbols: 2,
   });
-  // Section names are observed too; only the shared symbol name is counted.
   const shared = (lengths: readonly number[]) =>
     lengths.filter((length) => length === 60000).length;
   expect(shared(stringTable.observed)).toBe(1);
@@ -1583,8 +1569,6 @@ it("names a range from an STT_GNU_IFUNC resolver symbol at its exact start", asy
 });
 
 it("names an ARM Thumb range from a function symbol whose value sets bit 0", async () => {
-  // AAELF32: a Thumb STT_FUNC value is the code address with bit 0 set, and
-  // an IFUNC resolver in Thumb code is marked the same way.
   for (const variant of [
     { symbolSource: "symtab" },
     { symbolSource: "dynsym" },
@@ -1604,7 +1588,6 @@ it("names an ARM Thumb range from a function symbol whose value sets bit 0", asy
       symbol: { text: "alpha" },
     });
   }
-  // Another machine keeps the value as written, so bit 0 names no FDE start.
   const x86 = await parse(
     elfUnwindFixture({ bits: 32, machine: 3, header: "match", thumb: true }),
   );

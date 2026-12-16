@@ -65,7 +65,6 @@ it.each([" root with trailing space ", "   "])(
   },
 );
 
-/** Package storage holding `privateFiles`; realpath decides the process view. */
 const packagedFileSystem = (
   realpath: ClaudeDesktopLocationFileSystem["realpath"],
   privateFiles: readonly string[] = [privateConfig],
@@ -90,7 +89,6 @@ describe("Claude Desktop MSIX process view", () => {
     "Claude-3p",
     "claude_desktop_config.json",
   );
-  /** Package storage plus the `Claude-Data` folder and any `extra` files. */
   const movedFileSystem = (
     privateFiles: readonly string[],
     extra: readonly string[] = [],
@@ -107,9 +105,6 @@ describe("Claude Desktop MSIX process view", () => {
     };
   };
 
-  // Observed in #8968: after the move, the private folder holds only a
-  // handoff marker, or a copy an earlier setup created, and the app reads
-  // the Claude-Data file.
   it.each([
     ["only a handoff marker", [join(privateDirectory, ".user-data-left")]],
     ["a stale private copy", [privateConfig]],
@@ -307,11 +302,6 @@ describe("Claude Desktop MSIX process view", () => {
 
 const privateRoaming = dirname(privateDirectory);
 
-/**
- * Package storage whose private roaming root holds `files` (paths under that
- * root) and no Claude folder; `realpath` decides the process view and
- * `unreadable` folders refuse to be listed.
- */
 const roamingFileSystem = (
   files: readonly string[],
   realpath: ClaudeDesktopLocationFileSystem["realpath"],
@@ -349,7 +339,6 @@ const roamingFileSystem = (
   };
 };
 
-/** The process view a resolver reports for `fileSystem`. */
 const viewOf = (fileSystem: ClaudeDesktopLocationFileSystem) => {
   const location = resolveWindowsClaudeDesktopLocation(home, env, fileSystem);
   return location.ok ? location.value.msixPackage?.processView : undefined;
@@ -484,11 +473,9 @@ describe("Claude Desktop roaming enumeration budget", () => {
         return fileSystem.lstat(path);
       },
     });
-    // The root lists only folders, so the budget runs out before any file.
     expect(view).toBe("unknown");
     expect(enumerated).toBe(1024);
     expect(inspected).toBe(1024);
-    // The listing itself stops at the budget instead of reading all 1500 names.
     expect(requested).toEqual([1024]);
   });
 
@@ -540,8 +527,6 @@ describe("Claude Desktop roaming enumeration budget", () => {
 
     expect(view).toBe("direct");
     expect(listed).toEqual([1024]);
-    // Each selected candidate is inspected once while listing and again during
-    // the race-safe comparison; selection itself remains capped at eight.
     expect(inspected).toBe(16);
   });
 
@@ -574,7 +559,6 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
       ...fileSystem,
       realpath: (path) => {
         if (path !== join(env.APPDATA, telemetry)) return path;
-        // A redirected view loses the file between the two comparisons.
         deleted = true;
         throw failure("ENOENT");
       },
@@ -614,7 +598,6 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
       realpath: (path) => {
         if (path !== join(env.APPDATA, telemetry)) return path;
         lookups += 1;
-        // The first lookup lands while the file is being replaced.
         if (lookups === 1) throw failure("ENOENT");
         return join(privateRoaming, telemetry);
       },
@@ -647,7 +630,6 @@ describe("Microsoft Store Claude Desktop package", () => {
   );
   const storeConfig = join(storeData, "claude_desktop_config.json");
 
-  /** Storage of the installed `families` plus the folders that exist. */
   const storeFileSystem = (
     families: readonly string[],
     folders: readonly string[],

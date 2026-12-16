@@ -8,8 +8,6 @@ import {
 import { parseTestSelection, testShards } from "./test-selection.mjs";
 
 const [group, ...arguments_] = process.argv.slice(2);
-// The group owns project and file selection; callers can request reporters
-// or (for project groups) shards.
 if (
   arguments_.some((argument) => /^--(?:project|exclude)(?:=|$)/u.test(argument))
 )
@@ -17,9 +15,6 @@ if (
 let runner;
 let environment = process.env;
 if (group === "selected") {
-  // `selected <k/n>` runs shard k of the plan's selected test files, by exact
-  // identity, in whichever projects own them. With REA_CI_TEST_HISTORY the CI
-  // sequencer balances the shards by main's recorded per-file durations.
   const [shard, ...rest] = arguments_;
   const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
   if (plan.mode !== "selected" || !testShards("fast", plan).includes(shard))
@@ -33,7 +28,6 @@ if (group === "selected") {
     ...rest,
     ...plan.files,
   ];
-  // Each shard writes its own blob report for the merge.
   environment = {
     ...process.env,
     VITEST_BLOB_LABEL: `selected-${shard.split("/")[0]}`,
@@ -70,8 +64,6 @@ if (
 const child = spawn(
   process.execPath,
   [
-    // Reuse the development runner's POSIX process-group owner. Windows
-    // source tests must remain usable without the built native Job Object.
     ...(process.platform === "win32"
       ? []
       : [resolve("scripts/run-exclusive.mjs"), "--unlocked", process.execPath]),

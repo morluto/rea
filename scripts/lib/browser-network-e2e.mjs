@@ -19,7 +19,6 @@ import { assertBrowserNetworkEvidence } from "./browser-network-assertions.mjs";
 import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
-/** Exercise selected network content through real CLI and stdio MCP, one browser at a time. */
 export async function verifyBrowserNetworkEvidence(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -87,7 +86,6 @@ export async function verifyBrowserNetworkEvidence(
       parseEvidence(JSON.parse(stdout)).normalized_result,
     );
     const cliProof = assertBrowserNetworkEvidence(cli, site.origin);
-    // The oracle must reject a deliberately incorrect same-URL association.
     const swapped = structuredClone(cli);
     const responses = swapped.events.items.filter(
       (event) =>
