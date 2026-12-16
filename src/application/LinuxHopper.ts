@@ -1156,10 +1156,12 @@ const posixShellQuote = (value: string): string =>
 
 /**
  * script sets a terminal stdin to raw mode and copies a typed Ctrl+C into
- * the package session. This shell keeps the caller terminal cooked, so
- * Ctrl+C signals the caller, and it feeds script from a pipe. The package
- * command still has its own terminal for the password prompt. Arguments
- * passed as $1 are single-quoted and are not evaluated as shell syntax.
+ * the package session. It also turns a SIGINT delivered to itself into
+ * SIGTERM for that session. This shell keeps the caller terminal cooked,
+ * feeds script from a pipe, and runs script in its own session. Ctrl+C
+ * signals the caller and does not reach script. The package command still
+ * has its own terminal for the password prompt. Arguments passed as $1 are
+ * single-quoted and are not evaluated as shell syntax.
  */
 export const linuxPackageTerminalShell = [
   'trap "" INT QUIT',
@@ -1168,6 +1170,10 @@ export const linuxPackageTerminalShell = [
   'stty -echo isig icanon < "$tty" || exit 125',
   "cleanup() {",
   "  trap - EXIT TERM HUP",
+  '  if [ -n "${dir-}" ] && [ -f "$dir/script.pid" ]; then',
+  '    kill "$(cat "$dir/script.pid")" 2>/dev/null',
+  '    wait "$(cat "$dir/script.pid")" 2>/dev/null',
+  "  fi",
   '  if [ -n "${reader-}" ]; then',
   '    kill "$reader" 2>/dev/null',
   '    wait "$reader" 2>/dev/null',
@@ -1187,7 +1193,7 @@ export const linuxPackageTerminalShell = [
   'if [ "$status" -eq 0 ]; then',
   '  cat "$tty" > "$fifo" &',
   "  reader=$!",
-  '  script -q -e -c "$1" /dev/null < "$fifo"',
+  `  setsid -w sh -c 'echo $$ > "$2"; exec script -q -e -c "$1" /dev/null' sh "$1" "$dir/script.pid" < "$fifo"`,
   "  status=$?",
   "fi",
   "cleanup",
@@ -1203,8 +1209,8 @@ const terminalAuthorizedCommand = (
   args: readonly string[],
 ): PackageCommand => {
   // --foreground keeps pkexec in the pseudo-terminal's foreground group so
-  // the password prompt can read that terminal. Typed Ctrl+C never reaches
-  // that terminal. It signals the caller's group instead.
+  // the password prompt can read that terminal. script is in another
+  // session, so the caller's Ctrl+C is not delivered to it.
   const bounded = timeoutCommand("pkexec", [executable, ...args], true);
   const inner = [bounded.executable, ...bounded.args]
     .map(posixShellQuote)

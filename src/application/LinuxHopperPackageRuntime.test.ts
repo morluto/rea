@@ -611,6 +611,7 @@ describe("Linux Hopper package cancellation and disclosure", () => {
       "stty -echo isig icanon",
     );
     expect(disclosure.commands[debCommands]).toContain("mkfifo");
+    expect(disclosure.commands[debCommands]).toContain("setsid -w");
     expect(disclosure.commands[debCommands]).toContain("pkexec");
     expect(disclosure.commands[debCommands]).toContain("'apt-get'");
     expect(disclosure.commands[debCommands]).toContain("'install'");
@@ -638,33 +639,58 @@ import os, signal, sys, time, fcntl, termios
 marker, pid_file = sys.argv[1], sys.argv[2]
 def quote(value):
     return "'" + value.replace("'", "'\\''") + "'"
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+def stop(pid):
+    if pid is None or pid <= 0:
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 inner = "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 30s /bin/sh -c " + quote("tty > " + quote(marker) + "; echo $$ > " + quote(pid_file) + "; sleep 30")
 leader, follower = os.openpty()
 child = os.fork()
-if child == 0:
-    os.close(leader)
-    os.setsid()
-    os.dup2(follower, 0)
-    os.dup2(follower, 1)
-    os.dup2(follower, 2)
-    if follower > 2:
-        os.close(follower)
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execv("/bin/sh", ["sh", "-c", sys.argv[3], "sh", inner])
-os.close(follower)
-time.sleep(1.2)
-os.write(leader, b"\x03")
-time.sleep(0.2)
-os.kill(child, signal.SIGINT)
-time.sleep(0.4)
-pid = int(open(pid_file).read().strip())
-os.kill(pid, 0)
-tty = open(marker).read().strip()
-if not tty.startswith("/dev/pts/"):
-    raise SystemExit("controlling terminal was " + tty)
-print("alive")
-os.kill(pid, signal.SIGKILL)
-os.kill(child, signal.SIGTERM)
+pid = None
+try:
+    if child == 0:
+        os.close(leader)
+        os.setsid()
+        os.dup2(follower, 0)
+        os.dup2(follower, 1)
+        os.dup2(follower, 2)
+        if follower > 2:
+            os.close(follower)
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        os.execv("/bin/sh", ["sh", "-c", sys.argv[3], "sh", inner])
+    os.close(follower)
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            pid = int(open(pid_file).read().strip())
+        except (FileNotFoundError, ValueError):
+            pid = None
+        if pid is not None and alive(pid):
+            break
+        time.sleep(0.05)
+    else:
+        raise SystemExit("inner command was not alive before the interrupt")
+    os.write(leader, b"\x03")
+    time.sleep(0.5)
+    if not alive(pid):
+        raise SystemExit("inner command exited after Ctrl+C")
+    tty = open(marker).read().strip()
+    if not tty.startswith("/dev/pts/"):
+        raise SystemExit("controlling terminal was " + tty)
+    print("alive")
+finally:
+    stop(pid)
+    if child:
+        stop(child)
 `;
       const output = await new Promise<{
         readonly code: number | null;

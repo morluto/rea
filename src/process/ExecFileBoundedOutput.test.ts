@@ -176,6 +176,7 @@ describe("execFileBoundedOutput", () => {
       });
     } finally {
       releaseClose();
+      await launch.catch(() => undefined);
       open.mockRestore();
     }
   });
