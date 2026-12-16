@@ -483,25 +483,41 @@ it("recognizes a LibreOffice lock whose document name contains a line break", ()
 });
 
 it("matches opened roots at exact slash boundaries and preserves trailing slash semantics", () => {
-  const dirs = Array.from({ length: 4096 }, (_, i) => "/data/" + i + "/");
+  const dirs = Array.from({ length: 256 }, (_, i) => "/data/" + i + "/");
+  let reads = 0;
+  const countedRoots = new Proxy(dirs, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
   const files = dirs.map((source) => ({
     source: source + "file",
     seed: "match",
   }));
-  const note = heldOpenLimitation(dirs, "/home", [
+  const note = heldOpenLimitation(countedRoots, "/home", [
     { source: "/data/1", seed: "bare" },
     { source: "/data/1-other/x", seed: "near" },
     ...files,
   ]);
+  const seedReads = reads;
+  reads = 0;
   expect(note).toContain("match");
   expect(note).not.toContain("bare");
   expect(note).not.toContain("near");
   expect(
     unretainedOpenedDirectories(
-      ["/data/1/x", "/data/1/sub/x", "/data/1-other/x"],
-      { home: "/home", contentRoots: dirs, stateDirectories: [] },
+      [
+        ...dirs.map((directory) => directory + "sub/file"),
+        "/data/1/x",
+        "/data/1/sub/x",
+        "/data/1-other/x",
+      ],
+      { home: "/home", contentRoots: countedRoots, stateDirectories: [] },
     ),
   ).toEqual(["/data/1", "/data/1-other"]);
+  expect.soft(seedReads, "seed root reads").toBeLessThan(8 * dirs.length);
+  expect.soft(reads, "coverage root reads").toBeLessThan(8 * dirs.length);
   expect(
     heldOpenLimitation(["/"], "/home", [
       { source: "/etc/name", seed: "exact" },
