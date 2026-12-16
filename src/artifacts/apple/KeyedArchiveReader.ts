@@ -36,6 +36,7 @@ import {
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
+  isAborted,
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
@@ -361,7 +362,7 @@ const readSelectedKeyedArchive = async (
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of stream) {
-    if (input.signal?.aborted) {
+    if (isAborted(input.signal)) {
       stream.destroy();
       throw new ArtifactReaderFailure(
         "cancelled",

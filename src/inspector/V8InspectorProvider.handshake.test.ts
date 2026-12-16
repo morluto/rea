@@ -19,7 +19,6 @@ import {
   V8InspectorProvider,
 } from "./V8InspectorProvider.js";
 
-/** The Inspector commands a zero-length observation sends; others are refused. */
 const MODELED_INSPECTOR_COMMANDS = new Set([
   "Runtime.enable",
   "Debugger.enable",
@@ -39,8 +38,6 @@ it("cancels a held inspector WebSocket handshake and admits the next observation
         id: number;
         method: string;
       };
-      // Only the commands this fixture models succeed; any other Inspector
-      // call is refused, so it cannot pass as a successful observation.
       socket.send(
         JSON.stringify(
           MODELED_INSPECTOR_COMMANDS.has(command.method)
@@ -56,13 +53,11 @@ it("cancels a held inspector WebSocket handshake and admits the next observation
       );
     });
   });
-  // The first upgrade is held unanswered; later upgrades complete normally.
   const handshake = phaseGate<Duplex>();
   let upgrades = 0;
   server.on("upgrade", (request, socket, head) => {
     upgrades += 1;
     if (upgrades === 1) {
-      // Flowing, so the client's close is observed.
       socket.resume();
       void handshake.hold(socket);
       return;
@@ -103,8 +98,6 @@ it("cancels a held inspector WebSocket handshake and admits the next observation
   });
   held = await handshake.reached(observing, "inspector WebSocket handshake");
   const heldSocket = held;
-  // The HTTP server allows half-open sockets, so the client's close arrives
-  // as end-of-stream (or as a reset).
   const heldClosed = new Promise<void>((resolve) => {
     heldSocket.once("end", resolve);
     heldSocket.once("close", () => resolve());
