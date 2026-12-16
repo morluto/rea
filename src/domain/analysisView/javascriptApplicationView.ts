@@ -1,4 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
@@ -90,6 +91,7 @@ function* moduleEntries(
 interface ModuleIndex {
   readonly moduleEntries: readonly ModuleEntry[];
   readonly byNodeId: ReadonlyMap<string, ModuleEntry | null>;
+  readonly importersOf: (targetId: string) => readonly ModuleEntry[];
   readonly nodesByPath: ReadonlyMap<string | null, readonly ModuleEntry[]>;
   readonly nodesByKind: ReadonlyMap<
     JavaScriptModuleReference["kind"],
@@ -102,7 +104,29 @@ const moduleIndexes = new WeakMap<
   ModuleIndex
 >();
 
-const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
+const indexModuleImporters = (
+  edges: JavaScriptApplicationAnalysisResult["graph"]["edges"],
+  entries: readonly ModuleEntry[],
+): ReadonlyMap<string, readonly ModuleEntry[]> => {
+  const targetsBySource = new Map<string, Set<string>>();
+  for (const edge of edges)
+    if (edge.relation === "imports")
+      addToMapSet(targetsBySource, edge.source_node_id, edge.target_node_id);
+  const importersByTarget = new Map<string, ModuleEntry[]>();
+  // Walk module order rather than edge order, keeping each source-target pair once.
+  for (const entry of entries) {
+    const targets = targetsBySource.get(entry.node.node_id);
+    if (targets === undefined) continue;
+    for (const target of targets)
+      appendToMapList(importersByTarget, target, entry);
+  }
+  return importersByTarget;
+};
+
+const buildModuleIndex = ({
+  nodes,
+  edges,
+}: JavaScriptApplicationAnalysisResult["graph"]): ModuleIndex => {
   const entries: ModuleEntry[] = [];
   const byNodeId = new Map<string, ModuleEntry | null>();
   const nodesByPath = new Map<string | null, ModuleEntry[]>();
@@ -125,7 +149,19 @@ const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
     }
     appendToMapList(nodesByKind, entry.node.kind, entry);
   }
-  return { moduleEntries: entries, byNodeId, nodesByPath, nodesByKind };
+  let importersByTarget:
+    | ReadonlyMap<string, readonly ModuleEntry[]>
+    | undefined;
+  return {
+    moduleEntries: entries,
+    byNodeId,
+    nodesByPath,
+    nodesByKind,
+    importersOf(targetId) {
+      importersByTarget ??= indexModuleImporters(edges, entries);
+      return importersByTarget.get(targetId) ?? [];
+    },
+  };
 };
 
 const getModuleIndex = (
@@ -134,7 +170,7 @@ const getModuleIndex = (
   if (!isImmutableJsonSnapshot(analysis)) return undefined;
   let index = moduleIndexes.get(analysis);
   if (index === undefined) {
-    index = buildModuleIndex(analysis.graph.nodes);
+    index = buildModuleIndex(analysis.graph);
     moduleIndexes.set(analysis, index);
   }
   return index;
@@ -186,14 +222,18 @@ const modulePage = (
   const index = getModuleIndex(analysis);
   const target = view.where?.imports_node_id;
   if (target !== undefined) {
-    // Only retained direct edges count. Multiple imported bindings from the
-    // same module must occupy one row, even across page boundaries.
+    if (index !== undefined)
+      return paginateModuleEntries(index.importersOf(target), view);
+    // Mutable inputs need a fresh scan; retained direct edges alone count.
     const sources = new Set<string>();
     for (const edge of analysis.graph.edges)
       if (edge.relation === "imports" && edge.target_node_id === target)
         sources.add(edge.source_node_id);
-    const entries = index?.moduleEntries ?? moduleEntries(analysis.graph.nodes);
-    return paginateModuleEntries(entries, view, sources);
+    return paginateModuleEntries(
+      moduleEntries(analysis.graph.nodes),
+      view,
+      sources,
+    );
   }
   if (index === undefined)
     return paginateModuleEntries(moduleEntries(analysis.graph.nodes), view);

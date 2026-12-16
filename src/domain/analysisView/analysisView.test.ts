@@ -28,6 +28,7 @@ import {
   analysisViewLayoutFixture,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
   createImmutableJavaScriptApplicationGraphSteps,
@@ -2287,6 +2288,105 @@ const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
   return { analysis, unsealed, sealedResult, sealed, sealedNodes };
 };
+
+it("pages retained direct importers in module order for mutable and sealed Evidence", () => {
+  const base = interleavedFactsJavaScriptAnalysis();
+  const [, asset, firstModule, , , secondModule] = base.graph.nodes;
+  if (!asset || !firstModule || !secondModule)
+    throw new Error("missing expected module fixtures");
+  const importEdge = (
+    source: typeof firstModule,
+    target: typeof firstModule,
+    label: string,
+    relation: "imports" | "calls" = "imports",
+  ) =>
+    createJavaScriptApplicationEdge({
+      relation,
+      source_node_id: source.node_id,
+      target_node_id: target.node_id,
+      properties: { label },
+      evidence: source.observations[0]!.evidence,
+    });
+  const { graph_id: _id, ...graphFields } = base.graph;
+  const analysis = analysisViewBindJavaScriptGraphs(
+    base,
+    createJavaScriptApplicationGraph({
+      ...graphFields,
+      edges: [
+        importEdge(secondModule, asset, "first edge"),
+        importEdge(firstModule, asset, "one binding"),
+        importEdge(firstModule, asset, "another binding"),
+        importEdge(asset, firstModule, "other target"),
+        importEdge(asset, asset, "another relation", "calls"),
+      ],
+    }),
+  );
+  const { sealed, unsealed } = factViewParents(analysis);
+  const matching = { imports_node_id: asset.node_id };
+  const cases = [
+    {
+      where: matching,
+      offset: 0,
+      total: 2,
+      next: 1,
+      rows: [[firstModule.node_id, "b.js"]],
+    },
+    {
+      where: matching,
+      offset: 1,
+      total: 2,
+      next: null,
+      rows: [[secondModule.node_id, "d.js"]],
+    },
+    {
+      where: { ...matching, path: "a.js" },
+      offset: 0,
+      total: 1,
+      next: null,
+      rows: [[firstModule.node_id, "a.js"]],
+    },
+    {
+      where: { ...matching, kind: "javascript-asset" as const },
+      offset: 0,
+      total: 0,
+      next: null,
+      rows: [],
+    },
+    {
+      where: { imports_node_id: firstModule.node_id },
+      offset: 0,
+      total: 1,
+      next: null,
+      rows: [[asset.node_id, "a.js"]],
+    },
+    {
+      where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+      offset: 0,
+      total: 0,
+      next: null,
+      rows: [],
+    },
+  ];
+  for (const { where, offset, total, next, rows } of cases) {
+    const view = moduleReferencesPage(where, offset, 1);
+    const cold = projectAnalysisView(unsealed, view);
+    const cached = projectAnalysisView(sealed, view);
+    expect(cached).toEqual(cold);
+    if (!cached.ok) throw cached.error;
+    if (cached.value.kind !== "javascript")
+      throw new Error("expected a JavaScript module reference page");
+    expect(cached.value.rows.map((row) => [row.node_id, row.path])).toEqual(
+      rows,
+    );
+    expect(cached.value.coverage).toMatchObject({ total, next_offset: next });
+  }
+  expect(
+    inspectAnalysisViewInputSchema.safeParse({
+      source: { kind: "retained-evidence", evidence_id: sealed.evidenceId },
+      view: moduleReferencesPage({ imports_node_id: "filename.js" }, 0, 1),
+    }).success,
+  ).toBe(false);
+});
 
 it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
