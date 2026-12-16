@@ -57,16 +57,19 @@ by a monthly signed sum and its chart. Use this small, hand-checkable ledger
 as the expected result for those actions (dates are calendar dates and values
 below are integer minor units):
 
-| Action                | Date       | Signed row | Running balance |
-| --------------------- | ---------- | ---------: | --------------: |
-| Post income 14.20     | 2032-12-31 |       1420 |            1420 |
-| Post expense 3.07     | 2033-01-01 |       -307 |            1113 |
-| Edit expense to 3.17  | 2033-01-01 |       -317 |            1103 |
-| Delete that expense   | 2033-01-01 |    removed |            1420 |
+| Action               | Date       | Signed row | Running balance |
+| -------------------- | ---------- | ---------: | --------------: |
+| Post income 14.20    | 2032-12-31 |       1420 |            1420 |
+| Post expense 3.07    | 2033-01-01 |       -307 |            1113 |
+| Edit expense to 3.17 | 2033-01-01 |       -317 |            1103 |
+| Delete that expense  | 2033-01-01 |    removed |            1420 |
 
 After the edit, the January sum and corresponding chart point must both be
--317. December remains 1420. Reopen offline and compare the two saved rows
-before the delete. Also test a blank amount and an intentional pair of
-identical legitimate entries. Compare importing the same history twice with
-entering those two rows manually. Equal values alone do not establish that
-two records are duplicates.
+-317. December remains 1420. Close both products and reopen them offline before
+the delete. Check that both rows remain and the balance is 1103. After the
+delete, close and reopen both products again. Check that only the December row
+remains and the balance is 1420.
+
+Also test a blank amount and an intentional pair of identical legitimate
+entries. Compare importing the same history twice with entering those two rows
+manually. Equal values alone do not establish that two records are duplicates.
