@@ -76,6 +76,8 @@
 
 ### Fixes
 
+- Read fewer bytes to detect ZIP64 metadata in ZIP archives with short comments.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
