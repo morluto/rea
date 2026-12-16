@@ -59,7 +59,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
-  isAborted as isAbortedSignal,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -798,7 +798,7 @@ export class JavaScriptAnalysisWorker {
   > {
     this.#lastTransferMetrics = undefined;
     this.#lastGraphCharge = 0;
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });
@@ -830,7 +830,7 @@ export class JavaScriptAnalysisWorker {
     if (meta.bytes > decodeBytes) return undefined;
 
     const cached = await loadCached();
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });
