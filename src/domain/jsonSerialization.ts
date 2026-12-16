@@ -1,11 +1,15 @@
 import { Budget } from "./budget.js";
-import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
+import {
+  jsonControlEscapeLength,
+  jsonEscapeOrSurrogateIndex,
+} from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 export const jsonStringCodeUnits = (value: string): number => {
   let length = value.length + 2;
-  for (let index = 0; index < value.length; index += 1) {
+  const start = value.length >= 32 ? jsonEscapeOrSurrogateIndex(value) : 0;
+  for (let index = start; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
     else if (code < 32) length += jsonControlEscapeLength(code) - 1;
