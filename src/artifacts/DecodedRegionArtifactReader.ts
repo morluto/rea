@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -178,8 +179,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           ),
         );
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal?.removeEventListener("abort", onAbort));
+      const subscription = signal && addAbortListener(signal, onAbort);
+      output.once("close", () => subscription?.[Symbol.dispose]());
       output.on("error", () => undefined);
       this.#streams.add(output);
       output.once("close", () => this.#streams.delete(output));
