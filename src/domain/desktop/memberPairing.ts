@@ -203,6 +203,34 @@ interface Pairing {
   readonly partners: (number | undefined)[];
 }
 
+const numberedOrderCache = new WeakMap<
+  readonly JsonValue[],
+  Map<string, Map<string, boolean>>
+>();
+
+const inNumberedOrder = (
+  members: readonly JsonValue[],
+  tag: string,
+  key: string,
+): boolean => {
+  let byTag = numberedOrderCache.get(members);
+  if (byTag === undefined) {
+    byTag = new Map();
+    numberedOrderCache.set(members, byTag);
+  }
+  let byKey = byTag.get(tag);
+  if (byKey === undefined) {
+    byKey = new Map();
+    byTag.set(tag, byKey);
+  }
+  let ordered = byKey.get(key);
+  if (ordered === undefined) {
+    ordered = numberedInOrder(members, tag, key);
+    byKey.set(key, ordered);
+  }
+  return ordered;
+};
+
 const renameKeys = (
   sides: { readonly newer: Pairing; readonly older: Pairing },
   candidates: Candidates,
@@ -214,8 +242,8 @@ const renameKeys = (
     ?.key;
   if (
     paired === undefined ||
-    !numberedInOrder(newer.members, candidates.name, paired) ||
-    !numberedInOrder(older.members, candidates.name, paired)
+    !inNumberedOrder(newer.members, candidates.name, paired) ||
+    !inNumberedOrder(older.members, candidates.name, paired)
   )
     return undefined;
   const spelled = (side: Pairing, value: JsonValue | undefined) => {

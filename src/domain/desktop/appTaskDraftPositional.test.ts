@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
@@ -518,5 +518,46 @@ describe("elements keyed only by an id a save numbered with six digits", () => {
     expect(file.suggested.map(pointerOf)).toEqual([
       "/root/children/[name=p][@xml:id=id123456]",
     ]);
+  });
+});
+
+describe("elements renamed across a long list", () => {
+  const rows = (count: number, renamed: boolean) =>
+    `<data>${Array.from(
+      { length: count },
+      (_, index) =>
+        `<row id="r${String(renamed ? index + 1000 : index)}" x="${String(index)}" y="100">text ${String(index)}</row>`,
+    ).join("")}</data>`;
+
+  it("numbers a renamed tag's attributes once per member rather than once per renamed member", () => {
+    const members = 30;
+    const before = membersAt(rows(members, false), "/root/children");
+    const after = membersAt(rows(members, true), "/root/children");
+    const trailingDigits = /(?<n>\d+)\D*$/u;
+    let inspected = 0;
+    const { exec } = RegExp.prototype;
+    const counted = function (this: RegExp, text: string) {
+      if (
+        this.source === trailingDigits.source &&
+        this.flags === trailingDigits.flags
+      )
+        inspected += 1;
+      return exec.call(this, text);
+    };
+    const spy = vi
+      .spyOn(RegExp.prototype, "exec")
+      .mockImplementation(counted as typeof exec);
+    let pairing: ReturnType<typeof pairMembers>;
+    try {
+      pairing = pairMembers(after, before, undefined, "xml");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(pairing.newer.keys[0]).toBe("[name=row][@id=r1000]");
+    expect(pairing.older.keys[0]).toBe("[name=row][@id=r0]");
+    expect(pairing.newer.partners).toEqual(
+      Array.from({ length: members }, (_, index) => index),
+    );
+    expect(inspected).toBe(members * 2);
   });
 });
