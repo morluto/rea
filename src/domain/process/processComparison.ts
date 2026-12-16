@@ -568,14 +568,10 @@ const rejectedTimedSources = (
   evaluation: ReturnType<typeof evaluateProcessTraceComparison>,
 ): TimedSources => {
   const rejected = new Map<ProcessObservationSource, Set<number>>();
-  for (const diagnostic of evaluation.diagnostics) {
-    if (diagnostic.kind !== "predicate") continue;
-    for (const { collection, index } of diagnostic.locations) {
-      const source = LOCATION_SOURCES[collection];
-      const indices = rejected.get(source);
-      if (indices === undefined) rejected.set(source, new Set([index]));
-      else indices.add(index);
-    }
+  for (const { source, location } of evaluation.rejectedPredicates) {
+    const indices = rejected.get(source);
+    if (indices === undefined) rejected.set(source, new Set([location.index]));
+    else indices.add(location.index);
   }
   const timed = new Map<ProcessObservationSource, TimedSource>();
   for (const event of specification.events) {
@@ -868,7 +864,9 @@ export const compareProcessCaptures = (
       // that candidate alongside semantic changes so an earlier selected
       // timing mismatch is not hidden by a later behavioral difference.
       const timedCandidate =
-        dimensions[dimension] === "changed" && timedDimensions.has(dimension)
+        (dimensions[dimension] === "unchanged" ||
+          dimensions[dimension] === "changed") &&
+        timedDimensions.has(dimension)
           ? dimension === "terminal"
             ? firstTerminalDivergence(left, right, timedSources)
             : firstCollectionDivergence(
@@ -892,6 +890,7 @@ export const compareProcessCaptures = (
                   : timedSources.get(dimension)?.indices,
               )
           : null;
+      if (timedCandidate !== null) dimensions[dimension] = "changed";
       // The timed interaction projection already includes every semantic
       // field selected by the trace. Use it when the trace ignores fields
       // that a default semantic candidate could otherwise report.

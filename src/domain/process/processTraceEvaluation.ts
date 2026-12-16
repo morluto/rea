@@ -97,9 +97,12 @@ const unknownSide = (
   raw_trace: rawTrace,
 });
 
+export type PredicateRejection = Pick<TraceRecord, "source" | "location">;
+
 export type EvaluatedSide = {
   readonly result: z.infer<typeof sideResultSchema>;
   readonly diagnostic: Omit<z.infer<typeof diagnosticSchema>, "side"> | null;
+  readonly rejectedPredicates?: readonly PredicateRejection[];
 };
 
 type FailureInput = {
@@ -283,6 +286,7 @@ const matchRecords = (
       event,
     );
   }
+  const rejectedPredicates: PredicateRejection[] = [];
   for (const record of records) {
     const match = eventsByKey.get(
       `${record.source}\0${canonicalTraceJson(
@@ -293,17 +297,27 @@ const matchRecords = (
       )}`,
     );
     if (match === undefined)
-      return failure({
-        kind: "predicate",
-        message: "Observed event does not match any declared exact predicate.",
-        eventIds: [],
-        locations: [record.location],
-        rawTrace,
+      rejectedPredicates.push({
+        source: record.source,
+        location: record.location,
       });
-    rawTrace.push({ event_id: match.id, location: record.location });
-    appendToMapList(locationsById, match.id, record.location);
+    else if (rejectedPredicates.length === 0) {
+      rawTrace.push({ event_id: match.id, location: record.location });
+      appendToMapList(locationsById, match.id, record.location);
+    }
   }
-  return { rawTrace, locationsById };
+  const first = rejectedPredicates[0];
+  if (first === undefined) return { rawTrace, locationsById };
+  return {
+    ...failure({
+      kind: "predicate",
+      message: "Observed event does not match any declared exact predicate.",
+      eventIds: [],
+      locations: [first.location],
+      rawTrace,
+    }),
+    rejectedPredicates,
+  };
 };
 
 const cardinalityFailure = (
