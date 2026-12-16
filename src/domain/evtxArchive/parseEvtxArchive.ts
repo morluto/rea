@@ -96,6 +96,11 @@ const readChunk = (
   const startOrdinal = state.records;
   let lastCursor = 0;
   const reading = reader(chunk);
+  const recordView = new DataView(
+    chunk.buffer,
+    chunk.byteOffset,
+    chunk.byteLength,
+  );
   const freeSpaceOffset = reading.u32(0x30);
   const validOffset =
     freeSpaceOffset >= CHUNK_HEADER_BYTES && freeSpaceOffset <= chunk.length;
@@ -126,12 +131,12 @@ const readChunk = (
   while (validLast && cursor <= lastRecordOffset) {
     if (
       cursor + RECORD_HEADER_BYTES > recordLimit ||
-      reading.u32(cursor) !== RECORD_MAGIC
+      recordView.getUint32(cursor, true) !== RECORD_MAGIC
     ) {
       truncation = `Unexpected bytes at byte ${cursor} before the chunk's free space.`;
       break;
     }
-    const size = reading.u32(cursor + 4);
+    const size = recordView.getUint32(cursor + 4, true);
     if (
       size < RECORD_MIN_BYTES ||
       cursor + size > recordLimit ||
@@ -140,12 +145,12 @@ const readChunk = (
       truncation = `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`;
       break;
     }
-    if (reading.u32(cursor + size - 4) !== size) {
+    if (recordView.getUint32(cursor + size - 4, true) !== size) {
       truncation = `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`;
       break;
     }
     const recordOrdinal = startOrdinal + events;
-    const recordId = reading.word(cursor + 8, 64);
+    const recordId = recordView.getBigUint64(cursor + 8, true);
     if (state.maxRecordId === null || recordId > state.maxRecordId)
       state.maxRecordId = recordId;
     if (
