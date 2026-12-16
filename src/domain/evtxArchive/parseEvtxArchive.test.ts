@@ -18,6 +18,11 @@ const FILE_HEADER_BYTES = 128;
 const CHUNK_BYTES = 65_536;
 const CHUNK_HEADER_BYTES = 512;
 
+const sealFileHeader = (bytes: Buffer): Buffer => {
+  bytes.writeUInt32LE(fileCrc(bytes), 0x7c);
+  return bytes;
+};
+
 /** Builds a 128-byte file header with the fields this inventory reads. */
 const fileHeader = (chunks: number, nextRecordId = 1n): Buffer => {
   const header = Buffer.alloc(FILE_HEADER_BYTES);
@@ -30,13 +35,7 @@ const fileHeader = (chunks: number, nextRecordId = 1n): Buffer => {
   header.writeBigUInt64LE(nextRecordId, 0x18);
   header.writeUInt16LE(FILE_HEADER_BYTES, 0x28);
   header.writeUInt32LE(chunks, 0x2a);
-  header.writeUInt32LE(fileCrc(header), 0x7c);
-  return header;
-};
-
-const sealFileHeader = (bytes: Buffer): Buffer => {
-  bytes.writeUInt32LE(fileCrc(bytes), 0x7c);
-  return bytes;
+  return sealFileHeader(header);
 };
 
 /** A record header, filler standing in for event XML, and its required size trailer. */
@@ -212,7 +211,7 @@ describe("parseEvtxArchive", () => {
     const ids = [
       BigInt(Number.MAX_SAFE_INTEGER),
       BigInt(Number.MAX_SAFE_INTEGER) + 1n,
-      0xffffffffffffffffn,
+      0xfffffffffffffffen,
     ];
     const archive = parseChunk(
       0,
@@ -644,14 +643,14 @@ describe("parseEvtxArchive file header", () => {
       sealFileHeader(emptyZero),
       Buffer.alloc(CHUNK_BYTES),
     ]);
-    expect(parsed(emptySpare).diagnostics).toEqual([]);
-    expect(parsed(emptySpare).source_coverage.status).toBe(
+    const emptySpareArchive = parsed(emptySpare);
+    expect(emptySpareArchive.diagnostics).toEqual([]);
+    expect(emptySpareArchive.source_coverage.status).toBe(
       "complete-within-scope",
     );
-    expect(parsed(evtx([])).diagnostics).toEqual([]);
-    expect(parsed(evtx([])).source_coverage.status).toBe(
-      "complete-within-scope",
-    );
+    const emptyArchive = parsed(evtx([]));
+    expect(emptyArchive.diagnostics).toEqual([]);
+    expect(emptyArchive.source_coverage.status).toBe("complete-within-scope");
 
     const highBit = evtx([chunk(0, [record(1)]), chunk(1, [record(2)])]);
     highBit.writeBigUInt64LE(0x7fffffffffffffffn, 0x08);
@@ -663,12 +662,17 @@ describe("parseEvtxArchive file header", () => {
       parsed(sealFileHeader(highBit)).diagnostics.map((entry) => entry.code),
     ).toEqual(["chunk-number-mismatch"]);
 
-    const pagedMax = evtx([chunk(0, [record(2)]), chunk(1, [record(10)])]);
+    const pagedMax = evtx([chunk(0, [record(10)]), chunk(1, [record(2)])]);
+    const pagedOptions = { offset: 1, maxRecords: 1 };
     expect(
-      parsed(pagedMax, { maxRecords: 1 }).diagnostics.map(
+      parsed(pagedMax, pagedOptions).diagnostics.map((entry) => entry.code),
+    ).toEqual([]);
+    pagedMax.writeBigUInt64LE(9999n, 0x18);
+    expect(
+      parsed(sealFileHeader(pagedMax), pagedOptions).diagnostics.map(
         (entry) => entry.code,
       ),
-    ).toEqual(["record-limit-reached"]);
+    ).toEqual(["next-record-id-mismatch"]);
     const missingTail = evtx([chunk(0, [record(1)]), chunk(1, [record(2)])]);
     missingTail.writeBigUInt64LE(9999n, 0x18);
     expect(
@@ -678,11 +682,11 @@ describe("parseEvtxArchive file header", () => {
     ).toEqual(["chunk-count-mismatch"]);
 
     const maxId = evtx([chunk(0, [record(0xffffffffffffffffn)])]);
-    expect(parsed(maxId).diagnostics).toEqual([]);
-    maxId.writeBigUInt64LE(2n, 0x18);
-    expect(
-      parsed(sealFileHeader(maxId)).diagnostics.map((entry) => entry.code),
-    ).toEqual(["next-record-id-mismatch"]);
+    const maxIdArchive = parsed(maxId);
+    expect(maxIdArchive.diagnostics.map((entry) => entry.code)).toEqual([
+      "next-record-id-mismatch",
+    ]);
+    expect(maxIdArchive.source_coverage.status).toBe("partial");
   });
 });
 

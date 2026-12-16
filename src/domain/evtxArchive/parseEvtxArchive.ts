@@ -514,7 +514,7 @@ export const parseEvtxArchive = (
     !state.diagnosticsSuppressed &&
     state.diagnostics.length === headerDiagnostics &&
     state.maxRecordId !== null &&
-    nextRecordId !== ((state.maxRecordId + 1n) & 0xffffffffffffffffn)
+    nextRecordId !== state.maxRecordId + 1n
   )
     diagnose(
       state,
