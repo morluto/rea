@@ -373,7 +373,7 @@ await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENT
       join(turboDir, "package.json"),
       JSON.stringify({
         name: "turbo",
-        version: "0.0.0",
+        version: pinnedTurboPackage.version,
         optionalDependencies: {},
       }),
     );
