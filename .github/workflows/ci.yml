@@ -105,11 +105,11 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
-      advertised_schema_checks: ${{ steps.plan.outputs.advertised_schema_checks }}
       fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
       workflows: ${{ steps.plan.outputs.workflows }}
+      advertised_schema_checks: ${{ steps.plan.outputs.advertised_schema_checks }}
       browser: ${{ steps.plan.outputs.browser }}
       binary_layout: ${{ steps.plan.outputs.binary_layout }}
       evm: ${{ steps.plan.outputs.evm }}
