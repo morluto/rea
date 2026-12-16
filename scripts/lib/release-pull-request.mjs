@@ -5,7 +5,7 @@ const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 const pullRequest = z.object({
   number: z.number().int().positive(),
   body: z.string().nullable(),
-  merged_at: z.string().nullable(),
+  merged_at: z.iso.datetime({ offset: true }).nullable(),
   merge_commit_sha: sha.nullable(),
   base: z.object({ ref: z.string() }),
   head: z.object({
@@ -27,6 +27,8 @@ export async function readMergedReleasePullRequest(run, options) {
         JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
       ),
     ];
+    if (candidates[0].number !== number)
+      throw new Error("Release PR number mismatch");
   } else {
     candidates = z
       .array(z.array(pullRequest))

@@ -672,6 +672,14 @@ it("checks the live merged PR and exact Git snapshot before either publication r
     });
   }
   const branchArgs = ["--pr", "1399", "--target-branch", "main"];
+  for (const invalid of [{ number: 1400 }, { merged_at: "" }]) {
+    await writeFile(prFile, JSON.stringify({ ...pr, ...invalid }));
+    await expect(publication(source, ...branchArgs)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "number" in invalid ? "Release PR number mismatch" : "merged_at",
+      ),
+    });
+  }
   // Matching source alone does not establish the selected release route.
   await writeFile(
     prFile,
