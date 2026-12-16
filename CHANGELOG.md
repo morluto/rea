@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -300,6 +298,8 @@
 - Settle pending MCP sends when an owned child exits and preserve pipe errors during explicit close. [#19941](https://github.com/morluto/rea/pull/19941). Thanks @ShuaixinHuang01.
 
 - Settle pending MCP responses and detach stdin when stdout closes before acknowledging the writes. [#19837](https://github.com/morluto/rea/pull/19837). Thanks @ShuaixinHuang01.
+
+- Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
 
 - Honor outer owner cancellation during MCP startup and close a transport handle that arrives after cancellation.
 
