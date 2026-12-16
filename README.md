@@ -60,6 +60,11 @@ backs up your existing configuration first. Native analysis can use Hopper,
 Ghidra, IDA or Kuna if you have one; setup can install Hopper for you after
 asking. Then try [your first investigation](https://rea.tools/first-investigation/).
 
+For new Codex and Claude Code integrations, setup prefers their marketplace
+plugins when the installed client supports them. Existing direct registrations
+and custom providers keep their current setup path. Cursor still uses direct
+setup by default; pass `--cursor-plugin` to install its local plugin instead.
+
 To update later, run `npx rea-agents@latest setup` again, or ask your agent to
 update REA. Get REA only from this repository, [rea.tools](https://rea.tools/)
 or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
