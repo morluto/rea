@@ -197,6 +197,23 @@ it("keeps constants it cannot read null and says so", () => {
   });
   expect(decoded.coverage.status).toBe("partial");
   expect(decoded.limitations[0]).toMatch(/^5 contract version or checksum/u);
+  expect(decoded.namespaces[0]?.metadata).toMatchObject([
+    {
+      kind: "namespace",
+      fields: { crate_name: "engine", name: "engine" },
+    },
+    {
+      kind: "udl_file",
+      fields: {
+        module_path: "engine",
+        namespace: "engine",
+        file_stub: "engine",
+      },
+    },
+  ]);
+  expect(decoded.limitations).not.toContainEqual(
+    expect.stringMatching(/UNIFFI_META symbol/u),
+  );
 });
 
 it("files NAMESPACE and UDL_FILE buffers under their crate when the UDL namespace differs", () => {
