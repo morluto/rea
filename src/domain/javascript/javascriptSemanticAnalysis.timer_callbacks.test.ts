@@ -32,9 +32,11 @@ it.each([
   ["a void callback", `setTimeout(void 0, 0)`],
   ["an array callback", `setTimeout([], 0)`],
   ["an object callback", `setTimeout({}, 0)`],
+  ["a regexp callback", `setTimeout(/x/, 0)`],
   ["no arguments at all", `setTimeout()`],
   ["a setImmediate string callback", `setImmediate("code")`],
-  ["a setInterval string callback", `setInterval("code", 0)`],
+  ["a setImmediate regexp callback", `setImmediate(/q/)`],
+  ["a setInterval regexp callback", `setInterval(/re/, 0)`],
 ] as const)("emits no node timers schedule for %s", (_name, call) => {
   expect(nodeTimersCalls(call)).toEqual([]);
 });

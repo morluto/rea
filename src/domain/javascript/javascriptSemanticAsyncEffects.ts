@@ -502,7 +502,8 @@ const schedulesWithNonFunctionCallback = (
     t.isNullLiteral(value) ||
     t.isTemplateLiteral(value) ||
     t.isArrayExpression(value) ||
-    t.isObjectExpression(value)
+    t.isObjectExpression(value) ||
+    t.isRegExpLiteral(value)
   )
     return true;
   // `undefined`, `NaN` and `Infinity` are unmodified globals, and none is a
