@@ -13,7 +13,7 @@ import {
   slugSpellings,
   sortedStrings,
   type Ampersand,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import { freshUuid, renewedRule } from "./environmentStateWriteGenerated.js";
 import { composedChange } from "./environmentStateWriteComposed.js";
 import { referenceRule } from "./environmentStateWriteReferences.js";
@@ -23,6 +23,7 @@ import {
   isClockNear,
   nestedClockRule,
   stampRule,
+  type ChangeEvidence,
 } from "./environmentStateWriteStamps.js";
 
 /** The member a slug spells, and how it spells `&`. */
@@ -40,9 +41,7 @@ export const slugRule = (field: string, source: SlugSource): FieldRule => ({
 });
 
 /** What explaining an update reads: the entity before and after, the call and its method. */
-export interface UpdateEvidence {
-  readonly before: JsonObject;
-  readonly after: JsonObject;
+export interface UpdateEvidence extends ChangeEvidence {
   readonly call: WriteCall & { readonly body: JsonObject };
   readonly method: string;
   readonly idField: string;
@@ -50,8 +49,6 @@ export interface UpdateEvidence {
   readonly startMs: number | undefined;
   /** Fields covered by a later read view. Missing fields outside that coverage remain unknown. */
   readonly readFields?: readonly string[];
-  /** The type's other entities, none of which may hold a value the update generated. */
-  readonly others: readonly JsonObject[];
   /** The fields of the observing read's view when that view showed the entity before, so one the entity lacked was added. */
   readonly shown?: readonly string[];
   /** An item action, whose unsent changes take the values it showed. */

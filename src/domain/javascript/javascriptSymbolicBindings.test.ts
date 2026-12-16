@@ -14,21 +14,23 @@ import {
   type SymbolicValue,
 } from "./javascriptSymbolicValues.js";
 
+const externalCandidate = (...path: string[]) =>
+  ({ kind: "external", loaderAuthority: "candidate", path }) as const;
+
 const resolverFor = (source: string, indexMemberMutationFacts?: () => void) => {
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("symbolic source fixture did not parse");
   const state = completeSemanticSteps(
     indexJavaScriptBindingsSteps(parsed.program),
   );
-  return {
-    parsed,
-    resolver: new JavaScriptSymbolicBindings(
-      state,
-      parsed.program,
-      undefined,
-      indexMemberMutationFacts,
-    ),
-  };
+  const resolver = new JavaScriptSymbolicBindings(
+    state,
+    parsed.program,
+    undefined,
+    indexMemberMutationFacts,
+  );
+  completeSemanticSteps(resolver.prepareSteps());
+  return { parsed, resolver };
 };
 
 /** Parse a fixture and collect the first argument of each inspect call. */
@@ -155,11 +157,9 @@ it("substitutes numeric modules, named exports and captured wrapper arguments", 
   if (fn?.kind !== "function" || !t.isCallExpression(fn.node.body))
     throw new Error("closure missing");
   const env = resolver.bind(fn, []);
-  expect(resolver.evaluate(fn.node.body.callee, env)).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron", "ipcRenderer", "send"],
-  });
+  expect(resolver.evaluate(fn.node.body.callee, env)).toEqual(
+    externalCandidate("electron", "ipcRenderer", "send"),
+  );
   expect(resolver.arguments(fn.node.body, env)[0]).toEqual({
     kind: "literal",
     value: "test:copy",
@@ -203,11 +203,7 @@ it("checks block lexical initializers against their containing function call", (
       );
     },
   });
-  expect(resolved).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(resolved).toEqual(externalCandidate("electron"));
 });
 
 it("keeps same-factory reads before initialization unresolved", () => {
@@ -289,6 +285,463 @@ it.each([
   expect(values[0]?.kind).toBe("unknown");
 });
 
+it.each([
+  [
+    "a direct read",
+    `function f(o){o.channel="real";return o.channel} inspect(f({channel:"stale"}));`,
+  ],
+  [
+    "destructuring",
+    `function f(o){o.channel="real";const {channel}=o;return channel} inspect(f({channel:"stale"}));`,
+  ],
+  [
+    "an alias",
+    `function f(o){o.channel="real";const alias=o;return alias.channel} inspect(f({channel:"stale"}));`,
+  ],
+  [
+    "a returned parameter",
+    `function f(o){o.channel="real";return o} inspect(f({channel:"stale"}).channel);`,
+  ],
+  [
+    "a forwarded parameter",
+    `function g(p){return p.channel} function f(o){o.channel="real";return g(o)} inspect(f({channel:"stale"}));`,
+  ],
+  [
+    "a spread of an added member",
+    `function f(o){o.channel="real";return {channel:"stale",...o}.channel} inspect(f({}));`,
+  ],
+  [
+    "a nested member",
+    `function f(o){o.options.channel="real";return o.options.channel} inspect(f({options:{channel:"stale"}}));`,
+  ],
+])("keeps a written parameter member unresolved for %s", (_name, source) => {
+  expect(inspectOne(source).kind).toBe("unknown");
+});
+
+it.each([
+  'o.channel+="!"',
+  "delete o.channel",
+  'Object.defineProperty(o,"channel",{value:"real"})',
+])("treats %s as a parameter member write", (write) => {
+  expect(
+    inspectOne(
+      `function f(o){${write};return o.channel} inspect(f({channel:"stale"}));`,
+    ),
+  ).toEqual({ kind: "unknown", reason: "overwritten object members" });
+});
+
+it("keeps parameter members its function does not write", () => {
+  expect(
+    inspectOne(
+      `function f(o){o.handled=true;return o.channel} inspect(f({channel:"kept"}));`,
+    ),
+  ).toEqual({ kind: "literal", value: "kept" });
+  expect(
+    inspectOne(
+      `function f(o){o.extra=1;return {channel:"kept",...o}.channel} inspect(f({}));`,
+    ),
+  ).toEqual({ kind: "literal", value: "kept" });
+});
+
+it("enumerates a member a parameter's function adds without resolving it", () => {
+  const { values } = inspectFixture(
+    `function f(o){o.extra="added";return o} inspect(f({keep:"kept"}));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect([...bindings.members(value)].sort()).toEqual(["extra", "keep"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      expect(bindings.property(value, "extra").kind).toBe("unknown");
+      expect(bindings.property(value, "keep")).toEqual({
+        kind: "literal",
+        value: "kept",
+      });
+      return value;
+    },
+  );
+  expect(values).toHaveLength(1);
+});
+
+it.each([
+  { write: "delete o.missing", members: ["keep"], unknown: 0 },
+  { write: "delete o.keep", members: [], unknown: 0 },
+  { write: "if (flag) o.extra = 1", members: ["keep"], unknown: 1 },
+  {
+    write: 'Object.defineProperty(o, "hidden", { value: 1 })',
+    members: ["keep"],
+    unknown: 0,
+  },
+  {
+    write:
+      'Object.defineProperty(o, "hidden", { value: 1, enumerable: false })',
+    members: ["keep"],
+    unknown: 0,
+  },
+  {
+    write: 'Object.defineProperty(o, "extra", { value: 1, enumerable: true })',
+    members: ["extra", "keep"],
+    unknown: 0,
+  },
+])(
+  "keeps enumerable membership separate from $write",
+  ({ write, members, unknown }) => {
+    inspectFixture(
+      `function f(o) { ${write}; return o; } inspect(f({ keep: 1 }));`,
+      (bindings, node) => {
+        const value = bindings.evaluate(node.arguments[0]);
+        expect([...bindings.members(value)].sort()).toEqual(members);
+        expect(bindings.unknownMembers(value)).toBe(unknown);
+        return value;
+      },
+    );
+  },
+);
+
+it("keeps membership at the read where a parameter is spread", () => {
+  const { resolver, values } = inspectFixture(`
+    function f(o) {
+      const before = { ...o };
+      o.extra = 1;
+      return { before, after: { ...o } };
+    }
+    const result = f({ keep: 1 });
+    inspect(result.before);
+    inspect(result.after);
+  `);
+  expect(values.map((value) => [...resolver.members(value)].sort())).toEqual([
+    ["keep"],
+    ["extra", "keep"],
+  ]);
+});
+
+it("does not invent a member from a short-circuited assignment", () => {
+  inspectFixture(
+    `function f(o) { o.extra &&= 1; return o; } inspect(f({}));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).not.toContain("extra");
+      expect(bindings.unknownMembers(value)).toBe(1);
+      return value;
+    },
+  );
+});
+
+it("keeps rest-array membership in a snapshot before a length write", () => {
+  inspectFixture(
+    `function f(...a) {
+    const before = {...a}; a.length = 0; return before;
+  } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["0", "1"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
+it("invalidates added indices on length writes while retaining named members", () => {
+  inspectFixture(
+    `function f(...a) {
+    a.extra = 1; a[2] = 1; a.length = 0; return {...a};
+  } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["extra"]);
+      expect(bindings.unknownMembers(value)).toBeGreaterThan(0);
+      return value;
+    },
+  );
+});
+
+it("preserves value facts across enumeration-only changes", () => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o, "keep", { enumerable: false });
+    return o.keep;
+  } inspect(f({ keep: 1 }));`),
+  ).toMatchObject({ kind: "literal", value: 1 });
+});
+
+it.each([
+  'Object.defineProperty(o, key, { value: "real" })',
+  'o[key] = "real"',
+])("invalidates a parameter when its written key is unknown: %s", (write) => {
+  expect(
+    inspectOne(`function f(o, key) {
+    ${write}; return o.channel;
+  } inspect(f({ channel: "stale" }, "channel"));`).kind,
+  ).toBe("unknown");
+});
+
+it.each(["7", "`7`"])("reads the static defineProperty key %s", (key) => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o, ${key}, { value: 2 }); return o[7];
+  } inspect(f({ 7: 1 }));`).kind,
+  ).toBe("unknown");
+});
+
+it.each(["o.options", "o?.options"])(
+  "invalidates nested defineProperty target %s through its owning parameter",
+  (target) => {
+    expect(
+      inspectOne(`function f(o) {
+    Object.defineProperty(${target}, "channel", { value: "real" });
+    return o.options.channel;
+  } inspect(f({ options: { channel: "stale" } }));`).kind,
+    ).toBe("unknown");
+  },
+);
+
+it("invalidates a nested object whose descriptor changes", () => {
+  expect(
+    inspectOne(`function f(o) {
+    Object.defineProperty(o.options, "channel", { enumerable: false });
+    return o.options;
+  } inspect(f({ options: { channel: "value" } }));`).kind,
+  ).toBe("unknown");
+});
+
+it("retains definite member additions through forwarded arguments", () => {
+  inspectFixture(
+    `
+    function g(p) { p.second = 2; return p; }
+    function f(o) { o.first = 1; return g(o); }
+    inspect(f({ keep: 1 }));
+  `,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect([...bindings.members(value)].sort()).toEqual([
+        "first",
+        "keep",
+        "second",
+      ]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
+it.each([
+  "delete a[0]",
+  'Object.defineProperty(a, "0", { enumerable: false })',
+])("preserves enumerable rest indices after %s", (write) => {
+  inspectFixture(
+    `function f(...a) { ${write}; return {...a}; } inspect(f(1, 2));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect(bindings.members(value)).toEqual(["1"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
+it("does not extend a rest array for a nested member write", () => {
+  expect(
+    inspectOne(`
+      function third(a, b, c) { return c; }
+      function f(...a) {
+        if (a[2]) a[2].x = 1;
+        return third(...a, "fallback");
+      }
+      inspect(f({}, {}));
+    `),
+  ).toMatchObject({ kind: "literal", value: "fallback" });
+});
+
+it("does not apply a future prototype write to an earlier spread", () => {
+  inspectFixture(
+    `function f(o) {
+      o.extra = 1;
+      const before = {...o};
+      o.__proto__ = prototype;
+      return before;
+    } inspect(f({keep: 1}));`,
+    (bindings, node) => {
+      const value = bindings.evaluate(node.arguments[0]);
+      expect([...bindings.members(value)].sort()).toEqual(["extra", "keep"]);
+      expect(bindings.unknownMembers(value)).toBe(0);
+      return value;
+    },
+  );
+});
+
+it("loads modules through a loader parameter whose members a module writes", () => {
+  expect(
+    inspectOne(`(() => {
+    const modules = {
+      1(module) { module.exports = require("electron"); },
+      2(module, exports, load) { load.p = "/"; inspect(load(1).ipcMain); }
+    };
+    function load(id) { const m = {exports:{}}; modules[id](m,m.exports,load); return m.exports; }
+    load(2);
+  })();`),
+  ).toEqual(externalCandidate("electron", "ipcMain"));
+});
+
+it.each([
+  [
+    "a spread of a written element",
+    `function g(a){return a} function f(...args){args[0]="real";return g(...args)} inspect(f("stale"));`,
+  ],
+  [
+    "a spread after a written length",
+    `function g(a,b){return b} function f(...args){args.length=1;return g(...args)} inspect(f("first","stale"));`,
+  ],
+  [
+    "an index read after a written length",
+    `function f(...args){args.length=0;return args[0]} inspect(f("stale"));`,
+  ],
+  [
+    "an argument after a spread written past its end",
+    `function g(a,b,c){return c} function f(...args){args[2]="added";return g(...args,"after")} inspect(f("first","second"));`,
+  ],
+])(
+  "keeps a written rest parameter element unresolved for %s",
+  (_name, source) => {
+    expect(inspectOne(source).kind).toBe("unknown");
+  },
+);
+
+it.each(['args[0]="real"', 'args[2]="added"', "args.handled=true"])(
+  "spreads the rest parameter elements %s does not write",
+  (write) => {
+    expect(
+      inspectOne(
+        `function g(a,b){return b} function f(...args){${write};return g(...args)} inspect(f("first","kept"));`,
+      ),
+    ).toEqual({ kind: "literal", value: "kept" });
+  },
+);
+
+// `delete` neither creates an element nor changes the array's length.
+it.each([
+  ["an index deleted past its end", "delete args[2]"],
+  ["an index both deleted and read past its end", "delete args[5]; args[5]"],
+])("positions an argument after a spread of %s", (_name, statement) => {
+  expect(
+    inspectOne(
+      `function g(a,b,c){return c} function f(...args){${statement};return g(...args,"fallback")} inspect(f("first","second"));`,
+    ),
+  ).toEqual({ kind: "literal", value: "fallback" });
+});
+
+it("keeps an argument after a spread unresolved when an index is deleted and written past its end", () => {
+  expect(
+    inspectOne(
+      `function g(a,b,c){return c} function f(...args){delete args[2];args[2]="added";return g(...args,"fallback")} inspect(f("first","second"));`,
+    ).kind,
+  ).toBe("unknown");
+});
+
+it.each([
+  [
+    "a written length",
+    `function g(a,b){return b} function f(...args){args.length=2;return g(...args,"fallback")} inspect(f("first","second"));`,
+  ],
+  [
+    "an index written past its end",
+    `function g(a,b,c,d){return d} function f(...args){args[2]="added";return g(...args,"after")} inspect(f("first","second"));`,
+  ],
+  [
+    "an unknown value",
+    `function g(a,b){return b} function f(x){return g(...x,"fallback")} inspect(f(extraArguments));`,
+  ],
+  [
+    "unknown length through a later rest parameter",
+    `function k(a){return a} function h(x,...rest){return k(...rest,"after")} function f(...args){args.length=1;return h(...args)} inspect(f("first","second"));`,
+  ],
+])("does not position arguments after a spread of %s", (_name, source) => {
+  expect(inspectOne(source).kind).toBe("unknown");
+});
+
+it("keeps argument positions after a spread of known length", () => {
+  expect(
+    inspectOne(
+      `function g(a,b,c){return c} function f(...args){return g(...args,"after")} inspect(f("first","second"));`,
+    ),
+  ).toEqual({ kind: "literal", value: "after" });
+  expect(
+    inspectOne(
+      `function g(a,b){return b} function f(x){return g(x,"kept")} inspect(f(extraArguments));`,
+    ),
+  ).toEqual({ kind: "literal", value: "kept" });
+});
+
+it.each([
+  [
+    "an unknown spread",
+    `function k(a){return a} function h(x,...rest){return k(...rest,"app:ping")} function first(x){return x} inspect(h(first(...extraArguments)));`,
+    "app:ping",
+  ],
+  [
+    "an array of written length",
+    `function pick(a,b){return b} function forward(...r){return pick(...r,"fallback")} function f(...a){a.length=0;return forward(a[0])} inspect(f("stale"));`,
+    "fallback",
+  ],
+])(
+  "passes one value selected from %s on as exactly one argument",
+  (_name, source, expected) => {
+    expect(inspectOne(source)).toEqual({ kind: "literal", value: expected });
+  },
+);
+
+it("builds a parameter's written members once for every read and call", () => {
+  const { parsed, resolver } = resolverFor(
+    `function f(o){o.channel="real";o.extra=1;inspect(o);inspect(o)}`,
+  );
+  const fn = parsed.program.body[0];
+  if (!t.isFunctionDeclaration(fn)) throw new Error("f declaration missing");
+  const reads: t.Node[] = [];
+  traverseJavaScriptAst(fn, {
+    enter: (node) => {
+      if (
+        t.isCallExpression(node) &&
+        t.isIdentifier(node.callee, { name: "inspect" }) &&
+        node.arguments[0] !== undefined
+      )
+        reads.push(node.arguments[0]);
+    },
+  });
+  const call = (argument: SymbolicValue) => {
+    const env = resolver.bind(
+      {
+        kind: "function",
+        node: fn,
+        environment: { values: new Map() },
+        origins: [],
+      },
+      [argument],
+    );
+    return reads.map((read) => {
+      const value = resolver.evaluate(read, env);
+      expect(resolver.evaluate(read, env)).toBe(value);
+      return value;
+    });
+  };
+  const record = (channel: string): SymbolicValue => ({
+    kind: "record",
+    values: new Map([["channel", { kind: "literal", value: channel }]]),
+  });
+  const [first, second] = call(record("stale"));
+  const [other] = call(record("other"));
+  const [merged, mergedAgain] = call({
+    ...record("outer"),
+    overwrittenMembers: new Set(["outer"]),
+  });
+  expect(first?.overwrittenMembers).toEqual(new Set(["channel", "extra"]));
+  // Read-specific enumeration shares the same value-invalidation facts.
+  expect(second?.overwrittenMembers).toBe(first?.overwrittenMembers);
+  expect(other).not.toBe(first);
+  expect(other?.overwrittenMembers).toBe(first?.overwrittenMembers);
+  expect(merged?.overwrittenMembers).toEqual(
+    new Set(["outer", "channel", "extra"]),
+  );
+  expect(mergedAgain?.overwrittenMembers).toBe(merged?.overwrittenMembers);
+  expect(resolver.truncated).toBe(false);
+});
+
 it("does not substitute a lexical or var initializer before its source write", () => {
   for (const source of [
     `inspect(value); const value = require("electron");`,
@@ -316,17 +769,193 @@ it("keeps function declarations hoisted and checks closures at invocation", () =
     inspect(localRead());
   `);
   expect(inspected[0]).toMatchObject({ kind: "function" });
-  expect(inspected[1]).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
-  expect(inspected[2]).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(inspected[1]).toEqual(externalCandidate("electron"));
+  expect(inspected[2]).toEqual(externalCandidate("electron"));
 });
+
+// Compiled `enum Channel { Ping = "app:ping", Retries = 3 }` from tsc 7.0.2
+// (CommonJS), Babel 8.0.7 with its TypeScript and CommonJS transforms, esbuild
+// 0.28.2, and esbuild's minifier over tsc and Babel output. Whitespace and the
+// minified enum binding's name are normalized.
+const tscEnum = `var Channel;
+(function (Channel) {
+    Channel["Ping"] = "app:ping";
+    Channel[Channel["Retries"] = 3] = "Retries";
+})(Channel || (Channel = {}));`;
+const babelEnum = `var Channel = /*#__PURE__*/function (Channel) {
+  Channel["Ping"] = "app:ping";
+  Channel[Channel["Retries"] = 3] = "Retries";
+  return Channel;
+}(Channel || {});`;
+// The same enums under `export enum`, stored on the CommonJS exports object.
+const exportedTscEnum = tscEnum.replace(
+  "(Channel = {})",
+  "(exports.Channel = Channel = {})",
+);
+const exportedBabelEnum = babelEnum
+  .replace("var Channel =", "let Channel = exports.Channel =")
+  .replace("(Channel || {})", "({})");
+
+it.each([
+  ["tsc", tscEnum],
+  [
+    "minified tsc",
+    `var Channel;(function(e){e.Ping="app:ping",e[e.Retries=3]="Retries"})(Channel||(Channel={}));`,
+  ],
+  ["Babel", babelEnum],
+  [
+    "minified Babel",
+    `var Channel=(function(e){return e.Ping="app:ping",e[e.Retries=3]="Retries",e})(Channel||{});`,
+  ],
+  [
+    "esbuild",
+    `var Channel = /* @__PURE__ */ ((Channel2) => {
+  Channel2["Ping"] = "app:ping";
+  Channel2[Channel2["Retries"] = 3] = "Retries";
+  return Channel2;
+})(Channel || {});`,
+  ],
+  [
+    "minified esbuild",
+    `var Channel=(e=>(e.Ping="app:ping",e[e.Retries=3]="Retries",e))(Channel||{});`,
+  ],
+])("reads %s enum members after their initializer", (_emitter, source) => {
+  const [ping, retries, reverse, missing] = inspectedValues(`${source}
+    inspect(Channel.Ping); inspect(Channel.Retries);
+    inspect(Channel[3]); inspect(Channel.Missing);`);
+  expect(ping).toEqual({ kind: "literal", value: "app:ping" });
+  expect(retries).toEqual({ kind: "literal", value: 3 });
+  expect(reverse).toEqual({ kind: "literal", value: "Retries" });
+  expect(missing).toMatchObject({ kind: "unknown" });
+});
+
+it("reads a function-local enum only after its initializer", () => {
+  const values = inspectedValues(`function run() {
+      inspect(Channel.Ping);
+      ${tscEnum}
+      return Channel.Ping;
+    }
+    inspect(run());`);
+  expect(values).toEqual([
+    expect.objectContaining({ kind: "unknown" }),
+    { kind: "literal", value: "app:ping" },
+  ]);
+});
+
+it("keeps an enum read before its initializer unresolved", () => {
+  const { resolver, values } = inspectFixture(`inspect(Channel);\n${tscEnum}`);
+  expect(values).toEqual([
+    {
+      kind: "unknown",
+      reason: "initializer not available at this read",
+    },
+  ]);
+  expect(resolver.unresolved).toBe(true);
+});
+
+it.each([
+  ["a later member write", `${tscEnum}\nChannel.Ping = "app:other";`],
+  ["a dynamic member write", `${tscEnum}\nChannel[key] = "app:other";`],
+  ["a deleted member", `${babelEnum}\ndelete Channel.Ping;`],
+  ["a compound member write", `${babelEnum}\nChannel.Ping += "-other";`],
+  [
+    "a defined member",
+    `${babelEnum}\nObject.defineProperty(Channel, "Ping", { value: "app:other" });`,
+  ],
+  ["a reassignment", `${babelEnum}\nChannel = other;`],
+  [
+    "a member write in a function that receives the enum",
+    `${tscEnum}\nfunction mutate(value) { value.Ping = "app:other"; }\nmutate(Channel);`,
+  ],
+  [
+    "a member write in a function that receives the Babel enum",
+    `${babelEnum}\nfunction mutate(value) { value.Ping = "app:other"; }\nmutate(Channel);`,
+  ],
+  [
+    "an assigning call",
+    `${tscEnum}\nObject.assign(Channel, { Ping: "app:other" });`,
+  ],
+  [
+    "a defined member under a dynamic key",
+    `${babelEnum}\nObject.defineProperty(Channel, key, { value: "app:other" });`,
+  ],
+  [
+    "a member write through an alias",
+    `${tscEnum}\nconst alias = Channel;\nalias.Ping = runtimeChannel;`,
+  ],
+  [
+    "a merged declaration",
+    `${tscEnum}\n(function (Channel) { Channel["Other"] = "app:other"; })(Channel || (Channel = {}));`,
+  ],
+  ["a computed key", tscEnum.replace(`Channel["Ping"]`, "Channel[key]")],
+  [
+    "a store through a setter around the Babel initializer",
+    `const holder = { set E(value) { value.Ping = "app:other"; } };\n${babelEnum
+      .replace("var Channel =", "var Channel = holder.E =")
+      .replace("(Channel || {})", "({})")}`,
+  ],
+  [
+    "a store through a setter around the tsc object",
+    `const holder = { set E(value) { value.Ping = "app:other"; } };\n${tscEnum.replace(
+      "(Channel = {})",
+      "(holder.E = Channel = {})",
+    )}`,
+  ],
+  ["a tsc export store", exportedTscEnum],
+  ["a Babel export store", exportedBabelEnum],
+  [
+    "a setter on the exports object around the Babel initializer",
+    `Object.defineProperty(exports, "Channel", { set(value) { value.Ping = "app:other"; } });\n${exportedBabelEnum}`,
+  ],
+  [
+    "a setter on the exports object around the tsc object",
+    `Object.defineProperty(exports, "Channel", { set(value) { Object.defineProperty(value, "Ping", { get: () => "app:other", set() {} }); } });\n${exportedTscEnum}`,
+  ],
+  [
+    "a fixed key whose expression writes a member",
+    tscEnum.replace(
+      `] = "Retries";`,
+      `] = "Retries";\n    Channel[void (Channel.Ping = "app:other")] = "ignored";`,
+    ),
+  ],
+  ["a computed value", babelEnum.replace(`"app:ping"`, `prefix + "ping"`)],
+  [
+    "another body statement",
+    tscEnum.replace(`] = "Retries";`, `] = "Retries"; register(Channel);`),
+  ],
+  [
+    "a write to another object",
+    tscEnum.replace(`Channel["Ping"]`, "other.Ping"),
+  ],
+  ["a supplied object", babelEnum.replace("(Channel || {})", "(base)")],
+  [
+    "another returned value",
+    babelEnum.replace("return Channel;", "return other;"),
+  ],
+  ["a conditional tsc initializer", `if (flag) {\n${tscEnum}\n}`],
+  ["a conditional Babel initializer", `if (flag) {\n${babelEnum}\n}`],
+  [
+    "an initializer in another function",
+    `var Channel;\nfunction init() {\n${tscEnum.replace("var Channel;", "")}\n}\ninit();`,
+  ],
+])("keeps an enum member unresolved with %s", (_name, source) => {
+  const value = inspectOne(`${source}\ninspect(Channel.Ping);`);
+  expect(
+    symbolicVariants(value).filter(({ kind }) => kind !== "unknown"),
+  ).toEqual([]);
+});
+
+it.each([
+  ["tsc", tscEnum],
+  ["Babel", babelEnum],
+])(
+  "reads %s enum members before a later call receives the enum",
+  (_emitter, source) => {
+    expect(
+      inspectOne(`${source}\ninspect(Channel.Ping);\nregister(Channel);`),
+    ).toEqual({ kind: "literal", value: "app:ping" });
+  },
+);
 
 it("keeps a synchronous cross-function callback before initialization unresolved", () => {
   const { parsed, resolver } = resolverFor(`function outer() {
@@ -376,11 +1005,7 @@ it("uses completed activation provenance for a returned closure", () => {
       const value = require("electron");
       return () => value;
     }`);
-  expect(result).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(result).toEqual(externalCandidate("electron"));
 });
 
 it("does not treat statements after a returned closure as initialized", () => {
@@ -990,11 +1615,7 @@ it.each([
     })();`);
     expect(value.kind).toBe(kind);
     if (kind === "external")
-      expect(value).toEqual({
-        kind: "external",
-        loaderAuthority: "candidate",
-        path: ["electron"],
-      });
+      expect(value).toEqual(externalCandidate("electron"));
   },
 );
 
@@ -1006,11 +1627,7 @@ it("reads a literal prototype only from its actual prototype setter", () => {
     inspectOne(
       'inspect(({__proto__:require("electron"),ordinary:1}).__proto__);',
     ),
-  ).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  ).toEqual(externalCandidate("electron"));
 });
 
 it.each(["local", "outer"])(
@@ -1132,6 +1749,37 @@ it("keeps repeated cached queries within an independent depth budget", () => {
   expect(resolver.truncated).toBe(false);
 });
 
+it.each([
+  ["a later const binding", 'const api = require("electron");', "external"],
+  [
+    "a reassigned binding",
+    'let api = require("electron"); globalThis.reset = () => { api = null; };',
+    "unknown",
+  ],
+])(
+  "reads a Webpack export getter of %s through a re-export getter",
+  (_name, binding, kind) => {
+    const value = inspectOne(`(() => {
+      var modules = {
+        2: (module, exports, load) => { load.d(exports, { api: () => api }); ${binding} },
+        3: (module, exports, load) => { load.d(exports, { api: () => source.api }); var source = load(2); },
+        4: (module, exports, load) => { inspect(load(3).api); },
+      };
+      function load(id) { var module = { exports: {} }; modules[id](module, module.exports, load); return module.exports; }
+      load.d = (exports, definition) => { for (var key in definition) load.o(definition, key) && !load.o(exports, key) && Object.defineProperty(exports, key, { enumerable: true, get: definition[key] }); };
+      load.o = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+      load(4);
+    })();`);
+    expect(value.kind).toBe(kind);
+    if (kind === "external")
+      expect(value).toEqual({
+        kind: "external",
+        loaderAuthority: "candidate",
+        path: ["electron"],
+      });
+  },
+);
+
 it("retains each external selection guard once across deep member reads", () => {
   const { parsed, resolver } = resolverFor("if (guard) {};");
   const condition = { node: parsed.program.body[0]!, positive: true as const };
@@ -1156,7 +1804,7 @@ it.each([
   [
     "module property after replacement",
     'module.exports={api:null};module.exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "module property overwritten after replacement",
@@ -1176,17 +1824,17 @@ it.each([
   [
     "identity-preserving module write",
     'module.exports=module.exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "identity-preserving original exports write",
     'module.exports=exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "reconnected exports parameter",
     'module.exports={api:null};exports=module.exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "rebound module parameter",

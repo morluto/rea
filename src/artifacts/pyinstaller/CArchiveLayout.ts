@@ -8,7 +8,8 @@ import {
   pyInstallerLayoutFailure,
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import type { UnaccountedBytes } from "../../domain/unaccountedBytes.js";
 
 /** Magic at the start of a CArchive cookie. */
 const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
@@ -78,6 +79,11 @@ export interface CArchiveEntry {
   readonly compressionFlag: 0 | 1;
 }
 
+export interface CArchiveToc {
+  readonly entries: readonly CArchiveEntry[];
+  readonly gaps: UnaccountedBytes;
+}
+
 /** Role-defined declarations never own local payload bytes. */
 export const isCArchiveDeclaration = (entry: CArchiveEntry): boolean =>
   entry.role === "runtime-option" || entry.role === "dependency";
@@ -142,7 +148,7 @@ export const readCArchiveToc = async (
   cookie: PyInstallerCookie,
   signal?: AbortSignal,
   measuredEnd?: number,
-): Promise<Result<readonly CArchiveEntry[], PyInstallerFailure>> => {
+): Promise<Result<CArchiveToc, PyInstallerFailure>> => {
   if (cookie.tocLength > MAX_TOC_BYTES)
     return err(
       pyInstallerFailure(
@@ -161,8 +167,8 @@ export const readCArchiveToc = async (
   if (!read.ok) return read;
   const parsed = parseCArchiveToc(read.value);
   if (!parsed.ok) return parsed;
-  const valid = validateCArchiveMembers(parsed.value, cookie.tocOffset);
-  return valid.ok ? parsed : valid;
+  const gaps = measureCArchiveMembers(parsed.value, cookie.tocOffset);
+  return gaps.ok ? ok({ entries: parsed.value, gaps: gaps.value }) : gaps;
 };
 
 /** Parse TOC bytes. Each entry is a big-endian header plus a NUL-padded name. */
@@ -199,7 +205,7 @@ export const parseCArchiveToc = (
       offset + TOC_HEADER_BYTES,
       offset + entryLength,
     );
-    const name = tocName(nameBytes);
+    const name = decodeCArchiveName(nameBytes, "entry name");
     if (!name.ok) return malformedEntry(name.error.message);
     const compressionFlag = bytes[offset + 16] ?? 0;
     if (compressionFlag !== 0 && compressionFlag !== 1)
@@ -264,10 +270,7 @@ const parseCookie = (
   const tocOffset = reader.u32(12);
   const tocLength = reader.u32(16);
   const pythonVersion = reader.u32(20);
-  if (
-    !safeSum(tocOffset, tocLength, cookieBytes) ||
-    packageLength !== tocOffset + tocLength + cookieBytes
-  )
+  if (packageLength !== tocOffset + tocLength + cookieBytes)
     return err(
       pyInstallerFailure(
         "malformed",
@@ -283,7 +286,9 @@ const parseCookie = (
       ),
     );
   const library =
-    layout === "2.1" ? libraryName(view.subarray(24, 88)) : ok(null);
+    layout === "2.1"
+      ? decodeCArchiveName(view.subarray(24, 88), "Python library name")
+      : ok(null);
   if (!library.ok) return library;
   return ok({
     layout,
@@ -292,67 +297,41 @@ const parseCookie = (
     tocOffset,
     tocLength,
     pythonVersion,
-    pythonLibrary: library.value,
+    pythonLibrary: library.value === "" ? null : library.value,
     cookieOffset,
   });
 };
 
-const libraryName = (
+const decodeCArchiveName = (
   bytes: Buffer,
-): Result<string | null, PyInstallerFailure> => {
+  field: "entry name" | "Python library name",
+): Result<string, PyInstallerFailure> => {
+  const entry = field === "entry name";
   const end = bytes.indexOf(0);
-  const text = end < 0 ? bytes : bytes.subarray(0, end);
-  if (end >= 0 && bytes.subarray(end).some((byte) => byte !== 0))
+  if (
+    (end < 0 && entry) ||
+    (end >= 0 && bytes.subarray(end + 1).some((byte) => byte !== 0))
+  )
     return err(
-      pyInstallerFailure(
-        "malformed",
-        "CArchive Python library name is not NUL-padded",
-      ),
+      pyInstallerFailure("malformed", `CArchive ${field} is not NUL-padded`),
     );
-  if (text.length === 0) return ok(null);
-  try {
-    return ok(decodeStrictUtf8(text, "preserve"));
-  } catch {
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        "CArchive Python library name is not valid UTF-8",
-      ),
-    );
-  }
-};
-
-const tocName = (bytes: Buffer): Result<string, PyInstallerFailure> => {
-  const end = bytes.indexOf(0);
-  if (end < 0 || bytes.subarray(end + 1).some((byte) => byte !== 0))
-    return err(
-      pyInstallerFailure("malformed", "CArchive entry name is not NUL-padded"),
-    );
-  if (end === 0)
+  if (end === 0 && entry)
     return err(pyInstallerFailure("malformed", "CArchive entry name is empty"));
-  try {
-    return ok(decodeStrictUtf8(bytes.subarray(0, end), "preserve"));
-  } catch {
-    return err(
-      pyInstallerFailure("malformed", "CArchive entry name is not valid UTF-8"),
-    );
-  }
+  const decoded = decodeUtf8PreservingBomOrNull(
+    end < 0 ? bytes : bytes.subarray(0, end),
+  );
+  return decoded === null
+    ? err(
+        pyInstallerFailure("malformed", `CArchive ${field} is not valid UTF-8`),
+      )
+    : ok(decoded);
 };
 
-const safeSum = (left: number, middle: number, right: number): boolean =>
-  Number.isSafeInteger(left) &&
-  Number.isSafeInteger(middle) &&
-  Number.isSafeInteger(right) &&
-  left >= 0 &&
-  middle >= 0 &&
-  right >= 0 &&
-  left + middle + right <= Number.MAX_SAFE_INTEGER;
-
-/** Source directory semantics are validated once before any consumer projects paths. */
-const validateCArchiveMembers = (
+/** Validate member extents and account for bytes outside them before the TOC. */
+const measureCArchiveMembers = (
   entries: readonly CArchiveEntry[],
   tocOffset: number,
-): Result<null, PyInstallerFailure> => {
+): Result<UnaccountedBytes, PyInstallerFailure> => {
   for (const entry of entries) {
     if (isCArchiveDeclaration(entry)) {
       if (
@@ -392,6 +371,15 @@ const validateCArchiveMembers = (
     }))
     .sort((left, right) => left.start - right.start);
   let occupied = 0;
+  let gapBytes = 0;
+  let gapCount = 0;
+  let firstOffset: number | null = null;
+  const recordGap = (end: number) => {
+    if (end <= occupied) return;
+    gapBytes += end - occupied;
+    gapCount += 1;
+    firstOffset ??= occupied;
+  };
   for (const range of ranges) {
     if (
       !Number.isSafeInteger(range.end) ||
@@ -403,7 +391,9 @@ const validateCArchiveMembers = (
           `CArchive member extends outside the archive or overlaps another member at table index ${String(range.index)}`,
         ),
       );
+    recordGap(range.start);
     occupied = range.end;
   }
-  return ok(null);
+  recordGap(tocOffset);
+  return ok({ bytes: gapBytes, ranges: gapCount, firstOffset });
 };

@@ -1,3 +1,4 @@
+import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -45,6 +46,12 @@ const inspectionSchema = z.strictObject({
   jobMemoryLimit: z.literal(true).optional(),
   /** Absent from artifacts built before transient private-runtime writes. */
   runtimeWriteTransient: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows read-only process sampling. */
+  processSample: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows config-path ownership lookup. */
+  configPathOwnership: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows native UI observation, or hosts where UIA/WIC could not initialize. */
+  nativeUi: z.literal(true).optional(),
 });
 
 type NativeCall = (
@@ -131,6 +138,9 @@ export class WindowsNativeAuthorityUnavailableError extends RuntimeControlUnavai
   }
 }
 
+/** A packaged native file is absent; its reason already carries the recovery. */
+class MissingWindowsNativeFileError extends Error {}
+
 const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
   try {
     return read();
@@ -141,7 +151,10 @@ const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
       "code" in cause &&
       cause.code === "ENOENT"
     )
-      throw new Error(missingWindowsNativeFileReason(file), { cause });
+      throw new MissingWindowsNativeFileError(
+        missingWindowsNativeFileReason(file),
+        { cause },
+      );
     throw cause;
   }
 };
@@ -150,7 +163,7 @@ const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
 export const loadWindowsNativeAuthority = (
   host: WindowsNativeLoadHost,
 ): WindowsNativeLoadResult => {
-  if (host.platform !== "win32" || host.architecture !== "x64")
+  if (!windowsNativeHostSupported(host))
     return {
       available: false,
       failureStage: "host",
@@ -210,10 +223,18 @@ export const loadWindowsNativeAuthority = (
     const inspection = parsed.data;
     return { available: true, authority: { call: binding.call, inspection } };
   } catch (cause: unknown) {
+    // Every artifact-stage refusal except the missing-file refusal (whose
+    // reason already carries its recovery) is fixed only by replacing the
+    // pair, so it carries that recovery; callers that print only the reason
+    // still name the fix.
+    const recovery =
+      cause instanceof MissingWindowsNativeFileError
+        ? ""
+        : `. ${windowsNativeFailureRemediation("artifact")}`;
     return {
       available: false,
       failureStage: "artifact",
-      reason: `REA Windows native controls are unavailable: ${errorMessage(cause)}`,
+      reason: `REA Windows native controls are unavailable: ${errorMessage(cause)}${recovery}`,
     };
   }
 };

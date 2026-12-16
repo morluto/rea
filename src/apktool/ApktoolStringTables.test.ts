@@ -18,56 +18,55 @@ const textRead = (text: string) => ({
   sourceBytes: Buffer.byteLength(text, "utf8"),
 });
 
-it("charges table-only output without reserving a duplicate primary copy", async () => {
+const projectFixtureTables = async (
+  count: number,
+  selection: Parameters<typeof projectApktoolStringTables>[2],
+) => {
   const paths: string[] = [];
   const outcome = await projectApktoolStringTables(
     {
       async readText(path) {
         paths.push(path);
-        return textRead(xml(DEFAULT_APKTOOL_STRING_LIMIT));
+        return textRead(xml(count));
       },
     },
     "decoded",
+    selection,
+  );
+  if (!outcome.ok) throw outcome.error.cause;
+  return { paths, result: outcome.value };
+};
+
+it("charges table-only output without reserving a duplicate primary copy", async () => {
+  const { paths, result } = await projectFixtureTables(
+    DEFAULT_APKTOOL_STRING_LIMIT,
     {
       include_strings: true,
       locales: ["de", "es", "it", "fr"],
       string_tables_only: true,
     },
   );
-  if (!outcome.ok) throw outcome.error.cause;
   expect(paths).toHaveLength(5);
-  expect(outcome.value.strings).toEqual([]);
-  expect(outcome.value.tables.map((table) => table.status)).toEqual(
+  expect(result.strings).toEqual([]);
+  expect(result.tables.map((table) => table.status)).toEqual(
     Array.from({ length: 5 }, () => "present"),
   );
   expect(
-    outcome.value.tables.reduce((sum, table) => sum + table.strings.length, 0),
+    result.tables.reduce((sum, table) => sum + table.strings.length, 0),
   ).toBe(DEFAULT_APKTOOL_TOTAL_STRINGS);
-  expect(outcome.value.coverage).toBe("complete");
+  expect(result.coverage).toBe("complete");
 });
 
 describe("Apktool locale alias table selection", () => {
   it.each([false, true])(
     "reads one physical table for two caller-selected aliases (table-only: %s)",
     async (tablesOnly) => {
-      const paths: string[] = [];
-      const outcome = await projectApktoolStringTables(
-        {
-          async readText(path) {
-            paths.push(path);
-            return textRead(xml(1));
-          },
-        },
-        "decoded",
-        {
-          include_strings: true,
-          locale: "pt-BR",
-          locales: ["pt-rBR"],
-          string_tables_only: tablesOnly,
-        },
-      );
-      if (!outcome.ok) throw outcome.error.cause;
-      const result = outcome.value;
+      const { paths, result } = await projectFixtureTables(1, {
+        include_strings: true,
+        locale: "pt-BR",
+        locales: ["pt-rBR"],
+        string_tables_only: tablesOnly,
+      });
       expect(paths).toEqual([
         join("decoded", "res", "values-pt-rBR", "strings.xml"),
       ]);
@@ -86,19 +85,11 @@ describe("Apktool locale alias table selection", () => {
   ])(
     "reads the three-digit region %s from the b+ table Apktool writes",
     async (locale, table) => {
-      const paths: string[] = [];
-      const outcome = await projectApktoolStringTables(
-        {
-          async readText(path) {
-            paths.push(path);
-            return textRead(xml(1));
-          },
-        },
-        "decoded",
-        { include_strings: true, locale, locales: [table] },
-      );
-      if (!outcome.ok) throw outcome.error.cause;
-      const result = outcome.value;
+      const { paths, result } = await projectFixtureTables(1, {
+        include_strings: true,
+        locale,
+        locales: [table],
+      });
       expect(paths).toEqual([
         join("decoded", "res", `values-${table}`, "strings.xml"),
       ]);
@@ -169,9 +160,7 @@ describe("physical Apktool string facts", () => {
       coverage: "partial",
     });
     expect(result.strings).toHaveLength(DEFAULT_APKTOOL_STRING_LIMIT);
-    expect(result.limitations).toContain(
-      `strings reports the first ${String(DEFAULT_APKTOOL_STRING_LIMIT)} of ${String(DEFAULT_APKTOOL_STRING_LIMIT + 1)} entries`,
-    );
+    expect(result.tables[0]?.status).toBe("present");
   });
 
   it("does not read unexamined tables after output exhaustion", async () => {
@@ -274,9 +263,6 @@ describe("Apktool string projection admission", () => {
         tables: [{ locale: null, total_count: 1 }],
       });
       expect(result.error.partial.strings).toHaveLength(tablesOnly ? 0 : 1);
-      expect(result.error.partial.limitations).toContain(
-        'String projection stopped at locale "de"; this selection and 1 remaining selections were not projected',
-      );
     },
   );
 

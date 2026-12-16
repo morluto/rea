@@ -147,24 +147,65 @@ describe("consumeWithOrderedReads", () => {
     expect(settledBeforeReturn).toBe(true);
   });
 
-  it("keeps a consume failure when closing the enumeration also fails", async () => {
-    const items: AsyncIterable<string> = {
-      [Symbol.asyncIterator]: () => ({
-        next: async () => ({ done: false, value: "a" }),
-        return: async () => {
-          throw new Error("close failed");
-        },
-      }),
-    };
-    await expect(
-      consumeWithOrderedReads(
+  it.each(["synchronous", "asynchronous"] as const)(
+    "joins started reads and preserves the earlier failure after a %s close failure",
+    async (mode) => {
+      const entries = ["first", "second"][Symbol.iterator]();
+      const later = controlled<void>();
+      const consumeFailure = new Error("consume failed");
+      const closeFailure = new Error("close failed");
+      let closeCalls = 0;
+      const items: AsyncIterable<string> = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => entries.next(),
+          return: () => {
+            closeCalls += 1;
+            if (mode === "asynchronous") return Promise.reject(closeFailure);
+            throw closeFailure;
+          },
+        }),
+      };
+      let returned = false;
+      const result = consumeWithOrderedReads(
         items,
-        1,
-        async () => undefined,
+        2,
+        (item) => (item === "first" ? Promise.resolve() : later.promise),
         async () => {
-          throw new Error("consume failed");
+          throw consumeFailure;
         },
-      ),
-    ).rejects.toThrow("consume failed");
-  });
+      ).catch((error: unknown) => {
+        returned = true;
+        return error;
+      });
+      await drain();
+      const closedBeforeLaterRead = closeCalls;
+      const returnedBeforeLaterRead = returned;
+      later.resolve();
+      expect(await result).toBe(consumeFailure);
+      expect(closedBeforeLaterRead).toBe(1);
+      expect(returnedBeforeLaterRead).toBe(false);
+      expect(closeCalls).toBe(1);
+    },
+  );
+});
+
+it("consumes earlier reads before reporting a synchronous read failure", async () => {
+  const walk = enumeration(["first", "second", "third"]);
+  const consumed: string[] = [];
+  const failure = new Error("second failed to start");
+  await expect(
+    consumeWithOrderedReads(
+      walk.items,
+      3,
+      (item) => {
+        if (item === "second") throw failure;
+        return Promise.resolve(item);
+      },
+      async (item) => {
+        consumed.push(item);
+      },
+    ),
+  ).rejects.toBe(failure);
+  expect(consumed).toEqual(["first"]);
+  expect(walk.closed()).toBe(true);
 });

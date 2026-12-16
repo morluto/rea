@@ -1,3 +1,4 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import {
@@ -17,6 +18,7 @@ import type {
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -107,7 +109,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     PendingSnapshotCleanup
   >();
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #retryPromise: Promise<Result<null, AnalysisError>> | undefined;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -165,8 +167,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
   /** Await inspections and retry retained descriptors, workers, and snapshot roots. */
   close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= Promise.allSettled(this.#active)
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      Promise.allSettled(this.#active).then(async () => {
         let descriptorFailure: AnalysisError | undefined;
         try {
           await this.#artifactResources.close();
@@ -189,12 +191,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         }
         if (descriptorFailure !== undefined) throw descriptorFailure;
         if (!cleaned.ok) throw cleaned.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   #retryCleanup(): Promise<Result<null, AnalysisError>> {
@@ -358,6 +356,16 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       result = err(failure);
     }
     if (root !== undefined && processOwner !== undefined) {
+      // This branch keeps the worker instead of finalizing through runOwned;
+      // retain a late caller cancellation as runOwned would.
+      const signal = options?.signal;
+      const withLateCancellation = (failure: AnalysisError): AnalysisError =>
+        signal?.aborted === true
+          ? analysisErrorWithCancellation(
+              failure,
+              cancelledBy(operation, signal),
+            )
+          : failure;
       const ownership = processOwner.launch.ownership;
       const rootRelease = new AnalysisCleanupRelease();
       const rootFailure = rootRelease.bind(sqliteRootFailure(root));
@@ -413,11 +421,11 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
               },
         );
         failure.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(failure);
+        return err(withLateCancellation(failure));
       }
       if (!result.ok) {
         result.error.bindCleanupDependencies([processFailure, rootFailure]);
-        return result;
+        return err(withLateCancellation(result.error));
       }
       const failure = sqliteCleanupFailure(
         [
@@ -432,7 +440,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         retainedOutput,
       );
       failure.bindCleanupDependencies([processFailure, rootFailure]);
-      return err(failure);
+      return err(withLateCancellation(failure));
     }
     const finalized = await runOwned(async () => result, {
       providerId: SQLITE_PROVIDER_IDENTITY.id,

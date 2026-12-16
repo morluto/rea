@@ -1,8 +1,7 @@
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -15,6 +14,7 @@ const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
 /** Default analysis phase budget, excluding queue admission and publication. */
 export const DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS = 120_000;
+export const DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS = 120_000;
 /** Largest staging file-byte budget the schema accepts. */
 export const MAX_FIRMWARE_STAGING_BYTES = 512 * 1024 * 1024;
 /** Largest staging entry budget the schema accepts. */
@@ -36,15 +36,9 @@ export const FIRMWARE_STAGING_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 
 /** The staging budget that stopped an extraction. */
-export const firmwareStagingBudgetLimit = (
-  parameter: keyof typeof FIRMWARE_STAGING_BUDGETS,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(
-    parameter,
-    FIRMWARE_STAGING_BUDGETS[parameter],
-    effectiveValue,
-  );
+export const firmwareStagingBudgetLimit = parameterBudgetLimitFor(
+  FIRMWARE_STAGING_BUDGETS,
+);
 /** Largest extraction depth the input contract accepts. */
 export const MAX_FIRMWARE_EXTRACTION_DEPTH = 10;
 const target = {
@@ -85,7 +79,7 @@ export const firmwareInputSchemas = {
       FIRMWARE_STAGING_BUDGETS.max_output_files,
     ).describe("Staging entry budget, including directories and links"),
     publication_timeout_ms: timerDurationMsSchema
-      .default(120_000)
+      .default(DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS)
       .describe(
         "Publication and final cleanup budget in milliseconds, started after extraction and inventory; increase for a slow destination",
       ),
@@ -165,12 +159,12 @@ export const extractionGap = z.strictObject({
 });
 
 /** Completed firmware result retained when private-runtime cleanup cannot be confirmed. */
-export interface FirmwarePartialObservation {
+export type FirmwarePartialObservation = {
   readonly kind: "firmware";
   readonly result: JsonValue;
   /** Completed producer data, artifact identity and analysis metadata. */
   readonly provenance?: JsonValue;
-}
+};
 
 /** Portable results retain reported boundaries, unknowns and extraction lineage. */
 export const firmwareResultSchemas = {

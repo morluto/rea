@@ -1,6 +1,7 @@
 import { readElfDynamicEntry } from "../elfDynamicEntry.js";
 import { elfSymbolSize } from "../elfSymbol.js";
 import {
+  elfHashEntryLayout,
   readElfGnuHashSymbolCount,
   readElfHashSymbolCount,
   type ElfHashCountFailure,
@@ -13,7 +14,9 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  exactBinaryNumber as exact,
   BinaryResourceFailure,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
@@ -64,16 +67,6 @@ export type ElfExportTableSelection =
       readonly reason: string;
       readonly issues: NativeExportIssue[];
     };
-
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 /** The caller's export inventory and structural table budgets. */
 export interface ElfExportTableLimits {
@@ -197,7 +190,7 @@ function* readDynamicSymbolCount(
   reader: BinaryReader,
   mapping: FileMappingIndex,
   entries: ReadonlyMap<bigint, bigint>,
-  bits: 32 | 64,
+  directory: ElfExportDirectory,
   rows: number,
 ): Generator<void, number | null> {
   const hashWords =
@@ -218,14 +211,21 @@ function* readDynamicSymbolCount(
   const classicCount =
     hash === undefined
       ? null
-      : admitCount(readElfHashSymbolCount(hashWords(hash), rows), rows);
+      : admitCount(
+          readElfHashSymbolCount(
+            hashWords(hash),
+            rows,
+            elfHashEntryLayout(directory),
+          ),
+          rows,
+        );
   const gnuCount =
     gnu === undefined
       ? null
       : admitCount(
           yield* readElfGnuHashSymbolCount(
             hashWords(gnu),
-            bits === 64 ? 8 : 4,
+            directory.bits === 64 ? 8 : 4,
             rows,
           ),
           rows,
@@ -372,7 +372,7 @@ export function* readElfDynamicExportTables(
     new BinaryReader(bytes, directory.little, "elf"),
     mapping,
     entries,
-    directory.bits,
+    directory,
     limits.rows,
   );
   const steps = readAdmittedDynamicTables(
@@ -391,6 +391,35 @@ export function* readElfDynamicExportTables(
   return step.value;
 }
 
+/** Admit an ELF export table span before converting it to host offsets. */
+export const requireElfExportFileRange = (
+  fileSize: number,
+  offset: bigint,
+  size: bigint,
+  label: string,
+): { readonly offset: number; readonly size: number } => {
+  if (offset < 0n || offset > BigInt(fileSize))
+    throw new BinaryFormatFailure(
+      "malformed",
+      `${label} range is outside the file`,
+      {
+        format: "elf",
+        field: label,
+      },
+    );
+  if (size < 0n || size > BigInt(fileSize) - offset)
+    throw new BinaryFormatFailure(
+      "truncated",
+      `${label} range is outside the file`,
+      {
+        format: "elf",
+        field: label,
+        offset: Number(offset),
+      },
+    );
+  return { offset: Number(offset), size: Number(size) };
+};
+
 const requireRangeWithin = (
   fileSize: number,
   offset: bigint,
@@ -401,28 +430,10 @@ const requireRangeWithin = (
   structureBytes: number | null,
 ): number => {
   const bytes = BigInt(count) * BigInt(width);
-  if (offset < 0n || offset > BigInt(fileSize))
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-      },
-    );
-  if (bytes > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-        offset: Number(offset),
-      },
-    );
+  const range = requireElfExportFileRange(fileSize, offset, bytes, label);
   if (structureBytes !== null)
     requireBinaryTableBudget(bytes, label, structureBytes);
-  return Number(offset);
+  return range.offset;
 };
 
 /** Locate sectionless symbols over a random-access range reader without buffering the full image. */
@@ -453,14 +464,16 @@ export const readElfDynamicExportTablesFromReader = async (
   const gnu = entries.get(DT_GNU_HASH);
   let classicCount: number | null = null;
   if (hash !== undefined) {
+    const hashEntry = elfHashEntryLayout(directory);
+    const headerBytes = 2 * hashEntry.bytes;
     let headerAt = -1;
     try {
-      headerAt = mapping.offset(hash, 8);
+      headerAt = mapping.offset(hash, headerBytes);
     } catch (cause) {
       if (!(cause instanceof BinaryFormatFailure)) throw cause;
     }
     const headerBuf =
-      headerAt < 0 ? Buffer.alloc(0) : await readRange(headerAt, 8);
+      headerAt < 0 ? Buffer.alloc(0) : await readRange(headerAt, headerBytes);
     const headerReader = new BinaryReader(headerBuf, directory.little, "elf");
     const readHashWord: ElfHashWordReader = (relative) => {
       try {
@@ -474,7 +487,7 @@ export const readElfDynamicExportTablesFromReader = async (
       }
     };
     classicCount = admitCount(
-      readElfHashSymbolCount(readHashWord, limits.rows),
+      readElfHashSymbolCount(readHashWord, limits.rows, hashEntry),
       limits.rows,
     );
   }

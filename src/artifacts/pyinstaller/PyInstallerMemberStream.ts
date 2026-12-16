@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createInflate } from "node:zlib";
@@ -175,10 +176,10 @@ export const pyInstallerMemberStream = (
       ),
     );
   };
-  options.signal.addEventListener("abort", onAbort, { once: true });
+  const subscription = addAbortListener(options.signal, onAbort);
   const retired = new Promise<void>((resolve) => {
     output.once("close", () => {
-      options.signal.removeEventListener("abort", onAbort);
+      subscription[Symbol.dispose]();
       resolve();
     });
   });

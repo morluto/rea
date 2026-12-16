@@ -12,10 +12,17 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../domain/analysisResourceLimits.js";
 import type { Evidence } from "../domain/evidence.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+import type { EvidenceBundle } from "../domain/evidenceBundle.js";
+import { canonicalJsonParts, jsonParts } from "../domain/jsonSerialization.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isPathWithinRoot } from "../domain/localPath.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 import { reaCacheDirectory } from "../filesystem/cacheDirectory.js";
+import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
+import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { registerCliScopeCleanup } from "./cliResources.js";
 
 /** Where one invocation may retain over-budget Evidence, and how much. */
 export interface CliEvidenceRetention {
@@ -35,42 +42,53 @@ export const cliRetainedEvidenceDirectory = (
 ): string => reaCacheDirectory(environment, platform, "evidence");
 
 /**
- * The cache key: the SHA-256 of the complete record's exact JSON. The
- * Evidence ID leaves out caller-input paths and local subject metadata, so
- * two runs with the same semantic result can differ in what they record;
- * hashing the whole record keeps each invocation's own record.
+ * The public record_sha256 receipt: SHA-256 of the complete parent's exact JSON.
+ * It preserves caller-input paths and local subject metadata omitted from the
+ * semantic Evidence ID. The bundle cache key separately covers source records.
  */
-export const retainedEvidenceDigest = (evidence: Evidence): string => {
+export const retainedEvidenceDigest = (evidence: Evidence): string =>
+  retainedJsonDigest(jsonParts(evidence));
+
+/** Hash the same canonical bytes the bundle writer publishes, including sources. */
+export const retainedEvidenceBundleDigest = (bundle: EvidenceBundle): string =>
+  retainedJsonDigest(canonicalJsonParts(bundle));
+
+const retainedJsonDigest = (parts: Iterable<string>): string => {
   const hash = createHash("sha256");
-  for (const part of jsonParts(evidence)) hash.update(part, "utf8");
+  for (const part of parts) hash.update(part, "utf8");
   return hash.digest("hex");
 };
 
-/** A retained bundle is named by its record's digest, so one record has one file. */
+/** A retained bundle is named by its complete bundle digest. */
 const RETAINED_NAME = /^[0-9a-f]{64}\.json$/u;
 
 /** One retained record: its file, size, digest and whether it was already there. */
 export interface RetainedEvidenceFile {
   readonly path: string;
   readonly bytes: number;
-  readonly sha256: string;
+  readonly cacheKey: string;
   readonly reused: boolean;
 }
 
 /**
  * Why nothing was retained. `committed` carries the writer's failure when
  * the file was published but a later step (staging cleanup, cancellation)
- * failed: its caller reports that failure and its cleanup owner.
+ * failed; `cleanupIncomplete` carries a pre-commit failure whose staging
+ * cleanup stayed incomplete. In both cases the caller reports that failure
+ * and its cleanup owner.
  */
 export interface RetentionStop<Committed> {
   readonly reason: string;
   readonly committed?: Committed;
+  readonly cleanupIncomplete?: Committed;
   /**
    * True when the file was published and remains on disk because a post-write
    * removal (such as discarding an oversized bundle) failed; the caller must
    * retain the published file's receipt.
    */
   readonly fileRemains?: true;
+  /** Surviving file receipt details when `fileRemains` is true. */
+  readonly remainingFile?: RetainedEvidenceFile;
 }
 
 /** The writer's outcome: the bytes it published, that the name exists, or a stop. */
@@ -95,37 +113,91 @@ const isOwnedEntry = (stats: { readonly uid: number }): boolean =>
  */
 const admitDirectory = async (
   directory: string,
-): Promise<string | undefined> => {
+  inputPath: string | undefined,
+  rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
+): Promise<Result<string, string>> => {
+  // Resolve only this invocation's target, never paths from imported Evidence.
+  // Even creating an empty cache changes the digest of a directory input.
+  const target =
+    inputPath === undefined ? undefined : await realpath(inputPath);
+  const reject = (path: string) =>
+    target !== undefined && isPathWithinRoot(target, path)
+      ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --detail complete."
+      : rejectResolvedDirectory?.(path);
+  if (target !== undefined) {
+    const reason = reject(await canonicalCallerPath(directory));
+    if (reason !== undefined) return err(reason);
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const stats = await lstat(directory);
   if (!stats.isDirectory() || stats.isSymbolicLink() || !isOwnedEntry(stats))
-    return undefined;
+    return err(
+      "The retained-Evidence cache directory is not a private directory this user owns.",
+    );
+  // Check the actual directory before changing permissions or evicting files.
+  const resolved = await realpath(directory);
+  const reason = reject(resolved);
+  if (reason !== undefined) return err(reason);
   if (typeof process.getuid === "function" && (stats.mode & 0o077) !== 0)
-    await chmod(directory, 0o700);
-  // The checked directory as the filesystem resolves it, so later paths
-  // keep its meaning even when the selected spelling holds `..` after a
-  // symbolic link, which lexical joining would collapse.
-  return realpath(directory);
+    await chmod(resolved, 0o700);
+  return ok(resolved);
 };
 
-/** A regular file this user owns at `path`, its size; undefined when absent. */
-const ownedFileBytes = async (
+const retainVerificationCleanup = registerCliScopeCleanup(
+  "retained-evidence-verification",
+  "Retained Evidence verification cleanup failed",
+);
+
+/** Verify the complete bundle before treating its cache entry as recently used. */
+const verifyAndRenewRetainedFile = async (
   path: string,
-): Promise<number | "foreign" | undefined> => {
-  const stats = await lstat(path).catch((cause: unknown) => {
+  cacheKey: string,
+  capBytes: number,
+  now: number,
+): Promise<Result<number, { readonly reason: string }> | undefined> => {
+  const options = { symlinks: "reject" as const };
+  const verified = await withOwnedRegularFile(
+    path,
+    {
+      ...options,
+      retainFailedClose: (owner) => {
+        const scope = new ArtifactResourceScope();
+        scope.forCloseOwners().retain(owner, path);
+        retainVerificationCleanup(scope);
+      },
+    },
+    async (source) => {
+      if (!isOwnedEntry(source.initial))
+        return err({
+          reason:
+            "A file that is not a retained Evidence record holds its name.",
+        });
+      const capacityRefusal = retainedEvidenceCapacityRefusal(
+        source.initial.size,
+        capBytes,
+      );
+      if (capacityRefusal !== undefined) return err(capacityRefusal);
+      const { sha256, bytes } = await hashStableRegularFileDescriptor(
+        source,
+        path,
+        options,
+      );
+      return sha256 === cacheKey
+        ? ok(bytes)
+        : err({
+            reason:
+              "The retained Evidence bundle no longer matches its SHA-256 digest.",
+          });
+    },
+  ).catch((cause: unknown) => {
     if (isMissing(cause)) return undefined;
     throw cause;
   });
-  if (stats === undefined) return undefined;
-  return stats.isFile() && !stats.isSymbolicLink() && isOwnedEntry(stats)
-    ? stats.size
-    : "foreign";
-};
-
-/** Renew a retained record's age: it was used now. Its bytes never change. */
-const renew = async (path: string, now: number): Promise<void> => {
-  const used = new Date(now);
-  await utimes(path, used, used);
+  if (verified?.ok) {
+    const used = new Date(now);
+    await utimes(path, used, used);
+  }
+  return verified;
 };
 
 /**
@@ -177,6 +249,17 @@ const evict = async (
   }
 };
 
+/** The cache size refusal shared by record admission and bundle publication. */
+export const retainedEvidenceCapacityRefusal = (
+  bytes: number,
+  capBytes: number,
+): { readonly reason: string } | undefined =>
+  bytes > capBytes
+    ? {
+        reason: `The complete Evidence (${String(bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes).`,
+      }
+    : undefined;
+
 /**
  * Keep one over-budget record recoverable in the private cache. A record or
  * bundle larger than the cache, an unusable directory, or a failed write
@@ -185,64 +268,74 @@ const evict = async (
  * file exclusively (0600) and refuses an existing name.
  */
 export const retainCliEvidence = async <Committed>(input: {
-  readonly sha256: string;
+  readonly cacheKey: string;
   readonly completeBytes: number;
   readonly retention: CliEvidenceRetention;
+  readonly inputPath?: string | undefined;
   readonly write: (path: string) => Promise<RetentionWrite<Committed>>;
   readonly rejectResolvedDirectory?: (directory: string) => string | undefined;
   readonly now?: number;
 }): Promise<Result<RetainedEvidenceFile, RetentionStop<Committed>>> => {
   const { directory, capBytes } = input.retention;
-  const { sha256 } = input;
-  const name = `${sha256}.json`;
+  const { cacheKey } = input;
+  const name = `${cacheKey}.json`;
   if (!RETAINED_NAME.test(name))
-    return err({ reason: `${sha256} is not a SHA-256 digest.` });
-  const tooLarge = (bytes: number) => ({
-    reason: `The complete Evidence (${String(bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes).`,
-  });
-  if (input.completeBytes > capBytes) return err(tooLarge(input.completeBytes));
+    return err({ reason: `${cacheKey} is not a SHA-256 digest.` });
+  const capacityRefusal = retainedEvidenceCapacityRefusal(
+    input.completeBytes,
+    capBytes,
+  );
+  if (capacityRefusal !== undefined) return err(capacityRefusal);
   const now = input.now ?? Date.now();
   try {
-    const admitted = await admitDirectory(directory);
-    if (admitted === undefined)
-      return err({
-        reason:
-          "The retained-Evidence cache directory is not a private directory this user owns.",
-      });
-    const rejected = input.rejectResolvedDirectory?.(admitted);
-    if (rejected !== undefined) return err({ reason: rejected });
+    const checked = await admitDirectory(
+      directory,
+      input.inputPath,
+      input.rejectResolvedDirectory,
+    );
+    if (!checked.ok) return err({ reason: checked.error });
+    const admitted = checked.value;
     const path = join(admitted, name);
     const reuse = async (): Promise<
       Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined
     > => {
-      const bytes = await ownedFileBytes(path);
-      if (bytes === undefined) return undefined;
-      if (bytes === "foreign")
-        return err({
-          reason:
-            "A file that is not a retained Evidence record holds its name.",
-        });
-      await renew(path, now);
-      return ok({ path, bytes, sha256, reused: true });
+      const verified = await verifyAndRenewRetainedFile(
+        path,
+        cacheKey,
+        capBytes,
+        now,
+      );
+      return verified?.ok
+        ? ok({ path, bytes: verified.value, cacheKey, reused: true })
+        : verified;
     };
     let kept = await reuse();
     if (kept === undefined) {
       const written = await input.write(path);
-      if (written.ok && written.value.bytes > capBytes) {
+      const capacityRefusal = written.ok
+        ? retainedEvidenceCapacityRefusal(written.value.bytes, capBytes)
+        : undefined;
+      if (written.ok && capacityRefusal !== undefined) {
         // The bundle, with the sources it cites, outgrew the cache.
         try {
           await rm(path, { force: true });
         } catch (cause: unknown) {
           return err({
-            reason: `The oversized retained-Evidence bundle could not be removed: ${errorMessage(cause)}`,
+            reason: `The oversized retained-Evidence bundle (${String(written.value.bytes)} bytes) is larger than the retained-Evidence cache (${String(capBytes)} bytes) and could not be removed: ${errorMessage(cause)}`,
             fileRemains: true,
+            remainingFile: {
+              path,
+              bytes: written.value.bytes,
+              cacheKey,
+              reused: false,
+            },
           });
         }
-        return err(tooLarge(written.value.bytes));
+        return err(capacityRefusal);
       }
       // Another run kept the same record between the check and the write.
       kept = written.ok
-        ? ok({ path, bytes: written.value.bytes, sha256, reused: false })
+        ? ok({ path, bytes: written.value.bytes, cacheKey, reused: false })
         : written.error === "exists"
           ? ((await reuse()) ??
             err({ reason: "The retained Evidence file could not be written." }))
@@ -274,7 +367,10 @@ export const renewRetainedEvidence = async (
     realpath(retention.directory).catch(() => undefined),
   ]);
   if (parent === undefined || parent !== cache) return;
-  const absolute = join(parent, basename(path));
-  const bytes = await ownedFileBytes(absolute).catch(() => undefined);
-  if (typeof bytes === "number") await renew(absolute, now).catch(() => {});
+  await verifyAndRenewRetainedFile(
+    join(parent, basename(path)),
+    basename(path, ".json"),
+    retention.capBytes,
+    now,
+  ).catch(() => {});
 };

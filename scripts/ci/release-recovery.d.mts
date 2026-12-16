@@ -1,4 +1,5 @@
 export function selectRecoveryRelease(input: {
+  runId: number;
   repository: string;
   version: string;
   run: unknown;

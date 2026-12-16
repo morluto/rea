@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import WebSocket, { type RawData } from "ws";
 import { isUtf8 } from "node:buffer";
@@ -9,9 +10,11 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import {
   admitCdpReply,
   assertCdpCommand,
+  cdpDomainDisableFor,
   type CdpCommand,
   type CdpCommandParams,
   type CdpCommandResult,
+  type CdpDomainDisableCommand,
 } from "./protocol/CdpCommands.js";
 import {
   assertCdpEvent,
@@ -231,13 +234,18 @@ class CdpTransportCore {
         reject(
           new BrowserObservationError(operation, "timeout", {
             detail: recovery.userMessage,
-            remediationAction: recovery.remediationAction,
-            limit: recovery.limit,
+            ...(recovery.limit !== undefined
+              ? {
+                  limit: recovery.limit,
+                  deadlineRecoveryContext: recovery.deadlineRecoveryContext,
+                }
+              : { remediationAction: recovery.remediationAction }),
           }),
         );
       };
       let timer = setTimeout(failTimeout, context.commandTimeoutMs());
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        signal === undefined ? undefined : addAbortListener(signal, onAbort);
       context.scopedIds.add(id);
       this.#pending.set(id, {
         method,
@@ -252,7 +260,7 @@ class CdpTransportCore {
         dispose: () => {
           context.scopedIds.delete(id);
           clearTimeout(timer);
-          signal?.removeEventListener("abort", onAbort);
+          listener?.[Symbol.dispose]();
         },
       });
       this.socket.send(message, (error) => {
@@ -532,6 +540,12 @@ export class CdpConnection {
   readonly #scopedPendingIds = new Set<number>();
   #commandTimeoutMs: number;
   #deadlineKind: "command" | "cleanup" = "command";
+  #targetDomains:
+    | {
+        readonly sessionId: string | undefined;
+        readonly disable: Set<CdpDomainDisableCommand>;
+      }
+    | undefined;
 
   private constructor(
     private readonly core: CdpTransportCore,
@@ -657,6 +671,15 @@ export class CdpConnection {
     return this.core.onProtocolFailure(this.operation, listener);
   }
 
+  /** Record domain cleanup commands for the target admitted on this operation view. */
+  trackTargetDomains(
+    sessionId: string | undefined,
+  ): ReadonlySet<CdpDomainDisableCommand> {
+    const disable = new Set<CdpDomainDisableCommand>();
+    this.#targetDomains = { sessionId, disable };
+    return disable;
+  }
+
   /** Apply the post-discovery command deadline to commands that have not started. */
   selectCommandTimeout(timeoutMs: number): void {
     if (this.#deadlineKind === "cleanup") return;
@@ -685,6 +708,12 @@ export class CdpConnection {
     signal?: AbortSignal,
   ): Promise<CdpCommandResult<M>> {
     assertCdpCommand(method, this.operation);
+    const targetDomains = this.#targetDomains;
+    if (targetDomains !== undefined && targetDomains.sessionId === sessionId) {
+      // Record before sending because an enable can take effect without an acknowledgement.
+      const disable = cdpDomainDisableFor(method);
+      if (disable !== undefined) targetDomains.disable.add(disable);
+    }
     const reply = await this.core.send(
       method,
       params ?? {},
@@ -752,7 +781,7 @@ const waitForOpen = async (
       socket.off("open", onOpen);
       socket.off("error", onFailure);
       socket.off("close", onClose);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const boundedTimeoutMs = Math.min(
       MAX_NODE_TIMER_DELAY_MS,
@@ -770,15 +799,20 @@ const waitForOpen = async (
       reject(
         new BrowserObservationError(operation, "timeout", {
           detail: recovery.userMessage,
-          remediationAction: recovery.remediationAction,
-          limit: recovery.limit,
+          ...(recovery.limit !== undefined
+            ? {
+                limit: recovery.limit,
+                deadlineRecoveryContext: recovery.deadlineRecoveryContext,
+              }
+            : { remediationAction: recovery.remediationAction }),
         }),
       );
     }, boundedTimeoutMs);
     socket.once("open", onOpen);
     socket.once("error", onFailure);
     socket.once("close", onClose);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
   });
 

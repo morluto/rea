@@ -3,11 +3,10 @@ import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
 import { peImageBaseSchema, peVaSchema } from "./peAddressSpace.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -48,11 +47,7 @@ export const PE_IMPORT_BUDGETS = {
 export type PeImportBudget = keyof typeof PE_IMPORT_BUDGETS;
 
 /** The per-call budget that stopped an import inventory. */
-export const peImportBudgetLimit = (
-  parameter: PeImportBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(parameter, PE_IMPORT_BUDGETS[parameter], effectiveValue);
+export const peImportBudgetLimit = parameterBudgetLimitFor(PE_IMPORT_BUDGETS);
 
 /** Complete bounded inspection of PE import and delay-load tables. */
 export const inspectPeImportsInputSchema = z.strictObject({
@@ -169,11 +164,7 @@ const imphashSchema = z.strictObject({
 
 /** Static import inventory of one PE32/PE32+ image, read without execution. */
 export const peImportsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   bits: z.union([z.literal(32), z.literal(64)]),

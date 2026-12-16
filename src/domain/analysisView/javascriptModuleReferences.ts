@@ -20,6 +20,11 @@ export const javascriptModuleReferencesRequestSchema = z.strictObject({
     .strictObject({
       path: z.string().nullable().optional(),
       kind: moduleKindSchema.optional(),
+      imports_node_id: prefixedDigestSchema("jag_node")
+        .describe(
+          "Return modules with a retained direct imports edge to this node ID.",
+        )
+        .optional(),
     })
     .default({}),
   offset: z.int().nonnegative().default(0),

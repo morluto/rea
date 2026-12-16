@@ -1,4 +1,4 @@
-import { appendToMapList } from "../appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { z } from "zod";
 
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -15,8 +15,7 @@ import {
 import {
   buildComparisonCoverage,
   managedComparisonScope,
-  buildComparisonMatching,
-  buildComparisonSummary,
+  buildComparisonCounts,
   comparisonLimitations,
   sideManifest,
 } from "./managedMemberComparisonCoverage.js";
@@ -278,21 +277,8 @@ export interface ManagedMemberComparisonSide {
   readonly result: ManagedMemberInspection;
 }
 
-const callEdgesByCaller = (
-  result: ManagedMemberInspection,
-): ReadonlyMap<
-  string,
-  readonly ManagedMemberInspection["call_edges"][number][]
-> => {
-  const edges = new Map<
-    string,
-    ManagedMemberInspection["call_edges"][number][]
-  >();
-  for (const edge of result.call_edges) {
-    appendToMapList(edges, edge.caller_token, edge);
-  }
-  return edges;
-};
+const callEdgesByCaller = (result: ManagedMemberInspection) =>
+  groupByNonNullKey(result.call_edges, ({ caller_token }) => caller_token);
 
 const fieldAccessesByCaller = (
   result: ManagedMemberInspection,
@@ -345,9 +331,7 @@ export const compareManagedMembers = (
   };
   const methodItems = buildMethodItems(methodMatches, itemContext);
   const fieldItems = buildFieldItems(fieldMatches, itemContext);
-  const allItems = [...methodItems, ...fieldItems];
-  const summary = buildComparisonSummary(allItems);
-  const matching = buildComparisonMatching(methodItems, fieldItems);
+  const { summary, matching } = buildComparisonCounts(methodItems, fieldItems);
   const coverage = buildComparisonCoverage({
     left: left.result,
     right: right.result,
