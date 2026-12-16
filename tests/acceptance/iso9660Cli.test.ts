@@ -88,6 +88,41 @@ cliTest(
       sha256(readme),
     );
     expect((await readFile(source)).equals(bytes)).toBe(true);
+
+    // The packaged MCP adapter inspects the same installer image and reports
+    // the same volume and entry facts.
+    const call = await cli.sharedMcpCall!();
+    const opened = await call("open_binary", { path: source });
+    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+    expect(opened.structuredContent).toMatchObject({
+      result: { kind: "archive", format: "iso9660" },
+    });
+    const reply = await call("inspect_artifact", {});
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
+    const inventory = inspection.substeps[0]!.evidence.normalized_result;
+    expect(inventory.manifest.root_format).toBe("iso9660");
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    );
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === "bin/setup.exe"),
+    ).toMatchObject({
+      artifact_format: "pe",
+      hash_status: "verified",
+    });
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === "README.TXT"),
+    ).toMatchObject({
+      hash_status: "verified",
+      source_location: { length: 128 * 1024 },
+      format_metadata: { extent_layout: "fragmented", extent_count: 2 },
+    });
+    await call("close_binary", {});
   },
 );
 
