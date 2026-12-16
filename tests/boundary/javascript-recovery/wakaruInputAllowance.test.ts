@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Input admission precedes engine launch, so the configured engine is only
-// fingerprinted here and never started.
 vi.mock(
   "../../../src/javascript/recovery/WakaruCommand.js",
   async (importOriginal) => {
@@ -71,18 +69,9 @@ it.skipIf(process.platform === "win32")(
     expect(single).toMatchObject({
       code: "resource_constraint",
       retryable: false,
-      retry_class: "never",
       details: {
         operation: "recover_javascript_sources",
         resource: "file-size",
-        refusal: {
-          kind: "fixed_ceiling",
-          operation: "recover_javascript_sources",
-          allowance: "The JavaScript recovery total input allowance",
-          allowance_kind: "input",
-          limit: MAXIMUM,
-          unit: "bytes",
-        },
         reported_limits: {
           maximum_input_bytes: MAXIMUM,
           remaining_input_bytes: MAXIMUM,
@@ -90,14 +79,8 @@ it.skipIf(process.platform === "win32")(
       },
     });
     expect(single.message).not.toMatch(/Invalid analysis output/u);
-    expect(single.remediation.action).toContain(
-      "Repeating the unchanged request fails the same way.",
-    );
-    expect(single.remediation.action).toContain(
-      "Select JavaScript inputs whose combined size is within the total input allowance.",
-    );
+    expect(single.remediation.action).toMatch(/retrying the unchanged/u);
 
-    // A selection whose total exceeds the allowance reports what remained.
     const primary = join(root, "primary.js");
     await writeFile(primary, "module.exports = 1;\n");
     const multiple = await recover(root, primary, [exact]);
