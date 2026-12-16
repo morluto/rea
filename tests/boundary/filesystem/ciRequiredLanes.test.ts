@@ -1564,67 +1564,107 @@ it("requires every client schema engine and adds meta-validation only for full b
 });
 
 it.skipIf(process.platform === "win32").each([
-  ["true", "180", ["0"]],
-  ["false", "120", ["0"]],
-  // A slow download resumes from APT's cache on the next bounded attempt.
-  ["false", "120", ["124", "0"]],
-  ["false", "120", ["124", "100", "124"]],
+  ["true", "180", [0], 0],
+  ["false", "120", [0], 0],
+  ["false", "120", [124, 0], 0],
+  ["false", "120", [124, 124, 100], 0],
+  ["true", "360", [100, 124, 0], 17],
+  ["true", "180", [], 0],
 ] as const)(
-  "downloads hosted packages within the selected per-attempt deadline and keeps cached install outside it (%s, %s, %j)",
-  async (recommends, seconds, statuses) => {
-    const { run } = z
-      .object({
-        runs: z.object({ steps: z.tuple([z.object({ run: z.string() })]) }),
-      })
+  "provisions hosted packages with recommends=%s, timeout=%s, downloads=%j and install exit %i",
+  async (recommends, seconds, downloads, installExit) => {
+    const step = z.object({
+      shell: z.literal("bash"),
+      run: z.string(),
+      env: z.record(z.string(), z.string()),
+    });
+    const { run, env } = z
+      .object({ runs: z.object({ steps: z.tuple([step]) }) })
       .parse(await action("host-apt-packages")).runs.steps[0];
-    const result = await executeWorkflowFixture("bash", [
-      "-e",
-      "-c",
-      `
-        REA_APT_INSTALL_RECOMMENDS=$1
-        REA_APT_DOWNLOAD_TIMEOUT=$2
-        REA_APT_PACKAGES="package-one package-two"
-        read -r -a fixture_statuses <<< "$3"
-        fixture_attempt=0
-        sudo() {
-          printf '%s\n' "$*"
-          if [[ $1 == timeout ]]; then
-            fixture_attempt=$((fixture_attempt + 1))
-            return "\${fixture_statuses[fixture_attempt - 1]}"
-          fi
-        }
-        sleep() { :; }
-      ` +
-        "\n" +
-        run,
-      "fixture",
-      recommends,
-      seconds,
-      statuses.join(" "),
-    ]).then(
+    const packages = downloads.length ? ["package-one", "package-two"] : [];
+    const inputs: Record<string, string> = {
+      packages: packages.join(" "),
+      "download-timeout-seconds": seconds,
+      "install-recommends": recommends,
+    };
+    // Exercise the composite action's input bindings before entering Bash.
+    const bindings = Object.fromEntries(
+      Object.entries(env).map(([key, value]) => [
+        key,
+        value.replace(
+          /\$\{\{\s*inputs\.([\w-]+)\s*\}\}/gu,
+          (_, name: string) => inputs[name] ?? "",
+        ),
+      ]),
+    );
+    const mock = `
+      PATH=/dev/null
+      read -r -a statuses <<< "$fixture_downloads"
+      attempt_count=0
+      sudo() {
+        printf 'call'
+        printf '\\0%s' "$@"
+        echo
+        if [[ $1 == timeout ]]; then
+          attempt_count=$((attempt_count + 1))
+          return "\${statuses[attempt_count - 1]:-99}"
+        fi
+        return "$fixture_install"
+      }
+      sleep() { :; }
+    `;
+    const result = await executeWorkflowFixture(
+      "bash",
+      ["-e", "-c", mock + run],
+      {
+        env: {
+          ...bindings,
+          fixture_downloads: downloads.join(" "),
+          fixture_install: String(installExit),
+        },
+      },
+    ).then(
       ({ stdout }) => ({ code: 0, stdout }),
       (cause: unknown) =>
         z.object({ code: z.number(), stdout: z.string() }).parse(cause),
     );
-    const install = `install --yes${recommends === "false" ? " --no-install-recommends" : ""} -- package-one package-two`;
-    const commands = result.stdout
-      .trim()
+    const calls = result.stdout
       .split("\n")
-      .filter((line) => !line.startsWith("::error::"));
-    const last = statuses.at(-1)!;
-    expect(result.code).toBe(Number(last));
-    expect(commands).toEqual([
-      ...statuses.map(
-        () =>
-          `timeout --kill-after=5s ${seconds}s apt-get -o Acquire::Retries=2 --download-only ${install}`,
-      ),
-      ...(last === "0"
-        ? [`DEBIAN_FRONTEND=noninteractive apt-get --no-download ${install}`]
-        : []),
-    ]);
-    if (last !== "0")
-      expect(result.stdout).toContain(
-        `failed after three bounded attempts (last exit ${last})`,
+      .filter((line) => line.startsWith("call\0"));
+    const last = downloads.at(-1);
+    expect(result.code).toBe(last === 0 ? installExit : (last ?? 1));
+    expect(calls).toHaveLength(downloads.length + Number(last === 0));
+    for (const [index, call] of calls.entries()) {
+      const downloading = index < downloads.length;
+      const prefix = downloading
+        ? ["timeout", "--kill-after=5s", `${seconds}s`, "apt-get"]
+        : ["DEBIAN_FRONTEND=noninteractive", "apt-get"];
+      const args = call.split("\0").slice(1);
+      expect(args.splice(0, prefix.length)).toEqual(prefix);
+      expect(args.slice(-packages.length - 1)).toEqual(["--", ...packages]);
+      const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+          option: { type: "string", short: "o", multiple: true },
+          yes: { type: "boolean", short: "y" },
+          "no-install-recommends": { type: "boolean" },
+          "download-only": { type: "boolean" },
+          "no-download": { type: "boolean" },
+        },
+      });
+      expect(positionals).toEqual(["install", ...packages]);
+      expect(values.yes).toBe(true);
+      expect(values["no-install-recommends"] ?? false).toBe(
+        recommends === "false",
       );
+      expect(values["download-only"] ?? false).toBe(downloading);
+      expect(values["no-download"] ?? false).toBe(!downloading);
+      if (downloading)
+        expect(
+          values.option?.findLast((arg) => arg.startsWith("Acquire::Retries=")),
+        ).toMatch(/^Acquire::Retries=[1-9]\d*$/u);
+    }
+    if (last) expect(result.stdout).toContain(`last exit ${last}`);
   },
 );
