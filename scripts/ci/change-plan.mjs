@@ -27,8 +27,7 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/cache-retention.yml",
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs. The readiness journey
-// analyzes the built C fixture as well as its own applications.
+// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -213,8 +212,12 @@ export function planChanges(request, repository) {
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
       compilerScripts.some(lifecycleChanged);
-    // Select before the metadata fallback, which omits docs on fast PRs.
+    // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
+      lifecycleChanged,
+    );
+    selected.readiness ||= lifecycleChanged("verify:readiness");
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       full("Package metadata or dependencies changed");
       return;
@@ -408,10 +411,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) {
-      selected.fixtures = true;
-      selected.readiness = true;
-    }
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
     if (file.startsWith("tests/")) return;
     if (SHARED_BOUNDARY.test(file)) {
       full(`Shared boundary: ${file}`);
@@ -504,6 +504,8 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
+  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
+  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
