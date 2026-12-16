@@ -331,20 +331,31 @@ const lossDeclaration = (
 };
 
 const summarizeStream = (stream: Stream): void => {
-  const spans = stream.contributions
-    .map(
-      (c) => [BigInt(c.offset), BigInt(c.offset) + BigInt(c.length)] as const,
-    )
-    .sort((a, b) => compareBigInt(a[0], b[0]));
+  const spans: [start: bigint, end: bigint][] = [];
+  const finalSizes = new Set<string>();
+  let sum = 0n;
+  let ordered = true;
+  let previousStart = -1n;
+  for (const contribution of stream.contributions) {
+    const start = BigInt(contribution.offset);
+    const length = BigInt(contribution.length);
+    const end = start + length;
+    sum += length;
+    if (contribution.fin === true) finalSizes.add(end.toString());
+    if (length === 0n) continue;
+    ordered = ordered && start >= previousStart;
+    previousStart = start;
+    spans.push([start, end]);
+  }
+  if (!ordered) spans.sort((a, b) => compareBigInt(a[0], b[0]));
+
   const merged: { start: bigint; end: bigint }[] = [];
   for (const [start, end] of spans) {
-    if (start === end) continue;
     const last = merged.at(-1);
     if (last !== undefined && start <= last.end)
       last.end = end > last.end ? end : last.end;
     else merged.push({ start, end });
   }
-  const sum = stream.contributions.reduce((s, c) => s + BigInt(c.length), 0n);
   const unique = merged.reduce((s, r) => s + r.end - r.start, 0n);
   stream.covered_ranges = merged.map((r) => ({
     start: r.start.toString(),
@@ -353,13 +364,7 @@ const summarizeStream = (stream: Stream): void => {
   stream.frame_length_sum = sum.toString();
   stream.unique_bytes = unique.toString();
   stream.repeated_bytes = (sum - unique).toString();
-  stream.reported_final_sizes = [
-    ...new Set(
-      stream.contributions
-        .filter((c) => c.fin === true)
-        .map((c) => (BigInt(c.offset) + BigInt(c.length)).toString()),
-    ),
-  ];
+  stream.reported_final_sizes = [...finalSizes];
 };
 
 const packetEvent = (name: unknown): boolean =>
