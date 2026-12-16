@@ -28,6 +28,7 @@ import {
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { SCREENSHOT_REGION_PIXEL_VISIT_BUDGET } from "./screenshotRegion.js";
 import {
   estimateScreenshotRegionBytes,
@@ -302,10 +303,13 @@ const decodePng = (
   lifetime: "retained" | "temporary",
 ): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
-  const compressed = Buffer.isBuffer(plan.compressed)
-    ? plan.compressed
-    : Buffer.concat(plan.compressed);
-  const raw = inflatePng(compressed, expected + 1);
+  const parts = plan.compressed;
+  const singleChunk = Buffer.isBuffer(parts);
+  const compressed = singleChunk ? parts : Buffer.concat(parts);
+  const finalChunkStart = singleChunk
+    ? 0
+    : compressed.length - parts.at(-1)!.length;
+  const raw = inflatePng(compressed, expected + 1, finalChunkStart);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
   const samples =
     plan.channels === 4 && lifetime === "retained"
@@ -455,12 +459,22 @@ const pngWorkingMemoryError = (
     ),
   );
 
-const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
+const inflatePng = (
+  compressed: Buffer,
+  maxOutputLength: number,
+  finalChunkStart: number,
+): Buffer => {
   try {
-    return inflateSync(compressed, {
-      maxOutputLength,
-      chunkSize: PNG_INFLATE_CHUNK_BYTES,
-    });
+    const result = nodeCodecResult(
+      inflateSync(compressed, {
+        info: true,
+        maxOutputLength,
+        chunkSize: PNG_INFLATE_CHUNK_BYTES,
+      }),
+    );
+    if (result.consumedBytes < finalChunkStart)
+      throw new TypeError("PNG zlib stream ends before the final IDAT chunk");
+    return result.buffer;
   } catch (cause: unknown) {
     if (
       cause instanceof Error &&
