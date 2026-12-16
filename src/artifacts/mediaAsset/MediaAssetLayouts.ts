@@ -74,6 +74,20 @@ const OGG_CONTINUED_PACKET = 0x01;
 const OGG_BEGINNING_OF_STREAM = 0x02;
 const OGG_END_OF_STREAM = 0x04;
 
+const OGG_CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
+  let crc = index << 24;
+  for (let bit = 0; bit < 8; bit++)
+    crc = (crc & 0x8000_0000) !== 0 ? (crc << 1) ^ 0x04c1_1db7 : crc << 1;
+  return crc >>> 0;
+});
+const OGG_CRC_ZEROED_FIELD = Buffer.alloc(4);
+
+const oggCrc = (crc: number, bytes: Buffer): number => {
+  for (const byte of bytes)
+    crc = ((crc << 8) ^ OGG_CRC_TABLE[((crc >>> 24) ^ byte) & 0xff]!) >>> 0;
+  return crc;
+};
+
 interface OggPageCutOff {
   readonly kind: "truncated";
   readonly requiredEnd: number;
@@ -95,6 +109,8 @@ interface OggPageRecord {
   readonly length: number;
   readonly packetOffset: number;
   readonly packetLength: number;
+  readonly payload: Buffer;
+  readonly crcMatches: boolean;
   readonly continues: boolean;
   /** A further lacing entry starts another packet, even when it is empty. */
   readonly startsAnotherPacket: boolean;
@@ -139,6 +155,18 @@ const readOggPage = async (
   const length = headerLength + payloadBytes;
   if (at + length > fileSize)
     return { kind: "truncated", requiredEnd: at + length };
+  const payload = await readRange(at + headerLength, payloadBytes);
+  if (payload === "truncated")
+    return { kind: "truncated", requiredEnd: at + length };
+  let crc = 0;
+  for (const part of [
+    pageHead.subarray(0, 22),
+    OGG_CRC_ZEROED_FIELD,
+    pageHead.subarray(26),
+    segmentTable,
+    payload,
+  ])
+    crc = oggCrc(crc, part);
   return {
     sequence,
     serial,
@@ -148,6 +176,8 @@ const readOggPage = async (
     length,
     packetOffset: at + headerLength,
     packetLength: firstPacketBytes,
+    payload,
+    crcMatches: crc === fields.u32(22),
     continues: !firstPacketEnded,
     startsAnotherPacket,
   };
@@ -221,9 +251,11 @@ export const oggOpusLayout = async (
 
   const serials: number[] = [];
   const pageSequences: number[] = [];
+  const crcFailureOffsets: number[] = [];
   const regions: MediaAssetRegion[] = [];
   const retainPage = (page: OggPageRecord): number => {
     const { offset, length, serial, sequence } = page;
+    if (!page.crcMatches) crcFailureOffsets.push(offset);
     const index = serials.length;
     const path = `pages/${String(index)}.bin`;
     serials.push(serial);
@@ -259,16 +291,13 @@ export const oggOpusLayout = async (
     }
 
     if (headPage === undefined) {
-      const headBytes = await readRange(
-        page.packetOffset,
-        Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
-      );
-      if (headBytes === "truncated") {
-        cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
-        break;
-      }
       headPage = page;
-      headPacket = headBytes;
+      headPacket = Buffer.from(
+        page.payload.subarray(
+          0,
+          Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
+        ),
+      );
       at = retainPage(page);
       if (page.granule !== 0n)
         limitations.push("The OpusHead granule position must be zero.");
@@ -335,12 +364,8 @@ export const oggOpusLayout = async (
         : Math.min(page.packetLength, TAGS_PREFIX_LIMIT - tagsPrefixBytes);
     const chunk =
       prefixLength > 0
-        ? await readRange(page.packetOffset, prefixLength)
+        ? Buffer.from(page.payload.subarray(0, prefixLength))
         : undefined;
-    if (chunk === "truncated") {
-      cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
-      break;
-    }
     if (
       lastCommentPage === undefined &&
       (chunk === undefined ||
@@ -398,6 +423,10 @@ export const oggOpusLayout = async (
   if (otherStreamPages > 0)
     limitations.push(
       `${String(otherStreamPages)} examined page(s) belong to other logical streams; they are listed as pages and not interpreted.`,
+    );
+  if (crcFailureOffsets.length > 0)
+    limitations.push(
+      `${String(crcFailureOffsets.length)} examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(crcFailureOffsets[0])}; the listed page bytes do not match their stored checksum.`,
     );
 
   if (
@@ -524,7 +553,12 @@ export const oggOpusLayout = async (
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
     regionsExamined:
-      tagsComplete && !brokenHeader && !truncated ? "complete" : "unknown",
+      tagsComplete &&
+      !brokenHeader &&
+      !truncated &&
+      crcFailureOffsets.length === 0
+        ? "complete"
+        : "unknown",
   };
 };
 

@@ -411,7 +411,7 @@ describe("Ogg Opus headers", () => {
     });
   });
 
-  it("inventories many OpusTags continuation pages by position without reading comment payloads", async () => {
+  it("inventories many OpusTags continuation pages with bounded CRC reads", async () => {
     const tagPages = 48;
     const bytes = oggOpusManyTagsPagesFixture(tagPages);
     expect(bytes.length).toBeGreaterThan(190_000);
@@ -444,8 +444,9 @@ describe("Ogg Opus headers", () => {
     );
     expect(layout.metadata.vendor).toBe("short");
     expect(layout.regions).toHaveLength(tagPages + 3);
-    expect(maxReadLength).toBeLessThanOrEqual(12 + 4096);
-    expect(totalReadBytes).toBeLessThan(16_384);
+    expect(layout.regionsExamined).toBe("complete");
+    expect(maxReadLength).toBeLessThanOrEqual(27 + 255 + 255 * 255);
+    expect(totalReadBytes).toBeLessThanOrEqual(bytes.length);
   });
 
   it("reports truncated when the first Ogg page payload is cut off", async () => {
@@ -501,6 +502,75 @@ describe("Ogg Opus headers", () => {
     ]);
     const result = await read("ogg-opus", bytes);
     expectCoverageLimitation(result, "beginning-of-stream flag");
+  });
+
+  it.each(["head", "tags", "both"] as const)(
+    "reports %s header page CRC32 mismatches with unknown coverage",
+    async (which) => {
+      const head = oggPage(0, 0n, opusHeadPacket(), 2);
+      const tags = oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0);
+      const audio = oggPage(2, 960n, Buffer.from([0xfc, 1, 2]), 4);
+      const bytes = Buffer.concat([head, tags, audio]);
+      if (which !== "tags") bytes.writeUInt32LE(0xdeadbeef, 22);
+      if (which !== "head") bytes.writeUInt32LE(0xdeadbeef, head.length + 22);
+      const result = await read("ogg-opus", bytes);
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        input_sample_rate: 48_000,
+        vendor: "enc",
+        extent_check: "consistent",
+      });
+      expect([...result.contents.keys()]).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+        "audio.bin",
+      ]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expectCoverageLimitation(
+        result,
+        which === "both"
+          ? "2 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset 0"
+          : `1 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(which === "head" ? 0 : head.length)}`,
+      );
+    },
+  );
+
+  it("reports CRC32 mismatches on other-stream and spanned OpusTags pages", async () => {
+    const head = oggPage(0, 0n, opusHeadPacket(), 2);
+    const other = oggPage(0, 0n, Buffer.from("other-stream-header"), 2, {
+      serial: 0x9999,
+    });
+    const tags = oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0);
+    const interleaved = Buffer.concat([head, other, tags]);
+    interleaved.writeUInt32LE(0xdeadbeef, head.length + 22);
+    const otherResult = await read("ogg-opus", interleaved);
+    expect(otherResult.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(
+      otherResult,
+      `first at offset ${String(head.length)}`,
+    );
+
+    const spanned = Buffer.from(oggOpusSpannedTagsFixture());
+    const firstTagsEnd = head.length + 27 + 1 + 255;
+    spanned.writeUInt32LE(0xdeadbeef, firstTagsEnd + 22);
+    const spannedResult = await read("ogg-opus", spanned);
+    expect(spannedResult.metadata).toMatchObject({
+      vendor: "A".repeat(280),
+      extent_check: "consistent",
+    });
+    expect(spannedResult.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(
+      spannedResult,
+      `first at offset ${String(firstTagsEnd)}`,
+    );
+  });
+
+  it("does not claim audio page CRC32 verification", async () => {
+    const bytes = Buffer.from(oggOpusFixture());
+    const audioAt = bytes.length - (27 + 1 + 61);
+    bytes.writeUInt32LE(0xdeadbeef, audioAt + 22);
+    const result = await read("ogg-opus", bytes);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 });
 
