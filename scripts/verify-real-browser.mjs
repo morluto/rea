@@ -280,6 +280,33 @@ await withVerifierCleanup(async () => {
   if (!versionResponse.ok || browser.process.exitCode !== null)
     throw new Error("Scenario attachment terminated its external browser");
 
+  const { webSocketDebuggerUrl: socketUrl } = await versionResponse.json();
+  if (typeof socketUrl !== "string")
+    throw new Error("Chromium did not advertise a browser socket");
+  const socket = new URL(socketUrl);
+  const socketScenario = await runScenarioCli(
+    browserScenarioInput(
+      { ...attachedBrowser, cdp_endpoint: socketUrl },
+      site.origin,
+    ),
+  );
+  if (
+    socketScenario.normalized_result?.browser?.cleanup !==
+      "disconnected-external" ||
+    socketScenario.normalized_result?.browser?.process_ownership !==
+      "external" ||
+    browser.process.exitCode !== null
+  )
+    throw new Error(
+      "Browser socket scenario did not leave its external browser open",
+    );
+  if (
+    socketScenario.parameters?.browser?.cdp_endpoint !==
+      `${socket.origin}/devtools/browser/[REDACTED]` ||
+    JSON.stringify(socketScenario).includes(socket.pathname)
+  )
+    throw new Error("Browser socket scenario exposed its socket identifier");
+
   const profilesBefore = await scenarioProfiles();
   process.stderr.write("Browser verifier: scenario environment\n");
   const scenarioEnvironment = await verifyScenarioEnvironment(
