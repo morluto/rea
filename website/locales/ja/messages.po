@@ -16822,6 +16822,26 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "ガイドを検索"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "一致するガイドはありません"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "ガイドを検索できません"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "検索結果 ({count})"
+
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #. {ph2}: <code>ps</code>

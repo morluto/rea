@@ -18530,6 +18530,26 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "Cari di panduan"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "Tidak ada panduan yang cocok"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "Pencarian panduan tidak tersedia"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Hasil ({count})"
+
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #. {ph2}: <code>ps</code>

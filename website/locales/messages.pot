@@ -15410,6 +15410,27 @@ msgid ""
 "settings above."
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr ""
+
+#: website/public/assets/guide-search.js:65
+#, python-brace-format
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr ""
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr ""
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr ""
+
 #: website/public/assets/home.js:29
 msgctxt "runtime"
 msgid "Press % to see what happens to 10."

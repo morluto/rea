@@ -18281,6 +18281,26 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "गाइड में खोजें"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "कोई मिलती-जुलती गाइड नहीं मिली"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "गाइड में खोज उपलब्ध नहीं है"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "परिणाम ({count})"
+
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #. {ph2}: <code>ps</code>

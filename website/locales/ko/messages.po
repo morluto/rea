@@ -17277,6 +17277,26 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "가이드 검색"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "일치하는 가이드 없음"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "가이드를 검색할 수 없습니다"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "검색 결과 ({count})"
+
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #. {ph2}: <code>ps</code>
