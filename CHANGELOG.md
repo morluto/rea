@@ -229,6 +229,8 @@
 
 - Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
 
+- Retry a failed GitHub connection once while reading pull request and issue data for triage labels.
+
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 
 - Report unaccounted bytes between the FIT devicetree and its external images, including incomplete reads of expected padding. [#19859](https://github.com/morluto/rea/pull/19859). Thanks @SwintexD.

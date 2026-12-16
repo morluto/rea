@@ -8,6 +8,67 @@ class TriageLabelsTest < Minitest::Test
     @config = YAML.safe_load_file(TriageLabels::CONFIG)
   end
 
+  def test_retries_a_connection_failure_and_discards_incomplete_output
+    calls = []
+    waits = []
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    passed = Struct.new(:success?, :exitstatus).new(true, 0)
+    replies = [
+      ["incomplete page\n", "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n", failed],
+      ["current page\n", "", passed]
+    ]
+    capture = ->(*args) { calls << args; replies.shift }
+    stdout, stderr = capture_io do
+      result = TriageLabels.api("repos/example/rea/pulls", "--method", "GET", "--paginate",
+                                retry_connection: true, capture: capture, wait: waits.method(:<<))
+      assert_equal "current page\n", result
+    end
+    assert_empty stdout
+    assert_includes stderr, "error connecting to api.github.com"
+    assert_includes stderr, "Retrying GitHub API read"
+    assert_equal [["gh", "api", "repos/example/rea/pulls", "--method", "GET", "--paginate"]] * 2, calls
+    assert_equal [1], waits
+    assert_empty replies
+  end
+
+  def test_retry_is_bounded_and_label_writes_are_not_replayed
+    error_message = "error connecting to api.github.com\n"
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    [true, false].each do |read|
+      calls = []
+      waits = []
+      args = read ? ["repos/example/rea/pulls", "--method", "GET"] :
+                    ["repos/example/rea/issues/12/labels", "--method", "POST", "-f", "labels[]=bug"]
+      capture = ->(*command) { calls << command; ["", error_message, failed] }
+      _, stderr = capture_io do
+        error = assert_raises(RuntimeError) do
+          TriageLabels.api(*args, retry_connection: read, capture: capture, wait: waits.method(:<<))
+        end
+        assert_equal "GitHub API request failed (exit 1)", error.message
+      end
+      attempts = read ? 2 : 1
+      assert_equal [["gh", "api", *args]] * attempts, calls
+      assert_equal(read ? [1] : [], waits)
+      assert_equal attempts, stderr.lines.count { |line| line == error_message }
+    end
+  end
+
+  def test_http_failures_stop_without_a_connection_retry
+    failed = Struct.new(:success?, :exitstatus).new(false, 1)
+    ["gh: Resource not accessible by integration (HTTP 403)", "gh: API rate limit exceeded (HTTP 429)"].each do |message|
+      calls = 0
+      capture = ->(*) { calls += 1; ["", "#{message}\n", failed] }
+      _, stderr = capture_io do
+        assert_raises(RuntimeError) do
+          TriageLabels.api("repos/example/rea/pulls", "--method", "GET", retry_connection: true,
+                            capture: capture, wait: ->(*) { flunk("HTTP errors must not trigger a connection retry") })
+        end
+      end
+      assert_equal "#{message}\n", stderr
+      assert_equal 1, calls
+    end
+  end
+
   def test_issue_areas_cover_each_routable_form_option
     %w[bug_report feature_request].each do |form|
       template = YAML.safe_load_file(File.expand_path("../../ISSUE_TEMPLATE/#{form}.yml", __dir__))
