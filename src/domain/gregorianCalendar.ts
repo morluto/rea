@@ -1,6 +1,5 @@
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
-/** Validate the day of an already parsed Gregorian date. */
 export const isGregorianCalendarDay = (
   year: number,
   month: number,

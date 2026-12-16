@@ -76,7 +76,6 @@ it.each([
         expect(report.coverage.status).toBe("partial");
         expect(report.issues).toContainEqual({
           code: "malformed_entry",
-          // PT_DYNAMIC is the final payload of the stripped fixture.
           location: `0x${(bytes.length - 1).toString(16)}`,
           message: "ELF PT_DYNAMIC size is not a whole number of entries",
         });
@@ -172,14 +171,12 @@ it.each([
       throw new Error("Expected DT_STRTAB and DT_STRSZ");
     const { bytes, alias } = appendElf64ZeroFill(original, headers);
     if (unmappedTail)
-      // The table starts in the identity mapping, but its section alone describes the tail.
       shortenElf64IdentityLoad(original, bytes, headers, stringAddress + 2n);
     bytes.writeBigUInt64LE(stringAddress + stringSize, alias + 16);
     expect((await parse(bytes)).needed.map(({ name }) => name)).toEqual(
       defaultNeeded,
     );
 
-    // The initial NUL byte still maps uniquely; a later string byte does not.
     bytes.writeBigUInt64LE(stringAddress + 1n, alias + 16);
     const report = await parse(bytes);
     expect(report.needed.map(({ name }) => name)).toEqual([null, null, null]);
@@ -209,7 +206,6 @@ it.each([false, true])(
     bytes.writeBigUInt64LE(BigInt(original.length), alias + 16);
     expectImportNames((await parse(bytes)).imports.map(({ name }) => name));
 
-    // The symbol table start stays mapped; a later symbol occupies both kinds of storage.
     bytes.writeBigUInt64LE(symtab + 24n, alias + 16);
     const report = await parse(bytes);
     expect(report.needed.map(({ name }) => name)).toEqual(defaultNeeded);
@@ -218,7 +214,6 @@ it.each([false, true])(
   },
 );
 
-/** The version_unresolved issue a GNU version table reports at its own offset. */
 const versionTableIssue = (table: {
   readonly location: { readonly offset: number } | null;
 }) => {
@@ -471,7 +466,6 @@ it.each([
     const intact = await parse(bytes);
     expect(intact.coverage.status).toBe("complete");
 
-    // Readable bytes in the original file no longer establish this virtual address.
     bytes.writeBigUInt64LE(0n, alias + 8);
     const blocked = await parse(bytes);
     const expectedTable = intact[table];
@@ -527,7 +521,6 @@ it("keeps the symbol section when the dynamic hash count is only file-backed", a
   const original = await parse(base);
   for (const start of [hash + 12n, dynsym]) {
     const bytes = Buffer.from(base);
-    // The header maps, but the body has a gap either before or at its last word.
     const skipped = start - bytes.readBigUInt64LE(tail + 8);
     for (const field of [8, 16, 24])
       bytes.writeBigUInt64LE(start, tail + field);
@@ -688,7 +681,6 @@ it("keeps the readable prefix when a GNU version chain ends before its count", a
     versionTableIssue(healthy.version_requirements),
   );
 
-  // The file entry whose auxiliary chain ended early stays out of the join.
   const vernaux = await parse(
     elfDependencyFixture({ earlyVersionLinkEnd: "vernaux" }),
   );
@@ -770,7 +762,6 @@ it.each([
   );
   expect(unresolved).toHaveLength(1);
   expect(unresolved[0]?.location).toMatch(/^0x[0-9a-f]+$/u);
-  // The malformed definition table leaves the rest of the inventory readable.
   expect(report.needed).toEqual(healthy.needed);
   expect(report.version_requirements).toEqual(healthy.version_requirements);
 });
@@ -790,7 +781,6 @@ it("reports a GNU version chain that continues past its declared count", async (
     versionTableIssue(healthy.version_requirements),
   );
 
-  // The file entry whose auxiliary chain is unfinished stays out of the join.
   const vernaux = await parse(
     elfDependencyFixture({ danglingVersionLink: "vernaux" }),
   );
@@ -1043,7 +1033,6 @@ it("keeps DT_HASH authoritative over an aligned extra symbol row", async () => {
     const { programHeaders } = elf64ProgramHeaders(bytes);
     const strings = elf64DynamicTags(bytes, programHeaders).get(5n);
     if (strings === undefined) throw new Error("Expected DT_STRTAB");
-    // The bytes after .dynsym would look like an undefined symbol if trusted.
     bytes.writeUInt16LE(0, Number(strings) + 6);
     return parse(bytes);
   };
@@ -1061,9 +1050,6 @@ it("keeps DT_HASH authoritative over an aligned extra symbol row", async () => {
 it.each([32, 64] as const)(
   "strides ELF%i symbols by the class width when .dynsym sh_entsize disagrees",
   async (bits) => {
-    // No DT_SYMENT, and a section entry size twice the class width: reading
-    // with the declared width would skip every other symbol and pair the rest
-    // with the wrong version slots.
     const bytes = elfDependencyFixture({
       bits,
       omitSymentTag: true,
@@ -1086,7 +1072,6 @@ it.each([32, 64] as const)(
 const SHT_DYNSYM = 0xb;
 const SHT_GNU_VERSYM = 0x6fffffff;
 
-/** The file offset of the little-endian fixture's first section of a type. */
 const sectionOffset = (bytes: Buffer, bits: 32 | 64, type: number): number => {
   const wide = bits === 64;
   const shoff = wide
@@ -1107,7 +1092,6 @@ const sectionOffset = (bytes: Buffer, bits: 32 | 64, type: number): number => {
 it.each([32, 64] as const)(
   "keeps ELF%i versions for the whole slots of a short .gnu.version table",
   async (bits) => {
-    // Six bytes hold the null slot and the slots of the first two imports.
     const bytes = elfDependencyFixture({
       bits,
       sectionSizes: { ".gnu.version": 6 },
@@ -1365,7 +1349,6 @@ it("keeps the inventory when PT_INTERP points outside the file", async () => {
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
 });
 
-/** Point PT_INTERP at appended 0x01 bytes, optionally ending in a NUL. */
 const longInterpreter = (
   length: number,
   terminated: boolean,
@@ -1536,7 +1519,6 @@ it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", as
   );
   if (dynsym === undefined) throw new Error("fixture has no .dynsym");
   const dynstr = bytes.readUInt32LE(header(dynsym) + 40);
-  // Point the linked string section at .shstrtab while DT_STRTAB is unchanged.
   bytes.writeBigUInt64LE(
     bytes.readBigUInt64LE(header(names) + 24),
     header(dynstr) + 24,
@@ -1553,7 +1535,6 @@ it("keeps DT_STRTAB names when the linked .dynstr section names other bytes", as
   );
 });
 
-/** Moves every PT_LOAD and address-valued DT_* tag of an ELF64 LE image up by base. */
 const relocateElf64 = (bytes: Buffer, base: bigint): Buffer => {
   const moved = Buffer.from(bytes);
   const addressTags = new Set([
@@ -1608,7 +1589,6 @@ it("uses the dynamic declaration when two section headers share a dynamic type",
   const shoff = Number(bytes.readBigUInt64LE(0x28));
   const shentsize = bytes.readUInt16LE(0x3a);
   const shnum = bytes.readUInt16LE(0x3c);
-  // Retype the dynamic string table's header (SHT_STRTAB) as a second SHT_DYNSYM.
   const types = Array.from({ length: shnum }, (_, index) =>
     bytes.readUInt32LE(shoff + index * shentsize + 4),
   );
@@ -1675,7 +1655,6 @@ it("reports the fixed GNU hash allowance before traversing an over-limit table",
     gnuHash: true,
     sectionSizes: { ".dynsym": 1 },
   });
-  // The fixture's PT_LOAD uses identity-mapped virtual addresses.
   const dynamic = sectionOffset(bytes, 64, 6);
   let hash: number | undefined;
   for (let offset = dynamic; offset + 16 <= bytes.length; offset += 16) {
@@ -1710,8 +1689,6 @@ it.each([
 ] as const)(
   "does not count SPARC register declarations as imports on machine %s",
   async (machine, bits) => {
-    // JNA's sunos-sparcv9 libjnidispatch.so declares %g2 and %g3 this way:
-    // undefined STT_SPARC_REGISTER (type 13) entries with empty names.
     const report = await parse(
       elfDependencyFixture({
         bits,

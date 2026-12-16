@@ -18,7 +18,6 @@ const expectComparisonError = (
   expect(() => equalJsonText(left, right)).toThrow(reason);
 };
 
-/** Compact and pretty streamed JSON must equal native JSON. */
 const expectNativeJson = (value: unknown): void => {
   const text = JSON.stringify(value);
   expect(jsonByteLength(value)).toBe(Buffer.byteLength(text, "utf8"));
@@ -150,7 +149,6 @@ describe("iterative JSON encoding", () => {
     const first = parts.next();
     expect(first.done).toBe(false);
     expect(first.value?.length).toBeLessThanOrEqual(64 * 1024);
-    // Many small members are grouped into parts instead of one per token.
     const small = Object.fromEntries(
       Array.from({ length: 10_000 }, (_, index) => [
         `k${String(index)}`,
@@ -215,7 +213,6 @@ describe("JSON text equality without whole-document strings", () => {
     expect(equalJsonText([1, frozen], [2, frozen])).toBe(false);
     expect(equalJsonText({ a: 1, omitted: undefined }, { b: 1 })).toBe(false);
 
-    // Invalid values behind unequal object keys or value mismatches
     expectComparisonError({ a: Number.NaN }, { b: 1 }, "ordinary JSON values");
     expectComparisonError(
       { a: 1 },
@@ -234,7 +231,6 @@ describe("JSON text equality without whole-document strings", () => {
       "ordinary JSON values",
     );
 
-    // Invalid extra elements in arrays or objects
     expectComparisonError([], [new Date(0)], "ordinary JSON objects");
     expectComparisonError([], [1, undefined], "ordinary JSON values");
     expectComparisonError([1, Number.NaN], [1], "ordinary JSON values");
@@ -242,7 +238,6 @@ describe("JSON text equality without whole-document strings", () => {
     expectComparisonError([1, Symbol("s")], [1], "ordinary JSON values");
     expectComparisonError({}, { a: new Date(0) }, "ordinary JSON objects");
 
-    // Mismatched scalar / container types and cycles behind mismatches
     expectComparisonError("x", Number.NaN, "ordinary JSON values");
     expectComparisonError("x", { a: Number.NaN }, "ordinary JSON values");
     expectComparisonError(1, [new Date(0)], "ordinary JSON objects");

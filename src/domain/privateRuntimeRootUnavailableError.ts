@@ -1,6 +1,5 @@
 import { RuntimeControlUnavailableError } from "./runtimeControlUnavailableError.js";
 
-/** Expected failure when a runtime root's privacy boundary is unavailable. */
 export class PrivateRuntimeRootUnavailableError extends RuntimeControlUnavailableError {
   readonly code = "private-runtime-root-authority-unavailable";
 

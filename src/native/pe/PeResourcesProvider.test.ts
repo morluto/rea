@@ -92,12 +92,9 @@ describe("PE resource provider budget reporting", () => {
     });
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "admits a file above max_file_bytes when its headers and directories fit",
     async () => {
-      // The Godot 4.7.2 editor (181 MB) reads a few MiB of tables; the
-      // allowance bounds those reads, not the file size.
       const root = await createTestTempDirectory("rea-pe-sparse-");
       const sparse = join(root, "sparse.exe");
       const { bytes } = peResourceFixture();
@@ -180,8 +177,6 @@ describe("PE resource provider budget reporting", () => {
 it("names max_metadata_bytes instead of host memory", async () => {
   const root = await createTestTempDirectory("rea-pe-metadata-budget-");
   const path = join(root, "resource.exe");
-  // Each name is retained as text and hex in both directory and resource rows.
-  // Long names reach the metadata limit with fewer file reads.
   const name = "n".repeat(12_000);
   const resources = Array.from({ length: 100 }, (_, index) => ({
     type: 10,

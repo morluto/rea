@@ -1,19 +1,10 @@
 import type { PeImage } from "../../domain/native/peImage.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
-/**
- * Prove that a successful native read sees the same bytes as pefile 2024.8.26.
- * pefile adjusts section addresses/raw pointers and clips each read at its
- * selected section's raw end. Native mappings can legitimately span sections.
- * Unsupported layout geometry leaves hash compatibility unknown, without
- * discarding the native parser's observations.
- */
 export const createPefileReadCompatibility = (
   image: PeImage,
   fileBytes: number,
 ): ((rva: number, size: number, offset: number) => boolean) => {
-  // pefile's section loop stops at MAX_SECTIONS, even when later mappings
-  // are structurally readable. It may also stop at a null/suspicious header.
   if (image.sections.length > 0x800) return () => false;
   const sections = [...image.sections].sort(
     (left, right) => left.virtual_address - right.virtual_address,
@@ -33,12 +24,6 @@ export const createPefileReadCompatibility = (
       section.raw_size === 0 &&
       section.raw_offset === 0 &&
       section.characteristics === 0;
-    // pefile 2024.8.26 `get_PointerToRawData_adj()` skips the 512-byte rounding below the page
-    // size when the section's `PointerToRawData` equals its `VirtualAddress` — the
-    // `LdrpWx86FormatVirtualImage` layout ntoskrnl-era drivers use, where `SectionAlignment` and
-    // `FileAlignment` are both sub-page and the two values coincide. The gate models
-    // `adjust_PointerToRawData`, so it has to model that exception too, or such an image loses
-    // its hash while both readers are already reading the same bytes.
     const unroundedRawOffset =
       image.pe_section_alignment < 0x1000 && section.raw_offset === start;
     const sectionWarnings =

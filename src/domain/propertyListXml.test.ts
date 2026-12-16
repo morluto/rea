@@ -308,7 +308,6 @@ it("binds raw literals to their nodes across normalized line endings and UTF-16 
 });
 
 it("keeps literal carriage returns in keys and strings, as CoreFoundation does", () => {
-  // plutil reads these four keys as distinct and each value as written.
   const parsed = parseXmlPropertyList(
     "<plist>\r<dict>\r<key>a\r\nb</key><string>x\ry\r\nz</string>\r<key>a\nb</key><string><![CDATA[c\rd]]></string>\r<key>a\rb</key>\r<integer>42</integer>\r<key>data</key>\r<data>\rAAEC\r\n</data>\r</dict>\r</plist>\r",
   );

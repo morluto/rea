@@ -77,7 +77,6 @@ const excludeConflicts = (
   return safe;
 };
 
-/** Own exact observed byte intervals, their conflicts and whole-body hashing. */
 export class FunctionByteCoverage {
   readonly #pieces = new Map<string | null, Piece[]>();
   #prepared = false;

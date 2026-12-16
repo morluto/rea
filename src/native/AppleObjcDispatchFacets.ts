@@ -20,16 +20,12 @@ import type {
 } from "./AppleSwiftDispatchFacets.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Byte readers shared by Objective-C class/method/ivar decode facets. */
 export interface ObjcDispatchReaders {
   u32(address: bigint): number;
-  /** Plain 64-bit data, never a fixup. */
   u64(address: bigint): bigint;
   i32(address: bigint): number;
   pointer(address: bigint): bigint;
-  /** The pointer's fixup outcome; `pointer` reads a bind as zero and an unknown as its raw word. */
   resolvePointer(address: bigint): PointerResolution;
-  /** The symbol a pointer at `address` is bound to, when it is a bind fixup. */
   bound(
     address: bigint,
   ): { readonly symbol: string; readonly library: string | null } | undefined;
@@ -40,15 +36,8 @@ export interface ObjcDispatchReaders {
 }
 
 const decoded = { status: "decoded" as const, reason: null };
-/**
- * objc4 `RO_HAS_SWIFT_INITIALIZER`: a Swift metadata initializer runs before
- * the class is realized. It writes each computed field offset into the ivar
- * offset storage, and replaces an ivar's size, type, and alignment when its
- * stored size does not match the field's layout.
- */
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
 
-/** Admit the local class identity once for classes, superclasses and categories. */
 const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
   const ro = read.pointer(address + 32n) & ~7n;
   const name = read.string(read.pointer(ro + 24n));
@@ -60,10 +49,6 @@ const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
   return { ro, name };
 };
 
-/**
- * Resolve a class's superclass: a bind to `_OBJC_CLASS_$_Name` names a class
- * in another image; otherwise the pointer is a class_t in this image.
- */
 const resolveSuperclass = (
   read: ObjcDispatchReaders,
   address: bigint,
@@ -88,7 +73,6 @@ const resolveSuperclass = (
   }
 };
 
-/** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
   segments: readonly Segment[];
@@ -148,7 +132,6 @@ export const decodeObjcDispatchFacets = (input: {
           fileOffset = read.offset(target);
         } catch (cause: unknown) {
           if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-          // best-effort cleanup: serialized target remains unresolved.
           void cause;
         }
         if (budget.admit())
@@ -195,7 +178,6 @@ export const decodeObjcDispatchFacets = (input: {
         implementationLocation = read.location(implementation);
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        // best-effort cleanup: external/chained pointers remain unresolved.
         void cause;
       }
       const selector = read.string(selectorAddress);
@@ -245,10 +227,6 @@ export const decodeObjcDispatchFacets = (input: {
     result,
     failures,
   });
-  // Each list scan has its own slot bound: zero and duplicate pointers do
-  // not produce records, but still consume pointer-reading work. The bound
-  // is per list so one list's slots cannot starve the other list's scan.
-  // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
   const createListSlotReader = () => {
@@ -294,8 +272,6 @@ export const decodeObjcDispatchFacets = (input: {
         protocolReader.record(pointer.value);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        // record() admits the slot itself before decoding, so admitting
-        // again here would count one protocol twice.
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
@@ -303,8 +279,6 @@ export const decodeObjcDispatchFacets = (input: {
   const visited = new Set<bigint>();
   const readClass = (address: bigint, meta = false) => {
     if (address === 0n || visited.has(address) || !budget.admit()) return;
-    // Coverage counts admitted class objects, including recursively visited
-    // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
     visited.add(address);
     const { ro, name } = readLocalClass(read, address);
@@ -343,7 +317,6 @@ export const decodeObjcDispatchFacets = (input: {
           value = read.u32(encodedOffset);
         } catch (cause: unknown) {
           if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-          // Unresolved offsets are recorded; the cause adds no identity.
           void cause;
           failures.push(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
         }
@@ -352,11 +325,6 @@ export const decodeObjcDispatchFacets = (input: {
           throw malformedInput("macho", "Objective-C ivar has an empty name");
         const alignment = read.u32(entry + 24n);
         const size = read.u32(entry + 28n);
-        // Swift stores 0 as the offset of a field whose offset is not fixed,
-        // and size 0 and alignment 1 for a field type without a fixed layout;
-        // its initializer assigns them at load. A field of a zero-size type,
-        // such as `Void`, has the same bytes, and ivar_t does not record the
-        // field's type, so its size stays unknown too.
         const offsetAssignedAtLoad = swiftInitialized && value === 0;
         const layoutAssignedAtLoad = swiftInitialized && size === 0;
         result.objc_ivars.push({
@@ -367,7 +335,6 @@ export const decodeObjcDispatchFacets = (input: {
             : read.string(read.pointer(entry + 16n)),
           offset: offsetAssignedAtLoad ? null : value,
           size: layoutAssignedAtLoad ? null : size,
-          // objc4 ivar_t::alignment(): ~0 means word alignment (8 for 32-byte entries).
           alignment: layoutAssignedAtLoad
             ? null
             : alignment === 0xffffffff
@@ -474,11 +441,6 @@ export const decodeObjcDispatchFacets = (input: {
         readClass(pointer.value);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        // The slot was already admitted inside readClass before anything
-        // could throw (its admit runs before the first pointer read), so
-        // admitting again here would count one class twice: at the budget
-        // boundary it would break before appending the failure reason, and
-        // with larger limits malformed classes would starve valid ones.
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }

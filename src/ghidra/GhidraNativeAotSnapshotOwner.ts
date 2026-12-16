@@ -32,7 +32,6 @@ import { GhidraSessionError } from "./GhidraSessionError.js";
 
 type Derivation = Result<NativeAotPeResult, GhidraSessionError>;
 
-/** Own one captured PE derivation; each caller owns only its wait and projection. */
 export class GhidraNativeAotSnapshotOwner {
   #base: string | undefined;
   #conflict: { imageBase: string; observations: JsonValue } | undefined;
@@ -167,7 +166,6 @@ export class GhidraNativeAotSnapshotOwner {
     if (waited.status === "cancelled")
       return err(this.#cancelled(operation, waited.reason, observations));
     const settled = waited.value;
-    // A completed physical failure or retained cleanup outranks a later abort.
     if (!settled.ok) {
       return err(
         this.#projectFailure(operation, settled.error, imageBase, observations),

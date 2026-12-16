@@ -250,7 +250,6 @@ const tokenKind = (table: number): ManagedInstructionAnchor["operand_kind"] => {
   if (table === 4) return "field";
   if (table === 0x70) return "string";
   if (table === 0x11) return "signature";
-  // MemberRefs need their signature to distinguish methods from fields.
   if (table === 0x0a) return "token";
   if (table === 1 || table === 2 || table === 0x1b) return "type";
   return "token";
@@ -264,15 +263,9 @@ type OperandResult = {
 
 type OperandReader = (reader: BinaryReader, offset: number) => OperandResult;
 
-// String(-0) loses a CIL constant's sign in both anchors and normalized hashes.
 const floatingPointOperand = (value: number): string =>
   Object.is(value, -0) ? "-0" : String(value);
 
-/**
- * A fixed-width operand declares its byte width next to its reader so the
- * extent check can bound the read before any value is consumed. Keeping both
- * facts in one entry is what stops the width and the reader from drifting.
- */
 type FixedOperand = {
   readonly width: number;
   readonly read: OperandReader;
@@ -367,13 +360,10 @@ const TOKEN_OPERAND_KINDS = new Map<
   ["signature", "signature"],
 ]);
 
-/** Every token operand is a 4-byte metadata token. */
 const TOKEN_OPERAND_WIDTH = 4;
 
-/** Every switch target and the unsigned target count occupy four bytes. */
 const SWITCH_WORD_BYTES = 4;
 
-/** Read an operand whose extent is already known to fit in the method body. */
 const readOperand = (
   reader: BinaryReader,
   offset: number,
@@ -438,8 +428,6 @@ export const decodeInstructions = (
         kind === "switch" && offset <= il.length - SWITCH_WORD_BYTES
           ? reader.u32(offset)
           : undefined;
-      // The switch count proves both the table extent and the rendered operand.
-      // Only allocate decoded records after the full encoded operand fits.
       const extent =
         kind === "switch"
           ? switchCount === undefined
@@ -544,8 +532,6 @@ export const parseExceptionRegions = (
     } else if ((size - 4) % clauseSize === 0) {
       count = (size - 4) / clauseSize;
     } else if (size >= clauseSize && size % clauseSize === 0) {
-      // CoreCLR accommodates legacy VB/MC++ sections whose DataSize omits the
-      // four-byte section header. DataSize is still not the physical extent.
       count = size / clauseSize;
       sectionSize = 4 + count * clauseSize;
     } else {
@@ -571,7 +557,6 @@ export const parseExceptionRegions = (
         catchTokens,
       );
 
-    // Accumulates with the method IL bound; the body reserves what it retains.
     budget?.admitTransient(count * 256, sectionOffset);
     for (const region of readExceptionClauses(
       reader,
