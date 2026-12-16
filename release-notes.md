@@ -2997,6 +2997,7 @@
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
 * **development:** add an artifact format guide and contributor skill ([#16506](https://github.com/morluto/rea/issues/16506)) ([cbf9e00](https://github.com/morluto/rea/commit/cbf9e0000be1213b339fbc69f51187cbb2601cb6))
 * **dsh:** document token-limit recovery after setup ([#19395](https://github.com/morluto/rea/issues/19395)) ([ed1033a](https://github.com/morluto/rea/commit/ed1033a2d6f8626e2f82f1dfd9b7ff01282c846d))
+* **evidence:** reuse complete records across CLI calls and MCP target changes ([#19856](https://github.com/morluto/rea/issues/19856)) ([19911a8](https://github.com/morluto/rea/commit/19911a8c7b6730cd6a4b98ef625f410017d2165b))
 * explain host compatibility and prerequisites by OS and architecture ([#19548](https://github.com/morluto/rea/issues/19548)) ([35baeec](https://github.com/morluto/rea/commit/35baeec040dc7a0a175884efdc30076a369853b9))
 * explain REA Evidence and reconstruction ledgers ([#5197](https://github.com/morluto/rea/issues/5197)) ([91c76ae](https://github.com/morluto/rea/commit/91c76ae4cc87e59a28320edf879e29c7691f20ef))
 * **firmware:** document inspect_firmware_mmio ([f06019c](https://github.com/morluto/rea/commit/f06019cf097e546bace17320f6c7f3883964dccc))
