@@ -10,9 +10,11 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import {
   admitCdpReply,
   assertCdpCommand,
+  cdpDomainDisableFor,
   type CdpCommand,
   type CdpCommandParams,
   type CdpCommandResult,
+  type CdpDomainDisableCommand,
 } from "./protocol/CdpCommands.js";
 import {
   assertCdpEvent,
@@ -538,6 +540,12 @@ export class CdpConnection {
   readonly #scopedPendingIds = new Set<number>();
   #commandTimeoutMs: number;
   #deadlineKind: "command" | "cleanup" = "command";
+  #targetDomains:
+    | {
+        readonly sessionId: string | undefined;
+        readonly disable: Set<CdpDomainDisableCommand>;
+      }
+    | undefined;
 
   private constructor(
     private readonly core: CdpTransportCore,
@@ -663,6 +671,15 @@ export class CdpConnection {
     return this.core.onProtocolFailure(this.operation, listener);
   }
 
+  /** Record domain cleanup commands for the target admitted on this operation view. */
+  trackTargetDomains(
+    sessionId: string | undefined,
+  ): ReadonlySet<CdpDomainDisableCommand> {
+    const disable = new Set<CdpDomainDisableCommand>();
+    this.#targetDomains = { sessionId, disable };
+    return disable;
+  }
+
   /** Apply the post-discovery command deadline to commands that have not started. */
   selectCommandTimeout(timeoutMs: number): void {
     if (this.#deadlineKind === "cleanup") return;
@@ -691,6 +708,12 @@ export class CdpConnection {
     signal?: AbortSignal,
   ): Promise<CdpCommandResult<M>> {
     assertCdpCommand(method, this.operation);
+    const targetDomains = this.#targetDomains;
+    if (targetDomains !== undefined && targetDomains.sessionId === sessionId) {
+      // Record before sending because an enable can take effect without an acknowledgement.
+      const disable = cdpDomainDisableFor(method);
+      if (disable !== undefined) targetDomains.disable.add(disable);
+    }
     const reply = await this.core.send(
       method,
       params ?? {},

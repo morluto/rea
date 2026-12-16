@@ -100,14 +100,6 @@ import {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
 import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
-const CLEANUP_DOMAINS = [
-  "Network",
-  "Debugger",
-  "Runtime",
-  "Page",
-  "WebMCP",
-] as const;
-
 /** Passive browser observation through a selected user-owned CDP endpoint. */
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
@@ -646,7 +638,6 @@ const withTargetSession = async <
           if (targetSession !== undefined)
             await closeCdpTargetSession(
               targetSession,
-              CLEANUP_DOMAINS,
               options.signal,
               owner,
               endpoint.reusableBrowserSocket === true,

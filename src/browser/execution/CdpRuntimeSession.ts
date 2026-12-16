@@ -57,7 +57,6 @@ type Scope = {
 
 /** Owned transport and instrumentation; the selected browser/page remain externally owned. */
 export class CdpRuntimeSession {
-  readonly enabledDomains: CdpRuntimeDomain[] = [];
   preciseCoverageMayBeActive = false;
   #completion: AbortController | undefined;
   #completionTimer: NodeJS.Timeout | undefined;
@@ -207,9 +206,7 @@ export class CdpRuntimeSession {
     );
   }
 
-  /** Register cleanup before sending: cancellation can occur after producer acceptance. */
   async enable(domain: CdpRuntimeDomain): Promise<void> {
-    this.enabledDomains.push(domain);
     await this.command(`${domain}.enable` as const);
   }
 
@@ -300,8 +297,8 @@ export class CdpRuntimeSession {
         await send("Profiler.stopPreciseCoverage");
       if (objectGroup !== undefined)
         await send("Runtime.releaseObjectGroup", { objectGroup });
-      for (const domain of [...this.enabledDomains].reverse())
-        await send(`${domain}.disable`);
+      for (const command of [...this.transport.domainCleanup].reverse())
+        await send(command);
       if (this.transport.sessionId !== undefined) {
         try {
           await this.transport.connection.send(
