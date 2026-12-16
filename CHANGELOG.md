@@ -128,6 +128,8 @@
 
 - Return structured provider connection failures when a local socket cannot be created. [#19423](https://github.com/morluto/rea/pull/19423). Thanks @ShuaixinHuang01.
 
+- Keep wide output schemas available when building tool definitions. [#19792](https://github.com/morluto/rea/pull/19792). Thanks @ShuaixinHuang01.
+
 - Keep cleanup attribution accurate by collecting each live owner's resource labels once per report. [#19426](https://github.com/morluto/rea/pull/19426). Thanks @ShuaixinHuang.
 
 - Release oversized backing buffers while waiting for the rest of a worker's NDJSON line. [#19424](https://github.com/morluto/rea/pull/19424). Thanks @ShuaixinHuang01.
