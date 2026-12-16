@@ -196,6 +196,7 @@ export {
   zipEntryPath,
   zipDirectoryRecords,
   zipListingCoverage,
+  zipReaderListingCoverage,
   zipLocalRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,

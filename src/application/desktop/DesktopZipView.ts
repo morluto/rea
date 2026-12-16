@@ -243,7 +243,13 @@ export const readZipMemberBytes = async (
     );
     // A successful read is positive evidence the directory covers every byte
     // before it. An unaccounted range can hide a member the directory omits.
-    if (zipListingCoverage(account).status !== "complete")
+    // scanZipDirectory required the records and end record to fit exactly.
+    const tail = {
+      unaccountedBytes: 0,
+      unaccountedRanges: 0,
+      firstUnaccountedOffset: undefined,
+    };
+    if (zipListingCoverage(account, tail).status !== "complete")
       return err(UNREADABLE_ZIP);
     for await (const entry of opened.reader.getEntriesGenerator({
       decodeText: decodeZipEntryText,
