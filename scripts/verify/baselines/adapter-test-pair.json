@@ -6,7 +6,6 @@
   "tests/acceptance/appleIpsCli.test.ts + tests/boundary/mcp/appleIpsMcp.test.ts": 1,
   "tests/acceptance/binaryHardeningCli.test.ts + tests/boundary/mcp/binaryHardeningMcp.test.ts": 1,
   "tests/acceptance/browser/browserSourceMapCancellationCli.test.ts + tests/boundary/mcp/browserSourceMapCancellationMcp.test.ts": 1,
-  "tests/acceptance/browser/webBundleContainmentCli.test.ts + tests/boundary/mcp/webBundleContainmentMcp.test.ts": 1,
   "tests/acceptance/bunStandaloneCli.test.ts + tests/boundary/mcp/bunStandaloneMcp.test.ts": 1,
   "tests/acceptance/debPackageCli.test.ts + tests/boundary/mcp/debPackageMcp.test.ts": 1,
   "tests/acceptance/devicetreeCli.test.ts + tests/boundary/mcp/devicetreeMcp.test.ts": 1,
