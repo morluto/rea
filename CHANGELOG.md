@@ -177,8 +177,6 @@
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
 
-- Reuse validated sealed inventories across repeated artifact comparisons and retained path lookups.
-
 - Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
@@ -382,6 +380,8 @@
 - Keep worker frame and output-close waits cancellable when another listener has stopped propagation on the shared signal. [#19443](https://github.com/morluto/rea/pull/19443). Thanks @ShuaixinHuang.
 
 - Cancel stalled UEFI LZMA worker frame writes even when another listener stops abort propagation.
+
+- Reuse validated sealed inventories across repeated artifact comparisons and retained path lookups.
 
 - Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
 
