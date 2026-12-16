@@ -5,15 +5,18 @@ import {
   realpath,
   stat,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactFileCleanupFailure } from "../../resources/ArtifactFileOperation.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -23,6 +26,7 @@ import {
 } from "../../filesystem/RegularFile.js";
 import { readWithoutFifoWriter } from "../../../tests/fixtures/fifoInput.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { RECOVERY_LIMITS } from "./WakaruRelease.js";
 import { readRecoveryFile, snapshotRecoveryInputs } from "./RecoveryFiles.js";
 
 vi.mock("../../filesystem/RegularFile.js", async (importOriginal) => {
@@ -271,4 +275,37 @@ it("keeps an unrelated snapshot write failure unchanged", async () => {
   await expect(snapshotWithFault({ writeFile: fullDisk })).resolves.toBe(
     fullDisk,
   );
+});
+
+it("reports structured fixedAllowance facts when total input exceeds the recovery allowance", async () => {
+  const root = await createTestTempDirectory("rea-recovery-input-limit-");
+  const oversized = join(root, "oversized.js");
+  await writeFile(oversized, "");
+  await truncate(oversized, RECOVERY_LIMITS.inputBytes + 1);
+  const snapshots = join(root, "snapshots");
+  await mkdir(snapshots);
+
+  const failure = await snapshotRecoveryInputs([oversized], snapshots).catch(
+    (cause: unknown) => cause,
+  );
+
+  expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(
+    projectAnalysisError(failure as AnalysisResourceConstraintError),
+  ).toMatchObject({
+    retryable: false,
+    details: {
+      reported_limits: {
+        maximum_input_bytes: RECOVERY_LIMITS.inputBytes,
+        remaining_input_bytes: RECOVERY_LIMITS.inputBytes,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "the 64 MiB Wakaru total JavaScript input allowance",
+        allowance_kind: "input",
+        limit: RECOVERY_LIMITS.inputBytes,
+        unit: "bytes",
+      },
+    },
+  });
 });

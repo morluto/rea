@@ -740,5 +740,12 @@
       "class": "representation",
       "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
     }
+  },
+  "src/javascript/recovery/RecoveryFiles.ts": {
+    "\"the 64 MiB Wakaru total JavaScript input allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "Total input allowance across recovered JavaScript files is a fixed 64 MiB adapter ceiling in this release."
+    }
   }
 }
