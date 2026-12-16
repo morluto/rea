@@ -54,14 +54,26 @@ cliTest.for(carriers)(
     expect(graph.manifest.root_format).toBe("deno-standalone");
     // The carrier's own readers follow the package reader.
     expectCarrierProbes(inspection.next_probes, carrier, ["extract_artifact"]);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
+    const rootMetadata = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(rootMetadata).toMatchObject({
       kind: "deno-standalone",
-      carrier: carrier === "mach-o" ? "mach-o" : carrier,
+      carrier,
       entrypoint_key: "main.ts",
     });
+    if (carrier === "elf") {
+      expect(rootMetadata).toMatchObject({ embedding: "elf-note" });
+      const call = await cli.sharedMcpCall!();
+      const opened = await call("open_binary", { path: source });
+      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+      const reply = await call("inspect_artifact", { detail: "summary" });
+      expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+      const summary = artifactInventorySummaryViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(summary.summary.root_format_metadata).toEqual(rootMetadata);
+    }
     const module = graph.occurrences.find(
       (row) => row.logical_path === "main.ts",
     );
@@ -129,29 +141,6 @@ cliTest(
       code: "unsupported_target",
       category: "unsupported_target",
       details: { path, failure_kind: "malformed" },
-    });
-  },
-);
-
-cliTest(
-  "exposes Deno compile metadata through the existing MCP artifact tool",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-deno-mcp-");
-    const path = join(root, "app");
-    await writeFile(path, denoElf());
-    const call = await cli.sharedMcpCall!();
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const reply = await call("inspect_artifact", { detail: "summary" });
-    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    const summary = artifactInventorySummaryViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
-    expect(summary.summary.root_format_metadata).toMatchObject({
-      kind: "deno-standalone",
-      carrier: "elf",
-      embedding: "elf-note",
-      entrypoint_key: "main.ts",
     });
   },
 );
