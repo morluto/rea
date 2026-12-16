@@ -221,6 +221,35 @@ describe("DS ROM layout", () => {
   });
 
   it.each([
+    ["DREA", false],
+    ["KREA", true],
+  ] as const)(
+    "bounds DSi-only game code %s when it denotes a cartridge",
+    (code, complete) => {
+      const base = ndsRomFixture();
+      base[0x12] = 3;
+      base.write(code, 0x0c, "latin1");
+      resealNdsHeader(base);
+      const capacity = 128 * 1024;
+      const layout = layoutOf(
+        Buffer.concat([
+          base,
+          Buffer.alloc(capacity - base.length, 0xff),
+          Buffer.of(0x21),
+        ]),
+      );
+      expect(layout.complete).toBe(complete);
+      expect(layout.limitations).toEqual(
+        complete
+          ? []
+          : [
+              "1 byte(s) after the declared 131072-byte cartridge capacity, starting at offset 131072, were not exposed as entries.",
+            ],
+      );
+    },
+  );
+
+  it.each([
     // Untrimmed: 0xFF from the used size up to the 128 KiB chip.
     ["an untrimmed dump padded to the cartridge capacity", 128 * 1024],
     // Trimmed, keeping the 0x88-byte signature after the used size.

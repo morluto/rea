@@ -768,9 +768,9 @@ export const parseNdsLayout = (
   // A cartridge dump holds at most the chip the header declares. Untrimmed
   // dumps pad the used area up to that capacity, and trimmed ones may keep a
   // signature after it, so only bytes past the capacity (and past every
-  // declared region) cannot belong to the cartridge. A DSiWare title declares
-  // no cartridge, so its device capacity bounds nothing.
-  if (metadata.unit !== "dsi") {
+  // declared region) cannot belong to the cartridge. For DSi-only headers,
+  // a D-series game code identifies a cartridge. DSiWare titles have no chip.
+  if (metadata.unit !== "dsi" || metadata.game_code.startsWith("D")) {
     const capacity = NDS_CAPACITY_UNIT * 2 ** metadata.device_capacity;
     const lastDeclaredEnd = regions.reduce(
       (end, region) => Math.max(end, region.offset + region.length),
