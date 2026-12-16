@@ -223,8 +223,12 @@ export async function retainCaches({
   dryRun = false,
 }) {
   validateRepository(repository);
+  const prefixes = new Set();
   for (const family of families) {
     assertRetentionPrefix(family.prefix);
+    if (prefixes.has(family.prefix))
+      throw new Error("Duplicate cache retention prefix");
+    prefixes.add(family.prefix);
     if (
       family.keepKey !== undefined &&
       (typeof family.keepKey !== "string" ||
