@@ -21,7 +21,6 @@ export const retainRoundedAsarSize = (
 ): void => {
   if (
     isAsarDeclaredSize(value) &&
-    source !== String(value) &&
     !isExactJsonNumber(value === 0 ? 0 : value, source)
   )
     owner.size = new RoundedAsarSize(source);
