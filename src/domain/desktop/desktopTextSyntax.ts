@@ -1,17 +1,13 @@
 import { isRecord } from "../../kernel/isRecord.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
-/** Desktop text records use LF or CRLF. Other characters stay in the record. */
 export const DESKTOP_LINE_BREAK = String.raw`\r?\n`;
 export const desktopLineBreak = new RegExp(DESKTOP_LINE_BREAK, "gu");
 
-/** Python spelling of the ECMAScript String.trim() character set, without Python-only whitespace. */
 export const PYTHON_ECMASCRIPT_TRIM_CHARACTERS = String.raw`"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"`;
 
-/** On a trimmed keyfile line, match a blank/comment or capture a group name. */
 export const KEYFILE_CONTROL_LINE = String.raw`^(?:[#;][\s\S]*)?$|^\[([^\]]+)\]$`;
 
-/** On a raw keyfile line, capture the key and value. Only ASCII space and tab after '=' are padding. */
 export const KEYFILE_ENTRY_LINE = String.raw`^([^=]*)=[ \t]*([\s\S]*)$`;
 
 type KeyfileLine =
@@ -37,7 +33,6 @@ const keyfileLine = (raw: string): KeyfileLine => {
     : { kind: "entry", key, value };
 };
 
-/** Read keyfile lines lazily so a plain text file can be rejected immediately. */
 export function* keyfileLines(text: string): Generator<KeyfileLine> {
   let start = 0;
   for (const delimiter of text.matchAll(desktopLineBreak)) {
@@ -47,7 +42,6 @@ export function* keyfileLines(text: string): Generator<KeyfileLine> {
   yield keyfileLine(text.slice(start));
 }
 
-/** A keyfile has at least one group and nothing a keyfile view would drop. */
 export const isKeyfile = (text: string): boolean => {
   let group = false;
   for (const { kind } of keyfileLines(text)) {
@@ -57,7 +51,6 @@ export const isKeyfile = (text: string): boolean => {
   return group;
 };
 
-/** Split on LF and retain undecodable byte rows in place. APT can retain only the marker of byte comments. */
 export function* strictLfRows(
   text: string | Buffer,
   collapseHashComments = false,

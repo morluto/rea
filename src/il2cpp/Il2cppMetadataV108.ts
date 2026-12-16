@@ -31,7 +31,6 @@ const HEADER_BYTES = IL2CPP_METADATA_PREFIX_BYTES + SECTION_NAMES.length * 12;
 const SAMPLE_STRINGS = 16;
 const SAMPLE_BYTES = 128;
 const SCAN_BATCH_BYTES = 64 * 1024;
-/** A bounded, header-only observation; never a decoded metadata report. */
 export const inspectIl2cppMetadataV108 = async (
   bytes: Buffer,
   afterBatch?: () => Promise<void>,

@@ -156,13 +156,10 @@ it("compares a partial directory's summary as partial instead of refusing it", a
     (id) => records.get(id),
   );
   if (!sources.ok) throw sources.error;
-  // The summary resolves to its exact partial parent.
   expect(sources.value.left.evidence_id).toBe(partial.evidence_id);
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
   expect(compared.value.comparison.status).toBe("unknown");
-  // Each side reports unknown traversal coverage, then carries its source
-  // Evidence's own limitations under its side label.
   const { left, right } = sources.value;
   expect(left.limitations.length).toBeGreaterThan(0);
   expect(right.limitations.length).toBeGreaterThan(0);
@@ -208,7 +205,6 @@ it("settles a structural-artifact claim from two complete directory inventories"
           },
         ],
       },
-      // Identical trees at two paths are one path-free observation.
       createEvidenceBundle([
         ...new Map(
           [left, right, compared.value.evidence].map((record) => [
@@ -219,14 +215,11 @@ it("settles a structural-artifact claim from two complete directory inventories"
       ]),
     );
   };
-  // A confirmed difference fails the claim instead of leaving it unknown.
   const failed = await verify(changed);
   expect(failed.status).toBe("fail");
   expect(JSON.stringify(failed)).not.toContain(
     "Structural source artifact identity is unavailable.",
   );
-  // Identical trees at two paths are one observation, so they cannot serve
-  // as independent original and reconstruction sources.
   expect((await verify(same)).status).toBe("unknown");
 });
 

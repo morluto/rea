@@ -9,7 +9,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Flutter build identification by pure APK parsing. */
 export const FLUTTER_TOOL_CONTRACTS = [
   {
     name: "identify_flutter_build",

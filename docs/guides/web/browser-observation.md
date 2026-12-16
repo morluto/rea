@@ -237,11 +237,14 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The conservative estimate includes the two decoder-owned decoded input
-buffers, the current image's concatenated IDAT buffer, Node zlib's default
-16 KiB output chunk backing rounded up for retained chunks, the concatenated
-inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+The estimate counts both decoded PNG inputs. The decoder reads a single
+IDAT chunk directly from its input buffer. For split IDAT chunks, the
+estimate includes an extra buffer to join the data before inflation.
+
+The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
+also counts the combined inflate result while the chunks are still live,
+one possible extra chunk before zlib checks `maxOutputLength`, and any
+separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
@@ -376,10 +379,14 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, `inspect_web_event_listeners`,
+  `list_electron_targets`, and `inspect_electron_page` accept a browser socket.
+  Scenario attach mode still requires HTTP discovery.
+- Website runtime attribution and Electron tools open their own browser socket
+  for each call and close it when the call ends, so Chrome may ask you to
+  approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on

@@ -336,6 +336,17 @@ are runtime-wide, not scoped to a target or an individual connection.
 
 ### Failure and retry
 
+AgentEnv guest-file admission derives its wire allowance from a quarter of the
+current V8 heap, divided among three simultaneous answer copies. When the
+base64 answer and file envelopes exceed it, `details.refusal.kind` is
+`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
+`derivation` records the heap-quarter source, observed bytes and copy count.
+The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
+Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
+when the resulting allowance covers the answer. This is a launch-derived
+capacity, not a fixed release ceiling or an `update_analysis_settings` control.
+Incorrect guest size reports keep their separate correction guidance.
+
 An ASAR admission error supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
 `pending_restart` and, when known, required bytes and value source. The agent can immediately call:
@@ -680,6 +691,14 @@ JSON values stop at `MAX_JSON_DEPTH` (1000) in
 "JSON value exceeds maximum nesting depth of 1000. This release has no runtime
 override."
 
+Amiga Hunk inventory stops at fixed allowances: 64 MiB for the file, 1024
+hunks (and 1024 object units), 65536 relocations in one hunk, 65536 relocation records (distinct kind and target pairs) across the file (a separate relocation-record allowance), and 65536 bytes of resident-library,
+hunk, symbol and object-file unit names. A larger table is a fixed ceiling, not a partial
+inventory. The reader loads an admitted file in one read: Hunk blocks carry no
+index, so each block's offset is known only after the one before it is walked,
+and the 64 MiB file allowance is the memory bound. This release has no runtime override. See
+[Amiga Hunk executables](../guides/native/amiga-hunk-executables.md).
+
 XML syntax refuses element depth above 1024 (`xml-element-depth`) in
 [`xmlDocument.ts`](https://github.com/morluto/rea/blob/main/src/domain/xmlDocument.ts).
 saxes walks the open-element stack for every start tag, so an unbounded
@@ -697,6 +716,17 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 4096 bytes. This release has no runtime override for them. A payload octet
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
+
+Linux romfs parsing enforces five representation allowances: 64 nested
+directory levels ("The romfs directory depth allowance"), 65,536 visited
+headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
+name ("The romfs filename byte allowance"), 16 MiB of aggregate expanded
+logical, source and resolved hard link target paths ("The romfs expanded path
+allowance"), and 16 MiB of
+aggregate raw bytes for retained symlink targets ("The romfs symlink target
+byte allowance"). This release has no runtime override for them. Regular file bytes share
+`artifact_limits.expanded_bytes`. See
+[Linux romfs images](../guides/firmware/romfs-images.md).
 
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
@@ -719,9 +749,7 @@ It has three variants. Each one projects under `details.refusal` with the
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
-Presentation is total over these variants. Authored remediation still wins,
-so a producer that binds a parameter or setting limit omits it unless it adds
-something the facts cannot say. Without it, the variant names the recovery:
+Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
 caller's lifetime, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An
@@ -940,8 +968,9 @@ images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
 fixed 128 MiB in-memory inflation ceiling), and the zlib body of
 [Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
-readable logical occurrences. Omission retains each archive's
-encoded-size-derived default. The
+readable logical occurrences. Amiga Hunk does not use
+`artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
+file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 

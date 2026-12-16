@@ -120,7 +120,6 @@ describe("CLR ExtraData index widths and boundaries", () => {
     expect(result.fields.map(({ token, name }) => ({ token, name }))).toEqual([
       { token: "0x04000001", name: fieldName },
     ]);
-    // Main is placed after the large field name, so its index exceeds 0xffff.
     expect(result.methods.map(({ token, name }) => ({ token, name }))).toEqual([
       { token: "0x06000001", name: "Main" },
     ]);
@@ -171,7 +170,6 @@ describe("CLR ExtraData index widths and boundaries", () => {
         expect.objectContaining({
           code: "invalid-metadata-root",
           scope: "metadata.table-row-count",
-          // The last row count's artifact file offset, not its stream offset.
           offset: tablesOffset + extraDataOffset - 4,
         }),
       ],
@@ -206,7 +204,6 @@ describe("CLR ExtraData index widths and boundaries", () => {
     expect(bytes.readUInt32LE(tablesOffset + extraDataOffset)).toBe(
       0x1234_5678,
     );
-    // Only the declared tables-stream extent is shortened; the PE and heaps stay intact.
     bytes.writeUInt32LE(extraDataOffset + 3, streamHeader + 4);
 
     const result = inspectManagedMembersBytes(

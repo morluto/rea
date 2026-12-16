@@ -111,7 +111,6 @@ it.skipIf(yara === undefined)(
   },
 );
 
-/** A rule file under a directory whose name holds a colon, as `a:b`. */
 const colonRule = async (root: string, source: string): Promise<string> => {
   const directory = join(root, `rea-yara-ns:rea-yara-split-${randomUUID()}`);
   await mkdir(directory);
@@ -164,8 +163,6 @@ it.skipIf(yara === undefined)(
     const { root, sample } = await sampleFile();
     const rule = await colonRule(root, "rule HashedRule { condition: true }\n");
     const planted: string[] = [];
-    // Between hashing and launch the selected file disappears and a file
-    // appears where yara's NAMESPACE:FILE split of a bare path would point.
     const launcher: YaraLauncher = async (spawn) => {
       await rm(rule);
       const split = rule.slice(rule.indexOf(":") + 1);
@@ -238,8 +235,6 @@ it.skipIf(yara === undefined)(
   },
 );
 
-// The include scanner against the installed yara: no included file exists, so
-// yara reports the first directive its lexer starts as a missing include.
 it.skipIf(yara === undefined).each(YARA_INCLUDE_LEXER_CASES)(
   "the include scanner and the installed yara agree: $name",
   async ({ name, text }) => {

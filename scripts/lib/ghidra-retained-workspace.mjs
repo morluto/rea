@@ -61,6 +61,7 @@ export async function finishGhidraRetainedWorkspace({
     else if (report.retained_workspace === undefined)
       report.retained_workspace = workspace.path;
   } catch (cause) {
+    report.status = "failed";
     report.cleanup_error = String(cause);
     report.retained_workspace = workspace.path;
     process.exitCode = 1;

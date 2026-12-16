@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   AnalysisTimeoutError,
@@ -9,7 +10,6 @@ export const PLAYWRIGHT_NETWORK_READ_TIMEOUT_MS = 5_000;
 
 const OPERATION = "capture_browser_scenario" as const;
 
-// Chrome shutdown can take several seconds; expiry bounds the response, not ownership.
 export const PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS = 30_000;
 
 export const withPlaywrightExecutionBoundary = <Value>(
@@ -26,6 +26,7 @@ export const withPlaywrightExecutionBoundary = <Value>(
 
   return new Promise<Value>((resolve, reject) => {
     let settled = false;
+    let listener: ReturnType<typeof addAbortListener> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline =
       timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
@@ -44,10 +45,14 @@ export const withPlaywrightExecutionBoundary = <Value>(
     };
     const cleanup = (): void => {
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const succeed = (value: Value): void => {
       if (settled) return;
+      if (deadline !== undefined && performance.now() >= deadline) {
+        fail(timeoutError());
+        return;
+      }
       settled = true;
       cleanup();
       resolve(value);
@@ -63,7 +68,8 @@ export const withPlaywrightExecutionBoundary = <Value>(
     };
     scheduleTimeout();
     if (settled) return;
-    signal?.addEventListener("abort", onAbort, { once: true });
+    listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted === true) {
       onAbort();
       return;

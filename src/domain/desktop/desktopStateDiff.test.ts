@@ -148,3 +148,12 @@ describe("isWithinAny", () => {
     expect(isWithinAny("/h/.config/apple", ["/h/.config/app"])).toBe(false);
   });
 });
+
+it("stops at uncovered relative paths without inventing one-letter ancestors", () => {
+  const before = { ...walk([["old", file()]]), roots: new Set(["n"]) };
+  const after = walk([["new/item", file()]]);
+  expect(diffDesktopStates(before, after)).toEqual({
+    differences: [],
+    unconfirmed: 2,
+  });
+});

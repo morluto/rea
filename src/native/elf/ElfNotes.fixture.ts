@@ -1,3 +1,4 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
@@ -7,17 +8,13 @@ import {
   notePadding,
 } from "../../domain/elfRecords.fixture.js";
 
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
-
 export { elfNote } from "../../domain/elfRecords.fixture.js";
 
-/** GNU NT_GNU_BUILD_ID note with a 20-byte descriptor. */
 export const gnuBuildIdNote = (
   hex = "0123456789abcdef0123456789abcdef01234567",
   little = true,
 ): Buffer => elfNote("GNU", 3, Buffer.from(hex, "hex"), little);
 
-/** GNU NT_GNU_ABI_TAG note: Linux 3.2.0. */
 export const gnuAbiTagNote = (little = true): Buffer => {
   const descriptor = Buffer.alloc(16);
   write32(descriptor, 0, 0, little);
@@ -27,7 +24,6 @@ export const gnuAbiTagNote = (little = true): Buffer => {
   return elfNote("GNU", 1, descriptor, little);
 };
 
-/** GNU NT_GNU_PROPERTY_TYPE_0 note with 8-byte table padding. */
 export const gnuPropertyNote = (little = true): Buffer => {
   const descriptor = Buffer.alloc(32);
   write32(descriptor, 0, 0xc0000002, little);
@@ -50,7 +46,6 @@ export interface ElfNoteImageOptions {
   readonly sectionName?: string;
 }
 
-/** Minimal ELF32/ELF64 image declaring PT_NOTE and/or SHT_NOTE. */
 export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const bits = options.bits ?? 64;
   const little = options.little ?? true;
@@ -151,7 +146,6 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   return bytes;
 };
 
-/** A valid GNU note whose SHT_NOTE section-name lookup cannot be completed. */
 export const elfNoteWithUnreadableSectionNameFixture = (
   reason: "outside" | "unterminated",
 ): Buffer => {
@@ -181,7 +175,6 @@ export const elfCompressedNoteStorage = (
   return concat(header, deflateSync(notes));
 };
 
-/** A non-allocated SHT_NOTE whose stored bytes include an ELF compression header. */
 export const compressedElfNoteSectionFixture = (
   bits: 32 | 64 = 64,
   little = true,
@@ -209,7 +202,6 @@ export const compressedElfNoteSectionFixture = (
   return bytes;
 };
 
-/** Move an ELF64 little-endian fixture's existing section rows to a backed direct-count table. */
 export const withElf64DirectSectionCount = (
   image: Buffer,
   count: number,
@@ -226,7 +218,6 @@ export const withElf64DirectSectionCount = (
   return result;
 };
 
-/** Valid ELF64 section count stored in section header zero per the gABI. */
 export const elfExtendedSectionCountFixture = (): Buffer => {
   const count = 0xff00;
   const sectionOffset = 0x200;
@@ -266,7 +257,6 @@ export const elfExtendedSectionCountFixture = (): Buffer => {
   return bytes;
 };
 
-/** ELF note fixture with a compressed section-name string table. */
 export const compressedElfNoteFixture = (
   bits: 32 | 64 = 64,
   little = true,
@@ -327,10 +317,6 @@ export const compressedElfNoteFixture = (
   return result;
 };
 
-/**
- * ELF64 whose only PT_NOTE declares 20 bytes. The file holds the 12-byte
- * header, 4-byte name, and 1-byte descriptor; the 3 alignment bytes are absent.
- */
 export const elfNoteTablePastEnd = (): Buffer => {
   const note = Buffer.alloc(17);
   write32(note, 0, 4, true);
@@ -368,11 +354,9 @@ export interface CorePrpsinfoOptions {
   readonly sid?: number;
   readonly fname?: string;
   readonly psargs?: string;
-  /** UID/GID byte width in the ELF32 descriptor. ELF64 always uses four bytes. */
   readonly idWidth?: 2 | 4;
 }
 
-/** Encode a full ELF32 Linux process record and a shortened record under the same ABI. */
 export const elf32ProcessIdentityFixture = (
   machine: number,
   little: boolean,
@@ -413,7 +397,6 @@ export const elf32ProcessIdentityFixture = (
   return { bytes, shortened, expected };
 };
 
-/** Descriptor bytes for a Linux NT_PRPSINFO note. */
 export const corePrpsinfoDescriptor = (
   options: CorePrpsinfoOptions = {},
 ): Buffer => {
@@ -480,7 +463,6 @@ export const corePrpsinfoDescriptor = (
   return desc;
 };
 
-/** Linux CORE NT_PRPSINFO note (type 3). */
 export const corePrpsinfoNote = (options: CorePrpsinfoOptions = {}): Buffer =>
   elfNote("CORE", 3, corePrpsinfoDescriptor(options), options.little ?? true);
 
@@ -491,7 +473,6 @@ export interface CoreFileMapping {
   readonly path: string;
 }
 
-/** Linux CORE NT_FILE note (type 0x46494c45). */
 export const coreFileNote = (
   mappings: readonly CoreFileMapping[],
   pageSize = 4096,
@@ -520,7 +501,6 @@ export const coreFileNote = (
   return elfNote("CORE", 0x46494c45, desc, little);
 };
 
-/** Linux CORE NT_SIGINFO note (type 0x53494749). */
 export const coreSiginfoNote = (
   signo = 11,
   code = 1,
@@ -540,7 +520,6 @@ export const coreSiginfoNote = (
   return elfNote("CORE", 0x53494749, desc, little);
 };
 
-/** Linux CORE NT_AUXV note (type 6). */
 export const coreAuxvNote = (
   entries: readonly [key: number, value: bigint | number][],
   bits: 32 | 64 = 64,
@@ -568,7 +547,6 @@ interface AndroidIdentNoteOptions {
   readonly alignment?: number;
 }
 
-/** Android NT_ANDROID_TYPE_IDENT (.note.android.ident) note (type 1). */
 export const androidIdentNote = (
   options: AndroidIdentNoteOptions = {},
 ): Buffer => {

@@ -159,10 +159,12 @@ export const exportUnavailable = (
     failure instanceof AnalysisTimeoutError
       ? `To retry, set kuna.project_timeout_ms above ${String(failure.timeoutMs)} ms with update_analysis_settings. It can be changed at runtime. The launch seed is REA_KUNA_PROJECT_TIMEOUT_MS. Then reopen the target so the export runs again.`
       : failure instanceof AnalysisResourceConstraintError &&
-          failure.remediationAction !== undefined
-        ? // A fixed buffer (`memory`) is no setting, so a restart cannot help.
-          `${failure.remediationAction.replace(/\.?$/u, ".")}${failure.resource === "memory" ? "" : ` ${restart}`}`
-        : "To retry, resolve the reported failure, then reopen the target.";
+          failure.fixedAllowance !== undefined
+        ? exported.remediation.action
+        : failure instanceof AnalysisResourceConstraintError &&
+            failure.remediationAction !== undefined
+          ? `${failure.remediationAction.replace(/\.?$/u, ".")}${failure.resource === "memory" ? "" : ` ${restart}`}`
+          : "To retry, resolve the reported failure, then reopen the target.";
   const userMessage = exportUnavailableMessage(operation, reason, next);
   const siblingReasons = Object.freeze(
     Object.fromEntries(

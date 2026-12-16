@@ -34,14 +34,12 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Translate the shared fuse reader without replacing its producing outcome or cleanup owner. */
 export const electronFuseFailure = (
   cause: unknown,
   path: string,
   operation = OPERATION,
   field = "path",
 ): AnalysisError => {
-  // The path is well formed; what it selects is not an Electron binary.
   const selection = (
     reason: "invalid_value" | "invalid_format",
     message: string,

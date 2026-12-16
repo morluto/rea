@@ -65,7 +65,6 @@ describe("parsePeOverlay ranges", () => {
 
   it("keeps the header anomaly when SizeOfHeaders ends before the section table", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
-    // OPTIONAL_HEADER_OFFSET (0x98) + 60 holds SizeOfHeaders.
     bytes.writeUInt32LE(0x100, 0x98 + 60);
     const report = parse(bytes);
     expect(report.size_of_headers).toBe(0x100);
@@ -429,7 +428,6 @@ describe("parsePeOverlay section budget", () => {
       declared,
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
-    // The image end comes from the last, unlisted section.
     expect(report.image_end).toBe(0x2000 + declared * 0x200);
     expect(report.ranges).toEqual([
       expect.objectContaining({
@@ -501,7 +499,6 @@ describe("parsePeOverlay section budget", () => {
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
 
-    // A bad section stops the stream where it sits, not after the whole table.
     const failingIndex = PE_OVERLAY_MAX_REPORTED_SECTIONS + 4;
     yielded = 0;
     expect(() =>

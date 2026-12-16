@@ -80,7 +80,6 @@ const verifySnapshotBase64Bytes = (
     );
 };
 
-/** Preserve every recorded thread while optionally enriching the same owned snapshot. */
 export class PwntoolsRecordedCrashProvider
   extends PwntoolsDecoder<
     InspectRecordedCrashInput,

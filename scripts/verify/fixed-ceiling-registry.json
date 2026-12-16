@@ -192,6 +192,34 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/PositionalArtifactReader.ts": {
+    "allowance.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Forwards each positional format reader's named parser allowance and reported maximum, declared and registered at that reader's allowance table."
+    }
+  },
+  "src/artifacts/RomfsArtifactReader.ts": {
+    "\"The romfs directory depth allowance\"": {
+      "class": "representation",
+      "reason": "Bounds romfs directory nesting (64 levels) so a chain of nested directory headers cannot grow the retained path prefix and the walk without limit."
+    },
+    "\"The romfs entry count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds visited romfs file headers (65,536) so a crafted header chain cannot retain an unbounded entry inventory and visited-offset set."
+    },
+    "\"The romfs filename byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds one NUL-terminated romfs volume or entry name (1,024 bytes) so an unterminated name cannot be scanned and retained as one string spanning the image."
+    },
+    "\"The romfs expanded path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate UTF-8 bytes of expanded logical and source paths, including each resolved hardlink target (16 MiB), so deep prefixes cannot expand a small image into gigabytes of retained path strings."
+    },
+    "\"The romfs symlink target byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate raw bytes of retained symlink targets (16 MiB) so many targets at the 4,096-byte per-target bound cannot retain an unbounded amount of target bytes."
+    }
+  },
   "src/artifacts/UbiImageArtifactReader.ts": {
     "`The ${parserLimit.name} allowance`": {
       "class": "pending",
@@ -246,6 +274,12 @@
     "\"The Playwright trace ZIP expansion allowance (derived from the archive size)\"": {
       "class": "derived",
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
+    }
+  },
+  "src/captures/TsharkCaptureProvider.ts": {
+    "\"The Linux resource-limiter probe output allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds only the util-linux prlimit `--version` and `--help` probes, whose replies are short fixed-format text; each tshark pass reports producer_limits.output_bytes instead."
     }
   },
   "src/cli/cliJsonInput.ts": {
@@ -462,11 +496,24 @@
       "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
     }
   },
+  "src/kuna/KunaCommand.ts": {
+    "`The kuna ${subcommand} output buffer`": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The Kuna command output buffer is a resource policy awaiting a caller control."
+    }
+  },
   "src/kuna/KunaProjectReader.ts": {
     "`Kuna's buffered function-text allowance of ${String(KUNA_FUNCTION_TEXT_BYTES)} bytes`": {
       "class": "pending",
       "issue": 14237,
       "reason": "Kuna's buffered function-text allowance is a resource policy."
+    }
+  },
+  "src/kuna/KunaSessionClient.ts": {
+    "failure.fixedAllowance.name": {
+      "class": "forwarding",
+      "reason": "Carries the command's capture ceiling through project-export recovery."
     }
   },
   "src/labview/LabviewArtifactProvider.ts": {
@@ -670,6 +717,28 @@
     "\"The Lua chunk prototype path allowance\"": {
       "class": "representation",
       "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
+    }
+  },
+  "src/artifacts/AmigaHunkArtifactReader.ts": {
+    "\"The Amiga Hunk file allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the admitted image at 64 MiB so every relocation offset can be checked without an unbounded buffer. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk hunk-count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the header hunk table at 1024 hunks before the size words are read. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation allowance\"": {
+      "class": "representation",
+      "reason": "Bounds counted relocations in one hunk at 65536. Offsets are not retained. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk relocation-record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds distinct relocation records (kind and target) retained across the file at 65536, because the per-hunk relocation count does not bound them file-wide. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
+    },
+    "\"The Amiga Hunk symbol-byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds resident-library, hunk, symbol and object-file unit name bytes at 65536, charged before a name is decoded. This is a REA representation bound, not an AmigaDOS maximum, and this release has no runtime override."
     }
   }
 }

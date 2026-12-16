@@ -44,7 +44,6 @@ it("reports non-zero client exits by recorded code, apart from rejected checks",
     ...routingSuccess,
     factualCorrectness: "passed" as const,
   };
-  // Row recorded when a client rejected the launch arguments before any turn.
   const clientExit = {
     id: "rejected-launch",
     exitCode: 2,

@@ -52,7 +52,6 @@ const hookSnapshotSchema = z.strictObject({
   observed_ipc: retention.observed_ipc,
   observed_runtime: retention.observed_runtime,
   hook_error: z.boolean(),
-  /** Null when the hook did not run, so the lock outcome is unknown. */
   single_instance_lock_refused: z.boolean().nullable(),
 });
 
@@ -76,11 +75,6 @@ type ElectronApplicationState = Awaited<
   ReturnType<typeof readApplicationState>
 >;
 
-/**
- * Run explicit actions against provider-owned Electron windows. Every declared
- * action has one result; actions after a failed or cancelled action are
- * recorded as not executed.
- */
 export const runElectronActions = async (
   application: ElectronApplication,
   input: ElectronActiveObservationInput,
@@ -293,8 +287,6 @@ const runAction = async ({
           application.firstWindow({ timeout: 0 }),
           options.signal,
         );
-      // Window selection and the caller's delay have separate lifetimes. A
-      // renderer crash can close the Page clock during an intended recovery.
       if (
         (await waitForAbortableDelay(action.duration_ms, options.signal)) ===
         "aborted"
@@ -387,12 +379,6 @@ const emitDeepLink = (
     { delivery: action.delivery, url: action.url },
   );
 
-/**
- * Abort when the hook announces a refused single-instance lock. The hook
- * stops the application path that requested the lock, so a window that path
- * would have opened never appears; aborting lets pending actions stop. The
- * hook snapshot's `single_instance_lock_refused` remains the reported fact.
- */
 export const watchSingleInstanceLockRefusal = (
   application: ElectronApplication,
 ): AbortSignal => {
@@ -415,7 +401,6 @@ export const watchSingleInstanceLockRefusal = (
             ),
           );
       },
-      // The pending read settles when the application closes; nothing to report.
       () => undefined,
     );
   return refusal.signal;
@@ -428,7 +413,6 @@ const electronApplicationStateSchema = z.strictObject({
   hookSnapshot: hookSnapshotSchema,
 });
 
-/** Read the current Electron windows, metrics, and hook snapshot. */
 export const readApplicationState = async (
   application: ElectronApplication,
 ): Promise<{
@@ -500,12 +484,6 @@ export const readApplicationState = async (
   return electronApplicationStateSchema.parse(state);
 };
 
-/**
- * Read the post-action state. Cancellation before or during the read leaves the
- * same bounded grace period so a responsive app still yields its final state;
- * expiry of that period is the caller's cancellation, with the expiry kept in
- * the error diagnostics.
- */
 export const readFinalApplicationState = async (
   application: ElectronApplication,
   signal: AbortSignal | undefined,
@@ -534,8 +512,6 @@ export const readFinalApplicationState = async (
   } finally {
     clearTimeout(timer);
   }
-  // The grace period exists only because of cancellation, so its expiry is
-  // reported as that cancellation; a read failure inside it stays primary.
   throw new BrowserObservationError(OPERATION, "cancelled", {
     cause: signal?.reason,
     diagnostics: {

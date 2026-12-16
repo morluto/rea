@@ -122,6 +122,32 @@ describe("owned process-group cleanup validation: ownership and lineage", () => 
     });
     expect(signalGroup).not.toHaveBeenCalled();
   });
+  it.each([false, true])(
+    "reports an absent token independently of a foreign token: %s",
+    async (mixed) => {
+      const { adapter, signalGroup } = host({
+        100: { REA_PROCESS_RUN_ID: "run-token" },
+        101: {},
+        ...(mixed ? { 102: { REA_PROCESS_RUN_ID: "different-run" } } : {}),
+      });
+      const result = await cleanupOwnedProcessGroup(ownership, adapter);
+      if (result.cleaned)
+        throw new Error("expected cleanup to retain ownership");
+      const absent =
+        "REA_PROCESS_RUN_ID was absent from the readable environment for PID(s): 101";
+      expect(result.reason).toBe(
+        mixed
+          ? absent + "; process ownership token mismatch for PID(s): 102"
+          : absent,
+      );
+      expect(result.failures).toEqual([
+        { pid: 101, reason: "run-token-mismatch", tokenAbsent: true },
+        ...(mixed ? [{ pid: 102, reason: "run-token-mismatch" }] : []),
+      ]);
+      expect(signalGroup).not.toHaveBeenCalled();
+    },
+  );
+
   it("checks every member and aggregates ownership read failures", async () => {
     const environment = vi.fn((pid: number) => {
       if (pid === 100)

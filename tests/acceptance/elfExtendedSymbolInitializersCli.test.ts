@@ -104,7 +104,6 @@ cliTest(
         });
         expect((await readFile(brokenPath)).equals(broken)).toBe(true);
       }
-      // The same numeric word is a special marker in st_shndx, not an actual section.
       for (const special of [0xfff1, 0xfff2]) {
         const reserved = Buffer.from(bytes);
         const symbol = 0x300 + (bits === 64 ? 24 : 16);

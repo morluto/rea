@@ -62,7 +62,8 @@ other slices. A symbol table or
 symbol name over its budget leaves the import rows `unknown` and keeps the
 header rows. A GNU property note over its budget, or a compressed note section
 that may hold one, leaves the CET and BTI/PAC rows `unknown` and keeps the header
-rows. `max_table_entries` (`--max-table-entries`, 1 to 1,048,576, default
+rows. Duplicate or descending property types within one GNU property note return
+a malformed-input refusal. `max_table_entries` (`--max-table-entries`, 1 to 1,048,576, default
 65,536) bounds ELF dynamic/symbol tables and Mach-O `LC_SYMTAB` symbol scans; a
 dynamic table over `max_table_entries` fails the ELF report with structured
 `details.limit` naming the required entry count.

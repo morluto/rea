@@ -1,3 +1,5 @@
+import { getEventListeners } from "node:events";
+
 import { describe, expect, it } from "vitest";
 
 import { GhidraReadAheadCancellation } from "./GhidraReadAheadCancellation.js";
@@ -21,6 +23,23 @@ describe("Ghidra read-ahead cancellation", () => {
     controller.abort();
     expect(generations).toEqual([1]);
     expect(cancellation.owns(1)).toBe(true);
+  });
+
+  it("abandons read-ahead when an earlier listener stops abort propagation", () => {
+    const { generations, cancellation } = watcher();
+    const controller = new AbortController();
+    const { signal } = controller;
+    signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    cancellation.takeOwnership(signal);
+    cancellation.watch(signal);
+    cancellation.watch(signal);
+    controller.abort();
+    expect(generations).toEqual([1]);
+    expect(getEventListeners(signal, "abort")).toEqual([]);
   });
 
   it("abandons when the signal is already aborted as the admitted request settles", () => {

@@ -170,7 +170,6 @@ it("bounds CIE Evidence locations by the page, not by the CIE count", async () =
   expect(result.value.normalized_result).toMatchObject({
     cies: [{ index: 1 }],
   });
-  // Artifact path, .eh_frame, .eh_frame_hdr, .debug_frame, one CIE, one FDE.
   expect(result.value.locations).toHaveLength(6);
 });
 

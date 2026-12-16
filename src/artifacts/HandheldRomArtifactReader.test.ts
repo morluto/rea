@@ -28,7 +28,6 @@ const write = (bytes: Buffer, name: string): Promise<string> =>
 describe("Game Boy ROM reader", () => {
   it("serves the header and the whole image as stored ranges", async () => {
     const rom = gameBoyRom({ romSizeCode: 0x06, cartridgeType: 0x13 });
-    // A 2 MiB image takes more than one checksum read.
     expect(rom.length).toBe(2 * 1024 * 1024);
     const result = await readArtifactEntries(
       new GameBoyRomArtifactReader(await write(rom, "game.gb")),

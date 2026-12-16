@@ -57,8 +57,6 @@ it("retains completed source maps through MCP cancellation for later Evidence re
     message: expect.stringContaining("Caller cancelled after the first map"),
   });
 
-  // The SDK suppresses the cancelled reply. Wait for the public Evidence bundle
-  // to publish the acquisition after cleanup.
   const evidence = await waitFor(async () => {
     const reply = await connected.client.callTool({
       name: "get_evidence_bundle",

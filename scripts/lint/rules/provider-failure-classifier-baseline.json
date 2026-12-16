@@ -11,7 +11,6 @@
     "src/application/Uninstall.ts": 1,
     "src/application/WebScriptExportService.ts": 2,
     "src/application/apiContract/ApiContractRead.ts": 1,
-    "src/application/binaryDiagnostics/ByteEntropyService.ts": 1,
     "src/application/desktop/DesktopBuildComputers.ts": 2,
     "src/application/desktop/DesktopCaptureFailure.ts": 1,
     "src/application/desktop/DesktopCaptureRefusals.ts": 1,

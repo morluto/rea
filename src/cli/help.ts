@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import type { CliArgvSchemas } from "./argvParser.js";
+import { CLI_OUTPUT_FORMATS } from "./cliOutput.js";
+import type { CliCommandEntry } from "./commandRegistry.js";
 import { declaredOptionType, optionFlagName } from "./optionFields.js";
 
 /**
@@ -9,6 +11,20 @@ import { declaredOptionType, optionFlagName } from "./optionFields.js";
  * with type placeholders and shown defaults, an optional hint, then the global
  * options the entry accepts.
  */
+
+/** Global options REA defines beyond the standard output controls. */
+export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
+  timings: z
+    .boolean()
+    .default(false)
+    .describe("Write measured command timing to stderr."),
+});
+
+/** The global options block of a page for a command that renders results. */
+export const commandGlobalOptions = {
+  formats: CLI_OUTPUT_FORMATS,
+  custom: CLI_CUSTOM_GLOBAL_OPTIONS,
+};
 
 /** A named entry in a command list. */
 export interface HelpCommandRow {
@@ -217,6 +233,19 @@ export const formatCommandHelp = (name: string, help: CommandHelp): string => {
   lines.push(...globalOptionsLines(help.globalOptions));
   return lines.join("\n");
 };
+
+/** Render the same command page for explicit help and terminal usage errors. */
+export const formatRegisteredCommandHelp = (
+  cli: string,
+  { name, definition }: CliCommandEntry,
+): string =>
+  formatCommandHelp(`${cli} ${name}`, {
+    description: definition.description,
+    args: definition.args,
+    options: definition.options,
+    alias: definition.alias,
+    globalOptions: commandGlobalOptions,
+  });
 
 /** Render a page that lists commands (the root or a group), without a trailing newline. */
 export const formatCommandListHelp = (

@@ -4,10 +4,8 @@ import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js"
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Authentication clones parsed JSON and hashes its canonical commitment. */
 const AUTHENTICATION_COPIES = 2;
 
-/** Incremental storage of a string or null appended to an already measured array. */
 export const estimateJsonArrayScalarEntry = (
   value: string | null,
   hasPrevious: boolean,
@@ -32,10 +30,6 @@ type StorageFrame =
       index: number;
     };
 
-/**
- * Parsed storage and optional UTF-16 serialization work. A bounded value scan
- * returns only a lower bound after exceeding maximumValueBytes.
- */
 export const estimateJsonStorage = (
   value: unknown,
   options: {
@@ -109,7 +103,6 @@ export const estimateJsonStorage = (
   return { valueBytes, serializedUtf16Bytes: serializedCharacters * 2 };
 };
 
-/** Refuse before authentication when live heap headroom cannot hold its validation and commitment working copies. */
 export const requireAuthenticationHeadroom = (
   value: unknown,
   options: {
@@ -117,7 +110,6 @@ export const requireAuthenticationHeadroom = (
     readonly path: string;
     readonly description: string;
     readonly availableBytes?: number;
-    /** A caller's real serialization ceiling, checked before allocating JSON text. */
     readonly serializedCodeUnitLimit?: number;
     readonly additional?: {
       readonly valueBytes: number;
@@ -159,8 +151,6 @@ export const requireAuthenticationHeadroom = (
         ),
       ),
     );
-  // Canonical hashing and manifest normalization can still encode scalars or
-  // metadata; account for their escaped representations before allocating them.
   const requiredBytes =
     (valueBytes + serializedUtf16Bytes) * AUTHENTICATION_COPIES;
   if (requiredBytes <= availableBytes) return ok(undefined);

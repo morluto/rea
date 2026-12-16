@@ -2,11 +2,6 @@ import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { malformedInput, ParseFailureError } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/**
- * One line, or the unterminated tail, reached the caller's byte ceiling: a
- * `limit` parse failure that also keeps the bytes observed when framing
- * stopped, which the transport error reports.
- */
 export class Utf8NdjsonOversizeError extends ParseFailureError<"limit"> {
   constructor(
     readonly maximumBytes: number,
@@ -23,24 +18,14 @@ export class Utf8NdjsonOversizeError extends ParseFailureError<"limit"> {
   }
 }
 
-/**
- * A line, or why framing stopped: bytes that are not UTF-8, or a line above
- * the ceiling. Failures are values, so they cannot be confused with a
- * consumer's exception.
- */
 type Utf8NdjsonLine = Result<
   string,
   ParseFailureError<"malformed"> | Utf8NdjsonOversizeError
 >;
 
-/**
- * Frame socket bytes before decoding, so later malformed frames cannot erase
- * earlier lines. Every line is bounded: `maxLineBytes` is read on each push so
- * a runtime setting change applies to the next chunk.
- */
 export class Utf8NdjsonLineBuffer {
   #buffer: Buffer = Buffer.alloc(0);
-  #fragments: Buffer[] = [];
+  #fragment = Buffer.alloc(0);
   #fragmentBytes = 0;
   #nextNewline = -1;
   readonly #maxLineBytes: () => number;
@@ -50,15 +35,6 @@ export class Utf8NdjsonLineBuffer {
     this.#maxLineBytes = maxLineBytes;
   }
 
-  /**
-   * Yield each complete trimmed nonblank line; preserve unconsumed lines on
-   * early return. A line that is not UTF-8 is yielded as a failure and ends
-   * the iteration. A line or the tail still waiting for its LF above the
-   * ceiling is yielded as `Utf8NdjsonOversizeError`, after discarding every
-   * buffered byte, and ends the iteration.
-   * This bridge projection trims U+FEFF and other ECMAScript whitespace.
-   * Exact JSON parsers use `pushRaw` to keep the decoded line intact.
-   */
   *push(chunk: Buffer): Generator<Utf8NdjsonLine> {
     for (const line of this.pushRaw(chunk)) {
       if (!line.ok) {
@@ -70,21 +46,41 @@ export class Utf8NdjsonLineBuffer {
     }
   }
 
-  /** Deliver exact decoded lines, including blanks and leading U+FEFF. */
   *pushRaw(chunk: Buffer): Generator<Utf8NdjsonLine> {
     const maximumBytes = this.#maxLineBytes();
-    if (chunk.length > 0) this.#fragments.push(chunk);
-    this.#fragmentBytes += chunk.length;
     if (!chunk.includes(10) && this.#nextNewline < 0) {
+      const offset = this.#fragmentBytes;
+      this.#fragmentBytes += chunk.length;
       const refused = this.#refuseTail(maximumBytes);
-      if (refused !== undefined) yield err(refused);
+      if (refused !== undefined) {
+        yield err(refused);
+        return;
+      }
+      // Grow owned storage geometrically instead of retaining a view per read.
+      if (this.#fragmentBytes > this.#fragment.length) {
+        const capacity = Math.max(
+          this.#fragmentBytes,
+          Math.min(
+            maximumBytes - this.#buffer.length,
+            this.#fragment.length * 2,
+          ),
+        );
+        const grown = Buffer.allocUnsafeSlow(capacity);
+        this.#fragment.copy(grown, 0, 0, offset);
+        this.#fragment = grown;
+      }
+      chunk.copy(this.#fragment, offset);
       return;
     }
     this.#buffer =
-      this.#buffer.length === 0 && this.#fragments.length === 1
-        ? this.#fragments[0]!
-        : Buffer.concat([this.#buffer, ...this.#fragments]);
-    this.#fragments = [];
+      this.pendingBytes === 0
+        ? chunk
+        : Buffer.concat([
+            this.#buffer,
+            this.#fragment.subarray(0, this.#fragmentBytes),
+            chunk,
+          ]);
+    this.#fragment = Buffer.alloc(0);
     this.#fragmentBytes = 0;
     if (this.#nextNewline < 0) this.#nextNewline = this.#buffer.indexOf(10);
     while (this.#nextNewline >= 0) {
@@ -96,23 +92,32 @@ export class Utf8NdjsonLineBuffer {
       }
       const encodedLine = this.#buffer.subarray(0, this.#nextNewline);
       const rest = this.#buffer.subarray(this.#nextNewline + 1);
-      // An empty view would keep the drained frame's allocation for the session.
       this.#buffer = rest.length === 0 ? Buffer.alloc(0) : rest;
       this.#nextNewline = this.#buffer.indexOf(10);
       const line = this.#decode(encodedLine);
-      yield line;
-      if (!line.ok) return;
+      if (!line.ok) {
+        this.#buffer = Buffer.from(rest);
+        yield line;
+        return;
+      }
+      let resumed = false;
+      try {
+        yield line;
+        resumed = true;
+      } finally {
+        if (!resumed && this.#buffer === rest) this.#buffer = Buffer.from(rest);
+      }
     }
     const refused = this.#refuseTail(maximumBytes);
     if (refused !== undefined) {
       yield err(refused);
       return;
     }
-    // A short tail is a view into the drained frames. Copy it once after
-    // draining, when doing so releases more bytes than it copies.
     if (
-      this.#buffer.buffer.byteLength >
-      Math.max(Buffer.poolSize, 2 * this.#buffer.length)
+      this.#buffer.length > 0 &&
+      (this.#buffer.buffer === chunk.buffer ||
+        this.#buffer.buffer.byteLength >
+          Math.max(Buffer.poolSize, 2 * this.#buffer.length))
     ) {
       const tail = Buffer.allocUnsafeSlow(this.#buffer.length);
       this.#buffer.copy(tail);
@@ -120,14 +125,14 @@ export class Utf8NdjsonLineBuffer {
     }
   }
 
-  /** Validate the unfinished tail at EOF without treating it as a complete response. */
   finish(): Result<null, ParseFailureError<"malformed">> {
     const raw =
-      this.#fragments.length === 0
+      this.#fragmentBytes === 0
         ? this.#buffer
-        : this.#buffer.length === 0 && this.#fragments.length === 1
-          ? this.#fragments[0]!
-          : Buffer.concat([this.#buffer, ...this.#fragments]);
+        : Buffer.concat([
+            this.#buffer,
+            this.#fragment.subarray(0, this.#fragmentBytes),
+          ]);
     const tail = this.#decode(raw);
     return tail.ok ? ok(null) : tail;
   }
@@ -136,7 +141,6 @@ export class Utf8NdjsonLineBuffer {
     const pendingBytes = this.pendingBytes;
     if (this.#nextNewline >= 0 || pendingBytes <= maximumBytes)
       return undefined;
-    // Drop the refused bytes rather than retaining them until reconnect.
     this.reset();
     return new Utf8NdjsonOversizeError(maximumBytes, pendingBytes, "tail");
   }
@@ -154,7 +158,7 @@ export class Utf8NdjsonLineBuffer {
 
   reset(): void {
     this.#buffer = Buffer.alloc(0);
-    this.#fragments = [];
+    this.#fragment = Buffer.alloc(0);
     this.#fragmentBytes = 0;
     this.#nextNewline = -1;
   }
@@ -163,18 +167,13 @@ export class Utf8NdjsonLineBuffer {
     return this.#buffer.length + this.#fragmentBytes;
   }
 
-  /** Bytes still held after complete lines are removed. An empty tail keeps no drained frame. */
   retainedTail(): {
     readonly pendingBytes: number;
     readonly backingBytes: number;
   } {
     const pendingBytes = this.pendingBytes;
     const backingBytes =
-      this.#buffer.buffer.byteLength +
-      this.#fragments.reduce(
-        (sum, fragment) => sum + fragment.buffer.byteLength,
-        0,
-      );
+      this.#buffer.buffer.byteLength + this.#fragment.buffer.byteLength;
     return { pendingBytes, backingBytes };
   }
 }

@@ -36,7 +36,6 @@ type SchemaChild = readonly [
   uncompiledEdge?: string,
 ];
 
-/** Walk schema declarations only, including containers unsupported by the compiler. */
 const children = (schema: z.ZodType): readonly SchemaChild[] => {
   if (schema instanceof z.ZodObject)
     return [
@@ -116,15 +115,11 @@ const declarationIssues = (root: z.ZodType): string[] => {
     uncompiledEdges: readonly string[],
   ): void => {
     if (isDeclaredEvidenceInput(schema)) {
-      // A root may compile one supported field while losing a second field
-      // inside an unsupported container. Check the complete path, not just it.
       for (const owner of [...ancestors, schema])
         if (!getEvidenceInputContract(owner).hasEvidence)
           problems.add(
             `${path.join(".")}: declared Evidence hidden by unsupported ${owner.type}`,
           );
-      // A skipping default never records which borrowing union branch won.
-      // Use prefault when an authored default must enter source selection.
       const skippedDefault = ancestors.findIndex(
         (owner) => owner instanceof z.ZodDefault,
       );
@@ -143,7 +138,6 @@ const declarationIssues = (root: z.ZodType): string[] => {
         );
       return;
     }
-    // A declared inline-or-reference source owns its reference.
     const owner = isEvidenceReferenceAlternative(schema)
       ? "source-or-bundle"
       : owners.get(schema)?.owner;
@@ -258,8 +252,6 @@ describe("public Evidence input declarations", () => {
       }),
       z.strictObject({ kind: z.literal("none") }),
     ]);
-    // The borrowing parser never runs the union's branch capture, so its
-    // Evidence would pass through unvisited.
     expect(() =>
       getEvidenceInputContract(
         declareBorrowedEvidenceInput(z.unknown().nonoptional(), choice),

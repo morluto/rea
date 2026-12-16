@@ -11,7 +11,6 @@ import type {
 import { flattenSemanticReturnValue } from "./javascriptSemanticReturns.js";
 import type { JavaScriptSourceRange } from "./javascriptStaticAnalysisTypes.js";
 
-/** Return-shape facts and coverage inferred for one exported callable. */
 export interface JavaScriptReturnShapeProjection {
   readonly properties: ReturnType<typeof jsonObjectSchema.parse>;
   readonly range: JavaScriptSourceRange;
@@ -19,7 +18,6 @@ export interface JavaScriptReturnShapeProjection {
   readonly limitations: readonly string[];
 }
 
-/** Project one exact export/callable link into inert return-shape observations. */
 export const projectJavaScriptExportReturnShapes = (input: {
   readonly ir: Pick<JavaScriptSemanticIr, "callables" | "limitations">;
   readonly link: JavaScriptSemanticModuleLink;

@@ -9,19 +9,12 @@ import {
   localPathStringSchema,
 } from "./localPath.js";
 
-/**
- * `max_file_bytes`: the per-call selected-file, on-disk PE and shared
- * packaged-image read budget. Reads are held in memory, so the host heap is
- * an independent constraint; the accounting is exact up to the safe-integer
- * range.
- */
 export const RELEASE_EXPOSURE_FILE_BYTES = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,
   default_value: 256 * 1024 * 1024,
 } as const;
 
-/** The per-call control that stopped a release-exposure read. */
 export const releaseExposureFileBytesLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit => ({
@@ -32,31 +25,18 @@ export const releaseExposureFileBytesLimit = (
   ...RELEASE_EXPOSURE_FILE_BYTES,
   applies_at: "next_call",
 });
-/** Members inventoried from one installation or package. */
 export const MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES = 65_536;
-/** Bytes hashed while inventorying one installation or package. */
 export const MAX_RELEASE_EXPOSURE_INVENTORY_BYTES = 2 * 1024 * 1024 * 1024;
-/** Bytes read from one text member. */
 export const MAX_RELEASE_EXPOSURE_TEXT_MEMBER_BYTES = 256 * 1024;
-/** Bytes read across all text members. */
 export const MAX_RELEASE_EXPOSURE_TEXT_BYTES = 4 * 1024 * 1024;
-/** Resolved paths retained for HTML script targets across one audit. */
 export const MAX_RELEASE_EXPOSURE_SCRIPT_TARGET_BYTES = 1024 * 1024;
-/** Resolved paths retained for local source map targets across one audit. */
 export const MAX_RELEASE_EXPOSURE_MAP_TARGET_BYTES = 1024 * 1024;
-/** Source maps read from one artifact. */
 export const MAX_RELEASE_EXPOSURE_SOURCE_MAPS = 32;
-/** Bytes read from one source map. */
 export const MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES = 1024 * 1024;
-/** Bytes read to identify a package member that is neither text nor a map. */
 export const MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES = 4096;
-/** Bytes read from one PE stored inside a package. */
 export const MAX_RELEASE_EXPOSURE_PACKAGED_PE_BYTES = 256 * 1024;
-/** PE images stored inside packages that are read for debug records. */
 export const MAX_RELEASE_EXPOSURE_PACKAGED_PE_READS = 64;
-/** Native images passed to Go, Rust, and Electron fuse readers. */
 export const MAX_RELEASE_EXPOSURE_NATIVE_IMAGES = 4;
-/** Paths, rule ids, and other samples kept on one check. */
 export const MAX_RELEASE_EXPOSURE_SAMPLES = 8;
 
 export const RELEASE_EXPOSURE_OPERATION = "audit_release_exposure";
@@ -110,10 +90,6 @@ const RELEASE_EXPOSURE_CHECK_IDS = [
 const statusSchema = z.enum(RELEASE_EXPOSURE_STATUSES);
 const severitySchema = z.enum(RELEASE_EXPOSURE_SEVERITIES);
 type Status = z.infer<typeof statusSchema>;
-/**
- * A builder's outcome. `not_applicable` is never reported as a row: the check
- * is omitted and named in `coverage.inapplicable_checks` instead.
- */
 type Outcome = Status | "not_applicable";
 type Severity = z.infer<typeof severitySchema>;
 export type ReleaseExposureCheckId =
@@ -387,7 +363,6 @@ export interface ReleaseExposureTargetFact {
 export interface ReleaseExposureNativeImage {
   readonly path: string;
   readonly format: "elf" | "mach-o" | "mach-o-universal" | "pe";
-  /** Digest from inventory, when the audit has one to bind owner reads to. */
   readonly sha256?: string;
 }
 
@@ -396,7 +371,6 @@ export interface ReleaseExposureFuseCandidate {
   readonly role: "app-bundle" | "native-image";
 }
 
-/** Omission subject for native images stored inside a package. */
 export const PACKAGED_NATIVE_IMAGES = "packaged native images";
 
 export interface ReleaseExposureMarkerHit {
@@ -485,12 +459,7 @@ export interface ReleaseExposureOwnerFacts {
     | "not_a_directory";
   readonly electron_family_reason?: string | null;
   readonly electron_executable_included?: boolean;
-  /** Images named as the Electron host. Others may be helpers with no fuses. */
   readonly electron_host_paths?: readonly string[];
-  /**
-   * False when desktop discovery stopped before it listed every Electron layout,
-   * so a layout it never reached may hold a host whose fuses were not read.
-   */
   readonly electron_layouts_complete?: boolean;
   readonly fuse_images: readonly FuseImageFact[];
   readonly go_images: readonly MetadataImageFact[];
@@ -528,7 +497,6 @@ const boundLocations = (
   // sample-cap: illustrative locations; observation.counts reports the totals
 ): EvidenceLocation[] => locations.slice(0, MAX_RELEASE_EXPOSURE_SAMPLES);
 
-/** A check that cannot apply to the artifact's detected formats. */
 interface InapplicableCheck {
   readonly id: ReleaseExposureCheckId;
   readonly status: "not_applicable";
@@ -625,15 +593,10 @@ const FUSE_SUBJECTS = {
   },
 } as const;
 
-/** Fuse implication subjects that decide an Electron check. */
 export const RELEASE_EXPOSURE_FUSE_SUBJECTS = Object.values(FUSE_SUBJECTS).map(
   (spec) => spec.subject,
 );
 
-/**
- * Whether a native image may have gone unread: inventory stopped early, the
- * sample dropped one, or one sits inside a package no owner reader opens.
- */
 export const nativeImagesMayBeUnread = (scan: ReleaseExposureScan): boolean =>
   scan.coverage === "unknown" ||
   scan.omitted.some(
@@ -643,10 +606,6 @@ export const nativeImagesMayBeUnread = (scan: ReleaseExposureScan): boolean =>
       item.count > 0,
   );
 
-/**
- * Whether a native image stored inside a package went unread. No fuse reader
- * opens it, so reading a host on disk does not settle its fuses.
- */
 const packagedNativeImagesUnread = (scan: ReleaseExposureScan): boolean =>
   scan.omitted.some(
     (item) => item.subject === PACKAGED_NATIVE_IMAGES && item.count > 0,
@@ -668,7 +627,6 @@ const fuseCheck = (
       : [],
   );
   const failed = images.some((image) => image.kind === "failed");
-  // A bundle's framework holds its fuses, so an image beside it cannot settle them.
   const hostUnresolved = images.some(
     (image) =>
       image.kind !== "failed" &&
@@ -763,7 +721,6 @@ const companionCheck = (scan: ReleaseExposureScan): CheckResult => {
   return makeCheck(
     "native.debug_companions",
     status,
-    // A companion's identity comes from its name or an unparseable .map body.
     status === "not_observed" ? "observed" : "inferred",
     { companions: companions.paths.length, skipped: companions.skipped },
     companions.paths,
@@ -910,24 +867,13 @@ const notAssessed = (
     targetLocation(path),
   );
 
-/**
- * Which format-gated checks can apply, from the reader's format facts. A check
- * stays when a member it could apply to may have gone unread.
- */
 const formatApplicability = (scan: ReleaseExposureScan) => {
   const formats = new Set(scan.native_images.map((image) => image.format));
-  // Member formats decide applicability. A native image that may have gone
-  // unread, including one stored inside a package, keeps the native checks;
-  // a fully read package with no native member does not.
   const unread = nativeImagesMayBeUnread(scan);
   return {
     native: formats.size > 0 || unread,
     macho: formats.has("mach-o") || formats.has("mach-o-universal") || unread,
-    // The audit does not recognize Android packages, so a directory or an
-    // unclassified file may hold one. An app bundle, an ASAR, or a native
-    // executable cannot be one.
     android: scan.target.kind === "directory" || scan.target.kind === "file",
-    // A native executable carries JavaScript only inside an embedded package.
     javascript:
       scan.target.kind !== "executable" ||
       scan.extractable.formats.length > 0 ||
@@ -935,7 +881,6 @@ const formatApplicability = (scan: ReleaseExposureScan) => {
   };
 };
 
-/** Build the fixed check list from reader facts and owner results. */
 export const assembleReleaseExposureReport = (
   scan: ReleaseExposureScan,
   owners: ReleaseExposureOwnerFacts,
@@ -992,10 +937,6 @@ export const assembleReleaseExposureReport = (
   });
 };
 
-/**
- * Count check outcomes. Severity counts include exposed checks only.
- * Without an assessed check, absence of exposure stays unknown.
- */
 export const summarizeReleaseExposureChecks = (
   checks: readonly ReleaseExposureCheck[],
 ): ReleaseExposureReport["summary"] => {
@@ -1026,11 +967,6 @@ export const summarizeReleaseExposureChecks = (
   };
 };
 
-/**
- * Whether an exposed check meets a CI threshold.
- * `high` matches high. `medium` matches high and medium. `low` matches high,
- * medium, and low. Unknown and not_assessed checks do not match.
- */
 export const exposureMeetsFailOn = (
   report: ReleaseExposureReport,
   level: ReleaseExposureFailLevel,

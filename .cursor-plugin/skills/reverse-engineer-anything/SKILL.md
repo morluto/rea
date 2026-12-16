@@ -64,7 +64,7 @@ For a JavaScript tree or ASAR, save the complete result in the authorized worksp
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@7.0.0 analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+npx -y rea-agents@7.1.0 analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
 ```
 
 <!-- x-release-please-end -->
@@ -77,7 +77,7 @@ agent result budget (32 KiB by default) and can return a summary that points to
 the complete Evidence. This JavaScript workflow runs without MCP registration
 or a native engine. Native CLI tasks still require their selected engine.
 Prefer an existing `rea` CLI. When none is installed and REA package acquisition
-is within the authorized scope, use `npx -y rea-agents@7.0.0` in its place from a
+is within the authorized scope, use `npx -y rea-agents@7.1.0` in its place from a
 trusted directory outside the target project, with absolute target paths. Managed
 setup binds the current installation directly; retain its runtime and package
 cache entry, or restore that installation before repairing its registration.
@@ -311,6 +311,9 @@ explicit path or endpoint and do not need it.
     [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
   - Debian `.deb`: `inspect_deb_package` for control metadata and archive
     inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
+  - Python wheel `.whl`: `inspect_python_wheel` for metadata, tags, entry
+    points and per-member `RECORD` digest checks, without installing or
+    importing. See [Python wheels](references/native-and-artifacts.md#python-wheels).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
     `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
     `.vsix`: `inspect_vsix_package`
@@ -320,7 +323,7 @@ explicit path or endpoint and do not need it.
     [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
   - YARA rules the caller supplies against one local file:
     `inspect_yara_matches` with the file and `rule_paths`, run by the installed
-    `yara` command ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
+    `yara` command or YARA-X's `yr` ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
   - SQLite snapshot: `inspect_sqlite_database`; read the schema first and
     supply a quiescent snapshot rather than a live database/WAL pair
     ([SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md)).
@@ -424,10 +427,12 @@ that it cannot be analyzed. Keep working and keep the facts attributable:
 2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
    ranges, as places to inspect. Entropy measures byte distribution only: it
    does not establish plaintext, compression or encryption.
+   Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with
+   their file offsets; a string is a byte pattern, not a parsed field.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.
 3. When REA has no tool for the next step, continue with read-only local
-   means, such as a hex dump, `strings` or a short script that reads the file.
+   means, such as a hex dump or a short script that reads the file.
    Never run the target. Compare several samples and any known inputs, such as
    sources or build settings, before naming a field.
 4. Cite offsets and the SHA-256, and label each fact observed, derived or

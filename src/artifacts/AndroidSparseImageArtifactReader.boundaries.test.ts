@@ -53,8 +53,6 @@ it("reads only chunk headers once RAW payloads move past the window", async () =
       return { position, length };
     });
     const chunkStride = ANDROID_SPARSE_CHUNK_HEADER_BYTES + blockSize;
-    // The file header read and the first chunk window, then one
-    // header-sized read per later chunk: no RAW payload is read again.
     expect(ranges.slice(2)).toEqual(
       Array.from({ length: chunks.length - 1 }, (_, index) => ({
         position: ANDROID_SPARSE_FILE_HEADER_BYTES + (index + 1) * chunkStride,
@@ -79,7 +77,6 @@ const readRanges = (reads: { mock: { calls: unknown[][] } }) =>
     return { position: Number(position), length };
   });
 
-/** Where a chunk's payload starts, from the fixture's default header sizes. */
 const payloadOffset = (
   chunks: readonly AndroidSparseChunkSpec[],
   index: number,
@@ -139,14 +136,12 @@ it("expands many tiny RAW runs through bounded reads and streams a large run dir
           pattern: Buffer.from([seed, index & 0xff, 0x5a, 0xa5]),
         };
       if (index % 97 === 96) return { type: "crc32", value: index };
-      // Payloads of 4 to 40 bytes put runs across every window boundary.
       const data = Buffer.alloc(4 * (1 + (index % 10)));
       data.writeUInt32LE((seed << 24) | index, 0);
       return { type: "raw", data };
     });
   const chunks: AndroidSparseChunkSpec[] = [
     ...tiny(4_000, 1),
-    // Exactly the small-payload size: still served by the window.
     { type: "raw", data: Buffer.alloc(16 * 1024, 0x3c) },
     ...tiny(1_000, 2),
     { type: "raw", data: largeRaw },
@@ -168,7 +163,6 @@ it("expands many tiny RAW runs through bounded reads and streams a large run dir
       const ranges = readRanges(reads);
       const largeStart = payloadOffset(chunks, largeIndex);
       const largeEnd = largeStart + largeRaw.length;
-      // The large run streams in positional reads of its own range.
       expect(
         ranges.filter(
           ({ position }) => position >= largeStart && position < largeEnd,
@@ -179,7 +173,6 @@ it("expands many tiny RAW runs through bounded reads and streams a large run dir
           length: WINDOW_BYTES,
         })),
       );
-      // Over 7,000 small RAW runs share a handful of window reads.
       const smallBytes = image.length - largeRaw.length;
       expect(ranges.length - 4).toBeLessThanOrEqual(
         Math.ceil(smallBytes / (WINDOW_BYTES - 16 * 1024)) + 2,
@@ -230,7 +223,6 @@ it.each([
           required_value: 16,
         },
       });
-      // The fixed header, then only its declared extension; no chunk header.
       expect(readRanges(reads)).toEqual(ranges);
     } finally {
       reads.mockRestore();
@@ -310,7 +302,6 @@ it("admits more than 1,048,576 valid chunks once the chunk budget is raised", as
     Number.MAX_SAFE_INTEGER,
   );
   try {
-    // Raising expanded_bytes alone does not admit the chunk table.
     await expect(entries(refused)).rejects.toMatchObject({
       reason: "limit",
       readerLimit: {
@@ -503,7 +494,6 @@ it.each([
 ])(
   "retires an undrained expansion above the high-water mark on $name",
   async ({ retire, failure }) => {
-    // 1 MiB of DONT_CARE output stalls Readable.from under backpressure.
     const reader = new AndroidSparseImageArtifactReader(
       await fixture(
         buildAndroidSparseImage({
@@ -597,7 +587,6 @@ it.each([
       });
       await setImmediate();
       await setImmediate();
-      // Neither the stream nor close settles while the descriptor read runs.
       expect(stream.closed).toBe(false);
       expect(retired).toBe(!closeWaits);
       const failure = new Error("held RAW read failed");
@@ -657,8 +646,6 @@ it.each([
     try {
       const [entry] = await entries(reader);
       let rawReads = 0;
-      // The first two RAW reads fill the undrained pipeline; a later read is
-      // held, and a nested stream would issue one as an unowned prefetch.
       reads.mockImplementation((async (
         ...args: Parameters<typeof nativeRead>
       ) => {
@@ -670,7 +657,6 @@ it.each([
       }) as typeof admitted.handle.read);
       stream = await reader.open(entry!, controller.signal);
       for (let tick = 0; tick < 8; tick += 1) await setImmediate();
-      // How many descriptor reads were still running when the stream closed.
       const runningAtClose = new Promise<number>((resolve) => {
         stream!.once("close", () => resolve(inFlight));
       });

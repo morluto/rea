@@ -40,7 +40,6 @@ const hexRecordRegions = (
   }),
 });
 
-/** Decode Intel HEX or S-record text into address-contiguous region entries. */
 export class HexRecordArtifactReader extends DecodedRegionArtifactReader<HexRecordImage> {
   constructor(
     path: string,

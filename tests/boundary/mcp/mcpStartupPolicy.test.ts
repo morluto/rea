@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { readFile, watch } from "node:fs/promises";
-import { performance } from "node:perf_hooks";
 import { join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
+import { PassThrough } from "node:stream";
+
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -111,6 +114,52 @@ const probePolicy = (
   });
 };
 
+it("preserves a split UTF-8 path in module profiles and startup failures", async () => {
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  let repeatDiagnostic = true;
+  const start = StdioClientTransport.prototype.start;
+  const transportStart = vi
+    .spyOn(StdioClientTransport.prototype, "start")
+    .mockImplementation(function (this: StdioClientTransport) {
+      const stderr = this.stderr;
+      if (!(stderr instanceof PassThrough)) {
+        throw new Error("Expected the startup probe's piped stderr");
+      }
+      // Supply two distinct data events before the real MCP child starts.
+      stderr.write(diagnostic.subarray(0, split));
+      stderr.write(diagnostic.subarray(split));
+      if (repeatDiagnostic) stderr.write(diagnostic);
+      return start.call(this);
+    });
+
+  try {
+    const profile = await profileMcpModuleLoading({
+      command: process.execPath,
+      args: [probeChild],
+      environment: { ...process.env, REA_MCP_PROBE_MODE: "serve" },
+      policy: probePolicy(),
+      packageName: "fixture-package",
+    });
+    expect(profile.unique_package_modules).toBe(1);
+    expect(profile.truncated).toBe(false);
+
+    repeatDiagnostic = false;
+    await expect(
+      measureMcpStartup({
+        command: process.execPath,
+        args: [probeChild],
+        environment: { ...process.env, REA_MCP_PROBE_MODE: "fail" },
+        policy: probePolicy(),
+      }),
+    ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
+  } finally {
+    transportStart.mockRestore();
+  }
+});
+
 describe("packaged MCP startup probe failures", () => {
   it("names the initialize budget when that phase times out", async () => {
     const budgetMs = 200;
@@ -213,9 +262,6 @@ describe("packaged MCP startup probe failures", () => {
   });
 });
 
-// The pending phase's own budget is the largest Node can schedule, longer
-// than any test deadline, so only the first-catalog budget can end the wait
-// before the test's deadline does.
 describe("packaged MCP first-catalog budget while a phase is pending", () => {
   it.each([
     [
@@ -309,4 +355,45 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
     expect(measurement.process_started_to_tools_list_ms).toBeGreaterThan(0);
     expect(measurement.process_started_to_tools_list_ms).toBeLessThan(30_000);
   });
+});
+
+it("keeps complete diagnostic lines in a chunk larger than the line budget", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    "ESM 1: Storing file:///opt/node_modules/rea-agents/main.js\n" +
+      "x".repeat(2 * 1024 * 1024) +
+      "\nESM 2: file:///dep.js",
+  );
+  const first = collector.result();
+  expect(first).toMatchObject({
+    unique_file_modules: 2,
+    unique_package_modules: 1,
+    debug_lines: 2,
+    truncated: false,
+  });
+  expect(collector.result()).toEqual(first);
+});
+
+it("discards the rest of an oversized UTF-8 diagnostic before resuming", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append("界".repeat(700000));
+  collector.append("file:///discarded.js\nESM 2: file:///kept.js\n");
+  expect(collector.result()).toMatchObject({
+    unique_file_modules: 1,
+    debug_lines: 1,
+    truncated: true,
+  });
+});
+
+it("does not report lost modules for a repeat at the unique URL limit", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    Array.from({ length: 10000 }, (_, index) => `file:///${index}.js\n`).join(
+      "",
+    ),
+  );
+  collector.append("file:///0.js\n");
+  expect(collector.result().truncated).toBe(false);
+  collector.append("file:///new.js\n");
+  expect(collector.result().truncated).toBe(true);
 });

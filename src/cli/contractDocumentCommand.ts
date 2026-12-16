@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -27,7 +27,6 @@ import {
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 
-/** What a JSON-document command's handler receives besides the document. */
 export interface ContractDocumentContext<
   CliOptions extends Readonly<Record<string, unknown>> = Readonly<
     Record<string, unknown>
@@ -35,46 +34,17 @@ export interface ContractDocumentContext<
   Parsed = unknown,
 > {
   readonly signal: AbortSignal;
-  /** The contract name, which is the canonical operation. */
   readonly operation: string;
-  /** The document as decoded, before its caller paths were resolved. */
   readonly spelled: unknown;
-  /** A document is never parsed at admission; see `parseWholeInput`. */
   readonly parsed: undefined;
-  /**
-   * The contract's parse of the document, with caller paths resolved, as
-   * the whole contract input, or its refusal (issues name the caller's
-   * spelling). It parses on first call and reuses the result, so a handler
-   * whose document is not the whole input never parses it here. Read it
-   * through `admittedContractInput`.
-   */
   readonly parseWholeInput: () => Result<Parsed, AnalysisInputError>;
-  /**
-   * The document's transport frame as `--schema` advertises it. A handler
-   * that reads other inputs first, such as an Evidence bundle, admits the
-   * document with it beforehand; Evidence carriers stay with their owner.
-   */
   readonly frame: z.ZodType;
-  /** The admitted delivery, for a projection with `evidenceDelivery`. */
   readonly delivery: CliEvidenceDeliveryChoice | undefined;
-  /** The projection's CLI-only options, whose effect the handler owns. */
   readonly cliOptions: CliOptions;
-  /**
-   * The session target as the caller spelled it, for a projection with
-   * `sessionTarget`; undefined otherwise.
-   */
   readonly sessionTarget: string | undefined;
-  /**
-   * The session target's opening fields the caller selected, in the opening
-   * contract's spelling; empty without `sessionTarget.open`.
-   */
   readonly opening: Readonly<Record<string, unknown>>;
 }
 
-/**
- * A document field the projection omits or takes as an option is refused
- * with its reason rather than passed to an owner that would act on it.
- */
 const refusedDocumentFieldError = (
   operation: string,
   refusals: Readonly<Record<string, string>>,
@@ -93,11 +63,6 @@ const refusedDocumentFieldError = (
     : analysisInputErrorFromIssues(operation, issues, document);
 };
 
-/**
- * Register one CLI command whose whole contract input is one JSON document.
- * The handler receives the decoded document with its caller paths made
- * absolute, and admits it with the contract's owner.
- */
 export const registerContractDocumentCommand = <
   Contract extends DocumentContract,
   Value,
@@ -150,8 +115,7 @@ export const registerContractDocumentCommand = <
         readonly options: Readonly<Record<string, unknown>>;
       }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, description.command, async () => {
-            // Delivery options are checked before the document is read.
+          logProjected(logger, description.command, async () => {
             const delivery = description.admitDelivery(values);
             if (!delivery.ok) return projectAnalysisError(delivery.error);
             const opening =
@@ -168,8 +132,6 @@ export const registerContractDocumentCommand = <
               signal,
             );
             if (!decoded.ok) return decoded.error;
-            // A document that is not an object has no fields to refuse; the
-            // contract refuses it.
             const refused =
               typeof decoded.value === "object" && decoded.value !== null
                 ? refusedDocumentFieldError(
