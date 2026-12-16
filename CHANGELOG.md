@@ -78,8 +78,6 @@
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
-- Preserve complete Android vbmeta coverage for verified NUL padding. Report unexplained or unexamined trailing bytes with their count and starting offset while retaining parsed descriptors and stored children.
-
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
 - Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
@@ -105,6 +103,8 @@
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 
 - Report KTX2 gaps and overlapping regions as unknown coverage while preserving the listed regions and recognizing verified alignment padding. [#19867](https://github.com/morluto/rea/pull/19867). Thanks @PCTEJA.
+
+- Preserve complete Android vbmeta coverage for verified NUL padding. Report unexplained or unexamined trailing bytes with their count and starting offset while retaining parsed descriptors and stored children. Thanks @Plastic-time.
 
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
