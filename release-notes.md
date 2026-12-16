@@ -81,6 +81,7 @@
 * **firmware:** recover load base and symbols from leftover ELF dynamic tables ([#17026](https://github.com/morluto/rea/issues/17026)) ([55b7c38](https://github.com/morluto/rea/commit/55b7c382cee276b9c30081620eea5e37f4247e20))
 * **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **ghidra:** add a pre-analysis script that sets analyzer sub-options ([e493bf1](https://github.com/morluto/rea/commit/e493bf1a87674aa5e3b7fa23980f3a9f76d0a2df))
+* **ghidra:** admit recordless MIPS32 Release 1 soft-float relocatables ([#19544](https://github.com/morluto/rea/issues/19544)) ([697a12b](https://github.com/morluto/rea/commit/697a12bd9a4966c91ce6147858148ccb09781487))
 * **ghidra:** assign Ghidra's __call0 prototype to call0 Xtensa ELF ([#16940](https://github.com/morluto/rea/issues/16940)) ([1224558](https://github.com/morluto/rea/commit/12245587f2e1ec37f79e1bf9e646fc03bbe27cfd))
 * **ghidra:** set Ghidra analyzer sub-options with REA_GHIDRA_ANALYZER_OPTIONS ([89a2063](https://github.com/morluto/rea/commit/89a2063950d7f15ee7925c8f938c8f9fe36e8265)), refs [#18239](https://github.com/morluto/rea/issues/18239)
 * **ghidra:** use GNU floating-point ABI attributes for recordless MIPS32 o32 ([#18760](https://github.com/morluto/rea/issues/18760)) ([b5d4402](https://github.com/morluto/rea/commit/b5d44023294f135540c5c4028af2d5cb6681567e))
