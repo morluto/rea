@@ -652,3 +652,40 @@ it.each(["before admission", "while pending"])(
     }
   },
 );
+
+it("does not cancel a later snapshot when an earlier caller aborts", async () => {
+  const controller = new AbortController();
+  const { handle: _handle, ...identity } = admittedFile;
+  const copied = {
+    sha256: "a".repeat(64),
+    source: identity,
+    snapshot: identity,
+  };
+  const nextCopy = Promise.withResolvers<typeof copied>();
+  nativeCall.mockImplementation(
+    (operation: string, args: readonly unknown[]) => {
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_snapshot")
+        return args[2] === "first.bin" ? copied : nextCopy.promise;
+      if (operation === "runtime_snapshot_cancel")
+        nextCopy.reject(nativeFailure(995));
+      return null;
+    },
+  );
+  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+  try {
+    await expect(
+      runtime.snapshot("C:\\target.bin", "first.bin", controller.signal),
+    ).resolves.toEqual(copied);
+    const pending = runtime.snapshot("C:\\target.bin", "second.bin");
+    controller.abort(null);
+    nextCopy.resolve(copied);
+    await expect(pending).resolves.toEqual(copied);
+    expect(nativeCall).not.toHaveBeenCalledWith("runtime_snapshot_cancel", [
+      observation.handle,
+    ]);
+  } finally {
+    nextCopy.resolve(copied);
+    await runtime.close();
+  }
+});
