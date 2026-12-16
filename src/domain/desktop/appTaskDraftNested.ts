@@ -16,7 +16,11 @@ import {
 } from "./attributeRank.js";
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { spellCondition } from "./viewSelector.js";
-import { checkFits, type AddedContext } from "./appTaskDraftAdded.js";
+import {
+  checkFits,
+  likeMembers,
+  type AddedContext,
+} from "./appTaskDraftAdded.js";
 
 type Element = Record<string, JsonValue> & {
   name: string;
@@ -24,41 +28,32 @@ type Element = Record<string, JsonValue> & {
   children: JsonValue[];
 };
 
-/** Checks of the records nested in one element added whole, and of one record's attributes. */
 const MAX_NESTED_CHECKS = 6;
 const MAX_PER_RECORD = 3;
 
-/** Whether an element is a record of attributes alone, as KMyMoney's `<SPLIT value="-1749/20" account="A000001" …/>`: no element or text of its own. */
-const attributesOnly = (item: JsonValue): item is Element =>
-  isXmlElement(item) &&
-  Object.keys(item.attributes).length > 0 &&
-  item.children.every(
-    (child) => typeof child === "string" && child.trim() === "",
-  );
-
-/** The records of attributes alone among an element's children, when they are all one tag; empty otherwise. */
 const recordsIn = (element: JsonValue | undefined): Element[] => {
-  const items = isXmlElement(element)
-    ? element.children.filter(isXmlElement)
-    : [];
-  const records = items.filter(attributesOnly);
-  return records.length === items.length &&
-    records.every((record) => record.name === records[0]?.name)
-    ? records
-    : [];
+  if (!isXmlElement(element)) return [];
+  const records: Element[] = [];
+  for (const child of element.children) {
+    if (!isXmlElement(child)) continue;
+    if (
+      (records[0] !== undefined && child.name !== records[0].name) ||
+      Object.keys(child.attributes).length === 0 ||
+      child.children.some(
+        (value) => typeof value !== "string" || value.trim() !== "",
+      )
+    )
+      return [];
+    records.push(child);
+  }
+  return records;
 };
 
-/** A list of records of attributes alone in an element: the steps from it to the element holding them, none for its own or a child's tag for a child's, as a transaction's `<SPLITS>`, and the records. */
 interface RecordList {
   readonly steps: readonly string[];
   readonly records: readonly Element[];
 }
 
-/**
- * The lists of records of attributes alone an element holds: its own
- * children, or those of a child holding nothing else that its tag names
- * alone, as a KMyMoney `<TRANSACTION>` its `<SPLITS>` of `<SPLIT>`.
- */
 export const recordListsOf = (element: JsonValue): RecordList[] => {
   const own = recordsIn(element);
   if (own.length > 0) return [{ steps: [], records: own }];
@@ -68,10 +63,9 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   const tags = new Map<string, number>();
   for (const { name } of children) tags.set(name, (tags.get(name) ?? 0) + 1);
   return children.flatMap((child) => {
+    if (tags.get(child.name) !== 1 || /[=[\]]/u.test(child.name)) return [];
     const records = recordsIn(child);
-    return records.length > 0 &&
-      tags.get(child.name) === 1 &&
-      !/[=[\]]/u.test(child.name)
+    return records.length > 0
       ? [
           {
             steps: ["children", escapeJsonPointerToken(`[name=${child.name}]`)],
@@ -82,7 +76,6 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   });
 };
 
-/** The records at a list's steps in each like sibling of an element, as the splits of the transactions already in the book. */
 const cousinsOf = (
   likes: readonly JsonValue[],
   steps: readonly string[],
@@ -96,7 +89,6 @@ const cousinsOf = (
     ).filter((record) => record.name === tag),
   );
 
-/** Whether a value a selector can carry and that names something across saves. */
 const selectable = (key: string, value: JsonValue | undefined) =>
   typeof value === "string" &&
   value !== "" &&
@@ -106,13 +98,6 @@ const selectable = (key: string, value: JsonValue | undefined) =>
   !isPlaceholder(value) &&
   !isVolatileValue(value, isBookkeepingName(key));
 
-/**
- * The selector naming a nested record alone among its list's: an
- * identifier first, unless it is one the app generates or numbers anew in
- * each record holding such a list, as KMyMoney's `S0001` in every
- * transaction; then the best ranked attribute short of a coordinate or an
- * amount, as a split's `[@account=A000001]`.
- */
 const recordKey = (
   record: Element,
   records: readonly Element[],
@@ -150,14 +135,6 @@ const recordKey = (
       };
 };
 
-/**
- * The keys of a record checked one by one: those whose values vary among
- * the like records, its list's and those under the element's like siblings,
- * as a split's `value` and `payee`, but not its `memo` or `price` that every
- * split holds alike, nor one each like record holds equal to an earlier one,
- * as `shares` repeats `value`; never its selector's, an identifier, a time,
- * a volatile value, view state or an id the app renumbers.
- */
 const checkedKeys = (
   record: Element,
   likes: readonly Element[],
@@ -187,37 +164,19 @@ const checkedKeys = (
   return keys;
 };
 
-/** What checks of nested records read: the file, the end, and whether a pointer names its value without a step by position. */
 export interface NestedContext extends Pick<AddedContext, "chars" | "long"> {
   readonly file: string;
   readonly final: JsonValue | null;
   readonly named: (pointer: string) => boolean;
 }
 
-/**
- * A `value_equals` per attribute of each record of attributes alone nested
- * in an element added whole to a list, as each split of a KMyMoney
- * transaction holds its amount, account and payee, which the element's own
- * attributes and text leave out: the record named by `recordKey`, its
- * attributes by `checkedKeys`, at most six in all. Each fails at the seed,
- * which lacks the element. Empty for an element with no like sibling, as no
- * record then tells what varies.
- */
 export const nestedRecordChecks = (
   context: NestedContext,
   pointer: string,
   element: JsonValue,
 ): DesktopTaskCheckInput[] => {
   if (!isXmlElement(element)) return [];
-  const list = resolvePointer(
-    context.final,
-    pointer.replace(/\/[^/]+$/u, ""),
-    "xml",
-  );
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(context.final, pointer, element.name, element);
   if (likes.length === 0) return [];
   return (
     recordListsOf(element)
@@ -227,28 +186,26 @@ export const nestedRecordChecks = (
           const key = recordKey(record, records, cousins, context.chars);
           if (key === undefined) return [];
           const at = [pointer, ...steps, "children", key.segment].join("/");
-          return (
-            checkedKeys(record, [...records, ...cousins], key.key)
-              .filter((name) => {
-                const value = record.attributes[name];
-                return (
-                  typeof value === "string" &&
-                  checkFits(
-                    context,
-                    `${at}/attributes/${escapeJsonPointerToken(name)}`,
-                    value,
-                  )
-                );
-              })
-              // generation-cap: suggested checks per nested record
-              .slice(0, MAX_PER_RECORD)
-              .flatMap((name) => {
-                const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
-                const value = record.attributes[name];
-                return context.named(field) && typeof value === "string"
-                  ? [valueEqualsCheck(context.file, field, value)]
-                  : [];
-              })
+          const selected: { field: string; value: string }[] = [];
+          for (const name of checkedKeys(
+            record,
+            [...records, ...cousins],
+            key.key,
+          )) {
+            const value = record.attributes[name];
+            if (typeof value !== "string") continue;
+            const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
+            // generation-cap: suggested checks per nested record
+            if (
+              checkFits(context, field, value) &&
+              selected.length < MAX_PER_RECORD
+            )
+              selected.push({ field, value });
+          }
+          return selected.flatMap(({ field, value }) =>
+            context.named(field)
+              ? [valueEqualsCheck(context.file, field, value)]
+              : [],
           );
         });
       })

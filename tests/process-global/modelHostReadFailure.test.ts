@@ -87,8 +87,6 @@ mcpTest.for(["gguf", "safetensors"] as const)(
           { code },
         );
         const { error } = parseMcpToolError(await call());
-        // Descriptor pressure is occupied host capacity: the unchanged call
-        // succeeds once it clears, as the accepted retry below shows.
         expect(error).toMatchObject(
           code === "EMFILE"
             ? {
@@ -118,7 +116,6 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         fault.stage = "";
         expect((await call()).isError).not.toBe(true);
       }
-      // Errors about the selected path itself remain target refusals.
       for (const code of [
         "ENOENT",
         "ENOTDIR",
@@ -132,8 +129,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         fault.cause = Object.assign(new Error(`controlled ${code}`), { code });
         const { error } = parseMcpToolError(await call());
         expect(error, code).toMatchObject({
-          code: "target_unavailable",
-          category: "unavailable",
+          code: "invalid_request",
+          category: "invalid_input",
         });
       }
       fault.stage = "";
@@ -141,8 +138,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         await call(join(root, `missing.${format}`)),
       );
       expect(error).toMatchObject({
-        code: "target_unavailable",
-        category: "unavailable",
+        code: "invalid_request",
+        category: "invalid_input",
       });
     } finally {
       await provider.close();

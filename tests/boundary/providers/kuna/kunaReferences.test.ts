@@ -440,7 +440,6 @@ it("stops an abandoned graph and allows retry on the same session", async () => 
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
-    // Cancellation stopped the hung graph child, not only its waiter.
     await expect.poll(() => processHasStopped(graph.pid)).toBe(true);
     await setFakeKunaBehavior(kuna, { functions: FUNCTIONS });
     expect(

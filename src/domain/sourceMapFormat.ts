@@ -6,6 +6,7 @@ import {
   type SourceMapLimits,
 } from "./sourceMapLimits.js";
 import {
+  decodeLimit,
   malformedInput,
   ParseFailureError,
   type ParseFailure,
@@ -71,7 +72,6 @@ interface PartialStructure {
   ) => void;
 }
 
-/** Aggregate structural work shared by maps in one selected inspection. */
 export interface SourceMapStructureBudget {
   records: number;
 }
@@ -83,26 +83,24 @@ export interface SourceMapStructureOptions {
   readonly check?: () => void;
 }
 
-/** The ParseFailure format of source maps and their indexed sections. */
 export const SOURCE_MAP_FORMAT = "source-map";
 
-/** The ParseFailure field of embedded mappings that cross a section boundary. */
+const malformedSourceMap = (detail: string) =>
+  malformedInput(SOURCE_MAP_FORMAT, detail);
+
 const SECTION_BOUNDARY = "section-boundary";
 
-/** A source-map decoder failure; any other cause is not one. */
 export const isSourceMapFailure = (
   cause: unknown,
 ): cause is ParseFailureError =>
   cause instanceof ParseFailureError &&
   cause.failure.format === SOURCE_MAP_FORMAT;
 
-/** A caller-selectable source-map allowance refused the input. */
 export const isSourceMapLimit = (
   cause: unknown,
 ): cause is ParseFailureError<"limit"> =>
   isSourceMapFailure(cause) && cause.failure.kind === "limit";
 
-/** Embedded mappings overlap the following section; its message is public. */
 export const isSourceMapSectionOverlap = (
   cause: unknown,
 ): cause is ParseFailureError<"malformed"> =>
@@ -113,35 +111,28 @@ export const sourceMapSectionOverlap = (
 ): ParseFailureError<"malformed"> =>
   malformedInput(SOURCE_MAP_FORMAT, detail, { field: SECTION_BOUNDARY });
 
-/** The selected allowance `name` stopped decoding; the detail names its recovery. */
 export const sourceMapLimitFailure = (
   summary: string,
   name: keyof SourceMapLimitSelection,
   maximum: number,
-): ParseFailureError<"limit"> =>
-  new ParseFailureError({
-    kind: "limit",
-    format: SOURCE_MAP_FORMAT,
-    detail: `${summary} ${sourceMapLimitRecovery(name, maximum)}`,
-    limit: { name, maximum },
-  });
+): ParseFailureError<"limit"> => {
+  const detail = `${summary} ${sourceMapLimitRecovery(name, maximum)}`;
+  return decodeLimit(SOURCE_MAP_FORMAT, detail, { name, maximum });
+};
 
-/** Report schema rejection through the one failure type consumers classify. */
 const parseStructure = <Schema extends z.ZodType>(
   schema: Schema,
   value: unknown,
 ): z.output<Schema> => {
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
-  throw malformedInput(SOURCE_MAP_FORMAT, parsed.error.message);
+  throw malformedSourceMap(parsed.error.message);
 };
 
-/** Raw declaration identity, separate from flattened engine URL identity. */
 export interface SourceMapSourceDeclaration extends LocalSourceMapDeclaration {
   readonly ignored: boolean;
 }
 
-/** Validated leaf with absolute first-line offsets and its enclosing section boundary. */
 export interface SourceMapLeaf {
   readonly map: z.output<typeof leafSchema>;
   readonly codecMap: EncodedSourceMapXInput;
@@ -203,7 +194,6 @@ const consumeRecords = (
   budget.records += count;
 };
 
-/** Keep format failures as partial facts only when the selected reader supports them. */
 const recoverStructure = <Value>(
   read: () => Value,
   path: readonly number[],
@@ -258,8 +248,7 @@ const addSections = ({
     const path = [...node.path, index];
     const offset = offsets[index] ?? null;
     if (offset !== null && previous !== null && compare(offset, previous) < 0) {
-      const failure = malformedInput(
-        SOURCE_MAP_FORMAT,
+      const failure = malformedSourceMap(
         "Indexed section offsets must be in nondecreasing order.",
       );
       if (partial === undefined) throw failure;
@@ -278,19 +267,14 @@ const addSections = ({
       partial.external({ section_path: path, url: classification.url });
     } else if (classification.kind === "invalid") {
       if (partial === undefined)
-        throw malformedInput(
-          SOURCE_MAP_FORMAT,
+        throw malformedSourceMap(
           `${classification.reason} Section path: ${JSON.stringify(path)}.`,
         );
-      partial.invalid(
-        path,
-        malformedInput(SOURCE_MAP_FORMAT, classification.reason).failure,
-      );
+      partial.invalid(path, malformedSourceMap(classification.reason).failure);
     }
     maps.push(classification.kind === "embedded" ? classification.map : null);
   }
 
-  // Validate section syntax and ownership before applying generated-row limits.
   let nextOffset: Offset | null = null;
   for (let index = maps.length - 1; index >= 0; index -= 1) {
     if ((index & 255) === 0) options.check?.();
@@ -331,18 +315,15 @@ const inspectMappingLayout = (
   let digits = 0;
   const finish = (requiresSegment: boolean): void => {
     if (requiresSegment && !inSegment)
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map mappings contain an empty mapping segment.",
       );
     if (continued)
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map VLQ ends with an unfinished continuation.",
       );
     if (inSegment && ![1, 4, 5].includes(components))
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map segment requires one, four or five VLQ components.",
       );
   };
@@ -362,8 +343,7 @@ const inspectMappingLayout = (
         (digits === 7 && !/[A-Dg-j]/u.test(character)) ||
         (digits > 7 && character !== "A" && character !== "g")
       )
-        throw malformedInput(
-          SOURCE_MAP_FORMAT,
+        throw malformedSourceMap(
           "Source-map VLQ exceeds the format's 32-bit quantity representation.",
         );
       if (!inSegment) segments += 1;
@@ -418,7 +398,6 @@ const inspectLeaf = (
   return { map, lines };
 };
 
-/** Shared bounded walk. Only position-based consumers require offsets for every leaf. */
 const walkSourceMapStructure = (
   value: RawMap,
   options: SourceMapStructureOptions,
@@ -446,7 +425,7 @@ const walkSourceMapStructure = (
     }
     const sections = classifySourceMapSections(node.value);
     if (sections.kind === "invalid") {
-      const failure = malformedInput(SOURCE_MAP_FORMAT, sections.reason);
+      const failure = malformedSourceMap(sections.reason);
       if (partial === undefined) throw failure;
       partial.invalid(node.path, failure.failure);
     } else if (sections.kind === "indexed") {
@@ -476,8 +455,6 @@ const walkSourceMapStructure = (
         partial.leaf(node, failure.failure);
         continue;
       }
-      // A valid leaf can exceed the positioned row allowance without losing
-      // its bounded source declarations.
       if (
         node.offset !== null &&
         node.offset.line + admitted.lines > limits.decodedRows
@@ -496,26 +473,27 @@ const walkSourceMapStructure = (
   }
 };
 
-const observeSourceDeclarations = (
+const appendSourceDeclarations = (
   path: readonly number[],
   map: z.output<typeof leafSchema>,
-  observe: (declaration: SourceMapSourceDeclaration) => void,
+  declarations: SourceMapSourceDeclaration[] | LocalSourceMapDeclaration[],
 ): void => {
   const ignoredSources = new Set(
     map.ignoreList ?? map.x_google_ignoreList ?? [],
   );
-  for (const [sourceIndex, source] of map.sources.entries())
-    observe({
+  for (const [sourceIndex, source] of map.sources.entries()) {
+    const declaration: SourceMapSourceDeclaration = {
       sectionPath: path,
       sourceIndex,
       source,
       root: map.sourceRoot ?? null,
       content: map.sourcesContent?.[sourceIndex] ?? null,
       ignored: ignoredSources.has(sourceIndex),
-    });
+    };
+    declarations.push(declaration);
+  }
 };
 
-/** Validate structure before allocation, retaining raw declarations and section boundaries. */
 export const inspectSourceMap = (
   text: string,
   options: SourceMapStructureOptions = {},
@@ -525,7 +503,6 @@ export const inspectSourceMap = (
   return inspectSourceMapValue(value, options);
 };
 
-/** Return validated leaves when a consumer needs decoded rows after preflight. */
 export const inspectSourceMapValue = (
   value: unknown,
   options: SourceMapStructureOptions = {},
@@ -551,9 +528,7 @@ export const inspectSourceMapValue = (
       stop: node.stop,
     });
     if (options.profile !== "browser-collection")
-      observeSourceDeclarations(node.path, leaf, (declaration) =>
-        declarations.push(declaration),
-      );
+      appendSourceDeclarations(node.path, leaf, declarations);
   });
   return {
     format: root.sections === undefined ? "regular" : "indexed",
@@ -637,7 +612,6 @@ interface LocalSourceMapFacts {
   readonly invalid_sections: readonly InvalidSourceMapSection[];
 }
 
-/** Read only local source declarations. Missing or invalid generated coordinates stay unresolved. */
 export const inspectLocalSourceMapDeclarations = (
   text: string,
   options: Pick<SourceMapStructureOptions, "limits" | "check"> = {},
@@ -669,10 +643,7 @@ export const inspectLocalSourceMapDeclarations = (
   walkSourceMapStructure(
     value,
     options,
-    (node, map) =>
-      observeSourceDeclarations(node.path, map, (declaration) =>
-        declarations.push(declaration),
-      ),
+    (node, map) => appendSourceDeclarations(node.path, map, declarations),
     {
       invalid: (path, failure) =>
         invalid.push({
@@ -703,7 +674,6 @@ export const inspectLocalSourceMapDeclarations = (
   };
 };
 
-/** Recover observed source content without treating incomplete maps as absent. */
 export const inspectSourceMapSourceContent = (
   text: string,
   options: Pick<SourceMapStructureOptions, "limits" | "check"> & {
@@ -734,26 +704,21 @@ export const inspectSourceMapSourceContent = (
   }
   const hasObservedContent =
     options.hasObservedContent ?? ((content: string) => content.length > 0);
-  const hasContent = (
-    inspection: ReturnType<typeof inspectSourceMapValue>,
-  ): boolean =>
-    inspection.declarations.some(
-      (declaration) =>
-        declaration.content !== null && hasObservedContent(declaration.content),
-    );
+  const hasContent = (content: string | null | undefined): boolean =>
+    content != null && hasObservedContent(content);
   try {
+    const { declarations } = inspectSourceMapValue(value, options);
     return {
-      embedded: hasContent(inspectSourceMapValue(value, options)),
+      embedded: declarations.some(({ content }) => hasContent(content)),
       complete: true,
     };
   } catch (failure) {
     if (!isSourceMapFailure(failure)) throw failure;
     let embedded = false;
     const observe = (leaf: z.output<typeof leafSchema>): void => {
-      embedded ||= leaf.sources.some((_source, index) => {
-        const content = leaf.sourcesContent?.[index];
-        return content != null && hasObservedContent(content);
-      });
+      embedded ||= leaf.sources.some((_source, index) =>
+        hasContent(leaf.sourcesContent?.[index]),
+      );
     };
     if (isVersion3Map(value))
       walkSourceMapStructure(value, options, (_node, leaf) => observe(leaf), {

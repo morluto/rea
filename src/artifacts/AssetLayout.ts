@@ -15,20 +15,33 @@ export interface AssetLayout<Metadata, Region extends AssetRegion<string>> {
   readonly metadata: Metadata;
   readonly regions: readonly Region[];
   readonly limitations: readonly string[];
-  /** A consistent extent can still contain regions that were not examined. */
   readonly regionsExamined: "complete" | "unknown";
 }
 
 export type AssetExtent = "consistent" | "truncated" | "trailing-bytes";
 
-/** Positional reads return at most the bytes remaining in the admitted file. */
+export const assetLayoutEntries = <
+  Metadata extends { readonly extent_check: AssetExtent },
+  Region extends AssetRegion<string>,
+  Entry,
+>(
+  layout: AssetLayout<Metadata, Region>,
+  entryFor: (region: Region) => Entry,
+) => ({
+  entries: layout.regions.map(entryFor),
+  coverage: {
+    status:
+      layout.metadata.extent_check === "consistent" &&
+      layout.regionsExamined === "complete"
+        ? ("complete" as const)
+        : ("unknown" as const),
+    limitations: [...layout.limitations],
+  },
+  formatMetadata: layout.metadata,
+});
+
 export type AssetRead = (offset: number, length: number) => Promise<Buffer>;
 
-/**
- * Keep regions that fit the file and name each one that does not. A region
- * past the end is dropped, never clipped, so a listed region always holds
- * exactly its declared bytes.
- */
 export const fitRegions = <Region extends AssetRegion<string>>(
   format: string,
   regions: readonly Region[],

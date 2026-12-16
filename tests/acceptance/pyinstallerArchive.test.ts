@@ -10,6 +10,7 @@ import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
@@ -129,15 +130,10 @@ const namespacePathCollision = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 309,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
+        }),
         {
           name: "PYZ.pyz/ns",
           typeCode: "x",
@@ -169,7 +165,6 @@ cliTest(
       parseEvidence(JSON.parse(result.stdout)).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    // The archive has no package reader; its ELF carrier keeps its readers.
     expectCarrierProbes(inspection.next_probes, "elf");
     const inventory = inspection.substeps[0]?.evidence.normalized_result;
     expect(inventory?.manifest.root_format).toBe("pyinstaller");
@@ -250,7 +245,6 @@ cliTest(
       scope: "container-entries",
       status: "complete",
     });
-    // The reconstructed header belongs to the file it describes.
     expect(
       extracted.artifacts.find(
         ({ relative_path }) => relative_path === "PYZ.pyz/app.pyc",
@@ -313,18 +307,13 @@ cliTest(
         pythonVersion: 309,
         members: [
           { name: storedName, typeCode: "x", payload: stored, compress: false },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                { name: dataKey, typeCode: 2, body: icon },
-                { name: "pkg.mod", typeCode: 0, body: module },
-              ],
-            }),
-            compress: false,
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              { name: dataKey, typeCode: 2, body: icon },
+              { name: "pkg.mod", typeCode: 0, body: module },
+            ],
+          }),
         ],
       }),
     );

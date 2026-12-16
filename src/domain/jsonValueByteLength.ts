@@ -1,20 +1,21 @@
 import type { JsonValue } from "./jsonValue.js";
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 
-/**
- * UTF-8 JSON size of producer-owned JSON, without allocating its serialization.
- * Above budget, the result only establishes that the value exceeds that budget.
- */
-export const jsonValueByteLength = (
-  value: JsonValue,
-  budget = Number.POSITIVE_INFINITY,
-): number => {
+const rememberedByteLengths = new WeakMap<object, number>();
+
+export const rememberJsonValueByteLength = (
+  frozenRoot: object,
+  bytes: number,
+): void => {
+  rememberedByteLengths.set(frozenRoot, bytes);
+};
+
+const measureJsonValueBytes = (value: JsonValue, budget: number): number => {
   if (typeof value === "string") return jsonStringByteLength(value, budget);
   if (Array.isArray(value)) {
     let bytes = 2 + Math.max(0, value.length - 1);
-    for (const child of value) {
-      if (bytes > budget) break;
-      bytes += jsonValueByteLength(child, budget - bytes);
+    for (let index = 0; index < value.length && bytes <= budget; index++) {
+      bytes += measureJsonValueBytes(value[index]!, budget - bytes);
     }
     return bytes;
   }
@@ -25,7 +26,7 @@ export const jsonValueByteLength = (
       if (bytes > budget) break;
       bytes += jsonStringByteLength(key, budget - bytes) + 1;
       if (bytes <= budget)
-        bytes += jsonValueByteLength(value[key]!, budget - bytes);
+        bytes += measureJsonValueBytes(value[key]!, budget - bytes);
     }
     return bytes;
   }
@@ -33,3 +34,11 @@ export const jsonValueByteLength = (
     ? 4
     : String(value).length;
 };
+
+export const jsonValueByteLength = (
+  value: JsonValue,
+  budget = Number.POSITIVE_INFINITY,
+): number =>
+  (typeof value === "object" && value !== null
+    ? rememberedByteLengths.get(value)
+    : undefined) ?? measureJsonValueBytes(value, budget);

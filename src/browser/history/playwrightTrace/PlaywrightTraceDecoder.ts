@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../../domain/appendToMapList.js";
 import type { StableRegularFileDescriptor } from "../../../filesystem/RegularFile.js";
 import type { PlaywrightTracePort } from "../../../ports/playwrightTrace/PlaywrightTracePort.js";
 import {
@@ -59,9 +60,7 @@ const readStreams = async (
       ...(signal === undefined ? {} : { signal }),
     });
     inventory.streams.push(stream);
-    const previous = profiles.get(member.path) ?? [];
-    previous.push(stream);
-    profiles.set(member.path, previous);
+    appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
     row.member.path.endsWith(".network"),
@@ -86,7 +85,6 @@ const readStreams = async (
   }
 };
 
-/** One invocation owns its verified identity and completed facts across finalization. */
 class TraceArchiveRead {
   inventory: TraceInventory | undefined;
   identity: FileSnapshotPartialObservation | undefined;
@@ -249,7 +247,6 @@ class TraceArchiveRead {
   }
 }
 
-/** Offline decoder; failed cleanup stays with the caller's shared scope. */
 export class PlaywrightTraceDecoder implements PlaywrightTracePort {
   #running = false;
   constructor(
@@ -274,7 +271,6 @@ export class PlaywrightTraceDecoder implements PlaywrightTracePort {
           { maximum_concurrent_trace_imports: 1 },
           {
             retryable: true,
-            // An occupied admission: the slot frees when the import ends.
             measuredExhaustion: true,
             remediationAction:
               "Wait for the active import to finish, then retry. Queries against retained Evidence do not need another import.",

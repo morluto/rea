@@ -14,6 +14,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
 import type { AndroidJniLibraries } from "./AndroidJniLibraries.js";
 import {
@@ -31,7 +32,6 @@ import {
   normalizeJadxText,
 } from "./JadxProtocol.js";
 
-/** The adapter consumes tool payloads, never provider RPC details outside this layer. */
 export interface JadxToolPort {
   listClasses(input: {
     readonly query: string;
@@ -52,7 +52,6 @@ type Engine = z.infer<
   typeof androidResultSchemas.inspect_android_package
 >["engine"];
 type ClassSummary = z.infer<typeof jadxClassSchema>;
-/** Session facts shared by every request, and the caller's optional mapping. */
 export interface JadxAnalysisContext {
   readonly loaded: z.infer<typeof jadxLoadSchema> | undefined;
   readonly engine: Engine;
@@ -79,7 +78,6 @@ const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
   });
 };
 
-/** Mapping lookups use the bridge's raw DEX identities, never display aliases. */
 const classQuery = (summary: ClassSummary): AndroidMappingQuery => ({
   kind: "class",
   name: summary.full_name,
@@ -114,7 +112,6 @@ const fieldQueries = (summary: ClassSummary): AndroidMappingQuery[] =>
     dex_type: field.dex_type,
   }));
 
-/** The optional mapping block; absent unless the caller selected a mapping. */
 const mappingOf = (
   mapping: AndroidMappingSource | undefined,
   queries: () => AndroidMappingQuery[],
@@ -150,26 +147,18 @@ const parsedClassSummary = (
   raw: JsonValue,
   request: ClassRequest,
 ): ClassSummary => {
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "reference_target" in raw
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      "External prototypes are not an APK class definition",
-    );
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof raw.error === "string"
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      `JADX class summary failed: ${raw.error}`,
-    );
+  if (isRecord(raw)) {
+    if ("reference_target" in raw)
+      throw new AnalysisOutputError(
+        request.operation,
+        "External prototypes are not an APK class definition",
+      );
+    if (typeof raw.error === "string")
+      throw new AnalysisOutputError(
+        request.operation,
+        `JADX class summary failed: ${raw.error}`,
+      );
+  }
   const summary = jadxClassSchema.safeParse(raw);
   if (!summary.success)
     throw new AnalysisOutputError(
@@ -225,12 +214,7 @@ const referenceSummary = async (
     method_name: request.input.method_name,
     reference_target: true,
   });
-  if (
-    raw === null ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    raw.reference_target !== "external"
-  )
+  if (!isRecord(raw) || raw.reference_target !== "external")
     return parsedClassSummary(raw, request);
   const parsed = jadxExternalReferenceSummarySchema.safeParse(raw);
   if (!parsed.success)
@@ -300,7 +284,6 @@ const searchClasses = async (
 ): Promise<JsonValue> => {
   const matchOffset = request.input.offset ?? 0;
   const matchLimit = request.input.limit;
-  // One match past the page proves whether another page follows.
   const stopAfter = matchOffset + matchLimit;
   const matches: string[] = [];
   const maximumPageSize = 4096;
@@ -381,7 +364,6 @@ const matchingMethods = (
   return candidates;
 };
 
-/** The method name matched several overloads and no overload_index chose one. */
 const ambiguousOverload = (
   request: AndroidRequest,
   candidates: ReturnType<typeof matchingMethods>,
@@ -476,7 +458,6 @@ const inspectMethod = async (
   });
 };
 
-/** Normalize only the selected analyst outcome and reject ambiguous engine selectors. */
 export const analyzeJadxRequest = async (
   tools: JadxToolPort,
   request: AndroidRequest,

@@ -32,10 +32,10 @@ import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
 import {
-  MINIMUM_RESPONSE_BYTES,
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -221,7 +221,6 @@ describe("MCP response budget recovery", () => {
           NODE_MAX_STRING_LENGTH,
         ),
       );
-      // A session's records do not exist in a new CLI process.
       expect(records.remediation.action).not.toContain("CLI");
     } finally {
       await Promise.all([client.close(), server.close(), session.close()]);
@@ -270,8 +269,6 @@ describe("large complete Evidence MCP delivery", () => {
         evidence,
       }),
     ).toBe(false);
-    // Pseudocode is target content, so the delivered result carries the
-    // untrusted provenance marker that the encoder must account for.
     expect(result._meta).toEqual({
       provenance: { untrusted_content: true, source: "analysis_target" },
     });
@@ -290,7 +287,6 @@ describe("large complete Evidence MCP delivery", () => {
 
 describe("oversized Evidence MCP retention", () => {
   it("reports a true escaped-wire overrun and keeps acknowledged evidence recoverable", async () => {
-    // Control characters expand once in structured JSON and again in the text mirror.
     const payload = "\u0000".repeat(
       Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 20),
     );
@@ -328,6 +324,37 @@ describe("oversized Evidence MCP retention", () => {
       STDIO_DEFAULT_MAX_BUFFER_SIZE,
     );
   });
+
+  it.each([
+    ["accesses", "armv7-m"],
+    ["arm_entries", "armv7-m"],
+    ["riscv_slots", "riscv"],
+    ["arm_ar_slots", "arm-a-r"],
+    ["avr_slots", "avr"],
+    ["m68k_entries", "m68k"],
+  ])(
+    "pages oversized firmware Evidence via %s (%s)",
+    (collection, architecture) => {
+      const mmio = collection === "accesses";
+      const operation = mmio
+        ? "inspect_firmware_mmio"
+        : "inspect_firmware_vector_table";
+      const kind = mmio ? "firmware-mmio" : "firmware-vector-table";
+      const evidence = createEvidence(unknownTarget("not-observed"), provider, {
+        operation,
+        parameters: {},
+        result: { architecture, fixture: "x".repeat(MINIMUM_RESPONSE_BYTES) },
+      });
+      const retained = createToolResultDelivery(
+        MINIMUM_RESPONSE_BYTES,
+      ).toEvidenceToolResult(evidence, toolContract(operation), ok("added"));
+      expect(retained.isError).toBe(true);
+      expect(retained.structuredContent).toHaveProperty(
+        "error.details.reported_limits.continuation.arguments.view",
+        { kind, collection, limit: 64, offset: 0 },
+      );
+    },
+  );
 
   it("does not claim retention without a recording acknowledgment", () => {
     const evidence = createEvidence(unknownTarget("not-observed"), provider, {

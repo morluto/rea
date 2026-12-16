@@ -21,7 +21,6 @@ import {
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 import { semanticPropertySlot } from "./JavaScriptSemanticGraphValueProjection.js";
 
-/** Project static object reads, writes, spreads, and destructuring. */
 export function* projectSemanticObjects(
   context: SemanticFlowProjectionContext,
 ): Generator<void, void> {
@@ -164,11 +163,7 @@ const addObjectOccurrence = (
       operation.propertyPath === null
         ? operation.kind
         : `${operation.kind}:${semanticPropertyPointer(operation.propertyPath)}`,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       operation_kind: operation.kind,
       property_path:

@@ -1,13 +1,7 @@
 import { aps2Relocations } from "../elfAndroidPacked.js";
 
-/**
- * Synthetic thin arm64 Mach-O holding the IL2CPP registration tables for the
- * metadata fixture: image names, code-generation modules, their method
- * pointer arrays and the CodeRegistration module count and array pointer.
- */
 export const FIXTURE_BINARY_BASE = 0x1_0000_0000n;
 
-/** Method addresses by metadata method index; ToString has no body. */
 export const FIXTURE_METHOD_ADDRESSES = [
   FIXTURE_BINARY_BASE + 0x200n,
   FIXTURE_BINARY_BASE + 0x210n,
@@ -17,75 +11,40 @@ export const FIXTURE_METHOD_ADDRESSES = [
 ] as const;
 
 export interface Il2cppBinaryFixtureOptions {
-  /** methodPointerCount written for Assembly-CSharp.dll; 3 matches the metadata. */
   readonly firstModuleCount?: number;
-  /** Exact module names, including names shared by different metadata images. */
   readonly imageNames?: readonly [string, string];
-  /** Write a second record that also matches Assembly-CSharp.dll. */
   readonly duplicateModule?: boolean;
-  /** Add an LC_DYLD_CHAINED_FIXUPS load command. */
   readonly chainedFixups?: boolean;
-  /** Omit the CodeRegistration module count and array pointer. */
   readonly codeRegistration?: boolean;
-  /** Write a second distinct CodeRegistration module count and array pair. */
   readonly duplicateCodeRegistration?: boolean;
-  /** Write a RIP-relative `lea rax, [module array]`, as an inlined build loads it. */
   readonly codeReference?: boolean;
-  /** Write `adrp x8, page; add x8, x8, #pageoff` at each file offset, loading the target offset. */
   readonly adrpAdd?: readonly (readonly [at: number, target: number])[];
-  /** 4 KiB pages in the Mach-O image; extra pages are zero, past every table. */
   readonly pages?: number;
-  /** Omit the MetadataRegistration type table. */
   readonly metadataRegistration?: boolean;
-  /** Write a second distinct MetadataRegistration candidate. */
   readonly duplicateMetadataRegistration?: boolean;
-  /** Byte written before each image name instead of NUL (MSVC pads with 0xFF). */
   readonly namePadding?: number;
-  /** Text written directly before mscorlib.dll, making it the tail of a longer name. */
   readonly namePrefix?: string;
-  /** Write generic method registration tables (see FIXTURE_GENERIC_INSTANCES). */
   readonly genericMethods?: GenericMethodFixtureOptions;
-  /** Split the file into two adjacent segments at this file offset. */
   readonly splitSegmentAt?: number;
-  /** TypeDefinitionIndex used by the fixture's generic instance. */
   readonly genericDefinitionTypeIndex?: number;
-  /** Native type-table indices serialized in its generic argument vector. */
   readonly genericArgumentTypeIndices?: readonly number[];
 }
 
 export interface GenericMethodFixtureOptions {
-  /** 16 writes the 27.1+ layout (genericAdjustorThunks); 12 the 27.0 layout. */
   readonly stride?: 12 | 16;
-  /** Omit CodeRegistration's generic fields, leaving no layout to agree. */
   readonly codeRegistration?: boolean;
-  /** methodIndex of row 0; 3 or more is past genericMethodPointersCount. */
   readonly firstPointerSlot?: number;
-  /** methodDefinitionIndex of method spec 0. */
   readonly firstSpecMethod?: number;
-  /** classIndexIndex of method spec 0; 2 or more is past genericInstsCount. */
   readonly firstSpecClass?: number;
-  /** methodIndexIndex of method spec 0; -1 (none) by default. */
   readonly firstSpecMethodInstance?: number;
-  /** Point row 2 at method spec 0 as well. */
   readonly duplicateSpec?: boolean;
-  /** Pointer written in slot 0 instead of a code address. */
   readonly firstSlot?: bigint;
-  /** Write genericMethodTableCount 0, as a build without generic instances. */
   readonly emptyTable?: boolean;
-  /** Place genericMethodPointers at the last 16 bytes, leaving slot 2 unmapped. */
   readonly unmappedLastSlot?: boolean;
-  /** Raw methodSpecs pointer written instead of the spec table address. */
   readonly methodSpecs?: bigint;
-  /** Raw genericMethodPointers pointer written instead of the slot array. */
   readonly genericMethodPointers?: bigint;
 }
 
-/**
- * Generic instances the fixture's genericMethodTable resolves to, by row:
- * a class instance of System.Größe, a method instance on a nested type whose
- * code is folded with metadata method 0, and a row without code. Row
- * position is the genericMethodTable index.
- */
 const code = (offset: bigint) => ({
   state: "code" as const,
   address: `0x${(FIXTURE_BINARY_BASE + offset).toString(16)}`,
@@ -114,7 +73,6 @@ export const FIXTURE_GENERIC_INSTANCES = [
   },
 ];
 
-/** Every fixture method returns type 0, an array of a generic instance. */
 export const FIXTURE_RETURN_TYPE_NAME = "System.Größe<int>[]";
 
 const SIZE = 0x1000;
@@ -148,7 +106,6 @@ export const createIl2cppBinaryFixture = (
   const address = (offset: number) => FIXTURE_BINARY_BASE + BigInt(offset);
   const chained = options.chainedFixups === true;
   const split = options.splitSegmentAt;
-  // LC_SEGMENT_64 records, read-execute; a split gives two adjacent ones.
   const segments: readonly [name: string, start: number, end: number][] =
     split === undefined
       ? [["__TEXT", 0, size]]
@@ -157,7 +114,6 @@ export const createIl2cppBinaryFixture = (
           ["__DATA", split, size],
         ];
   const commands = segments.length + (chained ? 1 : 0);
-  // Mach-O 64-bit header: arm64 dylib with its load commands.
   bytes.writeUInt32LE(0xfeedfacf, 0);
   bytes.writeUInt32LE(0x0100000c, 4);
   bytes.writeUInt32LE(6, 12);
@@ -176,7 +132,6 @@ export const createIl2cppBinaryFixture = (
     bytes.writeUInt32LE(5, at + 60);
   });
   if (chained) {
-    // linkedit_data_command pointing at an empty range.
     const at = 32 + segments.length * 72;
     bytes.writeUInt32LE(0x80000034, at);
     bytes.writeUInt32LE(16, at + 4);
@@ -191,7 +146,6 @@ export const createIl2cppBinaryFixture = (
     nameAt.push(cursor);
     cursor += bytes.write(`${name}\0`, cursor, "utf8");
   }
-  // Slots are indexed by token row id - 1 (see FIXTURE_METHOD_TOKENS).
   const tables = [
     [0x210n, 0x200n, 0x220n],
     [0x230n, null],
@@ -219,7 +173,6 @@ export const createIl2cppBinaryFixture = (
   bytes.writeBigUInt64LE(address(MODULES), MODULE_ARRAY);
   bytes.writeBigUInt64LE(address(MODULES + 0x40), MODULE_ARRAY + 8);
   if (options.codeReference === true) {
-    // lea rax, [rip + disp32]; disp is relative to the next instruction.
     const at = 0xc00;
     bytes.set([0x48, 0x8d, 0x05], at);
     bytes.writeInt32LE(MODULE_ARRAY - (at + 7), at + 3);
@@ -228,12 +181,10 @@ export const createIl2cppBinaryFixture = (
     const pc = address(at),
       to = address(target);
     const pages = Number(((to >> 12n) - (pc >> 12n)) & 0x1fffffn);
-    // ADRP x8: immlo in bits 29-30, immhi in bits 5-23.
     bytes.writeUInt32LE(
       (0x90000008 | ((pages & 3) << 29) | ((pages >> 2) << 5)) >>> 0,
       at,
     );
-    // ADD x8, x8, #pageoff (64-bit, unshifted imm12).
     bytes.writeUInt32LE(
       (0x91000108 | (Number(to & 0xfffn) << 10)) >>> 0,
       at + 4,
@@ -247,7 +198,6 @@ export const createIl2cppBinaryFixture = (
       bytes.writeBigUInt64LE(address(MODULE_ARRAY), REGISTRATION + 0x88);
     }
   }
-  // Il2CppType records: 8-byte data, then attrs:16 and type:8 bits.
   const types: readonly [kind: number, data: bigint][] = [
     [0x1d, address(TYPE_RECORDS + 16)],
     [0x15, address(GENERIC_CLASS)],
@@ -260,7 +210,6 @@ export const createIl2cppBinaryFixture = (
     bytes.writeUInt32LE(kind << 16, at + 8);
     bytes.writeBigUInt64LE(address(at), TYPE_POINTERS + index * 8);
   });
-  // Version 29+ Il2CppGenericClass: definition type, then class_inst.
   bytes.writeBigUInt64LE(address(TYPE_RECORDS + 32), GENERIC_CLASS);
   bytes.writeBigUInt64LE(address(GENERIC_INSTANCE), GENERIC_CLASS + 8);
   const genericArguments = options.genericArgumentTypeIndices ?? [3];
@@ -273,25 +222,19 @@ export const createIl2cppBinaryFixture = (
     ),
   );
   if (options.metadataRegistration !== false) {
-    // typesCount and types, then fieldOffsets and typeDefinitionsSizes,
-    // whose counts equal the 4 metadata type definitions.
-    const word = (slot: number, value: bigint) =>
-      bytes.writeBigUInt64LE(value, METADATA_REGISTRATION + slot * 8);
-    word(6, BigInt(types.length));
-    word(7, address(TYPE_POINTERS));
-    word(10, 4n);
-    word(11, address(TYPE_POINTERS));
-    word(12, 4n);
-    word(13, address(TYPE_POINTERS));
-    if (options.duplicateMetadataRegistration === true) {
-      const duplicate = METADATA_REGISTRATION + 0x80;
-      bytes.writeBigUInt64LE(BigInt(types.length), duplicate + 6 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 7 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 10 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 11 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 12 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 13 * 8);
-    }
+    const writeMetadataRegistration = (base: number) => {
+      const word = (slot: number, value: bigint) =>
+        bytes.writeBigUInt64LE(value, base + slot * 8);
+      word(6, BigInt(types.length));
+      word(7, address(TYPE_POINTERS));
+      word(10, 4n);
+      word(11, address(TYPE_POINTERS));
+      word(12, 4n);
+      word(13, address(TYPE_POINTERS));
+    };
+    writeMetadataRegistration(METADATA_REGISTRATION);
+    if (options.duplicateMetadataRegistration === true)
+      writeMetadataRegistration(METADATA_REGISTRATION + 0x80);
   }
   if (options.genericMethods !== undefined)
     writeGenericMethods(bytes, address, options.genericMethods);
@@ -304,7 +247,6 @@ const writeGenericMethods = (
   options: GenericMethodFixtureOptions,
 ) => {
   const stride = options.stride ?? 16;
-  // Il2CppGenericInst records: <int> and <Größe<int>, int>.
   const intType = address(TYPE_RECORDS + 48);
   const instanceType = address(TYPE_RECORDS + 16);
   const instances = [[intType], [instanceType, intType]];
@@ -319,7 +261,6 @@ const writeGenericMethods = (
       argument += 8;
     }
   });
-  // Il2CppMethodSpec: methodDefinitionIndex, classIndexIndex, methodIndexIndex.
   const specs = [
     [
       options.firstSpecMethod ?? 3,
@@ -334,7 +275,6 @@ const writeGenericMethods = (
       bytes.writeInt32LE(value, METHOD_SPECS + index * 12 + field * 4),
     ),
   );
-  // genericMethodIndex, methodIndex, invokerIndex (and adjustorThunk).
   const rows = [
     [0, options.firstPointerSlot ?? 0, 0],
     [1, 1, 3],
@@ -364,24 +304,18 @@ const writeGenericMethods = (
   metadataWord(8, BigInt(specs.length));
   metadataWord(9, options.methodSpecs ?? address(METHOD_SPECS));
   if (options.codeRegistration === false) return;
-  // CodeRegistration ends at codeGenModulesCount (REGISTRATION): 104 bytes
-  // before it in the 27.1+ layout, 96 in the 27.0 layout.
   const start = REGISTRATION - (stride === 16 ? 104 : 96);
   const codeWord = (offset: number, value: bigint) =>
     bytes.writeBigUInt64LE(value, start + offset);
-  // A build without generic instances records no pointers and a null array,
-  // which leaves every candidate layout readable.
   const empty = options.emptyTable === true;
   codeWord(16, empty ? 0n : BigInt(slots.length));
   codeWord(
     24,
     empty ? 0n : (options.genericMethodPointers ?? address(pointers)),
   );
-  // invokerPointersCount follows genericAdjustorThunks when rows carry one.
   codeWord(stride === 16 ? 40 : 32, 4n);
 };
 
-/** Add one classic dyld bind at the selected slot, retaining its stored word. */
 export const createIl2cppDyldBindFixture = (
   raw: bigint,
   slotOffset = POINTERS,
@@ -408,14 +342,12 @@ export const createIl2cppDyldBindFixture = (
   bytes.writeUInt32LE(streamOffset, command + 16);
   bytes.writeUInt32LE(stream.length, command + 20);
   stream.copy(bytes, streamOffset);
-  // A classic pointer bind names writable loader storage.
   bytes.writeUInt32LE(7, 88);
   bytes.writeUInt32LE(7, 92);
   bytes.writeBigUInt64LE(raw, slotOffset);
   return bytes;
 };
 
-/** Complete registration whose final zero words may occupy declared zero-fill. */
 export const createIl2cppRegistrationTailFixture = (
   tailBytes: 0 | 8 | 16,
   zeroFilled = true,
@@ -434,7 +366,6 @@ export const createIl2cppRegistrationTailFixture = (
   return bytes;
 };
 
-/** Wrap thin Mach-O slices in a 32-bit universal header, page aligned. */
 export const createUniversalFixture = (
   slices: readonly { readonly cpu: number; readonly bytes: Buffer }[],
 ): Buffer => {
@@ -459,7 +390,6 @@ export const createUniversalFixture = (
   return Buffer.concat(parts);
 };
 
-/** PE section with a method array ending across its file/zero-fill boundary. */
 export const createSplitPointerPeFixture = (zeroTail = true): Buffer => {
   const payload = createIl2cppBinaryFixture();
   payload.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0xff8n, 0x450);
@@ -509,8 +439,6 @@ const packElfFixture = ({
     "rela",
   );
   if (packing === "aps1") packed.write("APS1");
-  // Replace the dead RELA bytes in place so file-backed ranges and any BSS
-  // pointers remain identical to the unpacked carrier.
   if (packed.length > rela.length)
     throw new Error(
       "Packed relocations exceed the reserved RELA fixture range",
@@ -525,7 +453,6 @@ const packElfFixture = ({
       file.writeBigUInt64LE(0x60000012n, at);
       file.writeBigUInt64LE(BigInt(packed.length), at + 8);
     } else if (tag === 9n) {
-      // A harmless ignored tag keeps the remaining directory positions stable.
       file.writeBigUInt64LE(21n, at);
       file.writeBigUInt64LE(0n, at + 8);
     }
@@ -533,31 +460,20 @@ const packElfFixture = ({
   return file;
 };
 
-/** Android ELF relocation tables appended after the fixture image. */
 export interface ElfFixtureOptions {
-  /** e_machine; 183 is AArch64. */
   readonly machine?: number;
-  /** Replace RELA with a packed table; APS1 deliberately stays unsupported. */
   readonly androidPacked?: "aps1" | "aps2";
-  /** Omit PT_DYNAMIC. */
   readonly dynamic?: boolean;
-  /** Give every relocation a symbol index, so none is RELATIVE-only. */
   readonly symbolRelocations?: boolean;
-  /** Add unresolved dynamic relocations at offsets relative to the load base. */
   readonly unresolvedRelocations?: readonly {
     readonly offset: number;
     readonly kind: number;
   }[];
-  /** Write DT_RELA twice. */
   readonly duplicateRela?: boolean;
-  /** Override DT_RELASZ or DT_RELAENT. */
   readonly relaSize?: bigint;
   readonly relaEntry?: bigint;
-  /** Move mscorlib.dll's method pointers into zero-fill past the file end. */
   readonly zeroFilledTable?: boolean;
-  /** Declare DT_SYMTAB / DT_SYMENT with dynamic symbol 1 of this `st_size`, which sizes a COPY. */
   readonly symbolSize?: bigint;
-  /** A defined ordinary dynamic symbol for static link-image relocation tests. */
   readonly symbolDefinition?: {
     readonly value: bigint;
     readonly type?: number;
@@ -565,7 +481,6 @@ export interface ElfFixtureOptions {
   };
 }
 
-/** A valid large RELA image; extra file-backed pointers do not add IL2CPP registrations. */
 export const createLargeElfRelativeFixture = (
   image: Buffer,
   extraRecords: number,
@@ -611,12 +526,6 @@ export const createLargeElfRelativeFixture = (
   return bytes;
 };
 
-/**
- * Rewrap a fixture image as a 64-bit ELF shared object loaded at the same
- * base: every pointer slot into the image is zeroed on disk and restored by
- * an R_AARCH64_RELATIVE entry, as a position-independent libil2cpp.so stores it.
- */
-/** The null symbol, then symbol 1 with the requested COPY size or definition. */
 const dynamicSymbols = (
   size: bigint | undefined,
   definition: ElfFixtureOptions["symbolDefinition"],
@@ -632,7 +541,6 @@ const dynamicSymbols = (
   return symbols;
 };
 
-/** DT_SYMTAB and DT_SYMENT for a symbol table at `address`; none for an empty table. */
 const symbolTableTags = (
   symbols: Buffer,
   address: bigint,
@@ -685,7 +593,6 @@ export const createElfFixture = (
     symbols.length +
     hash.length;
   if (options.zeroFilledTable === true) {
-    // The second module record's methodPointers field (MODULES + 0x40 + 16).
     const slot = FIXTURE_BINARY_BASE + BigInt(0x400 + 0x40 + 16);
     const entry = relocations.find(([at]) => at === slot)!;
     entry[1] = FIXTURE_BINARY_BASE + BigInt(fileSize);
@@ -730,7 +637,6 @@ export const createElfFixture = (
   const file = Buffer.concat([body, rela, dynamic, symbols, hash]);
   if (file.length !== fileSize) throw new Error("ELF fixture size drifted");
   const withDynamic = options.dynamic !== false;
-  // ELF64 header: little-endian shared object, no section headers.
   file.write("\x7fELF", 0, "latin1");
   file.writeUInt8(2, 4);
   file.writeUInt8(1, 5);
@@ -742,7 +648,6 @@ export const createElfFixture = (
   file.writeUInt16LE(64, 52);
   file.writeUInt16LE(56, 54);
   file.writeUInt16LE(withDynamic ? 2 : 1, 56);
-  // Synthetic PT_LOAD maps code and relocation data read-write-execute.
   file.writeUInt32LE(1, 64);
   file.writeUInt32LE(7, 68);
   file.writeBigUInt64LE(FIXTURE_BINARY_BASE, 80);
@@ -773,7 +678,6 @@ export const createElfFixture = (
       });
 };
 
-/** A code-loaded type table plus isolated one-entry candidate runs in disjoint ELF mappings. */
 export const createIl2cppTypeScanFixture = (
   mappingCount: number,
   bytesPerMapping: number,
@@ -786,8 +690,6 @@ export const createIl2cppTypeScanFixture = (
   const candidates = Buffer.alloc(mappingCount * bytesPerMapping);
   for (let at = 0; at < candidates.length; at += 16)
     candidates.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, at);
-  // The original dynamic segment and complete payload retain their addresses.
-  // Move only the program header table to the unmapped end of the file.
   const headers: Buffer[] = [Buffer.from(original.subarray(120, 176))];
   for (let index = 0; index <= mappingCount; index++) {
     const offset =
@@ -811,24 +713,13 @@ export const createIl2cppTypeScanFixture = (
 };
 
 export interface GenericRegistrationImageOptions {
-  /** Let the 104-byte layout bound the rows as well as the 120-byte one. */
   readonly ambiguous?: boolean;
-  /** Leave the methodSpecs table in the segment's zero-fill tail. */
   readonly zeroFilledSpecs?: boolean;
-  /** genericMethodTableCount written in MetadataRegistration. */
   readonly tableCount?: bigint;
 }
 
-/** Load address of createGenericRegistrationImage, low as an ELF libil2cpp.so's. */
 export const GENERIC_IMAGE_BASE = 0x10000n;
 
-/**
- * A Mach-O image holding only version 29/31 generic registration tables at a
- * low base, so a pointer value also reads as a bounded count. The 120-byte
- * CodeRegistration layout always bounds the three rows; with `ambiguous` the
- * 104-byte layout, eight bytes later, bounds them too. MetadataRegistration
- * records no generic instances, so no row is named.
- */
 export const createGenericRegistrationImage = (
   options: GenericRegistrationImageOptions = {},
 ) => {
@@ -852,10 +743,6 @@ export const createGenericRegistrationImage = (
   bytes.writeUInt32LE(5, 92);
   const modules = 0x600;
   const pointers = address(0xd00);
-  // 120-byte layout from 0x588: pointer count at +16, array at +24 and
-  // invoker count at +40. The 104-byte layout starts at 0x598, so its
-  // wrapper count and array are the 120 layout's pointer count and array,
-  // and its pointer array at +40 is the 120 layout's invoker count.
   bytes.writeBigUInt64LE(3n, 0x598);
   bytes.writeBigUInt64LE(pointers, 0x5a0);
   bytes.writeBigUInt64LE(3n, 0x5a8);

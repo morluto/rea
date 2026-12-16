@@ -9,30 +9,21 @@ import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 
-// Bound diagnostic JSON expansion to 768 characters before formatting. This is
-// a presentation budget, never a limit on accepted paths or retained facts.
 const PATH_DIAGNOSTIC_CODE_UNITS = 128;
 const pathDiagnostic = (path: string): string =>
   quotedExcerpt(path, PATH_DIAGNOSTIC_CODE_UNITS);
 
 type DestinationEntryKind = Exclude<ArtifactEntry["kind"], "metadata">;
 
-/** Declarations have query identities, but never claim a destination path. */
 export const hasDestinationPath = (
   kind: ArtifactEntry["kind"],
 ): kind is DestinationEntryKind => kind !== "metadata";
 
-/**
- * English Unicode case folding used only to describe logical names a
- * case-insensitive destination might collapse. It is not a filesystem case table.
- */
 const ENGLISH_UNICODE_CASE_NOTE =
   "This comparison is not a filesystem observation.";
 
-/** Inventory limitation when logical names collide under English Unicode case folding. */
 export const ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION = `Logical archive names collide under English (en-US) Unicode case folding; a case-insensitive destination cannot store both spellings. ${ENGLISH_UNICODE_CASE_NOTE}`;
 
-/** A rejected destination create whose directory listing identifies another spelling. */
 export class DestinationCaseCollisionFailure extends ArtifactReaderFailure {
   constructor(
     readonly requestedPath: string,
@@ -48,43 +39,40 @@ export class DestinationCaseCollisionFailure extends ArtifactReaderFailure {
   }
 }
 
-/** The destination rejected a name before a file or directory was acquired. */
 export class DestinationPathUnrepresentableFailure extends ArtifactReaderFailure {
   constructor(
     readonly requestedPath: string,
     options: ErrorOptions,
+    explanation?: string,
   ) {
     super(
       "path",
-      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.`,
+      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.${explanation === undefined ? "" : ` ${explanation}`}`,
       options,
     );
     this.name = "DestinationPathUnrepresentableFailure";
   }
 }
 
-/** Normalize slash-separated logical names; backslashes are literal components. */
-/** A member name without its leading `./` segments, which name no directory. */
 export const withoutCurrentDirectoryPrefix = (name: string): string =>
   name.replace(/^(?:\.\/)+/u, "");
 
-/**
- * Reader-level note for members whose leading `./` was omitted. Each such
- * occurrence keeps its recorded name in source_path, so one note per reader
- * replaces one per member.
- */
 export const currentDirectoryPrefixLimitation = (
   format: "ZIP" | "tar",
   members: number,
 ): string =>
   `${String(members)} ${format} member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
 
+export const absoluteArtifactPathBasename = (
+  input: string,
+): string | undefined => {
+  if (ABSOLUTE_DRIVE_PATH.test(input)) return input.split(/[\\/]/u).at(-1);
+  if (input.startsWith("/")) return input.slice(input.lastIndexOf("/") + 1);
+  return undefined;
+};
+
 export const normalizeArtifactPath = (input: string): string => {
-  if (
-    input.includes("\0") ||
-    input.startsWith("/") ||
-    ABSOLUTE_DRIVE_PATH.test(input)
-  )
+  if (input.includes("\0") || absoluteArtifactPathBasename(input) !== undefined)
     throw new ArtifactReaderFailure(
       "path",
       `Artifact path is absolute or unsafe: ${pathDiagnostic(input)}`,
@@ -103,7 +91,6 @@ export const normalizeArtifactPath = (input: string): string => {
   return normalized;
 };
 
-/** Reject prefix collisions and optionally bound the allocated path tree. */
 export class ArtifactPathRegistry {
   readonly #root: PathTrieNode = {
     kind: undefined,
@@ -112,10 +99,6 @@ export class ArtifactPathRegistry {
   };
   #nodeCount = 0;
 
-  /**
-   * A budgeted registry belongs to one reader's `artifact_limits` group; its
-   * refusals name that group's `path_parts` and `path_nodes` controls.
-   */
   constructor(
     private readonly budget?: {
       readonly group: "bun" | "dotnet_bundle" | "deno";
@@ -129,15 +112,10 @@ export class ArtifactPathRegistry {
     this.#visit(path, kind);
   }
 
-  /** Account for distinct prefixes without claiming file/directory validity. */
   reservePath(path: string): void {
     this.#visit(path);
   }
 
-  /**
-   * Whether `path` equals an occupied file, sits under one, or is a prefix of
-   * one. This does not insert nodes or consume the path budget.
-   */
   conflicts(path: string): boolean {
     const parts = path.split("/");
     let node = this.#root;
@@ -158,7 +136,6 @@ export class ArtifactPathRegistry {
         `artifact_limits.${budget.group}.path_parts`,
         budget.maxParts,
         "count",
-        // A later, deeper path may need more; this path is a lower bound.
       );
     if (budget !== undefined) {
       let observed = this.#root;
@@ -170,7 +147,6 @@ export class ArtifactPathRegistry {
               `artifact_limits.${budget.group}.path_nodes`,
               budget.maxNodes,
               "count",
-              // Paths not yet visited add nodes; the count is a lower bound.
             );
           break;
         }
@@ -235,10 +211,6 @@ const emptyCaseNode = (): CaseNode => ({
 const englishCaseFold = (part: string): string =>
   part.toLocaleLowerCase("en-US");
 
-/**
- * Record English (en-US) Unicode case collisions on each affected occurrence.
- * Returns the inventory limitation when any logical names collide.
- */
 export const annotateEnglishUnicodeCaseCollisions = (
   occurrences: readonly {
     readonly entry_kind: ArtifactEntry["kind"];
@@ -261,13 +233,9 @@ export const annotateEnglishUnicodeCaseCollisions = (
   return ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION;
 };
 
-/** One logical path segment whose spelling folds to another sibling's. */
 interface CaseCollision {
-  /** Logical path through the colliding segment. */
   readonly prefix: string;
-  /** First other sibling spelling, as a logical path, in code-point order. */
   readonly other: string;
-  /** Count of further sibling spellings, each its own occurrence. */
   readonly additional: number;
 }
 
@@ -286,10 +254,6 @@ const caseCollisionLimitation = (
   return `${subject} under English (en-US) Unicode case folding with ${others}; a case-insensitive destination cannot store both. ${ENGLISH_UNICODE_CASE_NOTE}`;
 };
 
-/**
- * Name the directory-listing spelling that differs from the requested segment
- * only by English (en-US) Unicode case. Exact matches are the same logical name.
- */
 export const destinationCaseCollision = (
   requestedPath: string,
   existingNames: readonly string[],
@@ -330,11 +294,6 @@ const englishUnicodeCaseCollisions = (
     }
     node.terminals.push(path);
   }
-  // A collision is recorded once, at the segment where spellings diverge, and
-  // shared down the subtree. Pairing every descendant of one spelling with
-  // every descendant of another grew quadratically with the subtree sizes.
-  // The walk is iterative because a ZIP name can hold more components than
-  // the call stack allows.
   const collisions = new Map<string, readonly CaseCollision[]>();
   const pending: {
     readonly node: CaseNode;
@@ -374,7 +333,6 @@ const englishUnicodeCaseCollisions = (
   return collisions;
 };
 
-/** Collisions on one path, linked from the deepest segment to the root. */
 interface CollisionChain {
   readonly collision: CaseCollision;
   readonly parent: CollisionChain | undefined;

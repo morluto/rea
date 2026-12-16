@@ -5,7 +5,6 @@ import {
   boundedProducerLimitsSchema,
 } from "../producerResourceLimits.js";
 
-/** TShark 4.6.9 emits a 22.3 MB glossary, so discovery retains more output than a capture. */
 export const PACKET_FIELD_PRODUCER_LIMITS = {
   ...BOUNDED_PRODUCER_LIMITS,
   output_bytes: 32 * 1024 * 1024,
@@ -81,11 +80,12 @@ export const packetFieldsCatalogSchema = z
       matching: z.number().int().nonnegative(),
       returned: z.number().int().nonnegative(),
       has_more: z.boolean(),
-      /** The page ended before `limit` because its records filled the record budget. */
       record_budget_reached: z.boolean(),
     }),
     diagnostics: z.string(),
-    tool: packetCaptureSchema.shape.tool,
+    tool: packetCaptureSchema.shape.tool.extend({
+      plugins_diagnostics: z.string(),
+    }),
     resource_limiter: packetCaptureSchema.shape.resource_limiter,
     limits: packetCaptureSchema.shape.limits.extend({
       record_budget_bytes: z.literal(8388608),

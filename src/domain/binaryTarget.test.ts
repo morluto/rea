@@ -19,7 +19,6 @@ describe("executable header parsing", () => {
     });
   });
   it.each([
-    // x32 uses ELF32 with the x86-64 machine identity.
     [elf(1, 1, 62), "elf", "x86_64"],
     [elf(2, 2, 183), "elf", "arm64"],
     [elf(1, 1, 164), "elf", "hexagon"],
@@ -32,6 +31,25 @@ describe("executable header parsing", () => {
   ] as const)("parses metadata for %s", (bytes, format, architecture) => {
     const result = parseExecutableHeader(bytes, "arm64");
     expect(result.ok && result.value).toMatchObject({ format, architecture });
+  });
+
+  it("keeps Xtensa ELF declarations as facts and leaves the ABI uninspected", () => {
+    const bytes = elf(1, 1, 94);
+    bytes.writeUInt16LE(2, 16);
+    bytes.writeUInt32LE(0x300, 36);
+    expect(parseExecutableHeader(bytes, "x64")).toEqual({
+      ok: true,
+      value: {
+        format: "elf",
+        architecture: "xtensa",
+        availableArchitectures: ["xtensa"],
+        xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0x300 },
+      },
+    });
+    expect(parseExecutableHeader(elf(1, 1, 0xabc7), "x64")).toEqual({
+      ok: false,
+      error: "unsupported ELF architecture: e_machine 43975",
+    });
   });
 
   it("distinguishes native PE applications, DLLs, and managed assemblies", () => {
@@ -112,7 +130,6 @@ describe("executable header parsing", () => {
       fat([], 2),
       "FAT table is truncated: the file has 8 bytes and the FAT table needs 48",
     ],
-    // A FAT table declaring only unsupported CPU types has nothing to select.
     [fat([0x00000012]), "FAT binary declares no supported Mach-O architecture"],
     [pe(0xffff), "unsupported PE architecture (COFF machine 0xffff)"],
   ] as const)(
@@ -172,15 +189,15 @@ describe("executable header parsing", () => {
     });
 
     const emptyModule = dosMz(128);
-    emptyModule.writeUInt16LE(20, 8); // headerBytes >= imageBytes
-    emptyModule.writeUInt32LE(0, 60); // no Windows new-header pointer
+    emptyModule.writeUInt16LE(20, 8);
+    emptyModule.writeUInt32LE(0, 60);
     expect(parseExecutableHeader(emptyModule, "x64")).toMatchObject({
       ok: true,
       value: { format: "dos-mz", architecture: "x86" },
     });
 
     const outOfModuleEntry = dosMz(128);
-    outOfModuleEntry.writeUInt16LE(0xffff, 20); // entryOffset >= moduleBytes
+    outOfModuleEntry.writeUInt16LE(0xffff, 20);
     expect(parseExecutableHeader(outOfModuleEntry, "x64")).toMatchObject({
       ok: true,
       value: { format: "dos-mz", architecture: "x86" },
@@ -240,8 +257,6 @@ describe("FAT Mach-O slice selection", () => {
         availableArchitectures: ["x86_64", "arm64"],
       },
     });
-    // A foreign family declared twice, such as arm64 and arm64e, has no
-    // provider-neutral slice, whether or not one declaration is undersized.
     const subtypes = fat([0x0100000c, 0x0100000c]);
     expect(parseExecutableHeader(subtypes, "x64")).toMatchObject({
       ok: false,
@@ -250,7 +265,6 @@ describe("FAT Mach-O slice selection", () => {
     });
     subtypes.writeUInt32BE(31, 8 + 12);
     expect(parseExecutableHeader(subtypes, "x64").ok).toBe(false);
-    // A unique foreign family is still selected beside an ambiguous one.
     expect(
       parseExecutableHeader(fat([0x0100000c, 0x0100000c, 0x01000007]), "arm"),
     ).toMatchObject({ value: { architecture: "x86_64" } });
@@ -352,7 +366,6 @@ describe("FAT Mach-O slice selection", () => {
   it("rejects overlapping FAT slices at container admission", () => {
     const bytes = fat([0x01000007, 0x0100000c]);
     const firstOffset = bytes.readUInt32BE(8 + 8);
-    // Point slice 1 into slice 0's range.
     bytes.writeUInt32BE(firstOffset, 8 + 20 + 8);
     expect(parseExecutableHeader(bytes, "arm64")).toMatchObject({
       ok: false,
@@ -362,7 +375,6 @@ describe("FAT Mach-O slice selection", () => {
 
   it("isolates unselected-slice alignment while rejecting invalid selected-slice alignment", () => {
     const bytes = fat([0x01000007, 0x0100000c]);
-    // Slice 0 is at offset 48 (aligned to 2^4=16, not 2^12=4096).
     bytes.writeUInt32BE(12, 8 + 16);
     expect(parseExecutableHeader(bytes, "arm64")).toMatchObject({
       ok: true,
@@ -407,7 +419,6 @@ describe("executable header completeness", () => {
     expect(reason(header)).toBe(
       "truncated Mach-O load commands: the header declares 100 bytes after its 32-byte header; the file has 32",
     );
-    // The resolver probes a prefix; commitments are checked against the file.
     expect(reason(header, 132)).toBeNull();
   });
 

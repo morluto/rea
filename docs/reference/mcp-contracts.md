@@ -53,7 +53,8 @@ the third form. For Evidence stored in a snapshot, follow the
 before selecting the exported file. The comparison cites the records that the
 sources resolve to, so all three forms give the same comparison Evidence. A
 retained reference that the session cannot resolve is refused with
-`evidence_integrity_mismatch` and `details.reason: "missing"`.
+`invalid_request` and `details.reason: "missing"`; import the bundle that
+holds it, then retry.
 
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
@@ -190,6 +191,19 @@ encrypted entries whose content is not opened; the listing remains available.
 Local Zip64 extra-field walks share a budget derived from the member region's
 byte length. Repeated references to one physical header reuse its parsed size;
 overlapping metadata that exhausts this proof budget stays unknown.
+ASAR members are listed from the header. Coverage is `complete` only when
+packed members account for every byte after the header; bytes after the last
+member, gaps between members, and the declared range of a member that cannot
+be read leave coverage `unknown`, and a limitation gives the unaccounted bytes.
+Unpacked members are stored in the `.unpacked` companion and need no packed
+bytes.
+macOS flat installer packages are listed from the XAR TOC. Coverage is
+`complete` only when the heap ranges the TOC declares (file data, extended
+attributes, the TOC checksum and signatures) account for every heap byte. A
+notarization ticket that `stapler` appended after the last declared range is
+accounted for and reported as `stapled_ticket`. Other bytes after the heap or
+gaps between ranges leave coverage `unknown`, and a limitation gives the
+unaccounted bytes.
 PyInstaller inventory also preserves distinct table rows that share a logical
 path, including decoded children beneath a colliding file/directory path.
 Inventory coverage describes observed archive facts; extraction still refuses
@@ -199,6 +213,74 @@ Current inventory Evidence requires scoped `coverage` with a `complete` or
 `unknown` status. Consumers use this producer-owned fact and reject records
 without it; limitations are explanatory and do not supply or infer coverage.
 Pages from one inventory must carry the same coverage declaration.
+`cluster_artifacts` extends this to many artifacts at once. Each member is
+`{label, evidence}`: supply complete `inspect_artifact` or
+`inventory_artifact` Evidence inline, or
+`{kind: "retained-evidence", evidence_id}` for a record in the session.
+A retained inventory summary resolves to its authenticated complete parent.
+Labels are caller text and are never parsed as identity.
+
+The tool partitions inventories by exact root content digest
+(`root-sha256` is the only family tier) and indexes byte-identified content as
+shared, partially shared, unique or unresolved. A member whose inventory is
+incomplete, carries integrity contradictions, or declares a different
+`coverage.scope` than the strict majority is reported in `unplaced_members`
+with its reason, never as different from the others. A re-packed container
+with identical members has no family and appears only in the member index.
+A member whose root digest no other member shares is counted in
+`summary.members_without_family`; this does not establish difference.
+`status` is `partitioned` when every examined member was compared,
+`partial` when some could not be, and `unknown` when none could.
+`summary.unique_members` is `null` unless every selected inventory can
+establish absence. Observed singleton groups then appear in
+`unresolved_members`, counted by `summary.unresolved_member_groups`.
+
+`offset`/`limit` page actual byte-identity families only. Unplaced observations
+remain in `unplaced_members` on every page and do not inflate family counts.
+The member index is never paged away.
+`shared_member_minimum` defaults to every member;
+`coverage.shared_member_minimum` reports the effective value.
+Processing budgets are adjustable per call: `max_members` defaults to 64,
+`max_index_nodes` to 250000, and `max_working_bytes` to 268435456.
+The working-memory budget reserves a conservative estimate for graph assembly
+and new index records, not measured process memory or serialized output. Graph
+array slots are admitted before parsing copies or assembles their records;
+repeated authenticated records share one parsed graph within the call. Exceeding a budget
+reports its effective limit and recovery; no computed index rows are withheld.
+
+MCP retains the complete clustering Evidence and its source closure.
+Omitted `detail` uses the agent result budget; `summary` returns status,
+counts and source coverage, while `complete` requests the full result.
+Retrieve retained rows through `inspect_analysis_view` with
+`view: {kind: "evidence-json"}`. Delivery size never changes the computed facts.
+A family asserts byte identity at the inspected root, so it needs a producer
+digest of that root's own bytes. A root whose digest is derived from its
+inventory graph instead (a directory root, whose digest covers member names and
+child identities, with unread entries such as symlink targets uncommitted) is
+compared and counted but excluded from the member index, and never placed in a
+family;
+`coverage.members_without_byte_root_digest` reports how many, counted over every
+complete inventory the call read whether or not a scope settled, and the reason
+appears in `limitations`. Both producer facts are required: a `manifest.root_format`
+that disagrees with the root node's own format stays unresolved rather than
+aligned. Directory nodes are likewise left out of the member
+index because their identity is graph-derived;
+`coverage.nodes_without_byte_identity` counts them on the same complete-member set,
+so a tie that settles no scope reports the omissions instead of zeros. Each index row carries
+`observations` of `{ label, evidence_id }` and a `member_count` counted per
+member, so repeated caller labels never merge two members and a row keeps its
+source Evidence even when no family row exists. Its `formats` array lists every
+distinct classification the members reported for that artifact id: identity
+commits to the digest, not to a format, so no input order picks the winner. Inventory completeness and
+coverage scope are separate facts: `members_with_complete_inventory` and
+`members_with_unknown_inventory` describe what each member declared, while
+`members_outside_member_scope` counts members with complete inventories
+whose declared scope is not the clustered scope (with no strict majority, every
+complete member). An incomplete member is explained by
+`members_with_unknown_inventory` instead and keeps its own declared scope in its
+row.
+`coverage.families_offset` and `coverage.families_limit` state the page the
+call returned.
 
 Function dossiers can declare per-facet coverage in the optional
 `normalized_result.facet_availability` map. Each supplied facet is either
@@ -427,10 +509,14 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes the first 64 recorded
-observations, exact source parameters and provider/profile identity, relationship
-coverage where recorded, and the retained complete parent's ID. Continue with
-`view: {"kind":"native-observation","offset":64,"limit":64}`. Array positions
+[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+observations within the analysis-view page byte budget (continuing via
+`coverage.next_offset`), exact source parameters and provider/profile identity, relationship
+coverage where recorded, and the retained complete parent's ID. Continue from
+`coverage.next_offset` (for example `view: {"kind":"native-observation","offset":64,"limit":64}`). Both `native-observation`
+and `native-context` pages fit the analysis-view page byte budget, so a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+exceeding the budget returns on its own for transport delivery. Array positions
 retain `source_index`; graph rows additionally retain their original `level`.
 Graph pages order levels by Unicode code point and keep original row order within
 each level. A recorded empty level is a `status: "empty-level"` row with
@@ -814,8 +900,11 @@ event XML is not decoded in this version, so channel, provider, event ID, level
 and `EventData` values are absent rather than inferred. Typed payload values and
 event templates are not resolved. Truncated records, undecodable chunks and
 disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities and resource bounds.
+silently. Each call lists up to `max_records` records from the zero-based
+`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
+loss rather than the selected page. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
+paging and resource bounds.
 
 ## Retained application Evidence inputs
 
@@ -1252,6 +1341,12 @@ requirements. With the default full catalog, compare the union of group names wi
 that a client received the full catalog. An operation absent from all groups is
 missing from the complete inventory; it is not an implicit unavailable entry.
 
+For `analyze_javascript_application` and `capture_process_scenario`, discovery
+checks whether REA can supervise a child process. This can run `ps` on Linux,
+check the selected packaged helper or Swift toolchain on macOS, or inspect the
+Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
+application. A successful check cannot guarantee the next launch will work.
+
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
 unavailable until a request for it dispatched later succeeds. A provider adapter
@@ -1452,6 +1547,13 @@ constraint, and `details.path` names that file. A `.dext`, `.kext`,
 resource root reports its `layout` as `contents`, `root`,
 `versioned-framework` or `flattened-framework`.
 
+When no format route recognizes a file's content, `open_binary` and
+`inspect_artifact` report `target_unavailable` with `details.constraint`
+`file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
+`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
+the explicit `raw-binary` load for headerless machine code.
+
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
 directory, selected layout, lookup path and SHA-256 of the Info.plist bytes
@@ -1486,7 +1588,9 @@ resource readers remain read-only within the selected bundle.
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
-executable is open, the Evidence subject remains that program.
+executable is open, the Evidence subject names that plist by `source_path` and
+`source_sha256` with format `plist`; a resource-only session keeps a null
+subject.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -1605,8 +1709,14 @@ validation finishes after cancellation never start.
 Body forwarding stops when SDK request processing ends, including early header
 and size refusals, rather than remaining active until the session closes.
 HTTP input/route dispatch is limited to eight concurrent requests by default,
-shared by MCP and plain routes. Excess requests receive `503` with a closing
-connection before their bodies are converted, read or cloned. An embedder can
+shared by MCP and plain routes. Excess requests receive `429` with
+`Retry-After: 1` and a closing connection before their bodies are converted,
+read or cloned. The permit returns when the pending dispatch finishes, so the
+refusal is transient and a client may retry. A terminal response-cleanup failure
+on the same listener is answered with `503` and no `Retry-After`. The two
+refusals are therefore distinguishable by status, but a client that retries any
+non-2xx response still retries the terminal one; only a client that keys on
+`429`, or that honours `Retry-After`, tells them apart. An embedder can
 select `maxConcurrentDispatches`; the SDK's per-body size limit still applies.
 MCP responses with fully read or bodyless requests do not hold admission slots,
 so an idle MCP SSE stream does not prevent later calls. Plain routes retain their
@@ -1647,7 +1757,8 @@ actually bound: any `127.0.0.0/8` address, `::1`, or an IPv4-mapped loopback.
 Configured names, including `localhost` and its aliases, do not establish that
 the bound address is local; names are added only after classifying the actual IP.
 On such a bind, requests whose `Host` header is outside the SDK loopback allowlist plus
-the configured name and the bound address are refused with `403`, and a browser
+the configured name, the bound address and any declared `MCP_ALLOWED_HOSTS`
+names are refused with `403`, and a browser
 `Origin` outside that allowlist is refused the same way (a missing `Origin`
 passes). A non-loopback bind requires `MCP_ALLOWED_HOSTS`, or
 `--allowed-hosts` for `rea mcp --http`, listing every client host name or IP
@@ -1769,6 +1880,17 @@ An atomic Evidence bundle or snapshot write can commit before later cancellation
 or staging cleanup failure. Cancellation observed before publication leaves the
 destination unchanged; once publication has started, the owning operation can
 complete it.
+A refused no-overwrite hard-link publication reports
+`reason: hardlink-publication-refused` and the observed `system_code`
+(`EPERM`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS` or `EXDEV`). Choose another
+destination that permits hard links. `EXDEV` requires staging and publication
+on the same filesystem. For the other codes, when the operation exposes `overwrite`, its recovery
+also offers that option if replacement is intended; it never enables replacement
+automatically. The refusal alone does not establish that the filesystem lacks
+hard-link support. A pending staging cleanup remains `cleanup_incomplete`; after
+cleanup succeeds the publication refusal is `resource_constraint` with
+`retry_class: change_first`.
+
 Inspect the returned receipt before retrying or replacing output:
 
 | Outcome                                                                 | Receipt                                                                    |
@@ -1865,6 +1987,18 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`length` is at most 2,605,056 bytes per call. MCP sends each byte as two hex
+characters in both `structuredContent` and the text block, so a full read fits
+the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
+longer range as consecutive calls that start where the previous `returned_bytes`
+ended.
+`read_bytes` also accepts `detail: "complete"` or `detail: "summary"`. Omitted
+`detail` follows the [agent result budget](limits-and-recovery.md#agent-result-budget):
+the complete read is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains the
+complete Evidence and returns its summary (`address`, counts, `bytes_sha256`,
+and a bounded `preview_hex` prefix) along with the `inspect_analysis_view`
+`evidence-json` continuation; `detail: "complete"` forces full inline delivery.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -1891,6 +2025,14 @@ the cursor. The call still matches the input schema, so there is no
 `inspect_input_contract` recovery.
 `details.issues[0].observed.differing_component` is `unknown`, and `bound_to`
 lists the bound components.
+
+`search_instructions` continuations reuse `cursor` the same way. Its binding
+covers the target, analysis profile, query (`mnemonic`, `operand`, `scalar`,
+`scalar_mask`, `mode`, `case_sensitive`), scope (`procedure`, `start`, `end`),
+and document; `bound_to` lists `target`, `analysis_profile`, `query`, `scope`
+and `document`. Budget truncation is not an error; see
+[Ghidra instruction search](../providers/ghidra-provider.md#instruction-search).
+An empty query is refused as `invalid_request` before any provider call.
 
 For constructor-populated pointer or resource slots, a static zero is not proof
 of a later null value. Inspect the slot's `xrefs` and the writer's assembly or
@@ -1935,7 +2077,7 @@ These deadlines have different owners:
 | Hopper startup       | REA allows 120,000 ms by default; `REA_HOPPER_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Startup failure is reported by the first provider query.                                                                                          |
 | Ghidra startup       | REA allows 330,000 ms by default; `REA_GHIDRA_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid supplied values fail configuration validation. Startup failure is reported by the first provider query.                                                                                 |
 | Darwin swiftc helper | REA allows 120,000 ms by default for ownership-helper compilation; `REA_SWIFTC_COMPILE_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Set it in the environment that starts REA and restart REA; the next ownership-helper compile uses the new value. |
-| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.3.1 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
+| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
 missing tool deadlines from the known provider allowance plus 120 seconds of
@@ -1986,7 +2128,7 @@ The pinned SDK can reset the request's inactivity timeout on progress with
 argument of `callTool`. Without that explicit client policy, the default
 60-second request deadline still expires despite waiting notifications.
 
-SDK 2.3.1 checks `maxTotalTimeout` when progress resets the timer; it does not
+SDK 2.4.0 checks `maxTotalTimeout` when progress resets the timer; it does not
 schedule a separate absolute timer for that setting. A silent interval can
 therefore run beyond the declared total. For an absolute caller deadline,
 also pass `signal: AbortSignal.timeout(totalBudgetMs)`. If the caller already
@@ -2174,6 +2316,13 @@ row's retained field evidence stays on its slice. A slice lipo did not match is
 named from its own CPU identity, qualified by its FAT offset when that name
 repeats. When REA cannot parse the FAT table, lipo's rows are inventoried and a
 count disagreement makes coverage `unknown`. A malformed FAT table still fails.
+lipo places each slice at the first offset its declared alignment allows, so
+only that gap is padding. Bytes after the last slice, or before a slice beyond
+its padding, keep coverage `unknown`, and a limitation states how many there
+are and where the first one starts. If slice decoding is unsupported, the reader
+keeps the FAT table extent it already measured. If the table extent is unknown,
+the reader reports the prefix as unknown and counts gaps between or after the
+reported slices.
 
 If native DMG child traversal is unavailable after carrier identification,
 the typed failure retains a revalidated root-only inventory under
@@ -2199,8 +2348,10 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`)
-and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+.NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
+MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
+(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
@@ -2311,7 +2462,9 @@ advertised. Every advertised example is a distinct valid canonical input.
 Root object unions are presented as
 one object without root `anyOf`, `oneOf`, or `allOf` for model API compatibility.
 The projection merges properties, retains shared required fields, and
-describes the accepted input groups. A property default is advertised only when
+describes the accepted input groups. When a required literal field such as
+`operation` selects between groups, each group names the values that open it,
+for example `operation=architectures`. A property default is advertised only when
 every input group accepts that property with the same default, so default-filling
 clients cannot inject a scenario-only property into a passive comparison. Which fields belong together is guidance
 in that description rather than a `dependentRequired` or `dependencies`
@@ -2392,6 +2545,8 @@ never refused by the advertisement:
   exclusive numeric bounds become inclusive (exact for integers). Merged
   bounds keep the tighter value and negated-class patterns conjoin into one
   class; a second pattern that cannot be conjoined is named in guidance.
+  The portable pattern grammar is ASCII, so a pattern served in a wider form
+  (`\S` admits non-ASCII whitespace there) is also stated exactly in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
   length bounds of 1,999 or more are dropped. `multipleOf`, those length
@@ -2426,10 +2581,11 @@ JSON Schema and appends input guidance to the tool description:
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
   reference-resolved types (including union alternatives), the enum, pattern
-  and bounds of scalar root properties, first-level guidance, and the root's
-  required-field constraints, with nested validation detail elided. When the
-  scalar rules alone would not fit, they are left out before any property
-  name, type or required field. A reduced
+  and bounds of scalar root properties (a union of literals serves its
+  values as one enum), first-level guidance, and the root's required-field
+  constraints, with nested validation detail elided. When they would not fit,
+  generic descriptions derived from a property's name are left out first, then
+  the scalar rules, before any property name, type or required field. A reduced
   schema, or one whose fields past ten levels were pruned, also states its
   smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's
@@ -2503,7 +2659,10 @@ family exclusions continue to apply.
 ### Tool family advertising scope
 
 Agents pay context for every advertised tool schema, and clients that send
-catalog payloads with each request (see the Claude Code measurements above)
+catalog payloads with each request (see
+[clients with tool limits](../getting-started/client-configuration.md#client-tool-limits)
+and the
+[Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
 the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
 subset of the catalog's tool-family ids (the `tools.families` entries in the

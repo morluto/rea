@@ -1,11 +1,12 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
+import {
+  compileIbtoolFixture,
+  xcodeIbtoolAvailable,
+} from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
 import { analyzeInterfaceBuilderBundle } from "../../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
@@ -18,8 +19,6 @@ import {
   interfaceBuilderUidCases,
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const compile = promisify(execFile);
 
 const compileNestedViews = async (
   depth: number,
@@ -56,20 +55,24 @@ const compileNestedViews = async (
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compile("/usr/bin/xcrun", [
-    "ibtool",
-    "--errors",
-    "--warnings",
-    "--compile",
-    nib,
-    xib,
-  ]);
+  await compileIbtoolFixture(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   () => {
+    it("includes the ibtool exit code and diagnostic plist when compilation fails", async () => {
+      const root = await createTestTempDirectory("rea-nib-invalid-source-");
+      const xib = join(root, "Broken.xib");
+      await writeFile(xib, "<document><objects><invalid");
+      await expect(
+        compileIbtoolFixture(xib, join(root, "Broken.nib")),
+      ).rejects.toThrow(
+        /ibtool exited with code [1-9]\d* compiling [\s\S]*stdout:[\s\S]*com\.apple\.ibtool\.errors/u,
+      );
+    });
+
     it.each([4, 40])(
       "recovers every serialized superview link for %i nested views",
       async (depth) => {
@@ -223,7 +226,6 @@ describe.skipIf(!xcodeIbtoolAvailable)(
   },
 );
 
-// Selected by the existing native Apple CI job; no workflow change is needed.
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {

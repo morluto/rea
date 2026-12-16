@@ -32,7 +32,6 @@ it.each([
     events.emit(event);
     expect(await operation).toBe("cancelled after cleanup");
     expect(cleaned).toBe(true);
-    // The adapter names its caller; a platform AbortError shape is kept.
     expect(reason).toBeInstanceOf(CallerAbort);
     expect(reason).toMatchObject({ kind: expectedKind, name: "AbortError" });
     expect(host.exitCode).toBe(expectedExit);

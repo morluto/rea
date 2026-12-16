@@ -569,6 +569,9 @@ signature, preserving generic argument distinctions.
 Names and semantic labels do not establish durable member identity. Comparison
 preserves observed differences, structural inferences, and unknowns separately.
 
+Check the unavailable side's coverage and input diagnostics before interpreting
+an empty list of changes.
+
 Cross-version matching first pairs members of the same declared type and name.
 A current declared type uses its observed `name_sha256`, so same-named nested
 types in different enclosing types stay distinct even in selected inventories.

@@ -1,9 +1,3 @@
-/**
- * Entry file of the shared provider toolkit. Production code outside
- * src/resources imports the toolkit only from here; verify:module-boundaries
- * counts any other import as an import past the entry file. Export a name
- * here when a new outside use needs it.
- */
 export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
@@ -56,6 +50,8 @@ export {
   artifactFixedLimitFailure,
   artifactFormatFailure,
   malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
   readFailureError,
@@ -98,10 +94,9 @@ export type {
   RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
-  closeArtifactResources,
+  selectedFileRequirement,
+  closeArtifactScope,
   artifactFileCleanupError,
-  projectArtifactCloseFailure,
   withArtifactCleanupFailure,
   artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
@@ -113,8 +108,11 @@ export {
   stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { selectedFileTargetError } from "./RegularFileErrorProjection.js";
-export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
+export {
+  completedStableArtifactObservation,
+  type CompletedStableArtifact,
+} from "./StableArtifactObservation.js";
+export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
   fileAccessFailureReason,
   writeTextFile,
@@ -145,12 +143,19 @@ export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
   currentDirectoryPrefixLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
 } from "./ArtifactPaths.js";
+export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
+export {
+  MachoTargetSourceVerificationFailure,
+  withMachoTargetSource,
+} from "./MachoTargetSource.js";
+export type { MachoTargetSource } from "./MachoTargetSource.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -176,12 +181,17 @@ export {
   readBoundedZipMember,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
+export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  zipDirectoryRecords,
   zipListingCoverage,
+  zipLocalRecord,
   throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

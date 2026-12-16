@@ -1,3 +1,5 @@
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+import { projectView as project } from "../../../tests/fixtures/projectAnalysisView.js";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { freezeJsonSnapshot } from "../immutableJson.js";
@@ -27,15 +29,6 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   parameters: { pattern: "a", mode: "literal", case_sensitive: false },
   limitations: ["Provider discovery is partial."],
 });
-const project = (source: AnalysisViewParent, view: unknown) => {
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse(view),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
-
 it("pages exact source order and same-address alternatives, with selectable fields and stable row identity", () => {
   const original = rows();
   const source = parent(freezeJsonSnapshot(original));
@@ -112,7 +105,17 @@ it("revalidates mutable and shallow-frozen arrays despite a forged sealing flag"
     const source = parent(values);
     project(source, { kind: "native-inventory", limit: 1 });
     Object.assign(values[0] as object, { value: 123 });
-    expect(() => project(source, { kind: "summary" })).toThrow();
+    expect(() => project(source, { kind: "summary" })).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["source", "normalized_result", 0, "value"],
+            reason: "invalid_type",
+          }),
+        ],
+      }),
+    );
   }
 });
 
@@ -129,7 +132,17 @@ it("does not use names validation as proof of the stricter string observation fo
   project(source, { kind: "summary" });
   expect(() =>
     project({ ...source, operation: "list_strings" }, { kind: "summary" }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["source", "normalized_result", 0, "string", "encoding"],
+          reason: "out_of_range",
+        }),
+      ],
+    }),
+  );
 });
 
 it("preserves string display and decoding facts, while empty results retain unknown discovery coverage", () => {
@@ -215,13 +228,33 @@ it("bounds aliases separately and rejects invalid source rows", () => {
   expect(page.coverage).toMatchObject({ total: 2, next_offset: 1 });
   expect(() =>
     project(source, { kind: "native-inventory-aliases", source_index: 1 }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["view", "source_index"],
+          reason: "out_of_range",
+        }),
+      ],
+    }),
+  );
   expect(() =>
     project(
       { ...source, operation: "list_procedures" },
       { kind: "native-inventory-aliases", source_index: 0 },
     ),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["view", "kind"],
+          reason: "invalid_value",
+        }),
+      ],
+    }),
+  );
 });
 
 it("admits a larger alias selection when it fits the response budget", () => {
@@ -323,4 +356,65 @@ it("returns an empty exhausted page without accepting malformed empty alias meta
   if (refused.ok)
     throw new Error("Expected malformed parent metadata to be rejected");
   expect(projectAnalysisError(refused.error).code).toBe("invalid_request");
+});
+
+it("continues large procedure inventories with stable source indices", () => {
+  const input = Array.from({ length: 6500 }, (_, index) => ({
+    address: `0x${(0x1000 + index * 4).toString(16)}`,
+    value: `app::${"namespace::".repeat(14)}method_${index}`,
+  }));
+  const source = parent(freezeJsonSnapshot(input));
+  const read = (offset: number) => {
+    const view = project(source, {
+      kind: "native-inventory",
+      offset,
+      limit: input.length,
+      fields: ["value"],
+    });
+    if (view.kind !== "native-inventory")
+      throw new Error("Expected inventory page");
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return view;
+  };
+  const first = read(0);
+  const next = first.coverage.next_offset;
+  expect(next).toBe(first.rows.length);
+  if (next === null) throw new Error("Expected a continuation offset");
+  const last = read(next);
+  expect([...first.rows, ...last.rows]).toEqual(
+    input.map((record, source_index) => ({ record, source_index })),
+  );
+  expect(last.coverage).toMatchObject({
+    total: input.length,
+    next_offset: null,
+  });
+});
+
+it("continues through a retained row larger than the page allowance", () => {
+  const original = rows();
+  original[1]!.value = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const source = parent(freezeJsonSnapshot(original));
+  const read = (offset: number) =>
+    project(source, {
+      kind: "native-inventory",
+      offset,
+      limit: 3,
+      fields: ["value"],
+    });
+  for (const [index, next_offset] of [1, 2, null].entries()) {
+    expect(read(index)).toMatchObject({
+      rows: [
+        {
+          source_index: index,
+          record: {
+            address: original[index]!.address,
+            value: original[index]!.value,
+          },
+        },
+      ],
+      coverage: { total: 3, next_offset },
+    });
+  }
 });

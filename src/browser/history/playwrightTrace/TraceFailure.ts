@@ -1,8 +1,6 @@
 import { AnalysisError } from "../../../domain/analysisErrorBase.js";
 import {
   AnalysisTargetFailureError,
-  AnalysisAccessDeniedError,
-  AnalysisInputError,
   AnalysisResourceConstraintError,
   fixedCeilingConstraint,
 } from "../../../domain/analysisErrorCore.js";
@@ -19,12 +17,11 @@ import {
   stableArtifactInputFailure,
   readerIntegrityFailure,
   artifactOperationReason,
+  projectSelectedArtifactFileFailure,
 } from "../../../resources/index.js";
-import { isSelectedRegularFileError } from "../../../filesystem/RegularFile.js";
 import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
 import { zipMemberCountConstraint } from "../../../config/artifactMemberCount.js";
 
-/** Classify the archive owner's facts without interpreting opaque cancellation reasons. */
 export const traceFailure = (
   cause: unknown,
   path: string,
@@ -51,8 +48,6 @@ export const traceFailure = (
           ? undefined
           : zipMemberCountConstraint(operation, cause, memberCount);
       if (count !== undefined) return count;
-      // The ZIP reader's plaintext-work budget grows with the archive size;
-      // this tool selects no expansion control, so it is fixed per archive.
       if (cause.readerLimit !== undefined)
         return fixedCeilingConstraint(
           operation,
@@ -68,7 +63,6 @@ export const traceFailure = (
           ).fixedAllowance,
           { cause },
         );
-      // The remaining ZIP limit is the metadata read budget this tool selects.
       return new AnalysisResourceConstraintError(
         operation,
         cause.boundary ?? "memory",
@@ -77,8 +71,6 @@ export const traceFailure = (
         { cause, ...playwrightTraceLimitRecovery("metadata_bytes", limits) },
       );
     }
-    // The archive owner established malformed or truncated bytes: a target
-    // refusal. Only a path-kind refusal is the caller's selection.
     if (cause.parseFailure !== undefined)
       return new AnalysisTargetFailureError(
         operation,
@@ -96,23 +88,13 @@ export const traceFailure = (
       { cause },
     );
   }
-  if (
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "EACCES" || cause.code === "EPERM")
-  )
-    return new AnalysisAccessDeniedError(operation, path, cause.code, {
-      cause,
-    });
-  if (cause instanceof Error && isSelectedRegularFileError(cause))
-    return new AnalysisInputError(operation, { cause }, [
-      {
-        path: ["path"],
-        reason: "invalid_format",
-        message:
-          "Expected a readable regular trace archive without a symbolic link.",
-      },
-    ]);
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    operation,
+    path,
+    "trace archive",
+  );
+  if (selected !== undefined) return selected;
   return new ArtifactOperationError(
     operation,
     "io",

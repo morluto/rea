@@ -91,9 +91,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   cancelOnCompletion = true;
   await expect(
     client.callTool(request, { signal: controller.signal }),
-  ).rejects.toThrow();
-  // The SDK suppresses a cancelled reply; observe the server's canonical
-  // recording/delivery boundary rather than treating client rejection as proof.
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   const { error } = parseMcpToolError(await delivered.promise);
   expect(error.code).toBe("cancelled");
   const reference = z

@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import {
+  parseRecoveryJobs,
   selectRecoveryRelease,
   verifyRecoveryPackage,
 } from "../../../scripts/ci/release-recovery.mjs";
@@ -13,12 +14,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const sourceSha = "a".repeat(40);
 const job = (name: string, conclusion = "success") => ({
+  run_id: 123,
   name,
   status: "completed",
   conclusion,
   steps: [],
 });
 const selection = () => ({
+  runId: 123,
   repository: "fixture/rea",
   version: "6.5.0",
   tagSha: sourceSha,
@@ -68,6 +71,7 @@ it("recovers after qualification precedes tagging and requires the tag job to pa
 it("recovers npm publication before GitHub tagging from the original qualified workflow revision", () => {
   const existing = selection();
   const input = {
+    runId: existing.runId,
     repository: existing.repository,
     version: existing.version,
     run: {
@@ -183,19 +187,43 @@ it.each(["duplicate", "running"])(
   },
 );
 
-it("refuses foreign runs, unrelated workflows and unpublished releases", () => {
-  const foreign = selection();
-  foreign.run.head_repository.full_name = "outside/rea";
-  expect(() => selectRecoveryRelease(foreign)).toThrow();
-  const unrelated = selection();
-  unrelated.run.path = ".github/workflows/ci.yml";
-  expect(() => selectRecoveryRelease(unrelated)).toThrow();
-  const draft = selection();
-  draft.release.draft = true;
-  expect(() => selectRecoveryRelease(draft)).toThrow();
-  const wrongTag = selection();
-  wrongTag.release.tag_name = "rea-agents-6.6.0";
-  expect(() => selectRecoveryRelease(wrongTag)).toThrow();
+it.each([
+  {
+    name: "a foreign run",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.head_repository.full_name = "outside/rea";
+    },
+    path: ["head_repository", "full_name"],
+  },
+  {
+    name: "an unrelated workflow",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.path = ".github/workflows/ci.yml";
+    },
+    path: ["path"],
+  },
+  {
+    name: "a draft release",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.draft = true;
+    },
+    path: ["draft"],
+  },
+  {
+    name: "another release tag",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.tag_name = "rea-agents-6.6.0";
+    },
+    path: ["tag_name"],
+  },
+])("refuses $name", ({ change, path }) => {
+  const input = selection();
+  change(input);
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ code: "invalid_value", path })],
+    }),
+  );
 });
 
 it.each([1, 2])(
@@ -343,4 +371,37 @@ it("limits recovery to verification and dependent MCP publication from the relea
     );
     expect(candidate.uses ?? "").not.toContain("release-please");
   }
+});
+
+it("requires the requested release run and its own publication evidence", () => {
+  const input = selection();
+  expect(() => selectRecoveryRelease({ ...input, runId: 456 })).toThrow("id");
+  expect(() =>
+    selectRecoveryRelease({
+      ...input,
+      jobs: input.jobs.map((entry) =>
+        entry.name === "Publish to npm" ? { ...entry, run_id: 456 } : entry,
+      ),
+    }),
+  ).toThrow("run_id");
+});
+
+it("requires a complete set of distinct job IDs before choosing the newest qualification", () => {
+  const first = { total_count: 2, jobs: [{ id: 1, name: "qualify" }] };
+  const last = { total_count: 2, jobs: [{ id: 2, name: "qualify" }] };
+  expect(parseRecoveryJobs([first, last])).toEqual([
+    ...first.jobs,
+    ...last.jobs,
+  ]);
+  for (const pages of [
+    [first],
+    [first, first],
+    [first, { ...last, total_count: 3 }],
+  ])
+    expect(() => parseRecoveryJobs(pages)).toThrow("recovery job pages");
+});
+it("does not assign unversioned qualification evidence to a rerun", () => {
+  const input = selection();
+  input.run.run_attempt = 2;
+  expect(() => selectRecoveryRelease(input)).toThrow("Missing job attempt");
 });

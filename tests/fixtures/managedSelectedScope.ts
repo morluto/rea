@@ -1,4 +1,5 @@
 import { buildManagedNestedTypeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
+import { readManagedFixtureMetadataLayout } from "../../src/dotnet/ManagedPeMetadata.fixture.js";
 import { readManagedPeLayout } from "../../src/domain/managed/managedPeReader.js";
 import {
   metadataRowOffset,
@@ -10,16 +11,9 @@ import {
 } from "../../src/domain/managed/managedMetadataHeaps.js";
 import { readMethodDefinitionRow } from "../../src/dotnet/ManagedMethodDefinitionRows.js";
 
-/** Two nested Inner declarations, one with its own Fixture namespace. */
 export const namespaceBearingNestedTypes = () => {
   const bytes = buildManagedNestedTypeFixture();
-  const pe = readManagedPeLayout(bytes);
-  if (pe.cli === null) throw new Error("Missing fixture CLI");
-  const layout = readManagedMetadataLayout(
-    bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "fixture"),
-    pe.cli.metadata.size,
-  );
+  const layout = readManagedFixtureMetadataLayout(bytes);
   const column = 4 + layout.stringIndexSize;
   const namespace = bytes.readUInt16LE(
     metadataRowOffset(layout, 2, 2) + column,
@@ -28,7 +22,6 @@ export const namespaceBearingNestedTypes = () => {
   return bytes;
 };
 
-/** Same selected display, different enclosing owner, primitive signatures and CIL. */
 export const distinctSelectedNestedOwners = () => {
   const left = namespaceBearingNestedTypes();
   const right = Buffer.from(left);
@@ -53,8 +46,6 @@ export const distinctSelectedNestedOwners = () => {
         field.readIndex(layout.blobIndexSize),
       )[1] = 0x0a;
     }
-    // All three MethodDefs share this fixture body and signature. Tiny bodies
-    // avoid unresolved MemberRefs and keep the two signatures and shapes distinct.
     const body =
       index === 0
         ? Buffer.from([0x0a, 0x17, 0x2a])

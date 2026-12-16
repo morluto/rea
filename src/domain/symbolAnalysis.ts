@@ -12,10 +12,8 @@ import {
   type SwiftTypeCategory,
 } from "./swiftSymbolClassification.js";
 
-/** Local class records emitted by Apple's fragile Objective-C ABI. */
 const LEGACY_OBJC_CLASS_PREFIX = "l_OBJC_CLASS_" as const;
 
-/** Objective-C protocol declaration labels with their object-file prefixes. */
 const OBJC_PROTOCOL_SYMBOL = /^_{0,2}OBJC_PROTOCOL_\$_[^\s]+$/u;
 
 export interface ObjcClassImportBindingScan {
@@ -23,7 +21,6 @@ export interface ObjcClassImportBindingScan {
   readonly coverage: ObjcClassDiscoveryCoverage;
 }
 
-/** Select class labels and apply the caller's literal filter before identity joins. */
 export const selectObjcClassCandidates = (
   names: readonly AddressedName[],
   pattern: string,
@@ -38,7 +35,6 @@ export const selectObjcClassCandidates = (
         name.length > LEGACY_OBJC_CLASS_PREFIX.length &&
         !/^l_OBJC_CLASS_NAME_(?:\.\d+)?$/u.test(name));
     if (!classLabel) return false;
-    // Keep equal labels at distinct addresses until their slot identity is known.
     const key = JSON.stringify([address, name]);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -62,7 +58,6 @@ export const projectObjcClassCandidates = (
   };
 };
 
-/** Select and deduplicate Objective-C and Swift protocol labels. */
 export const discoverObjcProtocols = (
   names: readonly AddressedName[],
 ): JsonValue => {
@@ -78,7 +73,12 @@ export const discoverObjcProtocols = (
   };
 };
 
-/** Categorize procedure names using Swift manglings at their exact addresses. */
+type SwiftTypeItem = {
+  address: string;
+  name: string;
+  mangled_names: string[];
+};
+
 export const categorizeSwiftTypes = (
   procedures: readonly AddressedName[],
   filter: {
@@ -87,14 +87,7 @@ export const categorizeSwiftTypes = (
   } = {},
   symbols: readonly AddressedName[] = [],
 ) => {
-  const groups: Record<
-    string,
-    Array<{
-      address: string;
-      name: string;
-      mangled_names: string[];
-    }>
-  > = Object.fromEntries(
+  const groups: Record<string, SwiftTypeItem[]> = Object.fromEntries(
     ["classes", "structs", "enums", "protocols", "extensions", "other"].map(
       (category) => [category, []],
     ),
@@ -103,12 +96,11 @@ export const categorizeSwiftTypes = (
   const pattern = filter.pattern;
   const seen = new Set<string>();
   const unclassifiedNames = new Set<string>();
-  const unclassified: Array<{
-    address: string;
-    name: string;
-    mangled_names: string[];
-    reason: "category_not_decoded" | "conflicting_categories";
-  }> = [];
+  const unclassified: Array<
+    SwiftTypeItem & {
+      reason: "category_not_decoded" | "conflicting_categories";
+    }
+  > = [];
 
   for (const entry of procedures) {
     if (seen.has(entry.name)) continue;
@@ -129,8 +121,6 @@ export const categorizeSwiftTypes = (
               hasMangledName ? [entry.name, ...addressAliases] : addressAliases,
             ),
           ];
-    // Aliases remain evidence after two distinct decoded categories establish
-    // a conflict. Undecoded aliases do not decide the category.
     let category: SwiftTypeCategory | null = null;
     let conflictingCategories = false;
     for (const name of mangledNames) {

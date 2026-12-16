@@ -1,3 +1,4 @@
+import { consumeCount } from "../domain/valueCounts.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
@@ -10,6 +11,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { parsePcapHttpUri } from "./PcapHttpUri.js";
 import type { RecordedTransportUrl } from "../domain/recordedTransportUrl.js";
@@ -47,7 +49,7 @@ const TARGET_FIELD_KEYS = new Set<string>([
 const EMPTY_STRINGS: readonly string[] = [];
 
 const assertOutputReadActive = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted) throw cancelledBy(OPERATION, signal);
+  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
 };
 
 const protocolFailure = (reason: string): never => {
@@ -75,15 +77,12 @@ export interface CapinfosMetadata {
  * years 0000 to 9999 stay unknown.
  */
 const captureInstant = (value: string | undefined): string | null => {
-  // Wireshark formats at most 64-bit seconds and nine fractional digits.
   const match = /^(-?)(\d{1,20})(?:\.(\d{1,9}))?$/u.exec(value ?? "");
   if (match?.[2] === undefined) return null;
   const negative = match[1] === "-";
   let seconds = BigInt(match[2]);
   let fraction = match[3] ?? "";
   if (negative) {
-    // -1.25 is one and a quarter seconds before the epoch: whole second
-    // -2 plus 0.75, so the fraction is borrowed from the next whole second.
     const digits = fraction.length;
     const borrowed = digits > 0 && BigInt(fraction) > 0n;
     seconds = -seconds - (borrowed ? 1n : 0n);
@@ -99,7 +98,6 @@ const captureInstant = (value: string | undefined): string | null => {
   return `${date.toISOString().slice(0, 19)}${fraction === "" ? "" : `.${fraction}`}Z`;
 };
 
-/** capinfos -M with a C locale provides exact numbers instead of "20 k". */
 export const parseCapinfosOutput = (stdout: string): CapinfosMetadata => {
   const lines = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/u)) {
@@ -107,8 +105,6 @@ export const parseCapinfosOutput = (stdout: string): CapinfosMetadata => {
     if (at >= 0 && !/^\s/u.test(line)) {
       const key = line.slice(0, at);
       const value = line.slice(at + 1).trim();
-      // capinfos repeats this label for inferred truncation lengths. They
-      // describe captured packets, not the capture header's snapshot limit.
       if (key === "Packet size limit" && !value.startsWith("file hdr:"))
         continue;
       lines.set(key, value);
@@ -191,7 +187,6 @@ export interface TsharkFields {
   readonly partial: boolean;
 }
 
-/** Map a refused tshark document to the pcap operation's typed failure. */
 const decodeTsharkPackets = async (
   stdout: string,
   budget: TsharkJsonBudget,
@@ -250,8 +245,6 @@ const validateSelectedLayerFields = (
   packets: readonly TsharkPacketLayers[],
 ): void => {
   for (const layers of packets) {
-    // Selected-field acquisitions have a flat frame.number key. Protocol-tree
-    // acquisitions are separately parsed for producer goldens and DNS PDUs.
     if (!("frame.number" in layers)) continue;
     for (const key in layers) {
       if (!Object.hasOwn(layers, key) || DNS_LAYER_KEYS.has(key)) continue;
@@ -265,9 +258,8 @@ const validateSelectedLayerFields = (
 const joinDnsPackets = (
   packets: readonly TsharkPacketLayers[],
   dnsPackets: readonly TsharkPacketLayers[],
-): number[] => {
+): Set<number> => {
   const seen = new Set<number>();
-  const joinedIndices: number[] = [];
   for (const layers of dnsPackets) {
     const frame = object(layers.frame)
       ? layers.frame["frame.number"]
@@ -275,13 +267,13 @@ const joinDnsPackets = (
     if (typeof frame !== "string" || !/^[1-9][0-9]*$/u.test(frame))
       return protocolFailure("DNS packet lacks a unique frame number");
     const number = Number(frame);
-    const base = packets[number - 1];
-    if (!Number.isSafeInteger(number) || seen.has(number) || base === undefined)
+    const index = number - 1;
+    const base = packets[index];
+    if (!Number.isSafeInteger(number) || base === undefined || seen.has(index))
       return protocolFailure(
         "DNS frame is duplicated or outside the capture inventory",
       );
-    seen.add(number);
-    joinedIndices.push(number - 1);
+    seen.add(index);
     for (let i = 0; i < DNS_FAMILIES.length; i += 1) {
       const family = DNS_FAMILIES[i]!;
       const rawFamily = DNS_RAW_FAMILIES[i]!;
@@ -289,7 +281,7 @@ const joinDnsPackets = (
       base[rawFamily] = layers[rawFamily];
     }
   }
-  return joinedIndices;
+  return seen;
 };
 
 const appendFieldArray = (
@@ -305,7 +297,6 @@ const appendFieldArray = (
   for (let i = 0; i < items.length; i += 1) list.push(items[i]!);
 };
 
-/** Walk only needed fields out of a nested protocol tree (or DNS subtrees). */
 const collectTargetFieldsFromNodes = (
   roots: readonly unknown[],
   values: Map<string, string[]>,
@@ -461,7 +452,6 @@ const recordPacketEndpoints = (
   state: NonDnsAccumulator,
   field: FieldReader,
 ): void => {
-  // Count one occurrence per packet even for loopback or nested IP layers.
   let addr0: string | undefined;
   let addr1: string | undefined;
   let usingSet = false;
@@ -486,13 +476,7 @@ const recordPacketEndpoints = (
         scratch.add(addr1);
         scratch.add(address);
       }
-      const prev = state.endpoints.get(address);
-      if (prev === undefined) {
-        chargeRetainedString(state, address);
-        state.endpoints.set(address, 1);
-      } else {
-        state.endpoints.set(address, prev + 1);
-      }
+      countValue(state.endpoints, address, state);
     }
   };
   visit(field("ip.src"));
@@ -619,23 +603,13 @@ const processPacketNonDns = (
   const protocolStack = field("frame.protocols");
   if (protocolStack.length !== 1)
     return protocolFailure("packet protocol inventory is missing or ambiguous");
-  // TShark reports [""] for a frame with no dissected protocol, including
-  // zero-length packets. Keep the frame without inventing a protocol row.
   const protocol = protocolStack[0]!;
   recordPacketEndpoints(state, field);
   const snis = field("tls.handshake.extensions_server_name");
   for (let i = 0; i < snis.length; i += 1) {
     if (snis[i] !== "") addChargedString(state, state.sni, snis[i]!);
   }
-  if (protocol !== "") {
-    const prev = state.protocols.get(protocol);
-    if (prev === undefined) {
-      chargeRetainedString(state, protocol);
-      state.protocols.set(protocol, 1);
-    } else {
-      state.protocols.set(protocol, prev + 1);
-    }
-  }
+  if (protocol !== "") countValue(state.protocols, protocol, state);
   recordPacketHttpUris(state, field);
   return (
     layers.dns !== undefined ||
@@ -647,16 +621,15 @@ const processPacketNonDns = (
   );
 };
 
-const countValue = (counts: Map<string, number>, value: string): void => {
-  counts.set(value, (counts.get(value) ?? 0) + 1);
-};
-
-const consumeCount = (counts: Map<string, number>, value: string): boolean => {
-  const remaining = counts.get(value) ?? 0;
-  if (remaining === 0) return false;
-  if (remaining === 1) counts.delete(value);
-  else counts.set(value, remaining - 1);
-  return true;
+const countValue = (
+  counts: Map<string, number>,
+  value: string,
+  retained?: NonDnsAccumulator,
+): void => {
+  const previous = counts.get(value);
+  if (previous === undefined && retained !== undefined)
+    chargeRetainedString(retained, value);
+  counts.set(value, (previous ?? 0) + 1);
 };
 
 const dnsQueryKey = (
@@ -848,11 +821,11 @@ const processPacketDns = (
 
 const hasTargetFieldInDnsSubtrees = (
   packets: readonly TsharkPacketLayers[],
-  joinedIndices: readonly number[],
+  joinedIndices: ReadonlySet<number>,
 ): boolean => {
   const check = new Map<string, string[]>();
-  for (let i = 0; i < joinedIndices.length; i += 1) {
-    const layers = packets[joinedIndices[i]!]!;
+  for (const index of joinedIndices) {
+    const layers = packets[index]!;
     const roots: unknown[] = [];
     for (const family of DNS_FAMILIES) {
       if (layers[family] !== undefined) roots.push(layers[family]);
@@ -910,7 +883,6 @@ const DNS_FAMILY_PROTOCOL_PATTERN = /(?:^|:)(?:dns|mdns|llmnr)(?::|$)/iu;
 export interface PreparedTsharkBaseOutput {
   readonly packets: TsharkPacketLayers[];
   readonly baseDecodedBytes: number;
-  /** The selected `producer_limits.output_bytes`, which also bounds the DNS pass. */
   readonly outputBytes: number;
   readonly state: NonDnsAccumulator;
   readonly nonDnsRetainedBytes: number;
@@ -919,7 +891,6 @@ export interface PreparedTsharkBaseOutput {
   readonly fallback: TsharkFields;
 }
 
-/** Decode and aggregate the selected-field pass once so DNS join need not re-parse it. */
 export const prepareTsharkBaseOutput = async (
   stdout: string,
   signal?: AbortSignal,
@@ -972,7 +943,6 @@ export const prepareTsharkBaseOutput = async (
   };
 };
 
-/** Join DNS wire PDUs onto an already-prepared base capture without re-parsing base JSON. */
 export const finalizeTsharkWithDns = async (
   prepared: PreparedTsharkBaseOutput,
   dnsStdout: string,
@@ -1005,10 +975,8 @@ export const finalizeTsharkWithDns = async (
     assertOutputReadActive(signal);
     return projectTsharkFields(fullState, fullDns);
   }
-  const activeSet = new Set<number>(prepared.dnsFrameIndices);
-  for (let i = 0; i < joinedIndices.length; i += 1)
-    activeSet.add(joinedIndices[i]!);
-  const activeIndices = [...activeSet].sort((a, b) => a - b);
+  for (const index of prepared.dnsFrameIndices) joinedIndices.add(index);
+  const activeIndices = [...joinedIndices].sort((a, b) => a - b);
   prepared.state.retainedBytes = prepared.nonDnsRetainedBytes;
   const dnsState = createDnsAccumulator();
   for (let i = 0; i < activeIndices.length; i += 1) {

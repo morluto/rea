@@ -16,7 +16,7 @@ import {
   DEFAULT_INFO_LOGGING_COMMANDS,
 } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { parseEnvironmentName } from "../config/environmentName.js";
 import {
   mcpHttpHostSchema,
@@ -45,13 +45,11 @@ import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { cliDecimalField, publishArgvInput } from "./options.js";
 
-/** Same envelope label as the other JSON-input commands and `parseCliJsonInput`. */
 const cliError = (error: AnalysisError): JsonValue => ({
   error: "Application workflow failed",
   ...projectAnalysisError(error),
 });
 
-/** The listener announces its URL, and a build its stages, at info like `rea mcp --http`; an explicit REA_LOG_LEVEL still wins. */
 const infoLogger = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -62,7 +60,6 @@ const infoLogger = (
     ? createLogger("cli", "info")
     : logger;
 
-/** A listener failure as the command's typed refusal. */
 export const transportError = (
   endpoint: McpHttpEndpoint,
   cause: StreamableHttpListenError,
@@ -113,13 +110,11 @@ interface ServeInputs {
 const cancelledServe = (signal: AbortSignal): JsonValue =>
   cliError(cancelledBy(CLI_COMMANDS.environmentServe, signal));
 
-/** Pure replay, as `--replay-only` asks for: no state is derived. */
 const REPLAY_ONLY: ServedState = {
   state: undefined,
   report: { served: false, reason: "replay-only" },
 };
 
-/** Read and authenticate the manifest and capture, then prepare the state under the served name unless pure replay is asked for; a refusal is the command's output. */
 const loadServeInputs = async (
   input: ServeArguments,
   environmentName: string | undefined,
@@ -143,15 +138,16 @@ const loadServeInputs = async (
   const { prepareServedState } =
     await import("../application/environment/environmentState.js");
   if (signal.aborted) return err(cancelledServe(signal));
+  const served = await prepareServedState(source.value, evidence.value, {
+    name: environmentName,
+  });
+  if (signal.aborted) return err(cancelledServe(signal));
   return ok({
     source: source.value,
-    served: prepareServedState(source.value, evidence.value, {
-      name: environmentName,
-    }),
+    served,
   });
 };
 
-/** Load the Evidence files, bind the listener and run until a signal ends it. */
 const serveEnvironmentCommand = async (
   input: ServeArguments,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -183,13 +179,11 @@ const serveEnvironmentCommand = async (
       "Environment state unavailable; serving recorded replay",
     );
   if (signal.aborted) return cancelledServe(signal);
-  // Loaded here so registering the command catalog never loads the HTTP listener.
   const { serveEnvironment } =
     await import("../server/environment/serveEnvironment.js");
   const { StreamableHttpListenError } =
     await import("../server/http/streamableHttpListenError.js");
   if (signal.aborted) return cancelledServe(signal);
-  // A listener that fails after binding ends the command instead of serving nothing.
   let failListener: (error: StreamableHttpListenError) => void = () =>
     undefined;
   const listenerFailed = new Promise<StreamableHttpListenError>((resolve) => {
@@ -258,7 +252,6 @@ interface ExportArguments {
   readonly name?: string | undefined;
 }
 
-/** The written files with sizes, whether the bundle serves the state, and the pinned package source, as the command prints them. */
 const exportDocument = (result: EnvironmentExportResult): JsonValue => ({
   status: result.status,
   directory: result.directory,
@@ -271,7 +264,6 @@ const exportDocument = (result: EnvironmentExportResult): JsonValue => ({
   files: result.files.map(({ path, bytes }) => ({ path, bytes })),
 });
 
-/** Read each file once, authenticate the pair as the serve command does, then write the bundle from the same bytes. */
 const exportEnvironmentCommand = async (
   input: ExportArguments,
 ): Promise<JsonValue> => {
@@ -282,7 +274,6 @@ const exportEnvironmentCommand = async (
     input.evidence,
   );
   if (!inputs.ok) return cliError(inputs.error);
-  // Loaded here, as for environment-serve, so registering the command catalog never loads it.
   const { loadEnvironmentSource } =
     await import("../application/environment/environmentSource.js");
   const source = loadEnvironmentSource(
@@ -331,7 +322,6 @@ const conflictingRules = (): JsonValue =>
     ]),
   );
 
-/** Inspect a HAR as inspect-web-network-capture does and serialize the Evidence as it prints it; a refusal is the command's output. */
 const inspectBuildHar = async (
   capturePath: string,
   callerInputPath: string,
@@ -378,7 +368,6 @@ const inspectBuildHar = async (
   return file.ok ? file : err(cliError(file.error));
 };
 
-/** Read the capture once, then build or plan the bundle from it. */
 const buildEnvironmentCommand = async (
   input: BuildArguments,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -470,7 +459,6 @@ const buildEnvironmentCommand = async (
     : cliError(built.error);
 };
 
-/** Register the one-step build from a recorded capture to a bundle folder. */
 const registerBuildCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -518,14 +506,13 @@ const registerBuildCommand = (
           .boolean()
           .default(false)
           .describe("Run every stage and report, but write nothing"),
-        // Decimal tokens only: numeric coercion would read "0x1" as 1 ms.
         captureTimeoutMs: cliDecimalField(
           inspectWebNetworkCaptureInputSchema.shape.capture_timeout_ms,
         ),
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.environmentBuild, () =>
+          logProjected(logger, CLI_COMMANDS.environmentBuild, () =>
             buildEnvironmentCommand(
               {
                 capture: args.capture,
@@ -583,7 +570,6 @@ interface CompareArguments {
   readonly probes: readonly string[];
 }
 
-/** Read the environment and every probe, then compare; a refusal is the command's output. */
 const compareEnvironmentCommand = async (
   input: CompareArguments,
 ): Promise<JsonValue> => {
@@ -611,7 +597,7 @@ const compareEnvironmentCommand = async (
   if (!source.ok) return cliError(source.error);
   const { compareEnvironment } =
     await import("../application/environment/environmentCompare.js");
-  const report = compareEnvironment({
+  const report = await compareEnvironment({
     source: source.value,
     captureValue: evidence.value,
     probes,
@@ -622,7 +608,6 @@ const compareEnvironmentCommand = async (
     : cliError(report.error);
 };
 
-/** Register the comparison of an environment with probe captures of its application. */
 const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
   registerCliCommand(cli, CLI_COMMANDS.environmentCompare, {
     description:
@@ -638,7 +623,7 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logCliCommand(logger, CLI_COMMANDS.environmentCompare, () =>
+      logProjected(logger, CLI_COMMANDS.environmentCompare, () =>
         compareEnvironmentCommand({
           manifest: args.manifest,
           evidence: options.evidence,
@@ -648,7 +633,6 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
   });
 };
 
-/** Register the one-shot bundle export command. */
 const registerExportCommand = (cli: CliInstance, logger: Logger): void => {
   registerCliCommand(cli, CLI_COMMANDS.environmentExport, {
     description:
@@ -674,7 +658,7 @@ const registerExportCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logCliCommand(logger, CLI_COMMANDS.environmentExport, () =>
+      logProjected(logger, CLI_COMMANDS.environmentExport, () =>
         exportEnvironmentCommand({
           manifest: args.manifest,
           evidence: options.evidence,
@@ -686,7 +670,6 @@ const registerExportCommand = (cli: CliInstance, logger: Logger): void => {
   });
 };
 
-/** Register the long-running agent environment server command and the bundle export. */
 export const registerEnvironmentCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -707,7 +690,6 @@ export const registerEnvironmentCommands = (
         .describe(
           "Serve pure replay: derive no state, serve every manifest tool from its retained records and answer every /agentenv method as not found",
         ),
-      // Flags use the MCP_HOST and MCP_PORT owners shared with rea mcp --http.
       host: mcpHttpHostSchema
         .optional()
         .describe("Listener address; default MCP_HOST, else 127.0.0.1"),
@@ -721,7 +703,7 @@ export const registerEnvironmentCommands = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, CLI_COMMANDS.environmentServe, () =>
+        logProjected(logger, CLI_COMMANDS.environmentServe, () =>
           serveEnvironmentCommand(
             {
               manifest: args.manifest,

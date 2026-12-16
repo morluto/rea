@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { setImmediate } from "node:timers/promises";
 
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
@@ -42,39 +43,24 @@ import {
 } from "../../resources/index.js";
 
 const OPERATION = "inspect_macho_function_starts";
-/** Limit name of the combined entry budget (`max_entries`). */
 export const MACHO_FUNCTION_STARTS_ENTRY_LIMIT = "entries";
 const LINKEDIT_COMMAND_BYTES = 16;
 const DATA_ENTRY_BYTES = 8;
 const YIELD_EVERY = 4096;
-/** Largest address a 32- or 64-bit image can name; a larger sum wrapped. */
 const addressMask = (bits: 32 | 64): bigint => (1n << BigInt(bits)) - 1n;
-/** CPU_TYPE_ARM (<mach/machine.h>). Its function starts tag Thumb code with bit 0. */
 const CPU_TYPE_ARM = 12;
-/** VM_PROT_EXECUTE (<mach/vm_prot.h>). */
 const VM_PROT_EXECUTE = 4;
-/** MH_OBJECT (<mach-o/loader.h>): a relocatable object, whose header is not mapped. */
 const MH_OBJECT = 1;
 const NO_ISSUES: MachoFunctionStart["issues"] = Object.freeze([]) as never;
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
-
-/** File range of the __LINKEDIT segment within the selected slice. */
 interface LinkeditRange {
   readonly fileOffset: bigint;
   readonly fileSize: bigint;
 }
 
-/**
- * Facts about every LC_FUNCTION_STARTS or LC_DATA_IN_CODE command, kept
- * compactly. A malformed image can repeat a command millions of times within
- * the load-command budget, so each one adds two 32-bit words, not an object.
- * The first command is the one decoded; later ones only feed issue counters.
- */
 class LinkeditCommandTally {
   count = 0;
   misSized = 0;
-  /** Commands too short to hold `dataoff` and `datasize`. */
   fieldless = 0;
   first: { readonly dataOffset: number; readonly dataSize: number } | null =
     null;
@@ -102,17 +88,14 @@ class LinkeditCommandTally {
     this.#rangeCount += 1;
   }
 
-  /** Each declared `[dataoff, datasize)` pair, in declaration order. */
   *ranges(): Generator<readonly [number, number]> {
     for (let index = 0; index < this.#rangeCount; index += 1)
       yield [this.#ranges[index * 2]!, this.#ranges[index * 2 + 1]!];
   }
 }
 
-/** One decoded start, handed to a walk visitor without being retained. */
 interface StartVisit {
   readonly index: number;
-  /** Code address: the accumulated value with any Thumb tag cleared. */
   readonly address: bigint;
   readonly thumb: boolean;
   readonly issues: MachoFunctionStart["issues"];
@@ -125,9 +108,7 @@ interface WalkResult {
   readonly wrapped: boolean;
   readonly outOfText: boolean;
   readonly trailingNonzero: boolean;
-  /** The bytes ended after a complete delta, before any zero terminator. */
   readonly unterminated: boolean;
-  /** `stopAt` was reached, so `count` is a lower bound. */
   readonly stopped: boolean;
 }
 
@@ -144,21 +125,13 @@ const smallestSection = (
   address: bigint,
 ): SectionSpan | null => lookupInterval(index, address) ?? null;
 
-/**
- * `linkedit_data_command.dataoff` and `datasize` are `uint32_t`
- * (<mach-o/loader.h>), and so is a FAT32 slice offset, so an end or
- * container offset above this does not name a byte of a 32-bit file.
- */
 const UINT32_MAX = 0xffffffff;
 
-/** One command's declared blob, normalized once against the selected slice. */
 interface DeclaredBlob {
   readonly dataoff: number;
   readonly datasize: number;
   readonly end: number;
-  /** `dataoff + datasize` fits the 32-bit field width. */
   readonly endFits: boolean;
-  /** Declared bytes that lie inside the slice. */
   readonly available: number;
 }
 
@@ -213,7 +186,6 @@ const loadTable = async (
   tally: LinkeditCommandTally,
   sliceFileOffset: number,
   linkedit: LinkeditRange | undefined,
-  /** Whether this file type places link-edit data in a __LINKEDIT segment. */
   expectsLinkedit: boolean,
 ): Promise<LoadedTable> => {
   if (tally.count === 0)
@@ -248,7 +220,6 @@ const loadTable = async (
     };
   const blob = declaredBlob(source.size, first.dataOffset, first.dataSize);
   const bytes = await readDeclaredBlob(source, blob);
-  // A short read of bytes the slice declares is also a truncated table.
   if (!blobPastSlice(source.size, blob) && bytes.length < blob.available)
     pastFile += 1;
   const container = sliceFileOffset + blob.dataoff;
@@ -269,14 +240,6 @@ const loadTable = async (
   };
 };
 
-/**
- * Walk the ULEB128 deltas once. Each delta is added to the previous
- * accumulated value, the first to the __TEXT vmaddr, as ld64 encodes it and
- * llvm-objdump decodes it. On 32-bit ARM, ld64 sets bit 0 for a Thumb start
- * before taking the next delta, so the accumulator keeps that bit and only the
- * reported address clears it, as LLDB does. `visit` sees every start, and
- * the walk retains none, so its memory does not grow with the table.
- */
 const walkStarts = async (
   table: {
     readonly bytes: Uint8Array;
@@ -284,7 +247,6 @@ const walkStarts = async (
     readonly executable: IntervalIndex<boolean>;
     readonly thumbTagged: boolean;
     readonly addressLimit: bigint;
-    /** Stop after this many starts; the caller refuses a larger table. */
     readonly stopAt: number;
   },
   signal: AbortSignal | undefined,
@@ -371,14 +333,6 @@ const walkStarts = async (
   };
 };
 
-/**
- * The VM address the mach_header is mapped at. ld64 writes each
- * data-in-code offset as an address minus this one, and dyld documents the
- * offset as a delta from the mach_header. A relocatable object does not map
- * its header, so its offsets are addresses (base 0). Otherwise the header is
- * file offset 0, translated through the shared file mappings; an unmapped or
- * ambiguously mapped header leaves the base unknown.
- */
 const machHeaderAddress = (
   fileType: number,
   mappings: IntervalIndex<bigint | null>,
@@ -388,15 +342,10 @@ const machHeaderAddress = (
   return delta === undefined || delta === null ? null : delta;
 };
 
-/** A data-in-code entry on the returned page, before its owner is resolved. */
 type PagedDataInCode = Omit<MachoDataInCode, "owner"> & {
   readonly address: bigint | null;
 };
 
-/**
- * Check every data-in-code entry once, counting its issues, and build result
- * objects only for entries on the requested page.
- */
 const decodeData = async (
   bytes: Buffer,
   littleEndian: boolean,
@@ -466,12 +415,6 @@ const decodeData = async (
   return { count, page: entries, crossings, unsorted, unmapped, zeroLength };
 };
 
-/**
- * Resolve each paged entry's owner, the greatest decoded start at or before
- * its address, during the one start walk. Starts increase strictly until a
- * wrapped start ends the walk, and that start is never an owner. Targets are
- * sorted once, so the work is linear in starts plus the page.
- */
 class OwnerResolver {
   readonly #targets: { readonly address: bigint; readonly slot: number }[];
   readonly #owners: MachoDataInCode["owner"][];
@@ -512,14 +455,9 @@ class OwnerResolver {
   }
 }
 
-/**
- * A segment the loader maps executable, by its initial protection. The shared
- * reader never makes __PAGEZERO a load region, and neither does this check.
- */
 const executableSegment = (segment: MachoSegmentDeclaration): boolean =>
   (segment.protection & VM_PROT_EXECUTE) !== 0 && segment.name !== "__PAGEZERO";
 
-/** Indexes `[from, to)` of one table that the caller's page selects. */
 const pageRange = (
   included: boolean,
   offset: number,
@@ -535,11 +473,6 @@ const nextOffset = (
 ): number | null =>
   included && offset + returned < total ? offset + returned : null;
 
-/**
- * Refuse a table pair above `max_entries`. `required` is the measured total
- * when both tables were counted, and absent when decoding stopped at the
- * allowance, which only shows the total is larger.
- */
 const entryBudgetFailure = (
   maximum: number,
   required: number | undefined,
@@ -555,7 +488,6 @@ const entryBudgetFailure = (
     required,
   );
 
-/** Decode one selected slice's function starts and data-in-code entries. */
 export const parseMachoFunctionStartsFromHandle = async (
   handle: StableArtifactHandle,
   artifact: MachoFunctionStarts["artifact"],
@@ -570,8 +502,6 @@ export const parseMachoFunctionStartsFromHandle = async (
     input.architecture,
   );
   const source = selected.source;
-  // The shared image walk hands back the two LINKEDIT data commands, so the
-  // load-command table is read and framed once.
   const startsCommands = new LinkeditCommandTally();
   const dataCommands = new LinkeditCommandTally();
   const image = await readMachoImageFromReader(
@@ -588,10 +518,7 @@ export const parseMachoFunctionStartsFromHandle = async (
     },
   );
   const littleEndian = image.byte_order === "little";
-  // Declared segments, file-backed or not: llvm-objdump anchors the deltas on
-  // the first __TEXT segment command's vmaddr, which needs no file bytes.
   const segments = keyedBy(image.macho_segments, (segment) => segment.name);
-  // Mach-O names one __TEXT and one __LINKEDIT; a repeat keeps the first.
   const linkeditSegment = firstKeyed(
     segments,
     "__LINKEDIT",
@@ -615,10 +542,6 @@ export const parseMachoFunctionStartsFromHandle = async (
       size: segment.memory_size,
     })),
   );
-  // A relocatable object has no __LINKEDIT segment: its link-edit data
-  // follows the sections outside any segment. `in_linkedit: false` stays an
-  // observation there, but only file types that have the segment count a
-  // table outside it as a placement issue.
   const expectsLinkedit = image.macho_file_type !== MH_OBJECT;
   const startsTable = await loadTable(
     source,
@@ -653,10 +576,6 @@ export const parseMachoFunctionStartsFromHandle = async (
     image.macho_file_type,
     indexFileOffsets(image.mappings),
   );
-  // ld64 and llvm-objdump take the deltas from the __TEXT vmaddr, and dyld
-  // from the mach_header address. Where the header is not mapped at that
-  // vmaddr (it lives elsewhere, SG_HIGHVM shifts it, or it is unmapped), the
-  // two disagree and the base is reported as disputed.
   const textNotAtHeader =
     missingText === 0 &&
     text !== undefined &&
@@ -667,19 +586,13 @@ export const parseMachoFunctionStartsFromHandle = async (
   const includeStarts = input.kind !== "data";
   const includeData = input.kind !== "starts";
   const sectionIndex = indexSmallestSections(sections);
-  // The entry allowance bounds decoding work, not only the result: a data
-  // table counted from its bytes is refused before any entry is examined,
-  // and the start walk stops once the combined count would exceed it.
   const dataCount = Math.floor(dataTable.bytes.length / DATA_ENTRY_BYTES);
-  // With no starts to decode, the data count is the complete need.
   const noStarts = missingText === 1 || startsTable.bytes.length === 0;
   if (dataCount > input.max_entries)
     throw entryBudgetFailure(
       input.max_entries,
       noStarts ? dataCount : undefined,
     );
-  // Every entry is checked and counted, but result objects are built only for
-  // the requested page of each table.
   const data = await decodeData(
     dataTable.bytes,
     littleEndian,

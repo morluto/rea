@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../support/sha256.js";
 import {
   open,
   stat,
@@ -30,9 +30,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const SOURCE = "# compiler: R8\nexample.Old -> a:\n    int value -> b\n";
 const OPERATION = "inspect_android_class";
-const digest = (text: string): string =>
-  createHash("sha256").update(text).digest("hex");
-
 const fixture = async (text = SOURCE) => {
   const root = await createTestTempDirectory("rea-android-mapping-file-");
   const resources = new ArtifactResourceScope();
@@ -341,8 +338,6 @@ it("refuses mapping index expansion with structured fixed-allowance facts", asyn
 });
 
 it("refuses expanded shared-name claims from a small mapping with auditable nonretryable capacity facts", async () => {
-  // One source name expands into every mapped field claim. Eight fields are
-  // enough to cross the projection bound without a large record inventory.
   const owner = `example.${"X".repeat(1024 * 1024)}`;
   const text = [
     `${owner} -> a:`,

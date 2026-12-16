@@ -5,35 +5,22 @@ import {
   readFile,
   symlink,
   unlink,
-  writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import {
-  effectiveClientServer,
-  type ClientConfigurationDocument,
-} from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { registerMcpClientOnHost } from "../../fixtures/mcpRegistration.js";
+import {
+  readProjectRegistration,
+  projectServer as readReaServer,
+  writeProjectConfiguration as writeConfiguration,
+  stdioServer as server,
+} from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const writeConfiguration = async (path: string, configuration: unknown) => {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(configuration));
-};
-
-const server = (command: string) => ({
-  command,
-  args: ["mcp"],
-});
-
-const readReaServer = (document: ClientConfigurationDocument | undefined) =>
-  document === undefined ? undefined : effectiveClientServer(document, "rea");
 
 const fixture = async (git = true) => {
   const root = await createTestTempDirectory("rea-antigravity-project-layout-");
@@ -53,13 +40,7 @@ const fixture = async (git = true) => {
     root,
     repository,
     projectDirectory,
-    read: () =>
-      readEffectiveClientRegistrationConfiguration(
-        client,
-        undefined,
-        process.platform,
-        { projectDirectory },
-      ),
+    read: () => readProjectRegistration(client, projectDirectory),
   };
 };
 
@@ -85,14 +66,10 @@ it("treats workspace .agents/mcp_config.json rea over the global file without le
     launcherConfigPath: project,
     projectInspection: "evaluated",
   });
-  // A workspace server replaces the global entry whole rather than inheriting
-  // global env fields, while unrelated global servers remain visible.
   expect(readReaServer(result.value.document)).toEqual(server("/project/node"));
-  expect(
-    result.value.document === undefined
-      ? undefined
-      : effectiveClientServer(result.value.document, "peer"),
-  ).toEqual(server("/user/peer"));
+  expect(readReaServer(result.value.document, "peer")).toEqual(
+    server("/user/peer"),
+  );
 });
 
 it("loads .agents/mcp_config.json from the working directory up to the repository root", async () => {
@@ -121,7 +98,6 @@ it("loads .agents/mcp_config.json from the working directory up to the repositor
   expect(rootOnly.value.configPath).toBe(rootConfig);
   expect(readReaServer(rootOnly.value.document)).toEqual(server("root"));
 
-  // The walk stops at the repository root: configs above it do not load.
   await unlink(rootConfig);
   const stopped = await read();
   if (!stopped.ok) throw Error(stopped.error.detail);

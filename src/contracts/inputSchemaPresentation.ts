@@ -6,18 +6,14 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 
-/**
- * A fallback description for a property that has none, from its name and its
- * own schema, or undefined.
- */
 export type PropertyDescriber = (
   property: string,
   schema: Readonly<Record<string, unknown>>,
@@ -48,70 +44,53 @@ const referencedDescription = (
 };
 
 const describeSchema = (
-  schema: unknown,
+  root: unknown,
   references: JsonSchemaReferences,
-  inherited: JsonSchemaScope | undefined,
   describeProperty: PropertyDescriber,
-  propertyDescription?: string,
 ): unknown => {
-  if (!isObject(schema)) return schema;
-  const scope = references.enter(schema, inherited);
-  const described = Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => {
-      if (schemaMaps.has(key) && isObject(value))
-        return [
-          key,
-          Object.fromEntries(
-            Object.entries(value).map(([name, child]) => {
-              const description =
-                key === "properties" && isObject(child)
-                  ? (referencedDescription(references, child, scope) ??
-                    describeProperty(name, child))
-                  : undefined;
-              return [
-                name,
-                describeSchema(
-                  child,
-                  references,
-                  scope,
-                  describeProperty,
-                  description,
-                ),
-              ];
-            }),
-          ),
-        ];
-      if (schemaArrays.has(key) && Array.isArray(value))
-        return [
-          key,
-          value.map((child) =>
-            describeSchema(child, references, scope, describeProperty),
-          ),
-        ];
-      if (schemaChildren.has(key))
-        return [
-          key,
-          Array.isArray(value)
-            ? value.map((child) =>
-                describeSchema(child, references, scope, describeProperty),
-              )
-            : describeSchema(value, references, scope, describeProperty),
-        ];
-      // Annotation values and literal const/enum data are not schemas.
-      return [key, value];
-    }),
-  );
-  return propertyDescription === undefined
-    ? described
-    : { ...described, description: propertyDescription };
+  const visit = (
+    schema: unknown,
+    inherited: JsonSchemaScope | undefined,
+    propertyDescription?: string,
+  ): unknown => {
+    if (!isObject(schema)) return schema;
+    const scope = references.enter(schema, inherited);
+    const described = Object.fromEntries(
+      Object.entries(schema).map(([key, value]) => {
+        if (schemaMaps.has(key) && isObject(value))
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(value).map(([name, child]) => {
+                const description =
+                  key === "properties" && isObject(child)
+                    ? (referencedDescription(references, child, scope) ??
+                      describeProperty(name, child))
+                    : undefined;
+                return [name, visit(child, scope, description)];
+              }),
+            ),
+          ];
+        if (
+          Array.isArray(value) &&
+          (schemaArrays.has(key) || schemaChildren.has(key))
+        )
+          return [key, value.map((child) => visit(child, scope))];
+        if (schemaChildren.has(key)) return [key, visit(value, scope)];
+        return [key, value];
+      }),
+    );
+    return propertyDescription === undefined
+      ? described
+      : { ...described, description: propertyDescription };
+  };
+  return visit(root, references.rootScope);
 };
 
 const objectBranch = (
   references: JsonSchemaReferences,
   branch: unknown,
 ): Readonly<Record<string, unknown>> | undefined => {
-  // Reference siblings evaluate separately from the target in 2020-12, so a
-  // merged object could accept inputs the branch rejects.
   let resolved = branch;
   if (isObject(branch) && typeof branch.$ref === "string") {
     if (Object.keys(branch).length !== 1) return undefined;
@@ -152,26 +131,66 @@ const sharedRequiredProperties = (
   return first.filter((name) => otherSets.every((names) => names.has(name)));
 };
 
-const inputGroup = (branch: Readonly<Record<string, unknown>>): string => {
+const inputGroup = (
+  branch: Readonly<Record<string, unknown>>,
+  selectorValues: ReadonlyMap<string, string> = new Map(),
+): string => {
   const required = requiredProperties(branch);
   const requiredSet = new Set(required);
   const optional = Object.keys(branch.properties ?? {})
     .filter((name) => !requiredSet.has(name))
     .map((name) => `[${name}]`);
-  return [...required, ...optional].join(" + ");
+  return [
+    ...required.map((name) => {
+      const values = selectorValues.get(name);
+      return values === undefined ? name : `${name}=${values}`;
+    }),
+    ...optional,
+  ].join(" + ");
 };
 
-const isObjectKeyword = (key: string) => schemaMaps.has(key);
-const isArrayKeyword = (key: string) => schemaArrays.has(key);
-const isChildKeyword = (key: string) => schemaChildren.has(key);
+const literalValues = (
+  branch: Readonly<Record<string, unknown>>,
+  name: string,
+): readonly unknown[] | undefined => {
+  const schema = isObject(branch.properties)
+    ? branch.properties[name]
+    : undefined;
+  if (!isObject(schema)) return undefined;
+  if (Object.hasOwn(schema, "const")) return [schema.const];
+  return Array.isArray(schema.enum) ? schema.enum : undefined;
+};
 
-/**
- * Remove every instance default below a schema, not only the one this keyword
- * carries, keeping the entries at `kept`. A nested default belongs to the group
- * that declares it: outside that group a client that fills it would send an
- * object a strict sibling refuses. A default a reference still targets stays
- * caller data; dropping it would leave that reference dangling.
- */
+const inputGroups = (
+  branches: readonly Readonly<Record<string, unknown>>[],
+  required: readonly string[],
+): readonly string[] => {
+  const shapes = branches.map((branch) => inputGroup(branch));
+  const distinct = [...new Set(shapes)];
+  if (distinct.length < 2) return distinct;
+  const selectors = required.filter((name) =>
+    branches.every((branch) => literalValues(branch, name) !== undefined),
+  );
+  return distinct.map((shape) => {
+    const members = branches.filter((_, index) => shapes[index] === shape);
+    const values = new Map(
+      selectors.map((name) => [
+        name,
+        [
+          ...new Set(
+            members.flatMap((branch) =>
+              (literalValues(branch, name) ?? []).map((value) =>
+                typeof value === "string" ? value : JSON.stringify(value),
+              ),
+            ),
+          ),
+        ].join("|"),
+      ]),
+    );
+    return inputGroup(members[0] ?? {}, values);
+  });
+};
+
 const omitNestedDefaults = (
   schema: unknown,
   kept: ReadonlySet<string> = new Set(),
@@ -191,15 +210,15 @@ const omitNestedDefaults = (
   for (const [key, value] of Object.entries(schema)) {
     const childPath = trackPaths ? [...path, key] : path;
     if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setOwnSchemaProperty(output, key, value);
+      setJsonProperty(output, key, value);
       continue;
     }
     if (key === "default") continue;
     let projected = value;
-    if (isObjectKeyword(key) && isObject(value)) {
+    if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
       for (const [name, child] of Object.entries(value)) {
-        setOwnSchemaProperty(
+        setJsonProperty(
           mapped,
           name,
           omitNestedDefaults(
@@ -211,25 +230,16 @@ const omitNestedDefaults = (
       }
       projected = mapped;
     } else if (
-      (isArrayKeyword(key) || isChildKeyword(key)) &&
-      Array.isArray(value)
+      (schemaArrays.has(key) && Array.isArray(value)) ||
+      schemaChildren.has(key)
     ) {
-      projected = value.map((child, index) =>
-        omitNestedDefaults(
-          child,
-          kept,
-          trackPaths ? [...childPath, String(index)] : path,
-        ),
-      );
-    } else if (isChildKeyword(key)) {
       projected = omitNestedDefaults(value, kept, childPath);
     }
-    setOwnSchemaProperty(output, key, projected);
+    setJsonProperty(output, key, projected);
   }
   return output;
 };
 
-/** Every path into a `default` that a reference inside `schema` targets. */
 const referencedDefaultPaths = (
   schema: Readonly<Record<string, unknown>>,
 ): ReadonlySet<string> => {
@@ -244,10 +254,6 @@ const referencedDefaultPaths = (
   return kept;
 };
 
-// The advertised dialect's `root-shape` rule requires a plain object root
-// without a combinator. Present a root union of strict object groups as one
-// object whose properties are the union of the groups. The canonical Zod
-// schema still enforces the exact group.
 const flattenRootObjectUnion = (
   root: Record<string, unknown>,
   references: JsonSchemaReferences,
@@ -260,8 +266,6 @@ const flattenRootObjectUnion = (
     root.properties !== undefined
   )
     return root;
-  // Lifting removes union locations and branch identities. References into those
-  // locations, named anchors or unresolved bases cannot survive that rewrite.
   for (const { scope, target } of references.references())
     if (
       (target.kind === "unresolved" && target.reason === "dynamic") ||
@@ -285,13 +289,6 @@ const flattenRootObjectUnion = (
       variants.set(name, known);
     }
   const required = sharedRequiredProperties(branches);
-  // A default lifted out of an input group can make a client send a field
-  // rejected by another strict group. Keep it only when every group owns the
-  // property and supplies the same default. A property some group omits takes
-  // its nested defaults too: filling only the inner property would otherwise
-  // still send an object that sibling group refuses. A default the nested
-  // property carries inside a group that does accept the parent stays, so
-  // callers keep that guidance.
   for (const [name, schemas] of variants) {
     const properties = branches.map((branch) =>
       isObject(branch.properties) ? branch.properties[name] : undefined,
@@ -327,13 +324,10 @@ const flattenRootObjectUnion = (
     }
     variants.set(name, withoutDefaults);
   }
-  // A coarse property minimum rejects underspecified objects. Partner fields
-  // and exact group membership remain enforced by the canonical runtime parser.
   const fewestRequired = Math.min(
     ...branches.map((branch) => requiredProperties(branch).length),
   );
-  // Groups that differ only in property values add no caller guidance.
-  const groups = [...new Set(branches.map(inputGroup))];
+  const groups = inputGroups(branches, required);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
     groups.length > 1
@@ -363,7 +357,6 @@ const flattenRootObjectUnion = (
   };
 };
 
-/** Preserve opt-in discriminator relationships without a root union. */
 const presentDiscriminatedRoot = (
   canonical: Record<string, unknown>,
   discriminator: string | undefined,
@@ -447,8 +440,6 @@ const presentDiscriminatedRoot = (
       ...(required.length === 0 ? {} : { required }),
     };
   };
-  // The canonical branch predicates supply validation; omit generic group
-  // guidance that would describe the forbidden never-valued property as optional.
   const { description: _description, ...presentation } = flattened;
   return {
     ...presentation,
@@ -465,11 +456,6 @@ const presentDiscriminatedRoot = (
   };
 };
 
-/**
- * Describe canonical input fields and present the root as one object. Every
- * other portability rule (patterns, literals, dependencies as prose) belongs
- * to the advertised dialect projection that the listed presentation applies.
- */
 export const presentInputJsonSchema = (
   root: Record<string, unknown>,
   describeProperty: PropertyDescriber,
@@ -480,11 +466,6 @@ export const presentInputJsonSchema = (
     annotations.rootDiscriminator,
   );
   const references = new JsonSchemaReferences(flattened);
-  const described = describeSchema(
-    flattened,
-    references,
-    references.rootScope,
-    describeProperty,
-  );
+  const described = describeSchema(flattened, references, describeProperty);
   return isObject(described) ? { ...described } : flattened;
 };

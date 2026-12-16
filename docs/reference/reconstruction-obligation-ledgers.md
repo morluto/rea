@@ -15,7 +15,13 @@ verifier whose authority is comparable to the original observation. The
 verifier must enumerate the obligation ID and its result must be present in the
 input Evidence bundle. Contradictions, duplicate definitions or owners,
 residual unknowns, missing dependencies, and unavailable authority keep closure
-open or failed.
+open or failed. A listed residual-unknown ID blocks that obligation even after
+the unknown record is resolved: evaluation records the ID and does not read the
+unknown's status. A reviewed obligation drops the ID when its definition no
+longer lists it and the ledger is rebuilt. A generated semantic-graph
+obligation copies those IDs from the graph on every rebuild, so they remain
+until the graph no longer lists them. The schema includes `characterized`; the
+evaluator does not assign that status.
 
 Original process authority requires observed `controlled-replay` Evidence with
 a supported process-capture provider and a valid capture payload. A matching

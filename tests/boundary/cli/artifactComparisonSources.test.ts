@@ -26,7 +26,6 @@ const retained = (evidenceId: string) => ({
   evidence_id: evidenceId,
 });
 
-/** Two archives inspected in one stdio MCP session. */
 const inspectedPair = async (
   prefix: string,
   profile: "compact" = "compact",
@@ -108,7 +107,6 @@ cliTest.for(["compact"] as const)(
     ])
       expect((await compare(input)).evidence_id).toBe(inline.evidence_id);
 
-    // A retained summary still resolves to its exact complete parent.
     const summary = await inspect(one, "summary");
     const { parent_evidence_id: parentId } = z
       .object({ parent_evidence_id: z.string() })
@@ -136,8 +134,6 @@ cliTest.for(["compact"] as const)(
       right: rightInBundle,
     };
 
-    // The CLI resolves relative file paths from its working directory and
-    // reaches the same comparison through the shared workflow.
     for (const [input, expectedId] of [
       [
         {
@@ -159,7 +155,6 @@ cliTest.for(["compact"] as const)(
       expect(parseEvidence(compared.json).evidence_id).toBe(expectedId);
     }
 
-    // A new server must resolve the summary's parent from its own source file.
     await client.close();
     const summaryOnly = join(root, "summary-only.json");
     await writeFile(summaryOnly, JSON.stringify(summary));
@@ -174,7 +169,7 @@ cliTest.for(["compact"] as const)(
       left: { kind: "evidence-file", path: summaryOnly },
     });
     expect(parseMcpToolError(missingParent).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { evidence_id: parentId, reason: "missing", actual: null },
     });
     const fresh = await freshCall("compare_artifacts", fileSummary);
@@ -191,7 +186,6 @@ cliTest(
     const { root, one, call, right } = await inspectedPair(
       "rea-artifact-refusals-",
     );
-    // Evidence the CLI produced was never retained by this MCP session.
     const produced = await cli.run({
       arguments: ["inspect-artifact", one, "--json"],
     });
@@ -202,7 +196,7 @@ cliTest(
       right: retained(right.evidence_id),
     });
     expect(parseMcpToolError(missing).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",
@@ -228,7 +222,6 @@ cliTest(
       },
     });
 
-    // A one-shot CLI command has no session to resolve a retained reference.
     const request = join(root, "request.json");
     await writeFile(
       request,
@@ -246,7 +239,7 @@ cliTest(
     });
     expect(refused.exitCode).not.toBe(0);
     expect(refused.json).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",

@@ -24,6 +24,8 @@ const parse = (b: Buffer, limits = {}) =>
     },
     inspectDevicetreeInputSchema.parse({ path: "/board.dtb", ...limits }),
   ).report;
+const parseTreeWithChildren = (children: FixtureNode[]) =>
+  parse(devicetreeFixture({ name: "", children }));
 describe("flattened devicetree", () => {
   it.each([16, 17])(
     "decodes v%s with derived facts and unresolved references",
@@ -53,13 +55,18 @@ describe("flattened devicetree", () => {
     },
   );
   it.each([
-    ["truncated header", (b: Buffer) => b.subarray(0, 32)],
+    [
+      "truncated header",
+      (b: Buffer) => b.subarray(0, 32),
+      "Truncated FDT header",
+    ],
     [
       "overlapping blocks",
       (b: Buffer) => {
         b.writeUInt32BE(72, 12);
         return b;
       },
+      "Overlapping FDT blocks",
     ],
     [
       "unterminated node",
@@ -67,6 +74,7 @@ describe("flattened devicetree", () => {
         b.fill(65, 76, b.readUInt32BE(12));
         return b;
       },
+      "Unterminated FDT name",
     ],
     [
       "bad string offset",
@@ -74,6 +82,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(0xffffffff, 88);
         return b;
       },
+      "FDT property string offset out of range",
     ],
     [
       "misaligned structure",
@@ -81,6 +90,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(73, 8);
         return b;
       },
+      "Misaligned FDT block",
     ],
     [
       "missing end",
@@ -88,9 +98,16 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(4, b.readUInt32BE(12) - 4);
         return b;
       },
+      "Missing FDT_END",
     ],
-  ] as const)("rejects %s", (_name, mutate) =>
-    expect(() => parse(mutate(devicetreeFixture()))).toThrow(),
+  ] as const)("rejects %s", (_name, mutate, message) =>
+    expect(() => parse(mutate(devicetreeFixture()))).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message,
+      }),
+    ),
   );
   it.each([16, 17])(
     "checks padding and required closing tokens before the v%s property limit",
@@ -111,8 +128,6 @@ describe("flattened devicetree", () => {
 
       const structureEnd = valid.readUInt32BE(12);
       for (const removed of [4, 11]) {
-        // Remove END or padding plus closing tokens from the structure,
-        // preserving the separately declared string table.
         const end = structureEnd - removed;
         const truncated = Buffer.concat([
           valid.subarray(0, end),
@@ -174,18 +189,13 @@ it("keeps multi-cell addresses exact and supports zero size cells", () => {
   ]);
 });
 it("does not guess malformed reg tuples or duplicate phandle targets", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        { name: "a", properties: { phandle: cells(1), reg: cells(1) } },
-        {
-          name: "b",
-          properties: { phandle: cells(1), "interrupt-parent": cells(1) },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    { name: "a", properties: { phandle: cells(1), reg: cells(1) } },
+    {
+      name: "b",
+      properties: { phandle: cells(1), "interrupt-parent": cells(1) },
+    },
+  ]);
   expect(r.references[0]?.target).toBeNull();
   expect(
     r.nodes[1]?.properties.find((p) => p.name === "reg")?.derived.reg,
@@ -193,29 +203,24 @@ it("does not guess malformed reg tuples or duplicate phandle targets", () => {
   expect(r.limitations.some((s) => s.includes("reg at /a"))).toBe(true);
 });
 it("leaves conflicting phandle declarations unresolved", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "same",
-          properties: { phandle: cells(3), "linux,phandle": cells(3) },
-        },
-        {
-          name: "split",
-          properties: { phandle: cells(1), "linux,phandle": cells(2) },
-        },
-        {
-          name: "consumer",
-          properties: {
-            "interrupt-parent": cells(1),
-            "msi-parent": cells(2),
-            "remote-endpoint": cells(3),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    {
+      name: "same",
+      properties: { phandle: cells(3), "linux,phandle": cells(3) },
+    },
+    {
+      name: "split",
+      properties: { phandle: cells(1), "linux,phandle": cells(2) },
+    },
+    {
+      name: "consumer",
+      properties: {
+        "interrupt-parent": cells(1),
+        "msi-parent": cells(2),
+        "remote-endpoint": cells(3),
+      },
+    },
+  ]);
   expect(r.references.map((ref) => [ref.phandle, ref.target])).toEqual([
     [1, null],
     [2, null],
@@ -233,18 +238,13 @@ it.each([
 ])(
   "does not use a legacy phandle when the canonical value is %s",
   (_name, canonical) => {
-    const r = parse(
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: canonical, "linux,phandle": cells(3) },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
+    const r = parseTreeWithChildren([
+      {
+        name: "target",
+        properties: { phandle: canonical, "linux,phandle": cells(3) },
+      },
+      { name: "consumer", properties: { "interrupt-parent": cells(3) } },
+    ]);
     expect(r.references).toMatchObject([
       { source: "/consumer", phandle: 3, target: null },
     ]);
@@ -268,22 +268,17 @@ it.each([
 ])(
   "reports a malformed linux,phandle (%s) and keeps canonical phandle unresolved",
   (_name, legacy) => {
-    const r = parse(
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: cells(3), "linux,phandle": legacy },
-          },
-          {
-            name: "legacy_only",
-            properties: { "linux,phandle": legacy },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
+    const r = parseTreeWithChildren([
+      {
+        name: "target",
+        properties: { phandle: cells(3), "linux,phandle": legacy },
+      },
+      {
+        name: "legacy_only",
+        properties: { "linux,phandle": legacy },
+      },
+      { name: "consumer", properties: { "interrupt-parent": cells(3) } },
+    ]);
     expect(r.references).toMatchObject([
       { source: "/consumer", phandle: 3, target: null },
     ]);
@@ -306,20 +301,15 @@ it.each([
   },
 );
 it("reports both limitations when phandle and linux,phandle are both malformed", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "both_bad",
-          properties: {
-            phandle: Buffer.from([0, 1]),
-            "linux,phandle": cells(1, 2),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    {
+      name: "both_bad",
+      properties: {
+        phandle: Buffer.from([0, 1]),
+        "linux,phandle": cells(1, 2),
+      },
+    },
+  ]);
   expect(r.limitations).toContainEqual(
     expect.stringMatching(
       /^phandle at \/both_bad is not a single cell; this node's reference identity remains unresolved\.$/u,
@@ -332,22 +322,17 @@ it("reports both limitations when phandle and linux,phandle are both malformed",
   );
 });
 it("resolves a legacy phandle only when the canonical property is absent", () => {
-  const r = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        { name: "legacy", properties: { "linux,phandle": cells(3) } },
-        { name: "canonical", properties: { phandle: cells(4) } },
-        {
-          name: "consumer",
-          properties: {
-            "interrupt-parent": cells(3),
-            "remote-endpoint": cells(4),
-          },
-        },
-      ],
-    }),
-  );
+  const r = parseTreeWithChildren([
+    { name: "legacy", properties: { "linux,phandle": cells(3) } },
+    { name: "canonical", properties: { phandle: cells(4) } },
+    {
+      name: "consumer",
+      properties: {
+        "interrupt-parent": cells(3),
+        "remote-endpoint": cells(4),
+      },
+    },
+  ]);
   expect(r.references.map((ref) => [ref.phandle, ref.target])).toEqual([
     [3, "/legacy"],
     [4, "/canonical"],
@@ -458,18 +443,21 @@ it("accounts for string values serialized again in the summary", () => {
     }),
   ).not.toThrow();
 });
+it("rejects duplicate property-free sibling paths", () => {
+  const bytes = devicetreeFixture({
+    name: "",
+    children: [{ name: "empty" }, { name: "empty" }],
+  });
+  expect(() => parse(bytes)).toThrow("Duplicate FDT node path");
+});
+
 it("retains undecodable alias identities and labels the summary derived", () => {
-  const report = parse(
-    devicetreeFixture({
-      name: "",
-      children: [
-        {
-          name: "aliases",
-          properties: { serial0: Buffer.from("unterminated") },
-        },
-      ],
-    }),
-  );
+  const report = parseTreeWithChildren([
+    {
+      name: "aliases",
+      properties: { serial0: Buffer.from("unterminated") },
+    },
+  ]);
   expect(report.summary).toMatchObject({
     confidence: "derived",
     aliases: [{ name: "serial0", path: null }],
@@ -490,10 +478,6 @@ it("bounds repeated reference paths before Evidence serialization", () => {
   expect(() => parse(bytes)).toThrow("max_decoded_bytes");
 });
 
-/**
- * A handle claimed by two nodes cannot identify either of them, so the reader names the
- * pair it refused instead of dropping every reference to that value in silence.
- */
 it("names a phandle two nodes declare, instead of resolving it silently", () => {
   const report = parse(
     devicetreeFixture({
@@ -549,8 +533,6 @@ it("charges the first claimant's path to the decoded byte budget", () => {
     }
   }
 
-  // The inputs differ only in one handle value. Less than one copy of the first
-  // path is available beyond the bytes used by the nonconflicting control.
   const limit = minimum + Buffer.byteLength(`/${firstNode}`) - 1;
   expect(
     parse(control, { max_decoded_bytes: limit }).limitations,
@@ -568,24 +550,28 @@ const propertyAt = (report: Devicetree, path: string, name: string) =>
     .find((node) => node.path === path)
     ?.properties.find((property) => property.name === name);
 
-// Capability notes are always recorded. One extra line is the undecoded fact.
 const CAPABILITY_NOTES = 2;
 
-it("reports partial coverage when a reg property was not decoded", () => {
-  const report = devicetreeSchema.parse(
+const coverageReport = (
+  addressCells: number,
+  deviceProperties: () => NonNullable<FixtureNode["properties"]>,
+) =>
+  devicetreeSchema.parse(
     parse(
       devicetreeFixture({
         name: "",
         properties: {
           compatible: dtString("test,board"),
-          // Cell counts above four stay outside the decoded reg range.
-          "#address-cells": cells(5),
+          "#address-cells": cells(addressCells),
           "#size-cells": cells(1),
         },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
+        children: [{ name: "dev@1000", properties: deviceProperties() }],
       }),
     ),
   );
+
+it("reports partial coverage when a reg property was not decoded", () => {
+  const report = coverageReport(5, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toBeNull();
   expect(report.coverage).toEqual({
     status: "partial",
@@ -596,19 +582,7 @@ it("reports partial coverage when a reg property was not decoded", () => {
 });
 
 it("keeps complete coverage when nothing was left undecoded", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
   ]);
@@ -621,24 +595,10 @@ it("keeps complete coverage when nothing was left undecoded", () => {
 });
 
 it("reports partial coverage when a phandle is not a single cell", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: { reg: cells(0, 1), phandle: cells(1, 2) },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(1, 2),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toBeNull();
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
@@ -652,28 +612,11 @@ it("reports partial coverage when a phandle is not a single cell", () => {
 });
 
 it("reports partial coverage when phandle and linux,phandle disagree", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: {
-              reg: cells(0, 1),
-              phandle: cells(7),
-              "linux,phandle": cells(9),
-            },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(7),
+    "linux,phandle": cells(9),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toEqual([
     7,
   ]);
@@ -686,4 +629,31 @@ it("reports partial coverage when phandle and linux,phandle disagree", () => {
     examined_properties: 6,
   });
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES + 1);
+});
+
+it("discloses unexamined trailing bytes beyond the declared totalsize", () => {
+  const base = devicetreeFixture(undefined, 17);
+  const padded = Buffer.concat([base, Buffer.alloc(4096, 0xab)]);
+  const report = devicetreeSchema.parse(parse(padded));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.coverage.trailing_bytes).toBe(4096);
+  expect(report.coverage.examined_nodes).toBe(
+    devicetreeSchema.parse(parse(base)).coverage.examined_nodes,
+  );
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining(
+      `The FDT header declares totalsize ${String(report.header.totalsize)}; 4096 trailing bytes were not examined.`,
+    ),
+  );
+  expect(report.summary.compatible).toEqual(
+    devicetreeSchema.parse(parse(base)).summary.compatible,
+  );
+});
+
+it("keeps complete coverage when the artifact ends at the declared totalsize", () => {
+  const report = devicetreeSchema.parse(
+    parse(devicetreeFixture(undefined, 17)),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.coverage.trailing_bytes).toBeUndefined();
 });

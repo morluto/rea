@@ -9,8 +9,6 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptCaptureEvidenceFixture } from "../../fixtures/webScriptCapture.js";
 
-// The capture read settles its ChangeTime baseline by the running host's
-// rules; select Windows, whose settle budget comes from the environment.
 vi.mock("../../../src/platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({ platform: "win32", architecture: "x64" }),
 }));

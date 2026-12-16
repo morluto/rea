@@ -23,7 +23,6 @@ import {
 import { presentOmittableDefaults } from "./omittableDefaults.js";
 import type { CliInstance, CliServeOptions } from "./types.js";
 
-/** A registrar and the module it was loaded from. */
 export interface LoadedCliCommandRegistration {
   readonly registration: CliCommandRegistration;
   readonly module: unknown;
@@ -32,19 +31,15 @@ export interface LoadedCliCommandRegistration {
 export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
-  /** Registrars to run, in registration order. */
   readonly registrations: readonly LoadedCliCommandRegistration[];
-  /** Required when any registrar declares analysis. */
   readonly createAnalysis?: (
     environment: Readonly<Record<string, string | undefined>>,
   ) => DirectAnalysis;
   readonly resultOutput?: CliResultOutput | undefined;
   readonly fridaInstrumentation?: FridaInstrumentationPort | undefined;
-  /** Invocation-scoped JavaScript worker owner, when this invocation finalizes it. */
   readonly javascriptAnalysis?: CliJavaScriptAnalysisHost | undefined;
 }
 
-/** Run each registrar, creating analysis once for those that declare it. */
 const registerCommands = (
   context: CliRegistrationContext,
   options: CliShellOptions,
@@ -62,18 +57,11 @@ const registerCommands = (
   }
 };
 
-/**
- * Build REA's CLI around the given registrars. Identity, global options,
- * argument policy, completions, and registration builtins are the same for
- * every set of registrars; they apply to whichever commands were registered.
- */
 export const createCliShell = (options: CliShellOptions): CliInstance => {
   const environment = snapshotEnvironment(
     options.selectedEnvironment,
     HOST_PLATFORM.platform,
   );
-  // The executable reports an invalid level before every command except doctor.
-  // Doctor keeps going so its readiness report can name REA_LOG_LEVEL.
   const level =
     environment.REA_LOG_LEVEL === undefined
       ? undefined
@@ -120,10 +108,13 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
           serveMcpRegistration(global, environment, serveOptions ?? {}) ??
           Promise.resolve(),
       );
+    const stdoutIsTerminal =
+      options.resultOutput?.isTerminal ?? process.stdout.isTTY === true;
     const result = reportUnknownMcpSubcommand(
       cli.name,
       global,
       serveOptions ?? {},
+      stdoutIsTerminal,
     )
       ? Promise.resolve()
       : (serveDiscovery(
@@ -131,6 +122,7 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
           global.arguments,
           serveOptions ?? {},
           updateEnvironment,
+          stdoutIsTerminal,
           global,
         ) ??
         runCliCommand(

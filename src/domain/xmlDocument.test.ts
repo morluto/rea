@@ -6,6 +6,7 @@ import {
   parseXmlDocument,
   parseXmlDocumentWithinNodeLimit,
   xmlElementRanges,
+  xmlFirstChildTrimmedText,
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "./xmlDocument.js";
@@ -116,6 +117,20 @@ it("trims attributes and joins only direct character data", () => {
   expect(xmlTrimmedAttribute(item, "blank")).toBeNull();
   expect(xmlTrimmedAttribute(item, "missing")).toBeNull();
   expect(xmlTrimmedDirectText(item)).toBe("One & two three");
+});
+
+it("trims subtree text from the first named child", () => {
+  const parsed = parseXmlDocument(
+    '<root xmlns:p="urn:example"><blank> </blank><blank>later</blank><p:item>one <part>two</part><![CDATA[ three ]]></p:item><zero> 0 </zero></root>',
+    { doctype: "reject", lineEndings: "preserve" },
+  );
+  if (!parsed.ok) throw parsed.error;
+  const root = parsed.value.documentElement!;
+  expect(
+    ["missing", "blank", "item", "zero"].map((name) =>
+      xmlFirstChildTrimmedText(root, name),
+    ),
+  ).toEqual([null, null, "one two three", "0"]);
 });
 
 it("refuses element depth at the syntax check", () => {
@@ -330,7 +345,6 @@ it("gives the source range of each picked element, the outermost, through line b
 });
 
 it("selects sibling outermost matches after a deeply nested nonmatching branch", () => {
-  // The nonmatching branch sits on the syntax ceiling. A deeper document is the depth limit.
   const nested = XML_ELEMENT_DEPTH_LIMIT - 1;
   const source = `<root>${"<n>".repeat(nested)}${"</n>".repeat(nested)}<x><x/></x><x/></root>`;
   const ranges = xmlElementRanges(source, ({ local }) => local === "x", {

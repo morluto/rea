@@ -136,8 +136,6 @@ it("preserves metadata invalidation across reset until the mutated engine is ret
     const replay = session.exportAnalysisSnapshot();
     if (!replay.ok) throw replay.error;
     expect(replay.value.entries).toHaveLength(1);
-    // The fixture declares this operation as a metadata mutation. No real
-    // provider or target bytes are changed by the simulated observation.
     expect(
       (
         await session.execute("set_address_name", {
@@ -318,8 +316,6 @@ it.each(["retired", "healthy"] as const)(
       hasPendingOwnedResources: () => pending,
       closeOwnedResources,
     };
-    // The real registry owns this candidate predicate and cleanup callback;
-    // only the candidate's resource failure and native execution are simulated.
     const registry = new AnalysisProviderRegistry([candidate]);
     const session = new BinarySession(
       SessionProviderRouter.selectable(registry, []),
@@ -698,7 +694,6 @@ it("stops prompt completion dispatch as soon as shutdown seals admission", async
   try {
     const opened = await session.open(target);
     if (!opened.ok) throw opened.error;
-    // Instantiate the real composite's child before exercising its ready path.
     const initial = await session.execute("address_name", {});
     if (!initial.ok) throw initial.error;
     expect(

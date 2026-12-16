@@ -782,6 +782,15 @@ describe("retained reconstruction source coverage", () => {
   );
 });
 
+const singleUnchangedSummary = () => ({
+  unchanged: 1,
+  added: 0,
+  removed: 0,
+  changed: 0,
+  unknown: 0,
+  contradiction: 0,
+});
+
 it("withholds unchanged when source inventory coverage is incomplete", () => {
   const original = ARTIFACT_COMPARISON_EXAMPLE.left;
   const data = {
@@ -819,14 +828,7 @@ it("withholds unchanged when source inventory coverage is incomplete", () => {
     ...real,
     status: "unchanged",
     changes: [],
-    summary: {
-      unchanged: 1,
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 0,
-      contradiction: 0,
-    },
+    summary: singleUnchangedSummary(),
   });
   const result = verifyArtifactComparison(left, right, fake);
   expect(result.status).toBe("unknown");
@@ -875,14 +877,7 @@ it.each(["unavailable", "mismatched"] as const)(
       status: "unchanged",
       changes: [],
       integrity_mismatch_evidence_ids: [],
-      summary: {
-        unchanged: 1,
-        added: 0,
-        removed: 0,
-        changed: 0,
-        unknown: 0,
-        contradiction: 0,
-      },
+      summary: singleUnchangedSummary(),
     });
     expect(verifyArtifactComparison(left, right, claimed).status).toBe(
       "unknown",
@@ -943,14 +938,7 @@ it.each(["unchanged", "unknown", "changed"] as const)(
       ...(status === "unchanged"
         ? {
             changes: [],
-            summary: {
-              unchanged: 1,
-              added: 0,
-              removed: 0,
-              changed: 0,
-              unknown: 0,
-              contradiction: 0,
-            },
+            summary: singleUnchangedSummary(),
           }
         : {}),
     });

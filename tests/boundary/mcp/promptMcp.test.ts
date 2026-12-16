@@ -54,6 +54,7 @@ import { registerGuidedPrompts } from "../../../src/server/registerPrompts.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import {
+  noProviderEffects,
   availableFixtureProvider,
   supportedFixtureTarget,
   observed,
@@ -121,7 +122,6 @@ it("retains rejected MCP and failed session closes while releasing independent p
       serverClose.mockRestore();
     },
     () => closePromptResources(),
-    // Exact owners remain available even when testing a registry-dropping mutation.
     () =>
       closeVerifierResources([
         () => client.close(),
@@ -401,7 +401,6 @@ describe("guided prompt family scope", () => {
     const tools = new Set(
       (await client.listTools()).tools.map(({ name }) => name),
     );
-    // The narrowed scope really does disable the workflows' broader tools.
     expect(tools.has("open_binary")).toBe(true);
     expect(tools.has("analyze_function")).toBe(false);
     expect(tools.has("analyze_javascript_application")).toBe(false);
@@ -450,7 +449,9 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
   const directory = await createTestTempDirectory("rea-prompt-exact-context-");
   const targetPath = join(directory, "target with trailing space ");
   await writeFile(targetPath, "owned prompt target", "utf8");
-  await expect(readFile(targetPath.trim(), "utf8")).rejects.toThrow();
+  await expect(readFile(targetPath.trim(), "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   const session = fixtureSession();
   const client = await connect(createServer({ kind: "session", session }));
   retainPromptResources(session);
@@ -680,7 +681,10 @@ it("guided prompt completion avoids cold startup and cancels warm lookup on clos
   );
   await cancellation.start.reached(cancelled, "prompt completion start");
   controller.abort();
-  await expect(cancelled).rejects.toThrow();
+  await expect(cancelled).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   await cancellation.aborted;
 
   const lifecycle = fixture.holdCompletion();
@@ -833,7 +837,10 @@ describe("guided prompt completion lifecycle", () => {
     await withVerifierCleanup(async () => {
       await completionStart.reached(pending, "prompt completion start");
       controller.abort();
-      await expect(pending).rejects.toThrow();
+      await expect(pending).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
       completionStart.release();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1046,15 +1053,7 @@ const promptCapability = (
   available: true,
   reason: null,
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 

@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { crc32, gzipSync } from "node:zlib";
 
+import { arArchive } from "../domain/arFormat.fixture.js";
+import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import { inspectDebPackageInputSchema } from "../domain/deb/debPackage.js";
 import { projectDebPackageView } from "../domain/analysisView/debPackageView.js";
 import {
@@ -9,7 +11,6 @@ import {
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
 import {
-  arArchive,
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
   notArBytes,
@@ -19,6 +20,7 @@ import {
   truncatedAfterDebianBinaryBytes,
   truncatedArMemberBytes,
   xzStub,
+  type DebTarEntrySpec,
 } from "./DebPackage.fixture.js";
 import {
   DEB_PACKAGE_LIMITATIONS,
@@ -47,6 +49,23 @@ const parse = (bytes: Uint8Array, overrides: Record<string, number> = {}) =>
       path: "/artifacts/hello.deb",
       ...overrides,
     }),
+  );
+
+const parseDataEntries = (dataEntries: readonly DebTarEntrySpec[]) =>
+  parse(debPackageFixture({ dataEntries }));
+
+const parseDataTar = (dataTar: Buffer) =>
+  parse(
+    arArchive([
+      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
+      {
+        name: "control.tar.gz",
+        data: gzipSync(
+          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
+        ),
+      },
+      { name: "data.tar.gz", data: gzipSync(dataTar) },
+    ]),
   );
 
 afterEach(() => {
@@ -155,13 +174,11 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     ],
   ]);
   expect(report.control?.maintainer_scripts).toEqual(
-    ["preinst", "postinst", "prerm", "postrm", "config", "triggers"].map(
-      (name) => ({
-        name,
-        interpreter: "/bin/sh",
-        bytes: 17,
-      }),
-    ),
+    ["preinst", "postinst", "prerm", "postrm", "config"].map((name) => ({
+      name,
+      interpreter: "/bin/sh",
+      bytes: 17,
+    })),
   );
   expect(report.data_entries.map((entry) => [entry.path, entry.type])).toEqual([
     [".", "directory"],
@@ -190,6 +207,34 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     DEB_PACKAGE_LIMITATIONS.noScriptText,
     DEB_PACKAGE_LIMITATIONS.md5NoHash,
   ]);
+});
+
+it("reports partial coverage when non-zero bytes follow the data tar end marker", async () => {
+  const visible = tarMember({ name: "./usr/bin/visible", content: "x" });
+  const hidden = tarMember({ name: "./usr/bin/hidden", content: "y" });
+  const report = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024), hidden, Buffer.alloc(1024)]),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual([
+    "usr/bin/visible",
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  const trailing = [...hidden].filter((byte) => byte !== 0).length;
+  expect(report.limitations).toContain(
+    `${String(trailing)} non-zero byte(s) follow the tar end-of-archive marker in data.tar.gz; they were not inventoried.`,
+  );
+
+  const secondBlock = Buffer.alloc(512);
+  secondBlock[0] = 1;
+  const nonzeroSecond = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(512), secondBlock]),
+  );
+  expect(nonzeroSecond.coverage.status).toBe("partial");
+
+  const padded = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024 + 5120)]),
+  );
+  expect(padded.coverage.status).toBe("complete");
 });
 
 it.each(["gzip", "zstd", "xz", "none"] as const)(
@@ -284,7 +329,6 @@ it("refuses xz members when the native decoder cannot load", async () => {
 });
 
 it("reports a Zstandard frame above the decoder window as an allowance, not damage", async () => {
-  // Window descriptor 0x90 declares 256 MiB; the single raw block is valid.
   const { compressed } = zstandardWindowFrameFixture(0x90);
   const error = await expectFailure(
     () =>
@@ -321,14 +365,10 @@ it("reads only the first control paragraph however many follow", async () => {
 });
 
 it("reports an unreadable tar mode as null with a malformed issue", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        { name: "./usr/bin/hello", content: "", modeField: "07x5\0" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    { name: "./usr/bin/hello", content: "", modeField: "07x5\0" },
+  ]);
   const entry = report.data_entries.find(({ path }) =>
     path.endsWith("usr/bin/hello"),
   );
@@ -399,7 +439,6 @@ it("refuses a truncated first member without inventing ar facts", async () => {
   expect(error.partial?.ar.members).toEqual([]);
 });
 
-/** A fixture whose final data.tar.gz member has an odd stored size. */
 const oddFinalMemberFixture = async (bsdNames: boolean): Promise<Buffer> => {
   for (let extra = 0; extra < 64; extra++) {
     const bytes = debPackageFixture({
@@ -431,8 +470,6 @@ it.for([false, true])(
 );
 
 it("aligns BSD extended-name members by their stored size", async () => {
-  // debian-binary (13 bytes) plus "2.0\n" stores 17 bytes, so the padding
-  // byte follows the stored extent even though the payload is even.
   const report = await parse(debPackageFixture({ bsdNames: true }));
   expect(report.ar.members.map((member) => member.name)).toEqual([
     "debian-binary",
@@ -443,15 +480,30 @@ it("aligns BSD extended-name members by their stored size", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("keeps parsed control when the data tar checksum fails", async () => {
+it("keeps the control report and its trailing-byte limitation when the data tar checksum fails", async () => {
+  const controlTar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
   const error = await expectFailure(
-    () => parse(debPackageFixture({ corruptDataChecksum: true })),
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(
+            Buffer.concat([controlTar, Buffer.from([1, 0, 2])]),
+          ),
+          corruptDataChecksum: true,
+        }),
+      ),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("malformed");
   expect(error.message).toMatch(/checksum/u);
   expect(error.partial?.control?.package).toBe("hello");
   expect(error.partial?.data_entries).toEqual([]);
+  expect(error.partial?.coverage.status).toBe("partial");
+  expect(error.partial?.limitations).toContain(
+    "2 non-zero byte(s) follow the tar end-of-archive marker in control.tar.gz; they were not inventoried.",
+  );
 });
 
 it("keeps inventoried data entries when the selected count is exceeded", async () => {
@@ -504,22 +556,18 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
 });
 
 it("reads PAX records by byte length, so a UTF-8 path keeps the next field", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "./PaxHeaders/cafe",
-          type: "x",
-          content: Buffer.concat([
-            paxRecord("path", "./usr/share/café"),
-            paxRecord("linkpath", "target"),
-          ]),
-        },
-        { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    {
+      name: "./PaxHeaders/cafe",
+      type: "x",
+      content: Buffer.concat([
+        paxRecord("path", "./usr/share/café"),
+        paxRecord("linkpath", "target"),
+      ]),
+    },
+    { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
+  ]);
   const entry = report.data_entries.find(
     (candidate) => candidate.path === "usr/share/café",
   );
@@ -530,24 +578,20 @@ it("keeps only the PAX keys it applies, so distinct unknown keys cost no storage
   const unknown = Array.from({ length: 10_000 }, (_, index) =>
     paxRecord(`k${String(index)}`, ""),
   );
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "./PaxHeaders/a",
-          type: "x",
-          content: Buffer.concat([
-            ...unknown,
-            paxRecord("path", "./usr/share/a"),
-            paxRecord("mtime", "1"),
-            paxRecord("uname", Buffer.from([0xff])),
-          ]),
-        },
-        { name: "./usr/share/ignored", content: "" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    {
+      name: "./PaxHeaders/a",
+      type: "x",
+      content: Buffer.concat([
+        ...unknown,
+        paxRecord("path", "./usr/share/a"),
+        paxRecord("mtime", "1"),
+        paxRecord("uname", Buffer.from([0xff])),
+      ]),
+    },
+    { name: "./usr/share/ignored", content: "" },
+  ]);
   expect(
     report.data_entries.find((entry) => entry.path === "usr/share/a"),
   ).toMatchObject({
@@ -559,24 +603,20 @@ it("keeps only the PAX keys it applies, so distinct unknown keys cost no storage
 it("refuses a GNU PAX sparse entry instead of reporting its stored name and size", async () => {
   const error = await expectFailure(
     () =>
-      parse(
-        debPackageFixture({
-          dataEntries: [
-            { name: "./", type: "5", mode: 0o755, content: "" },
-            {
-              name: "./PaxHeaders/sparse",
-              type: "x",
-              content: Buffer.concat([
-                paxRecord("GNU.sparse.major", "1"),
-                paxRecord("GNU.sparse.minor", "0"),
-                paxRecord("GNU.sparse.name", "./usr/lib/big"),
-                paxRecord("GNU.sparse.realsize", "1048576"),
-              ]),
-            },
-            { name: "./GNUSparseFile.0/big", content: "1\n0\n4\nabcd" },
-          ],
-        }),
-      ),
+      parseDataEntries([
+        { name: "./", type: "5", mode: 0o755, content: "" },
+        {
+          name: "./PaxHeaders/sparse",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("GNU.sparse.major", "1"),
+            paxRecord("GNU.sparse.minor", "0"),
+            paxRecord("GNU.sparse.name", "./usr/lib/big"),
+            paxRecord("GNU.sparse.realsize", "1048576"),
+          ]),
+        },
+        { name: "./GNUSparseFile.0/big", content: "1\n0\n4\nabcd" },
+      ]),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("unsupported");
@@ -586,11 +626,7 @@ it("refuses a GNU PAX sparse entry instead of reporting its stored name and size
 it("refuses an old GNU sparse entry", async () => {
   const error = await expectFailure(
     () =>
-      parse(
-        debPackageFixture({
-          dataEntries: [{ name: "./usr/lib/big", type: "S", content: "abcd" }],
-        }),
-      ),
+      parseDataEntries([{ name: "./usr/lib/big", type: "S", content: "abcd" }]),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("unsupported");
@@ -600,25 +636,21 @@ it("refuses an old GNU sparse entry", async () => {
 it.each(["", "\0"])(
   "reports non-UTF-8 PAX bytes after %j without discarding the suffix",
   async (separator) => {
-    const report = await parse(
-      debPackageFixture({
-        dataEntries: [
-          { name: "./", type: "5", mode: 0o755, content: "" },
-          {
-            name: "./PaxHeaders/h",
-            type: "x",
-            content: paxRecord(
-              "path",
-              Buffer.concat([
-                Buffer.from(`./usr/bin/h${separator}`),
-                Buffer.from([0xff]),
-              ]),
-            ),
-          },
-          { name: "./usr/bin/h", content: "" },
-        ],
-      }),
-    );
+    const report = await parseDataEntries([
+      { name: "./", type: "5", mode: 0o755, content: "" },
+      {
+        name: "./PaxHeaders/h",
+        type: "x",
+        content: paxRecord(
+          "path",
+          Buffer.concat([
+            Buffer.from(`./usr/bin/h${separator}`),
+            Buffer.from([0xff]),
+          ]),
+        ),
+      },
+      { name: "./usr/bin/h", content: "" },
+    ]);
     expect(report.limitations).toContain(undecodableTarNamesLimitation(1));
     expect(report.data_entries.at(-1)?.path).toBe(
       `usr/bin/h${separator}\uFFFD`,
@@ -684,21 +716,17 @@ it("keeps UTF-8, surrounding spaces, and backslashes in tar names", async () => 
 });
 
 it("reports tar names that are not UTF-8 as a limitation", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "",
-          nameBytes: Buffer.concat([
-            Buffer.from("./usr/bin/h", "utf8"),
-            Buffer.from([0xff]),
-          ]),
-          content: "",
-        },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    {
+      name: "",
+      nameBytes: Buffer.concat([
+        Buffer.from("./usr/bin/h", "utf8"),
+        Buffer.from([0xff]),
+      ]),
+      content: "",
+    },
+  ]);
   expect(report.data_entries.map((entry) => entry.path)).toContain(
     "usr/bin/h\uFFFD",
   );
@@ -741,8 +769,6 @@ it.each(["1:", "1:-1", "1.0-"])(
 );
 
 it("reads an Installed-Size with a long NUL run and continuation in linear time", async () => {
-  // A NUL run followed by a continuation line makes a NUL-to-end regex retry
-  // from every NUL; 128 KiB of this took over ten seconds before the fix.
   const value = `1${"\0".repeat(128 * 1024)}\n x`;
   const started = performance.now();
   const report = await parse(
@@ -819,9 +845,39 @@ it("summarizes retained Debian package facts without reopening the archive", asy
     version: "1:2.03-1",
     architecture: "all",
     relationship_group_count: 6,
-    maintainer_script_count: 6,
+    maintainer_script_count: 5,
     data_entry_count: 7,
     issue_count: 0,
+  });
+});
+
+it("summarizes a saved report that lists the triggers file as a maintainer script", async () => {
+  const report = await parse(debPackageFixture());
+  if (report.control === null) throw new Error("Fixture has no control facts");
+  const saved = {
+    ...report,
+    control: {
+      ...report.control,
+      maintainer_scripts: [
+        ...report.control.maintainer_scripts,
+        { name: "triggers", interpreter: null, bytes: 26 },
+      ],
+    },
+  };
+  const projected = projectDebPackageView(
+    {
+      evidenceId: `ev_${"c".repeat(64)}`,
+      operation: "inspect_deb_package",
+      predicateType: "rea.deb-package",
+      normalizedResult: saved,
+      limitations: saved.limitations,
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({
+    package: "hello",
+    maintainer_script_count: 6,
   });
 });
 
@@ -904,12 +960,7 @@ it("refuses a run of PAX headers with no entry before it costs work", async () =
     content: paxRecord(`key${String(index)}`, "value"),
   }));
   const error = await expectFailure(
-    () =>
-      parse(
-        debPackageFixture({
-          dataEntries: [...headers, { name: "./usr/bin/h", content: "" }],
-        }),
-      ),
+    () => parseDataEntries([...headers, { name: "./usr/bin/h", content: "" }]),
     DebPackageAllowanceFailure,
   );
   expect(error.failure).toMatchObject({
@@ -920,46 +971,38 @@ it("refuses a run of PAX headers with no entry before it costs work", async () =
 });
 
 it("accepts the few PAX and GNU headers a real entry uses", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "./PaxHeaders/a",
-          type: "x",
-          content: Buffer.concat([
-            paxRecord("mtime", "1"),
-            paxRecord("path", "./usr/share/a"),
-          ]),
-        },
-        { name: "./usr/share/a", content: "" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    {
+      name: "./PaxHeaders/a",
+      type: "x",
+      content: Buffer.concat([
+        paxRecord("mtime", "1"),
+        paxRecord("path", "./usr/share/a"),
+      ]),
+    },
+    { name: "./usr/share/a", content: "" },
+  ]);
   expect(report.data_entries.map((entry) => entry.path)).toContain(
     "usr/share/a",
   );
 });
 
 it("applies PAX owner records over the fixed header fields", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "./PaxHeaders/owned",
-          type: "x",
-          content: Buffer.concat([
-            paxRecord("uid", "3000000"),
-            paxRecord("gid", "3000001"),
-            paxRecord("uname", "a-very-long-user-name-beyond-32-bytes"),
-            paxRecord("gname", "builders"),
-          ]),
-        },
-        { name: "./usr/share/owned", content: "", uname: "trunc", gname: "x" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    { name: "./", type: "5", mode: 0o755, content: "" },
+    {
+      name: "./PaxHeaders/owned",
+      type: "x",
+      content: Buffer.concat([
+        paxRecord("uid", "3000000"),
+        paxRecord("gid", "3000001"),
+        paxRecord("uname", "a-very-long-user-name-beyond-32-bytes"),
+        paxRecord("gname", "builders"),
+      ]),
+    },
+    { name: "./usr/share/owned", content: "", uname: "trunc", gname: "x" },
+  ]);
   expect(
     report.data_entries.find((entry) => entry.path === "usr/share/owned"),
   ).toMatchObject({
@@ -970,7 +1013,6 @@ it("applies PAX owner records over the fixed header fields", async () => {
   });
 });
 
-/** The fixture writes `/0/`; GNU ar writes a string-table reference as `/0`. */
 const gnuLongNameReferences = (bytes: Buffer): Buffer => {
   const copy = Buffer.from(bytes);
   for (
@@ -1034,7 +1076,6 @@ it.for([
         { name: reference, data: Buffer.alloc(0) },
       ],
     });
-    // The fixture writes `/40/`; GNU ar writes the reference as `/40`.
     const bytes = Buffer.from(fixture);
     bytes[bytes.indexOf(`${reference}/ `) + reference.length] = 0x20;
     const error = await expectFailure(
@@ -1083,6 +1124,29 @@ it.for([
   expect(error.kind).toBe("truncated");
 });
 
+it.each(["x", "L", "K"])(
+  "preserves prior data when a %s header has no following member",
+  async (type) => {
+    const bytes = tarArchive([
+      { name: "prior", content: "ok" },
+      {
+        name: "extension",
+        type,
+        content: type === "x" ? paxRecord("comment", "value") : "missing\0",
+      },
+    ]);
+    const error = await expectFailure(
+      () => parseDataTar(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.partial?.control?.package).toBe("hello");
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
   const block = Buffer.alloc(Math.ceil(control.length / 512) * 512);
@@ -1093,7 +1157,6 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
       type: "x",
       content: paxRecord("size", String(control.length)),
     }),
-    // The ustar header says 0 bytes; the PAX record carries the real size.
     tarMember({ name: "./control" }),
     block,
     Buffer.alloc(1024),
@@ -1105,15 +1168,11 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
 });
 
 it("ignores the prefix region of GNU tar headers", async () => {
-  // GNU headers use "ustar  \0" and store atime at 345, not a path prefix.
   const gnu = (member: Buffer): Buffer => {
     const header = member.subarray(0, 512);
     header.write("ustar  \0", 257, "latin1");
     header.write("15020342231\0", 345, "latin1");
-    header.write("        ", 148);
-    let sum = 0;
-    for (const byte of header) sum += byte;
-    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    writeTarChecksum(header);
     return member;
   };
   const tar = Buffer.concat([
@@ -1147,20 +1206,18 @@ it("compares md5sums lines whose names GNU md5sum escaped", async () => {
   );
 });
 
+const globalPaxHeader = (content: Buffer) => ({
+  name: "./pax_global_header",
+  type: "g" as const,
+  content,
+});
+
 it("applies a global PAX record to every later entry", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uid", "3000000"),
-        },
-        { name: "./usr/share/doc/one", content: "1" },
-        { name: "./usr/share/doc/two", content: "2" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    globalPaxHeader(paxRecord("uid", "3000000")),
+    { name: "./usr/share/doc/one", content: "1" },
+    { name: "./usr/share/doc/two", content: "2" },
+  ]);
   const uids = report.data_entries
     .filter((entry) => entry.path.startsWith("usr/share/doc/"))
     .map((entry) => entry.uid);
@@ -1171,11 +1228,7 @@ it("charges a global PAX value repeated into every row to the data byte budget",
   const owner = "u".repeat(16 * 1024);
   const bytes = debPackageFixture({
     dataEntries: [
-      {
-        name: "./pax_global_header",
-        type: "g",
-        content: paxRecord("uname", owner),
-      },
+      globalPaxHeader(paxRecord("uname", owner)),
       ...Array.from({ length: 8 }, (_, index) => ({
         name: `./usr/share/doc/${String(index)}`,
       })),
@@ -1200,11 +1253,9 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   const uid = `${"0".repeat(4 * 1024 * 1024)}7`;
   const bytes = debPackageFixture({
     dataEntries: [
-      {
-        name: "./pax_global_header",
-        type: "g",
-        content: Buffer.concat([paxRecord("uid", uid), paxRecord("gid", uid)]),
-      },
+      globalPaxHeader(
+        Buffer.concat([paxRecord("uid", uid), paxRecord("gid", uid)]),
+      ),
       ...Array.from({ length: 2048 }, (_, index) => ({
         name: `./usr/share/doc/${String(index)}`,
       })),
@@ -1220,25 +1271,34 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   expect(docs.every((entry) => entry.uid === 7 && entry.gid === 7)).toBe(true);
 });
 
-it("restores header owners when a later global PAX record clears the override", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uname", "alice"),
-        },
-        { name: "./usr/share/doc/one", content: "1", uname: "builder" },
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uname", ""),
-        },
-        { name: "./usr/share/doc/two", content: "2", uname: "builder" },
-      ],
-    }),
+it("decodes fixed-width tar owners as UTF-8 and still honors PAX overrides", async () => {
+  const owner = { uname: "José", gname: "研发", uid: 501, gid: 20 };
+  const report = await parseDataEntries([
+    { name: "./usr/share/doc/fixed", ...owner },
+    globalPaxHeader(paxRecord("uname", "builder")),
+    { name: "./usr/share/doc/override", ...owner },
+    globalPaxHeader(paxRecord("uname", "")),
+    { name: "./usr/share/doc/cleared", ...owner },
+    { name: "./usr/share/doc/empty", uname: "", gname: "" },
+  ]);
+  const docs = report.data_entries.filter((entry) =>
+    entry.path.startsWith("usr/share/doc/"),
   );
+  expect(docs).toMatchObject([
+    { user: "José", group: "研发", uid: 501, gid: 20 },
+    { user: "builder", group: "研发" },
+    { user: "José", group: "研发" },
+    { user: null, group: null },
+  ]);
+});
+
+it("restores header owners when a later global PAX record clears the override", async () => {
+  const report = await parseDataEntries([
+    globalPaxHeader(paxRecord("uname", "alice")),
+    { name: "./usr/share/doc/one", content: "1", uname: "builder" },
+    globalPaxHeader(paxRecord("uname", "")),
+    { name: "./usr/share/doc/two", content: "2", uname: "builder" },
+  ]);
   const users = report.data_entries
     .filter((entry) => entry.path.startsWith("usr/share/doc/"))
     .map((entry) => entry.user);
@@ -1248,18 +1308,14 @@ it("restores header owners when a later global PAX record clears the override", 
 it("trims a long slash run in a PAX path in linear time", async () => {
   const name = `${"/".repeat(256 * 1024)}a`;
   const started = performance.now();
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        {
-          name: "./PaxHeaders/file",
-          type: "x",
-          content: paxRecord("path", name),
-        },
-        { name: "./usr/share/doc/file", content: "x" },
-      ],
-    }),
-  );
+  const report = await parseDataEntries([
+    {
+      name: "./PaxHeaders/file",
+      type: "x",
+      content: paxRecord("path", name),
+    },
+    { name: "./usr/share/doc/file", content: "x" },
+  ]);
   expect(performance.now() - started).toBeLessThan(2000);
   expect(report.data_entries.some((entry) => entry.path === name)).toBe(true);
 });
@@ -1267,14 +1323,10 @@ it("trims a long slash run in a PAX path in linear time", async () => {
 it("refuses a PAX extended header whose record cannot be read", async () => {
   const error = await expectFailure(
     () =>
-      parse(
-        debPackageFixture({
-          dataEntries: [
-            { name: "./PaxHeaders/file", type: "x", content: "99 path=abc\n" },
-            { name: "./usr/share/doc/file", content: "x" },
-          ],
-        }),
-      ),
+      parseDataEntries([
+        { name: "./PaxHeaders/file", type: "x", content: "99 path=abc\n" },
+        { name: "./usr/share/doc/file", content: "x" },
+      ]),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("malformed");
@@ -1307,29 +1359,21 @@ const withHeaderField = (
   const copy = Buffer.from(member);
   const header = copy.subarray(0, 512);
   header.set(bytes, offset);
-  header.write("        ", 148);
-  let sum = 0;
-  for (const byte of header) sum += byte;
-  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  writeTarChecksum(header);
   return copy;
 };
 
 it("reads GNU base-256 uid magnitude and sign bits without dropping the first byte", async () => {
-  // First byte 0x81 has base-256 bit 0x80 plus nonzero magnitude bit 0x01
-  // (2^56 + 7 > MAX_SAFE_INTEGER); dropping byte 0 would mis-read this as 7.
   const unsafeUid = withHeaderField(
     tarMember({ name: "./usr/bin/unsafe-uid", content: "" }),
     108,
     [0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07],
   );
-  // First byte 0xff is negative two's complement (-1); dropping byte 0 would
-  // mis-read it as a positive number.
   const negativeUid = withHeaderField(
     tarMember({ name: "./usr/bin/negative-uid", content: "" }),
     108,
     [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
   );
-  // Valid safe-integer base-256 uid (3_000_000 = 0x2dc6c0).
   const safeUid = withHeaderField(
     tarMember({ name: "./usr/bin/safe-uid", content: "" }),
     108,
@@ -1341,18 +1385,7 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
     safeUid,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map(({ path, uid }) => [path, uid])).toEqual([
     ["usr/bin/unsafe-uid", null],
     ["usr/bin/negative-uid", null],
@@ -1361,8 +1394,6 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
 });
 
 it("refuses a GNU base-256 size whose first byte carries nonzero magnitude bits", async () => {
-  // First byte 0x81 encodes 2^88 (> MAX_SAFE_INTEGER); dropping byte 0 would
-  // mis-read this as size 0 and accept the entry.
   const hugeSize = withHeaderField(
     tarMember({ name: "./control", content: "" }),
     124,
@@ -1381,7 +1412,6 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   const base = Buffer.from(compressXz(Buffer.from("small payload")));
   const blockStart = 12;
   const headerSize = (base[blockStart]! + 1) * 4;
-  // Property byte 32 declares a 256 MiB LZMA2 dictionary (above 128 MiB).
   base[blockStart + 4] = 32;
   base.writeUInt32LE(
     crc32(base.subarray(blockStart, blockStart + headerSize - 4)) >>> 0,
@@ -1407,7 +1437,7 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   );
 });
 
-it("resolves inherited global PAX size before member framing while preserving local overrides", async () => {
+it("resolves inherited, overridden and locally cleared PAX sizes before member framing", async () => {
   const globalPayload = Buffer.from("global-body!");
   const globalBlock = Buffer.alloc(512);
   globalBlock.set(globalPayload);
@@ -1416,16 +1446,9 @@ it("resolves inherited global PAX size before member framing while preserving lo
   localBlock.set(localPayload);
 
   const dataTar = Buffer.concat([
-    // Global PAX sets size = globalPayload.length for subsequent members.
-    tarMember({
-      name: "./pax_global_header",
-      type: "g",
-      content: paxRecord("size", String(globalPayload.length)),
-    }),
-    // First member declares 0 in ustar header; must frame using global PAX size.
+    tarMember(globalPaxHeader(paxRecord("size", String(globalPayload.length)))),
     tarMember({ name: "./usr/share/inherited" }),
     globalBlock,
-    // Second member overrides size locally via `x` header; must frame using local PAX size.
     tarMember({
       name: "./PaxHeaders/local",
       type: "x",
@@ -1433,31 +1456,25 @@ it("resolves inherited global PAX size before member framing while preserving lo
     }),
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
-    // Clear global PAX size so the third member uses its own ustar header size.
     tarMember({
-      name: "./pax_global_header",
-      type: "g",
+      name: "./PaxHeaders/local-deletion",
+      type: "x",
       content: paxRecord("size", ""),
     }),
+    tarMember({ name: "./usr/share/local-deletion", content: "abcde" }),
+    tarMember({ name: "./usr/share/inherited-again" }),
+    globalBlock,
+    tarMember(globalPaxHeader(paxRecord("size", ""))),
     tarMember({ name: "./usr/share/header-sized", content: "abc" }),
     Buffer.alloc(1024),
   ]);
 
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
+    ["usr/share/local-deletion", 5],
+    ["usr/share/inherited-again", globalPayload.length],
     ["usr/share/header-sized", 3],
   ]);
 });
@@ -1534,9 +1551,6 @@ it.for([
 );
 
 it("does not skip following files when a directory or header-only tar entry declares a nonzero size", async () => {
-  // Directory header declaring 1024 bytes (octal 00000002000\0) with no body,
-  // followed immediately by a regular file and a symlink declaring 4096 bytes
-  // right before the end-of-archive blocks.
   const dirWithSize = withHeaderField(
     tarMember({ name: "./usr/", type: "5", mode: 0o755, content: "" }),
     124,
@@ -1562,18 +1576,7 @@ it("does not skip following files when a directory or header-only tar entry decl
     symlinkWithSize,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.coverage.status).toBe("complete");
   expect(
     report.data_entries.map((entry) => [entry.path, entry.type, entry.size]),

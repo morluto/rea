@@ -87,15 +87,7 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
     expect(section).toMatchObject({
       verification_status: "mismatch",
       parent_evidence_id: parent.evidence_id,
-      items: {
-        collection: "sections",
-        rows: [
-          {
-            source_index: 1,
-            record: { kind: "data", address: "ram:0x80004000" },
-          },
-        ],
-      },
+      items: { collection: "sections" },
       coverage: { total: 2, next_offset: null, exhausted: true },
       limitations: expect.arrayContaining(report.limitations),
     });

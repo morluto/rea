@@ -14,22 +14,13 @@ import socket
 from typing import Any, Optional, Protocol, Sequence
 
 BAD_ADDRESSES = (-1, 0xFFFFFFFFFFFFFFFF, None)
-# The native label setter truncates NSString names at this UTF-16 extent.
 HOPPER_SYMBOL_NAME_UTF16_UNITS = 1024
-# Request JSON payload budget in bytes, excluding the trailing LF.
-# REA_BRIDGE_MAX_REQUEST_BYTES selects it. Unset stays 16777216.
-# 7464 is the authenticated Cutter frame of the largest bounded symbol name.
-# Cutter's 64-receipt recovery status is smaller with a null path. A path
-# that does not fit is null, not an older descriptor path.
-# 536870887 is Node's 536870888-character string ceiling minus the framing LF.
-# The ceiling is the encoded payload; JSON expansion is measured before it.
-# Encoded JSON allowance, in bytes, shared by one instruction list, one
-# native-caller list, and one caller-scan page. This release has no runtime override.
 CALLER_SCAN_ALLOWANCE_BYTES = 512 * 1024
 _BRIDGE_MAX_REQUEST_BYTES_SETTING = "REA_BRIDGE_MAX_REQUEST_BYTES"
 DEFAULT_BRIDGE_MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MINIMUM_BRIDGE_MAX_REQUEST_BYTES = 7464
 MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536870887
+PREAUTH_FRAME_MAX_BYTES = 4 * 1024
 
 
 def _bridge_max_request_bytes_constraint():
@@ -57,8 +48,6 @@ def _parse_bridge_max_request_bytes(raw):
     if isinstance(raw, int):
         value = raw
     elif isinstance(raw, str):
-        # ASCII digits only. str.isdigit() accepts numerals such as U+0668
-        # that the TypeScript setting rejects.
         if re.fullmatch(r"[1-9][0-9]*", raw) is None:
             raise RuntimeError(constraint)
         value = int(raw)
@@ -174,8 +163,6 @@ def _session_document():
     global _rea_session_document
     documents = _api().documents()
     if _rea_session_document is not None:
-        # Hopper recreates Python wrappers; equality compares native handles.
-        # Retain our bound wrapper so cache identity stays stable across calls.
         return (
             _rea_session_document
             if any(document == _rea_session_document for document in documents)
@@ -379,8 +366,6 @@ def _document(name=None):
     if session_document is None:
         raise CapabilityUnavailableError("The active REA target's Hopper document is no longer open; reopen the target with open_binary")
     if name is not None:
-        # A document name is display metadata; scope it to the bound native
-        # handle even when another open target happens to have the same name.
         if session_document.getDocumentName() == name:
             return session_document
         if any(candidate.getDocumentName() == name for candidate in documents):
@@ -460,9 +445,6 @@ def _address_selection(document, value=None):
         except ValueError as error:
             raise InvalidRequestError("Invalid hexadecimal Hopper address: %s" % value) from error
     else:
-        # Names such as `add` and `face` are valid hexadecimal strings too.
-        # Prefer an observed symbol, retaining bare-hex compatibility only
-        # when Hopper has no symbol with the supplied name.
         address = document.getAddressForName(value)
         if address not in BAD_ADDRESSES:
             source = "symbol"
@@ -558,9 +540,6 @@ def _basic_block_end(procedure, block):
             "Instruction enumeration requires Hopper basic-block ownership"
         )
     end = block.getEndingAddress()
-    # Hopper 6.1 returns the final instruction address, despite the Python
-    # documentation describing an exclusive end. Membership distinguishes
-    # that representation from an actual exclusive endpoint in other builds.
     if owner_at(end) == block:
         instruction = procedure.getSegment().getInstructionAtAddress(end)
         if instruction is not None and instruction.getInstructionLength() > 0:
@@ -750,8 +729,6 @@ def _procedure_references(document, params):
     return {
         "procedure": self_identity, "direction": direction,
         "reference_kinds_available": False,
-        # These are native CallReference objects, not proof that every unresolved
-        # dispatch site has been enumerated by Hopper.
         "unresolved_calls": unresolved,
         "references": items,
     }
@@ -894,8 +871,6 @@ def _caller_scan_page(document, params):
             caller_identity, caller_bytes = identity(candidate)
             caller_address = caller_identity["address"]
             item = {"caller": caller_identity, "callees": [], "references": []}
-            # Exact json.dumps({"caller": ident, "callees": [], "references": []}, ensure_ascii=True)
-            # byte count is 45 + caller_bytes, plus 1 byte for the array delimiter.
             size = 46 + caller_bytes
             remaining = page_limit - item_bytes
             too_large = size > remaining
@@ -910,8 +885,6 @@ def _caller_scan_page(document, params):
             if not too_large:
                 callee_entries = set(item["callees"])
                 for source, destination, call in _iter_native_calls(candidate, "outgoing"):
-                    # Account for every native record, even when its target cannot
-                    # be associated with an observed procedure.
                     size += 32
                     if size > remaining:
                         too_large = True
@@ -940,8 +913,6 @@ def _caller_scan_page(document, params):
                         "target_procedure": target_entry,
                         "call": call,
                     }
-                    # Exact json.dumps(edge, ensure_ascii=True) fixed key/separator overhead is 94,
-                    # plus 1 byte for the array delimiter.
                     size += (
                         95
                         + _json_ascii_string_bytes(source_address)
@@ -976,9 +947,6 @@ def _string_record(segment, address, display):
         raise CapabilityUnavailableError("Hopper could not read the complete string object at %s" % _hex(address))
     kind = segment.getTypeAtAddress(address)
     encodings = ("utf-8", "latin-1") if kind == segment.TYPE_ASCII else ("utf-16-le", "utf-16-be") if kind == segment.TYPE_UNICODE else ()
-    # Native display escaping is not invertible (a literal backslash-n and a
-    # newline can render alike). Decode byte strings directly; for UTF-16,
-    # compare rendered candidates to establish an unambiguous byte order.
     candidates = []
     for encoding in encodings:
         terminator = b"\x00\x00" if encoding.startswith("utf-16") else b"\x00"
@@ -1411,8 +1379,6 @@ def _dispatch(method, params):
             )
         address = _address(document, params.get("address"))
         segment = _segment(document, address)
-        # Document.readBytes delegates to one Segment and returns False when
-        # the requested range crosses its end. Preserve the readable prefix.
         available = segment.getStartingAddress() + segment.getLength() - address
         value = reader(address, min(length, available))
         if value is False or value is None:
@@ -1450,8 +1416,6 @@ def _dispatch(method, params):
             raise CapabilityUnavailableError(
                 "Hopper's public Python API cannot verify the file-offset mapping by reverse lookup"
             )
-        # Synthetic memory can report offset zero, which belongs to the actual
-        # file header. An integer alone does not prove source-file provenance.
         if inverse(offset) != address:
             raise InvalidRequestError("Address has no authoritative file-offset mapping: reverse lookup disagrees at %s" % _hex(address))
         if offset > 9007199254740991:
@@ -1631,7 +1595,6 @@ def _dispatch(method, params):
         has_bookmark = _bookmark_api(document, "hasBookmarkAtAddress")
         exists = has_bookmark(address)
         if name is None and exists:
-            # Omission means preserve the existing bookmark and its name.
             return True
         _bookmark_api(document, "getBookmarkName")
         if name == "" and exists:
@@ -1648,8 +1611,6 @@ def _dispatch(method, params):
         return observed == name or (name == "" and observed is None)
     if method == "unset_bookmark":
         address = _address(document, params.get("address"))
-        # Permit removing a legacy orphan bookmark, but do not report success
-        # for an unmapped address with no bookmark to remove.
         has_bookmark = _bookmark_api(document, "hasBookmarkAtAddress")
         remove_bookmark = _bookmark_api(document, "removeBookmarkAtAddress")
         if not has_bookmark(address):
@@ -1663,21 +1624,29 @@ def _serve_connection(connection):
     """Serve one capability-authenticated NDJSON connection."""
     file = connection.makefile("rwb")
     should_stop = False
+    connection_authenticated = False
     try:
         while True:
-            # Bound the read itself. The payload budget excludes LF, so permit
-            # one additional byte for the delimiter while still refusing an
-            # oversized unterminated peer without waiting for EOF.
-            line = file.readline(MAX_REQUEST_BYTES + 1)
+            frame_limit = (
+                MAX_REQUEST_BYTES if connection_authenticated
+                else PREAUTH_FRAME_MAX_BYTES
+            )
+            line = file.readline(frame_limit + 1)
             if not line:
                 break
-            if not line.endswith(b"\n"):
-                message = (
-                    "Bridge request exceeds the %d-byte payload limit. %s"
-                    % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
-                    if len(line) > MAX_REQUEST_BYTES
-                    else "Incomplete bridge request frame"
-                )
+            if not line.endswith(b"\n") or len(line) > frame_limit + 1:
+                if not connection_authenticated and len(line) > PREAUTH_FRAME_MAX_BYTES:
+                    message = (
+                        "Bridge authentication frame exceeds the %d-byte limit"
+                        % PREAUTH_FRAME_MAX_BYTES
+                    )
+                elif len(line) > MAX_REQUEST_BYTES:
+                    message = (
+                        "Bridge request exceeds the %d-byte payload limit. %s"
+                        % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
+                    )
+                else:
+                    message = "Incomplete bridge request frame"
                 _write_message(file, {"id": 0, "error": _safe_diagnostic(
                     InvalidRequestError(message)
                 )})
@@ -1706,9 +1675,7 @@ def _serve_connection(connection):
                 ):
                     raise PermissionError("Invalid bridge capability")
                 authenticated = True
-                # The connection grace period only bounds unauthenticated idle
-                # clients. Native analysis and a connected owner's idle time
-                # remain unbounded after capability validation.
+                connection_authenticated = True
                 connection.settimeout(None)
                 _write_message(file, {"id": request_id, "event": {
                     "type": "progress",
@@ -1748,17 +1715,14 @@ def _serve_connection(connection):
                 ) else 0
                 response = {"id": response_id, "error": diagnostic}
             _write_message(file, response)
-            if should_stop:
+            if should_stop or not connection_authenticated:
                 break
     except (ConnectionError, OSError):
-        # A lost client cannot confirm document closure or revoke this run.
-        # Keep the listener available for the owner to confirm cleanup.
         should_stop = False
     finally:
         try:
             file.close()
         except OSError:
-            # Closing a failed writer can repeat the same disconnected-pipe error.
             pass
         connection.close()
     return should_stop
@@ -1808,9 +1772,6 @@ def _run():
     server.bind(REA_SOCKET)
     os.chmod(REA_SOCKET, 0o600)
     server.listen(1)
-    # A bridge can start after its caller's startup/cleanup deadline. Bound
-    # the first accept as well as reconnects so an orphan cannot pin Hopper's
-    # dedicated Python thread and prevent later documents from starting REA.
     server.settimeout(REA_RECONNECT_TIMEOUT_SECONDS)
     try:
         while True:
@@ -1821,8 +1782,6 @@ def _run():
             connection.settimeout(REA_RECONNECT_TIMEOUT_SECONDS)
             if _serve_connection(connection):
                 break
-            # Match REA's cleanup handshake budget without pinning Hopper's
-            # Python thread indefinitely after a client disappears.
             server.settimeout(REA_RECONNECT_TIMEOUT_SECONDS)
     finally:
         server.close()
@@ -1830,8 +1789,6 @@ def _run():
             os.unlink(REA_SOCKET)
 
 
-# Hopper's public objects are bound to its dedicated Python execution thread.
-# Keep dispatch on that thread; moving calls to a worker can deadlock.
 if __name__ == "__main__":
     _bind_session_document()
     _run()

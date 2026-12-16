@@ -1,7 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { ArtifactReaderFailure } from "../../resources/index.js";
 
-/** Reject cancelled application work before computing or publishing more results. */
 export const assertJavaScriptAnalysisActive = (signal?: AbortSignal): void => {
   if (signal?.aborted === true)
     throw new ArtifactReaderFailure(
@@ -11,7 +10,6 @@ export const assertJavaScriptAnalysisActive = (signal?: AbortSignal): void => {
     );
 };
 
-/** Let request control messages run, then recheck the current analysis intent. */
 export const checkpointJavaScriptAnalysis = async (
   signal?: AbortSignal,
 ): Promise<void> => {
@@ -20,7 +18,6 @@ export const checkpointJavaScriptAnalysis = async (
   assertJavaScriptAnalysisActive(signal);
 };
 
-/** Drive bounded owned-domain steps while permitting cancellation and control I/O. */
 export const completeJavaScriptAnalysisSteps = async <Value>(
   steps: Iterator<void, Value, void>,
   signal?: AbortSignal,

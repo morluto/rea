@@ -6,9 +6,8 @@ import {
 import {
   TARGET_FAILURE_KINDS,
   TARGET_FAILURE_PROJECTIONS,
-  targetFailureRetry,
+  targetFailureRetryClass,
   type TargetFailureKind,
-  type TargetFailureRetry,
 } from "./targetFailure.js";
 import {
   domainErrorTag,
@@ -41,38 +40,18 @@ import { UnknownRegistryError } from "./unknownRegistryError.js";
 type ErrorCode = AnalysisErrorProjection["code"];
 type ErrorCategory = AnalysisErrorProjection["category"];
 
-/**
- * What the caller must do before the failed request can succeed. Only the
- * failure's producer knows this, so every classification declares it:
- * - `same_call`: the unchanged request may succeed later (a transient fault,
- *   occupied capacity, a cancellation or a deadline).
- * - `change_first`: the caller must change the request or the state it reads
- *   first (re-read a revision, raise a limit, settle a disposition).
- * - `never`: no change the caller can make to this request clears it.
- * - `unknown_outcome`: the request may have taken effect; reconcile the
- *   resulting state before deciding to repeat it.
- */
 export type AnalysisRetryClass =
   | "same_call"
   | "change_first"
   | "never"
   | "unknown_outcome";
 
-/** The caller-facing code, category and retry class of one error case. */
 export interface AnalysisErrorClassification {
   readonly code: ErrorCode;
   readonly category: ErrorCategory;
   readonly retry: AnalysisRetryClass;
 }
 
-/** A target failure kind's public retry hint, as the shared retry class. */
-const TARGET_FAILURE_RETRY_CLASSES = {
-  backoff: "same_call",
-  after_change: "change_first",
-  none: "never",
-} as const satisfies Readonly<Record<TargetFailureRetry, AnalysisRetryClass>>;
-
-/** Domain tags whose classification depends on the error's own facts. */
 type SpecializedErrorTag =
   | "AnalysisTargetFailureError"
   | "ArtifactOperationError"
@@ -154,26 +133,26 @@ const STATIC_ERROR_CLASSIFICATIONS = {
   >
 >;
 
-/**
- * A capability the caller may wait for, or make available, is unavailable,
- * not unsupported. Its producer says which.
- */
 const availableLaterCapability = (
   retry: "same_call" | "change_first",
 ): AnalysisErrorClassification =>
   classified("capability_unavailable", "unavailable", retry);
 
-/** The classification the projection table gives one target failure kind. */
 const kindClassification = (
   kind: TargetFailureKind,
 ): AnalysisErrorClassification => {
-  const { code, category, retry } = TARGET_FAILURE_PROJECTIONS[kind];
-  return { code, category, retry: TARGET_FAILURE_RETRY_CLASSES[retry] };
+  const { code, category, retryClass } = TARGET_FAILURE_PROJECTIONS[kind];
+  return { code, category, retry: retryClass };
 };
+
+const ARTIFACT_ADMISSION_LIMIT = classified(
+  "resource_constraint",
+  "resource_constraint",
+  "change_first",
+);
 
 const ARTIFACT_OPERATION_CLASSIFICATIONS = {
   cancelled: classified("cancelled", "cancelled", "same_call"),
-  // `limit` reports `partial`: the result was cut short.
   integrity: classified(
     "artifact_operation_failed",
     "integrity_mismatch",
@@ -191,17 +170,12 @@ const ARTIFACT_OPERATION_CLASSIFICATIONS = {
   Record<ArtifactOperationError["reason"], AnalysisErrorClassification>
 >;
 
-/** An integrity failure that names the artifact's expected and observed identity. */
 const ARTIFACT_IDENTITY_MISMATCH = classified(
   "artifact_integrity_mismatch",
   "integrity_mismatch",
   "never",
 );
 
-/**
- * The session's opened target no longer matches its bytes: reopening the
- * artifact, then retrying, recovers.
- */
 const ARTIFACT_ADMITTED_IDENTITY_STALE = classified(
   "artifact_operation_failed",
   "integrity_mismatch",
@@ -209,9 +183,13 @@ const ARTIFACT_ADMITTED_IDENTITY_STALE = classified(
 );
 
 const EVIDENCE_FILE_CLASSIFICATIONS = {
-  // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
   exists: classified("invalid_request", "invalid_input", "change_first"),
+  "destination-changed": classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   "wrong-kind": classified("invalid_request", "invalid_input", "change_first"),
   missing: classified("invalid_request", "invalid_input", "change_first"),
   "symlink-traversal": classified(
@@ -234,13 +212,17 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
     "resource_constraint",
     "change_first",
   ),
+  "hardlink-publication-refused": classified(
+    "resource_constraint",
+    "resource_constraint",
+    "change_first",
+  ),
   io: classified("execution_failure", "execution_failure", "never"),
 } as const satisfies Readonly<
   Record<EvidenceFileError["reason"], AnalysisErrorClassification>
 >;
 
 const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
-  // An unknown_id this session does not hold is the caller's selection.
   "not-found": classified("invalid_request", "invalid_input", "change_first"),
   "already-exists": classified(
     "invalid_request",
@@ -262,7 +244,6 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
     "execution_failure",
     "never",
   ),
-  limit: classified("partial", "execution_failure", "change_first"),
   constraint: classified("invalid_request", "invalid_input", "change_first"),
 } as const satisfies Readonly<
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>
@@ -302,77 +283,35 @@ type BinaryTargetConstraintKey =
   | NonNullable<BinaryTargetErrorOptions["constraint"]>
   | "unconstrained";
 
+const unavailableBinaryTarget = (
+  category: "unavailable" | "unsupported_target",
+) => classified("target_unavailable", category, "change_first");
+
 const BINARY_TARGET_CLASSIFICATIONS = {
-  unconstrained: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  directory_requires_file: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  wasm_requires_static_inspection: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
-  file_format_rejected: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
+  unconstrained: unavailableBinaryTarget("unavailable"),
+  directory_requires_file: unavailableBinaryTarget("unavailable"),
+  wasm_requires_static_inspection:
+    unavailableBinaryTarget("unsupported_target"),
+  file_format_rejected: unavailableBinaryTarget("unsupported_target"),
+  target_in_use: classified("target_unavailable", "unavailable", "same_call"),
   load_selection_rejected: classified(
     "invalid_request",
     "invalid_input",
     "change_first",
   ),
-  bundle_type_unsupported: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
-  bundle_info_plist_decode_budget_exceeded: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_info_plist_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_layout_ambiguous: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_executable_undeclared: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_program_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_current_version_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_path_escapes: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
+  bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
+  bundle_info_plist_decode_budget_exceeded:
+    unavailableBinaryTarget("unavailable"),
+  bundle_info_plist_missing: unavailableBinaryTarget("unavailable"),
+  bundle_layout_ambiguous: unavailableBinaryTarget("unavailable"),
+  bundle_executable_undeclared: unavailableBinaryTarget("unavailable"),
+  bundle_program_missing: unavailableBinaryTarget("unavailable"),
+  bundle_current_version_missing: unavailableBinaryTarget("unavailable"),
+  bundle_path_escapes: unavailableBinaryTarget("unavailable"),
 } as const satisfies Readonly<
   Record<BinaryTargetConstraintKey, AnalysisErrorClassification>
 >;
 
-/** A target the host refused to read keeps its constraint's category. */
 const binaryTargetClassification = (
   constraint: BinaryTargetConstraintKey,
   readPermissionDenied: boolean,
@@ -449,30 +388,18 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
   Record<BrowserObservationFailureReason, AnalysisErrorClassification>
 >;
 
-/**
- * A snapshot path given to a resource-only session, which has no executable
- * binding: the caller's selection, not changed or forged Evidence. A missing
- * Evidence reference stays an integrity failure, because the same reason
- * reports a retained source or closure member that the supplied Evidence
- * itself should have held.
- */
 const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
   "invalid_request",
   "invalid_input",
   "change_first",
 );
 
-/**
- * Referenced Evidence this session does not hold: importing the missing
- * records lets the same request succeed.
- */
 const EVIDENCE_REFERENCE_MISSING = classified(
-  "evidence_integrity_mismatch",
-  "integrity_mismatch",
+  "invalid_request",
+  "invalid_input",
   "change_first",
 );
 
-/** Any error the caller's cancellation caused reports as that cancellation. */
 const CANCELLED = classified("cancelled", "cancelled", "same_call");
 
 const PROCESS_CAPTURE_FAILED = classified(
@@ -481,7 +408,6 @@ const PROCESS_CAPTURE_FAILED = classified(
   "never",
 );
 
-/** A tag whose code and category do not depend on the error's facts. */
 const staticClassification = (
   error: AnalysisError,
 ): AnalysisErrorClassification => {
@@ -503,12 +429,6 @@ const staticClassification = (
   }
 };
 
-/**
- * The code, category and retry class of a domain-presented error. A
- * provider-owned error supplies its own through `ownPresentation()`. Cleanup
- * state is applied by the projection, which reports `cleanup_incomplete`
- * above this code.
- */
 export const classifyAnalysisError = (
   error: AnalysisError,
 ): AnalysisErrorClassification => {
@@ -523,7 +443,7 @@ export const classifyAnalysisError = (
   if (error instanceof AnalysisTargetFailureError)
     return {
       ...kindClassification(error.failure.kind),
-      retry: TARGET_FAILURE_RETRY_CLASSES[targetFailureRetry(error.failure)],
+      retry: targetFailureRetryClass(error.failure),
     };
   if (error instanceof ProviderSelectionError)
     return PROVIDER_SELECTION_CLASSIFICATIONS[error.reason];
@@ -532,16 +452,18 @@ export const classifyAnalysisError = (
       ? CANCELLED
       : BROWSER_OBSERVATION_CLASSIFICATIONS[error.reason];
   if (error instanceof ArtifactOperationError) {
-    // A reader limit says whether the caller can raise it; a release-fixed
-    // allowance cannot change.
+    const admission = (
+      classification: AnalysisErrorClassification,
+    ): AnalysisErrorClassification =>
+      error.reason === "limit" ? ARTIFACT_ADMISSION_LIMIT : classification;
     if (error.reason !== "integrity" && error.fixedAllowance !== undefined)
       return {
-        ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
+        ...admission(ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason]),
         retry: "never",
       };
     if (error.readerLimit !== undefined && error.reason !== "integrity")
       return {
-        ...ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason],
+        ...admission(ARTIFACT_OPERATION_CLASSIFICATIONS[error.reason]),
         retry: error.readerLimit.can_increase ? "change_first" : "never",
       };
     if (error.reason !== "integrity")
@@ -549,7 +471,6 @@ export const classifyAnalysisError = (
     if (error.artifactDetails !== undefined) return ARTIFACT_IDENTITY_MISMATCH;
     if (error.integrityCheck === "admitted-identity")
       return ARTIFACT_ADMITTED_IDENTITY_STALE;
-    // A target that changed during the read is the model's `changed` kind.
     return integrityCheckMeansChanged(error.integrityCheck)
       ? kindClassification("changed")
       : ARTIFACT_OPERATION_CLASSIFICATIONS.integrity;
@@ -559,8 +480,13 @@ export const classifyAnalysisError = (
       error.constraint ?? "unconstrained",
       error.systemCode !== undefined,
     );
-  if (error instanceof EvidenceFileError)
-    return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
+  if (error instanceof EvidenceFileError) {
+    const classification =
+      EVIDENCE_FILE_CLASSIFICATIONS[error.fileFailure.reason];
+    return error.fileFailure.reason === "hardlink-publication-refused"
+      ? { ...classification, retry: error.fileFailure.recovery.retry }
+      : classification;
+  }
   if (error instanceof ResourceSnapshotMismatchError)
     return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
   if (error instanceof EvidenceReferenceError && error.reason === "missing")
@@ -581,11 +507,6 @@ export const classifyAnalysisError = (
   return staticClassification(error);
 };
 
-/**
- * A resource refusal's producer declares whether the same request can be
- * admitted later. Occupied capacity can; a fixed allowance cannot change;
- * any other bound needs a changed request or limit first.
- */
 const resourceConstraintRetry = (
   error: AnalysisResourceConstraintError,
 ): AnalysisRetryClass =>
@@ -595,24 +516,12 @@ const resourceConstraintRetry = (
       ? "change_first"
       : "never";
 
-/** One row of the generated error catalogue. */
 export interface AnalysisErrorCatalogueEntry extends AnalysisErrorClassification {
   readonly tag: AnalysisErrorTag | ProviderErrorTag;
-  /** The fact that selects this row; empty when the tag alone does. */
   readonly discriminant: string;
-  /**
-   * Whether the projection reports the case as retryable: its retry class is
-   * `same_call`. An error's own facts can still change the class: a resource
-   * constraint's recovery, a reader limit, a capture's retry flag, or a
-   * capability's declared availability.
-   */
   readonly retryableByDefault: boolean;
 }
 
-/**
- * One catalogue row. A provider that presents its own errors lists them
- * through this, so its rows read like the domain's.
- */
 export const catalogueRow = (
   tag: AnalysisErrorTag | ProviderErrorTag,
   discriminant: string,
@@ -632,11 +541,6 @@ const reasonRows = (
     catalogueRow(tag, `reason=${reason}`, classification),
   );
 
-/**
- * Every domain error case and its caller-facing code and category. A
- * provider-owned error presents itself, and its provider lists its rows.
- * Cleanup that did not complete reports `cleanup_incomplete` above any row.
- */
 export const analysisErrorCatalogue =
   (): readonly AnalysisErrorCatalogueEntry[] => [
     ...Object.entries(STATIC_ERROR_CLASSIFICATIONS).map(
@@ -663,13 +567,23 @@ export const analysisErrorCatalogue =
     ...reasonRows("ArtifactOperationError", ARTIFACT_OPERATION_CLASSIFICATIONS),
     catalogueRow(
       "ArtifactOperationError",
+      "reason=limit; reader limit that can be raised",
+      ARTIFACT_ADMISSION_LIMIT,
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
+      "reason=limit; reader limit already at its maximum",
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
+    ),
+    catalogueRow(
+      "ArtifactOperationError",
       "reason=integrity; artifact identity reported",
       ARTIFACT_IDENTITY_MISMATCH,
     ),
     catalogueRow(
       "ArtifactOperationError",
       "reason=limit; release-fixed allowance",
-      { ...ARTIFACT_OPERATION_CLASSIFICATIONS.limit, retry: "never" },
+      { ...ARTIFACT_ADMISSION_LIMIT, retry: "never" },
     ),
     catalogueRow(
       "ArtifactOperationError",

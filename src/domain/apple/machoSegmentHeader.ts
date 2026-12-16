@@ -4,11 +4,9 @@ import { err, ok } from "../result.js";
 
 const SG_HIGHVM = 0x1;
 
-/** Fixed byte widths of Apple's segment_command and segment_command_64 records. */
 export const machoSegmentHeaderSize = (wide: boolean): 56 | 72 =>
   wide ? 72 : 56;
 
-/** Decode a fixed LC_SEGMENT/LC_SEGMENT_64 record; callers own command and mapping admission. */
 export const readMachoSegmentHeader = (
   bytes: Uint8Array,
   wide: boolean,
@@ -20,11 +18,7 @@ export const readMachoSegmentHeader = (
       kind: "malformed" as const,
       message: "Mach-O segment header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
   return ok({
     headerSize,
@@ -47,7 +41,6 @@ interface MachoSegmentMemoryFields {
   readonly flags: number;
 }
 
-/** VM address of a segment's first file byte after its extents are admitted. */
 const machoSegmentFileAddress = ({
   address,
   memorySize,
@@ -58,7 +51,18 @@ const machoSegmentFileAddress = ({
     ? address + (memorySize - fileSize)
     : address;
 
-/** Admit VM extents and locate the file-backed and zero-filled spans. */
+const invalidSegmentExtents = "Mach-O segment addresses or sizes are invalid";
+const segmentMessages = {
+  "file-exceeds-vm": invalidSegmentExtents,
+  "vm-overflow": invalidSegmentExtents,
+  "section-table-overflow": "Mach-O section table exceeds its segment command",
+  "file-range-overflow": "Mach-O segment range is outside the file",
+};
+
+const malformedSegment = <Code extends keyof typeof segmentMessages>(
+  code: Code,
+) => err({ kind: "malformed" as const, code, message: segmentMessages[code] });
+
 export const admitMachoSegmentMapping = (
   segment: MachoSegmentMemoryFields & { readonly protection: number },
   bits: 32 | 64,
@@ -66,17 +70,9 @@ export const admitMachoSegmentMapping = (
   const { address, memorySize, fileSize, protection } = segment;
   const unmapped = memorySize === 0n && protection === 0;
   if (!unmapped && fileSize > memorySize)
-    return err({
-      kind: "malformed" as const,
-      code: "file-exceeds-vm" as const,
-      message: "Mach-O segment addresses or sizes are invalid",
-    });
+    return malformedSegment("file-exceeds-vm");
   if (address + memorySize > 1n << BigInt(bits))
-    return err({
-      kind: "malformed" as const,
-      code: "vm-overflow" as const,
-      message: "Mach-O segment addresses or sizes are invalid",
-    });
+    return malformedSegment("vm-overflow");
   const zeroFillSize = memorySize - fileSize;
   const fileAddress = machoSegmentFileAddress(segment);
   return ok({
@@ -92,7 +88,6 @@ export const admitMachoSegmentMapping = (
   });
 };
 
-/** Check that the segment's fixed sections fit inside its declared cmdsize. */
 export const machoSegmentSectionTableFits = (
   segment: { readonly headerSize: number; readonly sectionCount: number },
   commandBytes: number,
@@ -103,7 +98,6 @@ export const machoSegmentSectionTableFits = (
     (commandBytes - segment.headerSize) / machoSectionHeaderSize(wide),
   );
 
-/** Admit one segment command against its cmdsize and the image that holds it. */
 export const admitMachoSegmentCommand = (
   segment: Parameters<typeof admitMachoSegmentMapping>[0] & {
     readonly headerSize: number;
@@ -117,21 +111,13 @@ export const admitMachoSegmentCommand = (
   const mapping = admitMachoSegmentMapping(segment, bits);
   if (!mapping.ok) return mapping;
   if (!machoSegmentSectionTableFits(segment, commandBytes, bits === 64))
-    return err({
-      kind: "malformed" as const,
-      code: "section-table-overflow" as const,
-      message: "Mach-O section table exceeds its segment command",
-    });
+    return malformedSegment("section-table-overflow");
   const image = BigInt(imageBytes);
   if (
     segment.fileSize !== 0n &&
     (segment.fileOffset > image ||
       segment.fileSize > image - segment.fileOffset)
   )
-    return err({
-      kind: "malformed" as const,
-      code: "file-range-overflow" as const,
-      message: "Mach-O segment range is outside the file",
-    });
+    return malformedSegment("file-range-overflow");
   return mapping;
 };
