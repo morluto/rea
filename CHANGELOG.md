@@ -170,6 +170,8 @@
 
 - Keep caller cancellation distinct from unrelated inspection failures during process sampling. [#19662](https://github.com/morluto/rea/pull/19662). Thanks @ShuaixinHuang01.
 
+- Stop active Flutter APK digest reads even when another abort listener stops propagation. [#19928](https://github.com/morluto/rea/pull/19928). Thanks @ShuaixinHuang.
+
 - Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
 
 - Cancel queued firmware inspections promptly while an earlier request is still running. [#19767](https://github.com/morluto/rea/pull/19767). Thanks @xu91102 and @ShuaixinHuang.
