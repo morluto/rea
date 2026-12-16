@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  AnalysisAccessDeniedError,
+  AnalysisTimeoutError,
+} from "../domain/analysisErrorCore.js";
+import { projectSessionError } from "./GhidraSessionErrorProjection.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -23,14 +28,14 @@ import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it("keeps session failures inside the shared analysis-error algebra", () => {
-  const failure = new GhidraSessionError(
+  const failure = GhidraSessionError.create(
     "process",
     "Ghidra bridge socket closed",
     { stage: "transport" },
   );
 
   expect(failure).toBeInstanceOf(AnalysisError);
-  expect(failure._tag).toBe("GhidraSessionError");
+  expect(failure._tag).toBe("GhidraProcessError");
   expect(failure.ownPresentation()).toMatchObject({
     code: "provider_unavailable",
     category: "unavailable",
@@ -247,7 +252,7 @@ it.each([null, undefined, new Error("original cause")])(
   "keeps owned facts and cause omission distinct while diagnostics change (%j)",
   (cause) => {
     const cleanup = new ProviderCleanupError("ghidra", ["owned-file"], {});
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "Observed failure",
       { stage: "first" },
@@ -292,7 +297,7 @@ it.each([null, undefined, new Error("original cause")])(
     expect(refreshed.cleanupFailure?.cleanupIncomplete).toBe(false);
     expect(
       Object.hasOwn(
-        new GhidraSessionError("start", "No cause").withDiagnostics({}),
+        GhidraSessionError.create("start", "No cause").withDiagnostics({}),
         "cause",
       ),
     ).toBe(false);
@@ -357,4 +362,56 @@ it("retains compiler raw output counts through nested launch errors without infe
   );
   expect(serialized).not.toContain("stdout_bytes");
   expect(serialized).not.toContain("stderr_bytes");
+});
+
+const projection = {
+  limits: { ghidraStartupTimeoutMs: 1_000 },
+  programName: undefined,
+  source: "owned-checkpoint",
+} as const;
+
+it("projects a produced timeout without losing shared cleanup ownership or diagnostics", () => {
+  const owner = new ProviderCleanupError("ghidra", ["owned-fixture"], {});
+  const timeout = bindGhidraSessionFailure(() => ({ stage: "startup" }))(
+    "timeout",
+    "Startup exceeded its deadline",
+    undefined,
+    { timeoutMs: 80 },
+  ).bindCleanupDependencies([owner]);
+  const observed = timeout.withDiagnostics({ stage: "final" });
+  const projected = projectSessionError("list_documents", observed, projection);
+
+  expect(observed).toBeInstanceOf(GhidraTimeoutError);
+  expect(projected.cleanupIncomplete).toBe(true);
+  expect(projected.cleanupResources).toEqual(["owned-fixture"]);
+  expect(projected.cleanupPrimary).toBeInstanceOf(AnalysisTimeoutError);
+  expect(projected.cleanupPrimary).toMatchObject({
+    timeoutMs: 80,
+    diagnostics: { stage: "final" },
+  });
+  releaseOwnedCleanup(owner);
+  expect(observed.cleanupIncomplete).toBe(false);
+  expect(projected.cleanupIncomplete).toBe(false);
+});
+
+it("retains producer diagnostics when attributing a typed access refusal", () => {
+  const cause = new AnalysisAccessDeniedError(
+    "open_binary",
+    "/fixture/input",
+    "EACCES",
+    {
+      diagnostics: { producer: "file inspection" },
+    },
+  );
+  const failure = bindGhidraSessionFailure(() => ({ stage: "startup" }))(
+    "start",
+    cause.message,
+    cause,
+  );
+  const projected = projectSessionError("list_documents", failure, projection);
+  expect(projected).toBeInstanceOf(AnalysisAccessDeniedError);
+  expect(projected.diagnostics).toMatchObject({
+    producer: "file inspection",
+    stage: "startup",
+  });
 });

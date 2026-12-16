@@ -94,12 +94,12 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
           // Active cancellation discards Ghidra's ephemeral annotations; the
           // next request reimports the original artifact under the same profile.
           name = "original";
-          return err(new GhidraSessionError("cancelled", "Cancelled"));
+          return err(GhidraSessionError.create("cancelled", "Cancelled"));
         }
         // The bridge rolls a refused prototype or type definition back.
         if (operation === "define_native_data_types")
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "The database already holds types with these names: session",
               {},
@@ -111,7 +111,7 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
           parameters.signature !== undefined
         )
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "signature repeats parameter name a",
               {},

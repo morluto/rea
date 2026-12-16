@@ -180,9 +180,13 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
 it("preserves a snapshot failure before late cancellation", async () => {
   const fixture = dosFixture("dos-mz");
   const caller = new AbortController();
-  const source = new GhidraSessionError("protocol", "controlled read failure", {
-    snapshot_stage: "read",
-  });
+  const source = GhidraSessionError.create(
+    "protocol",
+    "controlled read failure",
+    {
+      snapshot_stage: "read",
+    },
+  );
   const result = await attestGhidraNativeLoadImage({
     operation: "inspect_native_load_image",
     target: fixture.target,

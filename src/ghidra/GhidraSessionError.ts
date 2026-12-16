@@ -59,7 +59,7 @@ export const GHIDRA_STARTUP_DEADLINE_ELAPSED =
 export const isGhidraRemoteCancellation = (
   failure: GhidraSessionError,
 ): boolean =>
-  (failure instanceof GhidraRemoteSessionError || failure.kind === "remote") &&
+  failure instanceof GhidraRemoteSessionError &&
   (failure.remoteCode === "decompile_cancelled" ||
     failure.remoteCode === "request_cancelled");
 
@@ -76,7 +76,7 @@ export interface GhidraSessionErrorOptions extends AnalysisErrorOptions {
 }
 
 /** Provider-owned failure with bounded, token-redacted local diagnostics. */
-export class GhidraSessionError extends ProviderOwnedAnalysisError {
+export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
   override readonly _tag: ProviderErrorTag =
     providerErrorTag("GhidraSessionError");
   override readonly diagnostics: Readonly<Record<string, JsonValue>>;
@@ -86,7 +86,7 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly configurationFailure: ConfigurationError | undefined;
   readonly concurrentCancellation: { readonly reason: unknown } | undefined;
-  constructor(
+  protected constructor(
     readonly kind: GhidraSessionFailureKind,
     message: string,
     diagnostics: Readonly<Record<string, JsonValue>> = {},
@@ -103,6 +103,34 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
     this.concurrentCancellation = options.concurrentCancellation;
     if (options.cleanupFailure !== undefined)
       withInheritedCleanupOwnership(this, options.cleanupFailure);
+  }
+
+  static create(
+    kind: GhidraSessionFailureKind,
+    message: string,
+    diagnostics: Readonly<Record<string, JsonValue>> = {},
+    options: GhidraSessionErrorOptions = {},
+  ): GhidraSessionError {
+    switch (kind) {
+      case "timeout":
+        return new GhidraTimeoutError(message, diagnostics, options);
+      case "cancelled":
+        return new GhidraCancelledError(message, diagnostics, options);
+      case "process":
+        return new GhidraProcessError(message, diagnostics, options);
+      case "start":
+        return new GhidraStartError(message, diagnostics, options);
+      case "protocol":
+        return new GhidraProtocolError(message, diagnostics, options);
+      case "remote":
+        return new GhidraRemoteSessionError(message, diagnostics, options);
+      case "checkpoint":
+        return new GhidraCheckpointError(message, diagnostics, options);
+      case "admission":
+        return new GhidraAdmissionSessionError(message, diagnostics, options);
+      case "analysis_timeout":
+        return new GhidraAnalysisTimeoutError(message, diagnostics, options);
+    }
   }
 
   /** Fallback presentation for callers that receive the provider error directly. */
@@ -222,15 +250,19 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
         ? {}
         : { concurrentCancellation }),
     };
-    const copied =
-      this.constructor === GhidraSessionError
-        ? new GhidraSessionError(this.kind, message, diagnostics, options)
-        : new (this.constructor as new (
-            message: string,
-            diagnostics: Readonly<Record<string, JsonValue>>,
-            options: GhidraSessionErrorOptions,
-          ) => GhidraSessionError)(message, diagnostics, options);
-    if (this.cleanup !== undefined && !this.cleanupIncomplete)
+    const copied = GhidraSessionError.create(
+      this.kind,
+      message,
+      diagnostics,
+      options,
+    );
+    // Follow the original shared owner as well as a newly supplied cleanup failure.
+    if (this.cleanupIncomplete) copied.bindCleanupDependencies([this]);
+    else if (
+      this.cleanup !== undefined &&
+      (cleanupFailure === this.cleanupFailure ||
+        !cleanupFailure?.cleanupIncomplete)
+    )
       copied.markCleanupIncomplete(false);
     // A diagnostic refresh is not a new failure. Secondary facts recorded
     // on this error, such as a manifest read that failed without owning
@@ -352,34 +384,30 @@ export class GhidraAnalysisTimeoutError extends GhidraSessionError {
 /** Typed lifecycle guards retain compatibility with older hand-built fixtures. */
 export const isGhidraCancelledFailure = (
   failure: GhidraSessionError,
-): boolean =>
-  failure instanceof GhidraCancelledError || failure.kind === "cancelled";
+): boolean => failure instanceof GhidraCancelledError;
 
 export const isGhidraTimeoutFailure = (failure: GhidraSessionError): boolean =>
-  failure instanceof GhidraTimeoutError || failure.kind === "timeout";
+  failure instanceof GhidraTimeoutError;
 
 export const isGhidraProcessFailure = (failure: GhidraSessionError): boolean =>
-  failure instanceof GhidraProcessError || failure.kind === "process";
+  failure instanceof GhidraProcessError;
 
 export const isGhidraStartFailure = (failure: GhidraSessionError): boolean =>
-  failure instanceof GhidraStartError || failure.kind === "start";
+  failure instanceof GhidraStartError;
 
 export const isGhidraProtocolFailure = (failure: GhidraSessionError): boolean =>
-  failure instanceof GhidraProtocolError || failure.kind === "protocol";
+  failure instanceof GhidraProtocolError;
 
 export const isGhidraCheckpointFailure = (
   failure: GhidraSessionError,
-): boolean =>
-  failure instanceof GhidraCheckpointError || failure.kind === "checkpoint";
+): boolean => failure instanceof GhidraCheckpointError;
 
 export const isGhidraAdmissionFailure = (
   failure: GhidraSessionError,
-): boolean =>
-  failure instanceof GhidraAdmissionSessionError ||
-  failure.kind === "admission";
+): boolean => failure instanceof GhidraAdmissionSessionError;
 
 export const isGhidraRemoteFailure = (failure: GhidraSessionError): boolean =>
-  failure instanceof GhidraRemoteSessionError || failure.kind === "remote";
+  failure instanceof GhidraRemoteSessionError;
 
 export const isGhidraProcessOrProtocolFailure = (
   failure: GhidraSessionError,
@@ -388,9 +416,7 @@ export const isGhidraProcessOrProtocolFailure = (
 
 export const isGhidraAnalysisTimeoutFailure = (
   failure: GhidraSessionError,
-): boolean =>
-  failure instanceof GhidraAnalysisTimeoutError ||
-  failure.kind === "analysis_timeout";
+): boolean => failure instanceof GhidraAnalysisTimeoutError;
 
 /** Build a session failure while preserving bounded remote failure metadata. */
 const createGhidraSessionError = (failure: {
@@ -430,38 +456,12 @@ const createGhidraSessionError = (failure: {
       ? {}
       : { remoteCode: failure.remoteCode }),
   };
-  switch (failure.kind) {
-    case "timeout":
-      return new GhidraTimeoutError(failure.message, diagnostics, options);
-    case "cancelled":
-      return new GhidraCancelledError(failure.message, diagnostics, options);
-    case "process":
-      return new GhidraProcessError(failure.message, diagnostics, options);
-    case "start":
-      return new GhidraStartError(failure.message, diagnostics, options);
-    case "protocol":
-      return new GhidraProtocolError(failure.message, diagnostics, options);
-    case "remote":
-      return new GhidraRemoteSessionError(
-        failure.message,
-        diagnostics,
-        options,
-      );
-    case "checkpoint":
-      return new GhidraCheckpointError(failure.message, diagnostics, options);
-    case "admission":
-      return new GhidraAdmissionSessionError(
-        failure.message,
-        diagnostics,
-        options,
-      );
-    case "analysis_timeout":
-      return new GhidraAnalysisTimeoutError(
-        failure.message,
-        diagnostics,
-        options,
-      );
-  }
+  return GhidraSessionError.create(
+    failure.kind,
+    failure.message,
+    diagnostics,
+    options,
+  );
 };
 
 /**
@@ -575,11 +575,11 @@ export const bindGhidraSessionFailure =
       ...(cause === undefined ? {} : { cause }),
       ...options,
     });
-    const cleanup = isGhidraCleanupCarrier(cause)
-      ? cause.cleanupFailure
-      : cause instanceof AnalysisError && cause.cleanupIncomplete
+    const cleanup =
+      (isGhidraCleanupCarrier(cause) ? cause.cleanupFailure : undefined) ??
+      (cause instanceof AnalysisError && cause.cleanupIncomplete
         ? cause
-        : undefined;
+        : undefined);
     return cleanup === undefined
       ? failure
       : failure.withCleanupFailure(cleanup);

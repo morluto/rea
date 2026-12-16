@@ -69,7 +69,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
       return Promise.resolve(
         entry === undefined
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 `no function: ${selector}`,
                 {},
@@ -82,7 +82,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
     if (operation === "address_name")
       return Promise.resolve(
         input.address === "0x405000"
-          ? err(new GhidraSessionError("remote", "label lookup failed"))
+          ? err(GhidraSessionError.create("remote", "label lookup failed"))
           : ok(LABELS[String(input.address)] ?? null),
       );
     if (operation === "procedure_pseudo_code") {
@@ -821,7 +821,7 @@ it("delivers no summary without retention, on a ledger failure or after cancella
     execute: (operation, input) =>
       Promise.resolve(
         operation === "procedure_pseudo_code"
-          ? err(new GhidraSessionError("cancelled", "Decompile cancelled"))
+          ? err(GhidraSessionError.create("cancelled", "Decompile cancelled"))
           : ok(ghidraFixtureResult(operation, input)),
       ),
   });

@@ -408,7 +408,7 @@ export class GhidraClient {
             : this.start(signal),
         (cause: unknown) =>
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "process",
               "Ghidra cleanup remains incomplete",
               this.#diagnostics(),
@@ -432,7 +432,7 @@ export class GhidraClient {
         if (
           !result.ok &&
           this.#startupAttempt === attempt &&
-          result.error.cleanupFailure === undefined
+          !result.error.cleanupIncomplete
         ) {
           this.#startupAttempt = undefined;
           const { kind, timeoutMs, message } = result.error;
@@ -497,7 +497,7 @@ export class GhidraClient {
     const waited = await waitForRetainedResult(attempt.promise, signal);
     if (waited instanceof AbortedWait)
       return err(this.#startupWaitCancellation(signal));
-    if (waited.ok || waited.error.cleanupFailure !== undefined) return waited;
+    if (waited.ok || waited.error.cleanupIncomplete) return waited;
     return this.start(signal);
   }
 

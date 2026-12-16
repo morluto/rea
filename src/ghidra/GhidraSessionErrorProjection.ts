@@ -39,7 +39,6 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  reattributedResourceConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
@@ -132,14 +131,16 @@ export const projectSessionError = (
     request,
     entryHint,
   );
+  if (failure.partialObservation !== undefined)
+    primary.retainPartialObservation(failure.partialObservation);
+  if (failure.capturedOutput !== undefined)
+    primary.retainCapturedOutput(failure.capturedOutput);
+  const cleanup =
+    failure.cleanupFailure ?? (failure.cleanupIncomplete ? failure : undefined);
   const projected =
-    failure.cleanupFailure === undefined
+    cleanup === undefined
       ? primary
-      : analysisErrorWithCleanupDependencies(
-          primary,
-          failure.cleanupFailure,
-          operation,
-        );
+      : analysisErrorWithCleanupDependencies(primary, cleanup, operation);
   for (const secondary of failure.secondaryFailures)
     projected.retainSecondaryFailure(secondary);
   return projected;
@@ -229,30 +230,17 @@ const projectPrimarySessionError = (
   const { cause: physicalCause, origin } = artifactFilePrimaryFacts(
     failure.cause,
   );
-  // A client-side ceiling refusal travels as the cause; re-attribute it to this
-  // operation so callers see a typed resource constraint rather than a generic
-  // session failure, matching how Hopper and Cutter report the same ceiling.
-  if (physicalCause instanceof AnalysisResourceConstraintError)
-    return reattributedResourceConstraint(operation, physicalCause, context);
   if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisAccessDeniedError
+    physicalCause instanceof AnalysisResourceConstraintError ||
+    (origin === "owned-or-classified" &&
+      (physicalCause instanceof AnalysisAccessDeniedError ||
+        physicalCause instanceof AnalysisArtifactChangedError))
   )
-    return new AnalysisAccessDeniedError(
+    return analysisClientFailureForOperation(
+      physicalCause,
+      "ghidra",
       operation,
-      physicalCause.path,
-      physicalCause.systemCode,
-      context,
-    );
-  if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisArtifactChangedError
-  )
-    return new AnalysisArtifactChangedError(
-      operation,
-      physicalCause.path,
-      physicalCause.reason,
-      { ...context, integrityCheck: physicalCause.integrityCheck },
+      failure.diagnostics,
     );
   if (
     isGhidraAdmissionFailure(failure) &&
@@ -1269,7 +1257,7 @@ const ghidraRequestOutcome = (
     };
   return {
     userMessage: `${detail} ${
-      failure.cleanupFailure === undefined
+      !failure.cleanupIncomplete
         ? `The request was also cancelled before the failure settled, so REA closed the Ghidra session; the next request starts a new session and ${ghidraSessionRestart(source)}.`
         : "The request was also cancelled, and Ghidra session shutdown left cleanup unconfirmed. Close the target to retry retained cleanup before starting another Ghidra session."
     }`,
