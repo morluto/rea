@@ -63,5 +63,5 @@ export const authorizedMainFrame = async ({
     // Keep the bounded startup retry even when the fragment is malformed.
     await delayWithCancellation(25, operation, signal);
   }
-  throw cdpOriginScopeRefusal(operation, { frame });
+  throw new BrowserObservationError(operation, "target_not_allowed");
 };
