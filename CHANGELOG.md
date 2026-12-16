@@ -76,8 +76,6 @@
 
 ### Fixes
 
-- Describe the browser target origin filter as applying to HTTP(S) pages when the same result also lists allowed local files. [#20359](https://github.com/morluto/rea/issues/20359).
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -640,6 +638,8 @@
 - Keep oversized retained GraphQL rows accessible with stable IDs and page continuation. [#18608](https://github.com/morluto/rea/pull/18608). Thanks @ShuaixinHuang.
 
 - Show the same command help, including all global options, after a terminal validation error. [#19454](https://github.com/morluto/rea/pull/19454). Thanks @Plastic-time.
+
+- Describe the browser target origin filter as applying to HTTP(S) pages when the same result also lists allowed local files. [#20359](https://github.com/morluto/rea/issues/20359).
 
 - Keep Electron IPC wrapper traces when Webpack exports the wrapper through a proven export getter. [#9546](https://github.com/morluto/rea/pull/9546). Thanks @pedrocormann.
 
