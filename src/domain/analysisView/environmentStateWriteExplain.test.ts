@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
@@ -1396,4 +1396,17 @@ it("keeps the first matching composed hint per field for wide creates", () => {
   expect(rules.filter((rule) => rule.rule === "composed")).toEqual(
     hints.filter((_, i) => i % 3 === 1),
   );
+});
+
+it("scans composed hints directly when only one field is unexplained", () => {
+  const hints: FieldRule[] = [
+    { field: "title", rule: "composed", parts: [{ text: "label" }] },
+    { field: "other", rule: "composed", parts: [{ text: "unused" }] },
+  ];
+  const iterateHints = vi.spyOn(hints, Symbol.iterator);
+  const { rules } = explainCreate(
+    created({ id: 1, title: "label" }, {}, { hints }),
+  );
+  expect(rules).toContain(hints[0]);
+  expect(iterateHints).not.toHaveBeenCalled();
 });
