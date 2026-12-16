@@ -1,5 +1,6 @@
 import { ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -14,6 +15,8 @@ import {
   linuxTaskHasEnded,
   type BoundedCommandOutput,
 } from "./ExecFileBoundedOutput.js";
+
+vi.mock("node:fs/promises", { spy: true });
 
 /** The children file is missing on some Linux hosts. Its absence is a census fact. */
 const linuxChildListAvailable = (): boolean => {
@@ -129,14 +132,52 @@ describe("execFileBoundedOutput", () => {
     ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
   });
 
-  it("closes the caller terminal when spawn throws", async () => {
-    await expect(
-      execFileBoundedOutput("bad\0path", [], {
-        env: {},
-        limit,
-        relayTerminal: true,
-      }),
-    ).rejects.toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+  it("closes the caller terminal before a thrown spawn settles", async () => {
+    let releaseClose: () => void = () => undefined;
+    const closeFinished = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    let markCloseStarted: () => void = () => undefined;
+    const closeStarted = new Promise<void>((resolve) => {
+      markCloseStarted = resolve;
+    });
+    const terminal = {
+      fd: 4,
+      close: () => {
+        markCloseStarted();
+        return closeFinished;
+      },
+    };
+    const open = vi
+      .spyOn(fs, "open")
+      .mockImplementation(async (path, flags) => {
+        expect(path).toBe("/dev/tty");
+        expect(flags).toBe("w");
+        return terminal as never;
+      });
+    const launch = execFileBoundedOutput("bad\0path", [], {
+      env: {},
+      limit,
+      relayTerminal: true,
+    });
+    try {
+      await awaitAcknowledgement(closeStarted, launch, "caller terminal close");
+      const stillWaiting = await Promise.race([
+        launch.then(
+          () => "settled" as const,
+          () => "settled" as const,
+        ),
+        Promise.resolve("waiting" as const),
+      ]);
+      expect(stillWaiting).toBe("waiting");
+      releaseClose();
+      await expect(launch).rejects.toMatchObject({
+        code: "ERR_INVALID_ARG_VALUE",
+      });
+    } finally {
+      releaseClose();
+      open.mockRestore();
+    }
   });
 
   it.each([-1, 1.5])("rejects timeoutMs %s before spawn", (timeoutMs) => {
