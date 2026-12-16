@@ -931,7 +931,7 @@ describe("tar header edge cases", () => {
 
       const resumed = stream.read(contents.length);
       carrierRead.release();
-      await expect(resumed).resolves.toEqual(contents);
+      expect((await resumed).equals(contents)).toBe(true);
     } finally {
       stream.close();
       carrierRead.release();
