@@ -828,6 +828,39 @@ their diagnostics and successful validation recorded in provenance. Original
 unknown scalar text, reasons and limitations survive successful validation;
 output-budget omissions remain omissions.
 
+For a file named exactly `Info.plist` with a dictionary root, `inspect_plist`
+adds an `interpretation` section next to the unchanged raw `value`. The section
+names the key families it covers and reports each family even when absent. It
+interprets `CFBundleURLTypes`, `LSApplicationQueriesSchemes`,
+`CFBundleDocumentTypes`, `UTExportedTypeDeclarations`,
+`UTImportedTypeDeclarations`, `NSUserActivityTypes`, `NSServices`, the
+`NSExtensionPointIdentifier` of `NSExtension`, `UIBackgroundModes`,
+`BGTaskSchedulerPermittedIdentifiers`, each `NS*UsageDescription`, and
+`NSAppTransportSecurity`. Each declaration keeps its exact source key path,
+the Apple key it was read as, and a short documented meaning. Documented
+defaults such as an absent `CFBundleTypeRole` (`None`) or `LSHandlerRank`
+(`Default`) are filled in and marked defaulted. Values from closed documented
+sets are marked documented or outside the documented values; extension points
+are marked listed or not listed on Apple's key page, never invalid; an
+unlisted usage-description key is reported as not listed in Protected
+resources. A covered key with the wrong type is reported as malformed with
+its raw value while the rest of the section succeeds, and undocumented
+subkeys inside a covered entry are reported raw as undocumented. Top-level
+keys whose `-platform~device` suffix qualifiers are among Apple's listed
+values fold under their base key with the qualifiers and exact source keys
+visible; unrecognized qualifiers are reported rather than folded. For App
+Transport Security, the section reports global arbitrary-loads outcomes and
+the rule for each documented OS range, exception domains with their
+documented defaults and global-key exemption, and pinned domains with their
+CA and leaf `SPKI-SHA256-BASE64` values and match-each-category rule. The
+section's limitations state that these are declarations rather than observed
+handlers, permissions or network behavior, that ATS can be disabled by a
+deployment target older than iOS 9.0 or macOS 10.11, and that localized
+`InfoPlist.strings` overrides are not merged. Any other file name or plist
+root reports why interpretation was not applied; its `value` is still
+returned unchanged. The same `interpretation` shape is returned by CLI
+`inspect-plist` and MCP `inspect_plist`.
+
 Source input is limited to 64 MiB. Binary and direct XML decoding reserve an
 estimated 64 MiB decode budget before parsing; this is not a hard process-memory
 bound. The XML estimate charges every element and every text, comment or CDATA
