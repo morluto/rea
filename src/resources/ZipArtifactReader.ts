@@ -213,8 +213,6 @@ class NodeFileReader extends Reader<string> {
             (this.maximumReadBytes ?? Infinity) - readBytes,
           )
         : 0;
-    // Read the required bytes first. An I/O fault in optional lookahead must
-    // not turn a completed requested range into an I/O failure.
     const ahead =
       headroom > 0
         ? await readFileHandleRange(handle, end, headroom).catch(
