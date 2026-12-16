@@ -183,7 +183,10 @@ const pageFromOffset = (
     offset: 999_999,
     digest,
   });
-  let bytes = jsonByteLength(pageToolsListMessage(message, [], dummyCursor));
+  const estimatedEnvelope = jsonByteLength(
+    pageToolsListMessage(message, [], dummyCursor),
+  );
+  let bytes = estimatedEnvelope;
   let end = offset;
   while (end < tools.length) {
     const toolSize = jsonByteLength(tools[end] ?? null);
@@ -193,6 +196,17 @@ const pageFromOffset = (
     end += 1;
     if (bytes > budget.bytes) break;
   }
+  const nextCursor =
+    end < tools.length
+      ? encodeToolListCursor({ v: 1, offset: end, digest })
+      : undefined;
+  // The measured tool bytes already include the commas between entries.
+  // Replace just the empty envelope to account for the actual cursor.
+  const envelope = jsonByteLength(
+    pageToolsListMessage(message, [], nextCursor),
+  );
+  if (bytes - estimatedEnvelope + envelope <= budget.bytes)
+    return pageToolsListMessage(message, tools.slice(offset, end), nextCursor);
   return verifiedPage(message, tools, offset, end, digest, budget);
 };
 
