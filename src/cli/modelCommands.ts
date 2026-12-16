@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** One-shot summaries export the same complete observations used by MCP retained pages. */
 export const registerModelCommands = (
   cli: CliInstance,
   logger: Logger,

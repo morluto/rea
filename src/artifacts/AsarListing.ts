@@ -19,15 +19,11 @@ import {
   DEFAULT_ASAR_LISTING_ADMISSION,
   type AsarListingAdmission,
 } from "../config/asarListingAdmission.js";
-/** Recorded once per member whose integrity declares a block table REA does not check. */
 export const BLOCK_INTEGRITY_LIMITATION =
   "ASAR block integrity declarations were not validated. Whole-file digest comparison does not establish block integrity or Electron runtime acceptance.";
-/** Source text quoted in listing diagnostics; longer values keep their length. */
 const MAX_QUOTED_SOURCE_UNITS = 256;
 const quoteSource = (value: string): string =>
   quotedExcerpt(value, MAX_QUOTED_SOURCE_UNITS);
-// Listing keeps a member whose size cannot bound its content, as it keeps an
-// unreadable offset; only reading that member fails.
 const asarListingNodeSchema = asarNodeSchema.extend({
   size: z.unknown().optional(),
 });
@@ -50,7 +46,6 @@ const malformedMetadata = (subject: string, error: z.ZodError) => {
   );
 };
 
-/** Interpret one declared size once; an invalid one keeps a source fact, not a number. */
 const readDeclaredSize = (
   value: unknown,
 ): { readonly size: number | null; readonly limitation?: string } => {
@@ -62,8 +57,6 @@ const readDeclaredSize = (
     };
   const parsed = asarDeclaredSizeSchema.safeParse(value);
   if (parsed.success) return { size: parsed.data };
-  // JSON.parse has already rounded a number beyond the safe-integer range or
-  // turned it into Infinity, so its source spelling is unknown here.
   if (
     typeof value === "number" &&
     !(Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
@@ -100,7 +93,6 @@ export type AsarListedEntry = AsarListedFacts &
     | { readonly kind: "directory" | "symlink"; readonly size: number | null }
     | {
         readonly kind: "file";
-        /** Null when the declared size cannot bound the member's content. */
         readonly size: number | null;
         readonly packedOffset: number | undefined;
       }
@@ -118,7 +110,6 @@ function* ownChildren(files: Record<string, unknown>) {
     if (Object.hasOwn(files, name)) yield [name, files[name]] as const;
 }
 
-/** Decode each node once; admit expanded paths before concatenation and retain no recursive lookup. */
 export const readAsarListing = async (
   header: unknown,
   signal?: AbortSignal,
@@ -164,8 +155,6 @@ export const readAsarListing = async (
       continue;
     }
     const [name, raw] = next.value;
-    // A header member is one component, not a host path to normalize. POSIX
-    // backslashes remain literal; Windows cannot represent them as components.
     if (
       name.length === 0 ||
       name === "." ||
@@ -180,8 +169,6 @@ export const readAsarListing = async (
       );
     const units =
       frame.parent.length + name.length + (frame.parent.length === 0 ? 0 : 1);
-    // UTF-16 storage, plus records and traversal bookkeeping. Charge every
-    // occurrence even when the engine can share a string prefix.
     admitRetainedBytes(units * 2 + 256);
     const path = frame.parent.length === 0 ? name : `${frame.parent}/${name}`;
     const parsed = asarListingNodeSchema.safeParse(raw);
@@ -206,7 +193,6 @@ export const readAsarListing = async (
       metadata.size,
     );
     if (sizeLimitation !== undefined) {
-      // Quoted source text is already bounded; charge the retained copy.
       admitRetainedBytes(sizeLimitation.length * 2 + 64);
       limitations.push(sizeLimitation);
     }
@@ -215,14 +201,10 @@ export const readAsarListing = async (
       (Object.hasOwn(declaration, "blockSize") ||
         Object.hasOwn(declaration, "blocks"))
     ) {
-      // Only declaration presence is observed. Do not interpret or copy an
-      // arbitrarily shaped block table, or imply its hashes were checked.
       admitRetainedBytes(BLOCK_INTEGRITY_LIMITATION.length * 2 + 64);
       limitations.push(BLOCK_INTEGRITY_LIMITATION);
     }
     if (declaration !== undefined && !supportedIntegrity) {
-      // JSON escaping can expand one source code unit to six characters.
-      // Admit its UTF-16 storage and explanatory text before rendering it.
       admitRetainedBytes(
         (declaration.algorithm.length + declaration.hash.length) * 12 + 512,
       );

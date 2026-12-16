@@ -172,7 +172,6 @@ describe("content identity and occurrence facts", () => {
 });
 
 describe("directly selected executable formats", () => {
-  // A 64-bit little-endian arm64 MH_EXECUTE header.
   const executable = () => {
     const bytes = thinMach(0xcffaedfe, 0x0100000c);
     bytes.writeUInt32LE(2, 12);
@@ -239,14 +238,9 @@ const zipInventoryEvidence = (path: string, inventory: Inventory) =>
     },
   );
 
-// Identifiers are ASCII, so code-unit order is the canonical order.
 const byCodeUnit = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-/**
- * Rebuild an inventory page as earlier releases committed it, when virtual
- * directory nodes shared the raw-content identity domain.
- */
 const withLegacyVirtualIdentities = (current: Inventory): Inventory => {
   const legacyId = new Map(
     current.nodes
@@ -317,7 +311,6 @@ const writeZip = async (
 };
 
 describe("virtual directory identity", () => {
-  // The exact canonical JSON hashed to fingerprint an empty directory.
   const directoryFingerprint = '{"children":[],"kind":"directory"}';
 
   it.each([
@@ -355,7 +348,6 @@ describe("virtual directory identity", () => {
         size: 0,
         content_state: "virtual",
       });
-      // Same digest input, different representation: identities must differ.
       expect(empty?.sha256).toBe(file?.sha256);
       expect(empty?.artifact_id).not.toBe(file?.artifact_id);
       expect(() =>

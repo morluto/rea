@@ -174,7 +174,6 @@ it("bounds V4 extent delivery while retaining full coverage counts and continuat
 
 it.each([
   [15, 1, 80],
-  // Both 17-byte extents fit, so only the alignment check rejects this record.
   [17, 2, 104],
   [16, 65535, 80],
 ])(

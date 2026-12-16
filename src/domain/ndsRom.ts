@@ -1,3 +1,4 @@
+import { hex16Literal as hex16 } from "./hex16Literal.js";
 import { z } from "zod";
 
 import { byteToHex } from "../kernel/byteToHex.js";
@@ -5,6 +6,7 @@ import { readUint16At, readUint32At } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 import { isPortablePathSegment } from "./portablePathSegment.js";
+import { unaccountedBytes } from "./unaccountedBytes.js";
 import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 
 /**
@@ -25,6 +27,8 @@ const LOGO_CRC_OFFSET = 0x15c;
 export const NDS_RECOGNITION_BYTES = HEADER_CRC_OFFSET + 2;
 /** CRC16 of the fixed boot logo every licensed and homebrew header carries. */
 export const NDS_LOGO_CRC = 0xcf56;
+/** The header's device capacity `n` declares a chip of 128 KiB << n. */
+const NDS_CAPACITY_UNIT = 128 * 1024;
 
 /** File IDs below 0xF000 name files; 0xF000-0xFFFF name directories. */
 const FIRST_DIRECTORY_ID = 0xf000;
@@ -187,9 +191,6 @@ export interface NdsHeader {
   >;
   readonly limitations: readonly string[];
 }
-
-const hex16 = (value: number): string =>
-  `0x${value.toString(16).padStart(4, "0")}`;
 
 const ascii = (
   header: Uint8Array,
@@ -761,6 +762,24 @@ export const parseNdsLayout = (
       limitations.push(
         `DS ${kind}: ${String(count - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
       );
+
+  // A cartridge dump holds at most the chip the header declares. Untrimmed
+  // dumps pad the used area up to that capacity, and trimmed ones may keep a
+  // signature after it, so only bytes past the capacity (and past every
+  // declared region) cannot belong to the cartridge. For DSi-only headers,
+  // a D-series game code identifies a cartridge. DSiWare titles have no chip.
+  if (metadata.unit !== "dsi" || metadata.game_code.startsWith("D")) {
+    const capacity = NDS_CAPACITY_UNIT * 2 ** metadata.device_capacity;
+    const lastDeclaredEnd = regions.reduce(
+      (end, region) => Math.max(end, region.offset + region.length),
+      capacity,
+    );
+    const tail = unaccountedBytes(lastDeclaredEnd, fileSize, []);
+    if (tail.bytes > 0)
+      limitations.push(
+        `${String(tail.bytes)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(tail.firstOffset)}, were not exposed as entries.`,
+      );
+  }
 
   return {
     metadata: {

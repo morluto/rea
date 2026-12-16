@@ -159,7 +159,6 @@ it("rejects an excessive vendor ramdisk count before reading the table", async (
       () => undefined,
       (cause: unknown) => cause,
     );
-    // The limit's facts and the recovery its owning formatter produces.
     expect(failure).toMatchObject({
       reason: "limit",
       boundary: "capacity",
@@ -187,7 +186,6 @@ it("rejects an excessive vendor ramdisk count before reading the table", async (
 
 it("reports a truncated vendor ramdisk table above the count allowance without reading its rows", async () => {
   const image = vendorBootWithRamdisks(4097);
-  // One header page and two pages of 1-byte ramdisks precede 4097 108-byte rows.
   const tableEnd = 3 * 4096 + 4097 * 108;
   const path = await fixture(image.subarray(0, tableEnd - 1));
   const admitted = await openRegularFile(path, { symlinks: "reject" });

@@ -816,6 +816,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Cline in Windsurf         | `cline_windsurf`        |
 | Kiro                      | `kiro`                  |
 | Mastra Code               | `mastracode`            |
+| Muse Code                 | `muse`                  |
 | Zed                       | `zed`                   |
 | Amp                       | `amp`                   |
 | MCPorter                  | `mcporter`              |
@@ -2335,7 +2336,7 @@ terminal, use the package runner at the version the plugin pins:
 <!-- x-release-please-start-version -->
 
 ```bash
-npx -y rea-agents@7.0.0 doctor --provider ghidra --json
+npx -y rea-agents@7.1.0 doctor --provider ghidra --json
 ```
 
 <!-- x-release-please-end -->
@@ -2368,7 +2369,7 @@ therefore runs the published package instead of a local build:
   "mcpServers": {
     "rea": {
       "command": "npx",
-      "args": ["-y", "rea-agents@7.0.0", "mcp"]
+      "args": ["-y", "rea-agents@7.1.0", "mcp"]
     }
   }
 }
@@ -2439,18 +2440,8 @@ Run current setup to migrate recognized older `npx`/`bunx` registrations, with
 backups, then restart the client. Unrelated or unidentified registrations remain
 untouched. Setup does not prewarm a separate package-runner command.
 
-If setup itself runs from a package-runner cache, the registration depends on
-that cache entry and the selected runtime remaining installed. Removing either
-makes startup fail; it does not download or resolve another package. Changing
-package requests, cache roots, or runtimes selects a different installation. Doctor
-reports a registration of another installation as owned but stale, and setup
-refreshes it with a backup, when its script still resolves to the CLI script that
-an installed `node_modules/rea-agents/package.json` names. When npm has removed
-the npx cache entry that `npx rea-agents setup` saved, doctor reports the
-registration as owned but stale, and `npx rea-agents@latest setup` replaces it
-with a backup. Other removed installations leave ownership unknown: restore the
-same installation first or manually remove the confirmed REA registration before
-running setup again. A global installation provides a more durable path.
+If the saved launcher stops working after a package or runtime is removed, see
+[package-runner registration recovery](#repair-a-stale-package-runner-registration).
 
 ## Package runners and global installation
 
@@ -2509,21 +2500,44 @@ on the shell `PATH`. Use the setup command above for the guided setup
 journey, `npx -y rea-agents@latest` for unattended one-off commands, or install globally
 with `npm install --global rea-agents` for a shell-visible `rea` command.
 
-For many concurrent agent sessions, run setup directly from a global installation
-to avoid keeping a separate npm launcher process for each MCP connection:
+To keep your REA installation outside the package-runner cache, install it
+globally and run setup from that installation.
 
 ```bash
 npm install --global rea-agents
 rea setup
 ```
 
-Review the plan, approve the selected client changes, then restart those clients.
-This registers the installed entrypoint directly; installing the global package
-alone does not replace existing `npx` registrations. Each client still has its own
-REA process and analysis state. Direct registrations follow the installed CLI;
-use `rea update` to update it. Running setup through `npx` again selects the
-installation that executes setup, potentially in npm's temporary package cache;
-retain that cache entry for as long as the registration uses it.
+Review the plan, approve the changes, and restart the selected clients.
+Installing the global package alone leaves existing registrations in place.
+Use `rea update` to update the global installation. Each client still has its own
+REA process and analysis state.
+
+### Repair a stale package-runner registration
+
+Setup saves the selected runtime and REA script so the client launches them
+directly. Keep both paths installed, including the cache entry when setup runs
+through a package runner. Removing either path can stop the server from
+starting. A different package version, cache folder, or runtime can change
+which installation setup selects.
+
+If npm removed the cache entry from an earlier `npx rea-agents setup`, doctor
+reports the registration as owned by REA but stale. Run the repair command
+from a trusted folder outside the project you plan to analyze and any REA checkout.
+
+```bash
+npx rea-agents@latest setup
+```
+
+You can ask your agent to run the command. Setup backs up the configuration
+when it replaces the stale registration. After you approve the plan, restart
+the affected client.
+
+If the launcher still points to another installed copy of REA, setup can
+refresh it when the saved script matches that package's declared CLI entry.
+If doctor cannot identify a missing installation, setup leaves the registration
+in place. Restore the same installation. If you can confirm the registration
+belongs to REA, you can remove that entry and then run setup.
 
 ### npm workspace errors before REA starts
 

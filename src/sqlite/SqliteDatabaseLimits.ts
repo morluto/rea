@@ -46,6 +46,12 @@ export class SqliteInspectionFailure extends Error {
     super(message);
   }
 }
+/** The Unix VFS can mistake a one-byte file for an empty SQLite database. */
+export class SqliteNotADatabaseFailure extends SqliteInspectionFailure {
+  constructor() {
+    super("malformed", "file is not a database");
+  }
+}
 /** Selected generated cells the private connection cannot compute; the database stays readable. */
 export class SqliteColumnEvaluationFailure extends SqliteInspectionFailure {
   constructor(

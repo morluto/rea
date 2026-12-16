@@ -9,7 +9,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createIdaTarget, RecordingIdaMcp } from "../../fixtures/idaMcp.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
-/** Native GUI decompilation changes the active view; assembly reads do not. */
 const ATTACHED_IDA_UI = ["procedure_pseudo_code", "analyze_function"] as const;
 const ATTACHED_IDA_READS = [
   ...ATTACHED_IDA_UI,

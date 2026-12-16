@@ -11,17 +11,14 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 /** The checkpoints a build marks around a sign-in or a licence's activation; what changes between them is withheld. */
 export const SIGN_IN_START = "pre-sign-in";
 export const SIGN_IN_END = "post-sign-in";
-/** The largest withheld file a deploy can take back as a setting: its base64 must fit one environment variable. */
 export const MAX_WITHHELD_BYTES = 48 * 1024;
 
-/** Which files to withhold: those changed after `from` up to `to`, and the home paths `paths` names. */
 export interface WithholdSelection {
   readonly from?: string | undefined;
   readonly to?: string | undefined;
   readonly paths?: readonly string[] | undefined;
 }
 
-/** A withheld file and how a deploy takes it back: the app's secret setting, the environment variable that holds its bytes in base64, and the handle of the secret file REA keeps it in. */
 export interface WithheldFile {
   readonly file: string;
   readonly setting: string;
@@ -29,7 +26,6 @@ export interface WithheldFile {
   readonly handle: string;
 }
 
-/** A consent the person gave, in their own words, as `consent.json` keeps it. */
 export const buildConsentSchema = z.strictObject({
   kind: z.enum(["licence", "seed_sign_in"]),
   subject: z.string().min(1),
@@ -43,7 +39,6 @@ export const consentFileSchema = z.strictObject({
   consents: z.array(buildConsentSchema),
 });
 
-/** A named path as the seed keys it, relative to the home and normalized; undefined when it leaves the home or names it whole. */
 const homeRelative = (
   path: string,
   homePath: (path: string) => string | null,
@@ -61,7 +56,6 @@ const homeRelative = (
     : normalized;
 };
 
-/** The home paths a selection names, normalized as the seed keys them; refused, naming each, for one outside the home or the owned paths. */
 export const namedWithheldPaths = (
   paths: readonly string[],
   homePath: (path: string) => string | null,
@@ -86,7 +80,6 @@ export const namedWithheldPaths = (
   return ok([...new Set(named.map(({ home }) => home ?? ""))]);
 };
 
-/** What a checkpoint's walk could not see, and, for one diffed against the window's earlier walk, the changes it could not confirm. */
 const walkGaps = (point: DesktopCheckpoint, diffed: boolean): string[] => [
   ...(point.truncated ? ["stopped at its entry limit"] : []),
   ...(point.unreadable_directories > 0
@@ -104,7 +97,6 @@ const walkGaps = (point: DesktopCheckpoint, diffed: boolean): string[] => [
     : []),
 ];
 
-/** The owned files that changed in the window's checkpoints and the paths the selection names, normalized and sorted; refused for a window it cannot place, one whose walks may have missed a change, or a path outside the owned ones. */
 export const withheldFiles = (
   checkpoints: readonly DesktopCheckpoint[],
   homePath: (path: string) => string | null,
@@ -159,17 +151,14 @@ const upper = (text: string): string =>
     .replace(/[^A-Z0-9]+/gu, "_")
     .replace(/^_+|_+$/gu, "");
 
-/** The most characters a variable takes, so its handle stays within one. */
 const MAX_VARIABLE = 60;
 
-/** Python's lowercase keywords, which the class cannot take as a setting's argument name. */
 const PYTHON_KEYWORDS = new Set(
   "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
     " ",
   ),
 );
 
-/** Pydantic >=2.12: configuration, its instance initialization hook and protected inherited methods. */
 const PYDANTIC_RESERVED_FIELDS = new Set([
   "model_config",
   "model_extra",
@@ -182,7 +171,6 @@ const PYDANTIC_RESERVED_FIELDS = new Set([
   "model_validate_strings",
 ]);
 
-/** A setting Python takes as an argument's name, distinct from those `settings` holds, which it joins. */
 const distinctSetting = (named: string, settings: Set<string>): string => {
   const valid =
     /^[a-z]/u.test(named) &&
@@ -197,7 +185,6 @@ const distinctSetting = (named: string, settings: Set<string>): string => {
   return setting;
 };
 
-/** Each withheld file's setting, environment variable and handle, distinct within the app. */
 export const withheldSettings = (
   app: string,
   files: readonly string[],
@@ -208,13 +195,19 @@ export const withheldSettings = (
   return files.map((file) => {
     const hash = sha256Hex(file).slice(0, 8).toUpperCase();
     const plain = `${prefix}${upper(file) || "FILE"}`;
-    const variable =
+    const candidate =
       plain.length <= MAX_VARIABLE && !taken.has(plain)
         ? plain
         : `${prefix}${upper(file).slice(-(MAX_VARIABLE - prefix.length - 9))}_${hash}`.replace(
             /_+(?=_)/gu,
             "",
           );
+    // A plain file name can already occupy the shortened, hash-suffixed name.
+    let variable = candidate;
+    for (let count = 2; taken.has(variable); count += 1) {
+      const suffix = "_" + String(count);
+      variable = candidate.slice(0, MAX_VARIABLE - suffix.length) + suffix;
+    }
     taken.add(variable);
     return {
       file,

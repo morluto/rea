@@ -507,7 +507,6 @@ describe("npm installation ownership", () => {
 describe("Bun installation ownership", () => {
   const globalDirectory = "/home/user/.bun/install/global";
   const packageRoot = `${globalDirectory}/node_modules/rea-agents`;
-  // Fixture paths are POSIX; join() may produce Windows separators on Windows hosts.
   const host = (
     manifests: readonly string[] = [`${globalDirectory}/package.json`],
   ): BunInstallationHost => ({

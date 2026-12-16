@@ -147,7 +147,6 @@ cliTest(
 );
 
 cliTest.for([
-  // Bytes of another format are unrecognized; a damaged ZIP is malformed.
   {
     kind: "non-ZIP",
     bytes: Buffer.from("not a zip"),

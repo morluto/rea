@@ -53,7 +53,6 @@ describe("build bundle renderer", () => {
       'sha256="dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e", to="node-arm64.tar.xz", arch="arm64"',
     );
     expect(module).toContain('run=[RunScript(script="install-rea.sh")]');
-    // Building needs no seed and no data hooks.
     expect(module).not.toMatch(/paths=|@add_data|@get_data|@reset_data/u);
     expect(text(bundle.files, "envs/mousepad/env.toml")).toContain(
       'module = "mousepad_app.py:Mousepad"',
@@ -150,7 +149,6 @@ describe("build bundle install sources", () => {
     );
     expect(module).toContain('"arch": ["amd64"]');
     expect(module).not.toContain('to="node-arm64.tar.xz"');
-    // REA's layer keeps the .deb for the capture before the install removes it.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-package.sh")]',
     );
@@ -220,7 +218,6 @@ describe("build bundle download installs", () => {
     );
     expect(module).toContain('"arch": ["arm64"]');
     expect(module).not.toContain('to="node-amd64.tar.xz"');
-    // The Electron rewrite edits the desktop entry the extract step installs.
     expect(module).toContain(
       'run=[RunScript(script="install-rea.sh"), RunScript(script="install-download.sh"), RunScript(script="prepare-electron-launch.sh")]',
     );
@@ -342,7 +339,6 @@ describe("build bundle host settings", () => {
     }
 
     expect(parse({ REA_EXTRA_SETTING: "handle" }).success).toBe(true);
-    // The advertised schema states the same reservation with `not`, not look-around.
     const advertised = JSON.stringify(z.toJSONSchema(buildSourceSchema));
     expect(advertised).not.toMatch(/\(\?<?[=!]/u);
     expect(advertised).toContain('"not":{"enum":["REA_AGENT_ENV_COMMAND"');

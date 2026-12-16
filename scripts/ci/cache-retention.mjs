@@ -24,8 +24,8 @@ const PREFIX_PATTERNS = [
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
 ];
 
-/** Reject prefixes that could match npm downloads or another platform. */
-function assertRetentionPrefix(prefix) {
+/** Validate one family's selection scope before examining cache entries. */
+function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
   if (
     typeof prefix !== "string" ||
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
@@ -33,6 +33,16 @@ function assertRetentionPrefix(prefix) {
     throw new Error(
       "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
     );
+  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
+    throw new Error("Cache retention must keep at least one generation");
+  if (
+    keepKey !== undefined &&
+    (typeof keepKey !== "string" ||
+      !keepKey.startsWith(prefix) ||
+      keepKey === prefix)
+  )
+    throw new Error("Cache retention keep key must extend its prefix");
+  return { prefix, keepKey, keepGenerations };
 }
 
 function normalizeCache(cache, index) {
@@ -105,20 +115,16 @@ function byNewest(left, right) {
  */
 export function selectPrefixDeletions(
   caches,
-  { prefix, keepKey } = {},
+  family = {},
   keepGenerations = RETAINED_CACHE_GENERATIONS,
 ) {
-  assertRetentionPrefix(prefix);
-  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
-    throw new Error("Cache retention must keep at least one generation");
-  if (keepKey !== undefined) {
-    if (
-      typeof keepKey !== "string" ||
-      !keepKey.startsWith(prefix) ||
-      keepKey === prefix
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
-  }
+  return selectFamilyDeletions(
+    caches,
+    validateRetentionFamily(family, keepGenerations),
+  );
+}
+
+function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
   const entries = uniqueById(caches.map(normalizeCache));
   for (const entry of entries)
     if (!entry.key.startsWith(prefix))
@@ -178,6 +184,7 @@ export function selectNpmDownloadDuplicateDeletions(caches) {
 
 export async function listAllCaches(request, repository, prefix) {
   const caches = [];
+  let expected;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const body = await request(
       "GET",
@@ -190,8 +197,19 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    const count = body.total_count;
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new Error("GitHub cache list has a missing or invalid total_count");
+    expected ??= count;
+    // GitHub may report zero on a page beyond the last matching cache.
+    if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
+      throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) return caches;
+    if (body.actions_caches.length < PAGE_SIZE) {
+      if (new Set(caches.map((cache) => cache?.id)).size !== expected)
+        throw new Error("GitHub cache list is incomplete");
+      return caches;
+    }
   }
   throw new Error(
     `Cache list for ${prefix} exceeded ${String(MAX_PAGES)} pages; deleted nothing`,
@@ -211,22 +229,22 @@ export async function retainCaches({
   dryRun = false,
 }) {
   validateRepository(repository);
+  const validatedFamilies = new Map();
   for (const family of families) {
-    assertRetentionPrefix(family.prefix);
-    if (
-      family.keepKey !== undefined &&
-      (typeof family.keepKey !== "string" ||
-        !family.keepKey.startsWith(family.prefix) ||
-        family.keepKey === family.prefix)
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
+    const selection = validateRetentionFamily(
+      family,
+      RETAINED_CACHE_GENERATIONS,
+    );
+    if (validatedFamilies.has(selection.prefix))
+      throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
+    validatedFamilies.set(selection.prefix, selection);
   }
   const plan = [];
-  for (const family of families) {
+  for (const family of validatedFamilies.values()) {
     const caches = await listAllCaches(request, repository, family.prefix);
     plan.push({
       prefix: family.prefix,
-      deletions: selectPrefixDeletions(caches, family),
+      deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads

@@ -1,9 +1,3 @@
-/**
- * Entry file of the shared provider toolkit. Production code outside
- * src/resources imports the toolkit only from here; verify:module-boundaries
- * counts any other import as an import past the entry file. Export a name
- * here when a new outside use needs it.
- */
 export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
@@ -187,6 +181,7 @@ export {
   readBoundedZipMember,
   zipMemberSize,
 } from "./boundedZipMember.js";
+export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
 export { Zip64TailReader } from "./Zip64TailReader.js";
 export {
   ZIP_READER_OPTIONS,

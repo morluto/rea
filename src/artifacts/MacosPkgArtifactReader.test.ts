@@ -116,7 +116,6 @@ it("refuses cpio members past the member allowance without claiming a total", ()
     kind: "limit",
     failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
   });
-  // cpio declares no member count, so the stop says nothing about the total.
   expect(parsed.failure).not.toHaveProperty("failure.limit.required");
 });
 
@@ -298,7 +297,6 @@ it("preserves a completed group before an ambiguous empty ._ file on a reused in
   ]);
   expect(contents.get("a2")?.toString()).toBe("A");
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
-  // This empty name could also be a sidecar of a2, leaving b1 alone.
   expect(contents.get("._a2")).toBeNull();
   expect(contents.get("b1")?.toString()).toBe("B");
 });
@@ -373,7 +371,6 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
 it("withholds ambiguous contents for duplicate and orphan AppleDouble records", () => {
   const link = { mode: 0o100644, inode: 12, links: 2 };
   const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
-  // Duplicate sidecar paths cannot identify which occurrence belongs to a data file.
   const duplicate = parseCpioOdcPrefix(
     buildCpioOdc([
       { ...link, name: "a" },
@@ -700,7 +697,6 @@ it("keeps members read before a damaged cpio tail next to the refusal", async ()
   const complete = buildCpioOdc([
     { name: "preinstall", mode: 0o100755, data: Buffer.from("#!/bin/sh\n") },
   ]);
-  // Drop the TRAILER!!! record so the archive ends after a complete member.
   const trailerless = complete.subarray(0, complete.indexOf("070707", 1));
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
@@ -1205,7 +1201,6 @@ it("charges cpio hard-link aliases against the expansion budget", async () => {
       },
     ],
   });
-  // The decoded cpio fits in 192 KiB, but decoded plus alias bytes do not.
   const skipped = await entriesOf(pkg, "alias-budget.pkg", 192 * 1024);
   try {
     const paths = skipped.entries.map((entry) => entry.path);
@@ -1281,8 +1276,6 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
       },
     ],
   });
-  // A charges decoded plus alias bytes (~256 KiB), leaving too little of
-  // the 320 KiB budget for B's decoded payload (~128 KiB).
   const { reader, entries, coverage } = await entriesOf(
     pkg,
     "alias-components.pkg",
@@ -1703,7 +1696,6 @@ const expectPausedMemberCancellation = async (
   stream: Readable,
   controller: AbortController,
 ): Promise<void> => {
-  // Wait for buffered output without consuming the paused stream.
   await expect.poll(() => stream.readableLength).toBeGreaterThan(0);
   const closed = new Promise<unknown>((resolve) => {
     stream.once("close", () => resolve(stream.errored));
@@ -2414,7 +2406,6 @@ it("bounds total retained bundle records across aliased PackageInfo entries and 
       metadata?.refusals.every((refusal) => refusal.code === "oversize"),
     ).toBe(true);
     expect(metadata?.refusals).toHaveLength(1000);
-    // Only the 4 reads fitting the 4 MiB package-wide metadata byte cap are decoded.
     expect(vi.mocked(inflateXarMemberBytes)).toHaveBeenCalledTimes(
       Math.floor(MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES / oneMibBundles.length),
     );
@@ -2431,8 +2422,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
   );
   const pkgBytes = buildAliasedPackageInfos(largeDoc, 8);
 
-  // Under the default budget (4 MiB / 4,096 records), metadata stops early
-  // and points callers to artifact_limits.expanded_bytes for recovery.
   const defaulted = await entriesOf(pkgBytes, "large-metadata-default.pkg");
   try {
     const metadata = defaulted.reader.formatMetadata();
@@ -2450,8 +2439,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
     await defaulted.reader.close();
   }
 
-  // Raising artifact_limits.expanded_bytes admits all 8 documents (> 4 MiB,
-  // 12,008 retained records > 4,096 default).
   const raised = await entriesOf(
     pkgBytes,
     "large-metadata-raised.pkg",
@@ -2468,8 +2455,6 @@ it("raises installer metadata byte, record, and XML-node allowances when artifac
     await raised.reader.close();
   }
 
-  // A single > 1 MiB PackageInfo is refused by default and admitted when
-  // artifact_limits.expanded_bytes is raised.
   const singleOver1Mib = Buffer.from(
     `<pkg-info identifier="com.rea.single-large" version="1.0.0">${" ".repeat(1200 * 1024)}</pkg-info>`,
     "utf8",
@@ -2523,7 +2508,6 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
       { path: "Payload", bytes: payloadBytes },
     ],
   });
-  // Budget fits PackageInfo (~64 KiB) but not PackageInfo + decoded Payload (~128 KiB).
   const { reader, entries, coverage } = await entriesOf(
     pkg,
     "shared-metadata-payload-budget.pkg",
@@ -2609,7 +2593,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     ],
   });
 
-  // Default stops at 4,096 members and points callers to artifact_limits.expanded_bytes.
   const defaultedMembers = await entriesOf(
     manyMembersPkg,
     "cpio-members-default.pkg",
@@ -2629,7 +2612,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await defaultedMembers.reader.close();
   }
 
-  // Raising artifact_limits.expanded_bytes to 96 MiB scales maxMembers to 6,144 and admits all 5,000 members.
   const raisedMembers = await entriesOf(
     manyMembersPkg,
     "cpio-members-raised.pkg",
@@ -2647,8 +2629,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     await raisedMembers.reader.close();
   }
 
-  // A > 64 MiB gzip-decoded Payload is refused under the 64 MiB default and
-  // admitted when artifact_limits.expanded_bytes is raised above its decoded size.
   const over64MibSize = 64 * 1024 * 1024 + 4096;
   const largePayloadGz = gzipCpio([
     { name: ".", mode: 0o040755 },
@@ -2686,7 +2666,6 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
   }
 });
 
-/** The trailers `stapler` appends: terminator, ticket, then a ticket trailer. */
 const stapled = (
   ticket: Buffer,
   { declaredLength = ticket.length, version = 1, terminatorVersion = 1 } = {},
@@ -2820,5 +2799,112 @@ it("reads package metadata recorded before stapled tickets were recognized", asy
     expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
   } finally {
     await reader.close();
+  }
+});
+
+it("accounts for the XAR header and TOC extents before the heap", async () => {
+  const plain = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+  });
+  const header = parseXarHeader(plain);
+  if (!header.ok) throw header.error;
+  const { headerSize, tocCompressedLength, tocUncompressedLength } =
+    header.value;
+  const tocTrailing = Buffer.concat([
+    plain.subarray(0, headerSize + tocCompressedLength),
+    Buffer.alloc(64, 0x41),
+    plain.subarray(headerSize + tocCompressedLength),
+  ]);
+  tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const uncompressedMismatch = Buffer.from(plain);
+  uncompressedMismatch.writeBigUInt64BE(
+    BigInt(tocUncompressedLength + 999),
+    16,
+  );
+  const headerExtra = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  headerExtra.fill(0x42, 28, 256);
+  const headerPadding = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  const headerExtraBadToc = Buffer.from(headerExtra);
+  headerExtraBadToc.fill(0x03, 256, 256 + tocCompressedLength);
+  const cases: readonly (readonly [Buffer, readonly string[], unknown])[] = [
+    [
+      tocTrailing,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `64 byte(s) inside the declared compressed TOC extent, the first at file offset ${String(headerSize + tocCompressedLength)}, follow the TOC zlib stream and were not exposed as entries.`,
+          ],
+        },
+      ],
+    ],
+    [
+      uncompressedMismatch,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `XAR toc_length_uncompressed declares ${String(tocUncompressedLength + 999)} bytes but the inflated TOC is ${String(tocUncompressedLength)} bytes.`,
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+          ],
+        },
+      ],
+    ],
+    [headerPadding, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [plain, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [
+      headerExtraBadToc,
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            expect.stringContaining("XAR TOC zlib inflate failed"),
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra.subarray(0, 64),
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+          ],
+        },
+      ],
+    ],
+  ];
+  for (const [bytes, paths, coverage] of cases) {
+    const result = await entriesOf(bytes);
+    try {
+      expect(result.entries.map((entry) => entry.path)).toEqual(paths);
+      expect(result.coverage).toEqual(coverage);
+    } finally {
+      await result.reader.close();
+    }
   }
 });

@@ -16,7 +16,6 @@ describe("posixPathCandidates", () => {
       { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
       { path: "/work/tool", relativeEntry: true, entry: "" },
       { path: "/work/bin/tool", relativeEntry: true, entry: "bin" },
-      // `..` stays for the filesystem to resolve after a symbolic link.
       {
         path: "/opt/x/../y/tool",
         relativeEntry: false,
@@ -33,7 +32,6 @@ describe("posixPathCandidates", () => {
     ]).toEqual([
       { path: "/usr/bin/tool", relativeEntry: false, entry: "/usr/bin" },
     ]);
-    // An empty PATH is one empty entry: the working directory.
     expect([
       ...posixPathCandidates("tool", "", { relativeEntries: "skip" }),
     ]).toEqual([]);
@@ -79,8 +77,6 @@ describe("posixPathCandidates", () => {
       ]).toEqual([
         { path: "/jdk/bin/java", relativeEntry: false, entry: "/jdk/bin" },
       ]);
-      // A caller that probes against the process's own directory gets the
-      // relative entries as written, marked with why they are unresolved.
       expect([
         ...posixPathCandidates("java", "..:/jdk/bin", {
           relativeEntries: "resolve",
@@ -219,11 +215,9 @@ describe("windowsPathCandidates", () => {
     expect(paths("python3.12.exe", environment, { cwd: "C:\\" })).toEqual([
       "C:\\Python\\python3.12.exe",
     ]);
-    // An image extension stays explicit even when PATHEXT omits it.
     expect(
       paths("tool.com", { PATH: "C:\\bin", PATHEXT: ".EXE" }, { cwd: "C:\\" }),
     ).toEqual(["C:\\bin\\tool.com"]);
-    // Appending PATHEXT validates it, as for a command without a dot.
     expect(
       windowsPathCandidates("pip3.12", {
         PATH: "C:\\bin",
@@ -239,7 +233,6 @@ describe("windowsPathCandidates", () => {
     expect(
       paths("\\bin\\tool", { PATHEXT: ".EXE" }, { cwd: "Z:\\work" }),
     ).toEqual(["Z:\\bin\\tool.EXE"]);
-    // A UNC working directory roots it at the share, as Win32 does.
     expect(
       paths(
         "\\bin\\tool",

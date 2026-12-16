@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
@@ -46,7 +47,6 @@ type UbiEntry = ArtifactEntry & {
   readonly formatMetadata: UbiVolumeMetadata;
 };
 
-/** Inventory UBI volumes and reassemble them from their logical eraseblocks. */
 export class UbiImageArtifactReader implements ArtifactReader {
   readonly format = "ubi-image" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -89,7 +89,10 @@ export class UbiImageArtifactReader implements ArtifactReader {
     this.#assertOpen(signal);
     options?.onCoverage?.({
       status:
-        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
+        this.#image?.volumeTable.copiesAgree === false ||
+        (this.#image?.corruptPebCount ?? 0) > 0
+          ? "unknown"
+          : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -221,7 +224,7 @@ function volumeStream(
         try {
           while (true) {
             const result = await chunks.next();
-            if (signal.aborted || result.done) break;
+            if (isAborted(signal) || result.done) break;
             yield result.value;
           }
         } catch (cause) {
@@ -243,7 +246,6 @@ function volumeStream(
       return;
     }
     const { stream, closed } = active;
-    // The inner stream settles its descriptor read even while delivery is paused.
     abortFailure = closed.then(() => {
       const physical = stream.errored;
       return physical === null || physical === cancelled()
@@ -256,7 +258,7 @@ function volumeStream(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return source;
 }
 
@@ -309,7 +311,6 @@ const volumeFacts = (volume: UbiVolume) => ({
   extractable: volume.extractRefusal === null,
 });
 
-/** The returned entry, without the reader's private LEB mapping. */
 const publicEntry = ({ volume: _volume, ...entry }: UbiEntry): ArtifactEntry =>
   entry;
 

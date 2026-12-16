@@ -44,7 +44,6 @@ cliTest(
     const first = await run();
     expect(first.exitCode, first.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
-    // Setup forwards the selected provider paths and nothing else.
     expect(JSON.parse(configured)).toEqual({
       mcpServers: {
         peer: { command: "peer" },

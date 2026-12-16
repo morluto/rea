@@ -48,10 +48,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 export type AdbFileDigest = Awaited<ReturnType<typeof hashStableFile>>;
 
-/**
- * A pushed file's device-side digest together with its source, so a receipt
- * cannot name `sha256sum` as the source of a digest that was never parsed.
- */
 export type AdbDeviceDigest =
   | {
       readonly device_sha256: string;
@@ -63,7 +59,6 @@ export type AdbDeviceDigest =
       readonly reason: string;
     };
 
-/** Carry the exact digest owner through caller-specific partial-result mapping. */
 export class AdbDigestFailure extends Error {
   constructor(
     readonly fileFailure:
@@ -113,7 +108,6 @@ export const hashAdbFile = async (
   }
 };
 
-/** Report a pulled file's digest that was cancelled or whose handle stayed open. */
 export const adbDigestError = (
   cause: AdbDigestFailure,
   operation: string,
@@ -267,7 +261,6 @@ export const syncStagedAdbFile = async (
   if (primary !== undefined) throw primary;
 };
 
-/** Materialize the caller's output directory, refusing existing files inside. */
 export const prepareOutputDirectory = async (
   operation: string,
   directory: string,
@@ -310,8 +303,6 @@ export const refuseExistingTarget = async (
       () => false,
     )
   )
-    // The caller's output_directory selected an occupied name; nothing the
-    // device or adb returned is at fault.
     return new AnalysisInputError(
       operation,
       {
@@ -344,7 +335,6 @@ export interface ScreenPublicationCloseFailure {
   bindCleanupError(error: ProviderCleanupError): void;
 }
 
-/** Exclusive-create fallback for filesystems that cannot hard-link staged files. */
 export const publishScreenExclusively = async (
   outputPath: string,
   bytes: Buffer,
@@ -354,8 +344,6 @@ export const publishScreenExclusively = async (
 ): Promise<ScreenPublicationCloseFailure | undefined> => {
   if (signal?.aborted === true) throw cancelledBy(operation, signal);
   const output = await open(outputPath, "wx", 0o600);
-  // Successful exclusive creation is this fallback's cutoff. Finish and sync
-  // the visible file despite later cancellation so its receipt remains known.
   const ownedOutput = new OwnedFileHandle(output);
   const handleResource = `${outputPath} (ADB publication handle)`;
   const closeOnly = new AnalysisCleanupLease(
@@ -486,7 +474,6 @@ export const publishScreenExclusively = async (
   throw writeFailure.cause;
 };
 
-/** Publish an ADB-produced archive without replacing an existing caller file. */
 export const publishBugreport = async (
   source: string,
   directory: string,
@@ -513,7 +500,6 @@ export const publishBugreport = async (
 
 export type AdbRuntimeRoot = Pick<PrivateRuntimeRoot, "path" | "close">;
 
-/** A root lease releases its children before removing their containing root. */
 export const runtimeRootLease = (
   root: AdbRuntimeRoot,
   children: ArtifactResourceScope,

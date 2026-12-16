@@ -5,7 +5,6 @@ import { appendToMapList } from "../domain/appendToMapList.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 
-/** Target order is not ancestry order; descendants can precede their parent. */
 const descendantFrameTargets = (
   children: ReadonlyMap<string, readonly string[]>,
   roots: readonly string[],
@@ -21,11 +20,6 @@ const descendantFrameTargets = (
   return descendants;
 };
 
-/**
- * A page session's frame tree and DOM snapshot omit out-of-process child
- * documents. Target.getTargets reports those separate iframe targets instead.
- * Record the missing session coverage without attaching to another target.
- */
 export const recordCdpFrameTargetCoverage = (
   targets: readonly unknown[] | undefined,
   selectedTargetId: string,
@@ -90,7 +84,6 @@ export const recordCdpFrameTargetCoverage = (
     );
 };
 
-/** Observe missing child-session coverage at either end of the content reads. */
 export const observeCdpFrameTargetCoverage = async (
   context: {
     readonly connection: CdpConnection;

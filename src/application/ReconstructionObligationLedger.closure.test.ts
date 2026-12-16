@@ -79,7 +79,6 @@ describe("reconstruction obligation ledger", () => {
     expect(
       obligation?.authority_references.map(({ evidence_id: id }) => id).sort(),
     ).toEqual([first.evidence_id, second.evidence_id].sort());
-    // The second capture's own uncertainty stays visible after the merge.
     expect(obligation?.unavailable_authority).toContain(
       "network: Second run only.",
     );

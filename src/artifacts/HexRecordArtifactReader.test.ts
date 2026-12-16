@@ -112,7 +112,6 @@ it.each([
     else expect(result.limitations).toContainEqual(warning);
     expect(result.coverage.status).toBe("complete");
 
-    // GNU objcopy 2.44 retained these exact bytes for the S5 inputs.
     const resourceScope = new ArtifactResourceScope();
     try {
       const extracted = await extractArtifact({
@@ -224,7 +223,6 @@ it("binds the carrier digest, rejects forged entries and detects same-size sourc
     expect(replacement).not.toBe(INTEL_HEX_I32_GAP);
     const { size } = await stat(path);
     await writeFile(path, replacement);
-    // Stabilize the distinct timestamp even on a coarse-resolution volume.
     await utimes(path, 1_000_000_000, 1_000_000_000);
     expect((await stat(path)).size).toBe(size);
     await expect(reader.open(entry)).rejects.toMatchObject({

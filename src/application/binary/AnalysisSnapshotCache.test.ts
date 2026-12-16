@@ -186,7 +186,6 @@ it("exports independent nested query, workflow and Evidence payloads", () => {
     '"ret"',
     '"changed"',
   );
-  // Mutate the returned graph itself, including every duplicated JSON result.
   for (const payload of [
     ...exported.value.entries.flatMap(({ execution }) => [
       execution.result,
@@ -272,7 +271,6 @@ it.each(["provider", "workflow"] as const)(
         name: "display-only-name",
       }),
     };
-    // A different observation for this exact query is not the entry's dependency.
     const alternative = createEvidence(target, provider, {
       operation,
       parameters,
@@ -292,8 +290,6 @@ it.each(["provider", "workflow"] as const)(
         }),
       };
     };
-    // Name-only changes, a different result for this query, and source
-    // changes do not rewrite the cached entry's own subject.
     const unrelated = ledger.import(
       createEvidenceBundle([
         nameOnly,
@@ -620,8 +616,6 @@ describe("analysis snapshot cache capacity", () => {
         ...workflowInput,
         parameters: { query: String(index) },
       });
-    // Staging and recording both spend the same budget; an existing query can
-    // still be refreshed when no space remains for a new binding.
     const directInput = {
       target,
       profile,
@@ -855,8 +849,6 @@ describe("document-scoped snapshot admission", () => {
         "one-shot-target",
       ),
     ).toBe(true);
-    // A direct tool call on a session's sole Program is recorded the same
-    // way, and replays only once the caller has opened from a snapshot.
     expect(
       isSnapshotCacheable(
         "procedure_pseudo_code",

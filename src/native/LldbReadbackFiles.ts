@@ -7,10 +7,8 @@ import {
   type AnalysisCleanupLease,
 } from "../resources/index.js";
 
-/** PID publication is decimal; allow the largest safe PID and a CRLF ending. */
 const TARGET_PID_FILE_MAX_BYTES = String(Number.MAX_SAFE_INTEGER).length + 2;
 
-/** One trace's readback descriptors, separate from the facts already read. */
 export class LldbReadbackFiles {
   readonly #resources = new ArtifactResourceScope();
   readonly #targetPids = new Map<string, number>();
@@ -45,7 +43,6 @@ export class LldbReadbackFiles {
         );
   }
 
-  /** Preserve a completed value even if final close transfers its owner here. */
   async read<Value>(
     path: string,
     read: (handle: FileHandle) => Promise<Value>,
@@ -75,7 +72,6 @@ export class LldbReadbackFiles {
     }
   }
 
-  /** The producer publishes one target PID per runtime; retain its parsed fact. */
   async readTargetPid(path: string): Promise<number | undefined> {
     const known = this.#targetPids.get(path);
     if (known !== undefined) return known;

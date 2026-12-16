@@ -13,11 +13,6 @@ import {
 } from "../process/LinuxLimiterAdmission.js";
 import type { runPcapCommand } from "./PcapCommand.js";
 
-/**
- * Capture summaries need this host before anything else: no tool selection
- * or setting can make an unsupported host enforce the native bound, so the
- * host is checked before tshark is resolved.
- */
 export const pcapCaptureHostRefusal = (
   platform: NodeJS.Platform,
   operation: "inspect_pcap_client" | "inspect_pcap_capture",
@@ -34,21 +29,11 @@ export const pcapCaptureHostRefusal = (
         },
       );
 
-/** Which stage an unsuccessful limited capture command's exit belongs to. */
 export type PcapLimitedExitStage =
   | { readonly stage: "tool" }
   | { readonly stage: "tool-launch"; readonly refusal: "missing" | "denied" }
   | { readonly stage: "limiter" };
 
-/**
- * Attribute an unsuccessful exit of a command run through util-linux prlimit.
- * prlimit sets the limits and then replaces itself with the tool (execvp), so
- * once that succeeds the exit status and output are the tool's own. Before
- * that, prlimit reports its own failure through err(3) on stderr, prefixed
- * with its invocation name: a failed exec exits 127 (ENOENT) or 126, any
- * other prlimit failure exits 1. Commands run with LC_ALL=C, so the message
- * is untranslated.
- */
 export const attributePcapLimitedExit = (
   limiterInvocationPath: string,
   exit: {
@@ -58,7 +43,6 @@ export const attributePcapLimitedExit = (
   },
 ): PcapLimitedExitStage => {
   const prefix = `${basename(limiterInvocationPath)}: `;
-  // A signal or output without prlimit's own prefix belongs to the tool.
   if (
     (exit.signal !== null && exit.signal !== undefined) ||
     !exit.stderr.startsWith(prefix)
@@ -75,10 +59,8 @@ export const attributePcapLimitedExit = (
   return exit.exitCode === 1 ? { stage: "limiter" } : { stage: "tool" };
 };
 
-/** Capture CPU ceiling, in seconds. */
 const PCAP_CPU_SECONDS = 300;
 
-/** Own native capture admission and the exact enforced resource profile. */
 export const preparePcapNativeBound = async (
   platform: NodeJS.Platform,
   environment: Readonly<Record<string, string | undefined>>,

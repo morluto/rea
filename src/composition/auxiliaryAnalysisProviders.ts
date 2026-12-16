@@ -19,7 +19,6 @@ type AuxiliaryProviderDeclaration = ConstructorParameters<
   typeof LazyAnalysisProvider
 >[0];
 
-/** Declare the lazy execution-free .NET static provider wiring. */
 export const managedStaticProviderDeclaration =
   (): AuxiliaryProviderDeclaration => ({
     identity: MANAGED_STATIC_PROVIDER,
@@ -31,7 +30,6 @@ export const managedStaticProviderDeclaration =
     },
   });
 
-/** Wire the three existing auxiliary AnalysisProvider implementations lazily. */
 export const auxiliaryAnalysisProviderDeclarations = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
