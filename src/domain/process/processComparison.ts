@@ -320,12 +320,8 @@ const indexCheckpointFiles = (files: readonly FileState[]) => {
 const checkpointProvesAbsence = (
   capture: ProcessCapture,
   checkpoint: ProcessCapture["filesystem_checkpoints"][number],
-  path: string,
   files: ReadonlyMap<string, FileState | null>,
-): boolean => {
-  const colon = path.indexOf(":");
-  if (colon < 1) return false;
-  const root = `${path.slice(0, colon)}:.`;
+): ((path: string) => boolean) => {
   const coverage =
     checkpoint.name === "before"
       ? capture.truncation_details.filesystem_before
@@ -335,37 +331,52 @@ const checkpointProvesAbsence = (
   if (
     coverage === undefined ||
     coverage.enumeration_truncated ||
-    coverage.unobserved_subtrees === undefined ||
-    files.get(root)?.type !== "directory"
+    coverage.unobserved_subtrees === undefined
   )
-    return false;
-  return !coverage.unobserved_subtrees.some(({ path: subtree, reason }) =>
-    subtree === root
-      ? path !== root
-      : path.startsWith(`${subtree}/`) ||
-        path.startsWith(`${subtree}\\`) ||
-        (reason === "observer_owned" && path === subtree),
-  );
+    return () => false;
+  const gaps = coverage.unobserved_subtrees;
+  let excluded: Map<string, boolean> | undefined;
+  return (path) => {
+    const colon = path.indexOf(":");
+    if (colon < 1) return false;
+    const root = `${path.slice(0, colon)}:.`;
+    if (files.get(root)?.type !== "directory") return false;
+    if (gaps.length === 0) return true;
+    if (excluded === undefined) {
+      excluded = new Map();
+      for (const gap of gaps)
+        if (!excluded.has(gap.path) || gap.reason === "observer_owned")
+          excluded.set(gap.path, gap.reason === "observer_owned");
+    }
+    // An unobserved root covers every descendant. A symlink gap covers
+    // descendants only, whereas an observer-owned entry also hides itself.
+    if (path !== root && (excluded.has(root) || excluded.get(path))) return false;
+    for (let i = 0; i < path.length; i++)
+      if ((path[i] === "/" || path[i] === "\\") && excluded.has(path.slice(0, i)))
+        return false;
+    return true;
+  };
 };
 
 /** Compare observed facts independently of unrelated unknown effects. */
 const hasKnownFilesystemDifference = (
   left: ProcessCapture,
   right: ProcessCapture,
-): boolean => {
-  const byName = new Map<string, ProcessCapture["filesystem_checkpoints"][number]>();
-  for (const entry of right.filesystem_checkpoints)
-    if (!byName.has(entry.name)) byName.set(entry.name, entry);
-  return left.filesystem_checkpoints.some((checkpoint) => {
-    const peer = byName.get(checkpoint.name);
+): boolean =>
+  left.filesystem_checkpoints.some((checkpoint) => {
+    const peer = right.filesystem_checkpoints.find(
+      ({ name }) => name === checkpoint.name,
+    );
     if (peer === undefined) return false;
     const files = indexCheckpointFiles(checkpoint.files);
     const peers = indexCheckpointFiles(peer.files);
+    const missingRight = checkpointProvesAbsence(right, peer, peers);
+    const missingLeft = checkpointProvesAbsence(left, checkpoint, files);
     for (const [path, file] of files) {
       if (file === null) continue;
       const other = peers.get(path);
       if (other === undefined) {
-        if (checkpointProvesAbsence(right, peer, path, peers)) return true;
+        if (missingRight(path)) return true;
         continue;
       }
       if (other === null) continue;
@@ -391,15 +402,10 @@ const hasKnownFilesystemDifference = (
         return true;
     }
     for (const [path, file] of peers)
-      if (
-        file !== null &&
-        !files.has(path) &&
-        checkpointProvesAbsence(left, checkpoint, path, files)
-      )
+      if (file !== null && !files.has(path) && missingLeft(path))
         return true;
     return false;
   });
-};
 
 type FoundDivergence = Extract<
   ProcessCaptureComparison["first_divergence"],
