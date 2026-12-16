@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
@@ -507,7 +508,10 @@ export const parseNugetNupkg = async (
       }),
     );
   if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription =
+    signal === undefined || signal.aborted
+      ? undefined
+      : addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
     // Count while enumerating so an oversized directory stops at the budget
@@ -650,7 +654,7 @@ export const parseNugetNupkg = async (
       );
     return report(nuspec, decoded);
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };
