@@ -80,6 +80,8 @@
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
+- Let npm retry registry connection timeouts during packaged update verification while preserving failures from the verifier itself.
+
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.

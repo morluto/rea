@@ -7,6 +7,23 @@ import { pathToFileURL } from "node:url";
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
+// Let npm own bounded retries for upstream connection failures. Fixture errors
+// still abort the updater and preserve their cause through cleanup.
+const transientRegistryReply = (error) => {
+  if (!(
+    error instanceof TypeError &&
+    error.cause instanceof Error &&
+    "code" in error.cause
+  ))
+    return;
+  switch (error.cause.code) {
+    case "ECONNRESET":
+      return { status: 502, body: "npm registry connection reset" };
+    case "UND_ERR_CONNECT_TIMEOUT":
+      return { status: 504, body: "npm registry connection timed out" };
+  }
+};
+
 /** Exercise the packaged updater with real npm and a local release registry fixture. */
 export async function verifyPackageUpdate({
   prefix,
@@ -31,13 +48,8 @@ export async function verifyPackageUpdate({
   const fixture = new AbortController();
   const server = createServer((request, response) => {
     void serveRegistry(request, response).catch((error) => {
-      // Let npm retry an upstream reset using its registry retry policy.
-      const connectionReset =
-        error instanceof TypeError &&
-        error.cause instanceof Error &&
-        "code" in error.cause &&
-        error.cause.code === "ECONNRESET";
-      if (!connectionReset) {
+      const retry = transientRegistryReply(error);
+      if (retry === undefined) {
         fixtureFailure ??= { cause: error };
         fixture.abort(fixtureFailure.cause);
       }
@@ -45,13 +57,11 @@ export async function verifyPackageUpdate({
         response.destroy();
         return;
       }
-      response.writeHead(connectionReset ? 502 : 500, {
+      response.writeHead(retry?.status ?? 500, {
         "Content-Type": "text/plain; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       });
-      response.end(
-        connectionReset ? "npm registry connection reset" : String(error),
-      );
+      response.end(retry?.body ?? String(error));
     });
   });
   let registry;
