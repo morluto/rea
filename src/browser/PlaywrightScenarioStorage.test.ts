@@ -1450,6 +1450,22 @@ it.each([false, true])(
     expect(
       popupMethods.indexOf("Page.addScriptToEvaluateOnNewDocument"),
     ).toBeLessThan(popupMethods.indexOf("Runtime.runIfWaitingForDebugger"));
+    // The initial-document exemption names that document, so a reused window's
+    // later document still pauses for its own seed.
+    const popupParams = (method: string) =>
+      browserCdp.calls.find(
+        (c) => c.sessionId === "wopen-popup-session" && c.method === method,
+      )?.params as Record<string, unknown> | undefined;
+    const marker = popupParams("Runtime.evaluate")?.expression;
+    expect(marker).toMatch(
+      /^globalThis\["__reaStorageSeededDocument_\w+"\] = document;$/,
+    );
+    const guardedSource = popupParams(
+      "Page.addScriptToEvaluateOnNewDocument",
+    )?.source;
+    expect(guardedSource).toContain(
+      `${String(marker).slice(0, -" = document;".length)} === document) return;`,
+    );
     expect(coordinator.releaseTarget).toHaveBeenCalledWith(
       "wopen-popup-target",
     );
@@ -1573,6 +1589,60 @@ it("keeps popup coverage marked unknown when a popup is discovered after close b
   if (owner === undefined) throw new Error("Expected storage owner");
   const closing = owner.close();
   owner.recordDiscoveredPopup(new FakePage("late-drain-popup") as never);
+  browserCdp.releaseClose();
+  await closing;
+  expect(owner.limitations()).toEqual([
+    expect.stringContaining("unknown for at least one discovered popup"),
+  ]);
+});
+
+it("does not count an intercepted popup as covered when close begins before it is instrumented", async () => {
+  const browserCdp = new FakeBrowserCdp();
+  const { owner, contextApi } = await createLaunchedStorage(browserCdp);
+  if (owner === undefined) throw new Error("Expected storage owner");
+  browserCdp.holdMethod = "Page.enable";
+  browserCdp.emitEvent("Target.attachedToTarget", {
+    sessionId: "held-popup-session",
+    waitingForDebugger: true,
+    targetInfo: {
+      targetId: "held-popup-target",
+      type: "page",
+      browserContextId: "ctx-1",
+      canAccessOpener: false,
+    },
+  });
+  const popup = new FakePage("held-popup-target");
+  contextApi.emit("page", popup);
+  await waitFor(() => expect(popup.cdp.detachCalls).toBe(1));
+  const closing = owner.close();
+  for (const release of browserCdp.heldReplies.splice(0)) release();
+  await closing;
+  expect(owner.limitations()).toEqual([
+    expect.stringContaining("unknown for at least one discovered popup"),
+  ]);
+});
+
+it("keeps a popup identity resolved after close begins as uncovered evidence", async () => {
+  const browserCdp = new FakeBrowserCdp();
+  browserCdp.holdClose = true;
+  const popup = new FakePage("late-identity-popup");
+  let resolveAcquisition!: (session: FakeCdp) => void;
+  const { owner, contextApi } = await createLaunchedStorage(
+    browserCdp,
+    launchScenario(),
+    {
+      resolveCdp: () =>
+        new Promise((resolve) => {
+          resolveAcquisition = resolve;
+        }),
+    },
+  );
+  if (owner === undefined) throw new Error("Expected storage owner");
+  contextApi.emit("page", popup);
+  await waitFor(() => expect(resolveAcquisition).toBeDefined());
+  const closing = owner.close();
+  resolveAcquisition(popup.cdp);
+  await waitFor(() => expect(popup.cdp.detachCalls).toBe(1));
   browserCdp.releaseClose();
   await closing;
   expect(owner.limitations()).toEqual([

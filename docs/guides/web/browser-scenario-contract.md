@@ -296,9 +296,11 @@ frame identity or security origin fails initialization rather than silently
 running with an unknown initial state.
 In `connect` mode, REA does not install browser-wide target auto-attach on an
 external browser, so popup first-script storage initialization is not guaranteed.
-When non-cookie seeds are declared and an unintercepted popup is discovered (all
+When non-cookie seeds are declared and an uninstrumented popup is discovered (all
 popups in `connect` mode, or any popup in `launch` mode that bypassed
-browser-level interception), the capture retains completed observations and marks
+browser-level interception or was not instrumented before it resumed, for
+example because the scenario was closing), the capture retains completed
+observations and marks
 `storage` coverage missing, with equality ineligible. This applies even if popup
 lifecycle events were not selected. Use `launch` mode when popup pre-script
 seeding is required.

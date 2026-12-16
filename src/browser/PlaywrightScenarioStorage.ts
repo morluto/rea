@@ -225,9 +225,9 @@ export class PlaywrightScenarioStorage {
   readonly #targets = new Map<string, StorageTarget>();
   readonly #replies = new Map<number, PendingReply>();
   readonly #sourceUrl = `rea-storage-${randomUUID()}`;
-  readonly #initialSeededFlag = `__reaStorageInitialSeeded_${randomUUID().replaceAll("-", "")}`;
+  readonly #seededDocumentKey = `__reaStorageSeededDocument_${randomUUID().replaceAll("-", "")}`;
   readonly #unsubscribers: (() => void)[] = [];
-  readonly #interceptedPopupTargetIds = new Set<string>();
+  readonly #instrumentedPopupTargetIds = new Set<string>();
   readonly #discoveredPopups = new WeakSet<Page>();
   #sequence = 0;
   #generation = 0;
@@ -581,7 +581,10 @@ export class PlaywrightScenarioStorage {
   private identifyPopup(context: BrowserContext, page: Page): void {
     this.#generation += 1;
     const probe = this.#popupIdentityResources.track(async () => {
-      if (this.#closed) return;
+      if (this.#closed) {
+        this.#popupSeedCoverageUnknown = true;
+        return;
+      }
       const acquisition = newPlaywrightCdpSession(
         context,
         page,
@@ -625,8 +628,7 @@ export class PlaywrightScenarioStorage {
           undefined,
           this.signal,
         );
-        if (!this.#closed)
-          this.#discoveredPopupTargetIds.add(targetInfo.targetId);
+        this.#discoveredPopupTargetIds.add(targetInfo.targetId);
       } catch {
         this.#popupSeedCoverageUnknown = true;
       } finally {
@@ -653,7 +655,7 @@ export class PlaywrightScenarioStorage {
       (this.ownsContext &&
         (this.#popupIdentityProbes.size > 0 ||
           [...this.#discoveredPopupTargetIds].some(
-            (targetId) => !this.#interceptedPopupTargetIds.has(targetId),
+            (targetId) => !this.#instrumentedPopupTargetIds.has(targetId),
           )));
     if (!popupUnknown) return [];
     return this.ownsContext
@@ -708,7 +710,7 @@ export class PlaywrightScenarioStorage {
   }
 
   private seedScriptSource(): string {
-    return `(() => {\n  if (globalThis[${JSON.stringify(this.#initialSeededFlag)}] === true) return;\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`;
+    return `(() => {\n  if (globalThis[${JSON.stringify(this.#seededDocumentKey)}] === document) return;\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`;
   }
 
   private async initializeFlatTarget(
@@ -745,7 +747,7 @@ export class PlaywrightScenarioStorage {
 
     // Opener-accessible popups share Chromium's renderer debugger latch across
     // CDP clients. Seed their initial document in an isolated world while the
-    // startup proxy holds Playwright's resume, then install the one-shot-guarded
+    // startup proxy holds Playwright's resume, then install the document-guarded
     // new-document script for subsequent navigations before resuming startup.
     await Promise.all([
       target.send("Page.enable"),
@@ -846,7 +848,7 @@ export class PlaywrightScenarioStorage {
           executionContextId = world.executionContextId;
           await this.sendObserved(target, "Runtime.evaluate", {
             contextId: executionContextId,
-            expression: `globalThis[${JSON.stringify(this.#initialSeededFlag)}] = true;`,
+            expression: `globalThis[${JSON.stringify(this.#seededDocumentKey)}] = document;`,
             returnByValue: true,
           });
           const isolatedContext: StorageContext = {
@@ -1187,11 +1189,8 @@ export class PlaywrightScenarioStorage {
     if (parentId !== "" && parent === undefined) return;
     const { sessionId, waitingForDebugger, canAccessOpener } = event;
 
-    const { topLevelTargetId, shouldInstrument } = this.classifyFlatTarget(
-      parentId,
-      parent,
-      event,
-    );
+    const { topLevelTargetId, shouldInstrument, coversPopup } =
+      this.classifyFlatTarget(parentId, parent, event);
 
     const target = this.createTarget(
       parentId === "" ? undefined : parentId,
@@ -1224,6 +1223,10 @@ export class PlaywrightScenarioStorage {
             sessionId,
           );
           target.waitingForDebugger = false;
+          // Only a popup instrumented before resume, while storage is still
+          // open, covers its target; attachment alone does not.
+          if (coversPopup && !this.#closed && this.signal?.aborted !== true)
+            this.#instrumentedPopupTargetIds.add(event.targetId);
         } else if (waitingForDebugger) {
           if (canAccessOpener) this.coordinator?.releaseTarget(event.targetId);
           await withPlaywrightExecutionBoundary(
@@ -1262,7 +1265,11 @@ export class PlaywrightScenarioStorage {
       readonly waitingForDebugger: boolean;
       readonly browserContextId: string | undefined;
     },
-  ): { readonly topLevelTargetId: string; readonly shouldInstrument: boolean } {
+  ): {
+    readonly topLevelTargetId: string;
+    readonly shouldInstrument: boolean;
+    readonly coversPopup: boolean;
+  } {
     const {
       sessionId,
       targetId,
@@ -1275,29 +1282,44 @@ export class PlaywrightScenarioStorage {
         topLevelTargetId:
           targetType === "iframe" ? parent.topLevelTargetId : targetId,
         shouldInstrument: targetType === "iframe" || targetType === "page",
+        coversPopup: false,
       };
     }
     if (targetType !== "page") {
-      return { topLevelTargetId: targetId, shouldInstrument: false };
+      return {
+        topLevelTargetId: targetId,
+        shouldInstrument: false,
+        coversPopup: false,
+      };
     }
     if (this.#rootSessionId === undefined) {
       this.#rootSessionId = sessionId;
       this.#rootTargetId = targetId;
       this.#rootBrowserContextId = browserContextId;
-      return { topLevelTargetId: targetId, shouldInstrument: true };
+      return {
+        topLevelTargetId: targetId,
+        shouldInstrument: true,
+        coversPopup: false,
+      };
     }
     const sameContext =
       this.#rootBrowserContextId === undefined ||
       browserContextId === undefined ||
       browserContextId === this.#rootBrowserContextId;
     if (!sameContext) {
-      return { topLevelTargetId: targetId, shouldInstrument: false };
+      return {
+        topLevelTargetId: targetId,
+        shouldInstrument: false,
+        coversPopup: false,
+      };
     }
-    if (targetId !== this.#rootTargetId) {
-      if (waitingForDebugger) this.#interceptedPopupTargetIds.add(targetId);
-      else this.#popupSeedCoverageUnknown = true;
-    }
-    return { topLevelTargetId: targetId, shouldInstrument: true };
+    const popup = targetId !== this.#rootTargetId;
+    if (popup && !waitingForDebugger) this.#popupSeedCoverageUnknown = true;
+    return {
+      topLevelTargetId: targetId,
+      shouldInstrument: true,
+      coversPopup: popup && waitingForDebugger,
+    };
   }
 
   private attach(
