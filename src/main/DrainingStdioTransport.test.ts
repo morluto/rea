@@ -549,3 +549,29 @@ it("finishes EOF drain when cancellation preceded the response write", async () 
     await sending.catch(() => undefined);
   }
 });
+
+it("retires unacknowledged MCP sends on silent stdout closure before stdin EOF", async () => {
+  const input = new PassThrough();
+  const output = new Writable({
+    write() {
+      this.destroy();
+    },
+  });
+  const failed = vi.fn();
+  const transport = new DrainingStdioTransport(input, output, {
+    onDeliveryError: failed,
+  });
+  await transport.start();
+  try {
+    const sends = Promise.allSettled([
+      transport.send({ jsonrpc: "2.0", id: 1, result: {} }),
+    ]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(input.listenerCount("data")).toBe(0);
+    expect(await sends).toMatchObject([{ status: "rejected" }]);
+  } finally {
+    await transport.close();
+    input.destroy();
+  }
+});
