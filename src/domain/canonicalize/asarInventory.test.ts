@@ -60,8 +60,6 @@ describe("classifyAsarInventory", () => {
     );
     expect(facts.detected_format).toBe("asar");
     expect(facts.normalizer).toBe("asar-listing");
-    // The reachable long path stays behavior-relevant; its inflated name is
-    // folded to a bounded form with the exact path retained by digest.
     const longFact = facts.core.find(
       (fact) =>
         fact.classification === "behavior-relevant" && fact.name !== "index.js",
@@ -139,7 +137,6 @@ describe("classifyAsarInventory", () => {
       context({ reachable: new Set(["a.js"]) }),
     );
     const joined = facts.limitations.join("");
-    // The multi-megabyte note cannot reach the result unbounded.
     expect(joined.length).toBeLessThan(10_000);
     expect(joined).toMatch(/sha256 [a-f0-9]{64}/u);
   });
@@ -155,8 +152,6 @@ describe("classifyAsarInventory", () => {
     expect(facts.coverage.status).toBe("partial");
     expect(facts.coverage.truncated).toBe(true);
     expect(facts.limitations[0]).toMatch(/asar\.max_listing_bytes/u);
-    // The classifier does not add its own listing-budget note; the reason is the
-    // caller's, so a header-budget caller is never misattributed to the listing.
     expect(facts.limitations).toHaveLength(1);
   });
 
@@ -173,8 +168,6 @@ describe("classifyAsarInventory", () => {
     );
     const packedFact = packed.core.find((fact) => fact.name === "app.js");
     const unpackedFact = unpacked.core.find((fact) => fact.name === "app.js");
-    // Same path and size, but the unpacked member's bytes live outside the
-    // archive, so the facts must not be identical.
     expect(unpackedFact?.detail).not.toBe(packedFact?.detail);
     expect(unpackedFact?.detail).toMatch(/unpacked/iu);
     expect(unpackedFact?.detail).toMatch(/outside this archive/iu);
@@ -197,8 +190,6 @@ describe("classifyAsarInventory", () => {
   });
 
   it("keeps an unknown executable permission distinct from a declared none", () => {
-    // The owning reader reports null when it had no readable permission bits;
-    // that unknown must stay visible rather than read as "not executable".
     const facts = classifyAsarInventory(
       [
         entry("bin/unknown", 10, [], { executable: null }),
@@ -232,10 +223,6 @@ describe("classifyAsarInventory", () => {
 
 describe("classifyAsarInventory aggregate byte limits", () => {
   it("saturates an over-limit collapsed byte total and keeps the result schema-valid", () => {
-    // Two overflow members' declared sizes sum past safeCount's ceiling. Without
-    // a cap collapsed_bytes exceeds the output schema and CanonicalizeService
-    // returns AnalysisOutputError, discarding every retained fact. The aggregate
-    // must saturate to the ceiling and disclose the over-limit state instead.
     const facts = classifyAsarInventory(
       [
         entry("a.js", 0),
@@ -260,8 +247,6 @@ describe("classifyAsarInventory aggregate byte limits", () => {
   });
 
   it("saturates an over-limit decoy byte total and discloses it", () => {
-    // Decoy aggregate sizes sum the same way; the decoy reduction must stay
-    // schema-valid and report the saturated total as an explicit lower bound.
     const longA = `${"a".repeat(600)}.js`;
     const longB = `${"b".repeat(600)}.js`;
     const facts = classifyAsarInventory(
@@ -279,9 +264,6 @@ describe("classifyAsarInventory aggregate byte limits", () => {
 
 describe("classifyAsarInventory reachable retention priority", () => {
   it("retains a reachable entry listed after the budget is filled by others", () => {
-    // Three non-reachable entries precede the reachable one under max_facts 2.
-    // Sharing one budget in listing order would overflow the reachable entry;
-    // reachable entries must claim the budget before unverified ones.
     const facts = classifyAsarInventory(
       [
         entry("a.js", 1),
@@ -295,7 +277,6 @@ describe("classifyAsarInventory reachable retention priority", () => {
     const mainFact = facts.core.find((fact) => fact.name === "main.js");
     expect(mainFact?.classification).toBe("behavior-relevant");
     expect(mainFact?.detail).toMatch(/reachable from package\.json/iu);
-    // The non-reachable entries are what overflowed the fact budget, not main.js.
     expect(
       facts.reductions.some(
         (reduction) => reduction.collection === "asar-entry",
@@ -322,9 +303,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("resolves entrypoints from nested conditional and array exports", () => {
-    // Node's conditional and subpath exports nest objects and arrays; an
-    // entrypoint named only in an import/require pair must still be reachable.
-    // An array stops at its first usable path, so an entry after it is a decoy.
     const { reachable } = reachableAsarPaths(
       Buffer.from(
         JSON.stringify({
@@ -382,9 +360,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("walks nested exports to the fixed depth and stops just beyond it", () => {
-    // The exports walk descends to MAX_EXPORTS_DEPTH (8) container levels: a
-    // leaf exactly at the limit stays reachable, while one container deeper is
-    // left unverified so a crafted manifest cannot drive the walk without bound.
     const nest = (leaf: string, levels: number): unknown => {
       let value: unknown = leaf;
       for (let level = 0; level < levels; level += 1) value = { nested: value };
@@ -400,21 +375,13 @@ describe("reachableAsarPaths", () => {
       ),
     );
     expect(atLimit.reachable.has("deep-ok.js")).toBe(true);
-    // A leaf exactly at the limit is proven without a cutoff disclosure.
     expect(atLimit.limitation).toBeUndefined();
     expect(pastLimit.reachable.has("too-deep.js")).toBe(false);
-    // The over-depth leaf leaves reachability unproven, never confabulated, and
-    // the stopped walk is disclosed rather than reported as complete coverage.
     expect(pastLimit.reachable.has("package.json")).toBe(true);
     expect(pastLimit.limitation).toMatch(/nest beyond/u);
   });
 
   it("counts only the branch Node selects, not a decoy after default", () => {
-    // Node resolves a conditions object to the first matching condition in
-    // order, and `default` always matches — so `z-real.js` is loaded and the
-    // later `node` branch is dead. Counting the decoy reachable would let it
-    // (sorting earlier in the inventory) consume the fact budget ahead of the
-    // real startup file.
     const { reachable } = reachableAsarPaths(
       Buffer.from(
         JSON.stringify({
@@ -428,8 +395,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("walks every branch before the first default condition", () => {
-    // Conditions ahead of `default` may each be the one Node selects, so each
-    // stays reachable; only branches after `default` are unreachable.
     const { reachable } = reachableAsarPaths(
       Buffer.from(
         JSON.stringify({
@@ -450,8 +415,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("leaves a wildcard subpath pattern unresolved and discloses it", () => {
-    // A `*` target resolves only against a concrete request; adding it literally
-    // would record a `*` path that names no member, so it is reported unverified.
     const { reachable, limitation } = reachableAsarPaths(
       Buffer.from(
         JSON.stringify({ exports: { "./*": "./dist/*.js" } }),
@@ -473,9 +436,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("decodes a BOM-prefixed package.json so its startup facts survive", () => {
-    // Node loads a package.json that carries a leading UTF-8 BOM; decoding must
-    // drop the signature rather than let it throw and silently erase every
-    // declared entrypoint, which would let fillers outrank the real startup file.
     const { reachable, limitation } = reachableAsarPaths(
       Buffer.concat([
         Buffer.from([0xef, 0xbb, 0xbf]),
@@ -491,8 +451,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("discloses a gap when the manifest is not decodable UTF-8", () => {
-    // A lone continuation byte is invalid UTF-8; fail closed with a disclosed
-    // limitation instead of masking it with U+FFFD and parsing garbage.
     const { reachable, limitation } = reachableAsarPaths(
       Buffer.from([0x7b, 0x80, 0x7d]),
     );
@@ -502,8 +460,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("does not parse a manifest beyond the fixed budget and reports it", () => {
-    // A small header can declare a package.json holding most of the archive's
-    // bytes; the pass must not decode and parse it whole.
     const oversized = Buffer.alloc(MAX_ASAR_MANIFEST_BYTES + 1, 0x20);
     const { reachable, limitation } = reachableAsarPaths(oversized);
     expect(reachable.has("package.json")).toBe(true);
@@ -523,8 +479,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("resolves a directory main to its index file against the inventory", () => {
-    // Node loads `lib/index.js` for a `main` of "./lib"; the bare directory must
-    // not take reachable priority over the real startup file.
     const { reachable } = reachableAsarPaths(
       Buffer.from(JSON.stringify({ main: "./lib" }), "utf8"),
       new Set(["lib/index.js", "lib/helper.js"]),
@@ -543,8 +497,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("keeps the literal main when the inventory resolves nothing", () => {
-    // An unresolvable main still records a best-effort literal rather than a
-    // false negative; it simply matches no real entry.
     const { reachable } = reachableAsarPaths(
       Buffer.from(JSON.stringify({ main: "./lib" }), "utf8"),
       new Set(["unrelated.js"]),
@@ -553,8 +505,6 @@ describe("reachableAsarPaths", () => {
   });
 
   it("does not apply main's fallback to exact exports targets", () => {
-    // `exports` targets are fully specified; even with an inventory, an exports
-    // string is added verbatim, never index- or extension-resolved.
     const { reachable } = reachableAsarPaths(
       Buffer.from(JSON.stringify({ exports: { ".": "./feature" } }), "utf8"),
       new Set(["feature/index.js"]),

@@ -6,7 +6,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Antidote pass: a generalized, shield-agnostic anti-exhaustion canonicalizer. */
 export const CANONICALIZE_ARTIFACT_CONTRACT = {
   name: "canonicalize_artifact",
   ...toolContractMetadata("canonicalize_artifact", evidenceEffects),
@@ -28,7 +27,6 @@ export const CANONICALIZE_ARTIFACT_CONTRACT = {
   ],
 } as const satisfies ToolContract;
 
-/** Keep the public catalog in its existing order, using its named contract. */
 export const CANONICALIZE_TOOL_CONTRACTS = [
   CANONICALIZE_ARTIFACT_CONTRACT,
 ] as const;

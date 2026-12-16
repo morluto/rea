@@ -448,12 +448,6 @@ export const readAsarHeader = async (
   return parseAsarHeaderJson(bytes);
 };
 
-/**
- * Decode admitted ASAR header JSON bytes as strict UTF-8 and parse them,
- * rejecting duplicate member names. A consumer that already holds the admitted
- * header bytes interprets them through this one function, so none decodes or
- * accepts them differently from {@link readAsarHeader}.
- */
 export const parseAsarHeaderJson = (bytes: Uint8Array): unknown => {
   let json: string;
   try {

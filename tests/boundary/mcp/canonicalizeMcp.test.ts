@@ -83,7 +83,6 @@ mcpTest(
             fact.classification === "non-semantic-padding",
         ),
       ).toBe(true);
-      // The pass never mutates the target.
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     } finally {
       await session.close();

@@ -44,7 +44,6 @@ const decoyWasm = (): Buffer =>
     customSection("bla.enclave.manifest", Buffer.alloc(8192, 0x41)),
   ]);
 
-/** Build a valid Pickle-framed .asar whose extents the owning reader accepts. */
 const asarArchive = (
   files: Record<string, unknown>,
   content: Buffer = Buffer.alloc(0),
@@ -87,7 +86,6 @@ describe("canonicalize provider over real files", () => {
     );
     expect(facts.detected_format).toBe("wasm");
     expect(facts.artifact.bytes).toBe(bytes.length);
-    // Behavior-relevant core section retained and byte-exact.
     const type = facts.core.find((fact) => fact.name === "type");
     expect(type).toBeDefined();
     const slice = bytes.subarray(
@@ -95,7 +93,6 @@ describe("canonicalize provider over real files", () => {
       type!.location!.offset + type!.location!.bytes,
     );
     expect(Buffer.compare(slice, typePayload)).toBe(0);
-    // Injected custom-section padding collapsed, not retained verbatim.
     expect(
       facts.collapsed.some((fact) => fact.name === "bla.enclave.manifest"),
     ).toBe(true);
@@ -122,7 +119,6 @@ describe("canonicalize provider over real files", () => {
     );
     expect(facts.detected_format).toBe("asar");
     expect(facts.normalizer).toBe("asar-listing");
-    // The entry named by package.json main is proven reachable.
     expect(
       facts.core.find((fact) => fact.name === "index.js")?.classification,
     ).toBe("behavior-relevant");
@@ -178,7 +174,6 @@ describe("canonicalize provider over real files", () => {
       maximum: MAX_CANONICALIZE_FILE_BYTES,
     });
     expect(error.retryable).toBe(false);
-    // The reported requirement is a budget the next call accepts.
     expect((await run(path, { max_file_bytes: 512 })).ok).toBe(true);
   });
 

@@ -17,8 +17,6 @@ const budget = (
   ...overrides,
 });
 
-// --- WASM fixture helpers -------------------------------------------------
-
 const lebU32 = (value: number): Buffer => {
   const out: number[] = [];
   let remaining = value;
@@ -51,8 +49,6 @@ const wasmModule = (sections: readonly Buffer[]): Buffer =>
 const named = (facts: readonly CanonicalizeFact[], name: string) =>
   facts.find((fact) => fact.name === name);
 
-// --- WASM -----------------------------------------------------------------
-
 describe("wasm-sections normalizer", () => {
   const typePayload = Buffer.from([0x01, 0x60, 0x00, 0x00]);
   const decoy = Buffer.alloc(4096, 0x41);
@@ -68,17 +64,14 @@ describe("wasm-sections normalizer", () => {
     expect(facts.detected_format).toBe("wasm");
     expect(facts.normalizer).toBe("wasm-sections");
     expect(named(facts.core, "type")?.classification).toBe("behavior-relevant");
-    // Link-relevant custom sections are retained as behavior-relevant.
     expect(named(facts.core, "linking")?.classification).toBe(
       "behavior-relevant",
     );
-    // Non-link custom sections (debug name, injected decoy) are collapsed.
     expect(named(facts.collapsed, "name")?.classification).toBe(
       "non-semantic-padding",
     );
     const injected = named(facts.collapsed, "bla.enclave.manifest");
     expect(injected?.classification).toBe("non-semantic-padding");
-    // The region spans the whole custom-section payload (name plus content).
     expect(injected?.bytes).toBeGreaterThanOrEqual(decoy.length);
     expect(injected?.sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(facts.coverage).toMatchObject({
@@ -119,9 +112,7 @@ describe("wasm-sections normalizer", () => {
       retained: 3,
       collapsed: 7,
     });
-    // Items beyond the budget keep a bounded group identity (finding 11).
     expect(reduction?.group_sha256).toMatch(/^[a-f0-9]{64}$/u);
-    // Omitting sections reports partial coverage, not false completeness.
     expect(facts.coverage.status).toBe("partial");
   });
 
@@ -148,8 +139,6 @@ describe("wasm-sections normalizer", () => {
   });
 
   it("caps repeated core sections at the budget with a group digest", () => {
-    // A crafted module repeats a core id beyond max_facts; the fact set must not
-    // grow with it, as the custom-section groups already cap.
     const many = wasmModule(
       Array.from({ length: 10 }, () => wasmSection(1, typePayload)),
     );
@@ -203,7 +192,6 @@ describe("wasm-sections normalizer", () => {
     expect(named(facts.core, "linking")?.classification).toBe(
       "behavior-relevant",
     );
-    // A retained section must not appear as a further "collapsed" reduction.
     expect(facts.reductions).toHaveLength(0);
     expect(facts.coverage.status).toBe("complete");
   });
@@ -222,8 +210,6 @@ describe("wasm-sections normalizer", () => {
 
 describe("wasm-sections defensive bounds", () => {
   it("marks a custom section with an unreadable name unverified, not padding", () => {
-    // A custom section (id 0) whose name-length field declares 5 bytes but
-    // carries none: readCustomName fails, so it must be unverified, not padding.
     const malformed = wasmModule([
       wasmSection(1, Buffer.from([0x01, 0x60, 0x00, 0x00])),
       wasmSection(0, Buffer.from([0x05])),
@@ -242,8 +228,6 @@ describe("wasm-sections defensive bounds", () => {
   });
 
   it("accounts for malformed sections beyond the budget with a group digest", () => {
-    // Two malformed sections with max_facts 1: the overflow keeps a group digest
-    // rather than losing its byte range and identity.
     const facts = canonicalizeArtifactFacts(
       wasmModule([
         wasmSection(1, Buffer.from([0x01, 0x60, 0x00, 0x00])),
@@ -262,10 +246,6 @@ describe("wasm-sections defensive bounds", () => {
   });
 
   it("marks a custom section with a non-UTF-8 name unverified, not padding", () => {
-    // The name-length field reads fine (1 byte), but the name byte is 0xff,
-    // which is not valid UTF-8. A lossy decode would invent a U+FFFD name and
-    // report full coverage; the section must instead be unverified so the
-    // unreadable identity is disclosed, never a padding exemplar.
     const invalidName = wasmModule([
       wasmSection(1, Buffer.from([0x01, 0x60, 0x00, 0x00])),
       wasmSection(0, Buffer.concat([lebU32(1), Buffer.from([0xff, 0x00])])),
@@ -287,8 +267,6 @@ describe("wasm-sections defensive bounds", () => {
   });
 
   it("still decodes a valid multibyte UTF-8 custom-section name", () => {
-    // A valid non-ASCII name must survive strict decoding unchanged and remain a
-    // classified custom section, not be mistaken for invalid bytes.
     const facts = canonicalizeArtifactFacts(
       wasmModule([
         wasmSection(1, Buffer.from([0x01, 0x60, 0x00, 0x00])),
@@ -301,8 +279,6 @@ describe("wasm-sections defensive bounds", () => {
     expect(named?.classification).toBe("non-semantic-padding");
   });
 });
-
-// --- JSON -----------------------------------------------------------------
 
 describe("json-structure normalizer", () => {
   it("retains behavior-relevant scalar content as bounded facts", () => {
@@ -323,8 +299,6 @@ describe("json-structure normalizer", () => {
   });
 
   it("auto-recognizes BOM-prefixed JSON the same as an explicit json request", () => {
-    // A UTF-8 BOM precedes the opening token; recognition must follow the
-    // decoder's strip-signature policy so auto does not need the explicit format.
     const bom = Buffer.from([0xef, 0xbb, 0xbf]);
     const bytes = Buffer.concat([
       bom,
@@ -353,7 +327,6 @@ describe("json-structure normalizer", () => {
     expect(
       facts.reductions.some((entry) => entry.collection === "json-depth"),
     ).toBe(true);
-    // Depth-collapsed structure is unverified, never asserted as padding.
     expect(
       facts.collapsed.every((fact) => fact.classification === "unverified"),
     ).toBe(true);
@@ -376,7 +349,6 @@ describe("json-structure normalizer", () => {
     const reduction = facts.reductions.find(
       (entry) => entry.collection === "json-children",
     );
-    // Root fact plus 15 retained children leaves 485 of 500 unvisited.
     expect(reduction?.collapsed).toBe(485);
     expect(facts.coverage.status).toBe("partial");
     expect(facts.coverage.truncated).toBe(true);
@@ -400,9 +372,7 @@ describe("json-structure normalizer", () => {
     );
     const leaf = facts.core.find((fact) => fact.collection === "json-value");
     expect(leaf).toBeDefined();
-    // The 4000-unit key cannot be reproduced verbatim in the fact name.
     expect((leaf?.name ?? "").length).toBeLessThanOrEqual(256);
-    // The exact key is preserved by reference, not confabulated away.
     expect(leaf?.sha256).toMatch(/^[a-f0-9]{64}$/u);
   });
 
@@ -416,8 +386,6 @@ describe("json-structure normalizer", () => {
       budget(),
     );
     const unicode = facts.core.find((fact) => fact.name === "$/main");
-    // Non-ASCII text is folded in the sample, never rendered raw, but the exact
-    // value is recoverable by its own digest with an explicit note.
     expect(unicode?.sample ?? "").not.toMatch(/[^\x20-\x7e]/u);
     expect(unicode?.value_sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(unicode?.detail).toMatch(/exact digest/iu);
@@ -435,7 +403,6 @@ describe("json-structure normalizer", () => {
       budget(),
     );
     const names = facts.core.map((fact) => fact.name);
-    // The key "a/b" becomes "$/a~1b"; the nested a.b becomes "$/a/b" — distinct.
     expect(names).toContain("$/a~1b");
     expect(names).toContain("$/a/b");
   });
@@ -456,16 +423,12 @@ describe("json-structure normalizer", () => {
       .map((fact) => fact.name)
       .filter((name): name is string => name !== null && name.endsWith("/x"));
     expect(childNames).toHaveLength(2);
-    // Two keys that share their first 128 units must not collapse to one name.
     expect(new Set(childNames).size).toBe(2);
   });
 });
 
 describe("json-structure size budget", () => {
   it("reports input beyond the structural-canonicalization size budget as partial without parsing", () => {
-    // One byte over the fixed budget. JSON.parse would allocate the whole value
-    // before the depth and node caps apply, so the pass must refuse to parse and
-    // report a bounded partial with the artifact's own digest instead.
     const bytes = Buffer.alloc(MAX_JSON_STRUCTURE_BYTES + 1, 0x20);
     const facts = canonicalizeArtifactFacts(bytes, "json", budget());
     expect(facts.detected_format).toBe("json");
@@ -488,7 +451,6 @@ describe("json-structure source fidelity", () => {
       budget(),
     );
     const leaf = facts.core.find((fact) => fact.collection === "json-value");
-    // The exact key and the exact value each keep a distinct reference.
     expect(leaf?.sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(leaf?.value_sha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(leaf?.sha256).not.toBe(leaf?.value_sha256);
@@ -526,9 +488,6 @@ describe("json-structure source fidelity", () => {
   });
 
   it("does not flag a quoted numeric string as precision loss", () => {
-    // The digits sit inside a JSON string, which JSON.parse preserves exactly,
-    // so no value was rounded; a precision warning here would be a false alarm
-    // that tells the user intact identifier data changed.
     const facts = canonicalizeArtifactFacts(
       Buffer.from('{"id":"9007199254740993","ok":true}', "utf8"),
       "json",
@@ -539,9 +498,6 @@ describe("json-structure source fidelity", () => {
   });
 
   it("does not flag an intact decimal's fractional digits as an unsafe integer", () => {
-    // 0.5 is represented exactly; its long fractional digit run must not be
-    // rescanned as a separate integer literal and draw a false precision
-    // warning. A real exponential value must likewise stay unflagged.
     const facts = canonicalizeArtifactFacts(
       Buffer.from('{"ratio":0.50000000000000000,"scaled":1.5e300}', "utf8"),
       "json",
@@ -565,8 +521,6 @@ describe("json-structure source fidelity", () => {
     );
   });
 });
-
-// --- Fallback -------------------------------------------------------------
 
 describe("engine selection", () => {
   it("retains identity and marks structure unverified for unknown formats", () => {

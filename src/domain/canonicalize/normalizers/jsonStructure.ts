@@ -16,24 +16,10 @@ import {
 } from "../normalizer.js";
 import { findDuplicateJsonMemberBounded } from "../../jsonDuplicateMember.js";
 
-/** Multiplier bounding the pass's own node walk against structural inflation. */
 const NODE_BUDGET_FACTOR = 256;
 const MIN_NODE_BUDGET = 1024;
-/**
- * Fixed byte budget for structural JSON canonicalization. `JSON.parse` builds
- * the whole value graph before the depth and node caps can apply, and that
- * graph is several times its JSON text in memory, so an input bounded only by
- * the 512 MiB file ceiling could allocate multiple GiB before any cap engages.
- * Bounding the bytes that reach `decodeStrictUtf8`/`JSON.parse` here keeps that
- * allocation in check; a larger input is reported as partial with the artifact's
- * own digest rather than parsed. Sized from measured peak RSS: a pathological
- * 32 MiB input parses within a few hundred MiB over baseline, and this is twice
- * the fixed ASAR header budget, leaving headroom for real oversized dumps.
- */
 export const MAX_JSON_STRUCTURE_BYTES = 32 * 1024 * 1024;
-/** Maximum code units kept for one path segment (object key or array index). */
 const MAX_SEGMENT_UNITS = 128;
-/** Maximum code units kept for a whole structural path name. */
 const MAX_PATH_UNITS = 1024;
 
 type Container = Record<string, unknown> | unknown[];
@@ -50,7 +36,6 @@ const firstNonWhitespace = (bytes: Buffer): number => {
   return -1;
 };
 
-/** A leading UTF-8 BOM (EF BB BF) the strict decoder drops as an encoding signature. */
 const hasUtf8Bom = (bytes: Buffer): boolean =>
   bytes.length >= 3 &&
   bytes[0] === 0xef &&
@@ -58,60 +43,38 @@ const hasUtf8Bom = (bytes: Buffer): boolean =>
   bytes[2] === 0xbf;
 
 const recognizes = (bytes: Buffer): boolean => {
-  // Recognition must follow the same leading-BOM policy the normalizer decodes
-  // with ("strip-signature"): a UTF-8 BOM is an encoding signature, not the
-  // opening token, so skip it before scanning. Otherwise auto detection would
-  // reject a BOM-prefixed document that `format: "json"` accepts.
   const byte = firstNonWhitespace(
     hasUtf8Bom(bytes) ? bytes.subarray(3) : bytes,
   );
-  return byte === 0x7b /* { */ || byte === 0x5b; /* [ */
+  return byte === 0x7b || byte === 0x5b;
 };
 
-/** Code units of SHA-256 hex embedded to disambiguate a shortened segment or path. */
 const SHORT_HASH_UNITS = 12;
 
-/** A duplicate member name, JSON-quoted and bounded so an inflated name stays safe. */
 const boundedKey = (name: string): string =>
   name.length <= MAX_SEGMENT_UNITS
     ? JSON.stringify(name)
     : `${JSON.stringify(ellipsisExcerpt(name, MAX_SEGMENT_UNITS))} (${String(name.length)} units; sha256 ${sha256Hex(name)})`;
 
-/**
- * True when a JSON *number* token is an integer beyond JS safe-integer
- * precision (2^53). Only number tokens count: a digit run inside a string
- * literal is the artifact's exact text, which `JSON.parse` preserves losslessly,
- * so a quoted numeric identifier like `"123456789012345678"` must not be
- * reported as rounded. `text` already parsed as JSON before this runs, so every
- * digit run outside a string literal is part of a number token. A fractional or
- * exponential value is inherently approximate and is not an integer-literal
- * concern, so only a plain integer token is checked.
- */
 const hasUnsafeIntegerLiteral = (text: string): boolean => {
   const { length } = text;
   let index = 0;
   while (index < length) {
     const code = text.charCodeAt(index);
-    if (code === 0x22 /* " */) {
-      // Skip a string literal, honoring backslash escapes, so digits inside it
-      // are never read as a number token.
+    if (code === 0x22) {
       index += 1;
       while (index < length) {
         const inner = text.charCodeAt(index);
         index += 1;
-        if (inner === 0x5c /* \ */) index += 1;
+        if (inner === 0x5c) index += 1;
         else if (inner === 0x22) break;
       }
       continue;
     }
-    if (code !== 0x2d /* - */ && (code < 0x30 || code > 0x39)) {
+    if (code !== 0x2d && (code < 0x30 || code > 0x39)) {
       index += 1;
       continue;
     }
-    // Consume the whole JSON number token (optional '-', integer digits, optional
-    // fraction, optional exponent) in one pass. Consuming it fully is what keeps
-    // a fraction's digits from being rescanned as a second integer, so an exact
-    // decimal like 0.5000000000000000 cannot draw a false precision warning.
     const start = index;
     if (code === 0x2d) index += 1;
     let integerDigits = 0;
@@ -122,7 +85,7 @@ const hasUnsafeIntegerLiteral = (text: string): boolean => {
       index += 1;
     }
     let plainInteger = true;
-    if (index < length && text.charCodeAt(index) === 0x2e /* . */) {
+    if (index < length && text.charCodeAt(index) === 0x2e) {
       plainInteger = false;
       index += 1;
       while (index < length) {
@@ -133,11 +96,11 @@ const hasUnsafeIntegerLiteral = (text: string): boolean => {
     }
     if (index < length) {
       const exponent = text.charCodeAt(index);
-      if (exponent === 0x65 /* e */ || exponent === 0x45 /* E */) {
+      if (exponent === 0x65 || exponent === 0x45) {
         plainInteger = false;
         index += 1;
         const sign = index < length ? text.charCodeAt(index) : -1;
-        if (sign === 0x2b /* + */ || sign === 0x2d /* - */) index += 1;
+        if (sign === 0x2b || sign === 0x2d) index += 1;
         while (index < length) {
           const digit = text.charCodeAt(index);
           if (digit < 0x30 || digit > 0x39) break;
@@ -155,23 +118,14 @@ const hasUnsafeIntegerLiteral = (text: string): boolean => {
   return false;
 };
 
-/** JSON Pointer escaping so a key containing `/` cannot forge a nested path. */
 const escapeSegment = (segment: string): string =>
   segment.replace(/~/gu, "~0").replace(/\//gu, "~1");
 
 interface ChildName {
   readonly path: string;
-  /** SHA-256 of the exact key when its name was shortened; null otherwise. */
   readonly sha256: string | null;
 }
 
-/**
- * Build a child path, bounding each segment and the whole path. An artifact
- * controls key text, so an inflated key must never be repeated verbatim across
- * many fact names. A shortened segment embeds a short digest so two keys that
- * share a prefix do not collapse to one name, and the fact carries the full
- * key digest as an exact reference — identity stays separate from display.
- */
 const childPath = (parentPath: string, rawSegment: string): ChildName => {
   const escaped = escapeSegment(rawSegment);
   let sha256: string | null = null;
@@ -191,7 +145,6 @@ const childPath = (parentPath: string, rawSegment: string): ChildName => {
   return { path, sha256 };
 };
 
-/** Array indices are short and need no escaping, bounding or digest. */
 const indexPath = (parentPath: string, index: number): ChildName => ({
   path: `${parentPath}/${String(index)}`,
   sha256: null,
@@ -240,10 +193,6 @@ const leafFact = (
 ): CanonicalizeFact => {
   const kind = value === null ? "null" : typeof value;
   const valueBytes = Buffer.from(scalarText(value), "utf8");
-  // The sample is intentionally ASCII-folded and bounded so an adversarial value
-  // cannot smuggle terminal control sequences or read as an instruction. When
-  // that folding is lossy, keep the exact value by its own digest, held in
-  // value_sha256 separately from the key digest so both references survive.
   const faithful =
     valueBytes.length <= sampleUnits &&
     valueBytes.every((byte) => byte >= 0x20 && byte <= 0x7e);
@@ -301,7 +250,6 @@ interface WalkState {
   readonly core: CanonicalizeFact[];
   readonly collapsed: CanonicalizeFact[];
   readonly stack: Frame[];
-  /** Retained facts so far, including the root and container summaries. */
   retained: number;
   deepCollapsed: number;
   skippedChildren: number;
@@ -309,7 +257,6 @@ interface WalkState {
   truncated: boolean;
 }
 
-/** Admit one child as a bounded fact; return false when the fact budget is full. */
 const admitChild = (
   state: WalkState,
   budget: NormalizerBudget,
@@ -329,7 +276,6 @@ const admitChild = (
   return true;
 };
 
-/** Record a run of budget-skipped children as unverified, never as padding. */
 const recordSkipped = (
   state: WalkState,
   budget: NormalizerBudget,
@@ -350,7 +296,6 @@ const recordSkipped = (
     );
 };
 
-/** Expand one container: collapse at the depth bound, else admit bounded children. */
 const processFrame = (
   frame: Frame,
   budget: NormalizerBudget,
@@ -372,8 +317,6 @@ const processFrame = (
   if (Array.isArray(frame.value)) {
     const total = frame.value.length;
     let admitted = 0;
-    // Enumerate only admitted elements; never materialize the whole array as
-    // key/value pairs, so a long array cannot exhaust the heap before the cap.
     for (let index = 0; index < total; index += 1) {
       if (
         !admitChild(
@@ -423,10 +366,6 @@ const canonicalize = (
   bytes: Buffer,
   budget: NormalizerBudget,
 ): NormalizedArtifactFacts => {
-  // Bound the bytes decoded and parsed before allocation. Above this tier the
-  // pass does not parse the structure, since JSON.parse would materialize the
-  // whole value before max_depth/max_facts apply; the artifact's own sha256
-  // still holds the exact bytes.
   if (bytes.length > MAX_JSON_STRUCTURE_BYTES)
     return {
       detected_format: "json",
@@ -446,8 +385,6 @@ const canonicalize = (
     };
   let text: string;
   try {
-    // Strict UTF-8: a lossy decode would replace invalid bytes and change keys
-    // and values before any fact is built, so reject it instead.
     text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return parseFailure(
@@ -472,11 +409,6 @@ const canonicalize = (
 
   const limitations: string[] = [];
   let sourceFidelityLost = false;
-  // JSON.parse silently loses source data: a repeated member keeps only its last
-  // value, and an integer beyond 2^53 is rounded. Report those as explicit
-  // omissions so coverage is never falsely reported as complete. The duplicate
-  // scan is bounded by the same depth and retained-name allowance as the walk,
-  // so a deeply nested or key-dense document cannot exhaust memory before it.
   const duplicateScan = findDuplicateJsonMemberBounded(text, {
     maxDepth: budget.maxDepth,
     maxRetainedNames: Math.max(
@@ -575,7 +507,6 @@ const canonicalize = (
   };
 };
 
-/** Canonicalize structured JSON (including oversized tshark/pcap dumps) by bounding depth and retaining bounded content. */
 export const jsonStructureNormalizer: ArtifactNormalizer = {
   id: "json-structure",
   format: "json",

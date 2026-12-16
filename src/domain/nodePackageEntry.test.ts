@@ -60,7 +60,6 @@ describe("packageExportMembers", () => {
     packageExportMembers(value, limits);
   const members = (value: unknown) => [...read(value).members];
 
-  // Each outcome was observed from Node 24.22.1 resolving the same manifest.
   it.each([
     ["an empty default", { default: {}, node: "./z.js" }, ["z.js"]],
     [
@@ -144,7 +143,6 @@ describe("packageExportMembers", () => {
   );
 
   it("reads a nested key starting with a dot as a condition", () => {
-    // `node --conditions=.debug` selects z.js; without it Node selects a.js.
     expect(members({ ".": { ".debug": "./z.js", default: "./a.js" } })).toEqual(
       ["z.js", "a.js"],
     );

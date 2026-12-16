@@ -11,7 +11,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "canonicalize_artifact";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class CanonicalizeService {
   constructor(readonly provider: CanonicalizePort) {}
 

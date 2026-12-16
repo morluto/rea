@@ -12,11 +12,6 @@ import {
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import type { CliInstance } from "./types.js";
 
-/**
- * Register the antidote canonicalizer through the shared contract-command path,
- * the same registration MCP uses, so the CLI and the contract cannot drift and
- * shared parity coverage includes this command.
- */
 export const registerCanonicalizeCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -38,10 +33,6 @@ export const registerCanonicalizeCommands = (
             "Local artifact to canonicalize (WASM, Electron .asar or structured JSON)",
         },
         format: {
-          // The global CLI `--format` selects output rendering, so the input
-          // normalizer needs its own flag or `antidote --format wasm` would be
-          // parsed as an output-format choice and fail. Mirror apiContract's
-          // `contractFormat` rename rather than overload the shared option.
           name: "antidoteFormat",
           description:
             "Input normalizer selection: auto (default, recognize from bytes), wasm, asar or json",

@@ -16,18 +16,10 @@ import {
 } from "../normalizer.js";
 
 const WASM_MAGIC = Buffer.from([0x00, 0x61, 0x73, 0x6d]);
-/** WASM core version 1, little-endian. Matched as a fixed signature, not read. */
 const WASM_VERSION_1 = Buffer.from([0x01, 0x00, 0x00, 0x00]);
-/** Defensive ceiling so a malformed length field cannot spin the walk. */
 const MAX_SECTIONS = 1_000_000;
-/**
- * Maximum custom-section name bytes decoded and retained. A section name is
- * artifact-controlled and can span megabytes; classification needs only a
- * bounded prefix, and the stored name must not reproduce an inflated name.
- */
 const MAX_CUSTOM_NAME_BYTES = 128;
 
-/** Known core section ids whose presence and bytes drive module behavior. */
 const CORE_SECTION_NAMES: Readonly<Record<number, string>> = {
   1: "type",
   2: "import",
@@ -44,12 +36,6 @@ const CORE_SECTION_NAMES: Readonly<Record<number, string>> = {
   13: "tag",
 };
 
-/**
- * Custom sections the core semantics ignore but that a linker or toolchain
- * consumes; their identity is behavior-relevant for a module that will be
- * linked, so they are retained rather than collapsed. Matched case-sensitively
- * by exact name or, for relocations, the `reloc.` prefix.
- */
 const LINK_RELEVANT_CUSTOM = new Set([
   "linking",
   "dylink",
@@ -58,47 +44,27 @@ const LINK_RELEVANT_CUSTOM = new Set([
 ]);
 
 interface CustomName {
-  /** Bounded, decoded name prefix retained in the fact; "" when unreadable. */
   readonly name: string;
-  /** Full declared name length in bytes, even when only a prefix was decoded. */
   readonly nameBytes: number;
-  /** True when the declared name exceeds the retained prefix. */
   readonly truncated: boolean;
-  /** False when the name bytes are not valid UTF-8; the name is then unverified. */
   readonly readable: boolean;
   readonly contentStart: number;
 }
 
-/**
- * Decode a bounded name prefix as strict UTF-8. A WASM section name is a raw
- * byte vector, not guaranteed UTF-8, so a lossy decode would invent a plausible
- * name (U+FFFD) for malformed bytes and hide the unreadable identity. When the
- * full name fits the budget, any malformed byte makes the name unreadable. When
- * the name is truncated at the byte budget, decode in stream mode so a multibyte
- * sequence legitimately cut at the boundary is tolerated while genuinely
- * malformed bytes still fail. Returns null when the bytes are not valid UTF-8.
- */
 const decodeNamePrefix = (slice: Buffer, truncated: boolean): string | null => {
   if (!truncated) return isStrictUtf8(slice) ? slice.toString("utf8") : null;
   try {
-    // A truncated prefix may end mid-sequence; a stream decode tolerates only a
-    // trailing incomplete sequence while still failing on malformed bytes. This
-    // needs its own decoder instance, which strictUtf8Decoder returns per call.
-    // "preserve" keeps ignoreBOM, so a leading BOM in the name is not dropped.
     return strictUtf8Decoder("preserve").decode(slice, { stream: true });
   } catch {
     return null;
   }
 };
 
-/** Read a custom section's name (LEB-prefixed), decoding only a bounded prefix. */
 const readCustomName = (
   bytes: Buffer,
   payloadStart: number,
   payloadEnd: number,
 ): CustomName | null => {
-  // Reuse the shared LEB128 owner for the name-length prefix, bounded to this
-  // section's payload as the enclosing range rather than rescanning bytes.
   const header = readLeb128(bytes, payloadStart, payloadEnd, ULEB32);
   if ("failure" in header) return null;
   const nameBytes = Number(header.value);
@@ -119,7 +85,6 @@ const readCustomName = (
   };
 };
 
-/** A name is link-relevant when it is an exact known name or a `reloc.` prefix. */
 const isLinkRelevant = (parsed: CustomName): boolean =>
   parsed.name.startsWith("reloc.") ||
   (!parsed.truncated && LINK_RELEVANT_CUSTOM.has(parsed.name));
@@ -147,7 +112,6 @@ const coreSectionFact = (
       : null,
 });
 
-/** A retained link-relevant custom section, kept as behavior-relevant. */
 const linkSectionFact = (
   parsed: CustomName,
   payloadStart: number,
@@ -166,7 +130,6 @@ const linkSectionFact = (
     : "Link-relevant custom section retained.",
 });
 
-/** A retained padding exemplar: a custom section non-semantic to execution. */
 const paddingSectionFact = (
   bytes: Buffer,
   parsed: CustomName | null,
@@ -194,7 +157,6 @@ const paddingSectionFact = (
         : "Custom section; non-semantic to WASM execution.",
 });
 
-/** A custom section whose name-length field could not be read; left unverified. */
 const malformedSectionFact = (
   payloadStart: number,
   size: number,
@@ -211,7 +173,6 @@ const malformedSectionFact = (
     "Custom section with an unreadable name-length field; its content is unverified.",
 });
 
-/** A custom section whose name bytes are not valid UTF-8; its identity is unverified. */
 const invalidNameSectionFact = (
   payloadStart: number,
   nameBytes: number,
@@ -228,7 +189,6 @@ const invalidNameSectionFact = (
   detail: `Custom section name (${String(nameBytes)} declared bytes) is not valid UTF-8; its identity is unverified.`,
 });
 
-/** A bounded group accumulator: retained count, overflow count, bytes and digest. */
 interface CustomGroup {
   retained: number;
   examined: number;
@@ -245,7 +205,6 @@ const newGroup = (): CustomGroup => ({
   digest: createHash("sha256"),
 });
 
-/** Record one group member beyond the exemplar budget, by reference only. */
 const collapseIntoGroup = (
   group: CustomGroup,
   size: number,
@@ -253,8 +212,6 @@ const collapseIntoGroup = (
 ): void => {
   group.overflow += 1;
   group.overflowBytes += size;
-  // Fold the member's own digest into the group digest so the omitted group
-  // keeps a bounded identity without retaining its bytes.
   group.digest.update(canonicalizeDigest(region));
 };
 
@@ -316,8 +273,6 @@ const canonicalize = (
       break;
     }
     const id = bytes[offset]!;
-    // The section-length field reuses the shared LEB128 owner; the module end is
-    // its enclosing range. The width and overflow checks live in that owner.
     const size = readLeb128(bytes, offset + 1, bytes.length, ULEB32);
     if ("failure" in size) {
       truncated = true;
@@ -340,10 +295,6 @@ const canonicalize = (
     const region = bytes.subarray(payloadStart, payloadEnd);
 
     if (id !== 0) {
-      // A well-formed module carries at most one of each core section, but a
-      // crafted module can repeat a core id up to a million times. Bound core
-      // retention like the custom groups so the fact set cannot grow with the
-      // attacker's input; the overflow keeps a group digest, not its bytes.
       coreSections.examined += 1;
       if (coreSections.retained < budget.maxFacts) {
         coreSections.retained += 1;
@@ -355,9 +306,6 @@ const canonicalize = (
 
     const parsed = readCustomName(bytes, payloadStart, payloadEnd);
     if (parsed === null) {
-      // An unreadable name-length field is a malformed section, not padding:
-      // keep it unverified with partial coverage. Bound retention like the other
-      // groups so the overflow keeps a group digest rather than losing identity.
       malformed.examined += 1;
       if (malformed.retained < budget.maxFacts) {
         malformed.retained += 1;
@@ -367,10 +315,6 @@ const canonicalize = (
       continue;
     }
     if (!parsed.readable) {
-      // The name-length field read, but the name bytes are not valid UTF-8. A
-      // lossy decode would invent a plausible name and hide the lost identity,
-      // so retain the section as unverified with partial coverage. Bound
-      // retention like the other groups so overflow keeps a group digest.
       invalidName.examined += 1;
       if (invalidName.retained < budget.maxFacts) {
         invalidName.retained += 1;
@@ -506,7 +450,6 @@ const canonicalize = (
   };
 };
 
-/** Canonicalize WASM by separating behavior-relevant core/link sections from non-semantic custom padding. */
 export const wasmSectionNormalizer: ArtifactNormalizer = {
   id: "wasm-sections",
   format: "wasm",

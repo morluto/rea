@@ -421,9 +421,6 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     from: "canonicalize",
     to: "artifacts",
     files: Object.freeze(["AsarListing.ts"]),
-    // The antidote canonicalizer reads the ASAR inventory with the artifacts
-    // provider's listing reader (admission, path safety and per-entry
-    // limitations) instead of parsing the archive index a second time.
     reason:
       "the antidote canonicalizer reads the ASAR inventory with the artifacts provider's listing reader",
   }),

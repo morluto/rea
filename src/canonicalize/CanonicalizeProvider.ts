@@ -30,7 +30,6 @@ import { CANONICALIZE_PROVIDER } from "../domain/investigationProviders.js";
 
 const OPERATION = "canonicalize_artifact";
 
-/** Portable canonicalizer over one bounded, identity-checked regular file. */
 export class CanonicalizeProvider implements CanonicalizePort {
   readonly identity = CANONICALIZE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -83,8 +82,6 @@ export class CanonicalizeProvider implements CanonicalizePort {
         cause,
         canonicalizeFailureDialect(input),
       );
-      // A parse failure after a completed read (e.g. a malformed ASAR header)
-      // carries no read identity in its cause, so retain the snapshot's.
       if (failure.partialObservation === undefined && snapshot !== undefined) {
         const observation = completedStableArtifactObservation(
           cause,
@@ -98,12 +95,6 @@ export class CanonicalizeProvider implements CanonicalizePort {
     }
   }
 
-  /**
-   * Route to the byte-based domain engine for WASM and JSON, or to the ASAR
-   * adapter, which reuses REA's owning ASAR reader. An explicit `asar` request
-   * whose framing is not recognized reports an unverified result rather than
-   * falling through to another format.
-   */
   async #canonicalizeBytes(
     bytes: Buffer,
     format: CanonicalizeArtifactInput["format"],
@@ -120,12 +111,6 @@ export class CanonicalizeProvider implements CanonicalizePort {
   }
 }
 
-/**
- * Supply what only this pass owns, so the shared classifier makes every
- * read decision once: integrity, cancellation and path/format failures go
- * through the stable-artifact projections, leaving the file-size budget and
- * the unrecognised-cause fallback here.
- */
 const canonicalizeFailureDialect = (
   input: CanonicalizeArtifactInput,
 ): ProviderFailureDialect => ({
@@ -144,11 +129,6 @@ const canonicalizeFailureDialect = (
       ),
     retainCompletedIdentity: true,
   },
-  // A reader failure the shared file facts did not classify — an ASAR header the
-  // owning reader refused as malformed or truncated — is translated the one owned
-  // way: a format refusal becomes the target failure of the selected path, and
-  // any other reader failure its operation failure, rather than this pass naming
-  // a reason the reader vocabulary no longer lets an operation carry.
   unclassified: (cause) =>
     translateArtifactFailure(OPERATION, input.path, cause),
 });

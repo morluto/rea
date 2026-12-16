@@ -10,7 +10,6 @@ const budget: NormalizerBudget = {
   sampleUnits: CANONICALIZE_SAMPLE_UNITS,
 };
 
-/** Build a Pickle-framed archive directly from raw header bytes. */
 const asarArchiveRaw = (
   headerJson: Buffer,
   content: Buffer = Buffer.alloc(0),
@@ -26,9 +25,6 @@ const asarArchiveRaw = (
 
 describe("canonicalizeAsarBytes header decoding", () => {
   it("rejects invalid UTF-8 in an otherwise valid header, by UTF-8 failure", async () => {
-    // The invalid byte sits inside an otherwise valid filename and a
-    // structurally valid header. A lossy decoder would turn it into U+FFFD and
-    // succeed, so only strict decoding rejects it — the assertion pins that.
     const header = Buffer.concat([
       Buffer.from('{"files":{"a', "utf8"),
       Buffer.from([0xff]),
@@ -44,13 +40,8 @@ describe("canonicalizeAsarBytes header decoding", () => {
 
 describe("canonicalizeAsarBytes header admission", () => {
   it("refuses to parse a header beyond this pass's fixed header budget, not a configurable setting", async () => {
-    // Declare a header larger than this pass's fixed 16 MiB budget. The pass
-    // applies a fixed cutoff, not the configurable asar.max_header_bytes setting
-    // the artifact readers honor, and must refuse to decode and duplicate-scan it
-    // (the memory-exhaustion vector) before allocating, reporting a truncated
-    // result instead.
     const headerJson = Buffer.alloc(16 * 1024 * 1024 + 64, 0x20);
-    headerJson[0] = 0x7b; // '{' so the framing is recognized as an ASAR
+    headerJson[0] = 0x7b;
     const bytes = asarArchiveRaw(headerJson);
     expect(looksLikeAsar(bytes)).toBe(true);
     const facts = await canonicalizeAsarBytes(bytes, budget);
@@ -59,19 +50,12 @@ describe("canonicalizeAsarBytes header admission", () => {
     expect(facts.coverage.truncated).toBe(true);
     expect(facts.limitations[0]).toMatch(/fixed .*header budget/iu);
     expect(facts.limitations[0]).toMatch(/unverified/iu);
-    // The reason is the header budget, so the output must not misattribute the
-    // truncation to the reader's listing budget.
     expect(facts.limitations.join(" ")).not.toMatch(/listing budget/iu);
   });
 });
 
 describe("canonicalizeAsarBytes reachable retention priority", () => {
   it("retains a reachable entrypoint listed after more than max_facts other files", async () => {
-    // A realistic layout: package.json names main.js, but main.js is listed
-    // after several unreferenced filler members. Under a small fact budget the
-    // fillers would, in listing order, consume every slot and push the proven
-    // entrypoint into the overflow digest. The pass must retain reachable
-    // entries ahead of unverified ones instead.
     const manifest = Buffer.from(JSON.stringify({ main: "main.js" }), "utf8");
     const files: Record<string, unknown> = {
       "package.json": { size: manifest.length, offset: "0" },
@@ -90,11 +74,9 @@ describe("canonicalizeAsarBytes reachable retention priority", () => {
     const mainFact = facts.core.find((fact) => fact.name === "main.js");
     expect(mainFact?.classification).toBe("behavior-relevant");
     expect(mainFact?.detail).toMatch(/reachable from package\.json/iu);
-    // The archive's own manifest is reachable too and must likewise survive.
     expect(
       facts.core.find((fact) => fact.name === "package.json")?.classification,
     ).toBe("behavior-relevant");
-    // The unreferenced fillers are what overflowed the fact budget, not main.js.
     expect(
       facts.reductions.some(
         (reduction) => reduction.collection === "asar-entry",
@@ -103,10 +85,6 @@ describe("canonicalizeAsarBytes reachable retention priority", () => {
   });
 
   it("gives a directory main's real index file priority over fillers", async () => {
-    // package.json names "./lib", a directory. Node loads lib/index.js, but that
-    // file is listed after fillers. The pass must resolve main to lib/index.js
-    // and retain it ahead of the unverified fillers — the bare lib directory
-    // never stands in for the startup file.
     const manifest = Buffer.from(JSON.stringify({ main: "./lib" }), "utf8");
     const bytes = asarArchiveRaw(
       Buffer.from(
@@ -131,14 +109,12 @@ describe("canonicalizeAsarBytes reachable retention priority", () => {
     const indexFact = facts.core.find((fact) => fact.name === "lib/index.js");
     expect(indexFact?.classification).toBe("behavior-relevant");
     expect(indexFact?.detail).toMatch(/reachable from package\.json/iu);
-    // The bare directory never takes the entrypoint's reachable priority.
     expect(
       facts.core.some(
         (fact) =>
           fact.name === "lib" && fact.classification === "behavior-relevant",
       ),
     ).toBe(false);
-    // The fillers, not the real entrypoint, are what overflowed the budget.
     expect(
       facts.reductions.some(
         (reduction) => reduction.collection === "asar-entry",
@@ -149,9 +125,6 @@ describe("canonicalizeAsarBytes reachable retention priority", () => {
 
 describe("canonicalizeAsarBytes source facts", () => {
   it("preserves an unpacked member's source facts through the returned facts", async () => {
-    // package.json lives packed at offset 0 and names app.js, which is unpacked:
-    // its bytes live outside the archive, so its fact must disclose that rather
-    // than read identically to a packed member of the same path and size.
     const manifest = Buffer.from(JSON.stringify({ main: "app.js" }), "utf8");
     const header = Buffer.from(
       JSON.stringify({
@@ -168,5 +141,30 @@ describe("canonicalizeAsarBytes source facts", () => {
     expect(appFact?.classification).toBe("behavior-relevant");
     expect(appFact?.detail).toMatch(/unpacked/iu);
     expect(appFact?.detail).toMatch(/outside this archive/iu);
+  });
+
+  it("does not trust packed bytes at an unpacked package.json's offset", async () => {
+    const unrelated = Buffer.from(JSON.stringify({ main: "app.js" }), "utf8");
+    const header = Buffer.from(
+      JSON.stringify({
+        files: {
+          "package.json": {
+            size: unrelated.length,
+            offset: "0",
+            unpacked: true,
+          },
+          "app.js": { size: unrelated.length, offset: "0" },
+        },
+      }),
+      "utf8",
+    );
+    const facts = await canonicalizeAsarBytes(
+      asarArchiveRaw(header, unrelated),
+      budget,
+    );
+    expect(
+      facts.core.find((fact) => fact.name === "app.js")?.classification,
+    ).toBe("unverified");
+    expect(facts.limitations.join(" ")).toMatch(/package\.json/u);
   });
 });
