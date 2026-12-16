@@ -38,7 +38,11 @@ import {
 } from "./managedReaderFailure.js";
 import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedResourceDirectory } from "./managedMetadataInventory.js";
-import type { ManagedType, parseTypes } from "./managedMemberInspectorCore.js";
+import {
+  typeSpecSignatureFacts,
+  type ManagedType,
+  type parseTypes,
+} from "./managedMemberInspectorCore.js";
 
 import type { ManagedModuleRow } from "./managedModuleIdentity.js";
 type AssemblyIdentity = NonNullable<ManagedArtifactInspection["assembly"]>;
@@ -365,6 +369,15 @@ const attributeTypeName = (
       memberLists,
       typeName,
     );
+  if (parent.table === 27) {
+    const { nominalGenericType } = typeSpecSignatureFacts(
+      bytes,
+      layout,
+      parent.row,
+    );
+    if (nominalGenericType !== null)
+      return typeName(nominalGenericType.table, nominalGenericType.row);
+  }
   return null;
 };
 
