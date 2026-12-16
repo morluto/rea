@@ -194,6 +194,8 @@
 
 - Keep cleanup attribution accurate by collecting each live owner's resource labels once per report. [#19426](https://github.com/morluto/rea/pull/19426). Thanks @ShuaixinHuang.
 
+- Keep unfinished peer cleanup visible when another doctor check fails. [#19852](https://github.com/morluto/rea/pull/19852). Thanks @ShuaixinHuang.
+
 - Release oversized backing buffers while waiting for the rest of a worker's NDJSON line. [#19424](https://github.com/morluto/rea/pull/19424). Thanks @ShuaixinHuang01.
 
 - Preserve unread NDJSON bytes when iteration stops early or a malformed frame ends decoding. [#19597](https://github.com/morluto/rea/pull/19597). Thanks @ShuaixinHuang01.
