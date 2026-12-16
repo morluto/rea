@@ -806,3 +806,34 @@ it("validates a wide generated body in caller order and reports the first unknow
     }),
   ).toContain("Member extra ");
 });
+
+it("keeps optional response order and distinguishes sent blanks from recorded blanks", () => {
+  const result = writtenResponse(
+    answer("entity", ""),
+    { missing: 1, held: null, sent: null, time: "2026-03-04T05:06:07Z" },
+    {
+      id: "8",
+      fields: {
+        held: [],
+        sent: [],
+        time: "2026-03-04T06:06:07+01:00",
+        b: 2,
+        a: 1,
+      },
+      sent: ["sent"],
+      clocks: ["time"],
+    },
+    ["missing", "a", "b"],
+  );
+  expect(result).toEqual(
+    ok({ held: null, sent: [], time: "2026-03-04T05:06:07Z", a: 1, b: 2 }),
+  );
+  if (result.ok)
+    expect(Object.keys(result.value as JsonObject)).toEqual([
+      "held",
+      "sent",
+      "time",
+      "a",
+      "b",
+    ]);
+});

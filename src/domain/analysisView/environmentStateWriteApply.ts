@@ -624,8 +624,9 @@ export const writtenResponse = (
   if (!isObject(shown) || written.fields === undefined)
     return err("The recorded response does not carry the entity.");
   const held = (field: string) => Object.hasOwn(written.fields!, field);
+  const optionalNames = optional.length ? new Set(optional) : undefined;
   const missing = Object.keys(shown).filter(
-    (field) => !held(field) && !optional.includes(field) && !later.has(field),
+    (field) => !held(field) && !optionalNames?.has(field) && !later.has(field),
   );
   if (missing.length > 0)
     return err(
@@ -635,20 +636,19 @@ export const writtenResponse = (
     ...Object.keys(shown).filter(held),
     ...optional.filter((field) => !Object.hasOwn(shown, field) && held(field)),
   ];
+  const sent = written.sent?.length ? new Set(written.sent) : undefined;
+  const clocks = written.clocks?.length ? new Set(written.clocks) : undefined;
   const entity = Object.fromEntries(
     fields.map((field): [string, JsonValue] => {
       const value = ownMember(written.fields!, field)!;
       const answered = ownMember(shown, field);
       if (
         answered !== undefined &&
-        written.sent?.includes(field) !== true &&
+        !sent?.has(field) &&
         emptySpellings(answered, value)
       )
         return [field, answered];
-      const clock =
-        written.clocks?.includes(field) === true
-          ? readClock(answered)
-          : undefined;
+      const clock = clocks?.has(field) ? readClock(answered) : undefined;
       return [
         field,
         clock === undefined ? value : respellClock(value, clock.format),
