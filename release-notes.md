@@ -3147,6 +3147,7 @@
 * **ci:** check website and docs routing independently ([#19703](https://github.com/morluto/rea/issues/19703)) ([1af0df2](https://github.com/morluto/rea/commit/1af0df2b94f6165752c8d07d92771ed195cfbe4d))
 * **ci:** check Windows artifact routing independently of upload order ([#19564](https://github.com/morluto/rea/issues/19564)) ([ef44fd9](https://github.com/morluto/rea/commit/ef44fd9fe7a93a310b567a04359cf9a935174012))
 * **ci:** decouple recorded-crash APT coverage from package order ([#19434](https://github.com/morluto/rea/issues/19434)) ([af9a373](https://github.com/morluto/rea/commit/af9a373fdc132a69e0c3026f79875552f2035e3f)), refs [#18954](https://github.com/morluto/rea/issues/18954)
+* **ci:** exercise portable test inventory checks with workflow inputs ([#19804](https://github.com/morluto/rea/issues/19804)) ([5990536](https://github.com/morluto/rea/commit/59905365c0493180425333af0856c0165b012be7))
 * **ci:** exercise the portable test gate with workflow inputs ([#19511](https://github.com/morluto/rea/issues/19511)) ([51e5d62](https://github.com/morluto/rea/commit/51e5d6284caeefd7133007f83bfc7f8519195534))
 * **ci:** group planner paths with identical expectations ([#18640](https://github.com/morluto/rea/issues/18640)) ([3bcdb57](https://github.com/morluto/rea/commit/3bcdb57ceaa76a5bfa7da8dfa6ed794a7e9be034))
 * **ci:** require a reason for new CLI and MCP test pairs ([#19280](https://github.com/morluto/rea/issues/19280)) ([2bef0bf](https://github.com/morluto/rea/commit/2bef0bf96e50a30f398a07b360c6864184dc28d0))
