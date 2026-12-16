@@ -1,3 +1,4 @@
+import { hexLiteral } from "../../domain/hexLiteral.js";
 import {
   observeElfStringTableEntry,
   elfStringTableText,
@@ -324,8 +325,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   51: "AT_MINSIGSTKSZ",
 };
 
-const hexWord = (val: bigint | number): string => `0x${val.toString(16)}`;
-
 const LINUX_ELF32_PRPSINFO_ID_WIDTH: Readonly<Partial<Record<number, 2 | 4>>> =
   {
     2: 2, // EM_SPARC
@@ -497,9 +496,9 @@ const decodeCoreFile = (
     const pathBuf = descriptor.subarray(strPos, nullIdx);
     strPos = nullIdx + 1;
     mappings[i] = {
-      start_address: hexWord(start),
-      end_address: hexWord(end),
-      file_offset_pages: hexWord(offsetPages),
+      start_address: hexLiteral(start),
+      end_address: hexLiteral(end),
+      file_offset_pages: hexLiteral(offsetPages),
       path: pathBuf.toString("latin1"),
       path_hex: pathBuf.toString("hex"),
     };
@@ -600,7 +599,7 @@ const decodeCoreAuxv = (
     auxv[i] = {
       type: aType,
       type_name: AUXV_TYPE_NAMES[aType] ?? null,
-      value: hexWord(aVal),
+      value: hexLiteral(aVal),
     };
   }
 

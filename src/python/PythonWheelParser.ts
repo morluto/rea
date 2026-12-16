@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
@@ -217,8 +218,7 @@ export const parsePythonWheel = async (
         cause: signal?.reason,
       }),
     );
-  if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
     // Count while enumerating so an oversized directory stops at the budget
@@ -627,7 +627,7 @@ export const parsePythonWheel = async (
       limitations,
     };
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };

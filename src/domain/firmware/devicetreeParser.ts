@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import {
   DEVICETREE_PROPERTY_PREVIEW_BYTES,
   type Devicetree,
@@ -26,7 +27,6 @@ export const devicetreeLimitFailure = (
   );
 
 const align = (n: number) => Math.ceil(n / 4) * 4;
-const hex = (n: bigint) => `0x${n.toString(16)}`;
 
 const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "compatible",
@@ -94,8 +94,8 @@ export const parseDevicetree = (
     admit(128);
     reservations.push({
       offset: cursor - 16,
-      address: hex(address),
-      size: hex(size),
+      address: hexLiteral(address),
+      size: hexLiteral(size),
     });
   }
   const text = (
@@ -351,7 +351,7 @@ export const parseDevicetree = (
       let value = 0n;
       for (let i = 0; i < n; i++)
         value = (value << 32n) | BigInt(u32(start + i * 4));
-      return hex(value);
+      return hexLiteral(value);
     };
     admit((reg.bytes / ((addresses + sizes) * 4)) * 160);
     reg.derived.reg = [];

@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
@@ -132,6 +133,11 @@ export const bodyProblem = (
   shapes: { readonly entity: JsonObject; readonly id?: string },
 ): string | undefined => {
   const sent = call.body ?? {};
+  const accepted = new Set(body.accepted);
+  const blanks =
+    body.blank === undefined
+      ? undefined
+      : groupByNonNullKey(body.blank, (entry) => entry.member);
   const fixed = new Map(body.fixed.map((entry) => [entry.member, entry.sent]));
   const kinds = new Map(body.kinds.map((entry) => [entry.member, entry.kind]));
   for (const [member, value] of Object.entries(sent)) {
@@ -145,15 +151,10 @@ export const bodyProblem = (
         return `Member ${member} is accepted only with the value the capture sent, ${shownValue(fixed.get(member)!) ?? "too long to show here"}, because the application stored it differently or other recorded fields go with it (${bodyContract(body)}).`;
       continue;
     }
-    if (!body.accepted.includes(member))
+    if (!accepted.has(member))
       return `Member ${member} is not one the capture showed stored (${bodyContract(body)}).`;
     // A recorded call sent this member empty, as a form does for a field left as it was.
-    if (
-      body.blank?.some(
-        (entry) => entry.member === member && same(entry.sent, value),
-      ) === true
-    )
-      continue;
+    if (blanks?.get(member)?.some((entry) => same(entry.sent, value))) continue;
     const recorded = ownMember(shapes.entity, member);
     const kind =
       recorded === undefined || recorded === null
