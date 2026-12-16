@@ -100,14 +100,16 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
     requestGet,
     identity,
   });
-  const candidates = pulls.items.filter(
-    (pull) =>
-      !pull.draft &&
-      parseGitHubTimestamp(pull.createdAt) >= cutoff &&
-      pull.base.ref === identity.defaultBranch &&
-      (identity.repositoryId === null ||
-        pull.base.repositoryId === identity.repositoryId),
-  );
+  const candidates = pulls.items
+    .filter(
+      ({ pull, createdAtMs }) =>
+        !pull.draft &&
+        createdAtMs >= cutoff &&
+        pull.base.ref === identity.defaultBranch &&
+        (identity.repositoryId === null ||
+          pull.base.repositoryId === identity.repositoryId),
+    )
+    .map(({ pull }) => pull);
   const runs = await listRecentWorkflowRuns({
     requestGet,
     identity,
@@ -131,7 +133,9 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
 
 function classifyPullRequests(snapshot) {
   const { candidates, pulls, runs } = snapshot;
-  const identityCounts = countHeadIdentities(pulls.items);
+  const identityCounts = countHeadIdentities(
+    pulls.items.map(({ pull }) => pull),
+  );
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
@@ -516,8 +520,9 @@ async function listPages(limit, readRows, parseRows) {
   return { items, pages, complete: false, error: null };
 }
 
-function listOpenPullRequests({ requestGet, identity }) {
-  return listPages(
+async function listOpenPullRequests({ requestGet, identity }) {
+  let completeDates = true;
+  const inventory = await listPages(
     MAX_PULL_REQUEST_PAGES,
     async (page) => {
       const response = await requestGet(
@@ -527,17 +532,21 @@ function listOpenPullRequests({ requestGet, identity }) {
         throw new Error("pull_request_page_malformed");
       return response;
     },
-    (rows) => {
-      const pulls = rows.map((raw) => normalizePullRequest(raw, identity));
-      if (
-        pulls.some(
-          (pull) => !Number.isFinite(parseGitHubTimestamp(pull.createdAt)),
-        )
-      )
-        throw new Error("pull_request_page_malformed");
-      return pulls;
-    },
+    (rows) =>
+      rows.map((raw) => {
+        const pull = normalizePullRequest(raw, identity);
+        const createdAtMs = parseGitHubTimestamp(pull.createdAt);
+        if (!Number.isFinite(createdAtMs)) completeDates = false;
+        return { pull, createdAtMs };
+      }),
   );
+  return completeDates
+    ? inventory
+    : {
+        ...inventory,
+        complete: false,
+        error: inventory.error ?? "pull_request_page_malformed",
+      };
 }
 
 function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
