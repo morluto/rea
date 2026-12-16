@@ -391,3 +391,16 @@ it("does not treat unused definitions as validation dependencies", () => {
   expect(validate({ value: "kept" })).toBe(true);
   expect(validate({ value: 1 })).toBe(false);
 });
+
+it("presents wide generated output schemas without exhausting the argument stack", () => {
+  const root = {
+    type: "object",
+    properties: Object.fromEntries(
+      Array.from({ length: 150_000 }, (_, index) => [
+        "field" + String(index),
+        { type: "string" },
+      ]),
+    ),
+  };
+  expect(presentOutputJsonSchema(root)).toBe(root);
+});
