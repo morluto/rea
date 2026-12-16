@@ -26,6 +26,7 @@ original_path="${PATH-}"
 
 work_dir=""
 stage_dir=""
+startup_tmp=""
 
 as_root() {
   if [[ "$(id -u)" -eq 0 ]]; then
@@ -43,6 +44,9 @@ cleanup() {
   fi
   if [[ -n "$stage_dir" && -d "$stage_dir" ]]; then
     as_root rm -rf "$stage_dir" || true
+  fi
+  if [[ -n "$startup_tmp" ]]; then
+    rm -f "$startup_tmp"
   fi
   exit "$status"
 }
@@ -238,37 +242,58 @@ unset _rea_shim _rea_new _rea_old_ifs _rea_noglob _rea_dir
 EOF
 }
 
+backup_startup_file() {
+  local file="$1"
+  shift
+  local backup
+  [[ -f "$file" ]] || return 0
+  backup="$("$@" mktemp "${file}.rea-cloud-node.bak.XXXXXX")"
+  if ! "$@" cp -p "$file" "$backup"; then
+    "$@" rm -f "$backup"
+    return 1
+  fi
+}
+
 persist_profile() {
-  local tmp
-  tmp="$(mktemp)"
-  path_snippet >"$tmp"
-  as_root mkdir -p "$(dirname "$profile_file")"
-  as_root cp "$tmp" "$profile_file"
-  as_root chmod 644 "$profile_file"
-  rm -f "$tmp"
+  startup_tmp="$(mktemp)"
+  path_snippet >"$startup_tmp"
+  if ! cmp -s "$startup_tmp" "$profile_file"; then
+    as_root mkdir -p "$(dirname "$profile_file")"
+    backup_startup_file "$profile_file" as_root
+    as_root cp "$startup_tmp" "$profile_file"
+    as_root chmod 644 "$profile_file"
+  fi
+  rm -f "$startup_tmp"
+  startup_tmp=""
+}
+
+bashrc_path_block() {
+  printf '%s\n' "$marker_begin"
+  printf 'if [ -r %q ]; then . %q; fi\n' "$profile_file" "$profile_file"
+  printf '%s\n' "$marker_end"
 }
 
 persist_bashrc() {
-  local stripped tmp
   mkdir -p "$(dirname "$bashrc_file")"
-  if [[ ! -e "$bashrc_file" ]]; then
-    : >"$bashrc_file"
-  fi
-  stripped="$(mktemp)"
-  awk -v begin="$marker_begin" -v end="$marker_end" '
-    $0 == begin { skip = 1; next }
-    $0 == end { skip = 0; next }
-    skip != 1 { print }
-  ' "$bashrc_file" >"$stripped"
-  tmp="$(mktemp)"
+  startup_tmp="$(mktemp "${bashrc_file}.rea-cloud-node.XXXXXX")"
   {
-    cat "$stripped"
-    printf '%s\n' "$marker_begin"
-    path_snippet
-    printf '%s\n' "$marker_end"
-  } >"$tmp"
-  mv "$tmp" "$bashrc_file"
-  rm -f "$stripped"
+    bashrc_path_block
+    if [[ -e "$bashrc_file" ]]; then
+      awk -v begin="$marker_begin" -v end="$marker_end" '
+        $0 == begin { skip = 1; next }
+        $0 == end { skip = 0; next }
+        skip != 1 { print }
+      ' "$bashrc_file"
+    fi
+    bashrc_path_block
+  } >"$startup_tmp"
+  if cmp -s "$startup_tmp" "$bashrc_file"; then
+    rm -f "$startup_tmp"
+  else
+    backup_startup_file "$bashrc_file"
+    mv "$startup_tmp" "$bashrc_file"
+  fi
+  startup_tmp=""
 }
 
 shim_precedes_exec_daemon() {
