@@ -149,7 +149,6 @@ describe("endedCapture", () => {
   });
 
   it("hides a typed secret before it quotes the end of the app's stderr or the capture's progress", async () => {
-    // A made-up secret, which the quotes' front cuts would leave the end of.
     const secret = "e-Plum7-Kite-Throwaway-42";
     const redact = (text: string) =>
       redactSecrets(text, [{ handle: "master", value: secret }]);

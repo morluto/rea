@@ -217,8 +217,6 @@ it("recognizes a truncated section as truncated", async () => {
     status: "present",
     failure: {
       reason: "truncated",
-      // The sentence names truncation; "malformed" would send a caller to the
-      // structural recovery for a graph that is merely cut off.
       message: expect.stringContaining(
         "Bun standalone module graph is truncated:",
       ),
@@ -363,8 +361,6 @@ it.each(["thin", "universal"] as const)(
     const size = BigInt(payload.length) + 1n;
     malformed.writeBigUInt64LE(size, segment + 32);
     malformed.writeBigUInt64LE(size, segment + 48);
-    // The universal fixture pads after the slice. The excess byte is outside
-    // the slice even when the outer file has bytes at that offset.
     const { result } = await probe(wrap(malformed));
     expect(result).toMatchObject(
       presentGraphFailure("malformed", "segment range is outside the file"),
@@ -489,8 +485,6 @@ it("keeps refused FAT bytes outside the appended graph fallback", async () => {
     },
   });
 
-  // The footer is outside, but its reported data begins one byte in the
-  // refused slice. Both the footer and the full graph span must be eligible.
   const overlapping = Buffer.from(outside);
   const offsets = overlapping.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
   overlapping.writeBigUInt64LE(
@@ -560,8 +554,6 @@ it("requires PE raw section padding to fit before reading a Bun graph", async ()
     status: "present",
     claim: { carrier: "pe-section" },
   });
-  // Only file-alignment padding is missing. The complete virtual section and
-  // the rest of the PE declarations are byte-identical to the valid control.
   expect((await probe(valid.subarray(0, -1))).result).toMatchObject(
     presentGraphFailure("truncated", "past the end of the file"),
   );

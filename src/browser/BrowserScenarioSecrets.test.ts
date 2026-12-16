@@ -39,7 +39,6 @@ it.each([
     const scalar = new TextDecoder().decode(new TextEncoder().encode(token));
     const marker = /^\[REDACTED:[^\]]+\]$/u;
     for (const value of [token, scalar]) {
-      // The whole value becomes one marker; no fragment of it survives.
       expect(secrets.redact(value)).toMatch(marker);
       const escaped = JSON.stringify(value);
       const redactedJson = secrets.redact(escaped);
@@ -123,7 +122,6 @@ describe("browser scenario cursor redaction", () => {
     expect(sanitized.url).not.toContain("tok");
     expect(sanitized.url).not.toContain("alpha-secret");
 
-    // When marker substitution forms another declared secret, the post-replacement check wipes the output.
     expect(secrets.redact("prealpha-secretpost")).toBe("");
   });
 });

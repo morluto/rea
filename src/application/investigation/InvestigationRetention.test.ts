@@ -61,7 +61,6 @@ const updateInput = (unknown: ResidualUnknown) =>
     resolution: unknown.resolution,
   });
 
-/** A completed unrestricted control supplies admission boundaries without repeating the estimator. */
 const recordCost = (evidence: Evidence): number => {
   const records = new InvestigationRecords({
     maximumRepresentationBytes: Number.MAX_SAFE_INTEGER,

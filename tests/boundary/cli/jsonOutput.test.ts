@@ -920,3 +920,19 @@ it("refreshes the operation lookup after registering another command", () => {
   );
   expect(lookup()).toBe("rea fixture-late-operation");
 });
+
+it("rejects JSON delivery when the output closes without a write acknowledgement", async () => {
+  const destination = new Writable({
+    write() {
+      this.destroy();
+    },
+  });
+  const result = writeJsonOutput({ ok: true }, destination);
+  const outcome = await Promise.race([
+    result.catch((cause: unknown) => cause),
+    new Promise<string>((resolve) => setImmediate(resolve, "pending")),
+  ]);
+  expect(outcome).toBeInstanceOf(Error);
+  expect(destination.listenerCount("error")).toBe(0);
+  expect(destination.listenerCount("close")).toBe(0);
+});

@@ -59,6 +59,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -115,9 +116,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "analyze_javascript_application";
-const isAbortedSignal = (
-  signal: AbortSignal | undefined,
-): signal is AbortSignal => signal?.aborted === true;
 const PROVIDER = "javascript-static-analysis";
 const MIB = 1024 * 1024;
 const STATIC_CHECKPOINT_RETENTION_EXPANSION = 6;
@@ -800,7 +798,7 @@ export class JavaScriptAnalysisWorker {
   > {
     this.#lastTransferMetrics = undefined;
     this.#lastGraphCharge = 0;
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });
@@ -832,7 +830,7 @@ export class JavaScriptAnalysisWorker {
     if (meta.bytes > decodeBytes) return undefined;
 
     const cached = await loadCached();
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });

@@ -46,7 +46,6 @@ type UbiEntry = ArtifactEntry & {
   readonly formatMetadata: UbiVolumeMetadata;
 };
 
-/** Inventory UBI volumes and reassemble them from their logical eraseblocks. */
 export class UbiImageArtifactReader implements ArtifactReader {
   readonly format = "ubi-image" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -243,7 +242,6 @@ function volumeStream(
       return;
     }
     const { stream, closed } = active;
-    // The inner stream settles its descriptor read even while delivery is paused.
     abortFailure = closed.then(() => {
       const physical = stream.errored;
       return physical === null || physical === cancelled()
@@ -309,7 +307,6 @@ const volumeFacts = (volume: UbiVolume) => ({
   extractable: volume.extractRefusal === null,
 });
 
-/** The returned entry, without the reader's private LEB mapping. */
 const publicEntry = ({ volume: _volume, ...entry }: UbiEntry): ArtifactEntry =>
   entry;
 

@@ -156,10 +156,6 @@ const PDB_READ_LIMIT = 4;
 const LIMITATION_CAP = 8;
 const LIMITATIONS_SUBJECT = "limitations";
 
-/**
- * Bound limitations to LIMITATION_CAP; the count of reports past it is a
- * coverage omission, so the report says how many more there were.
- */
 const boundedLimitations = (
   scan: Pick<ReleaseExposureScan, "omitted">,
   limitations: BoundedList<string>,
@@ -179,7 +175,6 @@ const boundedLimitations = (
   ],
 });
 
-/** Put `leading` limitations first, counting any this pushes past the cap. */
 const prependLimitations = (
   scan: ReleaseExposureScan,
   leading: readonly string[],
@@ -201,7 +196,6 @@ const SCAN_CANCELLED =
   "The member scan was cancelled. Members it did not reach are unknown.";
 const PE_MEMBER_NAME = /\.(?:dll|exe|sys)$/iu;
 const JAVASCRIPT_MEMBER_NAME = /\.(?:[cm]?[jt]s|[jt]sx)$/iu;
-/** Markup that `htmlArtifactReferences` reads for scripts. SVG can carry them too. */
 const SCRIPT_PAGE_NAME = /\.(?:html?|svg)$/iu;
 
 type NativeFormat = "elf" | "mach-o" | "mach-o-universal" | "pe";
@@ -211,22 +205,15 @@ type ReadMember = (budget: number) => Promise<MemberRead>;
 interface OpenContainer {
   readonly path: string;
   readonly reader: ArtifactReader;
-  /** An owned reader can still need to verify its carrier before listing or reading. */
   unverifiedSha256: string | undefined;
   listing: ContainerListing | null;
 }
 
 interface ContainerListing {
   readonly entries: readonly ArtifactEntry[];
-  /**
-   * Entries by container-relative logical path, in listing order. Inventory
-   * numbers same-path occurrences in that order, so an occurrence's duplicate
-   * ordinal selects its entry no matter which read path reaches it first.
-   */
   readonly byPath: ReadonlyMap<string, readonly ArtifactEntry[]>;
 }
 
-/** Read-only inventory and bounded member scan for one shipped artifact. */
 export class ReleaseExposureReader implements ReleaseExposurePort {
   readonly identity = RELEASE_EXPOSURE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -300,8 +287,6 @@ const scanDirectory = async (
         maximumEntries: MAX_RELEASE_EXPOSURE_INVENTORY_ENTRIES,
         maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
       },
-      // Signing an unpacked native module after packaging is routine. Record the
-      // contradiction instead of refusing the whole audit.
       integrity: "record-and-continue",
       resourceScope: context.resources,
       signal: context.signal,
@@ -387,10 +372,8 @@ const scanFile = async (
     );
   } catch (cause) {
     if (inventoryCompleted) throw cause;
-    // This inventory reads the selected artifact itself.
     rethrowReadFailure(cause, "container-identity");
     if (!rootAdmitted) {
-      // Selected-file admission, OS path, I/O, and file-size bounds must surface directly.
       if (
         !(cause instanceof ArtifactReaderFailure) ||
         cause.admission !== undefined ||
@@ -520,12 +503,10 @@ const consumeInventory = async (
   throw finalized.error;
 };
 
-/** What a failed scan can still assemble once it has somewhere to record facts. */
 interface ScanProgress {
   assemble?: () => ReleaseExposureScan;
 }
 
-/** Hand each package reader to the resource scope so a failed close keeps its path and can be retried. */
 const releaseContainers = async (
   containers: Map<string, OpenContainer>,
   resources: ArtifactResourceScope,
@@ -553,8 +534,6 @@ const scanOccurrences = async (
   const byId = new Map(
     occurrences.map((occurrence) => [occurrence.occurrence_id, occurrence]),
   );
-  // Inventory numbers same-path occurrences in listing order; keep that
-  // number as the occurrence's identity within its container.
   const ordinals = new Map<string, number>();
   const seenPaths = new Map<string, number>();
   for (const occurrence of occurrences) {
@@ -657,10 +636,6 @@ const scanOccurrences = async (
         );
       continue;
     }
-    // A nested package that inventory recognized but did not expand was
-    // never assessed, so its members leave coverage unknown. The nested
-    // package itself is still an unencrypted member of its parent that
-    // inventory already read, so it counts as a readable payload.
     if (
       packageKind !== null &&
       !parentsWithChildren.has(occurrence.occurrence_id)
@@ -864,15 +839,8 @@ interface ScanState {
   readable: number;
   unreadable: number;
   memberSamples: string[];
-  /** Companions identified by name. A later declaration does not change them. */
   companionPaths: Set<string>;
-  /**
-   * Maps read as non-JSON, by lookup identity, each with its reported spellings,
-   * which symlinks can make differ. A later map or script declaration
-   * retracts the guess.
-   */
   linkerMapGuesses: Map<string, Set<string>>;
-  /** Undecodable generic map occurrences remain uncertain until their exact role is declared. */
   uncertainLinkerMaps: Map<string, Map<string, Set<object>>>;
   skippedCompanions: number;
   pdbExamined: number;
@@ -887,48 +855,23 @@ interface ScanState {
   scannedText: number;
   skippedText: number;
   textBytes: number;
-  /** Bytes member reads produced, kept even when the read then failed. */
   memberBytesRead: number;
   embeddedProbes: number;
-  /** Member bytes spent probing packaged images for an embedded package. */
   packagedProbeBytes: number;
   unprobedImages: number;
   native: Map<string, NativeFormat>;
   nativeDigests: Map<string, string>;
   limitations: BoundedListCollector<string>;
   mapsRead: number;
-  /**
-   * Local targets of source-map declarations, whatever their file name, by
-   * lookup identity, each with the resolved spellings declarations wrote.
-   */
   mapTargets: Map<string, Set<string>>;
-  /**
-   * Map targets a member or sibling reached through a declared spelling. Any
-   * other spelling in the same lookup bucket is a distinct occurrence.
-   */
   claimedMapTargets: Set<string>;
-  /** Completion per source occurrence, indexed by exact resolved spelling. */
   examinedMembers: Map<string, Map<string, Set<MemberCompletion>>>;
-  /**
-   * Local script elements' targets whose names do not say JavaScript, by
-   * lookup identity, each with the resolved spellings pages wrote.
-   */
   scriptTargets: Map<string, Set<string>>;
-  /** Bytes of resolved path offered to `scriptTargets`, kept or refused. */
   scriptTargetBytes: number;
   mapTargetBytes: number;
-  /**
-   * A declared map or script target was refused by its allowance. A later
-   * `.map` may be that target, so it can no longer settle as a linker map.
-   */
   mapTargetsDiscarded: boolean;
   visitText: ReleaseExposureTextVisitor;
   readonly asarHeaderAdmission: AsarHeaderAdmission;
-  /**
-   * The selected path. An expanded package member reports its location
-   * relative to it, so lookups resolve that location here rather than
-   * against the process working directory.
-   */
   readonly anchor: string;
 }
 
@@ -994,15 +937,9 @@ interface MemberView {
   readonly logical: string;
   readonly format: string;
   readonly kind: string;
-  /**
-   * The package owner established `kind` from its own records. Inventory's
-   * path roles, such as `resource` for `payload.json`, are only name hints.
-   */
   readonly kindStated: boolean;
   readonly encrypted: boolean;
-  /** Full member size its owner declared, when one did. */
   readonly declaredSize: number | null;
-  /** Reported path. A package member names its host file. */
   readonly location: string;
   readonly packageFormat: PackageFormat | null;
   readonly read: ReadMember;
@@ -1019,15 +956,12 @@ const isCssMember = (member: MemberRole): boolean =>
 const isScriptPageMember = (member: MemberRole): boolean =>
   SCRIPT_PAGE_NAME.test(member.logical);
 
-/** A member whose scripts can declare a map the directive parser reads. */
 const holdsScripts = (member: MemberRole): boolean =>
   isJavaScriptMember(member) || isScriptPageMember(member);
 
-/** A member that can declare a map, whether or not the parser reads it. */
 const canDeclareMap = (member: MemberRole): boolean =>
   holdsScripts(member) || isCssMember(member);
 
-/** Bun loaders whose module contents a compiled executable ships as JavaScript. */
 const BUN_SCRIPT_LOADERS = new Set(["js", "jsx", "ts", "tsx"]);
 const DENO_SCRIPT_MEDIA_TYPES = new Set([
   "JavaScript",
@@ -1040,12 +974,6 @@ const DENO_SCRIPT_MEDIA_TYPES = new Set([
   "Tsx",
 ]);
 
-/**
- * The role a package reader states for its entry, or null when it states none.
- * A Bun sourcemap region is named `.bunmap`, a Bun module such as
- * `$bunfs/root/release` need not name a script, and a SEA entry's code path
- * need not either, so their names alone do not say what they are.
- */
 const ownerStatedKind = (
   metadata: ArtifactOccurrence["format_metadata"],
 ): string | null => {
@@ -1156,8 +1084,6 @@ const examineSelectedFile = async (
   }
   await examineMember(state, input, {
     logical: basename(input.path),
-    // A selected package executable keeps its native carrier here, so its
-    // name cannot route it as a linker map.
     format: nativeFormat ?? rootFormat,
     kind: "file",
     kindStated: false,
@@ -1187,11 +1113,6 @@ const examineSelectedFile = async (
   });
 };
 
-/**
- * Examine one file member for the checks it can affect.
- * A listed, unencrypted package member is readable even when a read allowance
- * skips it, because the allowance belongs to this audit and not to the format.
- */
 const examineMember = async (
   state: ScanState,
   context: ScanContext,
@@ -1212,8 +1133,6 @@ const examineMember = async (
       : source;
   completion.map = map;
   completion.script = !map && isJavaScriptMember(member);
-  // An owner's native format outranks anything the member's name suggests,
-  // for a packaged member and for a selected or listed native image alike.
   const native = asNativeFormat(member.format) !== null;
   if (member.encrypted) noteUnreadMember(state, member);
   else if (native) {
@@ -1258,7 +1177,6 @@ const noteUnreadMember = (state: ScanState, member: MemberView): void => {
   else noteUnreadBinary(state, member);
 };
 
-/** A package owner's explicit source-map role takes precedence over its name. */
 const memberMapReference = (member: MemberView): SourceMapReference =>
   member.kindStated && member.kind === "source-map"
     ? {
@@ -1312,9 +1230,6 @@ const examineMapMember = async (
   member: MemberView,
   context: ScanContext,
 ): Promise<boolean> => {
-  // A member a script names or an owner marks as a map is a JavaScript map
-  // whatever it is called. Only an undeclared `.map` may be a linker map.
-  // Another spelling of a declared target is undeclared until the scan ends.
   const undeclared =
     !(member.kindStated && member.kind === "source-map") &&
     member.logical.toLowerCase().endsWith(".map") &&
@@ -1338,8 +1253,6 @@ const examineMapMember = async (
   const header = read === null ? null : headerOfRead(read.loaded);
   if (undeclared && read !== null && header !== null && hasNodeShebang(header))
     return examineShebangMap(state, member, read.loaded, bytesReadBefore);
-  // A shebang whose program an unresolved variable names may run Node, so the
-  // member may be a script and is no linker-map evidence, as for a sibling.
   if (
     undeclared &&
     read !== null &&
@@ -1355,7 +1268,6 @@ const examineMapMember = async (
         read.loaded.bytes.length,
         decodeMemberText(read.loaded.bytes),
       );
-    // A read the allowance stopped leaves the text unchecked.
     else state.skippedText += 1;
     return true;
   }
@@ -1371,15 +1283,12 @@ const examineMapMember = async (
       { ...member, format: packaged },
       context,
     );
-  // A package member whose PE header is undecided may be native, so its `MZ`
-  // prefix is no evidence of a linker map.
   if (
     read !== null &&
     member.packageFormat !== null &&
     !member.kindStated &&
     noteUnresolvedPeRead(state, member, read.loaded)
   ) {
-    // Bytes read in full are still text, so their credential markers count.
     if (read.loaded.kind === "bytes")
       scanText(
         state,
@@ -1399,8 +1308,6 @@ const examineMapMember = async (
       loaded.bytes.length,
       decodeMemberText(loaded.bytes),
     );
-  // A package member's name is not its format, so one whose header was never
-  // read may be a native image or package, as on the text route.
   else if (
     header === null &&
     member.packageFormat !== null &&
@@ -1411,11 +1318,6 @@ const examineMapMember = async (
   return loaded?.kind !== "unread";
 };
 
-/**
- * An undeclared `.map` that starts with a Node shebang is a script, such as
- * `runner.map`, so it is not a linker map. Its completed map read keeps its
- * slot and its bytes are reused for the text and inline-map checks.
- */
 const examineShebangMap = (
   state: ScanState,
   member: MemberView,
@@ -1445,7 +1347,6 @@ const examineShebangMap = (
   return loaded.kind !== "unread";
 };
 
-/** The first bytes a read returned, or null when it returned none. */
 const headerOfRead = (loaded: MemberRead): Buffer | null =>
   loaded.kind === "bytes"
     ? loaded.bytes
@@ -1453,12 +1354,6 @@ const headerOfRead = (loaded: MemberRead): Buffer | null =>
       ? loaded.prefix
       : null;
 
-/**
- * Take a slot from the map count and return the bytes this read may use. The
- * read is what the count bounds, so it is charged before the file is opened:
- * an oversized or unreadable map spends its slot like a parsed one. With no
- * slot left, only the probe is read, which can still settle a linker map.
- */
 const chargeMapRead = (
   state: ScanState,
 ): { hasSlot: boolean; bytes: number } => {
@@ -1473,7 +1368,6 @@ interface MapRead {
   readonly loaded: MemberRead;
 }
 
-/** The bytes a map read may use, or null when no read is allowed. */
 const readMap = async (
   state: ScanState,
   map: SourceMapReference & Pick<MemberView, "read">,
@@ -1498,12 +1392,6 @@ const settleMapRead = (
   else noteUnreadMap(state, map, loaded.bytes);
 };
 
-/**
- * Settle a .map whose body was not parsed. A JavaScript name, JSON prefix,
- * or whitespace-only prefix keeps it a possible source map. Other prefixes
- * cannot parse as one, which is the same evidence that classifies a small
- * linker map.
- */
 const noteUnreadMap = (
   state: ScanState,
   map: SourceMapReference,
@@ -1538,7 +1426,6 @@ const readSourceMap = (
     noteUncertainLinkerMap(state, map);
 };
 
-/** Read map text already decoded by the member's owner, such as a UTF-16 script. */
 const readSourceMapText = (
   state: ScanState,
   map: SourceMapReference,
@@ -1563,8 +1450,6 @@ const readSourceMapText = (
     }
     return;
   }
-  // Linker maps share the suffix but are not JavaScript source maps.
-  // JSON-looking maps remain unresolved when decoding fails or hits a limit.
   if (
     map.kind === "possible-linker-map" &&
     !mayHaveSourceMapText(text) &&
@@ -1582,11 +1467,6 @@ const readSourceMapText = (
   state.unparsedMaps += 1;
 };
 
-/**
- * A script role says how a member is loaded, not what its bytes are. A `.map`
- * or script target whose text parses as a source map is read as one, so a
- * page that loads `main.map` as a script cannot hide the sources it ships.
- */
 const scriptHoldsMap = (
   state: ScanState,
   member: MemberView,
@@ -1601,10 +1481,6 @@ const scriptHoldsMap = (
   return isSourceMapJsonObject(text);
 };
 
-/**
- * Read a script member as the source map it holds, from the text that
- * recognized it, so a byte order mark decides the encoding for both reads.
- */
 const readScriptAsMap = (
   state: ScanState,
   member: MemberView,
@@ -1631,7 +1507,6 @@ const examineTextMember = async (
   member: MemberView,
   context: ScanContext,
 ): Promise<boolean> => {
-  // CSS can declare inline maps, but the directive parser only handles JavaScript.
   if (isCssMember(member)) state.skippedMaps += 1;
   const remaining = MAX_RELEASE_EXPOSURE_TEXT_BYTES - state.textBytes;
   if (remaining <= 0) {
@@ -1645,9 +1520,6 @@ const examineTextMember = async (
       );
     }
     state.skippedText += 1;
-    // A name is not a script's role: `runner.txt` may start with a Node
-    // shebang, and the header that would say so is past the allowance too, so
-    // any unread member that could hold a script leaves its maps unassessed.
     if (!isCssMember(member)) state.skippedMaps += 1;
     return true;
   }
@@ -1669,8 +1541,6 @@ const examineTextMember = async (
   }
   if (member.packageFormat !== null && !member.kindStated) {
     const pe = peHeaderOfRead(member, loaded);
-    // A complete text read beginning with MZ is not a PE claim without a
-    // signature. A complete malformed PE still leaves debug records unknown.
     if (loaded.kind === "over_allowance" || pe === "malformed")
       noteUnresolvedPe(state, member.location, pe, true);
   }
@@ -1682,11 +1552,6 @@ const examineTextMember = async (
   );
 };
 
-/**
- * A text member's name may not say it is a script: `runner.txt` can start
- * with a Node shebang. The bytes this read returned decide, so every route
- * into the text reader gives such a file its JavaScript role.
- */
 const scriptRoleOfRead = (
   member: MemberView,
   loaded: MemberRead,
@@ -1721,18 +1586,14 @@ const examineLoadedText = (
             member.logical,
             text.complete,
           );
-        // A page another page loads as a script still ships as a page.
         if (isScriptPageMember(member))
           examineHtmlScripts(state, member, text.text, text.complete);
         if (!text.complete && state.skippedMaps === skippedBefore)
           state.skippedMaps += 1;
       }
     } else if (!isCssMember(member) && nodeShebang(loaded.bytes) === undefined)
-      // A program named by an unresolved variable may be Node, so the
-      // member's maps stay unassessed rather than absent.
       state.skippedMaps += 1;
   } else {
-    // The allowance bounds the read, so a read that yielded no text still spends it.
     state.textBytes += state.memberBytesRead - bytesReadBefore;
     // A packaged member's name is not its format, so one whose header was
     // never read may be a native image or package, as an unread `.bin` may.
@@ -1754,36 +1615,15 @@ const examineLoadedText = (
   return loaded.kind !== "unread";
 };
 
-/**
- * Whether a header leaves a Node shebang undecided: none was read, it could
- * start one and ends before the shebang line does, or its program is named by
- * an environment variable.
- */
 const shebangUndecided = (header: Buffer | null): boolean =>
   header === null ||
   ("#!".startsWith(header.toString("latin1", 0, 2)) &&
     !header.includes(0x0a)) ||
   nodeShebang(header) === undefined;
 
-/**
- * A shebang that runs Node makes a file a script whatever it is called. The
- * path classifier cannot see this, so the first bytes read establish it.
- */
 const hasNodeShebang = (prefix: Buffer): boolean =>
   nodeShebang(prefix) === true;
 
-/**
- * Whether a shebang runs Node. An `env -S` program whose name comes from a
- * `${NAME}` the scan cannot resolve, such as `${NODE_BIN}`, may be Node, so
- * it is undefined rather than false.
- */
-/**
- * A name is not a format: a package member called `payload.json` or
- * `payload.js.map` can be a PE or an ASAR, and a script or map declaration
- * names whatever is at its target, and inventory's role for a member is a
- * guess from that name. The route's own read decides, so real text and maps
- * cost no further read. Only a kind the package owner stated is kept.
- */
 const packagedFormatOfRead = (
   state: ScanState,
   member: MemberView,
@@ -1808,11 +1648,6 @@ const packagedFormatOfRead = (
     : null;
 };
 
-/**
- * Recognize text from bounded content. A name such as `.env.production`,
- * `server.key`, or `credentials` is not a complete statement of what a file is.
- * Content that could not be probed leaves text coverage undecided.
- */
 const examineProbedText = async (
   state: ScanState,
   member: MemberView,
@@ -1827,12 +1662,8 @@ const examineProbedText = async (
         : null;
   if (prefix === null) {
     state.skippedText += 1;
-    // The header that would give a Node shebang its script role was never
-    // read, so the file's maps stay unassessed, as an unread `runner.js`'s do.
     state.skippedMaps += 1;
   } else if (hasNodeShebang(prefix)) {
-    // The probe already read the header, so the role holds even when the
-    // text allowance is spent before the text reader reads it again.
     member.completion.script = true;
     await examineTextMember(state, { ...member, kind: "javascript" }, context);
   } else if (
@@ -1842,10 +1673,6 @@ const examineProbedText = async (
     await examineTextMember(state, member, context);
 };
 
-/**
- * A script element's body declares maps as a script file does. Bodies past the
- * HTML owner's retained limit were not read, so each counts as a skipped map.
- */
 const examineHtmlScripts = (
   state: ScanState,
   member: MemberView,
@@ -1868,13 +1695,6 @@ const examineHtmlScripts = (
   state.skippedMaps += inlineScriptCount - inlineScripts.length;
 };
 
-/**
- * A script element loads its target whatever the file is called, and a remote
- * script is not shipped. Every local target is recorded so it is examined as a
- * script when it is reached, and one that is never reached, such as a sibling
- * of a selected file, stays unassessed rather than absent. A target that cannot
- * be placed on disk stays unassessed.
- */
 const noteScriptReference = (
   state: ScanState,
   member: MemberView,
@@ -1883,8 +1703,6 @@ const noteScriptReference = (
   complete: boolean,
 ): void => {
   const reference = htmlUrlText(scriptPath);
-  // Two separators enter the file host state independently of the base.
-  // Short forms such as file:script.js can still inherit the base directory.
   const hasFileAuthority = /^file:[/\\]{2}/iu.test(reference);
   const applicableBase = hasFileAuthority ? null : baseHref;
   if (
@@ -1909,12 +1727,6 @@ const noteScriptReference = (
   }
 };
 
-/**
- * A base href is copied into every target it resolves, so a page's paths can
- * outgrow its text many times over. A target past the allowance stays unassessed.
- * A target already read is not a linker map, whatever its first read guessed,
- * and its script was not examined, so its source-map coverage stays unknown.
- */
 const noteScriptTarget = (state: ScanState, location: string): void => {
   const target = memberLocationKey(state, location);
   const spellings = state.scriptTargets.get(target);
@@ -1930,10 +1742,6 @@ const noteScriptTarget = (state: ScanState, location: string): void => {
   else spellings.add(spelling);
 };
 
-/**
- * Whether a page loaded this exact location as a script. Another spelling in
- * the same lookup bucket is a distinct file that keeps its own role.
- */
 const isScriptTarget = (state: ScanState, location: string): boolean =>
   state.scriptTargets
     .get(memberLocationKey(state, location))
@@ -1964,8 +1772,6 @@ const examineInlineMaps = (
       continue;
     }
     try {
-      // Parse the full URL before removing the fragment so opaque path spaces
-      // before it are preserved. The serialized body still includes the query.
       const dataUrl = new URL(url);
       dataUrl.hash = "";
       const serialized = dataUrl.href;
@@ -1975,8 +1781,6 @@ const examineInlineMaps = (
         continue;
       }
       if (!complete) {
-        // Check the original body before URL serialization escapes replacement
-        // characters. MIME parameters and the fragment supply no map bytes.
         const raw = url.split("#", 1)[0] ?? "";
         if (raw.slice(raw.indexOf(",") + 1).includes("\ufffd")) {
           state.skippedMaps += 1;
@@ -1995,7 +1799,6 @@ const examineInlineMaps = (
         continue;
       }
       state.mapsRead += 1;
-      // An inline declaration is a JavaScript map even if its JSON is invalid.
       readSourceMap(
         state,
         { kind: "javascript-source-map", location: member.location },
@@ -2007,17 +1810,6 @@ const examineInlineMaps = (
   }
 };
 
-/**
- * A declaration names its map by location, not by file name. Every local
- * target is recorded so it is examined as a map when it is reached, and one
- * that is never reached, such as a sibling of a selected file, stays
- * unassessed rather than absent. A target already
- * examined as ordinary text was not assessed as a map, so coverage is unknown.
- * A `file:` URL names one absolute location rather than a path beside the
- * script, so even a `.map` target stays unassessed until that location is
- * reached. Other schemes name external references. A native absolute path
- * may contain a Windows drive colon.
- */
 const noteLocalMapReference = (
   state: ScanState,
   member: MemberView,
@@ -2052,18 +1844,10 @@ const noteLocalMapReference = (
   );
 };
 
-/**
- * A short URL is expanded by the declaring member's directory, so declared
- * paths can outgrow their text many times over. A target past the allowance
- * stays unassessed.
- */
 const noteMapTarget = (state: ScanState, location: string): void => {
   const target = memberLocationKey(state, location);
   const spellings = state.mapTargets.get(target);
   const spelling = anchoredLocation(state, location);
-  // A late declaration can identify an exact occurrence already examined as
-  // a linker-map candidate. Claim that identity before final target coverage
-  // considers other spellings in the normalized bucket.
   if (state.examinedMembers.get(target)?.has(spelling) === true)
     state.claimedMapTargets.add(target);
   // Retract once per exact declaration; repeating it must not consume peers
@@ -2079,10 +1863,6 @@ const noteMapTarget = (state: ScanState, location: string): void => {
   else spellings.add(spelling);
 };
 
-/**
- * Whether a declaration wrote this exact location. A lookup bucket alone
- * does not prove which of its occurrences a declaration means.
- */
 const claimMapTarget = (state: ScanState, location: string): boolean => {
   const key = memberLocationKey(state, location);
   if (
@@ -2093,22 +1873,12 @@ const claimMapTarget = (state: ScanState, location: string): boolean => {
   return true;
 };
 
-/**
- * Lookup identity for a member location. Inventory reports logical paths in
- * NFC, so a declared target spelled in another normalization form still
- * names the same member. The declared URL itself is left as written.
- */
 const memberLocationKey = (state: ScanState, location: string): string =>
   logicalPathNfc(anchoredLocation(state, location));
 
-/**
- * Where a member location lives. A disk location is already absolute; an
- * expanded package member's location is relative to the selected path.
- */
 const anchoredLocation = (state: ScanState, location: string): string =>
   resolve(state.anchor, location);
 
-/** Retract one source occurrence; a normalized lookup bucket is not identity. */
 const retractLinkerMapGuesses = (
   state: ScanState,
   location: string,
@@ -2125,23 +1895,18 @@ const retractLinkerMapGuesses = (
     if (paths.size === 0) state.linkerMapGuesses.delete(key);
     return 1;
   }
-  // A read can add an exact guess after an early declaration. Retract that
-  // guess first; an admitted missing spelling cannot identify a peer source.
   if (
     state.examinedMembers.get(key)?.has(spelling) === true &&
     (state.mapTargets.get(key)?.has(spelling) === true ||
       state.scriptTargets.get(key)?.has(spelling) === true)
   )
     return 0;
-  // Without an exact source spelling, normalization cannot prove which
-  // occurrence the declaration means. Keep companion coverage unresolved.
   state.skippedCompanions += paths.size;
   state.linkerMapGuesses.delete(key);
   return paths.size;
 };
 
 const noteLinkerMapGuess = (state: ScanState, location: string): void => {
-  // Once a map or script declaration was discarded, this map may be its target.
   if (state.mapTargetsDiscarded) {
     state.skippedMaps += 1;
     state.skippedCompanions += 1;
@@ -2152,7 +1917,6 @@ const noteLinkerMapGuess = (state: ScanState, location: string): void => {
   state.linkerMapGuesses.set(key, paths.add(location));
 };
 
-/** Retain each unresolved occurrence until declarations and all members are known. */
 const noteUncertainLinkerMap = (
   state: ScanState,
   map: SourceMapReference,
@@ -2166,11 +1930,6 @@ const noteUncertainLinkerMap = (
   state.uncertainLinkerMaps.set(key, paths);
 };
 
-/**
- * An owner's stated role or a declaration outranks the member's name, and an
- * inventory path role is only that name: a `.map` that an owner marks as
- * JavaScript or a page loads as a script is not a map.
- */
 const isDeclaredMap = (state: ScanState, member: MemberView): boolean => {
   if (member.kindStated && member.kind === "source-map") return true;
   const key = memberLocationKey(state, member.location);
@@ -2180,7 +1939,6 @@ const isDeclaredMap = (state: ScanState, member: MemberView): boolean => {
   return isSourceMap(member.logical, member.kind);
 };
 
-/** Keep normalized lookup separate from exact spelling and source occurrence. */
 const recordMemberCompletion = (
   state: ScanState,
   location: string,
@@ -2196,7 +1954,6 @@ const recordMemberCompletion = (
   state.examinedMembers.set(key, bucket);
 };
 
-/** A path reference is complete only when every exact matching source occurrence was examined in that role. */
 const completedTarget = (
   state: ScanState,
   location: string,
@@ -2204,8 +1961,6 @@ const completedTarget = (
 ): boolean => {
   const bucket = state.examinedMembers.get(memberLocationKey(state, location));
   const exact = bucket?.get(anchoredLocation(state, location));
-  // Inventory normalizes some package paths. Without an exact spelling,
-  // completion holds only if every candidate in that lookup bucket has it.
   const candidates =
     exact === undefined
       ? [...(bucket?.values() ?? [])].flatMap((members) => [...members])
@@ -2213,11 +1968,6 @@ const completedTarget = (
   return candidates.length > 0 && candidates.every((member) => member[role]);
 };
 
-/**
- * A declared map or script target that was never reached was not assessed.
- * When no declared spelling was reached, another spelling of the target may
- * be the declared map, so its linker-map guess is no companion evidence.
- */
 const noteUnreachedTargets = (state: ScanState): void => {
   for (const [target, spellings] of state.mapTargets) {
     const examined = [...spellings].every((spelling) =>
@@ -2263,11 +2013,6 @@ const scanText = (
   state.visitText(text.text, member.location);
 };
 
-/**
- * Probe a package member that is neither text nor a map. Only its header is
- * read unless the bytes declare a PE, so large binary members cost no budget
- * that a later source map or text member needs.
- */
 const examinePackagedBinary = async (
   state: ScanState,
   member: MemberView,
@@ -2275,7 +2020,6 @@ const examinePackagedBinary = async (
 ): Promise<boolean> => {
   const probe = await member.read(MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES);
   if (probe.kind === "unread") {
-    // `examineMember` counts this failed read.
     noteUnreadBinary(state, member, false);
     return false;
   }
@@ -2666,9 +2410,6 @@ const embeddedPackageFormat = async (
           pushLimitation(state, `${location}: ${limitation}`);
         return { kind: "unreadable" };
       }
-      // A negative probe clears member coverage, so it only stands for the
-      // image inventory hashed: a replacement is a changed member, not an
-      // image without a package.
       if (expectedSha256 !== undefined) {
         const digest = await hashStableRootArtifactHandle(
           filePath,
@@ -2695,10 +2436,6 @@ const embeddedPackageFormat = async (
   }
 };
 
-/**
- * The embedded-package probes read carrier offsets from a file, and a package
- * member has no file of its own, so its bytes stay on disk for the probe alone.
- */
 const embeddedPackageFormatOfBytes = async (
   bytes: Buffer,
   member: MemberView,
@@ -2729,7 +2466,6 @@ const embeddedPackageFormatOfBytes = async (
     } catch (cause) {
       settled = err(cause);
     }
-    // The directory holds the member's bytes, so a failed removal stays owned.
     const removal = await context.resources.release(owner);
     if (removal.kind === "failed")
       throw context.resources.cleanupFailure(
@@ -2750,11 +2486,6 @@ const embeddedPackageFormatOfBytes = async (
   }
 };
 
-/**
- * A packaged executable can carry its own package, whose members this scan does
- * not expand. Only an image the embedded-package owner cleared leaves member
- * coverage intact. All members share one file's byte allowance.
- */
 const probePackagedImage = async (
   state: ScanState,
   member: MemberView,
@@ -2844,7 +2575,6 @@ const scanUnexpandedContainer = async (
   format: PackageFormat,
   containers: Map<string, OpenContainer>,
   state: ScanState,
-  /** The occurrence's inventory digest, which every caller resolves through `shaOf`. */
   expectedSha256: string | undefined,
 ): Promise<void> => {
   let listing: ContainerListing;
@@ -2900,7 +2630,6 @@ const scanUnexpandedContainer = async (
   }
 };
 
-/** An unlisted package leaves every member-based check undecided. */
 const noteUnexaminedPackage = (state: ScanState): void => {
   state.unreadable += 1;
   state.coverageUnknown = true;
@@ -2916,13 +2645,6 @@ const noteNestedPackage = (
   pushLimitation(state, `Nested package ${location} was not expanded.`);
 };
 
-/**
- * The ASAR owner's signature test. A match does not establish a valid archive.
- * A probe that stops at the header admission, or runs out of a prefix read
- * before it decides, leaves the member undecided rather than not an ASAR: the
- * member may still carry a package nothing here reads, so coverage becomes
- * unknown while the member is examined as whatever else it may be.
- */
 const probeNestedAsar = (
   state: ScanState,
   location: string,
@@ -2987,9 +2709,6 @@ const readContainerMember = async (
     );
     if (bound !== undefined) {
       if (bound.entry.kind !== "file") return { kind: "unread" };
-      // The container digest binds packed members to the captured snapshot. An
-      // unpacked member is read from its companion on disk, so it is bound to
-      // the digest inventory recorded for that member instead.
       return await readEntryBytes(
         bound.reader,
         bound.entry,
@@ -3019,9 +2738,6 @@ const readContainerMember = async (
       ordinals.get(occurrence.occurrence_id) ?? 0
     ];
     if (entry === undefined || entry.kind !== "file") return { kind: "unread" };
-    // The container digest binds packed members to the captured snapshot. An
-    // unpacked member is read from its companion on disk, so it is bound to
-    // the digest inventory recorded for that member instead.
     return await readEntryBytes(
       container.reader,
       entry,
@@ -3136,10 +2852,6 @@ const readEntryBytes = async (
   return readStreamBounded(stream, budget, state, signal, expected);
 };
 
-/**
- * List the parent directory up to the sibling allowance. The stream stops at
- * the allowance, so a very large directory costs no more than the limit.
- */
 const listSiblings = async (
   directory: string,
   state: ScanState,
@@ -3205,11 +2917,8 @@ const scanSiblings = async (
     }
     if (!entry.name.toLowerCase().endsWith(".map")) continue;
     if (isJavaScriptSourceMapName(entry.name)) continue;
-    // A declared map stays a source map and a loaded script stays a script,
-    // and `noteUnreachedTargets` counts either one.
     if (claimMapTarget(state, sibling) || isScriptTarget(state, sibling))
       continue;
-    // A link is not followed, so a linker map it names stays unread, not absent.
     if (entry.isSymbolicLink()) {
       state.skippedCompanions += 1;
       continue;
@@ -3219,12 +2928,6 @@ const scanSiblings = async (
   }
 };
 
-/**
- * Siblings are in scope only for debug-companion discovery, so a sibling map
- * never reaches the selected artifact's source-map counts. Its read still
- * spends the same map count, or a directory of .map files would multiply the
- * byte allowance by the listing allowance.
- */
 const classifySiblingMap = async (
   sibling: string,
   state: ScanState,
@@ -3246,7 +2949,6 @@ const classifySiblingMap = async (
   const prefix = loaded.kind === "bytes" ? loaded.bytes : loaded.prefix;
   if (loaded.kind === "bytes" && hasSlot && parsesAsSourceMap(loaded.bytes))
     return;
-  // A native header outranks the name, as it does for a member.
   if (
     prefix !== null &&
     sniffNativeFormat(
@@ -3255,10 +2957,7 @@ const classifySiblingMap = async (
     ) !== null
   )
     return;
-  // A Node shebang names a script, as it does for a member's `.map`.
   if (prefix !== null && hasNodeShebang(prefix)) return;
-  // An undecided PE header may be native, so it is no linker-map evidence,
-  // nor is a shebang whose program an unresolved variable names.
   const pe =
     prefix === null
       ? "other"
@@ -3274,11 +2973,6 @@ const classifySiblingMap = async (
   else noteLinkerMapGuess(state, sibling);
 };
 
-/**
- * Readers do not follow links, so a map one names, or a map a script or page
- * it names could hold, stays unread, not absent. The link is one omission
- * however many declarations reach it.
- */
 const noteUnfollowedMapLink = (
   state: ScanState,
   kind: string,
@@ -3293,7 +2987,6 @@ const noteUnfollowedMapLink = (
     return;
   recordMemberCompletion(state, location, { map: true, script: true });
   state.skippedMaps += 1;
-  // A generic `.map` link may name a linker map, as an unread map may.
   if (isSourceMap(logical, "file") && !isJavaScriptSourceMapName(logical))
     state.skippedCompanions += 1;
 };

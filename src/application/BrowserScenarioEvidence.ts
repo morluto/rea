@@ -14,13 +14,11 @@ import {
 } from "../domain/evidence.js";
 import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** The own JSON capture and the facts admitted by its named output contract. */
 export interface BrowserScenarioEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserScenarioCapture;
 }
 
-/** Recorded parameters and their digest never contain redacted literal credentials. */
 const browserScenarioParameters = (
   scenario: BrowserScenario,
 ): EvidenceObservation["parameters"] => {
@@ -31,7 +29,6 @@ const browserScenarioParameters = (
   };
 };
 
-/** Create Evidence without retaining resolved scenario secret values. */
 export const createBrowserScenarioEvidence = (
   scenario: BrowserScenario,
   report: BrowserScenarioEvidenceReport,
