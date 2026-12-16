@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Speed up SQLite reply sizing for small rows while preserving the byte limit.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
