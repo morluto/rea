@@ -323,19 +323,23 @@ export const selectEvidenceRecords = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
-  const records: Evidence[] = [];
+  const selected = selectedFilters(filters);
+  const filtered = Object.keys(selected).length > 0;
   const bundle = recordSource(source, filters);
-  let matching = 0;
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
-    if (matching >= offset && records.length < limit) records.push(evidence);
-    matching += 1;
+  const records = filtered ? [] : bundle.records.slice(offset, offset + limit);
+  let matching = filtered ? 0 : bundle.records.length;
+  if (filtered) {
+    for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+      if (matching >= offset && records.length < limit) records.push(evidence);
+      matching += 1;
+    }
   }
   const missing = records.flatMap(({ evidence_links: links }) =>
     links.filter((link) => !bundle.hasEvidence(link)),
   );
   return {
     kind: "evidence-record-selection",
-    filters: selectedFilters(filters),
+    filters: selected,
     total_retained_records: bundle.total,
     matching_records: matching,
     offset,
