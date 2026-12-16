@@ -45,13 +45,6 @@ export type RomfsReaderLimitOverrides = Partial<
   >
 >;
 
-/**
- * Inventory and extract Linux romfs (`-rom1fs-`) filesystem images offline.
- * Superblock and per-header word-sum checksums are verified, directories are
- * walked with cycle and depth bounds, symlinks retain stored targets without
- * following them, special nodes are reported as omissions, and regular files
- * are served as carrier byte ranges.
- */
 export class RomfsArtifactReader extends PositionalArtifactReader<
   RomfsMetadata,
   RomfsReaderEntry
@@ -131,11 +124,6 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     this.#truncatedEntries.clear();
     const entries: RomfsReaderEntry[] = [];
     const limitations = [...image.limitations];
-    // A walk stopped by a parser bound publishes its established prefix and
-    // then reports the bound. A malformed pointer stays a limitation with
-    // unknown coverage, so its reason is not relabelled as a limit; but when
-    // hardlink target resolution then spent the path budget, that budget is
-    // the effective limit and is reported as the terminal failure.
     let terminalFailure =
       image.stoppedBy?.failure.kind === "limit"
         ? asReaderFailure(mapRomfsFailure(image.stoppedBy, signal))
@@ -154,8 +142,6 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
               "romfs file data extends past available image bytes.",
           );
         } else if (item.size !== null && !declaredBytes.tryCharge(item.size)) {
-          // Report the whole image's need so a retry at that value admits it;
-          // an incomplete walk leaves the complete need unknown.
           terminalFailure = artifactReaderLimitFailure(
             "artifact_limits.expanded_bytes",
             declaredBytes.maximum,

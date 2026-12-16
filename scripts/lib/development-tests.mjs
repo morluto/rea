@@ -1,6 +1,5 @@
 import { SOURCE_TEST_PROJECTS, projectForTest } from "./test-projects.mjs";
 
-/** Parse explicit test paths and an optional branch-comparison base. */
 export const parseDevelopmentTestRequest = (mode, arguments_) => {
   if (!["local", "changed", "focused"].includes(mode))
     throw new Error("Expected local, changed, or focused test mode");
@@ -35,8 +34,6 @@ export const parseDevelopmentTestRequest = (mode, arguments_) => {
   return { mode, paths: [...new Set(paths)], base, dryRun };
 };
 
-// Test-only outputs are declared beside the test planner rather than becoming
-// runtime or typecheck prerequisites. Add a consumer here when it reads one.
 const artifactConsumers = {
   "artifacts:skills": [
     "tests/boundary/cli/guidanceCli.test.ts",
@@ -52,7 +49,6 @@ const artifactConsumers = {
   ],
 };
 
-/** Plan source feedback or explicit tests with their runtime/artifact prerequisites. */
 export const developmentTestPlan = (
   request,
   baseCommit,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -148,7 +149,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-elf-notes-storage-cli-");
     const path = join(root, "aliased.o");
     const bytes = compressedElfNoteSectionFixture(64, true, "both");
-    // The program starts inside the compressed section and ends beyond it.
     bytes.writeBigUInt64LE(bytes.readBigUInt64LE(64 + 8) + 4n, 64 + 8);
     await writeFile(path, bytes);
     const result = await cli.run({
@@ -164,7 +164,7 @@ cliTest(
 );
 
 cliTest(
-  "reports valid extended numbering as unsupported without mutation",
+  "reads notes from valid extended numbering without mutation",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-elf-notes-extended-cli-");
     const path = join(root, "extended-count.elf");
@@ -173,10 +173,19 @@ cliTest(
     const result = await cli.run({
       arguments: ["inspect-elf-notes", path, "--json"],
     });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      message: expect.stringMatching(/extended.*number/iu),
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = toolContract("inspect_elf_notes").outputSchema.parse(
+      result.json,
+    );
+    expect(evidence.normalized_result).toMatchObject({
+      artifact: {
+        path,
+        bytes: before.length,
+        sha256: createHash("sha256").update(before).digest("hex"),
+      },
+      tables: [{ kind: "section", name: ".note.gnu.build-id" }],
+      entries: [{ gnu: { build_id_hex: "12345678" } }],
+      coverage: { status: "complete" },
     });
     expect((await readFile(path)).equals(before)).toBe(true);
   },

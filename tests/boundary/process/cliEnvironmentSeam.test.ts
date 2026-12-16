@@ -60,11 +60,12 @@ describe("the CLI takes its environment as an input", () => {
   });
 
   it("reports session status from a supplied environment", async () => {
-    // An invalid configuration must surface through the caller's supplied
-    // environment rather than whatever the process happens to carry.
     const result = await createDirectAnalysis({
       REA_LOG_LEVEL: "not-a-level",
     }).runSessionStatus();
-    expect(result).toMatchObject({ error: expect.anything() });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { error: expect.anything() },
+    });
   });
 });

@@ -7,7 +7,6 @@ import { historicalHar } from "../../fixtures/historicalHar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** A HAR whose entries copy the fixture entry with each request URL. */
 const harWithRequestUrls = (urls: readonly string[]) => {
   const har = historicalHar();
   const [entry] = har.log.entries;

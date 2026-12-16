@@ -82,7 +82,6 @@ const intervalIndexCache = new WeakMap<
   CachedSvdIndex
 >();
 
-/** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
 const parseBigUint = (
   text: string | null,
   maxAllowed: bigint = MAX_UINT64,
@@ -192,7 +191,6 @@ const buildSvdIntervalIndex = (
   return built;
 };
 
-/** Parse CMSIS-SVD `<peripheral>` base addresses, `<addressBlock>` intervals, and `<register>` offsets under bounded XML budgets. */
 export const parseSvdPeripheralMap = (
   svdXml: string,
   options?: SvdParseOptions,
@@ -340,7 +338,6 @@ export const parseSvdPeripheralMap = (
 
   const resolvedByName = new Map<string, ResolvedLayout>();
 
-  // Iteratively resolve derivedFrom chains so child-first chains never recurse on the JS stack.
   const resolvePeripheralIteratively = (
     start: RawPeripheral,
   ): Result<ResolvedLayout, SvdPeripheralParseError> => {
@@ -452,7 +449,6 @@ export const parseSvdPeripheralMap = (
                   : DEFAULT_UNDECLARED_SPAN,
             },
           ];
-    // Charge inherited or default interval expansion before allocating index entries.
     if (raw.ownAddressBlocks === null && effectiveBlocks.length > 0) {
       const intervalErr = chargeExpandedChars(
         effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
@@ -492,7 +488,6 @@ export type SvdAddressMatch =
       readonly registerName: null;
     };
 
-/** Resolve `address` to a CMSIS-SVD peripheral `<addressBlock>` and exact register offset using an augmented interval index. */
 export const matchSvdAddress = (
   peripherals: readonly SvdPeripheralBlock[],
   address: bigint,

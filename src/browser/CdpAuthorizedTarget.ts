@@ -5,7 +5,6 @@ import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
 
-/** Select one page target and derive its origin scope before opening a CDP session. */
 export const authorizeCdpTarget = (
   discovery: CdpEndpointDiscovery,
   input: {
@@ -47,7 +46,6 @@ export const authorizeCdpTarget = (
           ? `Target ${input.target_id} must be an HTTP(S) page in the selected origin scope or a file: page at an allowed path.`
           : `Target ${input.target_id} must be an HTTP(S) page in the selected origin scope.`,
     });
-  // Allowed files share the origin set as path-bearing scope keys.
   const origins =
     input.allowed_origins.length > 0
       ? input.allowed_origins

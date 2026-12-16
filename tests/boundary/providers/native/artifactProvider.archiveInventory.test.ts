@@ -67,13 +67,11 @@ describe("artifact archive inventory", () => {
     expect(inspectionEvidence.evidence_links).toEqual(
       inspection.evidence_links,
     );
-    // The graph is delivered once, in the nested inventory Evidence.
     expect(
       artifactInventoryResultSchema.parse(
         inspection.substeps[0]?.evidence.normalized_result,
       ).occurrences,
     ).toHaveLength(3);
-    // Occurrences name every logical path; neither Evidence repeats them.
     expect(inspectionEvidence.locations).toEqual([]);
     expect(inspection.substeps[0]?.evidence.locations).toEqual([]);
     expect(inspection.observations.map(({ kind }) => kind)).toEqual([
@@ -152,10 +150,6 @@ describe("artifact archive inventory", () => {
 });
 
 describe("ASAR inventory coverage", () => {
-  /**
-   * Electron packs members back to back after the header, so bytes no packed
-   * member covers are not exposed and leave coverage unknown.
-   */
   it("accounts for every ASAR byte after the header", async () => {
     const root = await createTestTempDirectory("rea-asar-coverage-");
     const source = join(root, "source");

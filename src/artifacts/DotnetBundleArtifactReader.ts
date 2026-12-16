@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
@@ -33,7 +34,6 @@ import {
 } from "./dotnet/DotnetBundle.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
-/** Stable, range-streamed .NET bundle reader; extraction paths remain owned by SafeOutputTree. */
 export class DotnetBundleArtifactReader implements ArtifactReader {
   readonly format = "dotnet-bundle" as const;
   readonly #source: ArtifactFileSource;
@@ -61,7 +61,6 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     this.#source = new ArtifactFileSource(path, ".NET bundle", source);
   }
 
-  /** Bind extraction to the whole host that produced its inventory snapshot. */
   async prepareContainer(
     expectedSha256: string,
     signal?: AbortSignal,
@@ -185,11 +184,9 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
         decodedStream = decoded;
         input.on("error", onFailure);
         if (decoded !== input) decoded.on("error", onFailure);
-        // The descriptor owner observes abort first and retains in-flight I/O
-        // failures, even while this iterator is suspended at a yield.
         subscription?.[Symbol.dispose]();
         subscription = signal && addAbortListener(signal, onAbort);
-        if (signal?.aborted) onAbort();
+        if (isAborted(signal)) onAbort();
       };
       const stream = Readable.from(
         this.#readMember(
@@ -230,7 +227,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
           decodedStream?.removeListener("error", onFailure);
       });
       subscription = signal && addAbortListener(signal, onAbort);
-      if (signal?.aborted) onAbort();
+      if (isAborted(signal)) onAbort();
       return stream;
     });
   }
@@ -288,7 +285,6 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     lifecycle.source(input, decoded);
     const pumping =
       inflater === undefined ? undefined : pipeline(input, inflater);
-    // Observe early pipeline rejections while the output iterator is still reading.
     void pumping?.catch(() => undefined);
     let bytes = 0;
     try {
@@ -304,17 +300,12 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
             );
           yield chunk;
         } catch (cause) {
-          // Iterator cleanup can emit AbortError. Retain the failure that
-          // caused this body to exit, including the caller's cancellation.
           lifecycle.failure(cause);
           throw cause;
         }
       }
-      // Final source validation owns its in-flight I/O before late cancellation.
       lifecycle.finalizing();
       await pumping;
-      // Re-verify the source first: a file that changed during the read is a
-      // changed file, not a member that disagrees with its declaration.
       await this.#source.readSelectedPath(signal);
       abortIfNeeded(signal);
       if (

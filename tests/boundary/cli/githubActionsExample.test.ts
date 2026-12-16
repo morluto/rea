@@ -16,8 +16,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// The example pins the released version this checkout describes, so a release
-// bump fails here until the example is updated.
 const packageVersion = z
   .object({ version: z.string().min(1) })
   .parse(
@@ -25,7 +23,6 @@ const packageVersion = z
       await readFile(new URL("../../../package.json", import.meta.url), "utf8"),
     ),
   ).version;
-// The example's runner uses the toolchain this checkout pins.
 const pinnedNode = (
   await readFile(new URL("../../../.nvmrc", import.meta.url), "utf8")
 ).trim();
@@ -124,7 +121,6 @@ it("links to the workflow asset outside the documentation site's base", async ()
     );
 });
 
-// This example explicitly targets an Ubuntu/Bash runner, not Windows shells.
 describe.skipIf(process.platform === "win32")(
   "GitHub Actions example with the compiled CLI",
   () => {
@@ -152,7 +148,6 @@ describe.skipIf(process.platform === "win32")(
           for (const directory of [workspace, runner, home, bin])
             await mkdir(directory);
           await writeFile(outputs, "");
-          // Use the real executable, not a stub that invents a successful report.
           await symlink(resolve("scripts/rea.mjs"), join(bin, "rea"));
           const env = {
             PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(

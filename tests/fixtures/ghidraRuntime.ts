@@ -6,13 +6,11 @@ import { PrivateRuntimeRoot } from "../../src/process/PrivateRuntimeRoot.js";
 import type { ProcessCleanupResult } from "../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../src/process/ProviderProcess.js";
 
-/** Allocate the same private runtime boundary used by the real Ghidra client. */
 export const createGhidraTestRuntime = (
   parent: string,
 ): Promise<PrivateRuntimeRoot> =>
   PrivateRuntimeRoot.create({ parent, prefix: "rea-ghidra-test-" });
 
-/** Publish a closed endpoint file with the provider child's actual file owner. */
 export const publishGhidraTestEndpoint = async (
   runtime: PrivateRuntimeRoot,
   content: string,

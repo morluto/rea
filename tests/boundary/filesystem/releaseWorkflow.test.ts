@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -81,6 +81,20 @@ const releaseStepCommand = (
         ?.run,
     );
 
+function stepEnvironment(
+  step: z.infer<typeof stepSchema>,
+  context: Record<string, unknown>,
+) {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, raw] of Object.entries(step.env ?? {})) {
+    const value = z.string().parse(raw);
+    env[key] = value.startsWith("${{")
+      ? z.string().parse(conditionValue(value, context))
+      : value;
+  }
+  return env;
+}
+
 it("validates the proposed PR head before generating and checking release docs", async () => {
   const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
   const named = (name: string) => {
@@ -134,7 +148,6 @@ it("validates the proposed PR head before generating and checking release docs",
   for (const step of sequence)
     expect(step["continue-on-error"] ?? false, step.name).toBe(false);
 
-  // Also isolate the phase guard with a PR output that publish normally lacks.
   for (const [phase, created, success] of [
     ["prepare", "true", true],
     ["prepare", "false", true],
@@ -161,6 +174,67 @@ it("validates the proposed PR head before generating and checking release docs",
   }
 });
 
+async function releaseNodeArgs(
+  step: z.infer<typeof stepSchema>,
+  env: NodeJS.ProcessEnv,
+) {
+  const mock = `
+    PATH=/dev/null
+    exec 3>&1 >/dev/null
+    node() { printf '%s\\0' "$@" >&3; return "$fixture_exit"; }
+  `;
+  const command = z.string().parse(step.run);
+  const run = (exit: number) =>
+    execFileAsync("bash", ["-e", "-o", "pipefail", "-c", mock + command], {
+      env: { ...env, fixture_exit: String(exit) },
+    });
+  const { stdout } = await run(0);
+  await expect(run(17), step.name).rejects.toMatchObject({ code: 17, stdout });
+  return stdout.split("\0").slice(0, -1);
+}
+
+async function expectProposal(
+  step: z.infer<typeof stepSchema> | undefined,
+  branch: string,
+) {
+  if (!step) throw new Error("Missing release proposal step");
+  expect(step["continue-on-error"] ?? false).toBe(false);
+  const push = branch === "main";
+  const sha = "1".repeat(40);
+  const source = push ? sha : "2".repeat(40);
+  const environment = (token: string) =>
+    stepEnvironment(step, {
+      github: { sha },
+      inputs: push ? {} : { phase: "prepare", release_branch: branch },
+      steps: push ? {} : { branch: { outputs: { sha: source } } },
+      secrets: {
+        RELEASE_PLEASE_TOKEN: token,
+        GITHUB_TOKEN: "fixture-built-in",
+      },
+    });
+  const env = environment("");
+  expect(env.GH_TOKEN).toBe("fixture-built-in");
+  expect(environment("fixture-custom").GH_TOKEN).toBe("fixture-custom");
+  expect(env.SOURCE_SHA).toBe(source);
+  if (process.platform === "win32") return;
+  const [script, ...args] = await releaseNodeArgs(step, {
+    GITHUB_SHA: sha,
+    ...env,
+  });
+  expect(script).toBe("scripts/release-proposal.mjs");
+  const { values } = parseArgs({
+    args,
+    options: {
+      "target-branch": { type: "string" },
+      "source-sha": { type: "string" },
+    },
+  });
+  expect(values).toEqual({
+    "target-branch": branch,
+    "source-sha": source,
+  });
+}
+
 it("keeps main pushes proposal-only and gates merged-release automation", async () => {
   const workflow = await readReleaseWorkflow();
   expect(workflow.on.push).toEqual({ branches: ["main"] });
@@ -172,7 +246,7 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   expect(proposal.if).toBe(
     "github.event_name == 'push' && github.repository == 'morluto/rea'",
   );
-  const controllerIndex = proposal.steps.findIndex((step) =>
+  const controller = proposal.steps.find((step) =>
     step.run?.includes("scripts/release-proposal.mjs"),
   );
   const editorialIndex = proposal.steps.indexOf(editorialStep(proposal));
@@ -182,13 +256,7 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
         index,
       );
   }
-  const controller = proposal.steps[controllerIndex];
-  expect(controller?.env?.GH_TOKEN).toBe(
-    "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
-  );
-  expect(controller?.run).toContain("--target-branch main");
-  expect(controller?.run).toContain('--source-sha "$SOURCE_SHA"');
-  expect(controller?.env?.SOURCE_SHA).toBe("${{ github.sha }}");
+  await expectProposal(controller, "main");
   expect(controller?.if).toBe("steps.editorial.outputs.frozen != 'true'");
   expect(
     proposal.steps.some((step) =>
@@ -239,7 +307,6 @@ it("gates release validation and manual dispatch by event", async () => {
       [],
     ],
     ["pull_request", true, repository, `topic/${release}`, []],
-    // Keep an otherwise eligible PR to isolate the event-name check.
     ["pull_request_target", true, repository, release, []],
   ] as const) {
     const pull_request = { merged, head: { repo: { full_name }, ref } };
@@ -465,10 +532,7 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
   });
   const steps = workflow.jobs["release-please"].steps;
   const proposal = steps.find((step) => step.id === "proposal");
-  expect(proposal?.run).toContain("scripts/release-proposal.mjs");
-  expect(proposal?.run).toContain('--target-branch "$RELEASE_BRANCH"');
-  expect(proposal?.env?.SOURCE_SHA).toBe("${{ steps.branch.outputs.sha }}");
-  expect(proposal?.run).toContain('--source-sha "$SOURCE_SHA"');
+  await expectProposal(proposal, "release/5.0.0");
 });
 
 it.skipIf(process.platform === "win32").each([
@@ -523,13 +587,8 @@ printf '%s\\n' '${tip}'
         GITHUB_REPOSITORY: "fixture/rea",
         GITHUB_SHA: dispatchSha,
         GITHUB_OUTPUT: output,
+        ...stepEnvironment(step, context),
       };
-      for (const [key, raw] of Object.entries(step.env ?? {})) {
-        const value = z.string().parse(raw);
-        env[key] = value.startsWith("${{")
-          ? z.string().parse(conditionValue(value, context))
-          : value;
-      }
       const result = execFileAsync(
         "bash",
         ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
@@ -613,17 +672,8 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
     run: "node scripts/ci/release-attempt.mjs publish",
     env: { RELEASE_BRANCH: "${{ inputs.release_branch }}" },
   });
-  const authorizationNotes = authorization.steps.find((step) =>
-    step.run?.includes("release-notes.mjs publication"),
-  );
-  expect(authorizationNotes?.env?.RELEASE_TARGET_BRANCH).toBe(
-    releaseActions[0]?.step.with?.["target-branch"],
-  );
-  expect(authorizationNotes?.run).toContain(
-    '--target-branch "$RELEASE_TARGET_BRANCH"',
-  );
   const notesIndex = tag.steps.findIndex((step) =>
-    step.run?.includes("release-notes.mjs publication"),
+    step.run?.includes("release-notes.mjs"),
   );
   const tagIndex = tag.steps.findIndex((step) => step.id === "release");
   const inspectIndex = tag.steps.findIndex((step) =>
@@ -639,14 +689,6 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
   expect(notesIndex).toBeLessThan(tagIndex);
   expect(tag.steps.at(-1)?.run).toContain(
     "node scripts/ci/release-attempt.mjs verify-github",
-  );
-  expect(tag.steps[notesIndex]?.run).toContain('--source "$GITHUB_SHA"');
-  expect(tag.steps[notesIndex]?.run).toContain('--pr "$RELEASE_PR"');
-  expect(tag.steps[notesIndex]?.run).toContain(
-    '--target-branch "$RELEASE_TARGET_BRANCH"',
-  );
-  expect(tag.steps[notesIndex]?.env?.RELEASE_TARGET_BRANCH).toBe(
-    tag.steps[tagIndex]?.with?.["target-branch"],
   );
   expect(publish.needs).toBe("authorize-npm");
   expect(workflow.jobs["verify-npm"].needs).toBe("publish");
@@ -675,6 +717,68 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
     '--registry=https://registry.npmjs.org --access=public --tag="$NPM_RELEASE_TAG"',
   );
 });
+
+it.each([
+  { branch: "main", pr: "1399" },
+  { branch: "release/5.0.0", pr: "" },
+])(
+  "checks the reviewed notes before npm authorization and GitHub release on $branch",
+  async ({ branch, pr }) => {
+    const { jobs } = await readReleaseWorkflow();
+    const repository = "fixture/rea";
+    const source = "a".repeat(40);
+    const context = {
+      github: {
+        repository,
+        sha: source,
+        event: { pull_request: { number: pr } },
+      },
+      inputs: { release_branch: pr ? "" : branch },
+      secrets: { GITHUB_TOKEN: "fixture" },
+    };
+    for (const id of ["authorize-npm", "tag-release"] as const) {
+      const notes = jobs[id].steps.find((step) =>
+        step.run?.includes("release-notes.mjs"),
+      );
+      if (!notes) throw new Error(`Missing notes validation in ${id}`);
+      const enabled = (published: boolean) =>
+        stepConditionValue(notes.if ?? "true", {
+          ...context,
+          steps:
+            id === "tag-release"
+              ? { github: { outputs: { published: String(published) } } }
+              : {},
+        });
+      expect(enabled(false), id).toBe(true);
+      if (id === "tag-release") expect(enabled(true), id).toBe(false);
+      expect(notes["continue-on-error"] ?? false, id).toBe(false);
+      const env = stepEnvironment(notes, context);
+      expect(env.RELEASE_TARGET_BRANCH, id).toBe(branch);
+      if (process.platform === "win32") continue;
+
+      const args = parseArgs({
+        args: await releaseNodeArgs(notes, { GITHUB_SHA: source, ...env }),
+        allowPositionals: true,
+        options: {
+          repository: { type: "string" },
+          source: { type: "string" },
+          "target-branch": { type: "string" },
+          pr: { type: "string" },
+        },
+      });
+      expect(args.positionals, id).toEqual([
+        "scripts/release-notes.mjs",
+        "publication",
+      ]);
+      expect(args.values, id).toEqual({
+        repository,
+        source,
+        "target-branch": branch,
+        ...(pr ? { pr } : {}),
+      });
+    }
+  },
+);
 
 const releaseChain = [
   "qualification",
@@ -739,7 +843,6 @@ it.each([
       const expression = (job.if ?? "success()")
         .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/u, "$1")
         .replace(/needs\.([\w-]+)/gu, 'needs["$1"]');
-      // A condition without a status check also requires successful ancestry.
       const condition = /\b(?:always|cancelled|failure|success)\(/u.test(
         expression,
       )
@@ -775,8 +878,6 @@ it.each([
         results.set(id, "skipped");
         continue;
       }
-      // Isolate each prerequisite on the two complete routes. Otherwise a
-      // skipped rehearsal can mask a missing qualification check in authorize-npm.
       if (scenario.stop === undefined) {
         expect(enabled(true), `${id} after cancellation`).toBe(false);
         const passed = dependencies.filter(
@@ -949,8 +1050,6 @@ it("routes website and documentation checks independently through the central PR
   }
 });
 
-// The rehearsal executes the retained archive on a new read-only runner; the
-// process boundary suite exercises its real installation and protocol checks.
 it("rehearses the qualified archive before npm authority and retains registry verification", async () => {
   const workflow = await readReleaseWorkflow();
   const rehearsal = workflow.jobs.rehearsal;

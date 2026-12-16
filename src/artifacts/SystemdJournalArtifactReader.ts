@@ -22,21 +22,11 @@ import {
 import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * A journal file is its own content: entries and fields describe the source
- * system, not members inside the file, so header facts are attached to the
- * root occurrence.
- */
 export class SystemdJournalArtifactReader extends RootObservationArtifactReader {
   readonly format = "systemd-journal" as const;
-  /** First object header the inventory window retains. */
   readonly #objectHeaderStart: number;
   readonly #pageSha256: string | undefined;
 
-  /**
-   * `objectHeaderStart` selects the object-header window; a page of the
-   * `format_record_headers` view reads from the page's offset.
-   */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -55,8 +45,6 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
     await this.prepareEntries(signal);
-    // A journal declares no members, so the root occurrence is the whole
-    // inventory; the coverage callback reports what its parse did not establish.
     options?.onCoverage?.(readerCoverageFromLimitations(this.limitations));
   }
 
@@ -89,7 +77,6 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
       }
     };
     const parserFailure = async (cause: RegionDecodeFailure) => {
-      // A changing file must surface as an identity failure, not parse damage.
       await this.source.read(signal);
       return this.#failure(
         cause,
@@ -97,7 +84,6 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
       );
     };
     if (this.#pageSha256 !== undefined) {
-      // Compare the complete digest before exposing any rows or parse failure.
       await this.source.bindSha256(this.#pageSha256, signal, write);
     } else if (initial.size > 0) {
       for await (const chunk of readArtifactFileChunks(
@@ -121,8 +107,6 @@ export class SystemdJournalArtifactReader extends RootObservationArtifactReader 
     failure: RegionDecodeFailure,
     signatureSeen: boolean,
   ): ArtifactReaderFailure {
-    // A recognized journal with a short structure is truncated. An unknown
-    // signature is malformed, and a known unsupported layout is unsupported.
     const cause =
       failure.kind === "unsupported"
         ? unsupportedInput("systemd-journal", failure.message, {
