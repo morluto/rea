@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Read TAR dialect signatures and checksums directly from header bytes.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -814,6 +812,8 @@
 - Report partial Debian package coverage when non-zero bytes follow the control or data tar end marker, and preserve that limitation if a later member fails to parse. [#19322](https://github.com/morluto/rea/pull/19322). Thanks @PCTEJA.
 
 - Report invalid numeric padding in Unix ar member sizes, including Debian packages. Leave optional numeric fields with invalid padding unknown. [#20084](https://github.com/morluto/rea/pull/20084). Thanks @xu91102.
+
+- Read TAR dialect signatures and checksums directly from header bytes.
 
 - Batch nearby header reads when inventorying uncompressed tar archives and keep large payload skips positional. [#19585](https://github.com/morluto/rea/pull/19585).
 
