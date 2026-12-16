@@ -8,16 +8,10 @@ import {
 import { artifactSummaryView } from "./analysisViewBase.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/**
- * Serialized bytes each count list may use. Named types and languages are
- * caller bytes, so a list is bounded; the two lists together stay within half
- * the default 32 KiB agent result budget.
- */
 const COUNT_LIST_BYTES = 8 * 1024;
 
 const count = z.int().nonnegative();
 
-/** A resource identity without its file location: a numeric ID or exact UTF-16 name. */
 const identitySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("id"), id: count }),
   z.strictObject({
@@ -35,7 +29,6 @@ const countList = <Row extends z.ZodType>(row: Row, description: string) =>
       `${description} in first-seen resource order, within ${String(COUNT_LIST_BYTES)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
     );
 
-/** Image identity, coverage and counts; directory, resource and icon rows stay in the parent. */
 export const peResourcesSummarySchema = peResourcesSchema
   .pick({
     artifact: true,
@@ -68,7 +61,6 @@ const summaryIdentity = (identity: PeResourceIdentity): Identity =>
         utf16le_hex: identity.utf16le_hex,
       };
 
-/** Count resources per identity; names are keyed by their exact UTF-16 bytes. */
 const countBy = <Key extends "type" | "language">(
   resources: PeResources["resources"],
   key: Key,
@@ -89,7 +81,6 @@ const countBy = <Key extends "type" | "language">(
   return byteBoundedList([...counts.values()], COUNT_LIST_BYTES);
 };
 
-/** Summarize retained PE resource facts without reopening the image. */
 export const projectPeResourcesView = createSummaryReportProjector(
   peResourcesSchema,
   "PE resource Evidence supports the summary view.",

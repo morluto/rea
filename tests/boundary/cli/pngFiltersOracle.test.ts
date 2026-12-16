@@ -22,7 +22,6 @@ const corpus = JSON.parse(
   }[];
 };
 
-// Both channel layouts must remain covered independently of fixture contents.
 expect(corpus.vectors.map(({ mode }) => mode).sort()).toEqual(["RGB", "RGBA"]);
 
 for (const vector of corpus.vectors) {
@@ -82,6 +81,9 @@ for (const vector of corpus.vectors) {
               before: artifacts[0]!,
               after: artifacts[index]!,
               channel_threshold: 0,
+              region_cell_pixels: 16,
+              max_regions: 32,
+              include_diff_image: false,
             }),
           },
           normalized_result: {

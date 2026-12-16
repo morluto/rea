@@ -56,8 +56,6 @@ it.each([
       record,
       createToolResultDelivery(10 * 1024),
     );
-    // Recovery admission has the default headroom unless denied; only the
-    // ledger has none.
     const session = recordsWorkflowSession(new InvestigationRecords(), {
       recordEvidence: record,
       evidenceForAnalysis: (id) => ledger.forAnalysis(id),

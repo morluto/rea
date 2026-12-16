@@ -4,7 +4,6 @@ import { nativeSearchInput } from "./native/nativeSearch.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import { reduceProcedureAliases } from "./procedureAliases.js";
 
-/** Parsed `search_procedures`/`search_strings` query shared by providers that match in REA. */
 export const analysisSearchQuerySchema = z.object(nativeSearchInput);
 
 export type AnalysisSearchQuery = z.infer<typeof analysisSearchQuerySchema>;
@@ -26,11 +25,6 @@ export const literalSubstringPredicate = (
   return (value) => regex.test(value);
 };
 
-/**
- * Match names the way the search contract describes: a literal substring by
- * default, or a Unicode regular expression, case-insensitive unless requested.
- * An invalid pattern is the caller's input error.
- */
 export const analysisSearchPredicate = (
   query: AnalysisSearchQuery,
 ): ((value: string) => boolean) => {
@@ -58,7 +52,6 @@ const collectMatchingAlias = (
   return matched;
 };
 
-/** Distinct matching secondary names in provider order, or undefined when none match. */
 export const matchedProcedureAliases = (
   primaryName: string,
   aliases: readonly string[],
@@ -72,12 +65,6 @@ export const matchedProcedureAliases = (
     collectMatchingAlias,
   );
 
-/**
- * Match one procedure by its primary name and the secondary names its provider
- * accepts for exact selection. A procedure remains one row whose value is its
- * primary name; matched_aliases keeps each distinct matching secondary
- * spelling in provider order, so an alias never becomes a procedure of its own.
- */
 export const matchProcedureNames = <Row extends { readonly value: string }>(
   row: Row,
   aliases: readonly string[],

@@ -368,7 +368,6 @@ describe("SQLite snapshot streaming copy and destination isolation", () => {
     db.exec("BEGIN;");
     for (let i = 0; i < 650; i += 1) insert.run(bigRow);
     db.exec("COMMIT;");
-    // Force a checkpoint so the DB file exceeds 1 MiB, then grow the WAL > 1.2 MiB too.
     db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     db.exec("BEGIN;");
     for (let i = 0; i < 400; i += 1) insert.run(bigRow);
@@ -409,8 +408,6 @@ describe("SQLite snapshot streaming copy and destination isolation", () => {
       open: async (path, flags) => {
         const handle = await open(path, flags);
         if (path === database.path) {
-          // Removing privateRoot after source admission triggers ENOENT on destination
-          // open; duringAcquisition must not blame the source path as container-identity.
           await rm(root, { recursive: true, force: true });
         }
         return handle;

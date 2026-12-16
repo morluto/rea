@@ -104,15 +104,12 @@ describe("NIBArchive decoder", () => {
   });
 
   it("reads boolean value tags with AppKit's polarity", () => {
-    // Raw tags, independent of the fixture encoder's boolean encoding: AppKit's
-    // decodeBoolForKey: returns NO for tag 4 and YES for tag 5 in compiled nibs.
     const archive = singleObjectArchive("NSButton", {
       NSControlContinuous: null,
       NSControlRefusesFirstResponder: null,
       NSEnabled: 0,
     });
     const values = archive.readUInt32LE(38);
-    // Value records: key varint, then type tag; both fields start as nil (9).
     expect([...archive.subarray(values, values + 4)]).toEqual([
       0x80, 9, 0x81, 9,
     ]);
@@ -308,6 +305,5 @@ it("classifies NIBArchive input faults through ParseFailure", () => {
   expect(failureOf(valid.subarray(0, valid.length - 1))).toMatchObject({
     kind: "truncated",
   });
-  // Intact magic with a header cut short is missing bytes, not bad bytes.
   expect(failureOf(valid.subarray(0, 20))).toMatchObject({ kind: "truncated" });
 });

@@ -69,7 +69,6 @@ else if (${JSON.stringify(mode)} === 'long-basename') { if (!process.argv.includ
 else { if(readFileSync(snapshotName, 'utf8') !== 'recording bytes') throw Error('wrong copy'); console.log('10-20 uart-1: 42'); console.error('producer warning'); }
 `;
 
-// A command-boundary simulator: real process ownership/filesystem, not real sigrok coverage.
 const fixture = async (
   mode = "ok",
   failCleanup = false,
@@ -93,7 +92,6 @@ const fixture = async (
   const configuredCommand =
     mode === "symlink" ? join(directory, "configured-tool") : script;
   if (mode === "symlink") await symlink(script, configuredCommand);
-  // A separate limiter that refuses to start the wrapped tool.
   const limiter = join(directory, "limiter.mjs");
   if (mode === "limiter-refused") {
     await writeFile(
@@ -316,7 +314,6 @@ it.each([
 ] as const)(
   "opens the complete private recording for %s rather than stdin with input_format=%s",
   async (recordingName, inputFormat) => {
-    // Model only the tagged sigrok input operand rule, not protocol decoding.
     const f = await fixture("input-operand", false, recordingName);
     const source = await readFile(f.path);
     const result = await f.service.decode({
@@ -915,10 +912,8 @@ it("reports an unknown decoder help selection as CLI invalid input", async () =>
 });
 
 it.each([
-  // An installed decoder whose own dependency is missing is an installation fault.
   ["broken-decoder", { decoders: "uart" }],
   ["broken-decoder", { decoder: "uart" }],
-  // Refusals naming selectors the caller did not supply stay unclassified.
   ["unknown-decoder", { decoders: "uart" }],
   ["unknown-decoder", { decoder: "uart" }],
   ["unknown-decoder", {}],
@@ -948,8 +943,6 @@ it.each(["decode", "discovery"] as const)(
         : await f.service.inspectDecoders({});
     if (result.ok) throw new Error("Expected launch failure");
     expect(f.calls()).toBe(2);
-    // A launch failure is not tool output: the shared owner reports the
-    // oversized argument list as a resource constraint.
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       resource: "transport",
@@ -1098,8 +1091,6 @@ it("refuses unsupported hosts before launching or allocating a workspace", async
     _tag: "AnalysisCapabilityUnavailableError",
     reason: expect.stringContaining("Linux"),
   });
-  // The host is the limit: recovery must not ask for a sigrok command that this
-  // host cannot use, which is what the tool-path branch is for.
   const unavailable = result.error as { remediationAction?: string };
   expect(unavailable.remediationAction).toBeDefined();
   expect(unavailable.remediationAction).toContain("Linux");
@@ -1315,7 +1306,6 @@ it.each(["bad-version", "nonzero", "overflow", "wait", "oversized-tool"])(
         reportedLimits: { output_bytes: 4194304 },
         retryable: false,
       });
-      // The per-call field is backed by the session setting.
       expect(projectAnalysisError(result.error).details?.limit).toMatchObject({
         setting: "producer.output_bytes",
         parameter: "producer_limits.output_bytes",
@@ -1344,7 +1334,6 @@ it("applies a runtime producer.output_bytes override below the per-call field", 
     revision: 1,
     overrides: { "producer.output_bytes": value },
   });
-  // A lower session value refuses the 5 MiB output and reports its source.
   const lowered = await runWithAnalysisOperationSnapshot(snapshot(1024), () =>
     f.service.inspectDecoders({}),
   );
@@ -1354,16 +1343,13 @@ it("applies a runtime producer.output_bytes override below the per-call field", 
     effective_value: 1024,
     source: "runtime",
   });
-  // A higher session value admits the output; it then fails only on grammar.
   const raised = await runWithAnalysisOperationSnapshot(
     snapshot(8 * 1024 * 1024),
     () => f.service.inspectDecoders({}),
   );
   if (raised.ok) throw new Error("Expected the malformed catalog");
-  // The whole output was admitted; only the catalog grammar refused it.
   expect(raised.error).toBeInstanceOf(AnalysisOutputError);
   expect(raised.error.capturedOutput?.stdout).toHaveLength(5 * 1024 * 1024);
-  // An explicit per-call field still wins over the session value.
   const request = await runWithAnalysisOperationSnapshot(
     snapshot(8 * 1024 * 1024),
     () =>
@@ -1398,7 +1384,6 @@ it("seeds producer.output_bytes from REA_PRODUCER_OUTPUT_BYTES and refuses an in
   const rejected = await invalid.service.inspectDecoders({});
   if (rejected.ok) throw new Error("Expected the invalid seed refusal");
   expect(rejected.error).toMatchObject({ _tag: "ConfigurationError" });
-  // A runtime value repairs the session without editing the seed.
   const repaired = await runWithAnalysisOperationSnapshot(
     { revision: 1, overrides: { "producer.output_bytes": 2048 } },
     () => invalid.service.inspectDecoders({}),
@@ -1408,7 +1393,6 @@ it("seeds producer.output_bytes from REA_PRODUCER_OUTPUT_BYTES and refuses an in
     effective_value: 2048,
     source: "runtime",
   });
-  // Resetting the override exposes the invalid seed again.
   const reset = await invalid.service.inspectDecoders({});
   if (reset.ok) throw new Error("Expected the invalid seed refusal again");
   expect(reset.error).toMatchObject({ _tag: "ConfigurationError" });
@@ -1588,7 +1572,6 @@ it("does not blame sigrok-cli alone when the limiter fails the version probe", a
       details: {
         provider_id: "sigrok-recording",
         operation,
-        // Absent when the probe is reported as a sigrok-cli failure alone.
         diagnostics: { version_probe_status_owner: "limiter-or-tool" },
         captured_output: {
           exit_code: 1,

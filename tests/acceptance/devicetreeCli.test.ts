@@ -70,10 +70,8 @@ cliTest(
     });
     const nonzeroPadded = Buffer.from(zeroPadded);
     const start = nonzeroPadded.readUInt32BE(8);
-    // Two-byte model value rounded up to four, then a child named "a".
     const propertyPadding = start + 22;
     nonzeroPadded[propertyPadding] = 1;
-    // libfdt's in-place rename from "abc" to "a" leaves the former 'c'.
     nonzeroPadded[start + 30] = 0x63;
 
     const inspect = async (bytes: Buffer) => {

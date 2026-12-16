@@ -70,7 +70,6 @@ export const throwIfTargetResolutionCancelled = (
     throw cancelledBy("resolve_binary_target", signal);
 };
 
-/** Fill one bounded range, honoring cancellation; a short result means end of file. */
 export const readHandleRange = async (
   handle: FileHandle,
   position: number,
@@ -84,7 +83,6 @@ export const readHandleRange = async (
   return bytes;
 };
 
-/** Probe native executable headers (MZ/PE, ELF, thin/FAT Mach-O) over a stable descriptor. */
 export const readExecutableMetadata = async (
   source: StableRegularFileDescriptor,
   hostArchitecture: NodeJS.Architecture,
@@ -93,8 +91,6 @@ export const readExecutableMetadata = async (
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const bytes = await readHandleRange(handle, 0, 4096, signal);
-  // Header commitments such as Mach-O load commands and FAT slices are
-  // checked against the whole file, not the probed prefix.
   const fileSize = initial.size;
   if (hasDosMzMagic(bytes)) {
     let evidence = parseMzHeaderEvidence(bytes, fileSize);
@@ -129,8 +125,6 @@ export const readExecutableMetadata = async (
       });
     }
     if (windowsHeader.state === "candidate") {
-      // Extend the bounded prefix only for unresolved Windows-header candidates
-      // so diagnostics can report accurate DOS relocation structure.
       const { relocationTableRead } = evidence;
       if (relocationTableRead !== undefined) {
         const observedBytes = await readHandleRange(
@@ -225,7 +219,6 @@ export const readExecutableMetadata = async (
 const ET_EXEC = 2;
 const ET_DYN = 3;
 
-/** ELF structure and family declarations share one descriptor before provider selection. */
 const readElfMetadata = async (
   handle: FileHandle,
   bytes: Buffer,
@@ -272,8 +265,6 @@ const readElfMetadata = async (
           handle,
           bytes,
           readRiscvElfDeclarations(bytes, fileSize, {
-            // Executable section addresses are load addresses, offset by the
-            // load base in a PIE; relocatable sections have no addresses yet.
             sectionOverlap:
               parsed.value.riscv.type === ET_EXEC ||
               parsed.value.riscv.type === ET_DYN,
@@ -283,8 +274,6 @@ const readElfMetadata = async (
       },
     });
   if (parsed.value.architecture === "arm") {
-    // Only the little-endian ELF32 shape has a verified consumer; big-endian
-    // declarations stay uninspected and their lanes refuse on byte order.
     if (
       parsed.value.arm.elfClass !== 32 ||
       parsed.value.arm.byteOrder !== "little"
@@ -372,7 +361,6 @@ const unresolvedMzHeaderFailure = (
   };
 };
 
-/** Establish a complete thin-command framing proof before provider admission. */
 const readThinMachoMetadata = async (
   handle: FileHandle,
   prefix: Buffer,
@@ -400,7 +388,6 @@ const readThinMachoMetadata = async (
   return framed.ok ? parsed : framed;
 };
 
-/** Validate the selected FAT slice's load-command framing after container admission succeeds. */
 const readMachoSliceCommandFrames = async (
   handle: FileHandle,
   slice: UniversalMachOSlice,
@@ -424,7 +411,6 @@ const readMachoSliceCommandFrames = async (
   });
 };
 
-/** Read the validated FAT table and bounded thin-header identity prefixes. */
 const readFatSliceHeaderEvidence = async (
   handle: FileHandle,
   prefix: Buffer,
@@ -433,8 +419,6 @@ const readFatSliceHeaderEvidence = async (
 ): Promise<FatSliceHeaderEvidence | undefined> => {
   let header = readFatContainerHeader(prefix, fileSize);
   if (header.state === "needs-data") {
-    // readFatContainerHeader enforces the 128-entry format bound before this
-    // allocation; this is only the table, never a synthesized file image.
     const table = await readHandleRange(
       handle,
       0,

@@ -2,7 +2,7 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
@@ -181,7 +181,6 @@ const sliceMemberRows = <C extends MemberCollection, T extends Row>(
         total: rows.length,
       };
 
-/** Keep only one page while counting matches; never copy the matched inventory. */
 const selectRows = <
   C extends MemberCollection,
   T extends Row,
@@ -201,7 +200,6 @@ const selectRows = <
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
-  // Every projected row retains its parsed identity fields.
   if (fields !== undefined)
     for (const key of source.identity) fields.add(String(key));
   const project = (row: T, source_index: number) =>
@@ -247,7 +245,6 @@ const selectRows = <
       );
   }
 
-  // Combined and multi-value filters count unresolved candidates across the source.
   let unresolved = 0;
   const matches = filtering
     ? (row: T) => {
@@ -276,7 +273,6 @@ const matchesField = <T extends Row>(
   return typeof value === "string" ? selection.has(value) : null;
 };
 
-/** Everything but the member collections, which are replaced by their counts. */
 const summarizeMembers = (
   report: ManagedMemberInspection,
 ): ManagedMemberSummary => {
@@ -320,7 +316,6 @@ const summarizeMembers = (
   };
 };
 
-/** Project authenticated member Evidence without reading a path or invoking a provider. */
 export const projectManagedMemberView = createReportProjector(
   managedMemberInspectionSchema,
   ["summary", "managed-members"],
@@ -332,7 +327,6 @@ export const projectManagedMemberView = createReportProjector(
       | z.output<typeof managedMembersViewRequestSchema>,
     report,
   ) => {
-    // Match the public view boundary's subject check before scope validation.
     const identity = validateAnalysisViewSubject(
       parent.subject,
       report.artifact.sha256,
@@ -424,7 +418,10 @@ export const projectManagedMemberView = createReportProjector(
           : report.coverage,
     };
     type PageRow = (typeof page.rows)[number];
-    const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
+    const bounded = selectByteBoundedViewRowsWithSingleRowFallback<
+      PageRow,
+      PageRow
+    >(
       page.rows,
       { offset: 0, limit: page.rows.length },
       { matches: undefined, project: (row) => row },
@@ -438,9 +435,7 @@ export const projectManagedMemberView = createReportProjector(
         facet: `managed ${view.collection}`,
       },
     );
-    if (!bounded.ok) return bounded;
-    // Every selection owns its row array. Keep the collection-specific row type.
-    page.rows.length = bounded.value.rows.length;
+    page.rows.length = bounded.rows.length;
     return ok({
       ...envelope,
       page,

@@ -1,5 +1,10 @@
 # Use PowerShell's native boundary for CLI cwd, pipelines and interactive TTY.
 $ErrorActionPreference = 'Stop'
+$reaTrace = $env:REA_PORTABLE_LAUNCHER_TRACE -eq '1'
+if ($reaTrace) {
+  [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_started"}}')
+  [Console]::Error.Flush()
+}
 # File URLs canonicalize localhost to an empty host, losing UNC identity.
 if (
   $PSScriptRoot.StartsWith('\\localhost\', [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -8,11 +13,19 @@ if (
   [Console]::Error.WriteLine("Node cannot load this package through the localhost UNC alias. Access it through the computer's actual hostname or a local drive path.")
   exit 1
 }
-$reaNode = Join-Path $PSScriptRoot 'runtime/node.exe'
-$reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
-$reaQuotedArguments = @($reaArguments | ForEach-Object {
-  '"' + (([string]$_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
-})
+# The package paths and native argument quoting need no PowerShell providers
+# or cmdlet pipelines before a raw-stdin launch.
+$reaNode = [IO.Path]::Combine($PSScriptRoot, 'runtime', 'node.exe')
+$reaArguments = @([IO.Path]::Combine($PSScriptRoot, 'runtime', 'launch.mjs')) + $args
+$reaQuotedArguments = @(
+  foreach ($reaArgument in $reaArguments) {
+    '"' + (([string]$reaArgument -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+  }
+)
+if ($reaTrace) {
+  [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_arguments_ready"}}')
+  [Console]::Error.Flush()
+}
 # Keep PowerShell's object pipeline separate from raw process stdin. A direct
 # automatic-input reference opts the whole -File script into ConsoleHost reads.
 $reaMcp = $args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')
@@ -43,7 +56,15 @@ if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
   $reaStart.RedirectStandardError = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
+  if ($reaTrace) {
+    [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_spawning_node"}}')
+    [Console]::Error.Flush()
+  }
   $reaChild = [System.Diagnostics.Process]::Start($reaStart)
+  if ($reaTrace) {
+    [Console]::Error.WriteLine(('{"portable_launcher":{"event":"ps1_node_started","pid":' + $reaChild.Id + '}}'))
+    [Console]::Error.Flush()
+  }
   try {
     $reaErrorCopy = $reaChild.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
     $reaChild.WaitForExit()

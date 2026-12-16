@@ -2,18 +2,14 @@ import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-/** EF_ARM masks and flags read from the ELF32 header without interpretation. */
 const EABI_VERSION_MASK = 0xff000000;
 const EF_ARM_EABI_VER5 = 0x05000000;
 const EF_ARM_BE8 = 0x00800000;
 const EF_ARM_ABI_FLOAT_SOFT = 0x00000200;
 const EF_ARM_ABI_FLOAT_HARD = 0x00000400;
 
-/** Tag_CPU_arch enum for ARMv7, the only ISA this lane's verifier built. */
 const ARM_CPU_ARCH_V7 = 10;
-/** Tag_CPU_arch_profile for Application, the only variant the build covers. */
 const ARM_CPU_ARCH_PROFILE_A = "A";
-/** Tag_DIV_use=2 and nonzero Tag_T2EE_use/Tag_Virtualization_use enable instructions the build does not probe. */
 const TAG_DIV_USE = 44;
 const TAG_T2EE_USE = 66;
 const TAG_VIRTUALIZATION_USE = 68;
@@ -29,7 +25,6 @@ const armCpuArchProfileName = (profile: string | null | undefined): string =>
     ? "no Tag_CPU_arch_profile"
     : (ARM_CPU_ARCH_PROFILE_NAMES[profile] ?? `profile "${profile}"`);
 
-/** Declared Tag_CPU_arch names for typed refusals; unknown values stay numeric. */
 const ARM_CPU_ARCH_NAMES: Readonly<Record<number, string>> = {
   0: "pre-v4",
   1: "v4",
@@ -59,23 +54,11 @@ const ARM_CPU_ARCH_NAMES: Readonly<Record<number, string>> = {
 const armCpuArchName = (value: number): string =>
   ARM_CPU_ARCH_NAMES[value] ?? `an unknown architecture (${value})`;
 
-/** Keep family recognition separate from the deliberately bounded Ghidra lane. */
 const isArmElf = (target: BinaryTarget) =>
   target.kind === "executable" &&
   target.format === "elf" &&
   target.architecture === "arm";
 
-/**
- * Verified 32-bit ARM admission: little-endian ELF32 ET_EXEC with EABI5 whose
- * .ARM.attributes declare Tag_CPU_arch v7 with the Application profile, and
- * the refusal reasons name what the image declares instead. Only the
- * hard-float (armhf) convention the real build verifies is admitted, and the
- * hardware-divide, ThumbEE and virtualization extensions it does not probe are
- * refused; the import language
- * is pinned because Ghidra header auto-selection has several plausible wrong
- * answers for ARM/Thumb-2 interworked images, and neither the EABI version
- * nor the arch enum alone identifies the CPU variant.
- */
 export const ghidraArmUnsupportedReason = (
   target: BinaryTarget,
 ): string | null => {
@@ -116,7 +99,6 @@ export const ghidraArmUnsupportedReason = (
   return null;
 };
 
-/** Derive the admitted ARM import language from target facts, independently of a committed profile. */
 export const ghidraArmLanguageOverride = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
@@ -124,7 +106,6 @@ export const ghidraArmLanguageOverride = (
     ? { languageId: "ARM:LE:32:v7", compilerSpecId: "default" }
     : undefined;
 
-/** Commit source ELF interpretation without confusing target ISA with host CPU. */
 export const ghidraArmProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => {

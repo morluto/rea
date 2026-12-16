@@ -6,7 +6,6 @@ const digits = (count: number): string =>
 const digitRange = (low: number, high: number): string =>
   low === high ? String(low) : `[${low}-${high}]`;
 
-/** Lexicographic bounds for equal-width, unsigned decimal strings. */
 const sameWidthRange = (low: string, high: string): string => {
   if (low === high) return low;
   const width = low.length;
@@ -33,7 +32,6 @@ const sameWidthRange = (low: string, high: string): string => {
   return `(?:${branches.join("|")})`;
 };
 
-/** Keep the floor of an open-ended domain, whose tokens may grow past it. */
 const openEndedPattern = (minimum: number): string => {
   if (minimum === 0) return "^[0-9]+$";
   const low = String(minimum);
@@ -41,12 +39,6 @@ const openEndedPattern = (minimum: number): string => {
   return `^0*(?:${atFloorWidth}|[1-9][0-9]{${String(low.length)},})$`;
 };
 
-/**
- * Publish the domain's numeric range on the decimal-token branch without
- * changing parser diagnostics. Refinements that are not a range stay
- * parser-only, so an advertised schema can admit a token the parser rejects;
- * it never rejects a token the parser admits.
- */
 export const decimalTokenPattern = (domain: z.ZodNumber): string => {
   let minimum =
     domain.minValue !== null && domain.minValue > 0
@@ -79,7 +71,6 @@ export const decimalTokenPattern = (domain: z.ZodNumber): string => {
       );
     }
   }
-  // Non-integer floors and ceilings have no safe-integer range to publish.
   if (!Number.isSafeInteger(minimum)) return "^[0-9]+$";
   if (maximum === Infinity) return openEndedPattern(minimum);
   if (!Number.isSafeInteger(maximum)) return "^[0-9]+$";
@@ -95,6 +86,5 @@ export const decimalTokenPattern = (domain: z.ZodNumber): string => {
       ),
     );
   }
-  // Tokens retain the CLI's decimal leading-zero convention.
   return `^0*(?:${branches.join("|")})$`;
 };

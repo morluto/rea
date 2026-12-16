@@ -384,8 +384,6 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: { available: true },
       });
       expect(recovered.evidence_id).not.toBe(degraded.evidence_id);
-      // A successful observation remains live too. A later refusal must not
-      // be hidden by replaying the recovered dossier or its composed answer.
       failed = true;
       expect(await inspect()).toEqual(degraded);
       expect(harness.session.evidenceById(recovered.evidence_id)).toEqual(
@@ -449,7 +447,6 @@ describe("Ghidra MCP native API evidence", () => {
 
 it("retains unavailable Ghidra native API observations across live reobservation and provenance", async () => {
   const residual = "The controlled provider omitted native API boundary facts.";
-  // This wire fixture is controlled and never launches Ghidra.
   const harness = await connectGhidraMcp(
     "ghidra-native-api-unavailable-identity",
     async (operation, input) => {
@@ -563,4 +560,41 @@ it("retains unavailable Ghidra native API observations across live reobservation
   } finally {
     await harness.close();
   }
+});
+
+describe("Ghidra parameter-list facts", () => {
+  it("reports a variadic prototype and its unreported arguments through inspect_native_api", async () => {
+    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+    if (!dossier.native_api?.available) throw new Error("Expected native API");
+    dossier.native_api.parameter_list = { basis: "signature", variadic: true };
+    const harness = await connectGhidraMcp(
+      "ghidra-parameter-list",
+      async (operation) => {
+        if (operation !== "analyze_function")
+          throw new Error(`Unexpected operation: ${operation}`);
+        return ok(jsonValueSchema.parse({ value: dossier, limitations: [] }));
+      },
+    );
+    try {
+      const inspection = await harness.mcp.callTool({
+        name: "inspect_native_api",
+        arguments: { procedure: "fixture_main" },
+      });
+      expect(inspection.isError).not.toBe(true);
+      const result = nativeApiInspectionResultSchema.parse(
+        sessionEvidence(harness.session, inspection.structuredContent)
+          .normalized_result,
+      );
+      expect(result.boundary).toMatchObject({
+        available: true,
+        parameters: [],
+        parameter_list: { basis: "signature", variadic: true },
+      });
+      expect(result.residual_unknowns).toContain(
+        "Which arguments do callers pass after the 0 fixed parameter(s), and where are they stored?",
+      );
+    } finally {
+      await harness.close();
+    }
+  });
 });

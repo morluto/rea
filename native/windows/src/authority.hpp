@@ -22,8 +22,6 @@
 
 namespace rea {
 
-// Translate ordinary DOS drive separators without resolving components or
-// changing extended, device, UNC, relative, or drive-relative namespaces.
 inline std::wstring ordinaryDriveSeparators(std::wstring path) {
   if (path.size() >= 3 && path[1] == L':' &&
       ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) &&
@@ -39,7 +37,6 @@ struct Failure : std::runtime_error {
   std::string cleanupConstraint;
   DWORD cleanupWin32 = ERROR_SUCCESS;
   std::wstring cleanupPath;
-  // Affirmative proof for a failed runtime-parent admission; omission is unknown.
   bool runtimeDirectoryUnallocated = false;
   Failure(std::string constraint, std::wstring path = L"", DWORD code = GetLastError())
       : std::runtime_error(constraint), win32(code), path(std::move(path)),
@@ -88,8 +85,6 @@ struct RetainedNativeHandles {
   std::vector<RetainedNativeHandle> handles;
 };
 
-// Leaked for the process lifetime. Handle destructors can run during exit,
-// after an ordinary function-local static would already have been destroyed.
 inline RetainedNativeHandles& retainedNativeHandles() {
   static auto* const retained = new RetainedNativeHandles();
   return *retained;
@@ -112,8 +107,6 @@ inline LivenessProbe probeNativeHandle(HANDLE value) noexcept {
   return {HandleLiveness::Unavailable, error};
 }
 
-// Last owner for a value whose C++ handle is dying. A failed record keeps the
-// kernel object until process exit instead of closing an unconfirmed number.
 inline void retainNativeHandle(HANDLE value, bool blockClose) noexcept {
   value = normalizedNativeHandle(value);
   if (value == INVALID_HANDLE_VALUE) return;
@@ -168,7 +161,6 @@ inline void requireReleased(Handle& handle, const char* constraint,
   throw Failure(constraint, path, code);
 }
 
-// Closes values detached by a dying owner. Survivors stay in the retainer.
 inline void retryRetainedNativeHandles() noexcept {
   std::vector<RetainedNativeHandle> pending;
   try {
@@ -179,7 +171,6 @@ inline void retryRetainedNativeHandles() noexcept {
     return;
   }
   for (const RetainedNativeHandle& item : pending) {
-    // The destructor releases the value once and parks it again on failure.
     Handle handle;
     handle.adopt(item.value, item.blockClose);
   }
@@ -206,26 +197,16 @@ struct Runtime : Resource {
   std::vector<Handle> parents;
   Handle directory;
   std::vector<Handle> immutableFiles;
-  // Handles whose close stayed unconfirmed after snapshot or owner teardown.
-  // runtime close retries these before deleting the private tree.
   std::vector<Handle> unreleased;
   bool closing = false;
-  // The private tree and root directory handle have been released. Later
-  // closes resume with the parent handles and do not duplicate that root.
   bool treeReleased = false;
-  // Main-thread admission is single-flight; only the accepted copy owns the
-  // atomic cancellation flag consumed by its async worker. ERROR_BUSY rejects
-  // another copy before it can reset that flag or replace pending ownership.
   bool snapshotPending = false;
   std::atomic_bool snapshotCancelled{false};
   Runtime() : Resource(Kind::Runtime) {}
 };
-// A failed, not-yet-published runtime remains owned by its N-API environment
-// until a later admission or environment teardown can retry cleanup by handle.
 struct RuntimeContext { std::unique_ptr<Runtime> pending; };
 struct Process : Resource {
   Handle job, process, stdoutRead, stderrRead, stdinWrite;
-  // Present only for a job with a commit limit; receives the job's notifications.
   Handle notifications;
   ULONGLONG memoryLimit = 0;
   bool memoryLimitReached = false;
@@ -236,11 +217,7 @@ struct Process : Resource {
 
 void check(napi_status status);
 napi_value failureValue(napi_env env, const Failure& failure);
-// True when this N-API turn already has an exception. A failed query is
-// treated as pending so a later napi_throw cannot replace it.
 bool exceptionPending(napi_env env) noexcept;
-// Settle deferred, or throw when deferred is null. Never lets Failure escape
-// an N-API callback. A pending exception is left as the turn's result.
 void deliverFailure(napi_env env, napi_deferred deferred, const Failure& failure) noexcept;
 napi_value object(napi_env env);
 napi_value string(napi_env env, const std::string& value);
@@ -279,4 +256,4 @@ napi_value uiCall(napi_env env, const std::wstring& operation,
                   const std::vector<napi_value>& args);
 napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending);
 
-} // namespace rea
+}

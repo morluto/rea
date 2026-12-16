@@ -1,3 +1,4 @@
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
@@ -274,6 +275,9 @@ it.each([
             { command: "demo.run", title: "%demo.run.title%" },
             { command: "demo.missing", title: "%missing%" },
             { command: "demo.literal", title: "Run 100%" },
+            { command: "demo.label", title: "  Run Demo  " },
+            { command: "demo.padded", title: " %demo.run.title% " },
+            { command: "demo.blank", title: "\t" },
           ],
         },
       }),
@@ -295,9 +299,25 @@ it.each([
       },
       { command: "demo.missing", title: "%missing%" },
       { command: "demo.literal", title: "Run 100%" },
+      { command: "demo.label", title: "  Run Demo  " },
+      { command: "demo.padded", title: " %demo.run.title% " },
+      { command: "demo.blank", title: null },
     ]);
   },
 );
+
+it("ignores a malformed catalog when the only title is a padded literal", async () => {
+  const row = { command: "demo.run", title: " %demo.run.title% " };
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands: [row] } }),
+    extraMembers: { "extension/package.nls.json": "{" },
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.limitations).not.toContainEqual(
+    expect.stringContaining("package.nls.json"),
+  );
+  expect(report.contributes.commands).toEqual([row]);
+});
 
 it.each([
   [
@@ -462,8 +482,6 @@ it(
   "stops decoding members once the package-wide decode budget is spent",
   { tags: ["long-running"] },
   async () => {
-    // Seventeen highly compressible 16 MiB members expand past the 256 MiB
-    // package floor while each stays within its own member budget.
     const member = new Uint8Array(MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES);
     const extraBinaryMembers = Object.fromEntries(
       Array.from({ length: 17 }, (_, index) => [
@@ -497,10 +515,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -563,9 +577,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -794,8 +805,6 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
   const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
   await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
-  // Bytes without a ZIP signature are another format: the refusal carries
-  // only the unrecognized-format fact, no partial inventory.
   await expect(parsed).rejects.toSatisfy(
     (error: ParseFailureError) =>
       Object.keys(error).sort().join(",") === "_tag,failure,name",
@@ -840,40 +849,12 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       ]),
     ),
   });
-  // The end-of-central-directory record declares the archive's entry total.
-  const packed = Buffer.from(bytes);
-  const declared = packed.readUInt16LE(
-    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_entries: maximum,
+    }),
   );
-  expect(declared).toBeGreaterThan(20);
-  const original = ZipReader.prototype.getEntriesGenerator;
-  let yielded = 0;
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-      for await (const entry of original.call(this, options)) {
-        yielded += 1;
-        yield entry;
-      }
-      return true;
-    });
-  try {
-    await expect(
-      parseVsixPackage(bytes, artifactOf(bytes), {
-        ...defaults,
-        max_entries: 2,
-      }),
-    ).rejects.toMatchObject({
-      constructor: ParseFailureError,
-      failure: {
-        kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: declared },
-      },
-    });
-    expect(yielded).toBe(3);
-  } finally {
-    enumeration.mockRestore();
-  }
 });
 
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {
@@ -926,7 +907,6 @@ const packageJsonWithMain = (main: string): string =>
     main,
   });
 
-/** A package.json whose unused `padding` array alone fills the value allowance. */
 const manyValuesPackageJson = (main: string): string =>
   `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)}0]}`;
 

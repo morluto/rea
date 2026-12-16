@@ -7,7 +7,6 @@ import {
 
 export const ASAR_LISTING_ADMISSION_SETTING = "REA_ASAR_MAX_LISTING_BYTES";
 
-/** Expanded path and entry retention, independently of packed header admission. */
 export interface AsarListingAdmission {
   readonly maximumBytes: number;
   readonly source: "default" | "setting" | "runtime";

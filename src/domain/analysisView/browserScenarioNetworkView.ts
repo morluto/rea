@@ -23,7 +23,6 @@ const statusClass = z
     "Numeric hundreds bucket of the recorded three-digit status. The 6xx through 9xx buckets retain nonstandard source values without assigning standard HTTP semantics.",
   );
 
-/** Counts concern retained transaction identities, including those without a request event. */
 export const browserScenarioNetworkSummarySchema = z.strictObject({
   selected: z.boolean().nullable(),
   transactions: count.nullable(),
@@ -120,13 +119,11 @@ const cachedTransactionGroups = cachedImmutableJsonIndex(
   buildTransactionGroups,
 );
 
-/** Keep all observed alternatives; one missing event never erases its transaction. */
 export const browserScenarioTransactionGroups = (
   capture: RetainedBrowserScenarioCapture,
 ): readonly TransactionGroup[] =>
   cachedTransactionGroups(capture) ?? buildTransactionGroups(capture);
 
-/** Null selection/counts preserve legacy unknowns and unrequested network observation. */
 export const summarizeBrowserScenarioNetwork = (
   capture: RetainedBrowserScenarioCapture,
 ): z.infer<typeof browserScenarioNetworkSummarySchema> => {

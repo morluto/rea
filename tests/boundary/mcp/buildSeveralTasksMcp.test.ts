@@ -30,7 +30,6 @@ const TASKS = [
   { task: ADD_BREAD, end_checkpoint: "end-add-bread" },
 ];
 
-/** A build computer whose capture took seed, end, end-add-bread and near-add-eggs, stopped. */
 const stoppedSeveral = async () => {
   const built = await fakes({
     recorded: severalEndsCapture("near-add-eggs"),

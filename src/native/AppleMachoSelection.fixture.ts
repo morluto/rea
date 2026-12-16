@@ -9,14 +9,12 @@ import {
 } from "../domain/apple/machoSliceSelection.js";
 import { readFailureError } from "../resources/index.js";
 
-/** A refused admitted selection, thrown so a test can assert its kind. */
 export class MachoSliceRefused extends Error {
   constructor(readonly refusal: MachoSliceSelectionRefusal) {
     super(refusal.message);
   }
 }
 
-/** Select the admitted image, then parse its layout, as the metadata readers do. */
 export const layoutFor = (
   bytes: Buffer,
   architecture: string,

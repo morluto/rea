@@ -97,7 +97,6 @@ for (const rowBytes of [1_100_000, 6_000_000]) {
         (row) => row.logical_path === paths[1],
       );
       if (middle === undefined) throw new Error("Missing middle occurrence");
-      // Synthetic retained metadata exercises delivery independently of filesystem path limits.
       middle.source_path = "/" + "x".repeat(rowBytes);
       const digest = artifactGraphDigest({
         nodes: graph.nodes,
@@ -392,8 +391,6 @@ const createInventoryViewReader = async (client: Client, parent: Evidence) => {
     source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
     view: { kind: "inventory", collection: "nodes", logical_paths: [] },
   };
-  // The canonical contract disallows path filters for nodes. The server
-  // also enforces this when clients use the compact advertisement.
   expect(ajv.validate(canonicalInputSchema(advertised.name), malformed)).toBe(
     false,
   );
@@ -491,7 +488,6 @@ const assertSummaryDelivery = async (
   session: ReturnType<typeof createTestBinarySession>,
   complete: Evidence,
 ) => {
-  // Explicit complete delivery is recorded with the caller's choice.
   expect(complete.parameters).toMatchObject({ detail: "complete" });
   const reply = await client.callTool({
     name: "inspect_artifact",
@@ -624,7 +620,6 @@ mcpTest(
       coverage: { scope: "container-entries", status: "complete" },
     });
     expect(graph.occurrences).toHaveLength(fileCount + 1);
-    // Follow-ups must use retained source facts, not reopen this archive.
     await unlink(archive);
     const readView = await createInventoryViewReader(client, parent);
     const summary = await readView({ kind: "summary" });

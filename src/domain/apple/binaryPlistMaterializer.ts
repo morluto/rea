@@ -23,19 +23,15 @@ import {
   type PlistDecodePreflight,
 } from "./propertyListDecodeBudget.js";
 
-/** Build one array of source scalar references; upstream never constructs a dictionary. */
 const scalarArrayInput = (
   bytes: Buffer,
   objects: readonly number[],
 ): Buffer => {
-  // Normalization may relocate objects and change both widths. These facts
-  // belong to the compatible decoder copy, not the original source plan.
   const compatibleLayoutResult = readBinaryPlistLayout(bytes);
   if (!compatibleLayoutResult.ok)
     throw invariantViolation("binary plist decoder copy lost its trailer");
   const compatibleLayout = compatibleLayoutResult.value;
   const referenceWidth = compatibleLayout.referenceWidth;
-  // This private table contains only reachable scalars and the synthetic array.
   const objectCount = objects.length;
   const rootOffset = bytes.length;
   const rootLength = 10 + objects.length * referenceWidth;
@@ -63,7 +59,6 @@ const scalarArrayInput = (
   return output;
 };
 
-/** Preserve each source reference's scalar identity while retaining upstream scalar semantics. */
 const scalarOccurrence = (
   value: unknown,
   uid: boolean,
@@ -80,10 +75,6 @@ const scalarOccurrence = (
   return value;
 };
 
-/**
- * Keys each stored dictionary declares more than once. The decoded value
- * keeps one property per key, the last, so this reads the planned source keys.
- */
 export const binaryPlistDuplicateKeys = (
   plan: PlistDecodePreflight,
 ): PlistDuplicateKeys => {
@@ -94,10 +85,6 @@ export const binaryPlistDuplicateKeys = (
   return duplicates.result();
 };
 
-/**
- * A binary plist decoded with the source facts an XML or OpenStep decode
- * carries: number literals and the keys a dictionary repeats.
- */
 export const decodeBinaryPropertyList = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
@@ -109,11 +96,6 @@ export const decodeBinaryPropertyList = (
   duplicateKeys: binaryPlistDuplicateKeys(plan),
 });
 
-/**
- * Decode validated source containers without losing dictionary keys or alias occurrence identity.
- * With `exactIntegers`, an integer object beyond the exact range of a JSON number decodes as its
- * exact `bigint` source value instead of the pinned decoder's rounded number.
- */
 export const decodeBinaryPlistValue = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
@@ -188,7 +170,6 @@ export const decodeBinaryPlistValue = (
   return root.value;
 };
 
-/** The payload of one stored string or data object, or null for any other type. */
 const storedPlistPayload = (
   bytes: Buffer,
   offset: number,
@@ -212,7 +193,6 @@ const storedPlistPayload = (
   return { type, payload: bytes.subarray(start, end) };
 };
 
-/** Decode declared wide text while preserving readable portions on a malformed input. */
 const wideTextDecoder = (
   encoding: "utf-16le" | "utf-16be",
   ignoreBOM: boolean,
@@ -235,21 +215,17 @@ const DATA_TEXT_DECODERS = {
 };
 const decodeWideString = wideTextDecoder("utf-16be", true);
 
-/** Scan data bytes as before unless a byte order mark names a specific encoding. */
 const storedDataText = (payload: Buffer): BinaryPlistText | null => {
   const encoding = byteOrderMarkEncoding(payload);
   if (encoding === "utf-32") return null;
   if (encoding !== null) return DATA_TEXT_DECODERS[encoding](payload);
   const text = payload.toString("utf8");
-  // This decode preserves a UTF-8 BOM. It declares text just as a wide
-  // mark does; unmarked data remains eligible for best-effort raw scanning.
   return {
     text,
     complete: !text.startsWith("\ufeff") || isStrictUtf8(payload),
   };
 };
 
-/** Decode a stored payload after its byte budget is admitted. */
 const storedPlistText = (
   type: number,
   payload: Buffer,
@@ -269,22 +245,11 @@ const storedPlistText = (
   }
 };
 
-/** The text a binary plist stores; `complete` is false when part of it went unread. */
 export interface BinaryPlistText {
   readonly text: string;
   readonly complete: boolean;
 }
 
-/**
- * Decode every string, dictionary key and data payload a binary plist stores.
- * Its strings are stored per object as ASCII, UTF-16BE or UTF-8, so the raw
- * bytes do not show them all. This reads the object table rather than the
- * decoded value, because a value drops objects its root no longer references
- * and entries a later duplicate key replaced, and those bytes still ship.
- * A stored object it cannot read, or text past `maxBytes` from table entries
- * that overlap, leaves the result incomplete and keeps the text already read.
- * Throws on a plist that cannot be decoded within `maxBytes`.
- */
 export const decodeBinaryPlistText = (
   bytes: Buffer,
   maxBytes: number,
@@ -298,8 +263,6 @@ export const decodeBinaryPlistText = (
   const texts: string[] = [];
   let decoded = 0;
   let complete = true;
-  // Strict preflight admitted the offset-table position. The table begins
-  // immediately after the object area and is separate from the trailer.
   const objectEnd = Number(layout.value.offsetTable);
   for (const offset of new Set(layout.value.objectOffsets())) {
     const stored = storedPlistPayload(

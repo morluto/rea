@@ -60,7 +60,6 @@ const classifications = (bytes: Uint8Array) =>
 const APP = espImage({ segments: ESP32C3_APP_SEGMENTS });
 const PADDED = erasedTo4KiB(APP);
 
-/** A sector holding `slots` at their indices, the rest erased. */
 const sector = (slots: readonly (Buffer | null)[]): Buffer => {
   const bytes = Buffer.alloc(4096, 0xff);
   slots.forEach((slot, index) => slot?.copy(bytes, index * 1216));
@@ -87,7 +86,6 @@ describe("ESP image recognition", () => {
 
   it.each([
     ["another magic", changed(0, 0xea)],
-    // Valid, but loads nothing; the decoder still reads one.
     ["an image with no segments", espImage({ segments: [] })],
     ["17 segments", changed(1, 17)],
     ["a flash mode outside the enum", changed(2, 6)],
@@ -95,7 +93,6 @@ describe("ESP image recognition", () => {
     ["a hash_appended byte of 2", changed(23, 2)],
     ["an unaligned first segment length", changed(28, 0x21)],
     ["fewer than 24 bytes", APP.subarray(0, 23)],
-    // DOS .COM near jumps, over code or over a zeroed data area.
     [
       "an x86 jump stub",
       Buffer.from([0xe9, 0x0d, 0x01, 0xb4, 0x09, ...Buffer.alloc(59)]),
@@ -214,7 +211,6 @@ describe("ESP image segment classification", () => {
   });
 
   it("leaves ESP32-C6 mapping unknown where the bootloader page size decides it", () => {
-    // The app's page size does not establish the bootloader's.
     const bytes = espImage({
       chipId: 0x0d,
       segments: [
@@ -254,7 +250,6 @@ describe("ESP image segment classification", () => {
       target: "esp32s3",
       isa: "xtensa",
     });
-    // ESP32-P4 maps PSRAM through its own MMU.
     expect(classifyEspSegment(espChipForId(0x12), 0x4800_0000)).toBe("mapped");
   });
 });
@@ -312,7 +307,6 @@ describe("ESP image integrity", () => {
 
 describe("ESP image framing and segment limits", () => {
   it("keeps the app descriptor's fields when the file ends in its reserved tail", () => {
-    // Segment 0's data, and with it the descriptor, starts at offset 32.
     const decoded = image(APP.subarray(0, 32 + 200));
     expect(decoded.metadata.descriptor).toMatchObject({
       kind: "app",
@@ -352,7 +346,6 @@ describe("ESP image framing and segment limits", () => {
         observed_length: length,
         ...fields,
       });
-      // A cut field is unavailable, not malformed text.
       expect(decoded.limitations).toEqual([
         ESP_IMAGE_LIMITATIONS.truncatedSegment(0, 288, 32, length),
       ]);
@@ -464,7 +457,6 @@ describe("ESP image segment constraints", () => {
           segments: [{ address: 0x3fc8_8000, data: pattern(16, 1) }],
         }),
       );
-      // Segment 0 declares 16 MiB; the file holds only its first bytes.
       bytes.writeUInt32LE(0x100_0000, 28);
       const decoded = image(bytes);
       const chip = espChipForId(chipId);
@@ -517,7 +509,6 @@ describe("ESP image trailing bytes", () => {
   ] as const)(
     "keeps coverage unknown when erased flash ends %s",
     (_name, bytes) => {
-      // A signed download cut here would have lost its signature sector.
       const decoded = image(bytes);
       expect(decoded.metadata.undescribed_trailing).toEqual([]);
       expect(decoded.metadata.image_end).toBe(APP.length);
@@ -689,7 +680,6 @@ describe("Secure Boot v2 signature blocks", () => {
     ]);
     expect(decoded.coverage).toBe("unknown");
     expect(decoded.limitations).not.toHaveLength(0);
-    // A stray 0xE7 in trailing data, without a valid block, is not a sector.
     const stray = image(
       Buffer.concat([PADDED, Buffer.from([0xe7]), pattern(100, 3)]),
     );
@@ -751,17 +741,14 @@ describe("Secure Boot v2 block layouts and sector bounds", () => {
   });
 
   it("hashes a P-192 key as espsecure does, with its point zero-padded to 64 bytes", () => {
-    // espsecure packs ECDSA blocks as "<BBBx32sB64s64s1031x": a 48-byte P-192
-    // point is zero-padded to 64 bytes, so its signature still starts at 101.
     const point = Buffer.concat([pattern(48, 7), Buffer.alloc(16)]);
     const block = signatureBlock("ecdsa-p256", PADDED);
     block[36] = 1; // CURVE_ID_P192
     point.copy(block, 37);
-    pattern(64, 8).copy(block, 101); // (r, s), not part of the key
+    pattern(64, 8).copy(block, 101);
     block.writeUInt32LE(crc32(block.subarray(0, 1196)), 1196);
     const metadata = image(Buffer.concat([PADDED, sector([block])]))
       .signatureBlocks[0]?.metadata;
-    // _digest_sbv2_public_key: SHA-256 of the curve ID and the padded point.
     expect(metadata).toMatchObject({
       scheme: "ecdsa",
       curve_id: 1,
@@ -782,8 +769,6 @@ describe("Secure Boot v2 block layouts and sector bounds", () => {
       image_digest_matches: false,
       signature_status: "unverified",
     });
-    // An integrity contradiction leaves coverage complete, as a checksum
-    // mismatch does.
     expect(decoded.coverage).toBe("complete");
     expect(decoded.limitations).toEqual([
       ESP_IMAGE_LIMITATIONS.signatureDigestMismatch(0, 4096),
@@ -870,7 +855,6 @@ const esp8266 = (bytes: Uint8Array, chunkBytes?: number) => {
   return decoded.value;
 };
 
-/** Segment data ends at 72; the checksum ends the next 16-byte block. */
 const ESP8266 = esp8266ImageOf({ segments: ESP8266_SEGMENTS });
 
 describe("ESP8266 image decoding", () => {
@@ -1038,7 +1022,6 @@ describe("ESP8266 image integrity and refusals", () => {
   });
 
   it("keeps the facts of an ESP32-family image a caller named ESP8266", () => {
-    // esptool reads wp_pin and the chip fields as the first segment header.
     const decoded = esp8266(APP);
     expect(decoded.segments[0]?.metadata).toMatchObject({
       load_addr: 0xee,
@@ -1083,8 +1066,6 @@ describe("ESP8266 image integrity and refusals", () => {
 });
 
 describe("ESP8266 segment warnings", () => {
-  // esptool warn_if_unusual_segment: offset > 0x40200000, offset <
-  // 0x3FFE0000, or size > 65536.
   it.each([
     [0x3ffe_0000, 0x1_0000, false],
     [0x4020_0000, 0x1_0000, false],
