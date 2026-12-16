@@ -384,7 +384,6 @@ interface SourceTransactionCaptureOptions {
   requestContent?: { mediaType: string; body: string; typeSecret: string };
 }
 
-/** Emit the request before attaching the source policy, matching Playwright listener order. */
 const sourceTransactionCapture = async (
   options: SourceTransactionCaptureOptions = {},
 ) => {

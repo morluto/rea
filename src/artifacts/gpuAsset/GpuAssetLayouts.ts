@@ -17,21 +17,15 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
 
-/** Largest GLB JSON chunk parsed for counts; the chunk stays a region either way. */
 export const GLB_JSON_PARSE_BYTES = 16 * 1024 * 1024;
-/** Largest number of mip levels a KTX header may declare (2^32 texels per side). */
 const MAX_LEVELS = 32;
-/** Images listed from a GLB JSON chunk. */
 const MAX_GLB_IMAGES = 4096;
-/**
- * Chunks walked in a GLB. The specification defines JSON, BIN and reserved
- * extension chunks; the allowance stops zero-length chunk floods.
- */
 const MAX_GLB_CHUNKS = 1024;
 
 const DXGI_NAMES = new Map<number, string>([
@@ -85,7 +79,6 @@ const storageUnits = (
   return formats.map((format) => [format, unit] as const);
 };
 
-// DXGI IDs and legacy FourCC codes with a known storage size.
 const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
   ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
@@ -122,11 +115,9 @@ const ddsStorageUnit = (
     : undefined;
 };
 
-/** Packed rows round up to whole storage units at every mip level. */
 const ddsRowBytes = (width: number, unit: DdsStorageUnit): number =>
   Math.ceil(width / unit.width) * unit.bytes;
 
-/** Bytes of all mips, faces and array layers, or null when not derived. */
 const ddsExpectedBytes = (
   width: number,
   height: number,
@@ -147,7 +138,6 @@ const ddsExpectedBytes = (
   return Number.isSafeInteger(total) ? total : null;
 };
 
-/** DDS header and DX10 extension; the payload is everything after them. */
 export const ddsLayout = (
   header: Buffer,
   fileSize: number,
@@ -194,8 +184,6 @@ export const ddsLayout = (
         : 1;
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
   const unit = ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
-  // Linear rows may be padded to a declared pitch. Derive a size only when
-  // the pitch, if declared, equals the unpadded row.
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
@@ -216,8 +204,6 @@ export const ddsLayout = (
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
     );
   }
-  // Every DDS surface holds at least one texel, so an empty payload is short
-  // even when the format's exact size is not derived.
   if (expected === null && payloadBytes === 0) {
     extent = "truncated";
     limitations.push(
@@ -304,8 +290,6 @@ const readGlbJsonChunk = async (
   if (length > GLB_JSON_PARSE_BYTES) return { status: "limit", json: {} };
   const bytes = await read(offset, length);
   try {
-    // glTF JSON is UTF-8; counts follow the last of duplicate members,
-    // as JavaScript glTF loaders do. Only a JSON object is a glTF root.
     const parsed = asRecord(
       parseLastWinsJson(decodeStrictUtf8(bytes, "strip-signature")),
     );
@@ -317,7 +301,6 @@ const readGlbJsonChunk = async (
   }
 };
 
-/** GLB chunks, glTF collection counts and images stored in the BIN chunk. */
 export const glbLayout = async (
   header: Buffer,
   fileSize: number,
@@ -384,8 +367,6 @@ export const glbLayout = async (
     if (kind === "BIN") bin ??= record;
     at += 8 + length;
   }
-  // A chunk table that stops short of a physically present declared end
-  // leaves bytes no chunk claims, which the layout does not allow.
   if (
     regionsExamined === "complete" &&
     declaredLength <= fileSize &&
@@ -413,7 +394,6 @@ export const glbLayout = async (
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
   const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
-  // The BIN chunk can include alignment padding past the embedded buffer.
   const embeddedByteLimit =
     bufferLength === undefined
       ? undefined
@@ -428,8 +408,6 @@ export const glbLayout = async (
       unresolvedImages++;
       return;
     }
-    // A data URI carries the image in the JSON chunk; any other URI names
-    // a companion file outside the GLB, not one of its regions.
     if (imageRecord["bufferView"] === undefined) {
       if (typeof imageRecord["uri"] === "string") {
         if (!isDataUri(imageRecord["uri"])) externalImages++;
@@ -446,9 +424,6 @@ export const glbLayout = async (
     const bufferIndex = indexOf(view["buffer"]);
     const buffer =
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
-    // glTF 2.0 GLB: only buffers[0] without a uri is the BIN chunk. A buffer
-    // with a data URI is embedded in the JSON chunk; any other uri is
-    // external, so its images are not GLB regions either.
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
       if (!isDataUri(buffer["uri"])) externalImages++;
       return;
@@ -522,7 +497,6 @@ export const glbLayout = async (
   };
 };
 
-/** KTX 1.1: header, key/value data and one image-size-prefixed region per mip level. */
 const ktxLevel = (index: number, offset: number, length: number) => ({
   path: `levels/${String(index)}.bin`,
   role: "level" as const,
@@ -555,7 +529,6 @@ export const ktxLayout = async (
   const levels = field(10);
   const keyValueBytes = field(11);
   const internalFormat = field(3);
-  // KTX 1.0 packs every OES paletted mip into one imageSize block.
   const storedLevels =
     internalFormat >= 0x8b90 && internalFormat <= 0x8b99
       ? 1
@@ -573,8 +546,6 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
-  // Each stored block is a uint32 imageSize, then its images. A non-array cube map
-  // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -620,7 +591,96 @@ export const ktxLayout = async (
 
 const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 
-/** KTX 2.0: header, index, level index and the regions they declare. */
+/** Mip alignment lcm(texel block size, 4) by highest vkFormat in each run. */
+const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
+  [22, 4],
+  [36, 12],
+  [83, 4],
+  [90, 12],
+  [97, 8],
+  [100, 4],
+  [103, 8],
+  [106, 12],
+  [109, 16],
+  [112, 8],
+  [115, 16],
+  [118, 24],
+  [121, 32],
+  [129, 4],
+  [134, 8],
+  [138, 16],
+  [140, 8],
+  [146, 16],
+  [150, 8],
+  [152, 16],
+  [154, 8],
+  [184, 16],
+];
+
+const ktx2LevelAlignment = (vkFormat: number): number | undefined =>
+  vkFormat === 0
+    ? undefined
+    : KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+
+const ktx2ExtentLimitations = async (
+  headerEnd: number,
+  gapEnd: number,
+  fileSize: number,
+  levelAlignment: number | undefined,
+  regions: readonly GpuAssetRegion[],
+  read: AssetRead,
+): Promise<readonly string[]> => {
+  let reach = headerEnd;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  const padding: { offset: number; size: number }[] = [];
+  for (const region of regions
+    .filter((region) => region.length > 0)
+    .sort((left, right) => left.offset - right.offset)) {
+    if (region.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= region.offset;
+    } else if (region.offset > reach) {
+      const alignment =
+        region.role === "supercompression-global-data"
+          ? 8
+          : region.role === "level"
+            ? levelAlignment
+            : undefined;
+      if (
+        alignment !== undefined &&
+        Math.ceil(reach / alignment) * alignment === region.offset
+      ) {
+        const bytes = await read(reach, region.offset - reach);
+        if (
+          bytes.length === region.offset - reach &&
+          bytes.every((byte) => byte === 0)
+        )
+          padding.push({ offset: reach, size: region.offset - reach });
+      }
+    }
+    reach = Math.max(reach, region.offset + region.length);
+  }
+  const gap = unaccountedBytes(headerEnd, gapEnd, [
+    ...regions
+      .filter((region) => region.offset <= fileSize)
+      .map((region) => ({ offset: region.offset, size: region.length })),
+    ...padding,
+  ]);
+  return [
+    ...(gap.firstOffset === null
+      ? []
+      : [
+          `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at offset ${String(gap.firstOffset)}, lie outside the header, level index and every declared region and were not exposed as entries.`,
+        ]),
+    ...(firstOverlap === null
+      ? []
+      : [
+          `${String(overlaps)} declared KTX2 region(s), the first at offset ${String(firstOverlap)}, overlap bytes already claimed by the header, level index or another declared region.`,
+        ]),
+  ];
+};
+
 export const ktx2Layout = async (
   header: Buffer,
   fileSize: number,
@@ -633,7 +693,6 @@ export const ktx2Layout = async (
       0,
     );
   const fields = new BinaryReader(header, true, "ktx2");
-  /** Read a 64-bit byte count with errors relative to the file. */
   const u64 = (
     reader: BinaryReader,
     base: number,
@@ -684,12 +743,23 @@ export const ktx2Layout = async (
     ),
     ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
+  const headerEnd = indexOffset + levels * 24;
   const declaredEnd = Math.max(
-    80 + levels * 24,
-    ...regions.map((region) => region.offset + region.length),
+    headerEnd,
+    ...regions
+      .filter((region) => region.length > 0)
+      .map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = fields.u32(44);
+  const extentLimitations = await ktx2ExtentLimitations(
+    headerEnd,
+    fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
+    fileSize,
+    scheme === 0 ? ktx2LevelAlignment(fields.u32(12)) : undefined,
+    regions,
+    read,
+  );
   return {
     metadata: {
       kind: "ktx2",
@@ -710,7 +780,7 @@ export const ktx2Layout = async (
       extent_check: fit.extent,
     },
     regions: fit.regions,
-    limitations: fit.limitations,
-    regionsExamined: "complete",
+    limitations: [...fit.limitations, ...extentLimitations],
+    regionsExamined: extentLimitations.length === 0 ? "complete" : "unknown",
   };
 };

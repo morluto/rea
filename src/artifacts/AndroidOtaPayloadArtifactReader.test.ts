@@ -319,7 +319,6 @@ it("retains payload header and partitions when optional trailing payloadSignatur
       partitions: [
         { name: "boot", operations: [{ type: 0, data: Buffer.from("BOOT") }] },
       ],
-      // Invalid protobuf wire type 7 in optional trailing payload signature blob.
       payloadSignature: Buffer.from([0x0f, 0xff, 0xff, 0xff]),
     }),
   );

@@ -113,7 +113,6 @@ describe("row-oriented CLI JSON Lines", () => {
 type Observed = readonly { path: (string | number)[]; shape: string }[];
 const at = (shape: string, ...path: (string | number)[]) => ({ path, shape });
 
-/** Assert the caller-error classification and its structured facts, not prose. */
 const selectionRefusal = (
   stream: ReturnType<typeof capture>,
   option: "format" | "filter-output",
@@ -121,8 +120,6 @@ const selectionRefusal = (
 ) => {
   const error = stream.output.error;
   expect(lines(stream.text())).toEqual([jsonLinesErrorRecord(error)]);
-  // A completed analysis refused only by its output selection is a request the
-  // caller changes, not unreadable provider output.
   expect(error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
@@ -141,7 +138,6 @@ const selectionRefusal = (
   const [issue] = z
     .array(z.object({ message: z.string().min(1) }))
     .parse(error?.details?.issues);
-  // The issue explanation is delivered in the top-level message.
   expect(error?.message).toContain(issue?.message);
 };
 
@@ -408,9 +404,9 @@ describe("JSON Lines counting and transport", () => {
     },
   );
 
-  it("counts exactly the emitted representation, including escaped multiline text and final context", async () => {
+  it("counts single and multi-buffer records, including escaped multiline text and final context", async () => {
     const value = {
-      rows: [{ text: "雪𝟠\nline".repeat(4096) }, { text: 'escaped"\\\t' }],
+      rows: [{ text: "雪𝟠\nline".repeat(16384) }, { text: 'escaped"\\\t' }],
       coverage: { complete: false, reasons: ["unknown remainder"] },
     };
     const args = ["--format", "jsonl", "--full-output"];

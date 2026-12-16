@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   ArtifactResourceScope,
   type ArtifactResourceOwner,
@@ -391,7 +392,7 @@ const readBoundedResponseText = async (
       }
     });
   };
-  signal?.addEventListener("abort", cancel, { once: true });
+  const subscription = signal && addAbortListener(signal, cancel);
   try {
     for (;;) {
       if (signal?.aborted) {
@@ -409,7 +410,7 @@ const readBoundedResponseText = async (
       chunks.push(Buffer.from(value));
     }
   } finally {
-    signal?.removeEventListener("abort", cancel);
+    subscription?.[Symbol.dispose]();
     if (!cancellationOwnsReader) reader.releaseLock();
   }
 };
@@ -556,8 +557,9 @@ export const createIdaMcpConnection = (
       "REA caller cancelled this IDA MCP request",
     );
     const abort = () => controller.abort(cancellation);
+    let subscription: Disposable | undefined;
     if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
+    else subscription = addAbortListener(signal, abort);
     try {
       return await request(controller.signal);
     } catch (cause: unknown) {
@@ -567,7 +569,7 @@ export const createIdaMcpConnection = (
         });
       throw cause;
     } finally {
-      signal.removeEventListener("abort", abort);
+      subscription?.[Symbol.dispose]();
     }
   };
   const transportFailure = (

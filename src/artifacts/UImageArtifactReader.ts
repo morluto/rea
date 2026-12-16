@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
+import { hex32Digits } from "../domain/hex32Literal.js";
 import type {
   UImageEntryMetadata,
   UImageMetadata,
@@ -34,7 +35,6 @@ type UImageEntry = PositionalArtifactEntry & {
   readonly formatMetadata: UImageEntryMetadata;
 };
 
-/** Read a U-Boot legacy uImage without running, decompressing, or altering it. */
 export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadata> {
   override readonly format = "uimage" as const;
   readonly #integrity: ArtifactIntegrityPolicyName;
@@ -80,8 +80,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
           requiredBytes: header.payloadSize,
         },
       );
-    // Admit the bounded size table first, then include those same bytes in the
-    // native CRC stream. No payload byte needs to be read twice for verification.
     let dataCrc32 = 0;
     let read = 0;
     let subImages: readonly UImageSubImage[] = [];
@@ -128,18 +126,13 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       formatMetadata: toMetadata(header, subImages.length, crcVerified),
       containerIntegrity: {
         algorithm: "crc32",
-        declared_crc32: crcHex(header.dataCrc32),
-        observed_crc32: crcHex(dataCrc32),
+        declared_crc32: hex32Digits(header.dataCrc32),
+        observed_crc32: hex32Digits(dataCrc32),
       },
     };
   }
 }
 
-/**
- * Coverage is complete only when the entries account for every file byte and
- * any size table split them. U-Boot does not pad a legacy image, so bytes past
- * the declared payload belong to no entry.
- */
 const uImageCoverage = (
   header: UImageHeaderFields,
   fileBytes: number,
@@ -202,9 +195,6 @@ const entryFor = (
     sourcePath: path,
   };
 };
-
-const crcHex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 const toMetadata = (
   facts: UImageHeaderFields,

@@ -140,7 +140,6 @@ describe("Vitest project configuration", () => {
       },
     ].flatMap(({ alsoHosted, ...policy }) => [
       { ...policy, hosted: false, workers: 2, scale: 1 },
-      // Check hosted scaling with coverage both off and on.
       ...(alsoHosted
         ? [{ ...policy, hosted: true, workers: 4, scale: 2 }]
         : []),
@@ -177,13 +176,9 @@ describe("Vitest project configuration", () => {
         ["--import", "tsx", script, ...flags],
         {
           cwd: repository,
-          // Select the runner explicitly; CI itself sets GITHUB_ACTIONS.
           env: { ...process.env, GITHUB_ACTIONS: hosted ? "true" : "" },
         },
       );
-      // Deadlines are hang detection owned by the project: the source
-      // deadline scales with coverage and hosted runners, built projects allow
-      // four times it, and the long-running tag ten times.
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual({
         execArgv: ["--max-old-space-size=512"],

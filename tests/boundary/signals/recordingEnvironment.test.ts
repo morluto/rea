@@ -7,7 +7,6 @@ import { readStableArtifact } from "../../../src/resources/readStableArtifact.js
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real owned shell children and workspace cleanup, not native sigrok/prlimit coverage.
 it.skipIf(process.platform === "win32")(
   "keeps command, limiter and child environment together for each request while accepting later configuration",
   async () => {

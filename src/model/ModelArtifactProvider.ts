@@ -267,16 +267,25 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     // Fill the whole peek: one positional read may return fewer bytes.
     const peek = await readFileHandleRange(file, 0, Math.min(9, size));
     const container = classifyModelPrefix(peek, size);
-    const { header_length, tensors_complete, ...parsedWithHashes } =
+    const {
+      header_length,
+      tensors_complete,
+      unindexed_trailing_bytes,
+      ...parsedWithHashes
+    } =
       container === "pickle" || container === "zip"
-        ? await this.#readPickle(
-            source,
-            container,
-            input,
-            size,
-            signal,
-            retainProgress,
-          )
+        ? {
+            // A pickle walk accounts the extents it reads itself.
+            ...(await this.#readPickle(
+              source,
+              container,
+              input,
+              size,
+              signal,
+              retainProgress,
+            )),
+            unindexed_trailing_bytes: 0,
+          }
         : {
             ...(await this.#readHeader(
               file,
@@ -393,6 +402,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             : ("partial" as const),
         tensor_ranges:
           tensors_complete &&
+          unindexed_trailing_bytes === 0 &&
           parsed.tensors.every((row) => row.byte_length !== null)
             ? ("complete" as const)
             : ("partial" as const),
@@ -538,7 +548,11 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             },
             onLimitation: (message) => partial.limitations.push(message),
           })
-        : await readSafetensorsHeader(reader, first);
+        : {
+            // Safetensors rejects unindexed trailing data, so it reports none.
+            ...(await readSafetensorsHeader(reader, first)),
+            unindexed_trailing_bytes: 0,
+          };
     partial.version = parsed.version;
     partial.byte_order = parsed.byte_order;
     partial.alignment = parsed.alignment;

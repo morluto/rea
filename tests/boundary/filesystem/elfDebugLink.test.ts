@@ -555,7 +555,6 @@ describe("ELF debug-link streamed candidate boundary", () => {
 
   it("streams a candidate larger than the image read budget", async () => {
     const root = await createTestTempDirectory("rea-elf-debug-link-stream-");
-    // Trailing padding keeps the ELF header while exceeding several chunks.
     const candidate = Buffer.concat([
       elfDebugCandidateFixture(),
       Buffer.alloc(200_000, 0x5a),
@@ -618,7 +617,6 @@ describe("ELF debug-link candidate degradation", () => {
       const root = await createTestTempDirectory(
         "rea-elf-debug-link-malformed-",
       );
-      // ELF magic, ELFCLASS64, little-endian, then an unsupported EI_VERSION.
       const candidate = Buffer.alloc(64);
       candidate.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 9]);
       const image = elfDebugLinkFixture({

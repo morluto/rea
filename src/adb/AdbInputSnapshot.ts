@@ -24,7 +24,6 @@ export interface AdbInputSnapshot {
   readonly sha256: string;
 }
 
-/** Snapshot failure with the handles that remain owned for a later retry. */
 export class AdbInputSnapshotFailure extends Error {
   constructor(
     readonly operation: string,
@@ -40,7 +39,6 @@ export class AdbInputSnapshotFailure extends Error {
   }
 }
 
-/** Copy one caller file into a private root, hashing the bytes adb will consume. */
 export const snapshotAdbInput = async (
   sourcePath: string,
   root: Pick<PrivateRuntimeRoot, "path">,
@@ -118,8 +116,6 @@ export const snapshotAdbInput = async (
         "the file changed while its private snapshot was copied",
       );
     await destination.handle.sync();
-    // Keep the private snapshot non-writable while preserving executable intent
-    // for adb push (which transmits the staged file's mode).
     await destination.handle.chmod(0o400 | (initial.mode & 0o111));
     snapshot = {
       path: destinationPath,

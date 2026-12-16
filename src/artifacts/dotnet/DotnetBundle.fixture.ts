@@ -4,7 +4,6 @@ import {
 } from "../../native/BinaryInteger.fixture.js";
 import { deflateRawSync } from "node:zlib";
 
-/** Source-owned Microsoft bundle-layout fixture; no target executable is run. */
 export const dotnetBundleFixture = (
   files: readonly {
     path: string;
@@ -48,7 +47,6 @@ export const dotnetBundleFixture = (
   host.writeUInt32LE(512, 408);
   host.writeUInt32LE(512, 412);
   host.writeUInt32LE(0x60000020, 428);
-  // Kept literal independently of the reader to pin Microsoft's apphost marker.
   Buffer.from(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae",
     "hex",

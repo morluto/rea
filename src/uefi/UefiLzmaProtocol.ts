@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -47,11 +48,6 @@ export const lzmaReplySchema = z.discriminatedUnion("ok", [
 
 export type UefiLzmaReply = z.infer<typeof lzmaReplySchema>;
 
-/**
- * Encode `[u32BE jsonBytes][u32BE bodyBytes][jsonUtf8]` for framed stdio IPC.
- * Callers write any non-empty `body` directly after the header to avoid
- * copying up to 128 MiB payloads into a combined frame buffer.
- */
 export const encodeLzmaFrameHeader = (
   headerJson: string,
   bodyLength: number,
@@ -75,10 +71,6 @@ export interface LzmaFrameReadOptions {
   readonly onEof?: () => unknown;
 }
 
-/**
- * Framed byte-stream reader shared by the UEFI LZMA host session and stdio
- * worker, with high-water stream pause/resume backpressure.
- */
 export class LzmaFrameReader {
   readonly #queue = new UefiLzmaByteQueue();
   #ended = false;
@@ -174,9 +166,9 @@ export class LzmaFrameReader {
           handleAbort();
           return;
         }
-        signal?.addEventListener("abort", handleAbort, { once: true });
+        const subscription = signal && addAbortListener(signal, handleAbort);
         this.#waiter = () => {
-          signal?.removeEventListener("abort", handleAbort);
+          subscription?.[Symbol.dispose]();
           resolve();
         };
       });

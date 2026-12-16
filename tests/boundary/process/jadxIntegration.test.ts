@@ -131,7 +131,6 @@ it.each(["alias/../bin", ""])(
   },
 );
 
-// Select the provider's source hash after resolver and engine admission complete.
 const failInputHashCloses = (path: string, failures: number) => {
   const originalHash = stableHash.hashStableFile;
   const originalClose = OwnedFileHandle.prototype.close;
@@ -237,7 +236,6 @@ it("drains hash descriptors even when session shutdown fails and retains its wor
   const workspace = launches[0]?.cwd;
   if (workspace === undefined)
     throw new Error("Expected an acquired workspace");
-  // Change the verified stat identity without changing the retained APK bytes.
   const { atime, mtimeMs } = await stat(apk);
   await utimes(apk, atime, new Date(mtimeMs - 10_000));
   const target = await parseBinaryTarget(apk);
@@ -605,8 +603,6 @@ it("keeps one operation's JVM environment aligned with its retained session iden
   const allocation = vi
     .spyOn(PrivateRuntimeRoot, "create")
     .mockImplementationOnce(async (options) => {
-      // Configuration and the reuse key are already admitted; launch follows
-      // this asynchronous workspace boundary.
       environment.JAVA_TOOL_OPTIONS = "-Xmx8g";
       return createRoot(options);
     });
@@ -849,7 +845,6 @@ it("exposes overload candidates and executes only an explicitly selected ambiguo
     },
   });
   if (ambiguous.ok) throw new Error("Expected an ambiguous overload");
-  // A schema-valid ambiguous selector names its candidates, not the schema.
   const ambiguousProjection = projectAnalysisError(ambiguous.error);
   expect(ambiguousProjection.recovery).toBeUndefined();
   expect(ambiguousProjection.details?.refusal).toMatchObject({
@@ -1023,8 +1018,6 @@ it("ends each queued stalled operation at the caller-selected deadline and clean
     { REA_JADX_OPERATION_TIMEOUT_MS: "1500" },
   );
   const started = performance.now();
-  // The second request waits behind the first; its deadline starts at the
-  // queue front, so it gets its own engine launch and runtime reply.
   const outcomes = await Promise.all([
     service.execute("inspect_android_package", { path: apk }),
     service.execute("inspect_android_package", { path: apk }),
@@ -1048,7 +1041,6 @@ it("ends each queued stalled operation at the caller-selected deadline and clean
     });
   }
   expect(launches).toHaveLength(2);
-  // The deadline path itself releases ownership before provider shutdown.
   await expectProviderLaunchCleanup(launches);
   await provider.close();
 });
@@ -1088,14 +1080,11 @@ it.each(["", "2147483648"])(
       },
     });
     expect(launches).toHaveLength(0);
-    // The fake JDK records each module-listing probe; none may have run.
     await expect(javaProbeCount()).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
 it("bounds each upstream call by the selected deadline instead of a fixed limit", async () => {
-  // Provider workflows cannot reach the former fixed 120-second call limit in
-  // a test, so exercise the session boundary that owns each upstream call.
   const { apk } = await setup();
   const target = await parseBinaryTarget(apk);
   if (!target.ok) throw target.error;
@@ -1213,13 +1202,10 @@ it.each(["tool-error", "frame-overflow", "body-error", "heap-decoy"])(
         _tag: "AnalysisResourceConstraintError",
         reason: expect.stringContaining("MCP frame exceeds"),
       });
-      // The refusal is built after finalization, so it keeps the output
-      // the transport retained.
       expect(outcome.error).toHaveProperty(
         "capturedOutput",
         expect.objectContaining({ truncated: expect.any(Boolean) }),
       );
-      // A fixed frame ceiling, not an output defect: recovery names it.
       expect(outcome.error).toHaveProperty("fixedAllowance", {
         name: "The JADX frame allowance of 8388608 bytes",
         kind: "bytes",
@@ -1278,8 +1264,6 @@ it("retains typed memory failure through failed cleanup and restores it after re
   const rootClose = vi
     .spyOn(PrivateRuntimeRoot.prototype, "close")
     .mockImplementation(function (this: PrivateRuntimeRoot) {
-      // Independent native helpers own their own roots. Keep the acquired
-      // Android workspace's failure active until the test explicitly clears it.
       if (this.path === launches[0]?.cwd) {
         workspaceCloseAttempts += 1;
         if (workspaceCloseFails) return Promise.reject(workspaceCloseCause);
@@ -1381,8 +1365,6 @@ it("resolves every reported shutdown cleanup failure after ownership recovers", 
   );
   const closeAfterRecovery = async () => {
     cleanupFails = false;
-    // Closing the transport can leave the child between live and exited
-    // snapshots. Retry retained ownership until cleanup is actually verified.
     await expect.poll(() => provider.close()).toBeUndefined();
   };
   try {
@@ -1677,7 +1659,6 @@ it("classifies a heap shortage that stops the bridge before the handshake", asyn
     details: {
       operation: "inspect_android_package",
       resource: "memory",
-      // The bridge never answered, so nothing measured this run's heap.
       reported_limits: { observed_max_heap_bytes: null },
       captured_output: {
         stderr: expect.stringContaining("OutOfMemoryError: Java heap space"),

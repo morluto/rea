@@ -56,15 +56,21 @@ export const compareSourceToBundle = (
 ): SourceToBundleComparisonResult => {
   const projection = projectComparison(input);
   const mappings = compareMappings(input, projection);
-  const mappedCurrentIds = new Set(
-    mappings.items.flatMap(({ current_node_ids: nodeIds, candidates }) => [
-      ...nodeIds,
-      ...candidates
-        .filter((candidate) => nodeIds.includes(candidate.current_node_id))
-        // optional-fact-default: omitted without occurrence provenance, when the only represented node is the candidate's own, already in nodeIds.
-        .flatMap((candidate) => candidate.representation_node_ids ?? []),
-    ]),
-  );
+  const mappedCurrentIds = new Set<string>();
+  for (const { current_node_ids: nodeIds, candidates } of mappings.items) {
+    for (const id of nodeIds) mappedCurrentIds.add(id);
+    // Membership is local to this source. Another mapping may select a different occurrence.
+    const selected = new Set(nodeIds);
+    for (const candidate of candidates) {
+      if (
+        candidate.representation_node_ids === undefined ||
+        !selected.has(candidate.current_node_id)
+      )
+        continue;
+      for (const id of candidate.representation_node_ids)
+        mappedCurrentIds.add(id);
+    }
+  }
   const unmappedCurrentNodeIds = projection.currentNodes
     .map(({ node_id: nodeId }) => nodeId)
     .filter((nodeId) => !mappedCurrentIds.has(nodeId));

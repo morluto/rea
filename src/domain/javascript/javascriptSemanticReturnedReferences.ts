@@ -625,7 +625,17 @@ export const createSemanticReturnedReferences = (
         }
         let uncertainOffset = false;
         node.elements.forEach((element, offset) => {
-          if (element === null) return;
+          // Primitive leaves cannot contribute callable targets. Skip them
+          // before allocating a candidate, projection keys and work records.
+          // forEach still supplies the original offset after holes and spreads.
+          if (
+            element === null ||
+            t.isNumericLiteral(element) ||
+            t.isStringLiteral(element) ||
+            t.isBooleanLiteral(element) ||
+            t.isNullLiteral(element)
+          )
+            return;
           if (t.isSpreadElement(element)) {
             uncertainOffset = true;
             pending.push({

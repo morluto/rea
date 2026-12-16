@@ -188,18 +188,17 @@ export const parseAptPolicyPackageSources = (
 ): ReadonlyMap<string, readonly string[]> => {
   const packages = new Map<string, string[]>();
   let current: string[] | undefined;
+  const seen = new Set<string>();
   for (const row of policyRows(output, statusFile, "version")) {
     if (row.kind === "line") {
       const name = POLICY_PACKAGE.exec(row.line)?.groups?.name;
       if (name !== undefined) {
         current = [];
+        seen.clear();
         packages.set(name, current);
       }
-    } else if (
-      row.kind === "source" &&
-      current &&
-      !current.includes(row.source)
-    ) {
+    } else if (row.kind === "source" && current && !seen.has(row.source)) {
+      seen.add(row.source);
       current.push(row.source);
     }
   }

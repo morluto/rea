@@ -65,11 +65,6 @@ const procStat = (
   return `${String(pid)} (fixture) ${fields.join(" ")}`;
 };
 
-/**
- * Select REA's caller credentials for the simulated Linux host. Windows has no
- * `process.geteuid`/`getegid`, so define them for the call and restore the
- * original properties (or their absence) afterwards.
- */
 const withCaller = async <T>(
   uid: number,
   gid: number,
@@ -118,7 +113,6 @@ it("binds Linux credentials to the same native process generation", async () => 
           identity: "linux-starttime:100",
           name: "fixture",
           effectiveUid: 1001,
-          // Kernel ptrace checks also compare the real and saved UIDs.
           environmentRestriction: "credentials",
           lifecycle: { state: "observed", lifecycle: "non-zombie" },
           relation: {
@@ -396,8 +390,6 @@ it("keeps the Linux environment restriction while an exiting candidate settles",
     if (String(path) !== "/proc/42/stat")
       throw new Error(`unexpected path: ${String(path)}`);
     identityReads += 1;
-    // Enter PF_EXITING after the first bracket read and become a zombie
-    // when settlement reads the same generation again.
     return procStat(
       100,
       1,
@@ -588,15 +580,11 @@ it.each(["before admission", "as stat fails", "after probe"] as const)(
 );
 
 it.each([
-  // PF_KTHREAD | PF_NOFREEZE | PF_FORKNOEXEC, as procfs reports a kworker.
   ["a kernel thread", 0x00208040, true],
   ["a user process", 0x00000040, false],
 ] as const)(
   "classifies a live unrelated %s whose environment read reports ESRCH",
   async (_case, flags, cleaned) => {
-    // Reported on a root caller: a live kernel thread's environ read failed
-    // with ESRCH. Its credentials match the caller, so only the PF_KTHREAD
-    // task flag from the same stat record distinguishes it.
     const callerUid = process.getuid?.() ?? 0;
     const kernelThread: ProcessTableEntry = {
       pid: 200,
@@ -687,7 +675,6 @@ it.each([
         host.processIdentities?.([entry], undefined, new Set([entry.pid])),
       );
 
-      // A credential-less readable identity would hide the foreign UID.
       expect(identities?.get(entry.pid)).toEqual(
         probe === "exited"
           ? { state: "absent", reason: "not-found-in-caller-pid-namespace" }
@@ -706,8 +693,6 @@ it.each([
 );
 
 it("skips an unrelated account's process that exits during its last credential read", async () => {
-  // Reported on a shared Linux host: another account's short-lived processes
-  // started during a token-owned command made its cleanup fail closed.
   const callerUid = 1000;
   const foreignUid = 1010;
   const foreign: ProcessTableEntry = {
@@ -733,8 +718,6 @@ it("skips an unrelated account's process that exits during its last credential r
       }
       if (requested !== "/proc/300/stat")
         throw new Error(`unexpected path: ${requested}`);
-      // The process exits after its credentials were read and before the
-      // read that binds them to the same generation.
       if (confirming) {
         exited = true;
         throw filesystemError("ESRCH");

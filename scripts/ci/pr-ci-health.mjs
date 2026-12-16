@@ -100,15 +100,16 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
     requestGet,
     identity,
   });
-  const candidates = pulls.items.filter(
-    (pull) =>
-      !pull.draft &&
-      Number.isFinite(Date.parse(pull.createdAt ?? "")) &&
-      Date.parse(pull.createdAt ?? "") >= cutoff &&
-      pull.base.ref === identity.defaultBranch &&
-      (identity.repositoryId === null ||
-        pull.base.repositoryId === identity.repositoryId),
-  );
+  const candidates = pulls.items
+    .filter(
+      ({ pull, createdAtMs }) =>
+        !pull.draft &&
+        createdAtMs >= cutoff &&
+        pull.base.ref === identity.defaultBranch &&
+        (identity.repositoryId === null ||
+          pull.base.repositoryId === identity.repositoryId),
+    )
+    .map(({ pull }) => pull);
   const runs = await listRecentWorkflowRuns({
     requestGet,
     identity,
@@ -132,7 +133,9 @@ async function collectApiSnapshot({ apiRequest, identity, cutoff }) {
 
 function classifyPullRequests(snapshot) {
   const { candidates, pulls, runs } = snapshot;
-  const identityCounts = countHeadIdentities(pulls.items);
+  const identityCounts = countHeadIdentities(
+    pulls.items.map(({ pull }) => pull),
+  );
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
@@ -517,8 +520,11 @@ async function listPages(limit, readRows, parseRows) {
   return { items, pages, complete: false, error: null };
 }
 
-function listOpenPullRequests({ requestGet, identity }) {
-  return listPages(
+async function listOpenPullRequests({ requestGet, identity }) {
+  let completeDates = true;
+  const seen = new Set();
+  const repeated = new Set();
+  const inventory = await listPages(
     MAX_PULL_REQUEST_PAGES,
     async (page) => {
       const response = await requestGet(
@@ -528,19 +534,33 @@ function listOpenPullRequests({ requestGet, identity }) {
         throw new Error("pull_request_page_malformed");
       return response;
     },
-    (rows) => {
-      const pulls = rows.map((raw) => normalizePullRequest(raw, identity));
-      if (
-        pulls.some((pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")))
-      )
-        throw new Error("pull_request_page_malformed");
-      return pulls;
-    },
+    (rows) =>
+      rows.map((raw) => {
+        const pull = normalizePullRequest(raw, identity);
+        if (pull.number !== null) {
+          if (seen.has(pull.number)) repeated.add(pull.number);
+          else seen.add(pull.number);
+        }
+        const createdAtMs = parseGitHubTimestamp(pull.createdAt);
+        if (!Number.isFinite(createdAtMs)) completeDates = false;
+        return { pull, createdAtMs };
+      }),
   );
+  return completeDates && repeated.size === 0
+    ? inventory
+    : {
+        ...inventory,
+        // A repeated number can carry conflicting snapshots of the same PR.
+        items: inventory.items.filter(({ pull }) => !repeated.has(pull.number)),
+        complete: false,
+        error: inventory.error ?? "pull_request_page_malformed",
+      };
 }
 
-function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  return listPages(
+async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  let expected;
+  let countError;
+  const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
@@ -549,6 +569,20 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
+      const count = response.total_count;
+      if (count !== undefined) {
+        if (
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        ) {
+          countError ??= "workflow_run_page_malformed";
+        } else {
+          expected ??= count;
+          if (expected !== count)
+            countError ??= "workflow_run_inventory_incomplete";
+        }
+      }
       return response.workflow_runs;
     },
     (rows) => {
@@ -556,6 +590,21 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       return rows;
     },
   );
+  if (countError !== undefined)
+    return {
+      ...inventory,
+      complete: false,
+      error: inventory.error ?? countError,
+    };
+  if (!inventory.complete || expected === undefined) return inventory;
+  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  return ids.has(null) || ids.size !== expected
+    ? {
+        ...inventory,
+        complete: false,
+        error: "workflow_run_inventory_incomplete",
+      }
+    : inventory;
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -634,6 +683,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }

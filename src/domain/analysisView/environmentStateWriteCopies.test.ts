@@ -9,7 +9,6 @@ import {
 const START = Date.UTC(2026, 9, 18, 20, 48, 0);
 const ACCOUNT = "6ad52f2f4e2aff8fd";
 
-/** An entity the state holds in its type's only collection. */
 const held = (type: string, fields: JsonObject): StateEntity => ({
   type,
   collection: type,
@@ -99,10 +98,6 @@ it("finds the echoed members a wide body's constants hold without searching each
       `constant text ${String(index)}`,
     ]),
   );
-  // Each text is read once for the members it holds, with a few searches per
-  // field besides. Searching every text for every echoed member makes n^2
-  // searches; the spies stop such a search at the bound instead of letting it
-  // run on.
   const allowed = 16 * n;
   let searches = 0;
   const searched = (method: "includes" | "indexOf") => {

@@ -52,7 +52,6 @@ const commit = (root: string, message: string) =>
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-development-tests-");
   await mkdir(join(root, "src"));
-  // The runner spawns the exact-test and exclusive-lock scripts.
   await copyScriptsWithImports(
     [
       "scripts/run-development-tests.mjs",
@@ -69,9 +68,6 @@ const fixture = async () => {
   );
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   await writeFile(join(root, ".gitignore"), "node_modules\nselected.txt\n");
-  // Disable Vitest's disk module cache in nested fixture configs; root/node_modules
-  // symlinks the parent workspace's node_modules, so a lockfile mismatch would
-  // otherwise clear the parent runner's node_modules/.vitest-cache mid-run.
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { fsModuleCache: false, projects: [{ test: { name: "domain", fsModuleCache: false, include: ["src/**/*.test.ts"] } }] } };\n',
@@ -87,8 +83,6 @@ const fixture = async () => {
   return root;
 };
 
-// Assertions read the child's plain-text summary. An inherited color setting
-// styled the counts in the CI lane; NO_COLOR takes precedence over FORCE_COLOR.
 const testCommand = (root: string, ...arguments_: string[]) =>
   run(
     root,
