@@ -270,6 +270,24 @@ it("selects tests under shared-boundary directories and declared fixture owners,
   );
 });
 
+it("selects target-failure conformance when a dynamically loaded reader changes", () => {
+  const reader = "tests/support/targetFailure/readers/adapters.ts";
+  const conformance = "tests/acceptance/targetFailureConformance.test.ts";
+  const sqlite = "tests/acceptance/sqliteDatabaseCli.test.ts";
+  const sources = {
+    [reader]: "",
+    [conformance]: 'import "../support/targetFailure/registry.js";',
+    [sqlite]: "",
+    "tests/support/targetFailure/registry.ts":
+      'const readers = new URL("./readers/", import.meta.url); await import(new URL(name, readers).href);',
+  };
+  expect(selectedFiles(plan([sqlite], sources))).toEqual([sqlite]);
+  expect(selectedFiles(plan([sqlite, reader], sources))).toEqual([
+    sqlite,
+    conformance,
+  ]);
+});
+
 it("selects adapter and packaging tests for every owned bridge group and fails closed otherwise", () => {
   const packagedTests = [
     "tests/boundary/process/packageTarListing.test.ts",

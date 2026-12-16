@@ -213,6 +213,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
   [
+    "tests/support/targetFailure/readers/*.ts",
+    "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
