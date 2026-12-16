@@ -8,6 +8,7 @@ import {
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import {
   lstat,
+  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -34,6 +35,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...actual,
     readFile: vi.fn(actual.readFile),
+    mkdtemp: vi.fn(actual.mkdtemp),
     rename: vi.fn(actual.rename),
     unlink: vi.fn(actual.unlink),
   };
@@ -533,3 +535,20 @@ it.each([false, true])(
     }
   },
 );
+
+it("retries cache creation after temporary storage becomes available", async () => {
+  const cache = new JavaScriptSourceAnalysisCache();
+  const result = sampleResult("export const example = 1;");
+  const key = "a".repeat(64);
+  vi.mocked(mkdtemp).mockRejectedValueOnce(
+    new Error("temporary directory unavailable"),
+  );
+  try {
+    await cache.set(key, result);
+    expect(cache.directory).toBeUndefined();
+    await cache.set(key, result);
+    expect(await cache.get(key)).toEqual(result);
+  } finally {
+    await cache.close();
+  }
+});

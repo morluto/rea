@@ -63,7 +63,6 @@ it("retains Android vbmeta facts through compiled MCP", async () => {
       throw new Error("Expected vbmeta root metadata");
     const summary = await call("inspect_artifact", { detail: "summary" });
     expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-    // The strict summary schema rejects a retained descriptor array.
     const summaryRoot = androidVbmetaSummaryMetadataSchema.parse(
       z
         .object({ summary: z.object({ root_format_metadata: z.unknown() }) })

@@ -13,12 +13,14 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const sourceSha = "a".repeat(40);
 const job = (name: string, conclusion = "success") => ({
+  run_id: 123,
   name,
   status: "completed",
   conclusion,
   steps: [],
 });
 const selection = () => ({
+  runId: 123,
   repository: "fixture/rea",
   version: "6.5.0",
   tagSha: sourceSha,
@@ -68,6 +70,7 @@ it("recovers after qualification precedes tagging and requires the tag job to pa
 it("recovers npm publication before GitHub tagging from the original qualified workflow revision", () => {
   const existing = selection();
   const input = {
+    runId: existing.runId,
     repository: existing.repository,
     version: existing.version,
     run: {
@@ -367,4 +370,17 @@ it("limits recovery to verification and dependent MCP publication from the relea
     );
     expect(candidate.uses ?? "").not.toContain("release-please");
   }
+});
+
+it("requires the requested release run and its own publication evidence", () => {
+  const input = selection();
+  expect(() => selectRecoveryRelease({ ...input, runId: 456 })).toThrow("id");
+  expect(() =>
+    selectRecoveryRelease({
+      ...input,
+      jobs: input.jobs.map((entry) =>
+        entry.name === "Publish to npm" ? { ...entry, run_id: 456 } : entry,
+      ),
+    }),
+  ).toThrow("run_id");
 });

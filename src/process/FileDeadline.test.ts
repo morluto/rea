@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { promiseHooks } from "node:v8";
 import { expect, it, vi } from "vitest";
 import { fileDeadline } from "./FileDeadline.js";
@@ -126,6 +127,89 @@ it.each(["fulfilled", "rejected"] as const)(
       expect(settled).toBe(0);
     } finally {
       task.release();
+    }
+  },
+);
+
+it("interrupts an active wait when another abort listener stops propagation", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const deadline = fileDeadline(controller.signal, 500);
+  try {
+    let settled: unknown;
+    const pending = deadline
+      .run(() => new Promise<void>(() => {}))
+      .then((outcome) => {
+        settled = outcome;
+        return outcome;
+      });
+    controller.abort(new Error("caller cancelled"));
+    await new Promise<void>((resolve) => {
+      globalThis.setImmediate(resolve);
+    });
+    expect(deadline.ended).toBe("cancellation");
+    expect(settled).toEqual({ status: "interrupted", by: "cancellation" });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+
+    await expect(pending).resolves.toEqual({
+      status: "interrupted",
+      by: "cancellation",
+    });
+    const next = vi.fn(async () => "unused");
+    await expect(deadline.run(next)).resolves.toEqual({
+      status: "interrupted",
+      by: "cancellation",
+    });
+    expect(next).not.toHaveBeenCalled();
+  } finally {
+    deadline.release();
+    vi.useRealTimers();
+  }
+});
+
+it.each(["zero-budget", "expired-timer"] as const)(
+  "disposes its abort listener on deadline expiry (%s) and keeps deadline precedence past stopImmediatePropagation",
+  async (mode) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    const controller = new AbortController();
+    const stopPropagation = (event: Event) => event.stopImmediatePropagation();
+    controller.signal.addEventListener("abort", stopPropagation, {
+      once: true,
+    });
+    const deadline = fileDeadline(
+      controller.signal,
+      mode === "zero-budget" ? 0 : 100,
+    );
+    try {
+      if (mode === "zero-budget") {
+        // An already-exhausted budget never even registers an abort listener.
+        expect(getEventListeners(controller.signal, "abort")).toEqual([
+          stopPropagation,
+        ]);
+      } else {
+        now.mockReturnValue(200);
+        await vi.advanceTimersByTimeAsync(100);
+        // The deadline listener is disposed before abort() is ever called.
+        expect(getEventListeners(controller.signal, "abort")).toEqual([
+          stopPropagation,
+        ]);
+      }
+      controller.abort(new Error("late cancel"));
+      expect(deadline.ended).toBe("deadline");
+      expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+      const outcome = await deadline.run(async () => "unused");
+      expect(outcome).toEqual({ status: "interrupted", by: "deadline" });
+    } finally {
+      deadline.release();
+      now.mockRestore();
+      vi.useRealTimers();
     }
   },
 );

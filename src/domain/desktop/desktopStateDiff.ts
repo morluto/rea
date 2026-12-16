@@ -39,7 +39,7 @@ const sameContentIdentity = (
     before.mode === after.mode);
 
 const parentOf = (path: string): string =>
-  path.slice(0, Math.max(1, path.lastIndexOf("/")));
+  path.includes("/") ? path.slice(0, Math.max(1, path.lastIndexOf("/"))) : "";
 
 /**
  * Whether the walk established this path's presence or absence: it is a
@@ -48,13 +48,18 @@ const parentOf = (path: string): string =>
  */
 const covers = (walk: DesktopWalk, path: string): boolean => {
   if (walk.roots.has(path)) return true;
-  for (let directory = parentOf(path); ; directory = parentOf(directory)) {
+  for (
+    let directory = parentOf(path);
+    directory !== "";
+    directory = parentOf(directory)
+  ) {
     const ancestor = walk.entries.get(directory);
     if (ancestor !== undefined)
       return ancestor.type !== "directory" || walk.listed.has(directory);
     if (walk.roots.has(directory)) return true;
-    if (directory === "/") return false;
+    if (directory === "/") break;
   }
+  return false;
 };
 
 /**

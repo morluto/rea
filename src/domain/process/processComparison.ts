@@ -660,6 +660,7 @@ const applyTraceVerdict = (
   captures: readonly [left: ProcessCapture, right: ProcessCapture],
 ): ComparisonDimensions => {
   const { result: trace, diagnostics } = evaluation;
+  if (trace.verdict === "nonconforming") return dimensions;
   const traceShowsDifference = processTraceOutcomesDiffer(trace);
   const traceStatus =
     trace.verdict === "unknown"
@@ -672,26 +673,26 @@ const applyTraceVerdict = (
   // A different verdict names the failing events and observations; attribute
   // it only to their dimensions; unrelated comparisons keep their own status,
   // including unknown coverage and independently observed additions/removals.
-  const diagnosticSources = new Set<ProcessObservationSource>(
-    diagnostics.flatMap((diagnostic) => [
-      ...specification.events
-        .filter(({ id }) => diagnostic.event_ids.includes(id))
-        .map(({ source }) => source),
-      ...diagnostic.locations.map(
-        ({ collection }) => LOCATION_SOURCES[collection],
-      ),
-    ]),
-  );
-  const attributed =
-    diagnosticSources.size > 0
-      ? dimensionsForTraceSources(diagnosticSources)
-      : covered;
+  let attributed = covered;
+  if (trace.verdict === "different" && traceShowsDifference) {
+    const diagnosticSources = new Set<ProcessObservationSource>();
+    const eventIds = new Set<string>();
+    for (const diagnostic of diagnostics) {
+      for (const id of diagnostic.event_ids) eventIds.add(id);
+      for (const { collection } of diagnostic.locations)
+        diagnosticSources.add(LOCATION_SOURCES[collection]);
+    }
+    if (eventIds.size > 0)
+      for (const { id, source } of specification.events)
+        if (eventIds.has(id)) diagnosticSources.add(source);
+    if (diagnosticSources.size > 0)
+      attributed = dimensionsForTraceSources(diagnosticSources);
+  }
   const statusFor = (
     dimension: (typeof PROCESS_COMPARISON_DIMENSIONS)[number],
   ): ComparisonStatus => {
     const exact = dimensions[dimension];
     if (!covered.has(dimension)) return exact;
-    if (trace.verdict === "nonconforming") return exact;
     if (trace.verdict === "different")
       return traceShowsDifference && attributed.has(dimension)
         ? "changed"

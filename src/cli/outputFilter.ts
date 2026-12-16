@@ -1,14 +1,6 @@
-/**
- * The `--filter-output` path grammar: comma-separated paths of dot-separated
- * keys, each optionally followed by an `[index]` or `[start,end]` array slice,
- * such as `foo,bar.baz,a[0,3].name`. Omitted slice bounds reach the respective
- * end of the array. Commas inside brackets belong to the slice.
- * Projection of a result through these paths is owned by the CLI result
- * writer and the JSON Lines selector.
- */
+import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** One step of a filter path: an object key, array index, or array slice. */
 export type OutputFilterSegment =
   | { readonly key: string }
   | { readonly index: number }
@@ -25,14 +17,12 @@ export interface OutputFilterError {
     | "invalid_array_index";
 }
 
-/** Split on commas outside `[...]` and record unmatched closing brackets. */
 const splitPaths = (expression: string) => {
   const paths: string[] = [];
   let current = "";
   let inSlice = false;
   let unexpectedClose = false;
   for (const character of expression) {
-    // parsePath closes a slice at its first ], including legacy doubled [.
     if (character === "[") inSlice = true;
     else if (character === "]") {
       unexpectedClose ||= !inSlice;
@@ -61,32 +51,42 @@ const parsePath = (
   while (remaining.length > 0) {
     const open = remaining.indexOf("[");
     if (open === -1) {
-      segments.push(...keySegments(remaining));
+      appendAll(segments, keySegments(remaining));
       break;
     }
     const close = remaining.indexOf("]", open);
     if (close === -1) return err({ kind: "unclosed_slice" });
-    segments.push(...keySegments(remaining.slice(0, open)));
+    appendAll(segments, keySegments(remaining.slice(0, open)));
     const bounds = remaining.slice(open + 1, close).split(",");
     if (bounds.length > 2) return err({ kind: "extra_slice_bounds" });
     const [rawStart = "", rawEnd] = bounds;
-    const start = Number(rawStart);
-    const end = Number(rawEnd);
-    // Keep doubled openers with numeric or empty bounds on the legacy path.
+    const decimalBound = (value: string): number | undefined =>
+      /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(value.trim())
+        ? Number(value.trim())
+        : undefined;
+    const start = rawStart.trim() === "" ? 0 : decimalBound(rawStart);
+    const end =
+      rawEnd === undefined || rawEnd.trim() === ""
+        ? Infinity
+        : decimalBound(rawEnd);
     const legacyStart =
       rawStart.startsWith("[") && !Number.isNaN(Number(rawStart.slice(1)));
-    const invalidStart = Number.isNaN(start) && !legacyStart;
-    const invalidEnd = rawEnd !== undefined && Number.isNaN(end);
+    const invalidStart = start === undefined && !legacyStart;
+    const invalidEnd =
+      rawEnd !== undefined && rawEnd.trim() !== "" && end === undefined;
     if (invalidStart || invalidEnd) return err({ kind: "invalid_slice_bound" });
     const isIndex = bounds.length === 1 && rawStart.trim() !== "";
     if (isIndex && !legacyStart && !Number.isInteger(start))
       return err({ kind: "invalid_array_index" });
     segments.push(
       isIndex
-        ? { index: start }
+        ? { index: start ?? Number.NaN }
         : {
-            start,
-            end: rawEnd === undefined || rawEnd.trim() === "" ? Infinity : end,
+            start: start ?? Number.NaN,
+            end:
+              rawEnd === undefined || rawEnd.trim() === ""
+                ? Infinity
+                : (end ?? Number.NaN),
           },
     );
     remaining = remaining.slice(close + 1);
@@ -95,7 +95,6 @@ const parsePath = (
   return ok(segments);
 };
 
-/** Parse a `--filter-output` expression into its paths. */
 export const parseOutputFilter = (
   expression: string,
 ): Result<OutputFilterPath[], OutputFilterError> => {

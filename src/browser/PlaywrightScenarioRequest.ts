@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Deadline } from "../domain/deadline.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
@@ -266,6 +267,8 @@ const sendFromPage = (
         // Keep the text only up to the limit, so a large answer is never held whole.
         const reader = answer.body?.getReader();
         if (reader === undefined) return { status: answer.status, body: "" };
+        // This callback runs in the page, where REA's modules are absent, so
+        // the fatal decoder stays inline; strictUtf8Decoder cannot be reached.
         const decoder = new TextDecoder("utf-8", {
           fatal: true,
           ignoreBOM: true,
@@ -389,7 +392,9 @@ export const performScenarioRequest = async (input: {
     headers,
     body: json === undefined ? undefined : JSON.stringify(json),
     deadlineEpochMs:
-      deadline === undefined ? undefined : Date.now() + deadline.remainingMs(),
+      deadline === undefined
+        ? undefined
+        : deadline.wallClockEpochMs(Date.now()),
     readLimit:
       action.save.length > 0 ? MAX_SAVED_RESPONSE_CHARACTERS : undefined,
   };
@@ -598,9 +603,10 @@ const beforeStepEnds = <T>(
 ): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscription: Disposable | undefined;
     const settle = (): void => {
       if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", end);
+      subscription?.[Symbol.dispose]();
     };
     const end = (): void => {
       settle();
@@ -620,7 +626,7 @@ const beforeStepEnds = <T>(
       return;
     }
     if (remaining !== undefined) timer = setTimeout(end, remaining);
-    signal?.addEventListener("abort", end, { once: true });
+    if (signal) subscription = addAbortListener(signal, end);
     work.then(
       (value) => {
         settle();

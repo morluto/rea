@@ -22,7 +22,6 @@ const nodeExportOutcomeSchema = z.strictObject({
   error_code: z.string().nullable(),
 });
 
-/** Resolve through the real Node resolver, retaining its refusal reason. */
 const nodeTarget = async (
   cwd: string,
   moduleKind: "import" | "require",
@@ -50,10 +49,6 @@ const nodeTarget = async (
   );
   return nodeExportOutcomeSchema.parse(JSON.parse(stdout));
 };
-/**
- * Install one real package on disk and mirror it into an artifact inventory,
- * so Node and REA observe the same container, then resolve through both.
- */
 const compareWithNode = async (
   exportsMap: unknown,
   moduleKind: "import" | "require",
@@ -147,7 +142,6 @@ const compareWithNode = async (
 };
 const resolvedLeaf = (outcome: ArtifactPathResolution): string | null =>
   outcome.resolved_path?.split("/").pop() ?? null;
-/** Pin the real Node result, then require REA to select the same target. */
 const expectNodeAgreement = async (
   exportsMap: unknown,
   expected: string | null,
@@ -331,8 +325,6 @@ describe("package exports before sibling files", () => {
     expect(node).toBe("default.cjs");
     expect(node_error).toBeNull();
     expectResolvedTo(mapped, "node_modules/example/default.cjs");
-    // The Node control has one runtime directory. A different inventoried
-    // container without its loader mapping cannot prove the metadata absent.
     const outcome = resolveStandaloneArtifactPath({
       declaredPath: "example",
       sourcePath: "main.js",

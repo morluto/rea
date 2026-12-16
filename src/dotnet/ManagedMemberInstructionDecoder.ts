@@ -1,4 +1,5 @@
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { floatingPointText } from "../domain/floatingPointText.js";
 import {
   metadataTokenFact,
   type MetadataTokenFact,
@@ -264,10 +265,6 @@ type OperandResult = {
 
 type OperandReader = (reader: BinaryReader, offset: number) => OperandResult;
 
-// String(-0) loses a CIL constant's sign in both anchors and normalized hashes.
-const floatingPointOperand = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
-
 /**
  * A fixed-width operand declares its byte width next to its reader so the
  * extent check can bound the read before any value is consumed. Keeping both
@@ -330,14 +327,14 @@ const FIXED_OPERAND_READERS = new Map<string, FixedOperand>([
     "r4",
     fixed(4, (reader, offset) => ({
       anchorKind: "constant",
-      value: floatingPointOperand(reader.f32(offset)),
+      value: floatingPointText(reader.f32(offset)),
     })),
   ],
   [
     "r8",
     fixed(8, (reader, offset) => ({
       anchorKind: "constant",
-      value: floatingPointOperand(reader.f64(offset)),
+      value: floatingPointText(reader.f64(offset)),
     })),
   ],
   [

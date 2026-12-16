@@ -1,6 +1,5 @@
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";

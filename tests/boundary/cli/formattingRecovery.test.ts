@@ -12,11 +12,7 @@ import { parse as parseYaml } from "yaml";
 
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import {
-  cliOperationFailureIdentity,
-  cliOperationFailurePayload,
-  logCliCommand,
-} from "../../../src/cliLogging.js";
+import { logProjected } from "../../../src/cliLogging.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -112,7 +108,7 @@ describe("CLI formatting stage admission", () => {
   it("captures thrown integrity failures without re-reading diagnostics during recovery", async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => {
+      const value = await logProjected(silentLogger, "fixture", async () => {
         throw new ArtifactOperationError("inspect_artifact", "integrity", {
           logicalPath: "entry.js",
           declaredSha256: "a".repeat(64),
@@ -122,13 +118,15 @@ describe("CLI formatting stage admission", () => {
       });
       // A second traversal would be observable here. The producer already
       // classified this exact projection before the formatter sees it.
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new Error("Diagnostics were interpreted again");
         },
       });
-      expect(cliOperationFailurePayload(value)).toBe(value);
-      expect(cliOperationFailureIdentity(value)).toEqual({
+      expect(value.failurePayload).toBe(value.value);
+      expect(
+        value.failure?.kind === "analysis" && value.failure.identity,
+      ).toEqual({
         code: "artifact_integrity_mismatch",
         category: "integrity_mismatch",
         retryable: false,
@@ -273,7 +271,7 @@ describe("CLI formatting recovery outcomes", () => {
     const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => ({
+      const value = await logProjected(silentLogger, "fixture", async () => ({
         code: "target_unavailable",
         category: "unavailable",
         message: "The operation did not complete.",
@@ -281,7 +279,7 @@ describe("CLI formatting recovery outcomes", () => {
         remediation: { action: "Check the selected path." },
         details: { partial_observation: { text: "captured" } },
       }));
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
         },
@@ -343,7 +341,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
   const oversizedFailure = async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logCliCommand(silentLogger, "fixture", async () => ({
+      const value = await logProjected(silentLogger, "fixture", async () => ({
         code: "target_unavailable",
         category: "unavailable",
         message: "The operation did not complete.",
@@ -351,7 +349,7 @@ describe("CLI formatting capacity recovery for each presentation", () => {
         remediation: { action: "Check the selected path." },
         details: {},
       }));
-      Object.defineProperty(value, "details", {
+      Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
         },

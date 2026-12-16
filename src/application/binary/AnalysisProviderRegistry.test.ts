@@ -123,7 +123,6 @@ it("reports a missing Linux ps as one candidate's unavailability and keeps the o
   const gamma = candidate("gamma").provider;
   const refused: AnalysisProviderCandidate = {
     ...base,
-    // Mirrors a provider adapter re-attributing the refusal to its own operation.
     inspectReadinessSnapshot: () => {
       throw new AnalysisCapabilityUnavailableError(
         "process-ownership",
@@ -563,7 +562,6 @@ describe("analysis provider registry: rejection diagnostics", () => {
                 providerId: "alpha",
                 origin: "availability",
                 code: "version_unresolved",
-                // doctor cannot check this provider, so it is not offered.
                 remediation: expect.not.stringContaining(
                   "rea doctor",
                 ) as unknown,
@@ -699,7 +697,6 @@ describe("analysis provider registry: rejection origins", () => {
     expect(projected.message).toBe(
       "No analysis tool that can open this file is set up on this computer yet.",
     );
-    // The recovery offers only providers this host can run, and asks first.
     const action = projected.remediation.action ?? "";
     expect(action).toContain(
       "Providers that can run on this host: alpha: Repair the fixture provider. gamma: Repair the fixture provider.",
@@ -820,7 +817,6 @@ describe("analysis provider registry: rejection origins", () => {
         origin: string;
         code: string;
       }[];
-      // Setting up a provider that refuses this file cannot help.
       const action = projected.remediation.action ?? "";
       expect(action).toContain("Providers that can run on this host: alpha:");
       expect(action).not.toContain("gamma:");
@@ -1096,8 +1092,6 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
       message: refusal.message,
-      // The refusal's recovery comes from the target-failure table and names
-      // the operation the refusing provider points to.
       remediation: {
         action: expect.stringContaining("Use open_binary for this target."),
       },

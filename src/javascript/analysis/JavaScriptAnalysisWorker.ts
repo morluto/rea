@@ -59,6 +59,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -115,9 +116,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "analyze_javascript_application";
-const isAbortedSignal = (
-  signal: AbortSignal | undefined,
-): signal is AbortSignal => signal?.aborted === true;
 const PROVIDER = "javascript-static-analysis";
 const MIB = 1024 * 1024;
 const STATIC_CHECKPOINT_RETENTION_EXPANSION = 6;
@@ -800,7 +798,7 @@ export class JavaScriptAnalysisWorker {
   > {
     this.#lastTransferMetrics = undefined;
     this.#lastGraphCharge = 0;
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });
@@ -832,7 +830,7 @@ export class JavaScriptAnalysisWorker {
     if (meta.bytes > decodeBytes) return undefined;
 
     const cached = await loadCached();
-    if (isAbortedSignal(signal)) {
+    if (isAborted(signal)) {
       const error = cancelledBy(OPERATION, signal, {
         capturedOutput: this.#captured(),
       });
@@ -1597,7 +1595,8 @@ export class JavaScriptAnalysisWorker {
       ),
       related: { parameters: ["source_paths"] },
       ...(withCapturedOutput ? { capturedOutput: this.#captured() } : {}),
-      userMessage: `JavaScript source analysis reached its ${String(this.limits.timeoutMs)}ms per-source server/provider deadline (analysis_timeout_ms), not the MCP client deadline.`,
+      diagnostics: { phase: this.#phase },
+      userMessage: `JavaScript source analysis reached its ${String(this.limits.timeoutMs)}ms per-source server/provider deadline (analysis_timeout_ms), not the MCP client deadline. The last observed phase was ${this.#phase}.`,
       remediationAction:
         "Reuse accessible partial_observation Evidence to avoid recomputation; reading it is not a prerequisite for a corrected retry. Increase analysis_timeout_ms on the next call. Alternatively, reduce semantic limits or select exact inventoried source_paths. Omit source_paths to analyze all sources; an empty array is invalid. detail: summary reduces response size, not analysis work. Allow execution, cleanup and delivery headroom in the MCP client tool deadline; increasing that client deadline alone does not change this server budget. Resolve any reported incomplete cleanup before retrying.",
     });

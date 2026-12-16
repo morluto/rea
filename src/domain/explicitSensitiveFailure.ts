@@ -5,6 +5,7 @@ import {
   EvidenceFileError,
   hardlinkPublicationRecovery,
 } from "./evidenceErrors.js";
+import { withProjectedCleanupResources } from "./analysisErrorCleanup.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
@@ -445,7 +446,7 @@ const mirrorCleanup = <Value extends AnalysisError>(
   redacted: Value,
   redact: (value: string) => string,
 ): Value =>
-  redacted.bindCleanupDependencies([source], {
+  withProjectedCleanupResources(redacted, source, {
     get cleanupResources(): readonly string[] {
       return source.cleanupResources.map(redact);
     },

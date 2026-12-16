@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -1101,7 +1102,7 @@ export const matchRegexValues = async (input: {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        input.signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         resolve(result);
       };
       const onAbort = () =>
@@ -1116,13 +1117,17 @@ export const matchRegexValues = async (input: {
           finish(err(regexMatchingDeadlineError(input.operation, deadline))),
         Math.max(0, deadline.deadlineMs - (performance.now() - startedAt)),
       );
-      input.signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        input.signal === undefined
+          ? undefined
+          : addAbortListener(input.signal, onAbort);
       if (input.signal?.aborted) {
         reusable = true;
         onAbort();
         return;
       }
       pooled.onMessage = (message: unknown) => {
+        if (settled) return;
         const reply = parseWorkerReply(message, input.values.length);
         switch (reply.kind) {
           case "malformed":

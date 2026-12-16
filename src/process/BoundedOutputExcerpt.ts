@@ -4,7 +4,7 @@ const EMPTY_BUFFER = Buffer.alloc(0);
 
 /** Byte-bounded head and tail diagnostics, decoded after stream chunks are joined. */
 export class BoundedOutputExcerpt {
-  readonly #headChunks: Buffer[] = [];
+  #head: Buffer | undefined;
   #headBytes = 0;
   #tailRing: Buffer | undefined;
   #tailStart = 0;
@@ -29,7 +29,17 @@ export class BoundedOutputExcerpt {
       this.#headLimit - this.#headBytes,
     );
     if (headCount > 0) {
-      this.#headChunks.push(Buffer.from(chunk.subarray(0, headCount)));
+      const required = this.#headBytes + headCount;
+      if (!this.#head || this.#head.length < required) {
+        const capacity = Math.min(
+          this.#headLimit,
+          Math.max(required, (this.#head?.length ?? 0) * 2),
+        );
+        const next = Buffer.allocUnsafe(capacity);
+        this.#head?.copy(next, 0, 0, this.#headBytes);
+        this.#head = next;
+      }
+      chunk.copy(this.#head, this.#headBytes, 0, headCount);
       this.#headBytes += headCount;
     }
     const rest = chunk.subarray(headCount);
@@ -66,10 +76,7 @@ export class BoundedOutputExcerpt {
   }
 
   #headBuffer(): Buffer {
-    if (this.#headBytes === 0) return EMPTY_BUFFER;
-    return this.#headChunks.length === 1
-      ? this.#headChunks[0]!
-      : Buffer.concat(this.#headChunks, this.#headBytes);
+    return this.#head?.subarray(0, this.#headBytes) ?? EMPTY_BUFFER;
   }
 
   #tailBuffer(): Buffer {

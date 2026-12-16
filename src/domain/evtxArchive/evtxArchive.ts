@@ -63,6 +63,10 @@ export const evtxDiagnosticSchema = z.strictObject({
   code: z.enum([
     "not-an-evtx-file",
     "invalid-header",
+    "file-header-checksum-mismatch",
+    "file-header-dirty",
+    "chunk-number-mismatch",
+    "next-record-id-mismatch",
     "invalid-chunk",
     "chunk-checksum-mismatch",
     "first-record-id-mismatch",
@@ -118,6 +122,7 @@ export const evtxArchiveSchema = z.strictObject({
     next_offset: z.int().nonnegative().nullable(),
   }),
   diagnostics: z.array(evtxDiagnosticSchema),
+  /** `events` matches `page.total`, not the listed `page.returned`. */
   summary: z.strictObject({
     chunks: z.int().nonnegative(),
     events: z.int().nonnegative(),

@@ -25,7 +25,7 @@ import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { cliDecimalField } from "./options.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import {
   DESKTOP_CAPTURE_DEFAULTS,
   type DesktopCaptureProgress,
@@ -41,7 +41,6 @@ import type { CliInstance } from "./types.js";
 import { writeCliProgressLine } from "./cliProgress.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** One coherent view policy; invalid JSON and unknown controls fail at admission. */
 const viewPolicyOption = cliJsonText("view-policy must be a JSON object")
   .pipe(desktopViewPolicyInputSchema)
   .optional()
@@ -49,7 +48,6 @@ const viewPolicyOption = cliJsonText("view-policy must be a JSON object")
     "JSON budget overrides: file_bytes, sqlite_tables, sqlite_rows, sqlite_view_bytes, text_lines, xml_nodes, xml_depth, parsed_bytes, json_depth, zip_entries, zip_entry_bytes, zip_bytes, zip_ratio. Positive safe integers. Applies on this call and to exported readers; no restart. Does not recover bytes the capture never retained or raise Evidence/worker limits.",
   );
 
-/** Caller-selected inventory headroom; does not raise content-retention budgets. */
 const libraryPolicyOption = cliJsonText("library-policy must be a JSON object")
   .pipe(desktopLibraryPolicyInputSchema)
   .optional()
@@ -60,7 +58,6 @@ const libraryPolicyOption = cliJsonText("library-policy must be a JSON object")
 const positive = (fallback: number) =>
   cliDecimalField(z.int().positive().default(fallback));
 
-/** Options of `capture-desktop-application`. */
 const captureOptions = z.object({
   libraryPolicy: libraryPolicyOption,
   desktopEntry: z
@@ -75,8 +72,6 @@ const captureOptions = z.object({
     .describe(
       "Executable path or program name on PATH, instead of a desktop entry",
     ),
-  // An empty argument reaches the application as is. Path options refuse
-  // one, because normalizing it would select the current directory.
   argument: z
     .array(z.string())
     .optional()
@@ -113,7 +108,6 @@ const captureOptions = z.object({
     ),
 });
 
-/** The checkpoints a bundle's seed and a task's end state are read at. */
 const checkpointOptions = {
   seedCheckpoint: z
     .string()
@@ -145,7 +139,6 @@ const checkpointOptions = {
     ),
 };
 
-/** The withhold selection the checkpoint options name. */
 const withholdOf = (options: {
   readonly withholdFrom?: string | undefined;
   readonly withholdTo?: string | undefined;
@@ -156,12 +149,6 @@ const withholdOf = (options: {
   paths: options.withholdPath ?? [],
 });
 
-/**
- * Run a desktop operation with SQLite and dconf readers, finishing through
- * the shared command owner so the result, cancellation and the SQLite
- * service's cleanup are all kept. The readers load here, so registering the
- * command catalog never loads them.
- */
 const withStateReaders = async (
   environment: NodeJS.ProcessEnv,
   signal: AbortSignal,
@@ -232,7 +219,6 @@ const withStateReaders = async (
             bindArtifactFileCleanup(cause, failure);
             return failure;
           });
-          // Fold left so every close failure keeps its reason and owner.
           throw typed.reduce((primary, cleanup) =>
             analysisErrorWithCleanupDependencies(primary, cleanup, operation),
           );
@@ -245,7 +231,6 @@ const withStateReaders = async (
   ).then(projectCliAnalysisResult);
 };
 
-/** The export's options for withheld state beyond the window: seeding it with consent, the consent file and the copy. */
 const withheldExportOptions = {
   seedWithheld: z
     .boolean()
@@ -265,7 +250,6 @@ const withheldExportOptions = {
     ),
 };
 
-/** The export request's withheld fields from the CLI options, paths made absolute. */
 const withheldRequestOf = (
   options: Parameters<typeof withholdOf>[0] & {
     readonly seedWithheld: boolean;
@@ -291,7 +275,6 @@ const captureFolderArguments = {
   ),
 };
 
-/** Register the export of a capture folder as a computer app bundle. */
 const registerDesktopExportCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -359,7 +342,7 @@ const registerDesktopExportCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.exportDesktopApplication,
           async () => {
@@ -405,7 +388,6 @@ const registerDesktopExportCommand = (
   });
 };
 
-/** Register the change summary an agent writes a task from. */
 const registerDesktopTaskCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -418,7 +400,7 @@ const registerDesktopTaskCommand = (
     options: z.object({ ...checkpointOptions, viewPolicy: viewPolicyOption }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.describeDesktopApplicationTask,
           async () => {
@@ -447,7 +429,6 @@ const registerDesktopTaskCommand = (
   });
 };
 
-/** Register the state view over a capture folder. */
 const registerDesktopStateCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -468,7 +449,7 @@ const registerDesktopStateCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.inspectDesktopApplicationState,
           async () => {
@@ -492,7 +473,6 @@ const registerDesktopStateCommand = (
   });
 };
 
-/** Register the interactive Linux desktop application capture. */
 export const registerDesktopCaptureCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -507,7 +487,7 @@ export const registerDesktopCaptureCommands = (
     options: captureOptions,
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(
+        logProjected(
           logger,
           CLI_COMMANDS.captureDesktopApplication,
           async () => {

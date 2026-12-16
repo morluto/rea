@@ -49,6 +49,14 @@ const rowWhere = (
     }),
   );
 
+/** Preserve the first position of each column, including repeated names. */
+const columnPositions = (columns: readonly string[]) => {
+  const positions = new Map<string, number>();
+  for (const [index, column] of columns.entries())
+    if (!positions.has(column)) positions.set(column, index);
+  return positions;
+};
+
 /** Index keyed rows and expressible predicates for the remaining rows. */
 const indexRows = (table: TableView) => {
   const keyed = new Map<string, readonly JsonValue[]>();
@@ -109,22 +117,26 @@ export const rowSuggestions = (
     };
     const oldRows = indexRows(old);
     const newRows = indexRows(table);
+    const currentPositions = columnPositions(table.columns);
+    const priorPositions = columnPositions(old.columns);
+    const currentKeys = new Set(table.key);
+    const priorKeys = new Set(old.key);
     for (const [id, row] of newRows.keyed) {
       const previous = oldRows.keyed.get(id);
       const includeColumn =
         previous === undefined
-          ? (column: string) => !table.key.includes(column)
+          ? (column: string) => !currentKeys.has(column)
           : (column: string) =>
-              table.key.includes(column) ||
-              JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]);
+              currentKeys.has(column) ||
+              JSON.stringify(row[currentPositions.get(column)!]) !==
+                JSON.stringify(previous[priorPositions.get(column) ?? -1]);
       push("row_present", rowWhere(table, row, includeColumn), previous);
     }
     for (const [id, row] of oldRows.keyed)
       if (!newRows.keyed.has(id))
         push(
           "row_absent",
-          rowWhere(old, row, (column) => old.key.includes(column)),
+          rowWhere(old, row, (column) => priorKeys.has(column)),
         );
     const conditions = new Map([...newRows.conditions, ...oldRows.conditions]);
     for (const where of conditions.values()) {

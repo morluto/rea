@@ -17,7 +17,6 @@ import {
 
 const MIB = 1024 * 1024;
 const EXPECTED_LINUX_SINGLE_ARGUMENT_BYTES = 32 * 4096 - 1;
-/** A computer whose controller lists `files` into a file beside the folder and whose data/get answers them, noting each fetch of a file. */
 const computer = (
   files: ReadonlyMap<string, Buffer>,
   steps: string[],
@@ -290,8 +289,6 @@ describe("controller arguments", () => {
     ).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
     const refusal = failure as AnalysisResourceConstraintError;
-    // A fixed ceiling and authored prose are exclusive recoveries: the
-    // sentence an agent reads must come from the named allowance.
     expect(refusal.remediationAction).toBeUndefined();
     expect(refusal.fixedAllowance?.limit).toBe(LINUX_ARGUMENT_VECTOR_BYTES);
     expect(refusal.retryable).toBe(false);

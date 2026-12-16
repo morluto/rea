@@ -193,6 +193,92 @@ it
   },
 );
 
+describe("JSON client configuration transaction: Windows-owned config symlinks", () => {
+  const withoutGetuid = async (run: () => Promise<void>) => {
+    const original = process.getuid;
+    delete process.getuid;
+    try {
+      await run();
+    } finally {
+      if (original !== undefined) process.getuid = original;
+    }
+  };
+
+  const windowsSymlinkFileSystem = (targetIsFile: boolean) => ({
+    lstat: async (path: string) => ({
+      isFile: () => path === "/target/config.json" && targetIsFile,
+      isSymbolicLink: () => path === "/config/config.json",
+    }),
+    realpath: async () => "/target/config.json",
+  });
+
+  it("resolves owned config file symlinks on Windows when native authority is available", async () => {
+    await withoutGetuid(async () => {
+      const calls: string[] = [];
+      const result = await resolveClientConfigTransactionPath(
+        "/config/config.json",
+        windowsSymlinkFileSystem(true),
+        (path) => {
+          calls.push(path);
+          return (
+            path === "/config/config.json" || path === "/target/config.json"
+          );
+        },
+      );
+      expect(result).toBe("/target/config.json");
+      expect(calls).toEqual(["/config/config.json", "/target/config.json"]);
+    });
+  });
+
+  it("refuses a config symlink the current user does not own on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          () => false,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses an owned config symlink whose target is foreign on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          (path) => path === "/config/config.json",
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses a config symlink when Windows ownership is unverified", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          () => undefined,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses a config symlink to a directory target on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(false),
+          () => true,
+        ),
+      ).toBeUndefined();
+    });
+  });
+});
+
 describe("JSON client configuration transaction: writing configuration through safe paths", () => {
   it.skipIf(typeof process.getuid !== "function")(
     "rejects a symlink target not owned by the current user",

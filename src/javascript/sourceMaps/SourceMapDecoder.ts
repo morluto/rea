@@ -57,9 +57,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
     const { predecessor, releaseTurn } = this.#closeState.reserveTurn();
     const ready = await waitForAbortable(predecessor, options?.signal);
     if (ready instanceof AbortedWait) {
-      // The caller can leave before admission, but later work still queues
-      // behind the request that owns the decoder and its cleanup.
-      void predecessor.then(releaseTurn);
+      releaseTurn();
       return err(cancelledBy(OPERATION, ready));
     }
     try {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BoundedOutputExcerpt } from "./BoundedOutputExcerpt.js";
 
@@ -146,4 +146,34 @@ it("recognizes a character spanning both cuts", () => {
   const excerpt = new BoundedOutputExcerpt(2);
   excerpt.append(Buffer.from("🙂"));
   expect(excerpt.text).toBe(" … [output omitted] … ");
+});
+
+it("preserves earlier bytes across head growth and reused input chunks", () => {
+  const sample = new BoundedOutputExcerpt(20);
+  const byte = Buffer.alloc(1);
+  let expected = "";
+  for (const char of "abcdefghij") {
+    byte.write(char);
+    sample.append(byte);
+    expected += char;
+    expect(sample.text).toBe(expected);
+  }
+});
+
+it("grows head storage geometrically across one-byte writes", () => {
+  const count = 1024;
+  const sample = new BoundedOutputExcerpt(count * 2);
+  const byte = Buffer.from("x");
+  const copies = vi.spyOn(Buffer, "from");
+  const allocations = vi.spyOn(Buffer, "allocUnsafe");
+  let growth: number;
+  try {
+    for (let i = 0; i < count; i++) sample.append(byte);
+    growth = copies.mock.calls.length + allocations.mock.calls.length;
+  } finally {
+    allocations.mockRestore();
+    copies.mockRestore();
+  }
+  expect(growth).toBeLessThanOrEqual(1 + Math.log2(count));
+  expect(sample.text).toBe("x".repeat(count));
 });

@@ -48,7 +48,6 @@ import {
   toolEffects,
 } from "./toolEffects.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
@@ -76,7 +75,6 @@ const session = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Session-owned Evidence bundle export options. */
 export const exportEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the exported evidence bundle; relative paths are rejected.",
@@ -86,7 +84,6 @@ export const exportEvidenceBundleInputSchema = z.strictObject({
 
 export { OPEN_BINARY_TOOL_CONTRACT };
 
-/** Target lifecycle tools available only on the long-lived MCP adapter. */
 export const SESSION_TOOL_CONTRACTS = [
   OPEN_BINARY_TOOL_CONTRACT,
   session(

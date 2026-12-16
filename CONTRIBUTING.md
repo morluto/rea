@@ -272,12 +272,13 @@ Use Node.js and npm for source builds and verifier scripts; the installed
 package's Bun runtime support does not extend to those development scripts.
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run check:fast
 ```
 
-`npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Git hooks use the Node.js first on `PATH` where Git
+`npm ci --include=dev` installs the exact dependencies, including development
+dependencies even when npm would omit them, and prepares the Husky hooks
+without building the project. Git hooks use the Node.js first on `PATH` where Git
 runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
 agents. If your default Node.js is outside `package.json#engines`, Husky reads
 `~/.config/husky/init.sh` before every hook in every repository that uses it,
@@ -338,8 +339,10 @@ build.
 
 Follow the [Windows native build guide](native/windows/README.md#build) before
 running those workflows from source. The artifact build requires Linux,
-MinGW-w64, and `tar`; the build script does not run on Windows. See that guide
-for the build and artifact-verification commands and the separate real Windows
+MinGW-w64, and `tar`. If the matching published addon supports the operations
+you need, you can
+[restore the verified artifact](native/windows/README.md#restore-the-artifact-in-a-source-checkout)
+from npm. See that guide for artifact verification and the separate real Windows
 verification prerequisites. Keep the generated addon and manifest uncommitted.
 
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
@@ -370,7 +373,7 @@ scripts exit with an error unless `TURBO_BINARY_PATH` points to a local binary.
 Build from source without Turborepo using:
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run build:direct
 node scripts/rea.mjs --help
 ```

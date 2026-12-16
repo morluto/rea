@@ -285,6 +285,9 @@ const parseInspectionInventoryPayload = (
     );
     const sourceEvidence =
       immutableJsonSnapshotMember(sealedStep, "evidence") ?? step.evidence;
+    // Carry only the seal. The Evidence parser must still authenticate the
+    // nested record before the inspection's typed page can be reused.
+    immutableJsonSnapshotMember(sourceEvidence, "normalized_result");
     const parsedEvidence = safeParseEvidence(sourceEvidence);
     if (!parsedEvidence.ok) {
       if (isUnsupportedEvidenceFormat(parsedEvidence.error))
@@ -299,18 +302,14 @@ const parseInspectionInventoryPayload = (
         { cause: parsedEvidence.error },
       );
     }
-    const evidence = canBorrowParsedJsonSnapshot(
-      sourceEvidence,
-      parsedEvidence.value,
-    )
-      ? sourceEvidence
-      : parsedEvidence.value;
-    immutableJsonSnapshotMember(evidence, "normalized_result");
+    const evidence = parsedEvidence.value;
     if (step.evidence_id !== evidence.evidence_id)
       throw new ArtifactInventoryValidationError(
         "Artifact inspection substep evidence ID does not match nested Evidence",
       );
-    pages.push(parseInventoryEvidencePage(evidence));
+    pages.push(
+      parseInventoryEvidencePage(evidence, step.evidence.normalized_result),
+    );
     evidenceIds.push(evidence.evidence_id);
   }
   const firstPage = pages[0];
@@ -362,21 +361,25 @@ const parseInventoryPage = (
     : isImmutableJsonSnapshot(input)
       ? freezeJsonSnapshot(parsed)
       : parsed;
-  validateArtifactInventorySubject(subject, inventory);
-  validateInventoryPage(inventory);
-  return inventory;
+  return validateInventoryPage(inventory, subject);
 };
 
 /** Parse one authenticated inventory carrier into its validated owner facts. */
 const parseInventoryEvidencePage = (
   evidence: Evidence,
+  inspectionPage?: ArtifactInventoryResult,
 ): ArtifactInventoryResult => {
   if (evidence.operation !== "inventory_artifact")
     throw new ArtifactInventoryValidationError(
       "Artifact inventory page must be inventory_artifact Evidence",
     );
+  // The inspection schema parsed this exact page already. A detached or
+  // normalized result needs its own inventory parse.
   return withInventoryValidation(() =>
-    parseInventoryPage(evidence.normalized_result, evidence.subject),
+    inspectionPage !== undefined &&
+    evidence.normalized_result === inspectionPage
+      ? validateInventoryPage(inspectionPage, evidence.subject)
+      : parseInventoryPage(evidence.normalized_result, evidence.subject),
   );
 };
 
@@ -481,7 +484,11 @@ export const validateArtifactInventorySubject = (
     );
 };
 
-const validateInventoryPage = (inventory: ArtifactInventoryResult): void => {
+const validateInventoryPage = (
+  inventory: ArtifactInventoryResult,
+  subject: Evidence["subject"] | undefined,
+): ArtifactInventoryResult => {
+  validateArtifactInventorySubject(subject, inventory);
   const manifest = inventory.manifest;
   if (manifest.root_artifact_id !== artifactIdForContent(manifest.root_sha256))
     throw new ArtifactInventoryValidationError(
@@ -542,6 +549,7 @@ const validateInventoryPage = (inventory: ArtifactInventoryResult): void => {
       throw new ArtifactInventoryValidationError(
         "Artifact node ID is not content-addressed",
       );
+  return inventory;
 };
 
 const assembleInventoryResults = (

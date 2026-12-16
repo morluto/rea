@@ -32,7 +32,6 @@ import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
 } from "./cliEvidencePublication.js";
-import { rebindLoggedCliFailure } from "../cliLogging.js";
 import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "../recordedCliCommandRegistrations.js";
 import {
   cliRefusalSpelling,
@@ -65,11 +64,6 @@ const exit = (options: CliServeOptions, code: number) => {
   else process.exitCode = code;
 };
 
-/**
- * Where this invocation keeps an over-budget result it was not told to save:
- * the private cache, unless --no-retain or a 0 setting turns that off, or the
- * environment names no home to put it under.
- */
 const invocationRetention = (
   global: CliGlobalArguments,
   environment: UpdateEnvironment,
@@ -92,7 +86,6 @@ const invocationRetention = (
   }
 };
 
-/** What this invocation's delivery reads from its argv and environment. */
 const publicationInvocation = (
   global: CliGlobalArguments,
   environment: UpdateEnvironment,
@@ -103,7 +96,6 @@ const publicationInvocation = (
   retention: invocationRetention(global, environment),
 });
 
-/** Bind, admit and run one registered command, retaining output/publication ownership. */
 export const runCliCommand = async (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -135,7 +127,6 @@ export const runCliCommand = async (
   const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
-  // Terminal notices may accompany an implicit full envelope.
   const update =
     stdoutIsTerminal &&
     !structuredOutputRequested({ ...controls, fullOutput: false })
@@ -177,7 +168,6 @@ export const runCliCommand = async (
             cliName: cli.name,
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
-          // Refusal recovery is rendered in this command's spelling.
           const rawValue = await runWithAnalysisRefusalSpelling(
             cliRefusalSpelling(projection, entry.name),
             () =>
@@ -187,10 +177,12 @@ export const runCliCommand = async (
                 stdoutIsTerminal,
               }),
           );
-          const value = projectCliCommandOutput(rawValue, projection);
-          rebindLoggedCliFailure(rawValue, value);
+          if (rawValue.failure !== undefined) process.exitCode ||= 1;
+          const delivered = rawValue.projectFailure((value) =>
+            projectCliCommandOutput(value, projection),
+          );
           if (!output.handled)
-            await output.write(value, {
+            await output.write(delivered, {
               command: entry.name,
               duration: `${Math.round(performance.now() - started)}ms`,
               renderOutput:
