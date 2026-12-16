@@ -112,9 +112,7 @@ export function pluginPlatformPackages(shrinkwrap) {
   );
 }
 
-/** Pack each missing version once and validate the entire batch before extraction. */
 export async function packPluginPlatforms(packages, directory, commands) {
-  // With no arguments npm would pack the current directory.
   if (packages.length === 0) return [];
   const spec = ({ name, version }) => `${name}@${version}`;
   const requested = new Set(packages.map(spec));
