@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Reduce temporary allocations when decoding binary property lists with large arrays and dictionaries.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
