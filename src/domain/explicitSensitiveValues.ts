@@ -102,7 +102,6 @@ const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
       return [
         encodeURIComponent(scalar).replace(/'/gu, "%27"),
         whatwgQuery(scalar),
-        whatwgQuery(scalar.replace(/[\t\n\r]/gu, "")),
       ];
     case "uri-plus-space":
       return [encodeURIComponent(scalar).replaceAll("%20", "+")];
@@ -141,6 +140,16 @@ export const explicitTextSpellings = (
       .filter((text) => text !== "" && text !== value),
   ),
 ];
+
+export const browserQueryValueSpelling = (
+  value: string,
+): string | undefined => {
+  const scalar = toUSVString(value);
+  const stripped = scalar.replace(/[\t\n\r]/gu, "");
+  return stripped === scalar || stripped === ""
+    ? undefined
+    : whatwgQuery(stripped);
+};
 
 export const explicitUtf16Spellings = (value: string): readonly Buffer[] => {
   const little = Buffer.from(value, "utf16le");

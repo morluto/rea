@@ -74,6 +74,62 @@ it.each([
 );
 
 describe("browser scenario cursor redaction", () => {
+  const resolveDeclared = (secret: string): BrowserScenarioSecrets => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      browserScenarioSchema.parse({
+        ...scenario,
+        secrets: [
+          { secret_id: "session", environment_variable: "REA_TEST_SESSION" },
+        ],
+      }),
+      { REA_TEST_SESSION: secret },
+    );
+    if (!resolved.ok) throw resolved.error;
+    return resolved.value;
+  };
+
+  it("keeps the browser-normalized query spelling out of unrelated text and bytes", () => {
+    const secrets = resolveDeclared("a\n");
+    const text = "banana alpha t=a https://app.example.test/a?q=a";
+    expect(secrets.redact(text)).toBe(text);
+    expect(secrets.redact(text, "response")).toBe(text);
+    const bytes = Buffer.from(text);
+    expect(secrets.redactBytes(bytes).equals(bytes)).toBe(true);
+    expect(secrets.redactBytes(bytes, "response").equals(bytes)).toBe(true);
+    expect(secrets.redact("x=a%0A")).not.toContain("a%0A");
+    expect(
+      secrets.redactBytes(Buffer.from("x=a%0A")).includes(Buffer.from("a%0A")),
+    ).toBe(false);
+  });
+
+  it("applies the browser-normalized query spelling only to whole recorded query values", () => {
+    const secrets = resolveDeclared("a\n");
+    const recorded = new URL("https://app.example.test/a?t=a\n&q=banana#a")
+      .href;
+    expect(recorded).toBe("https://app.example.test/a?t=a&q=banana#a");
+    const sanitized = secrets.sanitizeUrl(recorded);
+    expect(sanitized.redacted).toBe(true);
+    expect(new URL(sanitized.url).pathname).toBe("/a");
+    expect(new URL(sanitized.url).searchParams.get("t")).not.toBe("a");
+    expect(new URL(sanitized.url).searchParams.get("q")).toBe("banana");
+    expect(new URL(sanitized.url).hash).toBe("#a");
+    const unrelated = "https://app.example.test/a?q=banana&a=alpha";
+    expect(secrets.sanitizeUrl(unrelated)).toMatchObject({
+      url: unrelated,
+      redacted: false,
+    });
+  });
+
+  it("still redacts an ordinary declared token in text and bytes", () => {
+    const secrets = resolveDeclared("tok-123");
+    expect(secrets.redact("Bearer tok-123 ok")).not.toContain("tok-123");
+    expect(
+      secrets
+        .redactBytes(Buffer.from("Bearer tok-123 ok"))
+        .includes(Buffer.from("tok-123")),
+    ).toBe(false);
+  });
+
   it.each(["pass word/1", "pass word/1\n"])(
     "redacts a declared secret in the query spelling a browser reports: %j",
     (secret) => {
@@ -91,9 +147,15 @@ describe("browser scenario cursor redaction", () => {
       const reported = new URL(`https://app.example.test/api?t=${secret}`).href;
       expect(reported).toBe("https://app.example.test/api?t=pass%20word/1");
       expect(secrets.sanitizeUrl(reported).url).not.toContain("pass%20word/1");
-      expect(secrets.redact(`GET ${reported}`)).not.toContain("pass%20word/1");
     },
   );
+
+  it("redacts the browser query spelling of a declared secret in text", () => {
+    const secrets = resolveDeclared("pass word/1");
+    expect(
+      secrets.redact("GET https://app.example.test/api?t=pass%20word/1"),
+    ).not.toContain("pass%20word/1");
+  });
 
   it("redacts a declared secret with a newline that page code encoded itself", () => {
     const secret = "pass\n word/1";

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  browserQueryValueSpelling,
   explicitTextSpellings,
   explicitUtf16Spellings,
   explicitUtf8Spellings,
@@ -146,8 +147,10 @@ it("spells a declared value in each selected encoding", () => {
   expect(explicitTextSpellings("a b/\n", ["uri-query"])).toEqual([
     "a%20b%2F%0A",
     "a%20b/%0A",
-    "a%20b/",
   ]);
+  expect(browserQueryValueSpelling("a b/\n")).toBe("a%20b/");
+  expect(browserQueryValueSpelling("a b/")).toBeUndefined();
+  expect(browserQueryValueSpelling("\n")).toBeUndefined();
   expect(explicitTextSpellings('q"\\n', ["json-escaped"])).toEqual([
     'q\\"\\\\n',
   ]);
