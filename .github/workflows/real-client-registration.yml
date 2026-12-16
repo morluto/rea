@@ -20,6 +20,12 @@ on:
       - "src/contracts/**"
       - "src/server/**"
       - "!src/**/*.test.ts"
+
+concurrency:
+  # Superseded PR revisions should release native-client and Windows runners.
+  group: native-mcp-registration-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 env:
