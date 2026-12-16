@@ -94,7 +94,6 @@ export const compareDimensions = (
   });
 };
 
-/** An empty undeclared facet is not evidence of observed absence. */
 export const functionFacetLimitations = (
   snapshot: FunctionSnapshot,
   dimension: DimensionName,

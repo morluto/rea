@@ -146,7 +146,6 @@ const rejectsMalformedFacetAvailability = (): void => {
 
 it("keeps a self-comparison's normalized views unchanged when a coordinate commitment matches it by entry", () => {
   const value = dossier("void thunk(void) {}", "0x1000");
-  // The procedure's own thunk target is an endpoint the calls dimension does not compare.
   const thunk = functionDossierSchema.parse({
     ...value,
     procedure: {

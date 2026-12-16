@@ -28,22 +28,11 @@ import {
 import { functionFacetLimitations } from "./functionComparisonDimensions.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "./analysisResourceLimits.js";
 
-/** Masking policy identifier reported with every normalized view. */
 const POLICY = "rea-address-normalized-text-v1";
 
-/**
- * Recognized address-derived identifier forms of the supported providers.
- *
- * A label matches only when its suffix is fully hexadecimal and the whole token
- * ends there, so `sub_deallocate` and a named symbol such as `__RTC_CheckEsp`
- * never match. Matching is form-based; masking additionally requires that this
- * dossier corroborates the embedded address and does not report the name as a
- * named symbol.
- */
 const NORMALIZABLE_ADDRESS_TOKEN =
   /(?<![0-9A-Za-z_])(?:(?<label>(?:thunk_|flt_)?(?:FUN|SUB|DAT|LAB|PTR|UNK|SwitchD|Join)_|(?:sub|loc|off|unk|nullsub)_|(?:fcn|sub|loc|off|data)\.)(?<identifier_prefix>0x)?(?<identifier_address>[0-9a-f]{4,})(?![0-9A-Za-z_])|(?<address>0x[0-9a-f]+))/giu;
 
-/** Declared masking rules, reported verbatim so every view can be audited. */
 const RULES = [
   {
     rule: "address_derived_identifier",
@@ -72,27 +61,14 @@ const SHARED_LIMITATIONS = [
   "Ordinal placeholders are assigned independently by first appearance on each side. A normalized unchanged status means only that projected text is equal; it does not prove stable target identity or call order.",
 ] as const;
 
-/**
- * Delimits every replacement. Provider text that contains it is not normalized,
- * so equal projections have equal literal text and equal replacements at the
- * same places, whatever the literal text spells.
- */
 const REPLACEMENT_DELIMITER = "\u0000";
 
 const replacement = (value: string): string =>
   `${REPLACEMENT_DELIMITER}${value}${REPLACEMENT_DELIMITER}`;
 
-/** Code points of a projection as read, without the replacement delimiters. */
 const projectedLength = (text: string): number =>
   [...text.replaceAll(REPLACEMENT_DELIMITER, "")].length;
 
-/**
- * Project one side's provider text into the address-normalized comparison space.
- *
- * Ordinals are deterministic but side-local. Equality means only that the text
- * matches after this projection; masked target identities and call order are
- * not established by ordinal tokens. Counts report occurrences, not addresses.
- */
 const normalizeText = (
   text: string,
   projection: AddressProjection,
@@ -111,7 +87,6 @@ const normalizeText = (
   let visibleAddresses = 0;
   let maskedComparedCallee = false;
   let maskedUncomparedCallee = false;
-  // The exact calls dimension can settle only the endpoints it compares.
   const noteMaskedCallee = (address: bigint | null) => {
     if (address === null || !projection.isCallEndpointAddress(address)) return;
     if (projection.isComparedCallEndpointAddress(address))
@@ -122,7 +97,6 @@ const normalizeText = (
     text,
     dimension === "assembly_normalized",
   );
-  // Literal text never holds the delimiter, so it cannot spell a replacement.
   if (text.includes(REPLACEMENT_DELIMITER)) return null;
   const normalized = transformProviderText(
     text,
@@ -217,13 +191,6 @@ const unknownView = (
   conclusion_kind: "unresolved_branch",
 });
 
-/**
- * Build the opt-in normalized views for one function pair.
- *
- * Nothing here can change the eight exact dimensions, their statuses, the
- * summary counts, or the overall comparison status. Each view is labelled, cites
- * both Evidence records, and declares the masking rules it applied.
- */
 export const normalizedViews = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
@@ -231,13 +198,9 @@ export const normalizedViews = (
     readonly links: readonly string[];
     readonly providersDiffer: boolean;
     readonly callsStatus: "unchanged" | "changed" | "unknown";
-    /** Both sides are one Evidence record, so their projections are identical. */
     readonly sameEvidence: boolean;
-    /** The caller's `max_named_symbol_code_units`; omitted keeps the default. */
     readonly namedSymbolCodeUnits?: number;
-    /** The caller's `max_normalized_diff_edits`; omitted keeps the default. */
     readonly diffEdits?: number;
-    /** The caller's `normalized_diff_timeout_ms`; omitted keeps the default. */
     readonly diffTimeoutMs?: number;
   },
 ): FunctionNormalizedViews => {
@@ -329,7 +292,6 @@ export const normalizedViews = (
         evidence_links: [...links],
         masking,
       };
-      // Both projections completed, so an unresolved comparison keeps their facts.
       const unresolved = (reason: string): NormalizedTextView => ({
         ...projected,
         status: "unknown",
@@ -353,8 +315,6 @@ export const normalizedViews = (
         }),
         { added_lines: 0, removed_lines: 0, hunks: 0 },
       );
-      // Delimited replacements make equal texts carry equal counts; an
-      // unchanged view must, so the producer keeps to that rule regardless.
       if (
         delta.hunks === 0 &&
         !sameMaskingCounts(leftText.counts, rightText.counts)
@@ -362,7 +322,6 @@ export const normalizedViews = (
         return unresolved(
           "Projected texts are equal but their masking counts differ, so normalized equality cannot be established.",
         );
-      // One Evidence record on both sides cannot hide an endpoint difference.
       const endpointUncertain = delta.hunks === 0 && !options.sameEvidence;
       if (
         endpointUncertain &&
@@ -393,19 +352,16 @@ export const normalizedViews = (
 
 type ProjectedText = NonNullable<ReturnType<typeof normalizeText>>;
 
-/** The named-symbol work each side may spend, and where that value came from. */
 interface NamedSymbolAllowance {
   readonly codeUnits: number;
   readonly source: "default" | "request";
 }
 
-/** One line-diff bound and where its value came from. */
 interface DiffBound {
   readonly value: number;
   readonly source: "default" | "request";
 }
 
-/** The line-diff bounds each view's diff gets in full. */
 interface DiffAllowance {
   readonly edits: DiffBound;
   readonly timeoutMs: DiffBound;
@@ -417,16 +373,11 @@ const editsControl = ({ edits }: DiffAllowance): string =>
 const timeoutControl = ({ timeoutMs }: DiffAllowance): string =>
   `${String(timeoutMs.value)} ms (normalized_diff_timeout_ms, source ${timeoutMs.source}; default ${String(DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS)}, minimum 1, maximum ${String(MAX_NODE_TIMER_DELAY_MS)})`;
 
-/**
- * Why a bounded line diff stopped. The diff gives up on either bound without
- * saying which; within the time allowance only the edit bound can stop it.
- */
 const diffStopReason = (allowance: DiffAllowance, elapsedMs: number): string =>
   elapsedMs <= allowance.timeoutMs.value
     ? `The line diff needs more than its allowance of ${editsControl(allowance)}, so normalized equality was not established. Raise max_normalized_diff_edits in the next compare_functions call; no restart is needed, and it does not raise normalized_diff_timeout_ms, which a longer diff may reach next.`
     : `The line diff stopped after its time allowance of ${timeoutControl(allowance)} had passed; its allowance of ${editsControl(allowance)} may also have been reached, so normalized equality was not established. Raise normalized_diff_timeout_ms in the next compare_functions call, and max_normalized_diff_edits if the diff still stops; no restart is needed.`;
 
-/** Both sides' projected text, or why normalization was skipped. */
 const projectTexts = (
   [left, leftProjection]: readonly [FunctionSnapshot, AddressProjection],
   [right, rightProjection]: readonly [FunctionSnapshot, AddressProjection],

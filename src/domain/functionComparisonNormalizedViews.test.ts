@@ -30,7 +30,6 @@ import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
 
-/** Authenticate fixture Evidence before the pure snapshot comparison. */
 const compareFunctions = (
   left: Evidence,
   right: Evidence,
@@ -145,7 +144,6 @@ describe("wallace relocation-only function pair", () => {
     });
     for (const name of ["pseudocode_normalized", "assembly_normalized"]) {
       const projection = view(result, name);
-      // Both projections completed, so the unknown view keeps their facts.
       expect(projection?.left_digest).toBe(projection?.right_digest);
       expect(projection, name).toMatchObject({
         status: "unknown",
@@ -199,7 +197,6 @@ describe("wallace relocation-only function pair", () => {
       includeNormalizedViews: true,
     });
     const projection = view(result, "pseudocode_normalized");
-    // Only the function's own provider-generated name is address-derived.
     expect(projection?.masking?.left).toMatchObject({
       address_derived_identifiers: 1,
       unmasked_address_derived_identifiers: 0,
@@ -364,8 +361,6 @@ describe("normalized view line-diff allowances", () => {
         ),
       ]),
     });
-    // Within its time allowance only the edit bound can stop the diff, so the
-    // time allowance's effective value is not reported as a possible stop.
     expect(stopped?.limitations.join("\n")).not.toMatch(/\b600000\b/u);
   });
 
@@ -384,7 +379,6 @@ describe("normalized view line-diff allowances", () => {
         pseudocode: `void f(void) {\n  a = ${text};\n}`,
       });
       const pair = syntheticPair(make("0x411700", "1"), make("0x4116f0", "2"));
-      // Every clock read is a second later, so the diff sees its deadline pass.
       let clock = Date.now();
       const now = vi
         .spyOn(Date, "now")
@@ -445,10 +439,7 @@ describe("wallace edited function pairs", () => {
       includeNormalizedViews: true,
     });
     const projection = view(result, "pseudocode_normalized");
-    // `local_c % 3` and the dropped `rand()` call are ordinary text, so the
-    // masked digests differ for the same reason the exact digests do.
     expect(projection?.left_digest).not.toBe(projection?.right_digest);
-    // The debug-fill loop bounds stay readable on both sides.
     expect(projection?.masking?.left.visible_addresses).toBe(3);
     expect(projection?.masking?.right.visible_addresses).toBe(3);
   });
@@ -786,7 +777,6 @@ describe("normalized view long assembly lines", () => {
 
 describe("normalized view references at one site", () => {
   it.each([
-    // The instruction's own address is masked too.
     ["every reference on the operand", undefined, "unchanged", 2_001],
     ["one reference on another operand", 0, "changed", 2_000],
   ] as const)(
@@ -827,7 +817,6 @@ describe("normalized view references at one site", () => {
 });
 
 describe("normalized view placeholder collisions", () => {
-  // Each side's lines, with references only to the addresses listed for it.
   const compare = (
     leftLines: readonly string[],
     leftTargets: readonly (readonly [string, string])[],
@@ -1160,7 +1149,6 @@ describe("normalized view callee identity", () => {
   });
 
   it("reports equal text as unknown when it masks a caller that exact calls cannot identify", () => {
-    // The exact calls dimension compares callers as well as callees.
     const make = (base: string, caller: string) =>
       syntheticDossier({
         base,
@@ -1438,7 +1426,6 @@ describe("normalized view callee facts beyond typed edges", () => {
         });
         return {
           ...dossier,
-          // Hopper reports a call classification without detailed reference flags.
           outgoing_references: [
             {
               source_address: base,
@@ -1497,7 +1484,6 @@ describe("normalized view fail-closed parsing", () => {
     const result = compareFunctions(left, right, {
       includeNormalizedViews: true,
     });
-    // Only the left text is malformed, and the limitation names that side.
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
       masking: null,
@@ -1590,7 +1576,6 @@ const comparisonEvidence = (
     },
   );
 
-/** One normalized view's recorded limitations, which consumers must carry. */
 const viewLimitations = (
   comparison: Evidence,
   dimension: "pseudocode_normalized" | "assembly_normalized",
@@ -1972,7 +1957,6 @@ describe("normalized view opt-in integrity", () => {
   );
 });
 
-/** A limitation that states every given fact, in whatever wording and order. */
 const statesFacts = (...facts: readonly string[]) =>
   expect.stringMatching(
     new RegExp(
@@ -1981,7 +1965,6 @@ const statesFacts = (...facts: readonly string[]) =>
     ),
   );
 
-/** The allowance facts a stopped view reports, in whatever wording and order. */
 const allowanceFacts = (codeUnits: number, source: "default" | "request") =>
   expect.stringMatching(
     new RegExp(
@@ -1992,7 +1975,6 @@ const allowanceFacts = (codeUnits: number, source: "default" | "request") =>
 
 describe("normalized view named symbol index", () => {
   it("stops a repeated-qualifier chain at the default allowance and names its recovery", () => {
-    // Each token in the chain would otherwise walk back through every earlier qualifier.
     const chain = `${"FUN_00009000::".repeat(8_000)}FUN_00009000`;
     const make = (base: string) => {
       const dossier = syntheticDossier({
@@ -2031,7 +2013,6 @@ describe("normalized view named symbol index", () => {
   });
 
   it("checks many qualified names sharing one tail without scanning them per occurrence", () => {
-    // Every name ends in the token, so a per-name scan would cost names x occurrences.
     const count = 10_000;
     const make = (base: string) => {
       const dossier = syntheticDossier({
@@ -2101,7 +2082,6 @@ describe("normalized view named symbol index", () => {
 
 describe("normalized view named symbol allowance", () => {
   it("names a caller-set allowance in the view and projects once it is raised", () => {
-    // Recognizing ns::FUN_00009000 walks back over all 16 code units of the name.
     const make = (base: string) => {
       const dossier = syntheticDossier({
         base,
@@ -2160,7 +2140,6 @@ describe("normalized view targets outside the exact calls comparison", () => {
       const edge = dossier.outgoing_references[0]!;
       return {
         ...dossier,
-        // Complete, empty caller and callee sets: exact calls can be unchanged.
         facet_availability: {
           callers: { available: true as const },
           callees: { available: true as const },
@@ -2189,7 +2168,6 @@ describe("normalized view targets outside the exact calls comparison", () => {
         ],
       };
     };
-    // Complete relationship coverage, so no call-coverage blocker applies.
     const observeComplete = (digest: string, dossier: object): Evidence =>
       createEvidence(
         {
@@ -2210,7 +2188,6 @@ describe("normalized view targets outside the exact calls comparison", () => {
           relationshipCoverage: { status: "complete" },
         },
       );
-    // The tail target moves by a different amount than the function itself.
     const before = observeComplete("7", make("0x411700", "0x411860"));
     const after = observeComplete("8", make("0x511700", "0x5118a0"));
     const result = compareFunctions(before, after, {
@@ -2228,7 +2205,6 @@ describe("normalized view targets outside the exact calls comparison", () => {
 });
 
 describe("normalized view callee thunk targets", () => {
-  // A named callee keeps its identity across builds.
   const namedSymbol = {
     primary: true,
     dynamic: false,
@@ -2279,7 +2255,6 @@ describe("normalized view callee thunk targets", () => {
         })),
       };
     };
-    // The callee keeps its name while its thunk now points elsewhere.
     const before = observeComplete(
       "7",
       make("0x411700", "0x411800", "0x411860"),
@@ -2335,7 +2310,6 @@ describe("normalized view callee thunk targets", () => {
   });
 
   it("keeps a thunk target uncompared when it is also a listed callee", () => {
-    // Both destinations stay listed callees while the thunk moves between them.
     const make = (base: string, thunkTarget: string) => {
       const at = (offset: bigint) =>
         `0x${(BigInt(base) + offset).toString(16)}`;

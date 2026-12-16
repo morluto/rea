@@ -351,7 +351,6 @@ it("locates a comparison payload failure within its Evidence record", () => {
 });
 
 describe("self-comparison admission under a same-entry match", () => {
-  // A known architecture matches the shared entry before the record identity.
   const sameEntry = <Result extends ReturnType<typeof baseline>>(
     result: Result,
   ) => ({

@@ -1,19 +1,3 @@
-/**
- * Captured Ghidra 12.1.4 function dossiers for the Wallace version-tracking pair
- * shipped with Ghidra's own exercises, published as sanitized REA Evidence in
- * REA issue #1947 and https://github.com/pablodiazjorge/rea-lab.
- *
- * `WallaceSrc.exe` (x86, SHA-256 168a175c...) is the left side and
- * `WallaceVersion2.exe` (SHA-256 94510664...) the right side. Only `addPeople`
- * is unchanged in source; `initializePeople` and the gadget function are the two
- * edited functions. The text, addresses, callees, referenced names and strings,
- * and basic blocks below are the recorded producer values, not synthetic
- * builder output. Reference edges and the native p-code facets are omitted so
- * the fixture stays reviewable; their dimensions keep dedicated module coverage.
- *
- * The Ghidra exercises are distributed under the Apache License 2.0 and the
- * writeup under CC BY 4.0.
- */
 export const ADD_PEOPLE_LEFT = {
   assembly: [
     "0x411700: PUSH EBP",
@@ -1666,10 +1650,6 @@ export const USE_GADGET_RIGHT = {
   ],
 } as const;
 
-/**
- * The captured subsets omit the native p-code facets entirely, so they are
- * reported as unobserved rather than fabricated.
- */
 export const wallaceDossier = (captured: object) => ({
   native_api: null,
   native_value_flow: null,

@@ -7,11 +7,9 @@ import { nativeSymbolOrigin } from "./native/nativeSymbol.js";
 
 export interface AddressMask {
   readonly kind: "relative" | "external";
-  /** Exact relative offset or a side-local key for an external ordinal. */
   readonly value: string;
 }
 
-/** One matched address-derived identifier and the code segment it was found in. */
 export interface IdentifierOccurrence {
   readonly code: string;
   readonly index: number;
@@ -27,11 +25,8 @@ export interface AddressProjection {
     address: bigint,
     location: TextAddressLocation,
   ) => AddressMask | null;
-  /** Whether a masked address is a call endpoint or the target of one. */
   readonly isCallEndpointAddress: (address: bigint) => boolean;
-  /** Whether the exact calls dimension compares this caller or callee. */
   readonly isComparedCallEndpointAddress: (address: bigint) => boolean;
-  /** Whether named-symbol matching spent its code-unit allowance. */
   readonly namedSymbolWalkExhausted: () => boolean;
 }
 
@@ -40,7 +35,6 @@ interface BodyExtent {
   readonly ranges: readonly (readonly [bigint, bigint])[];
 }
 
-/** Whether this dossier provides ranges for its function body. */
 export const hasFunctionBodyExtent = (snapshot: FunctionSnapshot): boolean =>
   bodyExtent(snapshot) !== null;
 
@@ -51,10 +45,6 @@ const parsedAddresses = (
     .map((value) => parseAddress((value ?? "").toLowerCase()))
     .filter((value): value is bigint => value !== null);
 
-/**
- * Callee targets that control-flow operands may mask, every call endpoint the
- * views track, and the endpoints the exact calls dimension compares.
- */
 const callEndpointAddresses = (snapshot: FunctionSnapshot) => {
   const callees = parsedAddresses(
     snapshot.dossier.callees.map((callee) => callee.address),
@@ -69,10 +59,6 @@ const callEndpointAddresses = (snapshot: FunctionSnapshot) => {
       snapshot.dossier.procedure.classification?.thunk_target,
     ]),
   ]);
-  // The exact calls dimension compares caller and callee endpoints; it never
-  // reads their classifications, so the thunk target of a listed endpoint or a
-  // referenced procedure stays uncompared even when its address is also listed.
-  // The function's own thunk target is its listed callee edge, which is compared.
   const callers = snapshot.dossier.callers;
   const thunkTargets = new Set(
     parsedAddresses(
@@ -106,7 +92,6 @@ const callEndpointAddresses = (snapshot: FunctionSnapshot) => {
   return { calleeAddresses, callEndpoints, comparedCallEndpoints };
 };
 
-/** Build the evidence-backed address projection for one dossier. */
 export const createFunctionAddressProjection = (
   snapshot: FunctionSnapshot,
   relativeOffsets: boolean,
@@ -181,13 +166,8 @@ export const createFunctionAddressProjection = (
   };
 };
 
-/**
- * The operands that reference each target from one source site; `null` stands
- * for a reference that names no operand, so it never matches a numeric index.
- */
 type SiteTargets = Map<bigint, Set<number | null>>;
 
-/** Read the observed body extent without expanding an address into a lookup table. */
 const bodyExtent = (snapshot: FunctionSnapshot): BodyExtent | null => {
   const body = snapshot.dossier.procedure.body;
   const base = parseAddress(snapshot.dossier.procedure.address.toLowerCase());
@@ -205,7 +185,6 @@ const bodyExtent = (snapshot: FunctionSnapshot): BodyExtent | null => {
   return { base, ranges };
 };
 
-/** Address facts used for identifier matching, kept separate from numeric uses. */
 const corroboratedAddresses = (snapshot: FunctionSnapshot): Set<bigint> => {
   const addresses = new Set<bigint>();
   const add = (value: string | null | undefined) => {
@@ -251,10 +230,6 @@ const corroboratedAddresses = (snapshot: FunctionSnapshot): Set<bigint> => {
   return addresses;
 };
 
-/**
- * Typed calls and jumps into another procedure name callees the callees facet
- * may omit. A call classification counts even without reference flags.
- */
 const outgoingCallTargets = (
   snapshot: FunctionSnapshot,
 ): (string | null | undefined)[] => {
@@ -263,14 +238,10 @@ const outgoingCallTargets = (
     const target = edge.target_procedure;
     const intoOtherProcedure =
       target !== null && parseAddress(target.address.toLowerCase()) !== entry;
-    // Producers attach a call reference only to calls they enumerated, so its
-    // presence names a call whatever its sub-classification (Hopper reports
-    // type 0 as none), as observedCallRoutes reads it when kind is unavailable.
     const classifiedCall = edge.call !== undefined;
     const typedCall =
       edge.kind.available &&
       (edge.kind.call || (edge.kind.jump && intoOtherProcedure));
-    // An interior target also names the entry of the procedure that contains it.
     return classifiedCall || typedCall
       ? [
           edge.target_address,
@@ -281,10 +252,6 @@ const outgoingCallTargets = (
   });
 };
 
-/**
- * Typed incoming calls name callers the callers facet may omit: the call site,
- * the procedure that contains it and that procedure's thunk target.
- */
 const incomingCallSources = (
   snapshot: FunctionSnapshot,
 ): (string | null | undefined)[] => {
@@ -307,40 +274,25 @@ const incomingCallSources = (
   });
 };
 
-/**
- * Code units the named-symbol walks of one side may examine when the caller
- * omits `max_named_symbol_code_units`. A long chain of repeated qualifiers
- * would otherwise make every token walk back through all earlier ones before
- * the bounded diff starts; past this work the projection stops matching and its
- * views report unknown. It is an REA work allowance, not a format limit.
- */
 export const DEFAULT_NAMED_SYMBOL_CODE_UNITS = 1_000_000;
 
 interface NamedSymbolIndex {
   readonly names: ReadonlySet<string>;
-  /** Named symbols spelled backwards, sorted by code unit. */
   readonly reversed: readonly string[];
   remainingSteps: number;
-  /** Whether a walk stopped at the limit, so a match may have been missed. */
   exhausted: boolean;
 }
 
-/** Index named symbols once, spelled backwards, in space linear in their text. */
 const indexNamedSymbols = (
   names: ReadonlySet<string>,
   codeUnits: number,
 ): NamedSymbolIndex => ({
   names,
-  // Code units, as the walk reads them, so surrogate pairs reverse consistently.
   reversed: [...names].map((name) => name.split("").reverse().join("")).sort(),
   remainingSteps: codeUnits,
   exhausted: false,
 });
 
-/**
- * The range of reversed names, within one that shares a prefix of `depth` code
- * units, whose next code unit is `unit`. Names that end at `depth` sort first.
- */
 const narrow = (
   reversed: readonly string[],
   range: readonly [number, number],
@@ -363,12 +315,6 @@ const narrow = (
   return [bound(false), bound(true)];
 };
 
-/**
- * Whether the matched identifier spells a named symbol, alone or as the tail of
- * a qualified name whose exact qualifier precedes it in the same code segment.
- * The walk goes back from the token's end, narrowing the sorted reversed names,
- * and stops for good once the projection has spent its code-unit allowance.
- */
 const isNamedOccurrence = (
   index: NamedSymbolIndex,
   { code, index: start, match }: IdentifierOccurrence,
@@ -387,7 +333,6 @@ const isNamedOccurrence = (
         : code.charCodeAt(start - 1 - (depth - match.length));
     range = narrow(index.reversed, range, depth, unit);
     if (range[0] >= range[1]) return false;
-    // A name that ends here covers the token and at least one qualifier unit.
     if (
       depth >= match.length &&
       (index.reversed[range[0]] ?? "").length === depth + 1
@@ -397,7 +342,6 @@ const isNamedOccurrence = (
   return false;
 };
 
-/** A producer-reported named symbol is an identity even when it looks address-derived. */
 const namedSymbolNames = (snapshot: FunctionSnapshot): Set<string> => {
   const { dossier } = snapshot;
   return new Set(
@@ -417,11 +361,9 @@ const namedSymbolNames = (snapshot: FunctionSnapshot): Set<string> => {
   );
 };
 
-/** Reference facts are matched by source site and operand, never by value alone. */
 const referenceTargetsBySite = (
   snapshot: FunctionSnapshot,
 ): Map<bigint, SiteTargets> => {
-  // Indexed once, so each numeric use is a lookup rather than a scan of the site.
   const targets = new Map<bigint, SiteTargets>();
   const add = (source: string, target: string, operandIndex: number | null) => {
     const sourceAddress = parseAddress(source.toLowerCase());
@@ -480,7 +422,6 @@ const observedInstructionSites = (snapshot: FunctionSnapshot): Set<bigint> => {
   return addresses;
 };
 
-/** Binary search over sorted inclusive ranges; bodies are never expanded. */
 const contains = (
   ranges: readonly (readonly [bigint, bigint])[],
   address: bigint,

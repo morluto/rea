@@ -22,25 +22,20 @@ export const functionComparisonDimensionNameSchema = z.enum([
 ]);
 const evidenceIdSchema = prefixedDigestSchema("ev");
 
-/** Opt-in address-normalized text views; the eight exact dimensions are unchanged. */
 export const NORMALIZED_VIEW_DIMENSIONS = [
   "pseudocode_normalized",
   "assembly_normalized",
 ] as const;
 const normalizedViewDimensionSchema = z.enum(NORMALIZED_VIEW_DIMENSIONS);
 
-/** Recognize one opt-in normalized view name without widening the exact set. */
 export const isNormalizedViewDimension = (
   dimension: string,
 ): dimension is NormalizedViewDimension =>
   NORMALIZED_VIEW_DIMENSIONS.some((name) => name === dimension);
 
-/** Line edits each normalized view's diff may need when the caller sets none. */
 export const DEFAULT_NORMALIZED_DIFF_EDITS = 10_000;
-/** Milliseconds each normalized view's diff may run when the caller sets none. */
 export const DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS = 100;
 
-/** Inputs for explicit function-to-function comparison. */
 export const functionComparisonInputSchema = requirePresence(
   z.strictObject({
     left: evidenceInputSchema,
@@ -144,7 +139,6 @@ const functionDimensionSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Counts of what one side's normalization masked and what it deliberately left visible. */
 const maskingCountsSchema = z.strictObject({
   address_derived_identifiers: z.int().min(0),
   unmasked_address_derived_identifiers: z.int().min(0),
@@ -152,7 +146,6 @@ const maskingCountsSchema = z.strictObject({
   visible_addresses: z.int().min(0),
 });
 
-/** Whether both sides masked, and left visible, as many of each kind of use. */
 export const sameMaskingCounts = (
   left: MaskingCounts,
   right: MaskingCounts,
@@ -184,7 +177,6 @@ const normalizedViewContextShape = {
   limitations: z.array(z.string()),
 };
 
-/** Facts both completed projections carry, whatever the view concludes. */
 const projectedFactsShape = {
   left_digest: digestSchema,
   right_digest: digestSchema,
@@ -193,10 +185,6 @@ const projectedFactsShape = {
   masking: maskingSchema,
 };
 
-/**
- * One opt-in normalized text view. An unknown view keeps its digests and masking
- * when both projections completed; otherwise absent masking reports why.
- */
 const normalizedTextViewSchema = z.union([
   z.object({
     ...normalizedViewContextShape,
@@ -232,7 +220,6 @@ const normalizedTextViewSchema = z.union([
   }),
 ]);
 
-/** Deterministic opt-in normalized text views beside the exact dimensions. */
 export const functionNormalizedViewsSchema = z
   .strictObject({
     policy: z.literal("rea-address-normalized-text-v1"),

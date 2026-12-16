@@ -23,10 +23,6 @@ export const reconstructionUnknownHeads = (
   return heads;
 };
 
-/**
- * Overall claims include every scoped exact dimension; individual claims keep
- * their scope. Opt-in normalized views sit outside the overall status.
- */
 export const reconstructionClaimUnknowns = (
   heads: ReadonlyMap<string, ResidualUnknown>,
   comparisonId: string,

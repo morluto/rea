@@ -6,7 +6,6 @@ import type {
   FunctionDimension,
 } from "./functionComparisonSchemas.js";
 
-/** Source links of every exact finding and opt-in normalized view. */
 export const functionComparisonFindingLinks = (
   result: FunctionComparisonResult,
 ): string[] => [

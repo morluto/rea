@@ -1,9 +1,5 @@
 import { nativeAddressCoordinateInputSchema } from "./native/nativeAddress.js";
 
-/**
- * Parse one default-space provider address. Address-space-qualified
- * coordinates return null, so their operands keep their own spelling.
- */
 export const parseAddress = (value: string): bigint | null => {
   const parsed = nativeAddressCoordinateInputSchema.safeParse(value);
   return parsed.success && parsed.data.space === null
@@ -21,7 +17,6 @@ export interface TextAddressLocation {
   readonly instructionAddressOccurrences: number;
 }
 
-/** Transform code while preserving quoted literals and provider comments. */
 export const transformProviderText = (
   text: string,
   assembly: boolean,
@@ -88,7 +83,6 @@ export const transformProviderText = (
   return output;
 };
 
-/** Detect supported raw-string prefixes using only the adjacent token. */
 const isRawStringStart = (text: string, quoteIndex: number): boolean => {
   let markerIndex = quoteIndex - 1;
   while (markerIndex >= 0 && text[markerIndex] === "#") markerIndex -= 1;
@@ -113,7 +107,6 @@ const isRawStringStart = (text: string, quoteIndex: number): boolean => {
 const isIdentifierCharacter = (character: string | undefined): boolean =>
   character !== undefined && /[A-Za-z0-9_]/u.test(character);
 
-/** Keep named assembly address spaces literal, even when their offsets match. */
 const hasAddressSpaceQualifier = (
   text: string,
   lineStart: number,
@@ -134,7 +127,6 @@ const hasAddressSpaceQualifier = (
 const isWhitespace = (character: string | undefined): boolean =>
   character !== undefined && /\s/u.test(character);
 
-/** Locate tokens in source order, retaining only the current parsed assembly line. */
 export const createTextAddressLocator = (
   text: string,
   assembly: boolean,
@@ -155,7 +147,6 @@ export const createTextAddressLocator = (
   };
 };
 
-/** Parse operand boundaries and occurrence counts once, never per numeric use. */
 const parseAssemblyLine = (
   line: string,
   lineStart: number,

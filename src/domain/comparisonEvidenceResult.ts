@@ -88,7 +88,6 @@ export function readComparisonResult(
   return ok({ operation, evidence, result: parsed.value });
 }
 
-/** Per-call view controls a record may carry only beside its views, with their ranges. */
 const RECORDED_VIEW_CONTROLS = [
   {
     parameter: "max_named_symbol_code_units",
@@ -98,7 +97,6 @@ const RECORDED_VIEW_CONTROLS = [
   { parameter: "normalized_diff_timeout_ms", maximum: MAX_NODE_TIMER_DELAY_MS },
 ] as const;
 
-/** The recorded caller opt-in, not the payload, decides whether views exist. */
 const validateNormalizedViewOptIn = (
   evidence: Evidence,
   result: FunctionComparisonResult,
@@ -139,19 +137,12 @@ type NormalizedView = NonNullable<
   FunctionComparisonResult["normalized_views"]
 >["views"][number];
 
-/** One source projects the same facts on both sides, whatever a view concludes. */
 const sameProjectedFacts = (view: NormalizedView): boolean =>
   view.left_digest === view.right_digest &&
   view.left_count === view.right_count &&
   (view.masking === null ||
     sameMaskingCounts(view.masking.left, view.masking.right));
 
-/**
- * A comparison whose sides select one Evidence record has nothing to report as
- * changed, whatever match method it records: with known coordinates the shared
- * entry matches (`same-entry`) before the record identity (`same-evidence`).
- * The selected sources decide, as they decide the producer's endpoint handling.
- */
 const validateSelfComparison = (
   evidence: Evidence,
   result: FunctionComparisonResult,
@@ -162,8 +153,6 @@ const validateSelfComparison = (
     sides = comparisonSourceEvidenceSides(evidence);
   } catch (cause) {
     if (!(cause instanceof EvidenceIntegrityError)) throw cause;
-    // Without readable sides only a recorded same-Evidence match makes the claim;
-    // the views' own source check still reports an unreadable selection.
     return recordedSame ? err(cause) : ok(undefined);
   }
   const { left, right } = sides;
@@ -174,7 +163,6 @@ const validateSelfComparison = (
   if (!recordedSame && sourceId === undefined) return ok(undefined);
   // optional-fact-default: the opt-in check admits absent views only when none were requested.
   const views = result.normalized_views?.views ?? [];
-  // Normalized views project the same source, so they share its invariants.
   const conclusions = [...result.dimensions, ...views];
   const sameSource =
     sourceId !== undefined &&
@@ -200,7 +188,6 @@ const validateSelfComparison = (
     : ok(undefined);
 };
 
-/** Each normalized view must cite every recorded source selection, in either form. */
 const validateNormalizedViewSources = (
   evidence: Evidence,
   result: FunctionComparisonResult,

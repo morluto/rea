@@ -19,14 +19,10 @@ import { overallStatus, summarize } from "./functionComparisonResults.js";
 import { compareDimensions } from "./functionComparisonDimensions.js";
 import { normalizedViews } from "./functionComparisonNormalizedViews.js";
 
-/** Caller-selected projection options for one explicit comparison. */
 export interface FunctionComparisonRequest {
   readonly includeNormalizedViews?: boolean;
-  /** Named-symbol work allowance per side; omitted keeps the default. */
   readonly maxNamedSymbolCodeUnits?: number;
-  /** Line edits each view's diff may need; omitted keeps the default. */
   readonly maxNormalizedDiffEdits?: number;
-  /** Milliseconds each view's diff may run; omitted keeps the default. */
   readonly normalizedDiffTimeoutMs?: number;
 }
 
@@ -62,7 +58,6 @@ export const compareFunctions = (
           normalized_views: normalizedViews(left, right, {
             links,
             providersDiffer,
-            // A coordinate commitment can match one record as same-entry first.
             sameEvidence: links[0] === links[1],
             ...(request.maxNamedSymbolCodeUnits === undefined
               ? {}
@@ -114,7 +109,6 @@ export const compareFunctionSnapshotsWithEvidence = (
         ...(comparison.normalized_views === undefined
           ? {}
           : { include_normalized_views: true }),
-        // Recorded only when the caller chose them; defaults stay omitted.
         ...(request.maxNamedSymbolCodeUnits === undefined
           ? {}
           : { max_named_symbol_code_units: request.maxNamedSymbolCodeUnits }),
