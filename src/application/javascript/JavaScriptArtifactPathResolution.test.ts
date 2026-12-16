@@ -1538,29 +1538,24 @@ describe("scoped package directory and specifier resolution", () => {
       file("app/node_modules/@scope/index.js", "root"),
     ]);
 
-    // CommonJS require("@scope") resolves root exports
     expect(resolveFromConsumer("@scope", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/selected.js",
     });
 
-    // CommonJS require("@scope/") does not match "." subpath exports
     expect(resolveFromConsumer("@scope/", "require", files)).toMatchObject(
       unresolvedPath("external"),
     );
 
-    // ESM import "@scope" without trailing slash is an invalid module specifier
     expect(resolveFromConsumer("@scope", "import", files)).toMatchObject(
       unresolvedPath("external"),
     );
 
-    // ESM import "@scope/" with trailing slash resolves root exports
     expect(resolveFromConsumer("@scope/", "import", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/selected.js",
     });
 
-    // Truly invalid scoped specifiers stay external
     expect(resolveFromConsumer("@", "require", files)).toMatchObject(
       unresolvedPath("external"),
     );
@@ -1908,11 +1903,6 @@ describe("package subpath legacy lookup and metadata failures", () => {
 });
 
 describe("legacy subpath separator and backslash refusals", () => {
-  // Node 22, 24, and 26 reject a bare ES module specifier whose subpath
-  // percent-decodes to a path separator with ERR_INVALID_MODULE_SPECIFIER,
-  // CommonJS never percent-decodes, and CommonJS on the POSIX ground truth
-  // treats a backslash as a literal filename character. None of these may
-  // produce an edge into the package.
   it("does not resolve legacy subpaths that hide separators or backslashes", () => {
     const files = fileMap([
       file("src/importer.mjs", "root"),
@@ -1950,8 +1940,6 @@ describe("legacy subpath separator and backslash refusals", () => {
         files,
       }),
     ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
-    // Encoded separators are refused, but an encoded dot inside one segment
-    // stays loadable, and CommonJS keeps percent escapes literal.
     expect(
       resolve({
         declaredPath: "legacy/foo%2ebar.js",
@@ -1978,9 +1966,6 @@ describe("legacy subpath separator and backslash refusals", () => {
     });
   });
 
-  // Node 24.15 rejects an ES module specifier whose package name contains a
-  // backslash with ERR_INVALID_MODULE_SPECIFIER; self-reference must not
-  // borrow the enclosing package's exports target.
   it("rejects an ESM self-reference whose package name contains a backslash", () => {
     const files = fileMap([
       file("src/importer.mjs", "root"),
@@ -2115,11 +2100,6 @@ const separatorAdmissionFiles = (): ReturnType<typeof fileMap> =>
   ]);
 
 describe("bare specifier separator and backslash admissions", () => {
-  // Node only refuses encoded separators on legacy subpaths. An exports key
-  // may hold the encoded separator verbatim, a pattern capture may carry one
-  // when the target never interpolates it, and a raw backslash follows the
-  // file URL's special-scheme rule as a separator — Node 22, 24, and 26
-  // resolve all of those, so none may lose their edge.
   it.each(["import", "require"] as const)(
     "admits %s specifiers whose separators belong to exports lookup",
     (moduleKind) => {
@@ -2152,9 +2132,6 @@ describe("bare specifier separator and backslash admissions", () => {
   );
 
   it("still refuses encoded separators substituted into a star target, like Node", () => {
-    // Substituting an encoded separator into a star target still refuses,
-    // like Node's ERR_INVALID_MODULE_SPECIFIER for the rewritten URL, while
-    // an ordinary escape decodes to its file.
     const files = fileMap([
       file("src/importer.mjs", "root"),
       file(
@@ -2188,9 +2165,6 @@ describe("bare specifier separator and backslash admissions", () => {
     });
   });
 
-  // Node 22, 24, and 26 resolve a raw backslash in a legacy ESM subpath as a
-  // file-URL separator and resolve a CommonJS self-reference whose own name
-  // carries one; the import side of the name keeps refusing.
   it("follows Node on raw backslashes in legacy subpaths and self names", () => {
     const files = fileMap([
       file("src/importer.mjs", "root"),
@@ -2926,7 +2900,6 @@ describe("url-reference directory and empty-segment semantics", () => {
   ])(
     "keeps empty URL path segments significant: %s",
     (declaredPath, urlPath, commonJsPath) => {
-      // A dot segment removes the preceding empty segment, never `nested`.
       const input = {
         declaredPath,
         sourcePath: "dist/app.mjs",
@@ -2950,7 +2923,6 @@ describe("url-reference directory and empty-segment semantics", () => {
           moduleKind: "import",
         }),
       ).toMatchObject(urlResolution);
-      // CommonJS keeps filesystem path semantics.
       expect(
         resolve({
           ...input,
@@ -3150,8 +3122,6 @@ describe("url-reference JavaScript artifact path resolution", () => {
 });
 
 describe("package URL opaque base identity", () => {
-  // Logical inventory paths can retain lone surrogates that portable filesystem
-  // fixtures cannot preserve. Include replacement-character and placeholder decoys.
   it.each(["exports", "imports"] as const)(
     "checks surviving opaque segments after %s target expansion",
     (mapKind) => {
@@ -4795,7 +4765,6 @@ describe("package pattern string capacity", () => {
       const declaredPath = `${mapKind === "imports" ? "#x" : "fixture/x"}/${capture}`;
       const original = String.prototype.replaceAll;
       let oversizedAttempts = 0;
-      // Stop the old implementation before it allocates the expanded string.
       const replacement = vi
         .spyOn(String.prototype, "replaceAll")
         .mockImplementation(function (this: string, search, replace) {

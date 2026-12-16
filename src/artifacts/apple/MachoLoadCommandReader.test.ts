@@ -170,10 +170,6 @@ it("retains unknown executable-root traversal after a complete callback and keep
   }
 });
 
-// Legacy `LC_VERSION_MIN_*` commands carry no simulator flag: per dyld
-// rules Intel images are simulator, ARM images are device (tvOS simulator
-// is x86_64 only). A legacy simulator executable must not fail resolution
-// against a modern simulator dylib.
 it.each([
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.i386, platform: 7 },
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.x86_64, platform: 7 },

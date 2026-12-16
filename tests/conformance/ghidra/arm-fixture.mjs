@@ -5,10 +5,6 @@ import { fileURLToPath } from "node:url";
 
 import { importVerifierSource } from "../../../scripts/lib/verifier-source-loader.mjs";
 
-/**
- * Build a source-owned freestanding armhf ELF (ARMv7-A, EABI5, hard float)
- * containing both ARM-mode and Thumb-mode probes. Never execute its code.
- */
 export async function buildArmFixture(directory, commands) {
   if (typeof commands?.exec !== "function")
     throw new TypeError("ARM fixture builds require an owned command runner");

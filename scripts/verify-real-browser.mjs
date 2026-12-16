@@ -151,8 +151,6 @@ await withVerifierCleanup(async () => {
 
   const bundle = await verifyPublicBundle(endpoint, target, site.origin);
 
-  // Equality needs the same selected facts on both sides. The earlier passive
-  // capture deliberately omits source, so it cannot establish source equality.
   const repeatedSource = await provider.inspectPage(sourceCaptureInput);
   if (!repeatedSource.ok) throw repeatedSource.error;
   const captureDiff = await compareWebCaptureEvidence(

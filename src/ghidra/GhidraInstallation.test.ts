@@ -572,8 +572,6 @@ describe("Ghidra Windows installation commitment", () => {
           })),
         },
       );
-      // The owned-process launcher admits only an absolute executable path, so a
-      // JDK on PATH must not reach it as a bare command name.
       expect(probed).toEqual([javaExe]);
       expect(inspection).toMatchObject({
         status: "available",

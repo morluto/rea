@@ -66,9 +66,6 @@ it.each([183, 62])(
   "keeps file-backed relocation writes on their virtual owner despite physical aliases (machine %s)",
   (machine) => {
     const original = createElfFixture(createIl2cppBinaryFixture(), { machine });
-    // RELA restores the zero stored at 0x308, but must not change the same
-    // file bytes independently mapped at base + 0x2000. A single file copy
-    // cannot represent those two different loader values.
     expect(original.readBigUInt64LE(0x308)).toBe(0n);
     for (const [offset, size] of [
       [0x308, 8],

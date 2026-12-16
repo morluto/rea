@@ -219,7 +219,6 @@ it.each(["inventory", "materialization"] as const)(
             status: "unknown",
             limitations: [limitation],
           });
-        // A later complete observation must not erase established uncertainty.
         selection?.onCoverage?.({ status: "complete", limitations: [] });
       });
     try {
