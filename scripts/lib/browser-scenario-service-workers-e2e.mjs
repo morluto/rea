@@ -10,7 +10,6 @@ import { PlaywrightScenarioServiceWorkers } from "../../dist/browser/PlaywrightS
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserObservationEndpointSchema } from "../../dist/domain/browserObservation.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
-import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { verifyScenarioPolicySetup } from "./browser-scenario-service-worker-setup-e2e.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
@@ -93,7 +92,11 @@ export const startSite = async () => {
   };
 };
 
-export async function verifyScenarioServiceWorkers(endpoint, targetId) {
+export async function verifyScenarioServiceWorkers(
+  endpoint,
+  targetId,
+  runScenarioCli,
+) {
   const policyEndpoint = browserObservationEndpointSchema.parse(endpoint);
   const first = await startSite();
   const second = await startSite();

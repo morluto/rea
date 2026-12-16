@@ -5,10 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
-import {
-  runScenarioCli,
-  scenarioProfiles,
-} from "./browser-scenario-verifier.mjs";
+import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
@@ -199,11 +196,17 @@ export async function verifyScenarioStorage({
   executable,
   endpoint,
   targetId,
+  runScenarioCli,
 }) {
   const site = await startStorageSite();
   return withVerifierCleanup(async () => {
-    await verifyLaunchStorage(executable, site.origin);
-    await verifyConnectedStorage(endpoint, targetId, site.origin);
+    await verifyLaunchStorage(executable, site.origin, runScenarioCli);
+    await verifyConnectedStorage(
+      endpoint,
+      targetId,
+      site.origin,
+      runScenarioCli,
+    );
     return {
       mocked: false,
       launch: true,
@@ -218,7 +221,7 @@ export async function verifyScenarioStorage({
   }, [() => site.close()]);
 }
 
-const verifyLaunchStorage = async (executable, origin) => {
+const verifyLaunchStorage = async (executable, origin, runScenarioCli) => {
   const scenario = scenarioInputFor(
     { mode: "launch", executable_path: executable },
     origin,
@@ -282,7 +285,12 @@ const assertLaunchStorageStates = (capture) => {
   });
 };
 
-const verifyConnectedStorage = async (endpoint, targetId, origin) => {
+const verifyConnectedStorage = async (
+  endpoint,
+  targetId,
+  origin,
+  runScenarioCli,
+) => {
   const scenario = scenarioInputFor(
     { mode: "connect", cdp_endpoint: endpoint, target_id: targetId },
     origin,

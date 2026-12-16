@@ -11,7 +11,6 @@ import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { AnalysisCancelledError } from "../../dist/domain/analysisErrorCore.js";
-import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { requireMcpEvidenceResult } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
@@ -123,7 +122,12 @@ const assertCallerLanguage = (capture, baseline) => {
   }
 };
 
-export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
+export async function verifyScenarioEnvironment(
+  endpoint,
+  targetId,
+  origin,
+  runScenarioCli,
+) {
   const languageExpression = `(async () => JSON.stringify({
     language: navigator.language, languages: [...navigator.languages],
     request_language: await (await fetch(

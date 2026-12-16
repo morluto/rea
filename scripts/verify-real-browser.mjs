@@ -32,11 +32,16 @@ import {
   assertScenarioCapture,
   browserScenario,
   browserScenarioInput,
-  runScenarioCli,
+  runScenarioCli as runBrowserScenarioCli,
   scenarioProfiles,
   verifyScenarioFailureEvidence,
 } from "./lib/browser-scenario-verifier.mjs";
-import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { requireOrdinaryWindowsVerifierCaller } from "./lib/windows-ordinary-user-verifier.mjs";
 import { verifyLargeScreenshotE2e } from "./lib/browser-screenshot-e2e.mjs";
@@ -66,12 +71,15 @@ process.env.REA_BROWSER_VERIFIER_URL = SCENARIO_URL_SECRET_VALUE;
 const verifierRun = createVerifierRun();
 
 await requireOrdinaryWindowsVerifierCaller();
-const executable = await browserExecutable();
+const scenarioCommands = await createVerifierCommands();
+const runScenarioCli = (scenario) =>
+  runBrowserScenarioCli(scenario, scenarioCommands);
 let site;
 let browser;
 let pageProxy;
 let report;
 await withVerifierCleanup(async () => {
+  const executable = await browserExecutable();
   site = await startBrowserVerifierSite();
   browser = await startRuntimeFixtureBrowser(
     executable,
@@ -311,22 +319,26 @@ await withVerifierCleanup(async () => {
     endpoint,
     target,
     site.origin,
+    runScenarioCli,
   );
   process.stderr.write("Browser verifier: scenario storage\n");
   const scenarioStorage = await verifyScenarioStorage({
     executable,
     endpoint,
     targetId: target,
+    runScenarioCli,
   });
   process.stderr.write("Browser verifier: scenario storage fingerprints\n");
   const scenarioStorageFingerprints = await verifyScenarioStorageFingerprints(
     executable,
     site.origin,
+    runScenarioCli,
   );
   process.stderr.write("Browser verifier: scenario service workers\n");
   const scenarioServiceWorkers = await verifyScenarioServiceWorkers(
     endpoint,
     target,
+    runScenarioCli,
   );
   const launchedScenario = await createBrowserScenarioProvider(
     process.env,
@@ -352,6 +364,7 @@ await withVerifierCleanup(async () => {
   const scenarioFailure = await verifyScenarioFailureEvidence(
     executable,
     site.origin,
+    scenarioCommands,
   );
   const scenarioResults = JSON.stringify([
     attachedScenario,
@@ -442,6 +455,7 @@ await withVerifierCleanup(async () => {
     verified: true,
   };
 }, [
+  () => scenarioCommands.close(),
   async () => {
     if (pageProxy !== undefined) {
       process.stderr.write("Browser verifier cleanup: closing page proxy\n");
@@ -461,11 +475,11 @@ await withVerifierCleanup(async () => {
     }
   },
 ]);
+const completedRun = await completeVerifierRun(verifierRun);
+if (process.platform !== "win32")
+  assertVerifierCleanupComplete(completedRun.process_lineage);
 process.stdout.write(
-  `${JSON.stringify({
-    verifier_run: await completeVerifierRun(verifierRun),
-    ...report,
-  })}\n`,
+  `${JSON.stringify({ verifier_run: completedRun, ...report })}\n`,
 );
 
 async function verifyPublicBundle(endpoint, target, origin) {
