@@ -338,7 +338,7 @@ it("keeps a completed answer when cancellation arrives during successful cleanup
 });
 
 it("quotes the last three stderr lines and reads the last stdout line without splitting", async () => {
-  const text = `${JSON.stringify({
+  const text = `judge log\n${JSON.stringify({
     id: "x",
     result: true,
     description: "observed",
