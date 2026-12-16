@@ -80,8 +80,6 @@
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
-- Save analysis snapshots in bounded chunks while preserving their canonical bytes.
-
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
@@ -231,6 +229,8 @@
 - Honor outer owner cancellation during MCP startup and close a transport handle that arrives after cancellation.
 
 - Finish closing other MCP runtime resources when a shutdown hook throws synchronously. [#19813](https://github.com/morluto/rea/pull/19813). Thanks @ShuaixinHuang01.
+
+- Save analysis snapshots in bounded chunks while preserving their canonical bytes.
 
 - Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
 

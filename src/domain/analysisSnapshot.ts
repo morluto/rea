@@ -970,7 +970,6 @@ function* terminatedSnapshotJson(
   yield "\n";
 }
 
-/** Authenticate the snapshot before acquiring its staged output and encode in bounded chunks. */
 export const serializeAnalysisSnapshotParts = (
   snapshot: AnalysisSnapshot,
 ): Iterable<string> =>

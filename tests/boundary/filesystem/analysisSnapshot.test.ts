@@ -134,7 +134,6 @@ describe("analysis snapshots: persistence", () => {
       "rea-snapshot-streamed-write-",
     );
     const path = join(directory, "analysis.json");
-    // The first supplementary character crosses the JSON string chunk boundary.
     const snapshot = snapshotFixture("x".repeat(8191) + "😀é\n".repeat(16_384));
     const expected = Buffer.from(`${canonicalize(snapshot)}\n`, "utf8");
     const written = await withArtifactResourceScope((resources) =>
