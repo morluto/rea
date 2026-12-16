@@ -778,15 +778,17 @@ const fromLinkedSource = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
-): boolean =>
-  anyLinkedSource(draft.plan, step.tool.path_template) ||
-  sameLinkedSource(
+): boolean => {
+  if (anyLinkedSource(draft.plan, step.tool.path_template)) return true;
+  const ordinal = draft.plan.exemplar_ordinal;
+  const index =
+    ordinal === null ? undefined : context.chronology.positions.get(ordinal);
+  return sameLinkedSource(
     step.tool.path_template,
-    context.records.find(
-      (record) => record.ordinal === draft.plan.exemplar_ordinal,
-    )?.path,
+    index === undefined ? undefined : context.records[index]!.path,
     recordedPathValues(step.tool.path_template, step.record.path),
   );
+};
 
 const insertCreated = (
   context: EffectContext,
