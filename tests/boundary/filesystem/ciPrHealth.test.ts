@@ -759,3 +759,16 @@ it("matches mixed-case explicit head evidence without relaxing repository identi
   });
   expect(match(74)).toEqual({ kind: "none" });
 });
+
+it.each(["2026-09-31T00:00:00Z", "2026-10-13"])(
+  "marks the pull inventory incomplete for invalid creation time %s",
+  async (created_at) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) =>
+      endpoint.includes("/pulls?")
+        ? [rawPull(63, { created_at, mergeable: true })]
+        : { workflow_runs: [] },
+    );
+    expect(report.scan.pullRequestInventoryComplete).toBe(false);
+    expect(report.scan.status).toBe("partial");
+  },
+);
