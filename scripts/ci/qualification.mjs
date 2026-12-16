@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { sameGitHubRepository } from "./github-api.mjs";
+import { parseGitHubTimestamp, sameGitHubRepository } from "./github-api.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
@@ -134,6 +134,16 @@ function admit() {
           // A listed artifact is not proof that its run can still be verified.
           continue;
         }
+        // A rerun keeps the run ID, so an older attempt may have left a receipt.
+        const uploaded = parseGitHubTimestamp(artifact.created_at);
+        const attempt = run.run_attempt;
+        if (
+          !isGitHubId(attempt) ||
+          !(uploaded >= parseGitHubTimestamp(run.created_at)) ||
+          ((Number(attempt) > 1 || run.run_started_at !== undefined) &&
+            !(uploaded >= parseGitHubTimestamp(run.run_started_at)))
+        )
+          continue;
         // An old run can upload a new artifact when only its gate is rerun.
         // Bound the original run age as well so retries cannot renew stale proof.
         if (

@@ -1,10 +1,8 @@
 import { BinaryReader, bufferView, readUint32At } from "./binaryContainer.js";
 
-/** Whether bytes start with the standalone Godot PCK header magic, GDPC. */
 export const hasGodotPckHeader = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 && readUint32At(bytes, 0, false) === 0x47445043;
 
-/** Common declared fields; support and pack extent admission belong to callers. */
 export interface GodotPckHeaderFacts {
   readonly formatVersion: number;
   readonly engineMajor: number;
@@ -15,7 +13,6 @@ export interface GodotPckHeaderFacts {
 const pckReader = (bytes: Uint8Array): BinaryReader =>
   new BinaryReader(bufferView(bytes), true, "godot-pck");
 
-/** Decode declared fields after the caller admits a complete 20-byte header. */
 export const readGodotPckHeaderFacts = (
   bytes: Uint8Array,
 ): GodotPckHeaderFacts => {
@@ -28,18 +25,15 @@ export const readGodotPckHeaderFacts = (
   };
 };
 
-/** End of a supported pack header, including its 16 reserved words. */
 export const godotPckHeaderEnd = (start: number, version: number): number =>
   start + (version === 1 ? 84 : version === 2 ? 96 : 104);
 
-/** Directory bytes and nonempty member data may begin at this boundary. */
 export const godotPckDataStartsAfterHeader = (
   packStart: number,
   formatVersion: number,
   offset: number,
 ): boolean => offset >= godotPckHeaderEnd(packStart, formatVersion);
 
-/** A terminal marker declares an extent; the located header still needs confirmation. */
 export type GodotPckTrailerFacts =
   | { readonly state: "absent" }
   | {
@@ -49,7 +43,6 @@ export type GodotPckTrailerFacts =
       readonly end: number;
     };
 
-/** Decode an admitted complete 12-byte trailer and its host-sized source extent. */
 export const readGodotPckTrailerFacts = (
   trailer: Uint8Array,
   fileSize: number,

@@ -34,7 +34,6 @@ describe("SQLite draft row boundaries", () => {
           (check) => "table" in check && check.table === "notes",
         ),
       ).toBe(false);
-      // The complete inventory can still establish that another table is new.
       expect(
         file?.suggested.some(
           (check) => "table" in check && check.table === "other",

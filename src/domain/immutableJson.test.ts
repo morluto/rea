@@ -53,10 +53,6 @@ describe("owned immutable JSON snapshots", () => {
   });
 
   it("seals a shared subtree once rather than once per path", () => {
-    // Each level references the next twice: 2^60 paths and 61 objects. The
-    // seal is synchronous, so a lost visited set would expand those paths on
-    // this worker before Vitest can time the test out. The budget is one
-    // descriptor per owned edge of this call.
     const sharingDepth = 60;
     let level: JsonValue = { leaf: true };
     for (let depth = 0; depth < sharingDepth; depth += 1)
@@ -292,7 +288,6 @@ describe("borrowing a parsed JSON snapshot", () => {
     const observed = vi
       .spyOn(Reflect, "ownKeys")
       .mockImplementation((value) => {
-        // Fail deterministically instead of consuming exponential CPU on regressions.
         if (++inspections > 10_000)
           throw new Error("Shared JSON comparison exceeded inspection budget");
         return ownKeys(value);

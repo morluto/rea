@@ -5,7 +5,6 @@ import {
   nestedTypeNames,
 } from "./managedSignatureTypeNames.js";
 
-/** Rows 1..length, each nested in the row before it. */
 const chain = (length: number) => {
   const calls: number[] = [];
   const link = (row: number) => {
@@ -65,7 +64,6 @@ describe("nested signature type digests", () => {
     for (let row = 1_001; row <= 1_000 + children; row += 1)
       expect(digest(row)).toBeNull();
 
-    // No row is read twice; the walk can stop at the cap before the outermost.
     expect(new Set(calls).size).toBe(calls.length);
     expect(calls.length).toBeLessThanOrEqual(MAX_TYPE_NESTING_DEPTH + children);
   });
@@ -74,7 +72,6 @@ describe("nested signature type digests", () => {
     const { calls, digest } = chain(4_000);
     for (let row = 1; row <= 4_000; row += 1) digest(row);
 
-    // Rows past the cap may each walk at most the cap; none rewalks below it.
     expect(calls.length).toBeLessThanOrEqual(
       4_000 * (MAX_TYPE_NESTING_DEPTH + 1),
     );

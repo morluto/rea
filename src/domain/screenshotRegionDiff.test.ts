@@ -421,7 +421,6 @@ describe("PNG region admission", () => {
       before: image,
       after: image,
     });
-    // The PNG buffers alone fit admission and reach the deliberately invalid rows.
     expect(() => comparePngScreenshots(input)).toThrow(TypeError);
     expect(() =>
       comparePngScreenshots({
@@ -437,7 +436,6 @@ describe("PNG region admission", () => {
   });
 
   it("rejects excess overlapping work before inflating image data", () => {
-    // Deliberately incomplete scanlines: admission must run before decode.
     const image = createWebScreenshotArtifact(headerOnlyPng(1024, 1024));
     const region = { x: 0, y: 0, width: 1024, height: 1024 };
     const input = compareWebScreenshotsInputSchema.parse({
@@ -448,7 +446,6 @@ describe("PNG region admission", () => {
     expect(() => comparePngScreenshots(input)).toThrow(
       AnalysisResourceConstraintError,
     );
-    // Exactly 64 Mi pixel visits pass admission and reach the invalid scanlines.
     expect(() =>
       comparePngScreenshots({ ...input, regions: input.regions?.slice(0, 64) }),
     ).toThrow(TypeError);

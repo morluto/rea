@@ -240,7 +240,6 @@ it("rejects the wrong limiter banner and retains its output", async () => {
   ).rejects.toMatchObject({
     _tag: "AnalysisCapabilityUnavailableError",
     capturedOutput: output.capturedOutput,
-    // The limiter owns the repair; readiness keeps it over Wireshark advice.
     remediationAction: expect.stringMatching(
       /REA_TSHARK_PRLIMIT_COMMAND.*\/usr\/bin\/prlimit.*absolute.*executable.*util-linux prlimit/iu,
     ) as unknown,

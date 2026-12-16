@@ -36,8 +36,6 @@ describe("recorded core source bindings", () => {
     expect(profile.registers.length).toBe(34);
     expect(profile.prstatusBytes).toBe(392);
     expect(profile.machine).toBe(183);
-    // The fixtures and the bindings both read these numbers, so they are pinned
-    // here against the ABI record rather than only used consistently.
     expect(profile.registerOffset).toBe(112);
     expect(profile.registerBytes).toBe(8);
     const amd64 = RECORDED_LINUX_CORE_PROFILES["x86_64-little-endian"];

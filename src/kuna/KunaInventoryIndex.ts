@@ -28,25 +28,15 @@ import {
   missingKunaXrefNameMessage,
 } from "./KunaSelectorGuidance.js";
 
-/**
- * Lookups over one inventory as the target's layout classifies it. Every
- * entry stays addressable for names and references; procedure operations
- * refuse the entries the layout places in data.
- */
 export interface KunaInventoryIndex {
   readonly inventory: readonly KunaInventoryFunction[];
   readonly layout: KunaInventoryLayout;
-  /** The data placement of each entry the layout places in data. */
   readonly data: ReadonlyMap<KunaInventoryFunction, KunaDataPlacement>;
   readonly unplaced: ReadonlySet<KunaInventoryFunction>;
   readonly byAddress: ReadonlyMap<string, KunaInventoryFunction>;
   readonly byName: ReadonlyMap<string, readonly KunaInventoryFunction[]>;
 }
 
-/**
- * One inventory entry a procedure request selected, with its placement and
- * the classification caveats every answer about it carries.
- */
 export interface KunaResolvedEntry {
   readonly entry: KunaInventoryFunction;
   readonly placement: KunaSelectedPlacement;
@@ -64,7 +54,6 @@ const indexInventoryAlias = (
   return byName;
 };
 
-/** Build address and name lookups over one classified inventory. */
 export const buildKunaInventoryIndex = (
   inventory: readonly KunaInventoryFunction[],
   layout: KunaInventoryLayout,
@@ -93,7 +82,6 @@ export const buildKunaInventoryIndex = (
   };
 };
 
-/** Whether the layout places the inventory entry at an address in data. */
 export const isKunaDataAddress = (
   index: KunaInventoryIndex,
   address: string,
@@ -102,12 +90,6 @@ export const isKunaDataAddress = (
   return entry !== undefined && index.data.has(entry);
 };
 
-/**
- * Resolve an exact inventory name, alias or entry address. A procedure
- * selector excludes entries the layout places in data and returns the
- * caveats its placement leaves open; an address selector accepts every
- * entry and claims no procedure.
- */
 export const resolveKunaInventoryEntry = (
   operation: string,
   raw: unknown,
@@ -187,7 +169,6 @@ export const resolveKunaInventoryEntry = (
     return dataRefusal(named[0]);
   const missing = named.length === 0;
   const ambiguous = matches.length > 1;
-  // Read only when every named entry was refused, so each has a data placement.
   const dataEntries = () =>
     named.map((entry) => ({ entry, placement: index.data.get(entry)! }));
   const procedureLookupFailure =
@@ -202,7 +183,6 @@ export const resolveKunaInventoryEntry = (
           selector,
           matches.map(({ address }) => address),
         );
-  // An ambiguous name is a typed selector refusal; its recovery is derived.
   const remediationAction = ambiguous
     ? undefined
     : field === "address"
