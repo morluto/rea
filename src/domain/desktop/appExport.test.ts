@@ -754,3 +754,30 @@ it("resolves nested aliases against the nearest retained mapping among many sibl
     "a/b/d",
   ]);
 });
+
+it("uses the first equal alias for spelling and the last for redundant children", () => {
+  const home = "/home/ada";
+  const selected_paths = [
+    ["a", "first"],
+    ["a/.", "last"],
+    ["a/nested", "last/nested"],
+    ["a/extra", "physical-extra"],
+  ].map(([alias, target]) => ({
+    path: home + "/" + alias,
+    physical: home + "/" + target,
+    kind: "directory",
+  }));
+  const directories = selected_paths
+    .slice(0, 3)
+    .map(({ physical }) => physical);
+  const plan = capturedHomePlan({
+    host: { home },
+    application: { state_directories: directories.map((path) => ({ path })) },
+    state: { state_directories: directories, selected_paths },
+  } as unknown as DesktopApplicationCapture);
+  expect(plan.stateAliases).toEqual([
+    { alias: "a", target: "first", kind: "directory" },
+    { alias: "a", target: "last", kind: "directory" },
+  ]);
+  expect(plan.homePath(home + "/physical-extra/file")).toBe("first/extra/file");
+});
