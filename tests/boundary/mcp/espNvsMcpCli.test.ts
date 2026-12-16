@@ -11,6 +11,7 @@ import {
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -62,13 +63,16 @@ const buildActiveNvsPage = (
   return page;
 };
 
-const connectNvsClient = async (name: string) => {
+const connectNvsClient = async (
+  name: string,
+  environment: NodeJS.ProcessEnv = {},
+) => {
   const session = createTestBinarySession(() => {
     throw new Error("No deep provider should start");
   });
   const server = createServer(
     { kind: "session", session },
-    { environment: {}, logger: silentLogger },
+    { environment, logger: silentLogger },
   );
   const client = new Client(
     { name, version: "1" },
@@ -161,6 +165,33 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     expect(cliParsed.normalized_result).toEqual(
       mcpStructured.normalized_result,
     );
+  });
+
+  it("counts all decoded entries when a capped result is summarized over budget", async () => {
+    const dir = await createTestTempDirectory("rea-esp-nvs-budget-");
+    const path = join(dir, "settings.bin");
+    const entries = Array.from({ length: 125 }, (_, index) => ({
+      key: `key${index}`,
+      value: index,
+    }));
+    await writeFile(path, buildActiveNvsPage("sys", entries));
+    const client = await connectNvsClient("esp-nvs-budget-test", {
+      REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+    });
+    const result = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path, max_entries: 100 },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(clientProjections(result)).toMatchObject({
+      summary: {
+        normalized_result: {
+          kind: "summary",
+          summary: { entry_count: 125 },
+        },
+      },
+      delivery: { budget_bytes: 8192 },
+    });
   });
 
   it("retains complete NVS entries for inspect_analysis_view and --evidence-output when max_entries or summary bounds inline output", async () => {

@@ -79,9 +79,6 @@ it("names the observed size, effective budget, its source and the budget to sele
     code: "resource_constraint",
     retryable: false,
     message: `Apple static metadata input (${String(bytes.length)} bytes) exceeds the selected max_input_bytes of ${String(bytes.length - 1)} bytes.`,
-    remediation: {
-      action: `Retry with max_input_bytes of at least ${String(bytes.length)}, at most 1073741824 bytes (1 GiB); REA holds that many bytes in memory for the read.`,
-    },
     details: {
       reported_limits: {
         input_bytes: bytes.length - 1,
@@ -93,10 +90,14 @@ it("names the observed size, effective budget, its source and the budget to sele
         control_kind: "parameter",
         parameter: "max_input_bytes",
         effective_value: bytes.length - 1,
+        required_value: bytes.length,
         maximum: MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
       },
     },
   });
+  expect(projected.remediation.action).toContain(
+    `at least ${String(bytes.length)} bytes`,
+  );
   expect(JSON.stringify(projected)).not.toContain("no runtime override");
   expect(JSON.stringify(projected)).not.toContain("--");
 });
@@ -108,7 +109,7 @@ it("refuses files above the default without opt-in and points past the maximum t
     [
       DEFAULT_DISPATCH_METADATA_INPUT_BYTES + 1,
       "default",
-      `of at least ${String(DEFAULT_DISPATCH_METADATA_INPUT_BYTES + 1)}`,
+      `at least ${String(DEFAULT_DISPATCH_METADATA_INPUT_BYTES + 1)} bytes`,
     ],
     [
       MAXIMUM_DISPATCH_METADATA_INPUT_BYTES + 1,
@@ -131,6 +132,11 @@ it("refuses files above the default without opt-in and points past the maximum t
       },
     });
     expect(projected.remediation.action).toContain(action);
+    if (size <= MAXIMUM_DISPATCH_METADATA_INPUT_BYTES) {
+      expect(projected.details?.limit).toMatchObject({ required_value: size });
+    } else {
+      expect(projected.details).not.toHaveProperty("limit");
+    }
   }
 });
 

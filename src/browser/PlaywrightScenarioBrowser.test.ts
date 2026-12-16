@@ -24,7 +24,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   attachedScenarioLeaseKey,
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
@@ -1045,6 +1045,9 @@ it("cancels same-target queued connection before acquiring a browser", async () 
     expect(connectOverCDP).toHaveBeenCalledTimes(1);
 
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const removeAbort = vi.spyOn(controller.signal, "removeEventListener");
     const queued = openPlaywrightScenarioBrowser(
       makeScenario("page-1"),
@@ -1303,7 +1306,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
     cause: new Error("cancelled opening"),
   });
   const settled = vi.fn<(cause: unknown) => void>();
-  const opening = failBrowserScenarioOperation(lease, primary).catch(settled);
+  const retain = vi.fn<(lease: AnalysisCleanupLease) => void>();
+  const opening = failBrowserOpen(lease, primary, retain).catch(settled);
   try {
     await late.reached(opening, "opening failure cleanup");
     await vi.advanceTimersByTimeAsync(29_999);
@@ -1319,6 +1323,7 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: ["browser_profile"],
     });
     expect(lease.released).toBe(false);
+    expect(retain.mock.calls).toEqual([[lease]]);
     late.release();
     await lease.release();
     expect(failure).toMatchObject({
@@ -1326,6 +1331,8 @@ it("bounds an opening failure response while retaining the same late cleanup lea
       cleanupResources: [],
     });
     expect(projectAnalysisError(failure).code).toBe("cancelled");
+    await expect(failBrowserOpen(lease, primary, retain)).rejects.toBe(primary);
+    expect(retain).toHaveBeenCalledOnce();
   } finally {
     late.release();
     try {
@@ -1423,6 +1430,7 @@ it("applies command_timeout_ms to primary target lookup when service workers are
           phase: "command",
           command_timeout_ms: 50,
           method: "Target.getTargetInfo",
+          elapsed_ms: expect.any(Number),
         },
       }),
     );
@@ -1472,11 +1480,23 @@ it("closes a context that launches after its deadline before removing the profil
       userMessage: expect.stringContaining(
         "Browser launch and persistent-context startup",
       ),
-      diagnostics: { phase: "launch", command_timeout_ms: 40 },
+      diagnostics: {
+        phase: "launch",
+        command_timeout_ms: 40,
+        profile_preparation_elapsed_ms: expect.any(Number),
+        elapsed_ms: expect.any(Number),
+        operation_settled_elapsed_ms: expect.any(Number),
+        operation_settled: "resolved",
+      },
     });
     expect(
       (failure as { remediationAction?: string }).remediationAction,
     ).not.toContain("--command-timeout-ms");
+    const diagnostics = (failure as { diagnostics: Record<string, unknown> })
+      .diagnostics;
+    expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
+      diagnostics.elapsed_ms as number,
+    );
     await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     launch.release(lateContext);
@@ -1488,6 +1508,51 @@ it("closes a context that launches after its deadline before removing the profil
       vi.useRealTimers();
     }
   }
+});
+
+it("records a late launch rejection after reporting its deadline", async () => {
+  let profilePath = "";
+  const scenario = browserScenarioSchema.parse({
+    browser: { mode: "launch", executable_path: process.execPath },
+    start_url: { url: "https://example.test" },
+    command_timeout_ms: 40,
+    actions: scenarioActions,
+  });
+  const failure = await openPlaywrightScenarioBrowser(
+    scenario,
+    {},
+    {
+      launcher: {
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connection");
+        },
+        launchPersistentContext: async (profile) => {
+          profilePath = profile;
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          throw new Error("late Chromium launch failure");
+        },
+      },
+    },
+  ).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  expect(failure).toMatchObject({
+    reason: "timeout",
+    diagnostics: {
+      phase: "launch",
+      command_timeout_ms: 40,
+      elapsed_ms: expect.any(Number),
+      operation_settled_elapsed_ms: expect.any(Number),
+      operation_settled: "rejected",
+    },
+  });
+  const diagnostics = (failure as { diagnostics: Record<string, unknown> })
+    .diagnostics;
+  expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
+    diagnostics.elapsed_ms as number,
+  );
+  await expect(access(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("closes a browser that connects after its deadline without waiting to report the timeout", async () => {

@@ -44,9 +44,13 @@ const browserTiming = (
   const timing = request.timing?.();
   if (timing === undefined) return {};
   const { startTime, responseEnd } = timing;
+  const start =
+    Number.isFinite(startTime) && startTime > 0
+      ? new Date(startTime)
+      : undefined;
   return {
-    ...(Number.isFinite(startTime) && startTime > 0
-      ? { started_at: new Date(startTime).toISOString() }
+    ...(start !== undefined && start.getUTCFullYear() <= 9999
+      ? { started_at: start.toISOString() }
       : {}),
     ...(Number.isFinite(responseEnd) && responseEnd >= 0
       ? { elapsed_ms: responseEnd }

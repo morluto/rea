@@ -400,11 +400,16 @@ it("rejects work after reaching the concurrent provider-operation limit", async 
     if (!rejected.ok) {
       expect(rejected.error._tag).toBe("AnalysisResourceConstraintError");
       expect(rejected.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (rejected.error instanceof AnalysisResourceConstraintError)
+      if (rejected.error instanceof AnalysisResourceConstraintError) {
+        expect(rejected.error.retryable).toBe(true);
+        expect(rejected.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
         expect(rejected.error.reportedLimits).toMatchObject({
           max_concurrent_operations: 8,
           active_operations: 8,
         });
+      }
     }
     expect(providerCalls).toBe(0);
 
@@ -507,7 +512,12 @@ it("drains an active provider operation before service shutdown resolves", async
 it("relays caller cancellation to the admitted provider signal", async () => {
   const { directory, path } = await createArtifact();
   const controller = new AbortController();
-  const addAbortListener = vi.spyOn(controller.signal, "addEventListener");
+  const reason = new Error("cancel provider command");
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
   let announceStarted: (() => void) | undefined;
   const started = new Promise<void>((resolve) => {
     announceStarted = resolve;
@@ -535,13 +545,9 @@ it("relays caller cancellation to the admitted provider signal", async () => {
   );
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(started, operation, "provider command");
-    controller.abort();
-    expect(addAbortListener).toHaveBeenCalledWith(
-      "abort",
-      expect.any(Function),
-      { once: true },
-    );
+    controller.abort(reason);
     expect(providerSignal?.aborted).toBe(true);
+    expect(providerSignal?.reason).toBe(reason);
     releaseRun();
     await expect(operation).resolves.toMatchObject({
       ok: false,
@@ -593,7 +599,7 @@ it("passes an AbortSignal-like caller value through without relaying it", async 
 
     expect(result.ok).toBe(true);
     expect(signal.addEventListener).not.toHaveBeenCalled();
-    expect(signal.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(signal.removeEventListener).not.toHaveBeenCalled();
     expect(digest).toHaveBeenCalledTimes(2);
     expect(runOwned).toHaveBeenCalledTimes(1);
   } finally {

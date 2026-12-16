@@ -12,6 +12,13 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { decodeLimit } from "./parseFailure.js";
 import { parseLimitConstraint } from "./parseFailureAnalysisError.js";
 
+type ScreenshotPixelObserver = (
+  x: number,
+  y: number,
+  changed: boolean,
+  offset: number,
+) => void;
+
 interface ScreenshotDimensions {
   readonly width: number;
   readonly height: number;
@@ -93,8 +100,15 @@ export const compareScreenshotRegions = (
   after: ScreenshotPixels,
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
+  observePixel?: ScreenshotPixelObserver,
 ) => {
-  const full = compareRegion(before, after, threshold, fullImageRegion(before));
+  const full = compareRegion(
+    before,
+    after,
+    threshold,
+    fullImageRegion(before),
+    observePixel,
+  );
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,
@@ -126,6 +140,7 @@ const compareRegion = (
   after: ScreenshotPixels,
   threshold: number,
   region: WebScreenshotRegion,
+  observePixel?: ScreenshotPixelObserver,
 ): WebScreenshotRegionDiff => {
   let changedPixels = 0;
   let maximumDelta = 0;
@@ -134,19 +149,20 @@ const compareRegion = (
   let minY = region.y + region.height;
   let maxX = -1;
   let maxY = -1;
+  const left = before.rgba;
+  const right = after.rgba;
   for (let y = region.y; y < region.y + region.height; y += 1) {
     for (let x = region.x; x < region.x + region.width; x += 1) {
       const offset = (y * before.width + x) * 4;
-      let changed = false;
-      for (let channel = 0; channel < 4; channel += 1) {
-        const delta = Math.abs(
-          (before.rgba[offset + channel] ?? 0) -
-            (after.rgba[offset + channel] ?? 0),
-        );
-        totalDelta += delta;
-        maximumDelta = Math.max(maximumDelta, delta);
-        if (delta > threshold) changed = true;
-      }
+      const red = Math.abs(left[offset]! - right[offset]!);
+      const green = Math.abs(left[offset + 1]! - right[offset + 1]!);
+      const blue = Math.abs(left[offset + 2]! - right[offset + 2]!);
+      const alpha = Math.abs(left[offset + 3]! - right[offset + 3]!);
+      const delta = Math.max(red, green, blue, alpha);
+      totalDelta += red + green + blue + alpha;
+      maximumDelta = Math.max(maximumDelta, delta);
+      const changed = delta > threshold;
+      observePixel?.(x, y, changed, offset);
       if (changed) {
         changedPixels += 1;
         minX = Math.min(minX, x);

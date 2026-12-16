@@ -82,8 +82,10 @@ user's Ghidra settings unchanged.
 | `npm run verify:ghidra:project-coverage`   | POSIX host; selected-project call coverage, real MCP, retained Evidence and an unexecuted host fixture                                                      | Host C compiler, supported Ghidra and JDK                             |
 | `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names, analyzer sub-option readback and refusal   | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:swift`              | macOS x64/arm64 Mach-O                                                                                                                                      | Host Swift compiler, supported Ghidra and JDK                         |
+| `npm run verify:ghidra:universal`          | macOS x64/arm64; source-owned universal Mach-O; container Evidence identity and universal-file offsets through CLI and MCP                                  | Clang with both macOS architectures, supported Ghidra and JDK         |
 | `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 and ilp32f ELF through CLI and MCP                                           | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
-| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed Xtensa ELF written from annotated bytes; optional C fixture                                                         | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
+| `npm run verify:ghidra:thunk-calls`        | Linux ELF `-fPIC` shared library; callers and callees through PLT thunks via MCP and the CLI                                                                | C compiler, supported Ghidra and JDK                                  |
+| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed and call0 Xtensa ELF from annotated bytes; optional C fixtures                                                      | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
 | `npm run verify:ghidra:switch`             | Linux x64 ELF; GCC/Clang `-O2` and stripped switch fixtures; does not cover the Clang `-O0` non-zero-base defect                                            | GCC, Clang, GNU nm/objdump/strip, supported Ghidra and JDK            |
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
@@ -91,11 +93,12 @@ user's Ghidra settings unchanged.
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 
-The Xtensa lane writes its base fixture from annotated instruction bytes, so it
-needs no Xtensa compiler. It also opens copies with changed `.xtensa.info`
-declarations: a call0 copy opens with its limitation, and copies that declare
-absolute literals or unrecognized values, or have no section, are refused.
-`REA_XTENSA_CC` adds a C fixture built with Espressif's GCC.
+The Xtensa lane writes its windowed and call0 base fixtures from annotated
+instruction bytes, so it needs no Xtensa compiler. It also opens copies with
+changed `.xtensa.info` declarations: copies that declare absolute literals or
+unrecognized values, or have no section, are refused. `REA_XTENSA_CC` adds C
+fixtures built with Espressif's GCC, one of them with `-mabi=call0`, and
+`REA_XTENSA_LX106_CC` adds a call0 fixture built with an ESP8266 compiler.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the
@@ -256,13 +259,22 @@ See [Android analysis](guides/android/android-analysis.md) for boundaries and re
 
 The **Real Android metadata bridge** workflow compiles the Java bridge and runs
 its metadata regressions against the same checksum-pinned engine and public APK.
-It runs on branch pushes affecting its bridge, fixture or engine inputs, and can
-also be dispatched manually or called by another workflow. It uses the runner's
-JDK with two active processors and a 512 MiB heap; it needs no npm dependency
-installation. This lane checks exact raw/display class selectors, raw member names and field
-DEX types used by mapping lookups, and the existing cold-metadata regressions. It does not establish CLI/MCP parity or application
-execution behavior. The broader `verify:android` lane checks CLI/MCP parity;
-neither lane runs the APK.
+CI selects it for changes to the bridge, fixtures, engine pin or workflow.
+It can also be dispatched manually. The matrix checks the architecture of Node
+and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
+Windows 11 arm64. Each job uses two active processors and a 512 MiB heap
+without installing npm dependencies. A passing Windows arm64 bridge test
+covers the Java bridge alone. REA's Windows process controls still require x64.
+The tests check raw and displayed class selectors, raw member names, field
+DEX types used by mapping lookups and metadata before code generation.
+Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
+
+For a native arm64 check, manually run **Real Android metadata bridge** with
+`verify_arm` selected. On Linux and macOS this builds REA and runs
+`npm run verify:android` with the same JDK and verified fixtures. Windows 11
+arm64 runs the built-in APK signature inspection tests through the CLI and
+MCP. Those tests exercise a portable reader without starting a JADX process.
+The optional checks install locked npm dependencies on the arm64 runners.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
@@ -787,7 +799,11 @@ Shared process/contract/CLI boundaries, dependencies, other packaging inputs,
 unknown paths, and changes to the planner select the fast Linux x64 baseline:
 portable code checks and the installed-package runtime lane, without provider
 lanes or the multi-host package matrix. A shared file with exactly one owner
-still selects that owner. Full qualification still selects every lane.
+still selects that owner. Native process changes also select the hosts they
+affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows launch and authority
+helpers select the package matrix and curated Windows job. Changes to host
+identity, shared command launch or process ownership select both. Full
+qualification still selects every lane.
 CI timing collection, timing history, and test-report helper edits retain static
 checks and the complete portable suite without selecting unrelated host/provider
 lanes. Classification, qualification, gate, release receipt, and unknown CI
@@ -1069,7 +1085,9 @@ status, and Android logcat on success or failure. The emulator is disposable.
 
 `npm run verify:pcap -- --pcap PATH` exercises caller-supplied tshark and
 capinfos against a saved capture. Linux verification uses Wireshark 4.6.6
-and captures containing DNS, TLS and HTTP traffic. Native Windows and macOS
+and captures containing DNS, TLS and HTTP traffic. Wireshark 5.0.0 was checked
+on Linux arm64 against 4.6.10 with the same capture: both verifiers passed and
+the summaries matched apart from the tool identity. Native Windows and macOS
 engine behavior remains unverified; process fixtures do not establish it.
 See [Packet capture analysis](guides/data/pcap-analysis.md) for contracts and budgets.
 

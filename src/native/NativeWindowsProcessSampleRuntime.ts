@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { NativeRuntimeCleanupFailure } from "./retryNativeRuntimeCleanup.js";
 import { fileURLToPath } from "node:url";
 
@@ -349,7 +350,7 @@ export const createWindowsProcessSampleRuntime = (
         abortCleanup ??= cleanupWorker(worker);
         resolveAbort?.();
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const subscription = signal && addAbortListener(signal, onAbort);
       try {
         const replyPromise = worker.request({
           addonPath: PACKAGED_ADDON_PATH,
@@ -392,7 +393,7 @@ export const createWindowsProcessSampleRuntime = (
           cause,
         });
       } finally {
-        signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
       }
     });
 

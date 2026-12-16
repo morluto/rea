@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 
 import { createCliShell } from "#dist/cli/cliShell.js";
+import { CliOutcome } from "#dist/cliLogging.js";
 import { registerCliCommand } from "#dist/cli/commandRegistry.js";
 import { estimateTokenCount } from "tokenx";
 
@@ -140,6 +141,7 @@ await withVerifierFixture(fixture, async () => {
   registerCliCommand(cli, metadata.command, {
     run: async () => {
       assert.equal(await output.write(evidence, metadata), true);
+      return new CliOutcome(undefined);
     },
   });
   await cli.serve(argv, {

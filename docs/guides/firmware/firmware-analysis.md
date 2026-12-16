@@ -224,9 +224,10 @@ with an existing parent. Review `coverage`, `limitations`, and
 `extraction_gaps` before relying on completeness.
 
 The separate `open_binary` flash admission path requires a signature in the
-first MiB and an aligned, structurally plausible FFS2 or FFS3 volume in the
-bounded scan. Flash admission provides an artifact inventory. For executable
-analysis, pass the returned path of an extracted PE32 payload to
+first MiB and an aligned, structurally plausible firmware volume in the
+bounded scan. Any file-system GUID qualifies, so an NVRAM variable-store
+volume is admitted. Flash admission provides an artifact inventory. For
+executable analysis, pass the returned path of an extracted PE32 payload to
 `open_binary` and choose a provider that supports its format and architecture.
 Runtime addresses remain unknown.
 
@@ -413,10 +414,13 @@ Select a verified native child for the existing tools:
 
 Then use `analyze_function`, `inspect_native_api` or the other native primitives.
 Native architecture and executable validation still apply. Generic
-[MIPS ELF](../../providers/ghidra-mips.md) and [RISC-V ELF](../../providers/ghidra-riscv.md) lanes are separate
-documents with their own admission boundaries. This milestone does
-not add PPC decompilation, raw flash load profiles, bootloader/device
-tree semantics, vulnerability scanning, emulation or hardware runtime capture.
+[MIPS ELF](../../providers/ghidra-mips.md) and
+[RISC-V ELF](../../providers/ghidra-riscv.md) analysis have their own admission
+rules. For supported flash images with a known architecture and load base, see
+[raw-binary analysis](../../providers/raw-binary.md). The Binwalk and Unblob
+workflows inspect and extract files. PPC decompilation, loading raw flash,
+bootloader and device-tree interpretation, vulnerability scanning, emulation,
+and hardware runtime capture are outside their scope.
 
 ## Resource and lifecycle policy
 

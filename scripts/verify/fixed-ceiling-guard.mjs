@@ -21,7 +21,12 @@ const FIXED_CEILING_HELPERS = new Map([
 ]);
 
 /** Option keys that bind a refusal to its owner. */
-const OWNER_KEYS = new Set(["limit", "fixedAllowance", "measuredExhaustion"]);
+const OWNER_KEYS = new Set([
+  "limit",
+  "fixedAllowance",
+  "hostCapacity",
+  "measuredExhaustion",
+]);
 
 const propertyName = (property) =>
   property.name !== undefined &&

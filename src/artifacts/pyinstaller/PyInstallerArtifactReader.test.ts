@@ -7,7 +7,10 @@ import { expect, it, vi } from "vitest";
 
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
-import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
 import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
@@ -1695,6 +1698,85 @@ it("keeps mixed CArchive roles distinct across declarations, bytecode, and store
       pyz_python_version: "3.9",
       pyz_entry_count: 1,
     });
+  } finally {
+    await reader.close();
+  }
+});
+
+/**
+ * [ELF 64B][member one][gap][member two][table of contents][cookie], so the
+ * member area the cookie declares carries a controllable filler range.
+ */
+const gappedMemberArchive = (gapBytes: number): Buffer =>
+  cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 310,
+    members: [
+      {
+        name: "one.bin",
+        typeCode: "b",
+        payload: Buffer.from("AAAA-member-one\n"),
+        compress: false,
+      },
+      {
+        name: "two.bin",
+        typeCode: "b",
+        payload: Buffer.from("BBBB-member-two\n"),
+        compress: false,
+        gapBefore: gapBytes,
+      },
+    ],
+  });
+
+it("keeps complete coverage when CArchive members tile the member area", async () => {
+  const first = Buffer.from("AAAA-member-one\n");
+  const second = Buffer.from("BBBB-member-two\n");
+  const path = await writeArchive("tiled-carchive", gappedMemberArchive(0));
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.map((entry) => entry.path)).toEqual(["one.bin", "two.bin"]);
+    expect((await buffer(await reader.open(entries[0]!))).equals(first)).toBe(
+      true,
+    );
+    expect((await buffer(await reader.open(entries[1]!))).equals(second)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("downgrades coverage when the CArchive member area has an unlisted gap", async () => {
+  const gapBytes = 4096;
+  const first = Buffer.from("AAAA-member-one\n");
+  const second = Buffer.from("BBBB-member-two\n");
+  const path = await writeArchive(
+    "gapped-carchive",
+    gappedMemberArchive(gapBytes),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    // The carrier prefix puts the archive start at offset 64.
+    const gapStart = 64 + first.length;
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `The PyInstaller CArchive table of contents does not account for ${String(gapBytes)} byte(s) in 1 range(s) before it, first at offset ${String(gapStart)}; members it does not list may exist there.`,
+        ],
+      },
+    ]);
+    expect(entries.map((entry) => entry.path)).toEqual(["one.bin", "two.bin"]);
+    expect((await buffer(await reader.open(entries[0]!))).equals(first)).toBe(
+      true,
+    );
+    expect((await buffer(await reader.open(entries[1]!))).equals(second)).toBe(
+      true,
+    );
+    expect(reader.formatMetadata()).toMatchObject({ entry_count: 2 });
   } finally {
     await reader.close();
   }

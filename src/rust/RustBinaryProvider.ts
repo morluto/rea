@@ -40,7 +40,6 @@ import {
   RUST_AUDITABLE_FORMAT,
   RUST_AUDITABLE_GRAPH_LIMIT,
 } from "./RustAuditableReader.js";
-import { isNativeStructureFailure } from "../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../domain/native/nativeStructureBudget.js";
 import { WASM_FORMAT } from "./RustWasmImage.js";
 import {
@@ -220,7 +219,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     { maximum_output_bytes: maxOutputBytes },
     {
       retryable: false,
-      remediationAction: `Increase producer_limits.output_bytes above ${String(maxOutputBytes)} bytes on the next inspect_rust_binary call; no restart is required. Input, dependency parser and transport limits remain independent. Repeating the unchanged request does not raise admission.`,
       limit: producerLimitControl(
         "output_bytes",
         maxOutputBytes,
@@ -393,8 +391,8 @@ const failureFor = (
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           if (name === RUST_AUDITABLE_GRAPH_LIMIT)
@@ -402,7 +400,6 @@ const failureFor = (
               path,
               legacyMaximumKey: "maximum_output_bytes",
               retryable: false,
-              remediationAction: `Increase producer_limits.output_bytes above ${String(maximum)} bytes on the next call; no restart is required. Compressed/inflated dependency parser and transport limits remain independent.`,
               limit: producerLimitControl(
                 "output_bytes",
                 maximum,
@@ -440,7 +437,6 @@ const failureFor = (
             {
               cause: failure,
               retryable: false,
-              remediationAction: `Increase producer_limits.input_bytes above ${String(limits.input_bytes)} bytes on the next inspect_rust_binary call; no restart is required. Select the same complete artifact, without truncating its bytes. Report, dependency parser and host memory limits remain independent.`,
               limit: producerLimitControl(
                 "input_bytes",
                 limits.input_bytes,

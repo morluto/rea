@@ -153,6 +153,8 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/server/recovery.js";',
+    "tests/boundary/mcp/joined.test.ts":
+      'import "../../../src/server/recovery.js"; join("scripts", "rea.mjs");',
     // Starts it but imports nothing from that owner, or imports it in process.
     "tests/boundary/mcp/unrelated.test.ts":
       'import "../../fixtures/client.js"; import "../../../src/domain/Value.js";',
@@ -165,6 +167,7 @@ it("selects tests that start the built runtime beside a changed presentation own
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
     "tests/boundary/mcp/direct.test.ts",
     "tests/boundary/mcp/helper.test.ts",
+    "tests/boundary/mcp/joined.test.ts",
   ]);
   // Other owners keep import tracing only.
   expect(plan(["src/domain/Value.ts"], sources)).toMatchObject({
@@ -264,6 +267,37 @@ it("selects tests under shared-boundary directories and declared fixture owners,
       "src/process/OwnedCommand.test.ts": "",
     }),
     "Missing test owner tests/boundary/cli/cliParityGoldens.test.ts for tests/fixtures/cli-parity/error-unknown-command.txt",
+  );
+});
+
+it("selects target-failure conformance for a dynamically loaded reader and its dependencies", () => {
+  const reader = "tests/support/targetFailure/readers/peHeaders.ts";
+  const fixture = "tests/fixtures/binaryDiagnostics/peImports.ts";
+  const headers = "tests/fixtures/binaryDiagnostics/peFixtureHeaders.ts";
+  const cli = "tests/acceptance/peImportsCli.test.ts";
+  const conformance = "tests/acceptance/targetFailureConformance.test.ts";
+  const sqlite = "tests/acceptance/sqliteDatabaseCli.test.ts";
+  const sources = {
+    [reader]: 'import "../../../fixtures/binaryDiagnostics/peImports.js";',
+    [fixture]: 'import "./peFixtureHeaders.js";',
+    [headers]: "",
+    [cli]: 'import "../fixtures/binaryDiagnostics/peImports.js";',
+    [conformance]: 'import "../support/targetFailure/registry.js";',
+    [sqlite]: "",
+    "tests/support/targetFailure/registry.ts":
+      'const readers = new URL("./readers/", import.meta.url); await import(new URL(name, readers).href);',
+  };
+  expect(selectedFiles(plan([sqlite], sources))).toEqual([sqlite]);
+  expect(selectedFiles(plan([sqlite, reader], sources))).toEqual([
+    sqlite,
+    conformance,
+  ]);
+  for (const path of [fixture, headers])
+    expect(selectedFiles(plan([path], sources))).toEqual([cli, conformance]);
+  const { [conformance]: _missing, ...withoutOwner } = sources;
+  expectFullPlan(
+    plan([fixture], withoutOwner),
+    `Missing test owner ${conformance} for ${reader}`,
   );
 });
 

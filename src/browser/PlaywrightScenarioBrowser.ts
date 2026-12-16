@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import {
@@ -219,7 +220,7 @@ interface AttachedScenarioWaiter {
   readonly signal: AbortSignal | undefined;
   readonly resolve: (release: () => void) => void;
   readonly reject: (error: BrowserObservationError) => void;
-  onAbort: (() => void) | undefined;
+  subscription: Disposable | undefined;
 }
 
 interface AttachedScenarioAdmission {
@@ -250,8 +251,7 @@ const releaseAttachedScenario = (
     return;
   }
 
-  if (waiter.onAbort !== undefined)
-    waiter.signal?.removeEventListener("abort", waiter.onAbort);
+  waiter.subscription?.[Symbol.dispose]();
   if (waiter.signal?.aborted === true) {
     waiter.reject(
       new BrowserObservationError(OPERATION, "cancelled", {
@@ -326,7 +326,7 @@ const acquireAttachedScenario = (
       signal,
       resolve: (release) => grant(release),
       reject,
-      onAbort: undefined,
+      subscription: undefined,
     };
     admission.waiters.push(waiter);
     if (signal !== undefined) {
@@ -334,7 +334,7 @@ const acquireAttachedScenario = (
         const index = admission.waiters.indexOf(waiter);
         if (index < 0) return;
         admission.waiters.splice(index, 1);
-        signal.removeEventListener("abort", onAbort);
+        waiter.subscription?.[Symbol.dispose]();
         reject(
           new BrowserObservationError(OPERATION, "cancelled", {
             cause: signal?.reason,
@@ -343,8 +343,7 @@ const acquireAttachedScenario = (
         if (!admission.active && admission.waiters.length === 0)
           releaseAttachedScenario(key, admission);
       };
-      waiter.onAbort = onAbort;
-      signal.addEventListener("abort", onAbort, { once: true });
+      waiter.subscription = addAbortListener(signal, onAbort);
       if (signal.aborted) {
         onAbort();
         return;
@@ -728,8 +727,7 @@ class AttachedScenarioEnvironmentOwner {
   }
 }
 
-/** Preserve an operation failure while reporting any incomplete cleanup. */
-export const failBrowserScenarioOperation = async (
+const failAfterBrowserScenarioCleanup = async (
   cleanup: AnalysisCleanupLease,
   primaryFailure: unknown,
 ): Promise<never> => {
@@ -760,6 +758,20 @@ export const failBrowserScenarioOperation = async (
     throw analysisErrorWithCleanupDependencies(primary, failure, OPERATION);
   }
   throw primaryFailure;
+};
+
+/** Report an opening failure and retain the exact lease if cleanup adds a failure. */
+export const failBrowserOpen = async (
+  cleanup: AnalysisCleanupLease,
+  primaryFailure: unknown,
+  retainCleanup?: (lease: AnalysisCleanupLease) => void,
+): Promise<never> => {
+  try {
+    return await failAfterBrowserScenarioCleanup(cleanup, primaryFailure);
+  } catch (failure: unknown) {
+    if (failure !== primaryFailure) retainCleanup?.(cleanup);
+    throw failure;
+  }
 };
 
 type ScenarioBrowserLauncher = Pick<
@@ -958,23 +970,13 @@ const openAttachedScenarioBrowser = async (
           () => removeDirectory(ownedArtifactsDir),
           ["browser_profile"],
         );
-        try {
-          return await failBrowserScenarioOperation(cleanup, cause);
-        } catch (failure: unknown) {
-          if (failure !== cause) retainCleanup?.(cleanup);
-          throw failure;
-        }
+        return await failBrowserOpen(cleanup, cause, retainCleanup);
       }
       throw cause;
     }
     const cleanup = cleanupOwner;
     const recovery = cleanup.cleanupLease;
-    try {
-      return await failBrowserScenarioOperation(recovery, cause);
-    } catch (failure: unknown) {
-      if (failure !== cause) retainCleanup?.(recovery);
-      throw failure;
-    }
+    return await failBrowserOpen(recovery, cause, retainCleanup);
   }
 };
 
@@ -1013,6 +1015,7 @@ export const openPlaywrightScenarioBrowser = async (
     );
 
   throwIfScenarioCancelled(options.signal);
+  const profilePreparationStartedAt = performance.now();
   const profilePath = await createScenarioTempDirectory(
     environment,
     platform,
@@ -1027,6 +1030,10 @@ export const openPlaywrightScenarioBrowser = async (
   try {
     await chmod(profilePath, 0o700);
     await mkdir(artifactsDir, { mode: 0o700 });
+    const profilePreparationElapsedMs = Math.max(
+      0,
+      Math.round(performance.now() - profilePreparationStartedAt),
+    );
     throwIfScenarioCancelled(options.signal);
     launchStarted = true;
     context = await withScenarioCommandDeadline(
@@ -1063,6 +1070,7 @@ export const openPlaywrightScenarioBrowser = async (
       "launch",
       undefined,
       executablePath,
+      { profile_preparation_elapsed_ms: profilePreparationElapsedMs },
     );
   } catch (cause: unknown) {
     const cleanup = new AnalysisCleanupLease(async () => {
@@ -1088,12 +1096,7 @@ export const openPlaywrightScenarioBrowser = async (
             },
           )
         : cause;
-    try {
-      return await failBrowserScenarioOperation(cleanup, primary);
-    } catch (failure: unknown) {
-      if (failure !== primary) options.retainCleanup?.(cleanup);
-      throw failure;
-    }
+    return await failBrowserOpen(cleanup, primary, options.retainCleanup);
   }
   const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
     closeBrowser: async (disconnectAtBoundary) => {
@@ -1117,11 +1120,6 @@ export const openPlaywrightScenarioBrowser = async (
     };
   } catch (cause: unknown) {
     const recovery = cleanup.cleanupLease;
-    try {
-      return await failBrowserScenarioOperation(recovery, cause);
-    } catch (failure: unknown) {
-      if (failure !== cause) options.retainCleanup?.(recovery);
-      throw failure;
-    }
+    return await failBrowserOpen(recovery, cause, options.retainCleanup);
   }
 };

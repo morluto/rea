@@ -207,3 +207,14 @@ it("keeps the source gap when a comment precedes the removed registration", () =
     expectResultValue(parseClientConfiguration(removed, "json")).servers,
   ).toEqual({ other: { command: "foo" } });
 });
+
+it("retains wide launcher metadata and updates only the last command", () => {
+  const fields = Array.from(
+    { length: 12000 },
+    (_, index) => `"field${index}":1e+03`,
+  ).join(",");
+  const source = `{"mcpServers":{"rea":{"command":"shadow",${fields},"command":"old-rea"}}}`;
+  expect(replaceLauncher(source, "fx")).toBe(
+    source.replace('"old-rea"', '"new-rea"'),
+  );
+});

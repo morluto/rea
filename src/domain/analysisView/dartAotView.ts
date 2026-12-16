@@ -1,3 +1,7 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -75,17 +79,29 @@ export const projectDartAotView = createReportProjector(
     if (view.kind === "summary")
       return completeSummaryView(shared, view, { ...report, string_pool });
     const collection = report.string_pool[view.collection];
-    const items = collection.slice(view.offset, view.offset + view.limit);
-    return ok({
+    const envelope = {
       kind: "dart-aot" as const,
       view,
       ...shared,
-      items,
       abi: report.abi,
       libapp: report.libapp,
       source_coverage: report.coverage,
       string_pool,
-      coverage: pageViewCoverage(view.offset, items.length, collection.length),
+    };
+    const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+      collection,
+      view,
+      { matches: undefined, project: (value) => value },
+      itemsPageOwner(
+        parent.evidenceId,
+        `Dart AOT ${view.collection}`,
+        envelope,
+      ),
+    );
+    return ok({
+      ...envelope,
+      items: rows,
+      coverage: pageViewCoverage(view.offset, rows.length, total),
     });
   },
 );

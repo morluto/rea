@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -71,13 +71,33 @@ export async function collectJobTimings({
   return { rawPath, reportPath, report };
 }
 
-/** Validate the paginated jobs for one workflow attempt before using their contents. */
-export function parseAttemptJobs(
-  stdout,
+/** Decode and validate retained or CLI-fetched job pages. */
+export function parseAttemptJobs(stdout, identity, options) {
+  let pages;
+  try {
+    pages = JSON.parse(stdout);
+  } catch (cause) {
+    throw new Error("GitHub jobs API returned malformed JSON", { cause });
+  }
+  return validateAttemptJobPages(pages, identity, options);
+}
+
+/** Validate structured job pages before using them as attempt evidence. */
+export function validateAttemptJobPages(
+  pages,
   identity,
   { requireTotalCount = false } = {},
 ) {
-  const pages = parsePages(stdout);
+  if (!Array.isArray(pages) || pages.length === 0)
+    throw new Error("GitHub jobs API slurp must contain a nonempty page array");
+  for (const page of pages)
+    if (
+      typeof page !== "object" ||
+      page === null ||
+      Array.isArray(page) ||
+      !Array.isArray(page.jobs)
+    )
+      throw new Error("GitHub jobs API page must contain a jobs array");
   const jobs = pages.flatMap(({ jobs: pageJobs }, index) =>
     validateJobs(pageJobs, index, identity),
   );
@@ -111,26 +131,6 @@ function validateIdentity({ repository, runId, runAttempt }) {
 function parsePositiveInteger(value, name) {
   if (typeof value === "string" && isGitHubId(value)) return Number(value);
   throw new Error(`${name} must be a positive safe integer`);
-}
-
-function parsePages(stdout) {
-  let pages;
-  try {
-    pages = JSON.parse(stdout);
-  } catch (cause) {
-    throw new Error("GitHub jobs API returned malformed JSON", { cause });
-  }
-  if (!Array.isArray(pages) || pages.length === 0)
-    throw new Error("GitHub jobs API slurp must contain a nonempty page array");
-  for (const page of pages)
-    if (
-      typeof page !== "object" ||
-      page === null ||
-      Array.isArray(page) ||
-      !Array.isArray(page.jobs)
-    )
-      throw new Error("GitHub jobs API page must contain a jobs array");
-  return pages;
 }
 
 function validateJobs(jobs, pageIndex, { runId, runAttempt }) {
@@ -270,15 +270,17 @@ function normalizeStep(step) {
     costKey: cost?.key ?? null,
     duration: skipped
       ? unknownDuration("step was skipped")
-      : duration(step.started_at, step.completed_at),
+      : step.status !== undefined && step.status !== "completed"
+        ? unknownDuration("step is not completed")
+        : duration(step.started_at, step.completed_at),
   };
 }
 
 function duration(startValue, endValue) {
   if (typeof startValue !== "string" || typeof endValue !== "string")
     return unknownDuration("timestamp unavailable");
-  const start = Date.parse(startValue);
-  const end = Date.parse(endValue);
+  const start = parseGitHubTimestamp(startValue);
+  const end = parseGitHubTimestamp(endValue);
   if (!Number.isFinite(start) || !Number.isFinite(end))
     return unknownDuration("invalid timestamp");
   const milliseconds = end - start;

@@ -80,12 +80,14 @@ export function rejectMalformedBinary(message: string): never {
   throw new BinaryFormatFailure("malformed", message);
 }
 
+/** Convert an unsigned native field when the host can represent it exactly. */
+export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
+  value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
+
 /** Convert a native field only when the host can represent it exactly. */
-export const exactBinaryNumber = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    rejectMalformedBinary(`${label} exceeds exact host precision`);
-  return Number(value);
-};
+export const exactBinaryNumber = (value: bigint, label: string): number =>
+  safeUnsignedBinaryNumber(value) ??
+  rejectMalformedBinary(`${label} exceeds exact host precision`);
 
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {

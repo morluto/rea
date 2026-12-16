@@ -277,7 +277,7 @@ it("reuses complete collector pages for the requested attempt and falls back to 
       "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=1",
     );
   }
-  await api.getJobs("owner/rea", 10, 3);
+  await expect(api.getJobs("owner/rea", 10, 3)).rejects.toThrow(/attempt/u);
   expect(requests).toEqual([
     "repos/owner/rea/actions/runs/10/attempts/3/jobs?per_page=100&page=1",
   ]);
@@ -659,4 +659,48 @@ it("rejects artifact redirects that could send the bearer token to a non-HTTPS h
   expect(calls).toEqual([
     "https://api.github.com/repos/owner/rea/actions/artifacts/12/zip",
   ]);
+});
+
+it("keeps verified static failure attribution across repository casing", () => {
+  const input = comparison();
+  const owner = { full_name: "Owner/REA" };
+  const result = classifyFailure({
+    ...input,
+    run: run({
+      repository: owner,
+      pull_requests: [{ base: { sha: sha("b"), repo: owner } }],
+    }),
+    mainRun: { ...input.mainRun, repository: owner },
+  });
+  expect(result.classification).toBe("matching-main-diagnostics");
+});
+
+it("rejects incomplete live job evidence after a collector miss", async () => {
+  const item = {
+    id: 7,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const { page, problem } of [
+    { page: null, problem: /job_list_incomplete_or_malformed/u },
+    { page: { jobs: [item] }, problem: /total_count/u },
+    { page: { total_count: 2, jobs: [item] }, problem: /total_count/u },
+    {
+      page: { total_count: 2, jobs: [item, item] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      page: { total_count: 1, jobs: [{ ...item, run_attempt: 1 }] },
+      problem: /different workflow run or attempt/u,
+    },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async () => page,
+    });
+    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
+  }
 });
