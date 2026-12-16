@@ -723,3 +723,34 @@ describe("capturedHomePath outside the home", () => {
     );
   });
 });
+
+it("resolves nested aliases against the nearest retained mapping among many siblings", () => {
+  const home = "/home/ada";
+  const pairs = [
+    ...Array.from(
+      { length: 3000 },
+      (_, i) => ["sibling" + i, "target" + i] as const,
+    ),
+    ["a", "base"] as const,
+    ["a/b", "other"] as const,
+    ["a/b/c", "other/c"] as const,
+    ["a/b/d", "base/b/d"] as const,
+  ];
+  const selected_paths = pairs.map(([alias, target]) => ({
+    path: home + "/" + alias,
+    physical: home + "/" + target,
+    kind: "directory",
+  }));
+  const directories = selected_paths.map((x) => x.physical);
+  const plan = capturedHomePlan({
+    host: { home },
+    application: { state_directories: directories.map((path) => ({ path })) },
+    state: { state_directories: directories, selected_paths },
+  } as unknown as DesktopApplicationCapture);
+  expect(plan.stateAliases.length).toBe(3003);
+  expect(plan.stateAliases.slice(0, 3).map((x) => x.alias)).toEqual([
+    "a",
+    "a/b",
+    "a/b/d",
+  ]);
+});
