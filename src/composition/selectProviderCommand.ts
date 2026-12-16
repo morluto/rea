@@ -33,6 +33,12 @@ const commandUnavailable = (
     },
   );
 
+/** Why a command could not be resolved for launch. */
+export type ProviderCommandLookupFailure =
+  | { readonly kind: "not_found" }
+  | { readonly kind: "not_executable"; readonly path: string }
+  | { readonly kind: "invalid_extension"; readonly extension: string };
+
 /**
  * Resolve a POSIX command to the executable file the launch would run. A path
  * is resolved against the caller's working directory; a bare name is searched
@@ -40,23 +46,17 @@ const commandUnavailable = (
  * directory, the filesystem root. A bare name is never returned unresolved.
  */
 const resolvePosixProviderCommand = (
-  identity: ProviderCommandIdentity,
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): Result<string, AnalysisCapabilityUnavailableError> => {
+): Result<string, ProviderCommandLookupFailure> => {
   if (command.includes("/")) {
     const path = posix.isAbsolute(command)
       ? command
       : absoluteCallerPath(command, { platform });
     return isExecutableFileSync(path)
       ? ok(path)
-      : err(
-          commandUnavailable(
-            identity,
-            `The ${identity.defaultCommand} command ${path} was not found or is not an executable file.`,
-          ),
-        );
+      : err({ kind: "not_executable", path });
   }
   // Match Node's Unix default search path when PATH is absent; an empty
   // PATH stays empty and names only the working directory.
@@ -66,12 +66,33 @@ const resolvePosixProviderCommand = (
     { relativeEntries: "resolve", workingDirectory: posix.sep },
   ))
     if (isExecutableFileSync(path)) return ok(path);
-  return err(
-    commandUnavailable(
-      identity,
-      `The ${identity.defaultCommand} command ${command} was not found on PATH.`,
-    ),
-  );
+  return err({ kind: "not_found" });
+};
+
+/** Resolve one provider command for the host, as the launch would find it. */
+export const resolveProviderCommand = (
+  command: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): Result<string, ProviderCommandLookupFailure> =>
+  platform === "win32"
+    ? resolveWindowsProviderExecutable(command, environment)
+    : resolvePosixProviderCommand(command, environment, platform);
+
+/** The reason a configured command was refused, for any lookup failure. */
+export const providerCommandFailureReason = (
+  commandName: string,
+  command: string,
+  failure: ProviderCommandLookupFailure,
+): string => {
+  switch (failure.kind) {
+    case "not_found":
+      return `The ${commandName} command ${command} was not found on PATH.`;
+    case "not_executable":
+      return `The ${commandName} command ${failure.path} was not found or is not an executable file.`;
+    case "invalid_extension":
+      return `PATHEXT contains an invalid extension (${failure.extension}).`;
+  }
 };
 
 /**
@@ -93,21 +114,16 @@ export const selectProviderCommand =
       return err(
         commandUnavailable(identity, `${identity.setting} is set but empty.`),
       );
-    if (platform !== "win32")
-      return resolvePosixProviderCommand(
-        identity,
-        command,
-        environment,
-        platform,
-      );
-    const resolved = resolveWindowsProviderExecutable(command, environment);
+    const resolved = resolveProviderCommand(command, environment, platform);
     if (resolved.ok) return resolved;
     return err(
       commandUnavailable(
         identity,
-        resolved.error.kind === "not_found"
-          ? `The ${identity.defaultCommand} command ${command} was not found on PATH.`
-          : `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
+        providerCommandFailureReason(
+          identity.defaultCommand,
+          command,
+          resolved.error,
+        ),
       ),
     );
   };

@@ -1,14 +1,9 @@
-import { posix } from "node:path";
-
 import { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err } from "../domain/result.js";
 import { INSPECT_YARA_MATCHES_OPERATION } from "../domain/yara/yaraMatches.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { posixPathCandidates } from "../process/executableSearch.js";
 import {
   YARA_COMMAND_REMEDIATION,
   YARA_COMMAND_SETTING,
@@ -19,7 +14,10 @@ import {
   YaraMatchesProvider,
   type YaraCommandSelection,
 } from "../yara/YaraMatchesProvider.js";
-import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
+import {
+  providerCommandFailureReason,
+  resolveProviderCommand,
+} from "./selectProviderCommand.js";
 
 const commandUnavailable = (
   reason: string,
@@ -33,61 +31,6 @@ const commandUnavailable = (
       remediationAction: YARA_COMMAND_REMEDIATION,
     },
   );
-
-/** Why a command could not be resolved: absent, or refused outright. */
-type CommandResolution = Result<
-  string,
-  | { readonly kind: "not_found" }
-  | {
-      readonly kind: "refused";
-      readonly error: AnalysisCapabilityUnavailableError;
-    }
->;
-
-const notFound: CommandResolution = err({ kind: "not_found" });
-const refused = (reason: string): CommandResolution =>
-  err({ kind: "refused", error: commandUnavailable(reason) });
-
-const resolvePosixYaraCommand = (
-  command: string,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
-): CommandResolution => {
-  if (command.includes("/")) {
-    const path = posix.isAbsolute(command)
-      ? command
-      : absoluteCallerPath(command, { platform });
-    return isExecutableFileSync(path)
-      ? ok(path)
-      : refused(
-          `The yara command ${path} was not found or is not an executable file.`,
-        );
-  }
-  for (const { path } of posixPathCandidates(
-    command,
-    environment.PATH ?? "/usr/bin:/bin",
-    { relativeEntries: "resolve", workingDirectory: posix.sep },
-  ))
-    if (isExecutableFileSync(path)) return ok(path);
-  return notFound;
-};
-
-/** Resolve one command for the host, as the launch would find it. */
-const resolveYaraCommand = (
-  command: string,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
-): CommandResolution => {
-  if (platform !== "win32")
-    return resolvePosixYaraCommand(command, environment, platform);
-  const resolved = resolveWindowsProviderExecutable(command, environment);
-  if (resolved.ok) return resolved;
-  return resolved.error.kind === "not_found"
-    ? notFound
-    : refused(
-        `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
-      );
-};
 
 /**
  * Bind the configured yara executable before any selected file is read, so a
@@ -111,15 +54,22 @@ const selectYaraCommand =
     for (const command of configured === undefined
       ? YARA_DEFAULT_COMMANDS
       : [configured]) {
-      const resolved = resolveYaraCommand(command, environment, platform);
+      const resolved = resolveProviderCommand(command, environment, platform);
       if (resolved.ok) return resolved;
-      if (resolved.error.kind === "refused") return err(resolved.error.error);
+      if (resolved.error.kind !== "not_found")
+        return err(
+          commandUnavailable(
+            providerCommandFailureReason("yara", command, resolved.error),
+          ),
+        );
     }
     return err(
       commandUnavailable(
         configured === undefined
           ? `Neither the yara command nor the YARA-X yr command was found on PATH.`
-          : `The yara command ${configured} was not found on PATH.`,
+          : providerCommandFailureReason("yara", configured, {
+              kind: "not_found",
+            }),
       ),
     );
   };
