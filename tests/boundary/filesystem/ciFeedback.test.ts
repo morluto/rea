@@ -3,11 +3,14 @@ import {
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
-import { stepConditionValue } from "../../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -29,19 +32,7 @@ const workflow = async (filename = "ci.yml") =>
           .object({
             needs: z.union([z.string(), z.array(z.string())]).optional(),
             if: z.string().optional(),
-            steps: z
-              .array(
-                z
-                  .object({
-                    run: z.string().optional(),
-                    if: z.string().optional(),
-                    uses: z.string().optional(),
-                    with: z.record(z.string(), z.unknown()).optional(),
-                    env: z.record(z.string(), z.string()).optional(),
-                  })
-                  .passthrough(),
-              )
-              .optional(),
+            steps: stepsSchema.element.passthrough().array().optional(),
           })
           .passthrough(),
       ),
@@ -58,16 +49,7 @@ const workflow = async (filename = "ci.yml") =>
 const evaluateCondition = (
   condition: string,
   context: Record<string, unknown>,
-): boolean =>
-  z
-    .boolean()
-    .parse(
-      runInNewContext(
-        condition.startsWith("${{") ? condition.slice(3, -2) : condition,
-        context,
-        { timeout: 1_000 },
-      ),
-    );
+): boolean => z.boolean().parse(conditionValue(condition, context));
 
 it("fetches historical durations when portable tests can use them", async () => {
   const steps = (await workflow()).build!.steps!;
@@ -607,26 +589,22 @@ it("merges source and built reports exactly once using the workflow's shard matr
     .array(z.string().regex(/^\d+\/\d+$/u))
     .min(1)
     .parse(
-      runInNewContext(
-        matrix.slice(3, -2),
-        {
-          fromJSON: JSON.parse,
-          needs: {
-            changes: {
-              outputs: {
-                test_shards: JSON.stringify(
-                  testShards("fast", {
-                    version: 3,
-                    mode: "full",
-                    reason: "Complete fast suite",
-                  }),
-                ),
-              },
+      conditionValue(matrix, {
+        fromJSON: JSON.parse,
+        needs: {
+          changes: {
+            outputs: {
+              test_shards: JSON.stringify(
+                testShards("fast", {
+                  version: 3,
+                  mode: "full",
+                  reason: "Complete fast suite",
+                }),
+              ),
             },
           },
         },
-        { timeout: 1_000 },
-      ),
+      }),
     );
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [

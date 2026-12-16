@@ -52,7 +52,6 @@ import {
 } from "./DebPackage.errors.js";
 import { decodeXz, hasXzMagic } from "./xzDecoder.js";
 
-/** A refusal a member walk returns with the facts it read before stopping. */
 type DebPackageReadFailure =
   | DebPackageFormatFailure
   | DebPackageCapacityFailure
@@ -60,11 +59,6 @@ type DebPackageReadFailure =
 
 const AR_MAGIC = DEB_AR_MAGIC;
 const AR_HEADER = DEB_AR_HEADER_BYTES;
-/**
- * Longest ar member name the reader resolves. GNU `/N` references can repeat
- * one string-table entry, and every resolved name is copied into the report,
- * so an unbounded name lets a small table expand into large report text.
- */
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
 const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
   new DebPackageAllowanceFailure(
@@ -75,11 +69,9 @@ const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const BZ2_MAGIC = Buffer.from("BZh", "ascii");
-/** Fixed Zstandard decoder window: 2^27 bytes, matching the ZIP/ELF decoders. */
 const ZSTD_WINDOW_LOG_MAX = 27;
 const ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTD_WINDOW_LOG_MAX;
 
-/** Limitation wording owned by the parser; tests assert delivery through these. */
 export const DEB_PACKAGE_LIMITATIONS = {
   readOnly:
     "This workflow reads the .deb ar container and its control/data tars without installing the package or running maintainer scripts.",
@@ -99,18 +91,6 @@ const BASE_LIMITATIONS = [
 
 const OPERATION = "inspect_deb_package";
 
-const ascii = (bytes: Uint8Array): string =>
-  Buffer.from(bytes).toString("ascii");
-
-/**
- * A fixed-width ar or tar header field: text up to the first NUL, trimmed.
- * A single `indexOf` keeps this linear for any input.
- */
-const trimField = (value: string): string => {
-  const nul = value.indexOf("\0");
-  return (nul === -1 ? value : value.slice(0, nul)).trim();
-};
-
 const nonempty = (value: string | undefined): string | null => {
   if (value === undefined) return null;
   const trimmed = value.trim();
@@ -119,7 +99,6 @@ const nonempty = (value: string | undefined): string | null => {
 
 const UTF8_LENIENT = new TextDecoder("utf-8", { ignoreBOM: true });
 
-/** Decode all bytes of a tar text value, retaining undecodable-name reporting. */
 const tarValueText = (
   bytes: Uint8Array,
 ): { readonly text: string; readonly undecodable: boolean } => {
@@ -129,7 +108,6 @@ const tarValueText = (
     : { text: strict, undecodable: false };
 };
 
-/** Fixed header and GNU long-name fields end at NUL; PAX values do not. */
 const tarText = (
   bytes: Uint8Array,
 ): { readonly text: string; readonly undecodable: boolean } => {
@@ -137,7 +115,6 @@ const tarText = (
   return tarValueText(end === -1 ? bytes : bytes.subarray(0, end));
 };
 
-/** Decimal text such as a control field value; NUL is not a terminator. */
 const parseDecimal = (text: string): number | null => {
   const trimmed = text.trim();
   if (!/^\d+$/u.test(trimmed)) return null;
@@ -147,7 +124,6 @@ const parseDecimal = (text: string): number | null => {
 
 const MAX_SAFE_TAR_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
 
-/** Convert a tar numeric field to a safe non-negative integer, or null. */
 const nonNegativeTarNumber = (bytes: Uint8Array): number | null => {
   const value = parseTarNumber(bytes);
   if (value === undefined || value < 0n || value > MAX_SAFE_TAR_NUMBER)
@@ -176,7 +152,6 @@ const tarType = (flag: number): DebTarEntry["type"] => {
   }
 };
 
-/** The issue detail for a relationship field with unreadable alternatives. */
 export const unreadableRelationshipsDetail = (
   field: string,
   count: number,
@@ -184,17 +159,11 @@ export const unreadableRelationshipsDetail = (
 ): string =>
   `${field} has ${String(count)} unreadable alternative(s); the first is ${JSON.stringify(first)}.`;
 
-/** The limitation for tar entry names or link targets that are not UTF-8. */
 export const undecodableTarNamesLimitation = (count: number): string =>
   `${String(count)} tar entry names or link targets are not UTF-8; they are shown with U+FFFD replacements and may not match md5sums.`;
 
-/**
- * GNU long name/link and PAX headers that may precede one tar entry. Real
- * archives use at most a few; a longer run is refused before it costs work.
- */
 const MAX_TAR_EXTENSION_HEADERS = 8;
 
-/** The PAX record keys this reader applies to the following entry. */
 const PAX_KEYS = [
   "path",
   "linkpath",
@@ -205,10 +174,6 @@ const PAX_KEYS = [
   "gname",
 ] as const;
 
-/**
- * PAX text values a global record can repeat into every later row. Numeric
- * keys are parsed to numbers and do not repeat text.
- */
 const GLOBAL_PAX_TEXT_KEYS = ["path", "linkpath", "uname", "gname"] as const;
 
 const paxId = (value: string | undefined): number | undefined => {
@@ -280,10 +245,10 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
         Buffer.from(bytes.subarray(dataStart, dataStart + nameLength)),
       );
       const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
-      if (decoded === null)
+      if (decoded === null || decoded.length === 0)
         return formatFailure(
           "malformed",
-          "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+          "BSD ar name is empty, not valid UTF-8, or contains an interior NUL.",
         );
       name = decoded;
       dataStart += nameLength;
@@ -313,20 +278,20 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
           ? { members, error: memberNameTooLong(resolved.error.required) }
           : formatFailure("malformed", "Invalid GNU ar name reference.");
       const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "GNU ar name is not valid UTF-8 or contains a NUL.",
+          "GNU ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     } else {
       const decoded = decodeUtf8PreservingBomOrNull(
         Buffer.from(descriptor.value, "latin1"),
       );
-      if (decoded === null || decoded.includes("\0"))
+      if (decoded === null || decoded.length === 0 || decoded.includes("\0"))
         return formatFailure(
           "malformed",
-          "ar name is not valid UTF-8 or contains a NUL.",
+          "ar name is empty, not valid UTF-8, or contains a NUL.",
         );
       name = decoded;
     }
@@ -335,8 +300,6 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
         "truncated",
         `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
       );
-    // Alignment follows the stored member size: a BSD `#1/N` name is part of
-    // the member, so the payload length alone can have the wrong parity.
     const memberEnd = offset + AR_HEADER + size;
     const nextOffset = memberEnd + (size % 2);
     if (nextOffset > bytes.length)
@@ -374,9 +337,7 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
 type TarParse = {
   readonly entries: DebTarEntry[];
   readonly error?: DebPackageReadFailure;
-  /** Entry names or link targets that are not UTF-8. */
   readonly undecodableNames: number;
-  /** Non-zero bytes after the end-of-archive marker, never inventoried. */
   readonly trailingNonZeroBytes: number;
 };
 
@@ -411,8 +372,6 @@ const parseTar = (
   let offset = 0;
   let longname: ReturnType<typeof tarText> | undefined;
   let longlink: ReturnType<typeof tarText> | undefined;
-  // Only the PAX keys this reader uses are kept, so a run of headers with
-  // fresh keys cannot grow or repeatedly copy an object.
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
   let pendingMemberHeader: number | undefined;
@@ -427,22 +386,15 @@ const parseTar = (
           ),
         };
   const paxUndecodable = new Set<string>();
-  // Global (g) records apply to every later entry; per-file (x) records only
-  // to the next one, and override global values for it.
   const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   const globalUndecodable = new Set<string>();
-  // An empty local record suppresses the inherited value for this entry.
   const paxText = (key: PaxKey): string | undefined => {
     const local = pax[key];
     return local === "" ? undefined : (local ?? globalPax[key]);
   };
-  // Global numeric fields are parsed once per global record, not per entry:
-  // a long global value would otherwise be rescanned for every later row.
   let globalUid: number | undefined;
   let globalGid: number | undefined;
   let globalSize: { readonly value: number } | "invalid" | undefined;
-  // A global value is stored once but copied into every later row, so each
-  // reuse is charged to the member's byte budget alongside its expanded bytes.
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
@@ -460,8 +412,6 @@ const parseTar = (
         ),
       };
     const typeFlag = header[156] ?? 0;
-    // Old GNU sparse entries ('S') carry a sparse map and may be followed by
-    // extension blocks their size field does not count.
     if (typeFlag === TAR_TYPEFLAGS.gnuSparse)
       return {
         ...result,
@@ -472,10 +422,6 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
-    // A PAX size record (local `x` overriding inherited global `g`) overrides
-    // the following entry's header size field; reading or skipping by the
-    // header field would desynchronize the stream. An empty local record
-    // masks the global size for this member and restores the header field.
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -514,8 +460,6 @@ const parseTar = (
           `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
         ),
       };
-    // Only POSIX ustar headers carry a path prefix at 345. GNU headers
-    // ("ustar  \0") keep atime, ctime and sparse data there instead.
     const prefix =
       tarHeaderDialect(header) === "ustar"
         ? tarText(header.subarray(345, 500))
@@ -565,8 +509,6 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal
     ) {
-      // Only the keys this reader applies are kept: a header of many short
-      // records with distinct keys would otherwise grow one entry per record.
       const fields: Partial<Record<PaxKey, string>> = {};
       const undecodable = new Set<string>();
       let sparse = false;
@@ -587,8 +529,6 @@ const parseTar = (
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
         };
-      // GNU PAX sparse formats rename the entry and store only the mapped
-      // segments, so its name, size and bytes would all be wrong as a file.
       if (sparse)
         return {
           ...result,
@@ -600,8 +540,6 @@ const parseTar = (
       for (const key of PAX_KEYS) {
         const value = fields[key];
         if (value === undefined) continue;
-        // An empty global value deletes the earlier global override, so later
-        // entries read their own header fields again.
         if (isGlobal && value.length === 0) {
           delete target[key];
           targetUndecodable.delete(key);
@@ -668,8 +606,6 @@ const parseTar = (
         : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
     const mode = nonNegativeTarNumber(header.subarray(100, 108));
-    // PAX owner records override the fixed fields, which can hold shortened
-    // or fallback values.
     const uid =
       (pax.uid === undefined ? globalUid : paxId(pax.uid)) ??
       nonNegativeTarNumber(header.subarray(108, 116));
@@ -677,10 +613,10 @@ const parseTar = (
       (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
       nonNegativeTarNumber(header.subarray(116, 124));
     const user = nonempty(
-      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
+      paxText("uname") ?? tarText(header.subarray(265, 297)).text,
     );
     const group = nonempty(
-      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
+      paxText("gname") ?? tarText(header.subarray(297, 329)).text,
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"
@@ -688,7 +624,6 @@ const parseTar = (
     entries.push({
       path: path.length === 0 ? "." : path,
       type,
-      // An unreadable mode stays unknown rather than reading as 0000.
       mode: mode === null ? null : mode.toString(8).padStart(4, "0"),
       size: storedSize,
       uid,
@@ -707,8 +642,6 @@ const parseTar = (
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
-  // Without an end-of-archive block the stream must stop exactly on a block
-  // boundary; a partial header or missing member padding means it was cut off.
   if (offset !== bytes.length)
     return {
       ...result,
@@ -801,8 +734,6 @@ const expandArchive = async (
     } catch (cause: unknown) {
       const code = (cause as { readonly code?: unknown }).code;
       if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
-      // A valid frame can request a window above the fixed decoder ceiling;
-      // that is a resource refusal, not evidence the stream is damaged.
       if (code === "ZSTD_error_frameParameter_windowTooLarge")
         throw new DebPackageAllowanceFailure(
           "zstd_window_bytes",
@@ -823,7 +754,6 @@ const expandArchive = async (
   return member.bytes;
 };
 
-/** Count lines containing at least one non-whitespace character without allocating a line array. */
 const countNonEmptyLines = (text: string): number => {
   let count = 0;
   let lineHasNonWhitespace = false;
@@ -860,8 +790,6 @@ const listedFile = (
   files: ReadonlyMap<string, Uint8Array>,
   name: string,
 ): { present: boolean; count: number | null; text: string | null } => {
-  // Control files live at the root of control.tar; a nested file with the
-  // same basename is not one of them.
   const bytes = files.get(name);
   if (bytes === undefined) return { present: false, count: null, text: null };
   const text = decodeUtf8PreservingBomOrNull(bytes);
@@ -871,7 +799,6 @@ const listedFile = (
 
 const interpreterLine = (bytes: Uint8Array): string | null => {
   if (bytes.length < 2 || bytes[0] !== 0x23 || bytes[1] !== 0x21) return null;
-  // Decode only the `#!` line, so bytes later in the script cannot hide it.
   const newline = bytes.indexOf(0x0a);
   const line = decodeUtf8PreservingBomOrNull(
     bytes.subarray(2, newline === -1 ? bytes.length : newline),
@@ -892,8 +819,6 @@ const parseControl = (
   issues: DebPackageIssue[],
   limitations: string[],
 ): ParsedControl => {
-  // Only the first paragraph describes the package; stop there so a control
-  // file of many small paragraphs never builds one map for each of them.
   const bytes = files.get("control");
   const text =
     bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
@@ -945,9 +870,6 @@ const parseControl = (
           ? description
           : description.slice(0, descriptionNewline)
         ).trim();
-  // Count alternatives and nested architecture/profile list items before
-  // splitting any, so separators or bracketed tokens cannot expand the report
-  // past its allowance.
   let alternatives = 0;
   for (const field of DEB_RELATIONSHIP_FIELDS) {
     const raw = fields?.get(
@@ -1029,7 +951,6 @@ const MD5SUM_ESCAPES: Readonly<Record<string, string>> = {
   r: "\r",
 };
 
-/** A GNU md5sum escaped name; undefined when an escape is not one it writes. */
 const unescapeMd5Name = (name: string): string | undefined => {
   let unknown = false;
   const text = name.replaceAll(/\\(.?)/gu, (_, next: string) => {
@@ -1057,11 +978,7 @@ const md5Paths = (
         : lineEnd;
     if (trimmedEnd > start) {
       const line = text.slice(start, trimmedEnd);
-      // GNU md5sum prefixes a line with a backslash when it escaped the name
-      // (backslash, newline or carriage return). The digest is separated from
-      // the path by a space and a space or `*`; other spaces stay in the path.
       const escaped = line.startsWith("\\");
-      // Records are already split on LF. Unicode separators can occur in the name.
       const match = /^[0-9a-f]{32} [ *](.*)$/isu.exec(
         escaped ? line.slice(1) : line,
       );
@@ -1115,7 +1032,6 @@ const attachPartial = (cause: unknown, partial: DebPackage): never => {
   throw cause;
 };
 
-/** Decode one Debian .deb into typed Evidence facts. */
 export const parseDebPackage = async (
   bytes: Uint8Array,
   artifact: DebPackage["artifact"],
@@ -1131,8 +1047,6 @@ export const parseDebPackage = async (
       compression: detectCompression(member.name, payload),
     }),
   );
-  // Only the first debian-binary, control, and data member is read; a later
-  // member with the same role is left unread and flagged as extra.
   const firstMembers = new Map<ParsedArMember["role"], ParsedArMember>();
   const extra_member_names: string[] = [];
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -1197,7 +1111,6 @@ export const parseDebPackage = async (
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
-  // Recorded per member so a later member's failure keeps it in the partial.
   const noteTrailingBytes = (tar: TarParse, memberName: string): void => {
     if (tar.trailingNonZeroBytes > 0)
       limitations.push(

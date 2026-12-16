@@ -194,7 +194,6 @@ it("keeps the slot of a run whose stop is unproven until close proves it", async
         () => client.execute("procedure_pseudo_code", { procedure: "main" }),
       ),
     ).toMatchObject({ ok: false, error: { cleanupIncomplete: true } });
-    // The timed-out tree may still run, so the next run must not start.
     const admission = phaseArrival();
     const acquire = KunaRunSlots.prototype.acquire;
     let granted = false;

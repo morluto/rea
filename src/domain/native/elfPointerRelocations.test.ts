@@ -279,11 +279,6 @@ it("owns the COPY relocation type per machine and gives it no fixed width", () =
   expect(elfRelocationWidth(183, 1024, 64)).toBeUndefined();
 });
 
-/**
- * `records` RELA records at `destination` against dynamic symbol
- * `symbolIndex` (1 unless given). Symbol 1 records `symbolSize` as its
- * `st_size`, and `symbolTags` declares where the loader finds it.
- */
 const symbolicImage = (
   kind: bigint,
   symbolSize: bigint,
@@ -349,7 +344,6 @@ const symbolicImage = (
   return bytes;
 };
 
-/** The ELF32 REL form of {@link symbolicImage}: 8-byte records, 16-byte symbols. */
 const symbolicImage32 = (kind: number, symbolSize: number): Buffer => {
   const bytes = Buffer.alloc(0x400);
   const dynamic = [
@@ -407,9 +401,7 @@ const walker =
       if (next.value !== undefined) writes.push(next.value);
     return { writes, result: next.value };
   };
-/** A consumer that asked for whole COPY and TLS descriptor extents. */
 const walk = walker(true);
-/** A consumer that tracks one pointer per write. */
 const walkPointers = walker(false);
 
 it.each([
@@ -448,7 +440,6 @@ it.each(["sysv", "gnu"] as const)(
     expect(walk(bytes, undefined, 183, 64, true).writes[0]?.value).toBe(
       0x4000n,
     );
-    // A mapped, plausible record beyond the declared table is not another symbol.
     bytes.writeUInt16LE(1, 0x200 + 48 + 6);
     bytes.writeBigUInt64LE(0x5000n, 0x200 + 48 + 8);
     bytes.writeBigUInt64LE((2n << 32n) | 1025n, 0x108);
@@ -517,8 +508,6 @@ it.each([
         imageDefinitions,
       ).writes[0];
     expect(imported(0n, 0n)).toMatchObject({ value: null, imported: true });
-    // A loader can accept an executable's canonical PLT address for non-PLT
-    // lookups, and an addend can reach any address from the binding.
     expect(imported(0x4000n, 0n)).toMatchObject({
       value: null,
       imported: false,
@@ -558,7 +547,6 @@ it("reports an imported word only while no other write shares it", () => {
   expect(imported.importedAt(0x300n)).toBe(true);
   expect(imported.unsignedAt(0x300n, 8)).toBeUndefined();
   expect(imported.importedAt(0x308n)).toBe(false);
-  // A second record at the same word, here RELATIVE, can bind this image.
   const shared = symbolicImage(1026n, 0n, layout);
   shared.writeBigUInt64LE(1027n, 0x120);
   shared.writeBigInt64LE(0x1234n, 0x128);
@@ -616,7 +604,6 @@ it.each([4n, 0x6ffffef5n])(
         [redeclared, redeclared === 4n ? 0x280n : 0x2b0n],
       ],
     });
-    // The classic table declares two symbols, the GNU table three.
     [1, 1, 1, 0, 0, 0, 2, 0, 1].forEach((value, index) =>
       bytes.writeUInt32LE(value, 0x2b0 + index * 4),
     );
@@ -785,7 +772,6 @@ it("sizes a COPY write when bounded by DT_GNU_HASH", () => {
 });
 
 it("stops sizing COPY writes once they cover more than the file byte count", () => {
-  // Two COPY records of a 0x300-byte symbol in a 0x400-byte file.
   const bytes = symbolicImage(5n, 0x300n, { destination: 0x80n, records: 2 });
   const { writes, result } = walk(bytes, "record");
   expect(writes).toMatchObject([{ address: 0x80n, width: 0x300 }]);
@@ -807,32 +793,26 @@ it("reports a TLS descriptor as a two-word write", () => {
 });
 
 it("reports a sized link-time kind in a dynamic table as a write of unknown value", () => {
-  // R_X86_64_PLT32, as a text relocation would carry it.
   const { writes, result } = walk(symbolicImage(4n, 0n));
   expect(writes).toMatchObject([{ address: 0x300n, width: 4, value: null }]);
   expect(result.pointer_coverage_known).toBe(true);
 });
 
 it("sizes the link-time kinds compilers emit into x86-64 and AArch64 objects", () => {
-  // Kind numbers and names were paired from clang output with llvm-objdump.
   for (const kind of [4, 9, 19, 20, 21, 22, 23, 34, 41, 42])
     expect(elfRelocationWidth(62, kind, 64)).toBe(4);
   for (const kind of [25, 27, 29])
     expect(elfRelocationWidth(62, kind, 64)).toBe(8);
-  // Each of these patches one 32-bit A64 instruction.
   for (const kind of [
     273, 274, 275, 277, 278, 282, 283, 284, 285, 286, 299, 309, 311, 312, 541,
     542, 543, 549, 551, 562, 563, 564,
   ])
     expect(elfRelocationWidth(183, kind, 64)).toBe(4);
-  // TLSDESC_CALL marks an instruction and has no field of its own.
   expect(elfRelocationWidth(62, 35, 64)).toBeUndefined();
   expect(elfRelocationWidth(183, 569, 64)).toBeUndefined();
-  // A kind outside the table keeps no width.
   expect(elfRelocationWidth(62, 99, 64)).toBeUndefined();
 });
 
-/** Three fully decoded relative values; empty REL declarations add no state. */
 const relativeValues = (duplicate = false): Buffer => {
   const bytes = image();
   bytes.writeBigUInt64LE(0n, 4 * 16 + 8);
@@ -893,8 +873,6 @@ it("refuses pointer workspace growth before inserting the next virtual destinati
         failure: expect.objectContaining({
           kind: "limit",
           format: "elf-pointer-relocations",
-          // The caller selected this allowance, so it names it separately
-          // from the loader's fixed capacities.
           limit: { name: "virtual-pointer-index-bytes", maximum: 4096 },
         }),
         unit: "bytes",
@@ -909,7 +887,6 @@ it("refuses pointer workspace growth before inserting the next virtual destinati
   }
 });
 
-/** ELF32 RELA with an ordinary defined symbol and a SysV hash bound. */
 const riscvSymbolicImage32 = (kind: number, symbol = 1): Buffer => {
   const bytes = symbolicImage32(kind, 0x28);
   bytes.writeInt32LE(7, 0); // RELA instead of REL.
@@ -946,8 +923,6 @@ it.each([32, 64] as const)(
     expect(
       walk(make(absolute), undefined, 243, bits, true).writes[0]?.value,
     ).toBe(0x3ff0n);
-    // Type 6 must never inherit x86 GLOB_DAT semantics, even for a defined
-    // symbol, and JUMP_SLOT (5) is not derived from image definitions.
     for (const [kind, width] of [
       [5, bits / 8],
       [6, 4],

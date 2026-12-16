@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { CanonicalDigestError } from "./canonicalDigest.js";
+import {
+  canonicalScalarText,
+  CanonicalDigestError,
+} from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
 import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
 
@@ -121,11 +124,7 @@ export function* canonicalJsonDigestSteps(
         emit('"');
         stack.push({ kind: "string", value: item, index: 0 });
       } else if (item === null || typeof item !== "object") {
-        if (typeof item === "number" && !Number.isFinite(item))
-          throw new CanonicalDigestError(
-            Number.isNaN(item) ? "nan" : "infinity",
-          );
-        emit(JSON.stringify(item));
+        emit(canonicalScalarText(item));
       } else {
         if (ancestors.has(item)) throw new CanonicalDigestError("circular");
         ancestors.add(item);

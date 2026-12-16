@@ -677,9 +677,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip, unaccounted
-    // header, TOC or heap bytes, a non-file record's unexposed heap extent,
-    // or any refusal that left content unread keeps coverage unknown.
     const unexamined =
       extentLimitations.length > 0 ||
       unexposedExtents.length > 0 ||

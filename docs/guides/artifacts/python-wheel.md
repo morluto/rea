@@ -112,8 +112,8 @@ default (16 MiB maximum). Exceeding one of these budgets fails without a
 partial result and names the control to raise.
 
 `max_verified_bytes` bounds the total expanded member bytes hashed against
-`RECORD` (512 MiB by default, 4 GiB maximum). It bounds time, not memory:
-members are hashed as a stream. Members past the budget are reported as
+`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). It bounds time, not
+memory: members are hashed as a stream. Members past the budget are reported as
 `not-verified`, coverage is `partial`, and a limitation gives their count; the
 call still succeeds. `0` skips hashing and returns the inventory and metadata.
 

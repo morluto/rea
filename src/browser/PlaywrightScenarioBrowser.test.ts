@@ -1,3 +1,4 @@
+import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
@@ -34,14 +35,22 @@ afterEach(() => {
 });
 
 it("locks one attached browser for spellings that discover the same endpoint", () => {
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222/", "page-1"),
+  const key = (endpoint: string, targetId: string) =>
+    attachedScenarioLeaseKey(
+      browserObservationEndpointSchema.parse(endpoint),
+      targetId,
+    );
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("http://127.0.0.1:9222/", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-2"),
+  expect(key("http://127.0.0.1:9222", "page-1")).toBe(
+    key("ws://127.0.0.1:9222/devtools/browser/abc", "page-1"),
   );
-  expect(attachedScenarioLeaseKey("http://127.0.0.1:9222", "page-1")).not.toBe(
-    attachedScenarioLeaseKey("http://127.0.0.1:9223", "page-1"),
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9222", "page-2"),
+  );
+  expect(key("http://127.0.0.1:9222", "page-1")).not.toBe(
+    key("http://127.0.0.1:9223", "page-1"),
   );
 });
 

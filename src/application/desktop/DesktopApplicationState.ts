@@ -69,6 +69,7 @@ import {
   type RetainedContent,
 } from "./DesktopRetainedContent.js";
 import {
+  hasStatePath,
   indexState,
   observedFileAt,
   pathVersions,
@@ -525,6 +526,27 @@ const stateLimitations = (policy: DesktopViewPolicy) => [
   `A gzip file's view is its document's, read only when it is at most ${String(policy.zip_entry_bytes)} bytes and at most ${String(policy.zip_ratio)} times the file's size; a database inside one is not read, nor a gzip file inside an archive.`,
 ];
 
+const selectedStatePaths = (
+  index: StateIndex,
+  paths: readonly string[],
+): readonly string[] => {
+  const selected = new Set<string>();
+  for (const path of paths) {
+    if (!hasStatePath(index, path))
+      throw new AnalysisInputError(
+        OPERATION,
+        {
+          userMessage: `Captured path ${JSON.stringify(path)} was not found.`,
+          remediationAction:
+            "Use an exact path from this capture's state view; no current filesystem path is substituted.",
+        },
+        [{ path: ["paths"], reason: "invalid_value" }],
+      );
+    selected.add(path);
+  }
+  return [...selected].sort();
+};
+
 const inspectState = async (
   source: string | AdmittedDesktopCapture,
   readers: DesktopStateReaders,
@@ -539,26 +561,11 @@ const inspectState = async (
   if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
   const names = applicationNames(capture);
   const facts = roleFacts(capture);
-  const index = indexState(capture);
-  const candidates = statePaths(index);
-  let selectedSet: Set<string> | undefined;
-  if (options.paths !== undefined) {
-    const candidateSet = new Set(candidates);
-    selectedSet = new Set<string>();
-    for (const selected of options.paths) {
-      if (!candidateSet.has(selected))
-        throw new AnalysisInputError(
-          OPERATION,
-          {
-            userMessage: `Captured path ${JSON.stringify(selected)} was not found.`,
-            remediationAction:
-              "Use an exact path from this capture's state view; no current filesystem path is substituted.",
-          },
-          [{ path: ["paths"], reason: "invalid_value" }],
-        );
-      selectedSet.add(selected);
-    }
-  }
+  const index = indexState(capture, options.paths);
+  const candidates =
+    options.paths === undefined
+      ? statePaths(index)
+      : selectedStatePaths(index, options.paths);
   const paths = await withRetainedContent(
     folder,
     async (content) => {
@@ -572,8 +579,7 @@ const inspectState = async (
       };
       const described: DesktopStatePath[] = [];
       for (const path of candidates)
-        if (selectedSet === undefined || selectedSet.has(path))
-          described.push(await describePath(capture, path, facts, context));
+        described.push(await describePath(capture, path, facts, context));
       return described;
     },
     policy.file_bytes,

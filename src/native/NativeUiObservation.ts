@@ -22,6 +22,7 @@ import {
   AnalysisInputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -414,7 +415,7 @@ const observeWithHelper = async (
       if (cause instanceof ExecFileOutputCancelledError)
         return err({
           error:
-            (signal.aborted && cause.cause === signal.reason
+            (isAborted(signal) && cause.cause === signal.reason
               ? interruption.error(operation)
               : undefined) ??
             cancelledBy(operation, carriedReason(cause.cause)),
