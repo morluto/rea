@@ -195,6 +195,40 @@ describe("DS ROM layout", () => {
     );
   });
 
+  it("reports an appended payload after the last declared region and the size mismatch", () => {
+    const base = ndsRomFixture();
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(4096, 0x5a),
+      Buffer.from("REA-APPENDED-PAYLOAD", "latin1"),
+    ]);
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      `${String(rom.length - base.length)} byte(s) after the last declared NDS region, starting at offset ${String(base.length)}, were not exposed as entries.`,
+      `DS header declares total_used_rom_size ${String(base.length)} but the file is ${String(rom.length)} bytes.`,
+    ]);
+    // The declared regions still list exactly as before the appended bytes.
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+  });
+
+  it("reports a total_used_rom_size that disagrees with the file size", () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(rom.length - 16, 0x80);
+    const layout = layoutOf(resealNdsHeader(rom));
+    expect(layout.complete).toBe(false);
+    // The regions still tile the file, so only the size field disagrees.
+    expect(layout.limitations).toEqual([
+      `DS header declares total_used_rom_size ${String(rom.length - 16)} but the file is ${String(rom.length)} bytes.`,
+    ]);
+  });
+
   it("omits a FAT entry that ends past the file and reports it", () => {
     const rom = ndsRomFixture();
     rom.writeUInt32LE(rom.length + 100, NDS_FIXTURE.fat + 2 * 8 + 4);
@@ -206,7 +240,13 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toContainEqual(
       expect.stringContaining("DS FAT entry 2 spans"),
     );
-    expect(layout.limitations).toHaveLength(1);
+    // With the file omitted, its 8 bytes follow the last declared region.
+    expect(layout.limitations).toContainEqual(
+      expect.stringContaining(
+        "byte(s) after the last declared NDS region, starting at offset",
+      ),
+    );
+    expect(layout.limitations).toHaveLength(2);
   });
 
   it("reports unknown coverage when the FNT main table is truncated", () => {

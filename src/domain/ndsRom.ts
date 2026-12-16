@@ -5,6 +5,7 @@ import { readUint16At, readUint32At } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import { decodeLimit, malformedInput, truncatedInput } from "./parseFailure.js";
 import { isPortablePathSegment } from "./portablePathSegment.js";
+import { unaccountedBytes } from "./unaccountedBytes.js";
 import { offset, uint16, uint32, uint8 } from "./formatMetadata/primitives.js";
 
 /**
@@ -761,6 +762,22 @@ export const parseNdsLayout = (
       limitations.push(
         `DS ${kind}: ${String(count - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
       );
+
+  // Bytes outside the declared regions were never examined: whatever follows
+  // the last region end, and a header size field that disagrees with the file.
+  const lastDeclaredEnd = regions.reduce(
+    (end, region) => Math.max(end, region.offset + region.length),
+    0,
+  );
+  const tail = unaccountedBytes(lastDeclaredEnd, fileSize, []);
+  if (tail.bytes > 0)
+    limitations.push(
+      `${String(tail.bytes)} byte(s) after the last declared NDS region, starting at offset ${String(tail.firstOffset)}, were not exposed as entries.`,
+    );
+  if (metadata.total_used_rom_size !== fileSize)
+    limitations.push(
+      `DS header declares total_used_rom_size ${String(metadata.total_used_rom_size)} but the file is ${String(fileSize)} bytes.`,
+    );
 
   return {
     metadata: {

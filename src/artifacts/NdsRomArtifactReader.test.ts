@@ -72,6 +72,36 @@ describe("Nintendo DS ROM reader", () => {
     ).toBe(true);
   });
 
+  it("reports an appended payload and the declared size mismatch as unknown coverage", async () => {
+    const base = ndsRomFixture();
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(4096, 0x5a),
+      Buffer.from("REA-APPENDED-PAYLOAD", "latin1"),
+    ]);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(rom.length - base.length)} byte(s) after the last declared NDS region, starting at offset ${String(base.length)}, were not exposed as entries.`,
+          `DS header declares total_used_rom_size ${String(base.length)} but the file is ${String(rom.length)} bytes.`,
+        ],
+      },
+    ]);
+    // The listed members still read normally.
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+    expect(
+      result.contents.get("data/readme.txt")?.equals(NDS_FIXTURE_FILES.readme),
+    ).toBe(true);
+  });
+
   it("reports incomplete name coverage when a declared directory is unreachable", async () => {
     const rom = ndsRomFixture();
     const root = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
