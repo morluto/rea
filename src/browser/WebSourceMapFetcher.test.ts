@@ -792,7 +792,16 @@ it.each([
         source_map_limits: { fetch_bytes: 1 },
       },
       controller.signal,
-      { fetch: async () => new Response(body) },
+      {
+        fetch: async (_url, options) => {
+          options?.signal?.addEventListener(
+            "abort",
+            (event) => event.stopImmediatePropagation(),
+            { once: true },
+          );
+          return new Response(body);
+        },
+      },
     );
     try {
       await reading;
@@ -1380,3 +1389,46 @@ it.each([
     });
   },
 );
+
+it("cancels a stalled source-map request when the fetch host stops abort propagation", async () => {
+  const controller = new AbortController();
+  const fetching = phaseGate<void, Response>();
+  const reason = new Error("stop before headers");
+  let cancellationReason: unknown;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(cause) {
+        cancellationReason = cause;
+      },
+    }),
+  );
+  const pending = fetchWebSourceMaps(
+    [request],
+    approvedInput,
+    controller.signal,
+    {
+      fetch: (_url, options) => {
+        options?.signal?.addEventListener(
+          "abort",
+          (event) => event.stopImmediatePropagation(),
+          { once: true },
+        );
+        return fetching.hold();
+      },
+    },
+  );
+  try {
+    await fetching.reached(pending, "waiting for source-map headers");
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected cancellation before headers");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    fetching.release(response);
+    await expect.poll(() => cancellationReason).toBe(reason);
+    await expect.poll(() => result.error.cleanupIncomplete).toBe(false);
+  } finally {
+    fetching.release(response);
+    await pending;
+  }
+});
