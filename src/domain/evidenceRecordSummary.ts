@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { selectViewRows } from "./analysisView/selectViewRows.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
@@ -280,25 +281,39 @@ export const selectEvidenceRecords = (
   bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters = {},
   page: EvidenceRecordPage = {},
+  lookup?: Pick<EvidenceRecordLookup, "hasEvidence">,
 ): EvidenceRecordSelection => {
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
-  const records: Evidence[] = [];
-  let matching = 0;
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
-    if (matching >= offset && records.length < limit) records.push(evidence);
-    matching += 1;
-  }
-  const retained = new Set(bundle.records.map(({ evidence_id: id }) => id));
+  const unfiltered =
+    Object.values(filters).every((value) => value === undefined) &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    Number.isSafeInteger(limit) &&
+    limit >= 0;
+  const { rows, total } = selectViewRows(
+    bundle.records,
+    { offset, limit },
+    unfiltered
+      ? undefined
+      : (evidence) => matchEvidence(evidence, filters) !== undefined,
+    (evidence) => evidence,
+  );
+  let retained: ReadonlySet<string> | undefined;
+  const hasEvidence = (id: string): boolean => {
+    if (lookup !== undefined) return lookup.hasEvidence(id);
+    retained ??= new Set(bundle.records.map(({ evidence_id }) => evidence_id));
+    return retained.has(id);
+  };
   return recordSelection(
     filters,
     offset,
     limit,
-    records,
-    matching,
+    rows,
+    total,
     bundle.records.length,
-    (id) => retained.has(id),
+    hasEvidence,
   );
 };
 

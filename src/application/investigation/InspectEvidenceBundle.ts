@@ -100,12 +100,17 @@ export const inspectEvidenceBundle = (
         ? source.immutableEvidenceBundle()
         : source,
     );
-  const bundle =
-    "evidenceInspectionRecords" in source
-      ? source.evidenceInspectionRecords()
-      : source;
+  const retained = "evidenceInspectionRecords" in source;
+  const bundle = retained ? source.evidenceInspectionRecords() : source;
   if (options.detail === "records")
-    return ok(selectEvidenceRecords(bundle, options.filters, options));
+    return ok(
+      selectEvidenceRecords(
+        bundle,
+        options.filters,
+        options,
+        retained ? source : undefined,
+      ),
+    );
   if (options.detail === "links")
     return ok(
       inspectEvidenceLinks(bundle, options.filters, {

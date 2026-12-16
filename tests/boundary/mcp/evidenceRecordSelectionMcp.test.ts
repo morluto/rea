@@ -577,3 +577,25 @@ it("keeps export recovery when a single metadata row exceeds the response budget
   expect(overflow.remediation?.action).toContain("export_evidence_bundle");
   expect(session.exportEvidenceBundle().records).toEqual([large]);
 });
+
+it("checks a record page's links against the complete session lookup", async () => {
+  const { client, select, session } = await connect();
+  const hasEvidence = vi.spyOn(session, "hasEvidence");
+  try {
+    const offset = canonical(LEDGER).findIndex(
+      ({ evidence_id }) => evidence_id === trace.evidence_id,
+    );
+    const { selection } = await select({ offset, limit: 1 });
+    expect(selection).toMatchObject({
+      matching_records: LEDGER.length,
+      records: [trace],
+      missing_evidence_links: [unretainedSource.evidence_id],
+    });
+    expect(hasEvidence.mock.calls).toHaveLength(2);
+    expect(hasEvidence).toHaveBeenCalledWith(pseudocode.evidence_id);
+    expect(hasEvidence).toHaveBeenCalledWith(unretainedSource.evidence_id);
+  } finally {
+    hasEvidence.mockRestore();
+    await client.close();
+  }
+});
