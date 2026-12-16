@@ -100,23 +100,31 @@ export const evidenceBundleSummarySchema = z.strictObject({
 });
 export type EvidenceBundleSummary = z.infer<typeof evidenceBundleSummarySchema>;
 
+type NativeMetadata = z.infer<typeof nativeMetadataSchema>;
+
+const readNativeMetadata = (evidence: Evidence): NativeMetadata | undefined => {
+  if (evidence.operation !== "analyze_function") return undefined;
+  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
+  return parsed.success ? parsed.data : undefined;
+};
+
 const nativeSummary = (
   evidence: Evidence,
+  metadata = readNativeMetadata(evidence),
 ): z.infer<typeof nativeSummarySchema> => {
   if (evidence.operation !== "analyze_function")
     return { available: false, reason: "different-operation" };
-  const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
-  if (!parsed.success)
+  if (metadata === undefined)
     return { available: false, reason: "not-recorded-or-incompatible" };
   const flow = nativeValueFlowMetadataSchema.safeParse(
-    parsed.data.native_value_flow,
+    metadata.native_value_flow,
   );
   return {
     available: true,
-    procedure_address: parsed.data.procedure.address,
-    procedure_name: parsed.data.procedure.name ?? null,
+    procedure_address: metadata.procedure.address,
+    procedure_name: metadata.procedure.name ?? null,
     value_flow:
-      parsed.data.native_value_flow == null
+      metadata.native_value_flow == null
         ? { status: "not-recorded" }
         : !flow.success
           ? {
@@ -145,7 +153,10 @@ const selectedFilters = (
   return selected;
 };
 
-const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
+const matchEvidence = (
+  evidence: Evidence,
+  filters: EvidenceRecordFilters,
+): NativeMetadata | false | undefined => {
   if (
     (filters.evidence_id !== undefined &&
       filters.evidence_id !== evidence.evidence_id) ||
@@ -156,29 +167,13 @@ const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
     (filters.analysis_profile_digest !== undefined &&
       filters.analysis_profile_digest !== evidence.analysis_profile?.digest)
   )
-    return undefined;
-  const native =
-    filters.procedure_address === undefined
-      ? undefined
-      : nativeSummary(evidence);
-  if (
-    filters.procedure_address !== undefined &&
-    (native?.available !== true ||
-      filters.procedure_address !== native.procedure_address)
-  )
-    return undefined;
-  return { evidence, native };
+    return false;
+  if (filters.procedure_address === undefined) return undefined;
+  const metadata = readNativeMetadata(evidence);
+  return metadata?.procedure.address === filters.procedure_address
+    ? metadata
+    : false;
 };
-
-function* matchingEvidenceRecords(
-  bundle: Pick<EvidenceInspectionRecords, "records">,
-  filters: EvidenceRecordFilters,
-) {
-  for (const evidence of bundle.records) {
-    const matched = matchEvidence(evidence, filters);
-    if (matched !== undefined) yield matched;
-  }
-}
 
 const nextOffset = (end: number, matching: number): number | null =>
   end < matching ? end : null;
@@ -245,7 +240,9 @@ export const summarizeEvidenceBundle = (
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
-  for (const { evidence, native } of matchingEvidenceRecords(bundle, filters)) {
+  for (const evidence of bundle.records) {
+    const native = matchEvidence(evidence, filters);
+    if (native === false) continue;
     for (const link of new Set(evidence.evidence_links)) {
       directLinks += 1;
       if (!bundle.hasEvidence(link)) missingDirectLinks += 1;
@@ -264,7 +261,7 @@ export const summarizeEvidenceBundle = (
       analysis_profile_digest: evidence.analysis_profile?.digest ?? null,
       retention: "complete-record",
       limitation_count: evidence.limitations.length,
-      native_dossier: native ?? nativeSummary(evidence),
+      native_dossier: nativeSummary(evidence, native),
     });
   }
   return {
@@ -326,7 +323,8 @@ export const selectEvidenceRecords = (
   const records: Evidence[] = [];
   const bundle = recordSource(source, filters);
   let matching = 0;
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+  for (const evidence of bundle.records) {
+    if (matchEvidence(evidence, filters) === false) continue;
     if (matching >= offset && records.length < limit) records.push(evidence);
     matching += 1;
   }
@@ -430,7 +428,8 @@ export const inspectEvidenceLinks = (
   const retained = indexEvidenceById(bundle.records);
   const examined = new Set<string>();
   const pending: Evidence[] = [];
-  for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
+  for (const evidence of bundle.records) {
+    if (matchEvidence(evidence, filters) === false) continue;
     examined.add(evidence.evidence_id);
     if (traversal === "retained-closure") pending.push(evidence);
   }
