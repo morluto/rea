@@ -22,6 +22,40 @@ const targetDigest = "a".repeat(64);
 const foreignDigest = "b".repeat(64);
 
 describe("artifact manifest projection", () => {
+  it("coalesces repeated artifacts while retaining distinct format and architecture declarations", () => {
+    const declarations = [
+      { format: "pe" },
+      { format: "elf", architecture: "x86_64" },
+      { format: "elf", architecture: "arm64" },
+      { format: "elf", architecture: "arm64" },
+    ] as const;
+    const records = declarations.map((declaration, index) =>
+      createEvidence(
+        { path: "/fixtures/sample.bin", sha256: targetDigest, ...declaration },
+        provider,
+        { operation: "observe", parameters: { index }, result: { index } },
+      ),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    expect(bundle.artifacts).toEqual([
+      {
+        digest: { sha256: targetDigest },
+        format: "elf",
+        architecture: "arm64",
+      },
+      {
+        digest: { sha256: targetDigest },
+        format: "elf",
+        architecture: "x86_64",
+      },
+      { digest: { sha256: targetDigest }, format: "pe", architecture: null },
+    ]);
+    expect(bundle.records).toHaveLength(records.length);
+    expect(parseEvidenceBundle(JSON.parse(JSON.stringify(bundle)))).toEqual(
+      bundle,
+    );
+  });
+
   it("round-trips GameCube DOL Evidence through retained bundles and target selection", () => {
     const record = createEvidence(
       {

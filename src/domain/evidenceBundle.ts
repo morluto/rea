@@ -123,23 +123,30 @@ export const createEvidenceBundle = (
   unknowns: readonly ResidualUnknown[] = [],
 ): EvidenceBundle => {
   const sortedRecords = sortByStringKey([...records], "evidence_id");
+  const artifactsByDeclaration = new Map<
+    string,
+    EvidenceBundle["artifacts"][number]
+  >();
+  for (const record of sortedRecords) {
+    const file = evidenceFileTarget(record);
+    if (file === undefined) continue;
+    const declaration = {
+      digest: { sha256: file.sha256 },
+      format: file.format,
+      architecture: file.architecture,
+    };
+    const key = JSON.stringify(declaration);
+    if (!artifactsByDeclaration.has(key))
+      artifactsByDeclaration.set(
+        key,
+        artifactManifestSchema.parse(declaration),
+      );
+  }
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
-    artifacts: uniqueSortedBy(
-      sortedRecords.flatMap((record) => {
-        const file = evidenceFileTarget(record);
-        return file === undefined
-          ? []
-          : [
-              artifactManifestSchema.parse({
-                digest: { sha256: file.sha256 },
-                format: file.format,
-                architecture: file.architecture,
-              }),
-            ];
-      }),
-      JSON.stringify,
-    ),
+    artifacts: [...artifactsByDeclaration]
+      .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
+      .map(([, declaration]) => declaration),
     providers: uniqueSortedBy(
       sortedRecords.map(({ provider }) => provider),
       JSON.stringify,
