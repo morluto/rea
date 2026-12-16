@@ -4,18 +4,45 @@ import { addressCoordinate } from "./addressCoordinate.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 
+/** Canonical byte-pattern rules shared with tool guidance. */
+export const BYTE_PATTERN_RULES = {
+  pattern:
+    "`pattern` must use complete hexadecimal byte pairs or ?? wildcards, with whitespace only between pairs.",
+  mask: "`mask` must use complete hexadecimal byte pairs, with whitespace only between pairs.",
+  maskLength: "`mask` must contain the same number of bytes as `pattern`.",
+  constrained:
+    "`pattern` must constrain at least one bit after applying `mask`.",
+} as const;
+
+export const BYTE_PATTERN_INPUT_GUIDANCE =
+  Object.values(BYTE_PATTERN_RULES).join(" ");
+
 /** Maximum matches delivered by one byte-search page. */
 export const MAX_BYTE_SEARCH_MATCHES = 1000;
 
-/** Exact grammar belongs to the object refinement, not a repeating advertised regex. */
+/**
+ * Every byte needs two characters. Keep grammar in the linear parser to avoid
+ * regexp stack growth. Portable schemas may widen non-ASCII whitespace;
+ * canonical validation still enforces the exact alphabet.
+ */
 export const bytePatternFields = {
   pattern: z
     .string()
+    .min(2, { abort: true })
+    .regex(/^[0-9A-Fa-f?\s]+$/u, {
+      error: "Use hexadecimal byte pairs or ?? wildcards",
+      abort: true,
+    })
     .describe(
       "Hexadecimal byte pairs or ?? whole-byte wildcards, with optional whitespace between complete pairs; no leading or trailing whitespace. At least one bit must be constrained after applying the mask.",
     ),
   mask: z
     .string()
+    .min(2, { abort: true })
+    .regex(/^[0-9A-Fa-f\s]+$/u, {
+      error: "Use hexadecimal mask byte pairs",
+      abort: true,
+    })
     .optional()
     .describe(
       "Hexadecimal mask byte pairs, with optional whitespace between complete pairs; no leading or trailing whitespace. Must contain the same number of bytes as pattern.",
@@ -68,13 +95,13 @@ const validateBytePatternValue = (
     );
   const patternCount = countBytePairs(pattern, "pattern");
   if (patternCount === undefined)
-    return invalid("pattern", "Use hexadecimal byte pairs or ?? wildcards");
+    return invalid("pattern", BYTE_PATTERN_RULES.pattern);
   const maskCount =
     mask === undefined ? undefined : countBytePairs(mask, "mask");
   if (mask !== undefined && maskCount === undefined)
-    return invalid("mask", "Use hexadecimal mask byte pairs");
+    return invalid("mask", BYTE_PATTERN_RULES.mask);
   if (maskCount !== undefined && maskCount !== patternCount)
-    return invalid("mask", "Mask length must equal pattern length");
+    return invalid("mask", BYTE_PATTERN_RULES.maskLength);
   let patternOffset = 0;
   let maskOffset = 0;
   for (let index = 0; index < patternCount; index += 1) {
@@ -89,7 +116,42 @@ const validateBytePatternValue = (
     patternOffset = nextPairOffset(pattern, patternOffset);
     if (mask !== undefined) maskOffset = nextPairOffset(mask, maskOffset);
   }
-  return invalid("pattern", "Pattern must constrain at least one bit");
+  return invalid("pattern", BYTE_PATTERN_RULES.constrained);
+};
+
+/** Count an already validated pattern with the same grammar used by its decoder. */
+export const bytePatternByteLength = (pattern: string): number =>
+  countBytePairs(pattern, "pattern") ?? 0;
+
+/**
+ * Decode an already validated pattern into value and mask bytes, reading pairs
+ * with the same helpers as the validator. Wildcards select no bits and the
+ * value is stored pre-masked, so a byte matches when `(byte & mask) === value`.
+ */
+export const decodeBytePattern = (value: {
+  pattern: string;
+  mask?: string | undefined;
+}): { readonly value: Uint8Array; readonly mask: Uint8Array } => {
+  const count = bytePatternByteLength(value.pattern);
+  const values = new Uint8Array(count);
+  const masks = new Uint8Array(count);
+  let index = 0;
+  let patternOffset = 0;
+  let maskOffset = 0;
+  while (patternOffset >= 0 && patternOffset < value.pattern.length) {
+    const byte = readBytePair(value.pattern, patternOffset);
+    const selected =
+      value.mask === undefined ? 255 : readBytePair(value.mask, maskOffset);
+    const mask =
+      typeof byte === "number" && typeof selected === "number" ? selected : 0;
+    values[index] = typeof byte === "number" ? byte & mask : 0;
+    masks[index] = mask;
+    index += 1;
+    patternOffset = nextPairOffset(value.pattern, patternOffset);
+    if (value.mask !== undefined)
+      maskOffset = nextPairOffset(value.mask, maskOffset);
+  }
+  return { value: values, mask: masks };
 };
 
 /** Shared semantic validation for public and provider inputs. */

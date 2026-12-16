@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect and search raw file offsets offline, retaining observed matches and unknown context when a later read or cancellation interrupts the search. [#8879](https://github.com/morluto/rea/pull/8879). Thanks @Ercaner1988. Preserve completed byte observations when final file checks fail. Replace fixed raw-byte size caps with a caller-selected materialization budget and retain matches when context exhausts it. Keep long exact searches linear, yield during masked work, and report complete read budgets before allocation.
+
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102.
 
 - Inspect and extract Linux ROMFS images offline, preserving file identity and recognizing valid images whose data resembles a tar header. [#15138](https://github.com/morluto/rea/pull/15138). Thanks @mvanhorn. Accept verified zero-filled image alignment padding while retaining other coverage failures. Retain malformed hardlink offsets with unknown coverage and keep unrelated entries.

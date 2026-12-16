@@ -1,3 +1,10 @@
+import { BYTE_PATTERN_INPUT_GUIDANCE } from "../../domain/native/bytePattern.js";
+import {
+  inspectRawBytesInputSchema,
+  inspectRawBytesSchema,
+  searchRawBytesInputSchema,
+  searchRawBytesSchema,
+} from "../../domain/native/rawBytes.js";
 import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
@@ -817,6 +824,50 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           architecture: "mips32be",
           base_address: "0xbfc00000",
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_raw_bytes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_raw_bytes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read one bounded slice of a local file at an absolute RAW FILE OFFSET, offline and read-only, and return the bytes as hex plus an xxd-style hex dump with absolute offsets. Use it for files that are not loaded as an analyzed program, such as game data archives, containers and firmware blobs. A raw file offset is a position in the file on disk; it is not a program memory address, and a loader-adjusted address from read_bytes or search_bytes generally differs. For bytes inside an analyzed program use read_bytes instead. length selects any positive exact byte count; a window beyond EOF is an explicit error rather than a short result. max_work_bytes (default 33554432) bounds buffered bytes and rendered text; raise it when details.limit reports that budget. Host heap and runtime representation limits remain separate. The file is not hashed.",
+    inputSchema: inspectRawBytesInputSchema,
+    outputSchema: evidenceResultOf(inspectRawBytesSchema),
+    examples: [
+      {
+        title: "Read a PE header from a raw file offset",
+        input: { path: "/artifacts/data.bin", offset: 120, length: 16 },
+      },
+    ],
+  },
+  {
+    name: "search_raw_bytes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("search_raw_bytes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Search a local file for a masked byte pattern, offline and read-only, and report each match by absolute RAW FILE OFFSET with a hex dump of the surrounding bytes. Use it for files that are not loaded as an analyzed program, such as game data archives. A raw file offset is a position in the file on disk; it is not a program memory address. For an analyzed program use search_bytes instead. pattern uses hexadecimal byte pairs or ?? whole-byte wildcards and an optional mask of the same length; a pattern that constrains no bits is rejected. The file is scanned as a stream, so large files are not loaded into memory. At most max_matches (default 100, limit 1000) matches are returned; when more exist, complete is false and next_offset is the start_offset for the next page. context_lines (0 to 8) adds hex-dump lines before and after each match. max_work_bytes (default 33554432) bounds pattern, scan-buffer and context-text materialization; raise it when details.limit reports that budget. Lower max_matches or context_lines for smaller replies. An interrupted search retains observed offsets as partial Evidence; null context means that match's surrounding bytes were not read." +
+      " " +
+      BYTE_PATTERN_INPUT_GUIDANCE,
+    inputSchema: searchRawBytesInputSchema,
+    outputSchema: evidenceResultOf(searchRawBytesSchema),
+    examples: [
+      {
+        title: "Find a PE signature by raw file offset",
+        input: { path: "/artifacts/data.bin", pattern: "50 45 00 00" },
+      },
+      {
+        title: "Find a RIFF/WAVE header with a wildcarded size",
+        input: {
+          path: "/artifacts/data.bin",
+          pattern: "52 49 46 46 ?? ?? ?? ?? 57 41 56 45",
+          context_lines: 1,
         },
       },
     ],

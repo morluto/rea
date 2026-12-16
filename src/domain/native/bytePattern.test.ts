@@ -70,26 +70,32 @@ describe("masked byte patterns", () => {
   });
 
   it.each([
-    ["", undefined, "pattern"],
-    ["4", undefined, "pattern"],
-    ["4?", undefined, "pattern"],
-    ["gg", undefined, "pattern"],
-    ["?? ??", undefined, "pattern"],
-    ["ff", "00", "pattern"],
-    ["ffff", "ff", "mask"],
-    ["ff", "??", "mask"],
-    ["aa ??", "00 ff", "pattern"],
-    ["??", "0000", "mask"],
-    ["aa", "00gg", "mask"],
-    ["??gg", "00gg", "pattern"],
-  ])("rejects invalid pattern %s with typed issues", (pattern, mask, field) => {
-    const parsed = patternSchema.safeParse({ pattern, mask });
-    expect(parsed.success).toBe(false);
-    if (parsed.success) throw new Error("Expected a rejected pattern");
-    expect(parsed.error.issues).toMatchObject([
-      { path: [field], code: "custom" },
-    ]);
-  });
+    ["", undefined, ["pattern"], "too_small"],
+    ["4", undefined, ["pattern"], "too_small"],
+    ["4?", undefined, ["pattern"], "custom"],
+    ["gg", undefined, ["pattern"], "invalid_format"],
+    ["?? ??", undefined, ["pattern"], "custom"],
+    ["ff", "00", ["pattern"], "custom"],
+    ["ffff", "ff", ["mask"], "custom"],
+    ["ff", "??", ["mask"], "invalid_format"],
+    ["ff", "f", ["mask"], "too_small"],
+    ["aa ??", "00 ff", ["pattern"], "custom"],
+    ["??", "0000", ["mask"], "custom"],
+    ["aa", "00gg", ["mask"], "invalid_format"],
+    ["??gg", "00gg", ["pattern", "mask"], "invalid_format"],
+    ["**,", undefined, ["pattern"], "invalid_format"],
+    ["aa", "**,", ["mask"], "invalid_format"],
+  ] as const)(
+    "rejects invalid pattern %s with typed issues",
+    (pattern, mask, fields, code) => {
+      const parsed = patternSchema.safeParse({ pattern, mask });
+      expect(parsed.success).toBe(false);
+      if (parsed.success) throw new Error("Expected a rejected pattern");
+      expect(
+        parsed.error.issues.map(({ path, code }) => ({ path, code })),
+      ).toEqual(fields.map((field) => ({ path: [field], code })));
+    },
+  );
 
   it("accepts ECMAScript whitespace only between complete byte pairs", () => {
     const whitespace = [
