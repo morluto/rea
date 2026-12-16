@@ -30,7 +30,10 @@ import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
-import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
+import {
+  MCP_RESULT_STRING_LIMIT,
+  measureMcpResultWithinBudget,
+} from "./toolResultEncoding.js";
 import {
   readRetainedEvidenceResource,
   retainedEvidenceLink,
@@ -681,7 +684,7 @@ it("does not try to retain a cancelled call's failure whose over-budget partial 
   expect(ledger.statistics().evidenceRecords).toBe(0);
 });
 
-it("offers a link without scanning when its escaped upper bound fits", async () => {
+it("scans a retained link when its escaped size may exceed either limit", async () => {
   const evidence = await largeEntropyEvidence();
   const size = Buffer.byteLength(JSON.stringify(evidence), "utf8");
   const budget = 2 * size + 1024;
@@ -695,6 +698,10 @@ it("offers a link without scanning when its escaped upper bound fits", async () 
     expect(serialize).not.toHaveBeenCalled();
     const tighterLink = retainedEvidenceLink(evidence, size, budget - 1);
     expect(tighterLink).toEqual(link);
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+    serialize.mockClear();
+    const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
+    retainedEvidenceLink(evidence, reportedSize, 2 * reportedSize + 1024);
     expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
     const read = readRetainedEvidenceResource(
       new URL(link!.uri),

@@ -138,8 +138,6 @@ export const retainedEvidenceLink = (
   budgetBytes: number,
 ): ResourceLink | undefined =>
   completeBytes <= budgetBytes &&
-  // Compact JSON has already escaped controls and lone surrogates. Embedding
-  // it adds at most one byte per quote or backslash; UTF-16 units cannot outgrow bytes.
   (completeBytes <=
     (Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT) - READ_ENVELOPE_BYTES) /
       2 ||
