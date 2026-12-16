@@ -45,7 +45,6 @@ import {
   createArtifactNode,
   createOccurrence,
   noteUnreadContainerSuffix,
-  indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
 } from "./ArtifactGraphConstruction.js";
@@ -186,10 +185,8 @@ export const scanReader = async (
   const terminalLimit = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
   const { occurrences } = entries;
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
   const parentResolution = resolveOccurrenceParents(
     occurrences,
-    byPath,
     context.expandedContainerIds,
   );
   return {
