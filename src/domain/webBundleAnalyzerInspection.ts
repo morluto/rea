@@ -2,6 +2,7 @@ import type { JavaScriptMemberMutationAllowance } from "./javascript/javascriptS
 import type { JavaScriptSemanticPrecisionInput } from "./javascript/javascriptSemanticPrecision.js";
 import {
   isBrowserNetworkRequest,
+  isNetworkRequestSpelling,
   createXhrOpenRequestQuery,
   literalFetchRequestConstructorUrl,
 } from "./javascript/javascriptNetworkRequests.js";
@@ -322,7 +323,9 @@ const inspectNode = (
   const xhrRequest = isXhrRequest(node);
   const knownRequest = isBrowserNetworkRequest(node, bindings) || xhrRequest;
   const networkEndpoint =
-    endpoint !== undefined && !mapLookup
+    endpoint !== undefined &&
+    !mapLookup &&
+    (knownRequest || !isNetworkRequestSpelling(name))
       ? { ...endpoint, kind: knownRequest ? "endpoint" : endpoint.kind }
       : undefined;
   if (endpoint === undefined && knownRequest && !mapLookup)
