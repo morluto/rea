@@ -40,7 +40,6 @@ const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean =>
   bytes.length >= magic.length &&
   magic.every((byte, index) => bytes[index] === byte);
 
-/** Build the typed admission failure when a `.deb` `data.tar.*` exceeds `expanded_bytes`. */
 export const debExpandedBytesLimitFailure = (
   maxBytes: number,
   requiredBytes: number,
@@ -96,8 +95,6 @@ const expandZstdData = (
     const code = (cause as { readonly code?: unknown }).code;
     if (code === "ERR_BUFFER_TOO_LARGE")
       throw debExpandedBytesLimitFailure(maxBytes, maxBytes + 1);
-    // Valid Zstandard frames can request a window above the fixed 128 MiB
-    // ceiling; preserve the fixed-ceiling refusal rather than reporting corruption.
     if (code === "ZSTD_error_frameParameter_windowTooLarge")
       throw artifactFixedLimitFailure(
         DEB_ZSTD_WINDOW_CEILING,
@@ -130,7 +127,6 @@ const expandXzData = async (
   return out.value;
 };
 
-/** Decompress a `.deb` `data.tar.*` payload under the expanded-byte admission ceiling. */
 export const expandDebDataArchive = (
   name: string,
   bytes: Uint8Array,

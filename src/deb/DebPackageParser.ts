@@ -50,7 +50,7 @@ import {
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
-import { decodeXz, hasXzMagic } from "./xzDecoder.js";
+import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
 
 type DebPackageReadFailure =
   | DebPackageFormatFailure

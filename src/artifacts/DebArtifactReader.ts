@@ -116,11 +116,6 @@ interface DebEntryRecord {
   readonly member: TarMember;
 }
 
-/**
- * Artifact reader for Debian `.deb` packages: walks `ar` headers with bounded
- * reads, expands `data.tar.*`, delegates tar inventory to `walkTar`, and
- * streams regular-file payloads for `extract-artifact`.
- */
 export class DebArtifactReader implements ArtifactReader {
   readonly format = "deb" as const;
   readonly #scope = new ArtifactResourceScope();

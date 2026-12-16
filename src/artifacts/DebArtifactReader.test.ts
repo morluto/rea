@@ -80,7 +80,7 @@ const buildHelloDeb = (
 };
 
 const buildMinimalXz = (lzma2DictPropByte: number): Buffer => {
-  const flags = Buffer.from([0x00, 0x00]); // Check=None (checkSize=0)
+  const flags = Buffer.from([0x00, 0x00]);
   const headerCrc = Buffer.alloc(4);
   headerCrc.writeUInt32LE(crc32(flags), 0);
   const streamHeader = Buffer.concat([
@@ -89,18 +89,17 @@ const buildMinimalXz = (lzma2DictPropByte: number): Buffer => {
     headerCrc,
   ]);
 
-  // 12-byte LZMA2 single-filter block header + 4-byte empty LZMA2 end-of-payload block.
   const blockHeader12 = Buffer.alloc(12, 0);
-  blockHeader12[0] = 0x02; // (2 + 1) * 4 = 12 bytes
+  blockHeader12[0] = 0x02;
   blockHeader12[1] = 0x00;
   blockHeader12[2] = 0x21;
   blockHeader12[3] = 0x01;
   blockHeader12[4] = lzma2DictPropByte;
   blockHeader12.writeUInt32LE(crc32(blockHeader12.subarray(0, 8)), 8);
 
-  const blockData = Buffer.from([0x00, 0x00, 0x00, 0x00]); // 1-byte end marker + 3-byte pad
-  const unpaddedSize = 12 + 1; // blockHeader(12) + compressed(1) + check(0)
-  const indexBody = Buffer.from([0x00, 0x01, unpaddedSize, 0x00]); // 1 record, size=0
+  const blockData = Buffer.from([0x00, 0x00, 0x00, 0x00]);
+  const unpaddedSize = 12 + 1;
+  const indexBody = Buffer.from([0x00, 0x01, unpaddedSize, 0x00]);
   const indexCrc = Buffer.alloc(4);
   indexCrc.writeUInt32LE(crc32(indexBody), 0);
   const index = Buffer.concat([indexBody, indexCrc]);
@@ -129,7 +128,6 @@ const readDebFailure = async (
   const reader = new DebArtifactReader(debPath, undefined, expandedBytesLimit);
   try {
     for await (const _ of reader.entries()) {
-      // expected failure before entries finish
     }
     return undefined;
   } catch (cause: unknown) {
@@ -299,7 +297,6 @@ it("reports expanded_bytes and fixed window limits cleanly for Zstandard data.ta
     },
   });
 
-  // Zstd frame header with Window_Descriptor=0x90 (windowLog = 28 -> 256 MiB > 128 MiB cap).
   const zstdWindowTooLarge = Buffer.from([
     0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x90, 0x01, 0x00, 0x00,
   ]);
@@ -322,7 +319,7 @@ it("reports expanded_bytes and fixed window limits cleanly for Zstandard data.ta
 });
 
 it("reports a fixed dictionary allowance and retries another caller when XZ decode is cancelled", async () => {
-  const xzHugeDict = buildMinimalXz(32); // LZMA2 prop=32 -> 256 MiB > 128 MiB fixed cap
+  const xzHugeDict = buildMinimalXz(32);
   replaceXzBindingForTests({
     status: "ready",
     api: {
@@ -377,7 +374,7 @@ it("reports a fixed dictionary allowance and retries another caller when XZ deco
         }),
     },
   });
-  const xzStream = buildMinimalXz(16); // LZMA2 prop=16 -> within 128 MiB
+  const xzStream = buildMinimalXz(16);
   const cancelPath = await createTestTempFile(
     "rea-deb-xz-cancel-",
     "cancel.deb",
