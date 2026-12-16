@@ -365,9 +365,14 @@ const assertResultEvidenceLinksInEnvelope = (
     | "Runtime reconciliation result"
     | "Managed application graph result",
 ): void => {
-  const unmatchedLink = resultEvidenceLinks.find(
-    (evidenceId) => !evidence.evidence_links.includes(evidenceId),
-  );
+  if (resultEvidenceLinks.length === 0) return;
+  const missing = new Set(resultEvidenceLinks);
+  for (const id of evidence.evidence_links) {
+    missing.delete(id);
+    if (missing.size === 0) return;
+  }
+  // Set iteration retains the first unmatched ID in result order.
+  const unmatchedLink = missing.values().next().value;
   if (unmatchedLink !== undefined)
     throw invalidEvidence(
       [...path, "normalized_result"],
