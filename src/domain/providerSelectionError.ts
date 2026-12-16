@@ -40,6 +40,11 @@ export interface ProviderSelectionErrorOptions extends Pick<
   readonly reason: ProviderSelectionFailureReason;
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
+  /**
+   * Providers the registry already observed as available and supporting this
+   * target. Selection recovery must not infer this from `candidateIds`.
+   */
+  readonly offeredProviderIds?: readonly string[];
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
@@ -173,8 +178,21 @@ const providerSelectionUserMessage = (
         ? "No analysis tool that can open this file is set up on this computer yet."
         : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
+      return unsupportedTargetRecovery(options);
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }
 };
+
+/** Next step after a target the selected provider cannot open. */
+export const unsupportedTargetNextStep = (
+  offeredProviderIds: readonly string[],
+): string =>
+  offeredProviderIds.length > 0
+    ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
+    : "No other available provider has confirmed support for it. Open a supported extracted binary.";
+
+const unsupportedTargetRecovery = (
+  options: ProviderSelectionErrorOptions,
+): string =>
+  `The selected analysis provider does not support this target. ${unsupportedTargetNextStep(options.offeredProviderIds ?? [])}`;
