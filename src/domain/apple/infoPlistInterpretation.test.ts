@@ -33,6 +33,16 @@ describe("interpretInfoPlist", () => {
     });
   });
 
+  it("treats a backslash as part of the file name rather than a separator", () => {
+    const interpretation = interpretInfoPlist("/tmp/backup\\Info.plist", {});
+    expect(infoPlistInterpretationSchema.parse(interpretation)).toEqual(
+      interpretation,
+    );
+    expect(interpretation.applied).toBe(false);
+    if (interpretation.applied) throw new Error("expected not applied");
+    expect(interpretation.reason).toContain("backup\\Info.plist");
+  });
+
   it("reports not applied when Info.plist does not have a dictionary root", () => {
     const interpretation = interpretInfoPlist("/tmp/Info.plist", [
       "not",

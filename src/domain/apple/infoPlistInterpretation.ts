@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
 import {
@@ -346,6 +347,12 @@ const pinnedIdentitySchema = z.strictObject({
   meaning: z.string().min(1),
   spki_sha256_base64: factSchema,
 });
+const pinCategoryStatusSchema = z.enum([
+  "not_declared",
+  "declared",
+  "malformed",
+  "unknown",
+]);
 const pinnedDomainSchema = z.strictObject({
   domain: z.string(),
   source_path: z.string().min(1),
@@ -354,7 +361,9 @@ const pinnedDomainSchema = z.strictObject({
   reason: z.string().min(1).optional(),
   raw_value: jsonValueSchema.optional(),
   includes_subdomains: factSchema.optional(),
+  ca_identities_status: pinCategoryStatusSchema,
   ca_identities: z.array(pinnedIdentitySchema),
+  leaf_identities_status: pinCategoryStatusSchema,
   leaf_identities: z.array(pinnedIdentitySchema),
   requires_match_in_each_category: z.boolean().optional(),
   rule: z.string().min(1).optional(),
@@ -1888,7 +1897,9 @@ const interpretAtsItem = (
             status: "malformed",
             reason: "Expected a dictionary for the pinned domain",
             raw_value: rawDomain ?? null,
+            ca_identities_status: "unknown",
             ca_identities: [],
+            leaf_identities_status: "unknown",
             leaf_identities: [],
           });
           continue;
@@ -1911,8 +1922,12 @@ const interpretAtsItem = (
         const readIdentities = (
           categoryKey: "NSPinnedCAIdentities" | "NSPinnedLeafIdentities",
           categoryMeaning: string,
-        ): PinnedIdentity[] => {
-          if (!hasKey(pinnedDomainEntry, categoryKey)) return [];
+        ): {
+          readonly status: z.infer<typeof pinCategoryStatusSchema>;
+          readonly identities: PinnedIdentity[];
+        } => {
+          if (!hasKey(pinnedDomainEntry, categoryKey))
+            return { status: "not_declared", identities: [] };
           const rawList = ownValue(pinnedDomainEntry, categoryKey);
           const listPath = childPath(domainPath, categoryKey);
           if (!Array.isArray(rawList)) {
@@ -1925,9 +1940,10 @@ const interpretAtsItem = (
               rawList ?? null,
               `Expected an array for ${categoryKey}`,
             );
-            return [];
+            return { status: "malformed", identities: [] };
           }
           const identities: PinnedIdentity[] = [];
+          let malformedEntry = false;
           rawList.forEach((rawIdentity, index) => {
             const identityPath = `${listPath}[${index}]`;
             const identityDictionary = plistDictionary(
@@ -1935,6 +1951,7 @@ const interpretAtsItem = (
               wrappedScalars,
             );
             if (identityDictionary === undefined) {
+              malformedEntry = true;
               addMalformed(
                 sink,
                 categoryKey,
@@ -1956,6 +1973,7 @@ const interpretAtsItem = (
             const fixtureMeaning =
               "Base64-encoded SHA-256 digest of the certificate public key.";
             if (!hasKey(identityDictionary, fixtureKey)) {
+              malformedEntry = true;
               addMalformed(
                 sink,
                 fixtureKey,
@@ -1969,6 +1987,7 @@ const interpretAtsItem = (
             }
             const rawPin = ownValue(identityDictionary, fixtureKey);
             if (typeof rawPin !== "string") {
+              malformedEntry = true;
               addMalformed(
                 sink,
                 fixtureKey,
@@ -1994,23 +2013,35 @@ const interpretAtsItem = (
               ),
             });
           });
-          return identities;
+          return {
+            status: malformedEntry ? "malformed" : "declared",
+            identities,
+          };
         };
-        const caIdentities = readIdentities(
+        const ca = readIdentities(
           "NSPinnedCAIdentities",
           "Base64-encoded SHA-256 SPKI pin for a pinned CA certificate.",
         );
-        const leafIdentities = readIdentities(
+        const leaf = readIdentities(
           "NSPinnedLeafIdentities",
           "Base64-encoded SHA-256 SPKI pin for a pinned leaf certificate.",
         );
+        const categoriesKnown =
+          ca.status !== "malformed" &&
+          leaf.status !== "malformed" &&
+          ca.status !== "unknown" &&
+          leaf.status !== "unknown";
         const requiresEach =
-          caIdentities.length > 0 && leafIdentities.length > 0;
-        const rule = requiresEach
-          ? "Both NSPinnedCAIdentities and NSPinnedLeafIdentities are given; ATS requires the server to match one identity in each category."
-          : caIdentities.length > 0 || leafIdentities.length > 0
-            ? "One pin category is given; ATS requires the server to match one identity in that category."
-            : "No pin identities are declared for this domain.";
+          categoriesKnown &&
+          ca.status === "declared" &&
+          leaf.status === "declared";
+        const rule = !categoriesKnown
+          ? undefined
+          : requiresEach
+            ? "Both NSPinnedCAIdentities and NSPinnedLeafIdentities are given; ATS requires the server to match one identity in each category."
+            : ca.status === "declared" || leaf.status === "declared"
+              ? "One pin category is given; ATS requires the server to match one identity in that category."
+              : "No pin identities are declared for this domain.";
         pinnedDomains.push({
           domain,
           source_path: domainPath,
@@ -2019,10 +2050,13 @@ const interpretAtsItem = (
           ...(includesSubdomains === undefined
             ? {}
             : { includes_subdomains: includesSubdomains }),
-          ca_identities: caIdentities,
-          leaf_identities: leafIdentities,
-          requires_match_in_each_category: requiresEach,
-          rule,
+          ca_identities_status: ca.status,
+          ca_identities: ca.identities,
+          leaf_identities_status: leaf.status,
+          leaf_identities: leaf.identities,
+          ...(rule === undefined
+            ? {}
+            : { requires_match_in_each_category: requiresEach, rule }),
         });
       }
     }
@@ -2144,39 +2178,38 @@ const interpretApplied = (root: RootKey): AppliedResult => {
   const usageDescriptions = interpretUsageDescriptions(root);
   const ats = interpretAppTransportSecurity(root);
 
-  const exportedIdentifiers = new Map<
-    string,
-    { readonly sourceKey: string; readonly qualifiers: Qualifiers }[]
-  >();
+  const exportedIdentifiers = new Map<string, Map<string, Qualifiers>>();
   for (const variant of exportedTypes.variants)
     for (const declaration of variant.declarations) {
       const identifier = declaration.identifier?.value;
       if (typeof identifier !== "string") continue;
-      const matches = exportedIdentifiers.get(identifier) ?? [];
-      matches.push({
-        sourceKey: variant.source_key,
-        qualifiers: variant.qualifiers,
-      });
+      const matches = exportedIdentifiers.get(identifier) ?? new Map();
+      if (!matches.has(variant.source_key))
+        matches.set(variant.source_key, variant.qualifiers);
       exportedIdentifiers.set(identifier, matches);
     }
   const importedNotes: string[] = [];
+  const notedImportedDeclarations = new Set<string>();
   for (const variant of importedTypes.variants)
     for (const declaration of variant.declarations) {
       const identifier = declaration.identifier?.value;
       if (typeof identifier !== "string") continue;
-      const matches = (exportedIdentifiers.get(identifier) ?? []).filter(
-        (exported) =>
-          qualifiersOverlap(exported.qualifiers, variant.qualifiers),
+      const noteKey = `${variant.source_key}\u0000${identifier}`;
+      if (notedImportedDeclarations.has(noteKey)) continue;
+      const matches = [...(exportedIdentifiers.get(identifier) ?? [])].filter(
+        ([, qualifiers]) => qualifiersOverlap(qualifiers, variant.qualifiers),
       );
       if (matches.length === 0) continue;
+      notedImportedDeclarations.add(noteKey);
+      const exportedSourceKeys = matches.map(([sourceKey]) => sourceKey);
       const qualified =
         variant.source_key !== "UTImportedTypeDeclarations" ||
-        matches.some(
-          (exported) => exported.sourceKey !== "UTExportedTypeDeclarations",
+        exportedSourceKeys.some(
+          (sourceKey) => sourceKey !== "UTExportedTypeDeclarations",
         );
       importedNotes.push(
         qualified
-          ? `Identifier ${identifier} is also declared in UTExportedTypeDeclarations for overlapping qualifiers (${matches.map((exported) => exported.sourceKey).join(", ")} and ${variant.source_key}); the exported declaration takes precedence.`
+          ? `Identifier ${identifier} is also declared in UTExportedTypeDeclarations for overlapping qualifiers (${exportedSourceKeys.join(", ")} and ${variant.source_key}); the exported declaration takes precedence.`
           : `Identifier ${identifier} is also declared in UTExportedTypeDeclarations; the exported declaration takes precedence.`,
       );
     }
@@ -2248,10 +2281,7 @@ const interpretApplied = (root: RootKey): AppliedResult => {
   };
 };
 
-const fileBasename = (sourcePath: string): string => {
-  const parts = sourcePath.split(/[\\/]/u);
-  return parts[parts.length - 1] ?? "";
-};
+const fileBasename = (sourcePath: string): string => posix.basename(sourcePath);
 
 export const interpretInfoPlist = (
   sourcePath: string,
