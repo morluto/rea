@@ -12,7 +12,6 @@ class DetachedPgpSignatureError extends Error {
   }
 }
 
-/** Verify the complete binary payload and its signing subkey's primary identity. */
 export const verifyDetachedPgpSignature = async (
   bytes: Uint8Array,
   detachedSignature: Uint8Array,
@@ -39,7 +38,6 @@ export const verifyDetachedPgpSignature = async (
   const isAborted = () => signal?.aborted === true;
   if (isAborted()) return cancelled();
   try {
-    // Keep the cryptographic implementation out of unrelated CLI cold starts.
     const pgp = await import("openpgp");
     const key = await pgp.readKey({ armoredKey: armoredPublicKey });
     if (isAborted()) return cancelled();

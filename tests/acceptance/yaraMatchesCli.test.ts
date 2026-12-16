@@ -47,7 +47,6 @@ posixCliTest(
     });
     expect(output.exitCode, output.stderr).toBe(0);
     const evidence = completeYaraEvidenceSchema.parse(output.json);
-    // Relative caller paths reach yara as absolute paths.
     expect(isAbsolute(evidence.normalized_result.artifact.path)).toBe(true);
     expect(evidence.normalized_result.artifact.path).toMatch(/sample\.bin$/u);
     expect(evidence.normalized_result.rule_files).toEqual([

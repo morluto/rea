@@ -1,3 +1,4 @@
+import { nulTerminatedBytes } from "../nulTerminatedBytes.js";
 import { crc32 } from "node:zlib";
 
 import type {
@@ -7,17 +8,8 @@ import type {
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/*
- * Fixed-layout structures inside an ESP image, from ESP-IDF v6.1
- * (`esp_app_format.h`, `esp_image_format.h`, `esp_app_desc.h`,
- * `esp_bootloader_desc.h`, `esp_bootloader_desc.c`, the ROM `secure_boot.h`
- * headers, `docs/en/security/secure-boot-v2.rst`) and esptool v5.6.0's
- * espsecure.
- */
 export const ESP_IMAGE_SEGMENT_HEADER_BYTES = 8;
-/** `ESP_IMAGE_HASH_LEN`: the SHA-256 appended after the checksum. */
 export const ESP_IMAGE_DIGEST_BYTES = 32;
-/** Flash sector; a signature sector begins at the next such boundary. */
 export const ESP_FLASH_SECTOR_BYTES = 4096;
 export const ESP_APP_DESC_BYTES = 256;
 export const ESP_SIGNATURE_BLOCK_BYTES = 1216;
@@ -38,7 +30,6 @@ export const u32 = (bytes: Uint8Array, at: number): number =>
 export const u16 = (bytes: Uint8Array, at: number): number =>
   (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
 
-/** `esp_image_header_t.chip_id`, in the extended header after `spi_pin_drv`. */
 export const espImageHeaderChipId = (header: Uint8Array): number =>
   u16(header, 12);
 
@@ -47,7 +38,6 @@ export const hex = (bytes: Uint8Array): string =>
 
 export const offsetText = (value: number): string => `0x${value.toString(16)}`;
 
-/** File offset of the first byte of `bytes` that is not erased flash, if any. */
 export const firstUnerased = (
   bytes: Uint8Array,
   offset: number,
@@ -59,22 +49,15 @@ export const firstUnerased = (
 const allZero = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0);
 
-/** The bytes of a NUL-terminated C string in a fixed array. */
-export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
-  const end = bytes.indexOf(0);
-  return end < 0 ? bytes : bytes.subarray(0, end);
-};
-
 /** A NUL-terminated C string in a fixed array, or null when not UTF-8. */
 export const cString = (bytes: Uint8Array): string | null => {
   try {
-    return decodeStrictUtf8(cStringBytes(bytes), "preserve");
+    return decodeStrictUtf8(nulTerminatedBytes(bytes), "preserve");
   } catch {
     return null;
   }
 };
 
-/** How a descriptor REA could not read is reported; tests compare with these. */
 export const ESP_DESCRIPTOR_LIMITATIONS = {
   fieldNotUtf8: (field: string): string =>
     `ESP image descriptor field ${field} is not valid UTF-8; its text is unknown.`,
@@ -82,12 +65,6 @@ export const ESP_DESCRIPTOR_LIMITATIONS = {
     "ESP image segment 0 begins with the bootloader descriptor magic 0x50, but its reserved bytes are not zero; it is not read as an esp_bootloader_desc_t.",
 } as const;
 
-/**
- * Decode the descriptor that begins segment 0: `esp_app_desc_t`, which
- * ESP-IDF's bootloader reads there, or `esp_bootloader_desc_t`, which esptool
- * places there. The bootloader descriptor's magic is one byte, so its
- * reserved fields, which ESP-IDF zero-fills, must also be zero.
- */
 export const decodeEspDescriptor = (
   bytes: Uint8Array,
   offset: number,
@@ -100,8 +77,6 @@ export const decodeEspDescriptor = (
     return value;
   };
   if (bytes.length >= 4 && u32(bytes, 0) === APP_DESC_MAGIC) {
-    // A file can end inside the descriptor. Each field is kept when the file
-    // holds all of its bytes; a field it cuts off is null.
     const held = (end: number): boolean => bytes.length >= end;
     return {
       kind: "app",
@@ -139,13 +114,8 @@ export const decodeEspDescriptor = (
   };
 };
 
-/** The bytes of one sector slot: a valid block, erased flash, or neither. */
 export type EspSignatureSlot = "block" | "erased" | "other";
 
-/**
- * A slot holds a block when it has the 0xE7 magic and a CRC32 of its first
- * 1196 bytes at offset 1196, the validity rule of ESP-IDF and espsecure.
- */
 export const espSignatureSlot = (slot: Uint8Array): EspSignatureSlot => {
   if (
     slot.length === ESP_SIGNATURE_BLOCK_BYTES &&
@@ -157,7 +127,6 @@ export const espSignatureSlot = (slot: Uint8Array): EspSignatureSlot => {
   return slot.every((byte) => byte === ERASED) ? "erased" : "other";
 };
 
-/** Field offsets inside a signature block, from the ROM `secure_boot.h`. */
 interface SignatureLayout {
   readonly digestBytes: 32 | 48;
   readonly keyStart: number;
@@ -171,25 +140,16 @@ const RSA_LAYOUT: SignatureLayout = {
   keyEnd: 812,
   curveAt: undefined,
 };
-/** ECDSA layouts by `sha_version`: 0 is P-192/P-256, 1 is P-384. */
 const ECDSA_LAYOUTS: Readonly<Record<number, SignatureLayout>> = {
   0: { digestBytes: 32, keyStart: 36, keyEnd: 101, curveAt: 36 },
   1: { digestBytes: 48, keyStart: 52, keyEnd: 149, curveAt: 52 },
 };
 
-/** Digests of every byte before the signature sector, when present. */
 export interface EspSignedContentDigests {
   readonly sha256: string | undefined;
   readonly sha384: string | undefined;
 }
 
-/**
- * Decode a valid block's declared facts without verifying the signature.
- * Version 0x02 is RSA-PSS and 0x03 ECDSA; any other version or ECDSA
- * `sha_version` leaves the layout, and so every layout-dependent fact,
- * unknown. The public-key digest covers the bytes espsecure
- * `signature-info-v2` hashes.
- */
 export const decodeEspSignatureBlock = (
   block: Uint8Array,
   index: number,

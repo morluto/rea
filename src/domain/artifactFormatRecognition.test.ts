@@ -63,7 +63,6 @@ import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
-/** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
   const bytes = Buffer.alloc(16);
   bytes.set([0x4e, 0x45, 0x53, 0x1a, 1, 0]);
@@ -83,8 +82,6 @@ const recognizedFormat = (format: RecognizedArtifactFormat) => ({
   format,
 });
 
-// Binary target resolution refuses these files and inventory keeps them as
-// plain files; both now act on this one refusal instead of their own checks.
 it.each([
   {
     label: "a header-only iNES region",
@@ -164,8 +161,6 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
 
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
   const encoded = n64RomImage().encoded;
-  // A z64 image needs no swap, so its length is free; v64 swaps halves and
-  // n64 reverses words.
   expect(recognize(Buffer.concat([encoded, Buffer.from([0])]))).toMatchObject(
     recognizedFormat("n64-rom"),
   );
@@ -239,9 +234,6 @@ it("leaves bytes no recognizer claims to the native and named-format routes", ()
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
-  // Valid 1,536-byte DOS MZ executable whose header words also satisfy MBN v3:
-  // e_cp=3, e_crlc=0 -> u32(4)=3; e_cparhdr=4 -> 64-byte header; e_sp=256 and
-  // e_ip=256 -> u32(16)=u32(20)=256; remaining header words zero.
   const dosMz = Buffer.alloc(1536);
   dosMz.set([0x4d, 0x5a], 0);
   dosMz.writeUInt16LE(3, 4);
@@ -297,10 +289,6 @@ it("recognizes an auditd log by its first record and leaves plain text alone", (
 });
 
 it("decides an auditd claim on a multi-megabyte prefix without overflowing the stack", () => {
-  // Format recognition hands every candidate the whole leading buffer, and
-  // byte-faithful header decoding spreads its code points into one call. A
-  // single spread over a buffer this size throws RangeError instead of
-  // answering, which turned every large text member into an adapter failure.
   const binary = Buffer.alloc(4 * 1024 * 1024, 0xff);
   expect(() => recognize(binary)).not.toThrow();
   expect(recognize(binary)).toBeUndefined();
@@ -324,8 +312,6 @@ it("recognizes a Kubernetes audit log by its first event and leaves other JSON a
   expect(recognize(event)).toMatchObject(
     recognizedFormat("kubernetes-audit-log"),
   );
-  // A JSON object without an auditID, or with a stage the API does not define,
-  // is not a claim this format makes.
   expect(
     recognize(
       Buffer.from(
@@ -500,7 +486,6 @@ it("keeps FIT recognition within the v16 structure block before the strings bloc
   const strings = bytes.readUInt32BE(8) + 8;
   bytes.writeUInt32BE(strings, 12);
   bytes.writeUInt32BE(bytes.length - strings, 32);
-  // The /images node lies outside the structure block, so this is a plain DTB.
   expect(recognize(bytes)).toMatchObject(recognizedFormat("devicetree"));
 });
 
@@ -614,15 +599,12 @@ it("recognizes an image that ends inside its first descriptor sector", () => {
 });
 
 it("lets a prefix the table recognizes outrank whole-file firmware probes", () => {
-  // A sector-aligned file extent can hold a complete firmware volume.
   const volume = buildFv({ files: [] }).buffer;
   const { bytes } = buildIso9660Image({
     files: [{ path: "bios.fd", bytes: volume }],
   });
   expect(bytes.includes("_FVH", 0, "ascii")).toBe(true);
   expect(recognizesArtifactPrefix(bytes, bytes.length)).toBe(true);
-  // Claims that wait on more input do not count, and a bare volume claims
-  // nothing the table recognizes.
   expect(recognizesArtifactPrefix(bytes.subarray(0, 4096), bytes.length)).toBe(
     false,
   );
@@ -664,9 +646,7 @@ it("does not claim a bare Amiga Hunk magic without a plausible header", () => {
     return bytes;
   };
   expect(recognize(words(0x3f3))).toBeUndefined();
-  // table size 1 does not cover last hunk 1
   expect(recognize(words(0x3f3, 0, 1, 0, 1, 2, 2))).toBeUndefined();
-  // a unit name followed by a word that is not a hunk block
   expect(recognize(words(0x3e7, 1, 0x41424344, 0xdeadbeef))).toBeUndefined();
 });
 
@@ -732,7 +712,6 @@ it("recognizes ordinary and thin ar without mistaking late Debian markers for pa
 it("recognizes a .NET resource set by its magic and ResourceManager header", () => {
   const set = dotnetResourcesFile({ title: resourceString("Listary") });
   expect(recognize(set)).toMatchObject(recognizedFormat("dotnet-resources"));
-  // A bare magic without a usable ResourceManager header is not claimed.
   const header = Buffer.alloc(12);
   header.writeUInt32LE(0xbeefcace, 0);
   expect(recognize(header)).not.toMatchObject(

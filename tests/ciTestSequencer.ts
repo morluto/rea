@@ -64,15 +64,7 @@ type TimedItem<T> = {
   item: T;
   key: string;
   duration: number | undefined;
-  /**
-   * Workers for this file's sequence group. The file still occupies one worker
-   * for its full duration; the other lanes only overlap its peers.
-   */
   laneWidth?: number;
-  /**
-   * Vitest sequence group. Groups run from lowest to highest, so a later group
-   * adds its own makespan instead of overlapping an earlier one.
-   */
   groupOrder?: number;
 };
 
@@ -106,7 +98,6 @@ const wallOf = (phases: ReadonlyMap<number, Phase>): number => {
   return wall;
 };
 
-/** Place one whole file on the least-loaded lane of its sequence group. */
 const place = <T>(
   phases: ReadonlyMap<number, Phase>,
   entry: TimedItem<T>,
@@ -129,11 +120,6 @@ const place = <T>(
   return next;
 };
 
-/**
- * Wall time of one shard. Each file keeps its full duration on one worker.
- * Files overlap only inside a sequence group, up to that group's lane width,
- * and later groups run after earlier ones.
- */
 export function scheduleWall<T>(
   items: readonly TimedItem<T>[],
   unknownMs: number,
@@ -151,7 +137,6 @@ export function scheduleWall<T>(
   );
 }
 
-/** Distribute the longest files first, retaining every discovered specification. */
 export function allocateByDuration<T>(
   items: readonly TimedItem<T>[],
   shardCount: number,

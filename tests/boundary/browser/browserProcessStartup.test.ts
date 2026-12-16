@@ -150,7 +150,6 @@ describe("browser process startup", () => {
         activePortPath: portPath,
         stderr: () => "fixture startup diagnostic",
       });
-      // The file read is in flight and already contains a valid port.
       if (failure === "spawn-error") child.emit("error", spawnError);
       Object.defineProperty(child, "exitCode", { value: 3 });
       child.emit("exit", 3, null);

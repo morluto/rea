@@ -67,7 +67,6 @@ const hopperThinMachOImageSchema = z.strictObject({
   cpu_subtype: z.int().nonnegative(),
 });
 
-/** Stable source coordinates committed before preparing an owned thin image. */
 export const hopperMachOImageSchema = z.discriminatedUnion("method", [
   hopperFatMachOImageSchema,
   hopperThinMachOImageSchema,
@@ -78,7 +77,6 @@ type HopperMachOImageResolutionError =
   | BinaryTargetError
   | AnalysisCancelledError;
 
-/** Filesystem access used by the admitted Mach-O preflight. */
 export interface HopperMachOImageResolutionFileSystem {
   readonly open: typeof open;
 }
@@ -104,7 +102,6 @@ const rejectHopperMachOImage =
       ),
     );
 
-/** Validate the selected Mach-O image without depending on Apple's lipo tool. */
 export const resolveHopperMachOImage = async (
   target: BinaryTarget & { readonly kind: "executable" },
   options: HopperMachOImageResolutionOptions,
@@ -125,7 +122,6 @@ export const resolveHopperMachOImage = async (
         (constants.O_NOCTTY ?? 0),
     );
   } catch (cause: unknown) {
-    // Keep the OS error so a read-permission denial reports access_denied.
     return invalid(
       `Cannot read Mach-O source for Hopper image preparation: ${errorMessage(cause)}`,
       cause,
@@ -232,7 +228,6 @@ const retainHopperPreflightCloseFailure = (options: {
             cleanup,
           });
   } else if (options.cancellationBeforeClose) {
-    // cancellationBeforeClose records that the caller's signal had aborted.
     failure = cancelledBy(
       "open_binary",
       carriedReason(options.signal?.reason),
@@ -357,10 +352,6 @@ const inspectHopperMachOImage = async (
   )
     return invalid("Hopper cannot select the admitted Mach-O architecture");
   const architecture = target.architecture;
-  // Target admission chose the slice; reading another one would analyze bytes
-  // the session's Evidence does not name. Check container-level bounds and
-  // overlaps across the table, then validate only the selected slice's
-  // alignment, reserved word, and thin Mach-O header identity.
   const admitted = target.universalSlice;
   const matches: FatSliceDeclaration[] = [];
   for (const slice of parsed.slices) {
@@ -415,7 +406,6 @@ const inspectHopperMachOImage = async (
   });
 };
 
-/** Copy a selected slice and verify the entire original source in the same pass. */
 export const prepareHopperMachOImage = async (
   sourcePath: string,
   sourceSha256: string,

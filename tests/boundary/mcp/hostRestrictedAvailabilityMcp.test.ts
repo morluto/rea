@@ -17,7 +17,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-/** Each tool with the host its execution check admits. */
 const HOST_RESTRICTED_TOOLS = [
   ["inspect_packet_capture", "linux"],
   ["inspect_packet_fields", "linux"],
@@ -51,7 +50,6 @@ const connect = async (
   const session = createTestBinarySession(() => {
     throw new Error("binary analysis must not start during status discovery");
   });
-  // Absolute paths configure every integration; discovery does not run them.
   const server = createServer(
     { kind: "session", session },
     {
@@ -65,7 +63,6 @@ const connect = async (
         REA_EVM_PRLIMIT_COMMAND: path("missing-prlimit"),
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "off",
       },
-      // Discovery and execution checks both read the server's selected host.
       host: { platform, architecture },
       ...options,
     },
@@ -130,7 +127,6 @@ it.each([
             reason: "unsupported_host",
           });
         else if (name === "inspect_evm_interface")
-          // The configured limiter is absent; the host itself is supported.
           expect(entry, name).toMatchObject({
             available: false,
             reason: "provider_missing",
@@ -193,8 +189,6 @@ it("refuses execution on the hosts that discovery reports unsupported", async ()
 });
 
 it("gates execution of the default providers by the server's selected host", async () => {
-  // One of the two hosts differs from the runner's, so each provider refuses
-  // differently under them only if composition forwards the selected host.
   const unsupported = await connect("darwin", "arm64");
   const supported = await connect("linux", "x64");
   try {
@@ -231,7 +225,6 @@ it("gates execution of the default providers by the server's selected host", asy
   }
 });
 
-// Exclude independent Android and device probes that also inspect ownership.
 const processOptions = {
   environment: {
     REA_MCP_TOOL_FAMILIES: "session,electron,artifact",

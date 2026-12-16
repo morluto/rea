@@ -186,7 +186,6 @@ it.each([
           await rm(source);
           await mkdir(source);
         } else {
-          // Equal bytes do not establish that this is the admitted source.
           await rename(source, join(root, "original"));
           await writeFile(source, bytes);
         }
@@ -279,8 +278,6 @@ it.each([
     const hash = vi
       .spyOn(rootHash, "hashStableRootArtifactHandle")
       .mockImplementation((...arguments_) => {
-        // Observe the completed preflight plus classification work before reader
-        // materialization can perform its own independent source validation.
         probesBeforeHash ??= [
           pck.mock.calls.length,
           sea.mock.calls.length,
@@ -314,8 +311,6 @@ it.each([
           expect(extracted.manifest.root_format).toBe(format);
           expect(extracted.artifacts.length).toBeGreaterThan(0);
           expect(probesBeforeHash).toEqual(probes);
-          // Preflight's cookie supplies inventory and the transferred extraction
-          // admission; descriptor/path and digest checks still validate freshness.
           if (format === "pyinstaller")
             expect(pyInstaller).toHaveBeenCalledTimes(1);
         },
@@ -345,7 +340,6 @@ it("refuses an incomplete PyInstaller detection tail without reporting unsupport
   const detect = vi
     .spyOn(pyInstallerLocation, "observePyInstallerCookie")
     .mockImplementation(async (...arguments_) => {
-      // The admitted size is now larger than the bytes the descriptor can read.
       await truncate(source, 64);
       return observe(...arguments_);
     });
@@ -369,7 +363,6 @@ it("refuses an incomplete PyInstaller detection tail without reporting unsupport
           ok: false,
           error: {
             _tag: "ArtifactOperationError",
-            // The file shrank after its size was admitted: a changed file.
             reason: "integrity",
             integrityCheck: "read-coverage",
           },
