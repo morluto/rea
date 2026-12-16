@@ -709,6 +709,8 @@
 
 - Wake idle file reads when another listener stops propagation on the shared cancellation signal. [#19601](https://github.com/morluto/rea/pull/19601). Thanks @ShuaixinHuang01.
 
+- Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
+
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
 ### Highlights
