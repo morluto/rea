@@ -118,7 +118,7 @@ const CHECK_TABLE = {
   "electron.asar_integrity": {
     severity: "medium",
     remediation:
-      "Set FuseV1Options.EnableEmbeddedAsarIntegrityValidation to true with @electron/fuses. Electron compiles this check for macOS and Windows; an ELF byte stays unknown.",
+      "Set FuseV1Options.EnableEmbeddedAsarIntegrityValidation to true with @electron/fuses. Electron compiles this check for macOS and, from Electron 30, Windows; an ELF byte, or a PE wire with fewer than eight fuses, stays unknown.",
     next_probe: "inspect_electron_fuses",
   },
   "electron.only_load_from_asar": {

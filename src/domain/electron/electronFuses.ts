@@ -212,12 +212,21 @@ export const describeElectronFuseFindings = (
   return { runtime_implications, limitations };
 };
 
-const embeddedAsarIntegrityApplies = (
+const ELECTRON_29_V1_WIRE_LENGTH = 8;
+
+const embeddedAsarIntegrityUnknownReason = (
   container: ElectronFuseReport["artifact"]["format"],
-): boolean =>
-  container === "mach-o" ||
-  container === "mach-o-universal" ||
-  container === "pe";
+  sentinel: ElectronFuseSentinel,
+): string | null => {
+  if (container === "elf")
+    return `Electron compiles embedded ASAR integrity validation only on macOS and Windows; the observed fuse byte at file offset ${sentinel.sentinel_offset} does not establish enforcement.`;
+  if (
+    container === "pe" &&
+    (sentinel.declared_length ?? 0) < ELECTRON_29_V1_WIRE_LENGTH
+  )
+    return `Electron compiles embedded ASAR integrity validation on Windows only from Electron 30, and a version-1 wire with fewer than ${ELECTRON_29_V1_WIRE_LENGTH} fuses comes from Electron 28 or earlier; the observed fuse byte at file offset ${sentinel.sentinel_offset} does not establish enforcement.`;
+  return null;
+};
 
 const describeSentinel = (
   sliceIndex: number,
@@ -245,15 +254,13 @@ const describeSentinel = (
       );
       continue;
     }
-    const applicabilityUnknown =
-      spec.subject === "embedded_asar_integrity_validation" &&
-      !embeddedAsarIntegrityApplies(container);
-    if (applicabilityUnknown)
-      limitations.push(
-        `Electron compiles embedded ASAR integrity validation only on macOS and Windows; the observed fuse byte at file offset ${sentinel.sentinel_offset} does not establish enforcement.`,
-      );
+    const unknownReason =
+      spec.subject === "embedded_asar_integrity_validation"
+        ? embeddedAsarIntegrityUnknownReason(container, sentinel)
+        : null;
+    if (unknownReason !== null) limitations.push(unknownReason);
     implications.push(
-      implicationFor(spec, applicabilityUnknown ? "unknown" : fuse.state, {
+      implicationFor(spec, unknownReason === null ? fuse.state : "unknown", {
         slice_index: sliceIndex,
         sentinel_offset: sentinel.sentinel_offset,
       }),
