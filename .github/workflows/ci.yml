@@ -51,7 +51,7 @@ env:
 jobs:
   changes:
     name: Classify changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
       # Release Please must satisfy the existing required CI gate on the PR merge candidate.
@@ -1673,7 +1673,7 @@ jobs:
         android_metadata,
         website,
       ]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
