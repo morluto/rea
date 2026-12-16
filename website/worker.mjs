@@ -85,11 +85,9 @@ export default {
     // Every answer that does not negotiate Markdown must honor the caller's
     // own validators and ranges, which the probe may have removed.
     const url = new URL(request.url);
-    const contentType = original.headers.get("Content-Type") ?? "";
-    const [mediaType] = contentType.split(";", 1);
     if (
       ![200, 206, 304].includes(original.status) ||
-      mediaType.trim().toLowerCase() !== "text/html" ||
+      !original.headers.get("Content-Type")?.startsWith("text/html") ||
       (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
     )
       return htmlFallback(original, request, probeChanged, env);
