@@ -288,7 +288,7 @@ interface FieldCalls {
   readonly sentBefore: ReadonlySet<string>;
   readonly pinned: ReadonlyMap<string, JsonValue>;
   readonly defaulted: ReadonlySet<string>;
-  readonly required: readonly string[];
+  readonly required: ReadonlySet<string>;
   readonly earlier: EarlierEvidence;
 }
 
@@ -414,7 +414,7 @@ const mergedField = (
     if (rule !== undefined) return { rule };
   }
   if (after !== undefined)
-    return after.rule === "echo" && !calls.required.includes(field)
+    return after.rule === "echo" && !calls.required.has(field)
       ? {
           rule: after,
           default: { member: field, value: ownMember(exemplar, field)! },
@@ -454,6 +454,10 @@ export const mergedCreatePlan = (
       sent,
     ]),
   ]);
+  const defaulted = new Set(
+    (plan.body.defaults ?? []).map(({ member }) => member),
+  );
+  const required = new Set(plan.body.required);
   const merged = new Map<string, FieldRule>();
   const defaults: Default[] = [];
   for (const field of new Set([
@@ -468,10 +472,8 @@ export const mergedCreatePlan = (
       later,
       sentBefore,
       pinned,
-      defaulted: new Set(
-        (plan.body.defaults ?? []).map(({ member }) => member),
-      ),
-      required: plan.body.required,
+      defaulted,
+      required,
       earlier,
     });
     if (outcome === undefined) return undefined;
@@ -556,20 +558,19 @@ const mergedBody = (
   exemplar: JsonObject,
 ): WriteBody | undefined => {
   const fixed = new Map(body.fixed.map((entry) => [entry.member, entry.sent]));
+  const accepted = new Set(body.accepted);
   const { contract } = later;
   if (
     contract.accepted.some((member) => fixed.has(member)) ||
     contract.fixed.some(
       (entry) =>
-        body.accepted.includes(entry.member) ||
+        accepted.has(entry.member) ||
         (fixed.has(entry.member) && !same(fixed.get(entry.member), entry.sent)),
     ) ||
     contract.envelope !== body.envelope
   )
     return undefined;
-  const added = contract.accepted.filter(
-    (member) => !body.accepted.includes(member),
-  );
+  const added = contract.accepted.filter((member) => !accepted.has(member));
   const blank = joinedBlanks(body.blank ?? [], contract.blank ?? []);
   return {
     ...body,

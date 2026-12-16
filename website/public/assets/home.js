@@ -70,7 +70,6 @@ function initializeHomeNavigation() {
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
-  // CSS decides when there is room for a sidebar.
   let sidebarLayout = window.getComputedStyle(menu).position === "fixed";
   menu.open = sidebarLayout;
 
@@ -130,7 +129,6 @@ function initializeHomeNavigation() {
       );
     });
   });
-  // The dropdown overlays the page, so let readers dismiss it directly.
   const summary = menu.querySelector("summary");
   const dismiss = () => {
     if (sidebarLayout || !menu.open) return false;
@@ -150,7 +148,6 @@ function initializeHomeNavigation() {
   updateLayout();
 }
 
-// The showcase tabs move on by themselves until someone picks one.
 function initializeShowcaseTabs() {
   const root = document.querySelector("[data-showcase-tabs]");
   if (root === null) return;
@@ -215,13 +212,10 @@ function initializeShowcaseTabs() {
   still.addEventListener("change", () => {
     if (still.matches) stop();
   });
-  // Without this script only the first picture shows, with no dead tabs.
   root.querySelector('[role="tablist"]').hidden = false;
   play();
 }
 
-// Play the hero scene once, only where it shows and motion is welcome. The
-// video loads nothing until then; the still frame stays if playback fails.
 function initializeHeroArt() {
   const art = document.querySelector(".home-art");
   if (art === null) return;
@@ -230,10 +224,7 @@ function initializeHeroArt() {
   const play = () => {
     if (reduced.matches || getComputedStyle(art).display === "none") return;
     if (video.ended || !video.paused) return;
-    video.play().catch(() => {
-      // Autoplay can be refused (for example in low-power mode); the still
-      // frame behind the video is the intended fallback.
-    });
+    video.play().catch(() => {});
   };
   play();
   window.addEventListener("website-theme-change", play);
