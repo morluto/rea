@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
@@ -1364,9 +1365,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         if (!validating && !output.destroyed)
           output.destroy(cancellationFailure(signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal.removeEventListener("abort", onAbort));
       if (signal.aborted) onAbort();
+      else {
+        const listener = addAbortListener(signal, onAbort);
+        output.once("close", () => listener[Symbol.dispose]());
+      }
     }
     return output;
   }
