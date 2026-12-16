@@ -31,24 +31,35 @@ export const apiContractOperationSchema = z.strictObject({
     .enum(["unresolved-path-item-reference", "malformed-operation"])
     .nullable(),
 });
-export const apiContractPathReferenceSchema = z.strictObject({
-  reference_id: prefixedDigestSchema("api_path_reference"),
-  path: z.string(),
+const referenceReasons = [
+  "invalid-fragment",
+  "missing-target",
+  "invalid-target",
+  "cyclic-reference",
+] as const;
+const referenceFields = {
   source_pointer: z.string(),
   reference: z.string().nullable(),
   credential_redacted: z.boolean(),
   state: z.enum(["unresolved", "malformed", "resolved"]),
   target_pointer: z.string().optional(),
+};
+export const apiContractPathReferenceSchema = z.strictObject({
+  reference_id: prefixedDigestSchema("api_path_reference"),
+  path: z.string(),
+  ...referenceFields,
   reason: z
-    .enum([
-      "external-reference",
-      "invalid-fragment",
-      "missing-target",
-      "invalid-target",
-      "cyclic-reference",
-      "conflicting-fields",
-    ])
+    .enum(["external-reference", ...referenceReasons, "conflicting-fields"])
     .optional(),
+});
+export const apiContractParameterReferenceSchema = z.strictObject({
+  operation_id: apiContractOperationSchema.shape.operation_id,
+  path: z.string(),
+  method: z.string(),
+  ...referenceFields,
+  reason: z.enum(["non-fragment-reference", ...referenceReasons]).optional(),
+  name: z.string().optional(),
+  in: z.enum(["query", "header", "path", "cookie", "querystring"]).optional(),
 });
 export const apiContractDiagnosticSchema = z.strictObject({
   diagnostic_id: prefixedDigestSchema("api_contract_diagnostic"),
@@ -61,6 +72,7 @@ export const apiContractDiagnosticSchema = z.strictObject({
     "invalid-path-reference",
     "invalid-operation",
     "invalid-operation-id",
+    "invalid-operation-parameters",
     "unknown-path-item-field",
     "invalid-additional-operations",
     "invalid-additional-method",
@@ -79,12 +91,14 @@ export const apiContractSchema = z.strictObject({
   }),
   operations: z.array(apiContractOperationSchema),
   path_item_references: z.array(apiContractPathReferenceSchema),
+  parameter_references: z.array(apiContractParameterReferenceSchema).optional(),
   diagnostics: z.array(apiContractDiagnosticSchema),
   summary: z.strictObject({
     operation_slots: z.int().nonnegative(),
     declared: z.int().nonnegative(),
     unknown: z.int().nonnegative(),
     unresolved_path_items: z.int().nonnegative(),
+    parameter_references: z.int().nonnegative().optional(),
     diagnostics: z.int().nonnegative(),
   }),
   source_coverage: z.strictObject({
@@ -92,7 +106,11 @@ export const apiContractSchema = z.strictObject({
     status: z.enum(["complete-within-scope", "partial"]),
     paths_state: z.enum(["object", "absent", "malformed"]),
     path_entries_examined: z.int().nonnegative(),
-    reference_resolution: z.enum(["not-attempted", "same-document-path-items"]),
+    reference_resolution: z.enum([
+      "not-attempted",
+      "same-document-path-items",
+      "same-document-path-items-and-operation-parameters",
+    ]),
     schema_validation: z.literal("not-performed"),
     duplicate_json_members: z.literal("last-value-wins"),
   }),
@@ -100,6 +118,12 @@ export const apiContractSchema = z.strictObject({
 });
 export type ApiContract = z.output<typeof apiContractSchema>;
 export type ApiContractOperation = z.output<typeof apiContractOperationSchema>;
+export type ApiContractParameterReference = z.output<
+  typeof apiContractParameterReferenceSchema
+>;
+export type ApiContractParameterReferenceReason = NonNullable<
+  ApiContractParameterReference["reason"]
+>;
 export type ApiContractDiagnostic = z.output<
   typeof apiContractDiagnosticSchema
 >;
