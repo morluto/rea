@@ -76,15 +76,15 @@ export class SimulatedState {
     entities: readonly StateEntity[],
     documents: readonly StateDocument[],
   ) {
+    // Evidence already supplies global order, including interleaved collections.
+    const keys: string[] = [];
     for (const entity of entities) {
       if (markedDeleted(entity.fields)) this.#removed.push(entity);
-      else this.put(entity);
+      else {
+        keys.push(this.#put(entity, undefined, true));
+      }
     }
-    this.#served.reset(
-      entities
-        .filter((entity) => !markedDeleted(entity.fields))
-        .map(({ type, collection, id }) => entityTarget(type, collection, id)),
-    );
+    this.#served.reset(keys);
     for (const document of documents)
       this.#documents.set(document.tool, document.value);
   }
@@ -127,13 +127,21 @@ export class SimulatedState {
 
   /** Replace an entity, moving it when its collection is sorted by a field it changed, or add it at `index` of its collection (the end when omitted). */
   put(entity: StateEntity, index?: number): void {
+    this.#put(entity, index, false);
+  }
+
+  #put(
+    entity: StateEntity,
+    index: number | undefined,
+    initial: boolean,
+  ): string {
     const key = entityTarget(entity.type, entity.collection, entity.id);
     const held = this.#entities.get(key);
     if (!this.#prior.has(key)) this.#prior.set(key, held?.fields ?? null);
     this.#entities.set(key, entity);
     if (held !== undefined) {
       this.#resort(held, entity);
-      return;
+      return key;
     }
     this.#named.set(
       entity.id,
@@ -142,10 +150,11 @@ export class SimulatedState {
     const collection = collectionTarget(entity.type, entity.collection);
     const order = this.#collections.get(collection) ?? [];
     const at = index ?? order.length;
-    this.#served.place(key, order, at);
+    if (!initial) this.#served.place(key, order, at);
     order.splice(at, 0, key);
     this.#collections.set(collection, order);
     this.#served.remember(entity.type, entity.collection);
+    return key;
   }
 
   /** Start recording the values the next puts replace. */
