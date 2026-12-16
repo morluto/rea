@@ -192,3 +192,28 @@ describe("Info.plist interpretation nesting headroom", () => {
     expect(variant.undocumented[0]!.key).toBe("Extra");
   });
 });
+
+describe("Info.plist interpretation production boundaries", () => {
+  it("keeps the raw value when the derived interpretation exceeds its representation allowance", () => {
+    const documentTypes = Array.from({ length: 10_000 }, () => ({}));
+    const result = binaryObservation({ CFBundleDocumentTypes: documentTypes });
+    expect(result.value).toEqual({ CFBundleDocumentTypes: documentTypes });
+    expect(result.interpretation).toMatchObject({ applied: false });
+    expect(result.interpretation.reason).toContain(
+      "16 MiB representation allowance",
+    );
+  });
+
+  it("preserves an XML string service timeout across projection", () => {
+    const result = xmlObservation(
+      "<dict><key>NSServices</key><array><dict><key>NSTimeout</key><string>30000</string></dict></array></dict>",
+    );
+    const variant = result.interpretation.entry_points.services.variants[0]!;
+    expect(variant.declarations[0]!.timeout_ms).toMatchObject({
+      value: "30000",
+      source_path: "NSServices[0].NSTimeout",
+      defaulted: false,
+    });
+    expect(variant.malformed).toEqual([]);
+  });
+});

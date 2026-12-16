@@ -57,6 +57,52 @@ describe("interpretInfoPlist", () => {
     expect(interpretation.reason).toContain("dictionary");
   });
 
+  it("refuses interpretation before expanding an admitted array beyond its representation allowance", () => {
+    const documentTypes = Array.from({ length: 10_000 }, () => ({}));
+    const interpretation = interpretInfoPlist("/tmp/Info.plist", {
+      CFBundleDocumentTypes: documentTypes,
+    });
+    expect(infoPlistInterpretationSchema.parse(interpretation)).toEqual(
+      interpretation,
+    );
+    expect(interpretation.applied).toBe(false);
+    if (interpretation.applied) throw new Error("expected not applied");
+    expect(interpretation.reason).toContain("representation");
+    expect(interpretation.covered_key_families).toContain(
+      "CFBundleDocumentTypes",
+    );
+    expect(interpretation.limitations.length).toBeGreaterThan(0);
+    expect(documentTypes).toHaveLength(10_000);
+  });
+
+  it("accepts a decimal string NSTimeout while preserving its source value", () => {
+    const interpretation = interpretInfoPlist("/tmp/Info.plist", {
+      NSServices: [{ NSTimeout: "30000" }, { NSTimeout: "soon" }],
+    });
+    expect(infoPlistInterpretationSchema.parse(interpretation)).toEqual(
+      interpretation,
+    );
+    if (!interpretation.applied) throw new Error("expected applied");
+    const variant = familyVariant(
+      interpretation.entry_points.services,
+      "NSServices",
+    );
+    if (variant?.status !== "declared") throw new Error("expected declared");
+    expect(variant.declarations[0]!.timeout_ms).toMatchObject({
+      value: "30000",
+      source_path: "NSServices[0].NSTimeout",
+      defaulted: false,
+    });
+    expect(variant.declarations[1]).not.toHaveProperty("timeout_ms");
+    expect(variant.malformed).toEqual([
+      expect.objectContaining({
+        source_key: "NSTimeout",
+        source_path: "NSServices[1].NSTimeout",
+        raw_value: "soon",
+      }),
+    ]);
+  });
+
   it("interprets entry points, capabilities, defaults and documented value sets", () => {
     const value = {
       CFBundleURLTypes: [
