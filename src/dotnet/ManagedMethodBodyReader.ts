@@ -123,10 +123,9 @@ export const methodInstructions = (
   budget: ManagedDecodeBudget,
 ): {
   readonly instructions: readonly ParsedInstruction[];
-  readonly il: Buffer;
   readonly scanned: boolean;
 } => {
-  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
+  const none = { instructions: [], scanned: true };
   if (
     rva === 0 ||
     implementation.codeType !== "il" ||
@@ -148,7 +147,6 @@ export const methodInstructions = (
   );
   return {
     instructions: decoded.parsed,
-    il,
     scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
