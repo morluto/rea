@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../resources/index.js";
@@ -27,13 +27,6 @@ import { projectOfflineArtifactFailure } from "../providers/classifyProviderFail
 
 const OPERATION = "inspect_python_pyc";
 
-/**
- * Recovery for the caller-selected budgets that determine one parser limit.
- * A limit owned by one control is typed, with the requirement the parser
- * measured, so the shared refusal owner states whether raising it can help.
- * A product of several controls names each as a related parameter, since no
- * single range applies.
- */
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
   fields: readonly (keyof PythonPycLimits)[],
@@ -104,14 +97,13 @@ const failureFor = (
   );
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class PythonPycProvider implements PythonPycPort {
   readonly identity = PYTHON_PYC_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PYTHON_PYC_PROVIDER_IDENTITY,
       OPERATION,
     );

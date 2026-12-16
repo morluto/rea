@@ -7,7 +7,7 @@ import {
 import {
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -29,17 +29,12 @@ const invalidRange = (field: string, message: string): AnalysisInputError =>
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Portable ESP-IDF Non-Volatile Storage (NVS v1/v2) partition decoder. */
 export class EspNvsProvider implements EspNvsPort {
   readonly identity = ESP_NVS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      ESP_NVS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, ESP_NVS_PROVIDER, OPERATION);
   }
 
   inspect(input: EspNvsProviderInput, options?: ExecutionOptions) {

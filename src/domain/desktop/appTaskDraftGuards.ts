@@ -28,13 +28,10 @@ import { attributesOf } from "./compactValue.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
-/** Guards a file's draft offers, and how many one suggested check takes. */
 export const MAX_GUARDS = 4;
 export const MAX_GUARDS_PER_CHECK = 2;
-/** Like siblings a guard is sought on per list, nearest first, so a long list costs no more than a short one. */
 export const MAX_SIBLINGS_READ = 16;
 
-/** What guards read: a file's two ends, whether a check there is decided by name, and noise. */
 export interface GuardContext {
   readonly file: string;
   readonly ends: {
@@ -46,7 +43,6 @@ export interface GuardContext {
   readonly chars: number;
 }
 
-/** The guard at a sibling's pointer, when it holds the same value at both ends, by name, and is no noise. */
 const guardAt = (
   context: GuardContext,
   check: Suggestion,
@@ -70,7 +66,6 @@ const guardAt = (
     isXmlElement(after)
   ) {
     const attribute = textCheck ? check.text_attribute : undefined;
-    // A check comparing collapsed whitespace has guards that do too.
     const collapsed = textCheck && check.normalize_whitespace === true;
     const read = (element: JsonValue) => {
       const text = elementText(element, attribute);
@@ -111,19 +106,11 @@ const guardAt = (
     : undefined;
 };
 
-/** A like sibling of a checked member: its pointer by the selector it pairs by at both ends, and its element at the seed. */
 interface Sibling {
   readonly member: string;
   readonly element: Record<string, JsonValue>;
 }
 
-/**
- * How many of the attributes placing a member a sibling holds alike: those
- * its selector names it by and those naming its type, among those whose
- * values vary across the like members, as a spreadsheet cell shares its
- * `Row` or `Col` and its `ValueType` with the cells beside it in its row or
- * column, and nothing with a label in another row.
- */
 const sharing = (
   member: Record<string, JsonValue>,
   likes: readonly JsonValue[],
@@ -150,7 +137,6 @@ const sharing = (
       : 0;
 };
 
-/** The like siblings of the member a step goes through, those sharing most of its attributes (`sharing`) and then the nearest first, each paired by a selector, not by position or a renumbered id, and every like member at the seed. */
 const siblingsOf = (
   context: GuardContext,
   step: ReturnType<typeof listSteps>[number],
@@ -204,17 +190,14 @@ const siblingsOf = (
   };
 };
 
-/** The conditions a sibling's segment selects it by, `@` attributes and `>` children's text. */
 const conditionsOf = (member: string) =>
   selectorOf(unescapeJsonPointerToken(member)) ?? [];
 
-/** The attribute a path into a member reads, as `name` for `attributes/name`. */
 const attributeRead = (rest: readonly string[]) =>
   rest.length === 2 && rest[0] === "attributes"
     ? unescapeJsonPointerToken(rest[1] ?? "")
     : undefined;
 
-/** What a guard at a path into a sibling reads at the seed: an attribute's value, or an element's whole text, trimmed. */
 const readAt = (sibling: Sibling, rest: readonly string[]) => {
   const value =
     rest.length === 0
@@ -229,13 +212,6 @@ const readAt = (sibling: Sibling, rest: readonly string[]) => {
   ).trim();
 };
 
-/**
- * Whether a condition selects a sibling by what a guard reads, so the guard
- * proves only that such a member exists: the attribute it reads, as Tiled's
- * `[@name=Blacksmith Door]` for its `name`, or a value that is or holds the
- * text it reads, as Glade's `[>object=CancelTrueTrueTrue]` for a button's
- * `Cancel` label.
- */
 const selectsByRead = (
   condition: Condition,
   read: string | undefined,
@@ -248,7 +224,6 @@ const selectsByRead = (
       /\p{L}/u.test(text) &&
       condition.value.includes(text)));
 
-/** Whether a guard at a path into a sibling reads what the sibling is selected by (`selectsByRead`). */
 const readsSelector = (sibling: Sibling, rest: readonly string[]) => {
   const [read, text] = [attributeRead(rest), readAt(sibling, rest)];
   return conditionsOf(sibling.member).some((condition) =>
@@ -256,14 +231,6 @@ const readsSelector = (sibling: Sibling, rest: readonly string[]) => {
   );
 };
 
-/**
- * The sibling selected by another condition than what a guard reads
- * (`selectsByRead`), as Tiled's door by `[@id=2]` rather than the `name` the
- * guard checks, or Glade's Cancel button by `[>packing=TrueTrue0]` rather
- * than the child holding its label: an identifier, a name-like attribute,
- * then a child's text, naming the sibling alone at both ends; undefined
- * when none does.
- */
 const rekeyed = (
   context: GuardContext,
   step: ListStep,
@@ -305,7 +272,6 @@ const rekeyed = (
   return undefined;
 };
 
-/** Whether like members at the seed hold more than one value at a path into them, as Planner's `work` does and its shared `type="normal"` does not; each path read once. */
 const variesAmong = (all: readonly JsonValue[]) => {
   const known = new Map<string, boolean>();
   return (rest: readonly string[]): boolean => {
@@ -322,16 +288,6 @@ const variesAmong = (all: readonly JsonValue[]) => {
   };
 };
 
-/**
- * The path into a sibling a guard reads: the check's own field where like
- * members hold different values in it and the sibling's selector does not
- * name it; otherwise, as for a tag or a default every sibling shares, the
- * sibling's best ranked attribute that varies, one a user sets, as Planner's
- * `work`, and not one numbering the members in order, as MyPaint's `src`;
- * the check's own field when none does, unless the selector names it,
- * as a guard of the `name` it selects the sibling by proves only that such a
- * member exists.
- */
 const guardField = (
   sibling: Sibling,
   {
@@ -367,7 +323,6 @@ const guardField = (
   return own ? rest : undefined;
 };
 
-/** The guard a check gives on one like sibling: its field (`guardField`), with the sibling selected by another identifier where its selector names what the guard reads (`rekeyed`). */
 const siblingGuard = (
   context: GuardContext,
   check: Suggestion,
@@ -390,7 +345,6 @@ const siblingGuard = (
       : check.kind === "text_equals"
         ? step.rest
         : guardField(sibling, place, step.rest);
-  // A guard reading what its sibling is selected by says no more than that the member exists.
   return field === undefined || readsSelector(sibling, field)
     ? undefined
     : guardAt(context, check, [step.list, sibling.member, ...field].join("/"));
@@ -398,12 +352,6 @@ const siblingGuard = (
 
 type Step = ListStep;
 
-/**
- * A check's list steps in the order guards try them: innermost first, but
- * for a field, first the record it is a field of (`recordOfField`), so the
- * other components' labels guard a component's label rather than its other
- * fields.
- */
 const guardSteps = (context: GuardContext, pointer: string): Step[] => {
   const steps = listSteps(pointer);
   return steps.flatMap((step, index) => {
@@ -416,7 +364,6 @@ const guardSteps = (context: GuardContext, pointer: string): Step[] => {
   });
 };
 
-/** Up to two guards for one check: a field on the `MAX_SIBLINGS_READ` nearest like siblings of the innermost list it goes through that has any, a record's before its other fields (`guardSteps`), preferring one that varies among them, stopping once it has two. */
 const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
   if (check.kind !== "value_equals" && check.kind !== "text_equals") return [];
   for (const step of guardSteps(context, check.pointer)) {
@@ -434,15 +381,6 @@ const guardsFor = (context: GuardContext, check: Suggestion): Suggestion[] => {
   return [];
 };
 
-/**
- * Checks that the rest stays as it was, for an author to add by choice: a
- * field on up to two like siblings of the innermost list each suggested check
- * goes through, nearest first among the `MAX_SIBLINGS_READ` nearest, at its
- * seed value, which the end holds too: the
- * field the check reads where it varies among them, otherwise one that does;
- * never through a sibling paired by position or a renumbered id; at most
- * `MAX_GUARDS` a file, none at a suggested pointer, coordinates last.
- */
 export const draftGuards = (
   context: GuardContext,
   suggested: readonly Suggestion[],
@@ -450,12 +388,10 @@ export const draftGuards = (
   const taken = new Set(
     suggested.flatMap((check) => ("pointer" in check ? [check.pointer] : [])),
   );
-  // A coordinate an app may derive says less that the rest stayed than text does.
   const placed = (guard: Suggestion) =>
     "value" in guard && isCoordinates(guard.value) ? 1 : 0;
   const guards: Suggestion[] = [];
   for (const check of suggested) {
-    // Later checks' guards sort after these, so four that are no coordinate settle the file's.
     if (guards.filter((guard) => placed(guard) === 0).length >= MAX_GUARDS)
       break;
     for (const guard of guardsFor(context, check))

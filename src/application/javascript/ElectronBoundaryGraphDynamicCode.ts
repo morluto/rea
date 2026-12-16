@@ -5,48 +5,33 @@ import type {
   ElectronDynamicCodeSource,
 } from "../../domain/javascript/electronStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
-import {
-  javascriptAnalysisCoverage,
-  type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
-} from "./JavaScriptArtifactGraphContext.js";
+import type { JavaScriptArtifactGraphContext } from "./JavaScriptArtifactGraphContext.js";
 import { astObservationEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import {
   addElectronInferenceEdge,
   electronFindingSourceNode,
   electronObservationIdentity,
+  electronGraphFiles,
+  type ElectronFindingInput,
 } from "./ElectronBoundaryGraphContext.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
-
-interface DynamicCodeInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly value: ElectronDynamicCodeFinding;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
 
 const CACHED_DATA_COMPILATION_LIMITATION =
   "Source syntax declares or may supply cachedData to a V8 compilation API. Static analysis does not establish valid cache bytes, V8 acceptance, or execution; logic inside a possible cache remains unknown.";
 
-/**
- * Project `node:vm` compilations. A `cachedData` handoff becomes an explicit
- * unknown carrying the inventoried cache artifact, so a thin wrapper whose
- * preload logic lives in a bytecode cache is not read as an empty preload.
- */
 export const addElectronDynamicCodeBoundaries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
-  for (const analyzed of context.analysis.files) {
-    const { file, javascript } = analyzed;
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const value of javascript.electron.dynamic_code ?? [])
       addDynamicCodeSite({ context, file, value, coverage });
   }
 };
 
-const addDynamicCodeSite = (input: DynamicCodeInput): void => {
+const addDynamicCodeSite = (
+  input: ElectronFindingInput<ElectronDynamicCodeFinding>,
+): void => {
   const { context, file, value, coverage } = input;
   if (!isPossibleCachedDataCompilation(value)) return;
   const source = electronFindingSourceNode(context, file, value);
@@ -116,11 +101,6 @@ const addDynamicCodeSite = (input: DynamicCodeInput): void => {
   });
 };
 
-/**
- * The cache artifact the handoff names, when the path is inert syntax. The
- * cache often is not a file this analysis reads, so lookup uses the full
- * inventory map rather than the relevant-file projection.
- */
 const resolveCache = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,

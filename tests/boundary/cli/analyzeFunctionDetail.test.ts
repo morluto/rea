@@ -16,8 +16,6 @@ import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.
 import { ok } from "../../../src/domain/result.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// A complete analyze_function Evidence as runDirectAnalysis would return it:
-// subject-bound (so the summary view has an artifact) with a schema-valid dossier.
 const cannedCompleteEvidence = () =>
   createEvidence(
     { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
@@ -52,15 +50,17 @@ const harness = () => {
   )
     throw new Error("function command has no input schemas");
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    command.run({
-      args: argsSchema.parse({
-        path: "/fixtures/native.exe",
-        address: "main",
-      }),
-      options: optionsSchema.parse(options),
-      structuredOutput: false,
-      stdoutIsTerminal: false,
-    });
+    (
+      await command.run({
+        args: argsSchema.parse({
+          path: "/fixtures/native.exe",
+          address: "main",
+        }),
+        options: optionsSchema.parse(options),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+      })
+    ).value;
   return { runDirectAnalysis, invoke };
 };
 
@@ -115,7 +115,6 @@ it("summary delivery returns the compact view and writes a bundle inspect-analys
   );
   expect(out.evidence_bundle.bytes).toBeGreaterThan(0);
   expect((await stat(destination)).size).toBeGreaterThan(0);
-  // The saved bundle is the evidence-file source inspect-analysis-view reads back.
   const parentId = out.summary.normalized_result.parent_evidence_id;
   const page = await inspectAnalysisView({
     source: { kind: "evidence-file", path: destination, evidence_id: parentId },

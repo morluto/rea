@@ -43,9 +43,6 @@ static std::wstring localPath(std::wstring path) {
 }
 
 static Handle openComponent(const std::wstring& path, DWORD access, bool directory, DWORD sharing = FILE_SHARE_READ) {
-  // Attribute-only opens do not participate in Windows share-access checks.
-  // Directory guards need FILE_LIST_DIRECTORY to prevent replacement and
-  // in-place reparse conversion while descendant paths are being consumed.
   Handle handle(CreateFileW((L"\\\\?\\" + path).c_str(), access | FILE_READ_ATTRIBUTES | READ_CONTROL |
                            (directory ? FILE_LIST_DIRECTORY : 0),
                            sharing, nullptr, OPEN_EXISTING,
@@ -70,8 +67,6 @@ std::unique_ptr<File> openFile(const std::wstring& requested, DWORD access, bool
   result->requestedPath = requested;
   const auto& path = result->path;
   require(directory || path.size() > 3, "Target is not a regular file", requested, ERROR_DIRECTORY);
-  // The volume root cannot be replaced or deleted. Match the later root
-  // reopen's write sharing here so a root writer cannot block admission.
   result->handles.push_back(openComponent(path.substr(0, 3), 0, true,
                                           FILE_SHARE_READ | FILE_SHARE_WRITE));
   wchar_t filesystem[64]{};
@@ -214,7 +209,6 @@ void cleanupFailedRuntime(std::unique_ptr<Runtime>& owner, Failure& primary) {
   }
 }
 
-// Lookup relative to an already-owned directory; path is diagnostic only.
 static Handle openRelative(HANDLE parent, const std::wstring& name, DWORD access,
                            DWORD sharing, ULONG kind, const std::wstring& path) {
   require(!name.empty() && name.find_first_of(L"\\/:\"<>|?*") == std::wstring::npos && name.size() < 32768,
@@ -270,7 +264,6 @@ static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
                       (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)),
             "Private DACL contains unsupported rights or ACE type", path, ERROR_ACCESS_DENIED);
     PSID sid = const_cast<DWORD*>(&ace->SidStart);
-    // The process user can be SYSTEM. That one ACE meets both trustee checks.
     const bool isUser = EqualSid(sid, expected.userSid()) == TRUE;
     const bool isSystem = EqualSid(sid, expected.system.data()) == TRUE;
     if (const auto step = trustees.observeAce(isUser, isSystem); !step.ok)
@@ -281,9 +274,6 @@ static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
 }
 
 static std::unique_ptr<File> openPrivateBridgeDirectory(const std::wstring& path) {
-  // The retained runtime root handle carries DELETE authority for owned
-  // cleanup. Windows checks sharing in both directions, so this read-only
-  // inspection handle must share DELETE even though it requests no such right.
   auto directory = openFile(path, FILE_LIST_DIRECTORY, true,
                             FILE_SHARE_READ | FILE_SHARE_DELETE);
   verifyPrivate(directory->get(), path, true);
@@ -303,9 +293,6 @@ static Handle openPrivateBridgeDescriptor(HANDLE parent, const std::wstring& nam
   InitializeObjectAttributes(&attributes, &coordinate, OBJ_CASE_INSENSITIVE, parent, nullptr);
   IO_STATUS_BLOCK observation{};
   HANDLE raw = INVALID_HANDLE_VALUE;
-  // Immutable runtime files retain their original writer handle so later
-  // opens cannot acquire write or delete access. This read-only handle must
-  // share those granted rights for Windows' symmetric share check to pass.
   const auto status = NtCreateFile(&raw, GENERIC_READ | READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                                    &attributes, &observation, nullptr, FILE_ATTRIBUTE_NORMAL,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
@@ -344,6 +331,29 @@ static napi_value verifyCutterBridgeDirectory(napi_env env, const std::vector<na
   return result;
 }
 
+static napi_value configPathOwnerIsCurrentUser(napi_env env, const std::vector<napi_value>& args) {
+  require(args.size() == 1, "Config path ownership requires one path", L"",
+          ERROR_INVALID_PARAMETER);
+  const auto path = wide(env, args[0]);
+  Handle handle(CreateFileW((L"\\\\?\\" + localPath(path)).c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                            nullptr));
+  require(handle.valid(), "Open config path for ownership lookup failed", path);
+  Security expected;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR raw = nullptr;
+  const DWORD code = GetSecurityInfo(handle.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+                                     &owner, nullptr, nullptr, nullptr, &raw);
+  if (code != ERROR_SUCCESS) throw Failure("Read config path owner by handle failed", path, code);
+  const auto descriptor = std::unique_ptr<void, decltype(&LocalFree)>(raw, LocalFree);
+  require(owner != nullptr, "Config path owner is unavailable", path, ERROR_INVALID_DATA);
+  const bool owned = EqualSid(owner, expected.userSid()) == TRUE;
+  auto result = object(env);
+  set(env, result, "owned", boolean(env, owned));
+  return result;
+}
+
 static napi_value readCutterBridgeDescriptor(napi_env env, const std::vector<napi_value>& args) {
   require(args.size() == 3, "Cutter bridge descriptor read requires directory, name, and byte limit", L"",
           ERROR_INVALID_PARAMETER);
@@ -376,8 +386,6 @@ static napi_value readCutterBridgeDescriptor(napi_env env, const std::vector<nap
 
 void createRuntime(const std::wstring& parentPath, const std::wstring& prefix,
                    std::unique_ptr<Runtime>& owner) {
-  // A previous failed admission retains the original root handle. Retry that
-  // owner before allowing this environment to allocate another runtime.
   if (owner) { closeRuntime(*owner); owner.reset(); }
   std::unique_ptr<File> parent;
   try { parent = openFile(parentPath, 0, true); }
@@ -489,8 +497,6 @@ static void dispose(HANDLE handle, const std::wstring& path) {
   require(GetFileInformationByHandleEx(handle, FileBasicInfo, &info, sizeof(info)), "Read cleanup attributes failed", path);
   if ((info.FileAttributes & FILE_ATTRIBUTE_READONLY) != 0) {
     info.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
-    // Zero means "leave attributes unchanged" to FileBasicInfo. A file whose
-    // sole attribute was READONLY needs NORMAL to actually clear that marker.
     if (info.FileAttributes == 0) info.FileAttributes = FILE_ATTRIBUTE_NORMAL;
     require(SetFileInformationByHandle(handle, FileBasicInfo, &info, sizeof(info)), "Clear owned readonly attribute failed", path);
   }
@@ -515,9 +521,6 @@ static void parkUnresolved(Runtime& root, std::vector<Handle>& handles) noexcept
 }
 
 static void disposeSnapshot(Runtime& root, Handle& file, const std::wstring& path) {
-  // Snapshot readers do not share DELETE access. Release the writer only for
-  // failed-copy cleanup, with its parent pinned and its identity recorded.
-  // A failed close keeps this writer; opening a second handle would drop it.
   auto parent = runtimeDirectory(root, path.substr(0, path.find_last_of(L'\\')));
   FILE_ID_INFO expected{};
   require(GetFileInformationByHandleEx(file.get(), FileIdInfo, &expected, sizeof(expected)),
@@ -541,29 +544,16 @@ void closeRuntime(Runtime& root) {
   retryRetainedNativeHandles();
   if (root.closed) return;
   root.closing = true;
-  // Windows keeps the bearer descriptor and snapshot leases until this owner
-  // cleanup. POSIX removes its consumed descriptor earlier. Abrupt owner death
-  // closes process jobs but cannot run this walk, so private files can remain.
   for (auto& handle : root.unreleased)
     requireReleased(handle, "Close retained runtime handle failed", root.path);
   root.unreleased.clear();
-  // Writers share only FILE_SHARE_READ, which blocks a later delete open.
-  // Release them before the walk. A failed close stays on this owner and does
-  // not open a second delete handle.
   for (auto& handle : root.immutableFiles)
     requireReleased(handle, "Close retained runtime file failed", root.path);
   root.immutableFiles.clear();
-  // Once the root directory handle is released, another walk would duplicate
-  // an invalid handle and never reach surviving parents.
   if (!root.treeReleased) {
-  // Enumerate and open children through the retained directory handles. Paths
-  // below are diagnostic labels only: renames and ancestor junction replacement
-  // cannot redirect cleanup into an unrelated tree.
   struct Frame {
     Handle directory;
     std::wstring path;
-    // One NTFS/ReFS component is at most 255 UTF-16 units; 1 KiB fits a record
-    // without retaining a large batch at every directory depth.
     alignas(FILE_ID_BOTH_DIR_INFO) std::array<unsigned char, 1024> entries{};
     size_t offset = 0;
     bool buffered = false;
@@ -629,7 +619,6 @@ void closeRuntime(Runtime& root) {
       requireReleased(child, "Close runtime child handle failed", path);
     }
   }
-  // Failed walks retain the root's identity leases for a later cleanup retry.
   requireReleased(root.directory, "Close runtime root handle failed", root.path);
   root.treeReleased = true;
   }
@@ -722,8 +711,6 @@ static void completeSnapshot(napi_env env, napi_status status, void* pointer) {
     set(env, result, "source", identity(env, work->source->get(), work->source->requestedPath, work->source->filesystem));
     set(env, result, "snapshot", identity(env, work->destination.get(), work->path, work->root->filesystem));
     work->root->immutableFiles.push_back(std::move(work->destination));
-    // The digest is the byte outcome. Source handles that fail close stay on
-    // the runtime and are retried by runtime close; they do not erase the copy.
     if (work->source != nullptr) parkUnresolved(*work->root, work->source->handles);
     check(napi_resolve_deferred(env, work->deferred, result));
   } catch (const Failure& failure) {
@@ -744,8 +731,6 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
   auto work = std::make_unique<SnapshotWork>(env, root);
   work->source = openFile(sourcePath);
   work->path = relativePath(root, relative);
-  // Retain the write lease with read-only sharing, but omit DELETE authority:
-  // Java's RandomAccessFile reader shares read/write, not delete access.
   work->destination = createPrivateFile(root, relative, GENERIC_WRITE | GENERIC_READ | READ_CONTROL);
   const auto label = string(env, std::string("REA admitted Windows snapshot"));
   napi_value promise;
@@ -768,6 +753,7 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
                           const std::vector<napi_value>& args, RuntimeContext& context) {
   if (operation == L"cutter_bridge_verify_directory") return verifyCutterBridgeDirectory(env, args);
+  if (operation == L"config_path_owner_is_current_user") return configPathOwnerIsCurrentUser(env, args);
   if (operation == L"cutter_bridge_read_descriptor") return readCutterBridgeDescriptor(env, args);
   const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" ? 1
                       : operation == L"runtime_create" || operation == L"runtime_mkdir" || operation == L"runtime_open" ? 2 : 3;
@@ -781,8 +767,6 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
   if (operation == L"close") {
     retryRetainedNativeHandles();
     auto& file = static_cast<File&>(resource(env, args[0], Kind::File));
-    // Leave a failed handle on this File. The private runtime keeps that
-    // wrapper and retries this close before runtime_close.
     for (auto& handle : file.handles)
       requireReleased(handle, "Close admitted file handle failed", file.path);
     file.handles.clear();
@@ -826,8 +810,6 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
   require(!root.closing || operation == L"runtime_close", "Runtime cleanup is pending", root.path, ERROR_BUSY);
   if (operation == L"runtime_snapshot_cancel") { root.snapshotCancelled.store(true); return null(env); }
   require(!root.snapshotPending, "Runtime snapshot is still pending", root.path, ERROR_BUSY);
-  // Reject overlapping operations before snapshot() resets cancellation. The
-  // one accepted worker and WindowsPrivateRuntime retain the same root lease.
   if (operation == L"runtime_close") { closeRuntime(root); return null(env); }
   if (operation == L"runtime_mkdir") { directory(root, wide(env, args[1])); return null(env); }
   if (operation == L"runtime_open") {
@@ -835,10 +817,6 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
     auto file = runtimeDirectory(root, path.substr(0, path.find_last_of(L'\\')));
     file->path = path;
     file->requestedPath = path;
-    // Retained output handles have write and DELETE access, so this read open
-    // must share both to pass Windows' symmetric share check. Those retained
-    // handles still omit FILE_SHARE_WRITE and FILE_SHARE_DELETE, blocking
-    // competing writes and delete opens.
     auto child = openRelative(file->get(), path.substr(path.find_last_of(L'\\') + 1),
                               GENERIC_READ | FILE_READ_ATTRIBUTES | READ_CONTROL,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -863,12 +841,8 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
     writeBytes(file.get(), bytes, static_cast<DWORD>(length), root.path);
     require(FlushFileBuffers(file.get()), "Flush private runtime file failed", root.path);
     if (operation == L"runtime_write") {
-      // Retain the write lease with FILE_SHARE_READ only so later opens cannot
-      // acquire write or delete access until runtime_close releases it.
       root.immutableFiles.push_back(std::move(file));
     } else {
-      // Close without retaining. Per-job path deletion (and child readFile) can
-      // proceed while the private DACL still protects the staged bytes.
       try {
         requireReleased(file, "Close transient runtime file failed", root.path);
       } catch (...) {
@@ -884,4 +858,4 @@ napi_value filesystemCall(napi_env env, const std::wstring& operation,
   throw Failure("Unknown native filesystem operation", L"", ERROR_INVALID_PARAMETER);
 }
 
-} // namespace rea
+}

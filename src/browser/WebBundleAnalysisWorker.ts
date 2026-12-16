@@ -76,6 +76,7 @@ import {
 } from "../domain/runtimeControlUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
+import { darwinOwnershipPrerequisite } from "../providers/ownedProcessAvailability.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import {
@@ -99,11 +100,6 @@ import {
 
 const OPERATION = "analyze_web_bundle";
 
-/**
- * A worker resource refusal. The member-mutation allowance is deterministic
- * for the same script and names its setting; any other refusal is measured
- * memory exhaustion.
- */
 const webBundleResourceFailure = (
   frame: Extract<WebBundleWorkerMessage, { readonly kind: "failure" }>,
   job: WebBundleActiveJob,
@@ -142,7 +138,6 @@ const scriptTimeout = (
     ...webBundleScriptTimeoutRecovery(timeoutMs),
   });
 const MIB = 1024 * 1024;
-/** Source/result buffers, decoded strings, parsed objects and validation copies. */
 const RESULT_EXPANSION = 16;
 
 type WebBundleResultDescriptor = Extract<
@@ -168,7 +163,6 @@ type WebBundleObservedFailure =
       readonly signal: NodeJS.Signals | null;
       readonly memoryLimitReached: boolean;
       readonly heapExhaustion: boolean;
-      /** The runtime's own report, kept once the supervisor observed it. */
       readonly exhaustion?: RuntimeExhaustion;
     };
 
@@ -184,7 +178,6 @@ export interface WebBundleScriptAnalysisFailure {
   readonly continuation?: "result_capacity_exhausted";
 }
 
-/** Sequential inert-source analysis; only bounded completed facts cross into the host. */
 export class WebBundleAnalysisWorker {
   readonly #runtime: OwnedWorkerRuntime;
   readonly #files = new ArtifactResourceScope();
@@ -205,7 +198,6 @@ export class WebBundleAnalysisWorker {
     if (this.#activeDeadline?.interruption !== undefined) return;
     if (this.#protocolFailure !== undefined) return;
     try {
-      // Refuse the chunk before appending it to any retained control text.
       if (
         Buffer.byteLength(chunk) + this.#lines.pendingBytes >
         WEB_BUNDLE_WORKER_LIMITS.protocolBytes
@@ -263,8 +255,6 @@ export class WebBundleAnalysisWorker {
       supervisorOptions: {
         captureStdout: false,
         maxDiagnosticBytes: 256 * 1024,
-        // V8's heap report is observed as output streams, so a retention
-        // budget or a stack trace that overflowed it cannot hide it.
         runtime: "v8",
         onDiagnostic: (event) => {
           if (this.#activeDeadline?.interruption !== undefined) return;
@@ -285,7 +275,6 @@ export class WebBundleAnalysisWorker {
                   : { exhaustion: event.snapshot.runtimeExhaustion }),
               });
             }
-            // Recheck the buffer and wait for any final frames on the open pipes.
             this.#frameSignal.wake("frame");
           } else if (event.type === "output-close") {
             if (
@@ -455,7 +444,6 @@ export class WebBundleAnalysisWorker {
         );
       const descriptor = response.result;
       resultDescriptor = descriptor;
-      // Reserve expansion before reading bytes, decoding JSON or schema validation.
       if (
         descriptor.bytes > resultBudget ||
         descriptor.bytes * RESULT_EXPANSION + 64 * MIB >
@@ -488,7 +476,6 @@ export class WebBundleAnalysisWorker {
         script,
         memberMutationAllowance,
       );
-      // The descriptor was admitted against this remainder before the read.
       this.#retainedResult.charge(descriptor.bytes, () =>
         invariantViolation("Admitted web analysis result no longer fits"),
       );
@@ -505,7 +492,6 @@ export class WebBundleAnalysisWorker {
             script,
             memberMutationAllowance,
           );
-          // Retain the completed facts only when they fit what remains.
           if (this.#retainedResult.tryCharge(resultDescriptor.bytes))
             completed = validated;
         } catch {
@@ -522,8 +508,6 @@ export class WebBundleAnalysisWorker {
         artifactPrimary.cause.reason === "cancelled"
           ? { reason: artifactFileCancellationCause(artifactPrimary.cause) }
           : undefined);
-      // File outcomes own their cancellation facts. A later signal cannot
-      // replace a rejected physical read/write that survived descriptor close.
       const interruptionApplies =
         !artifactFailure || cancellationCause !== undefined;
       const interrupted =
@@ -651,7 +635,6 @@ export class WebBundleAnalysisWorker {
         failure.reportedLimits,
         failure.kind === "host-capacity"
           ? {
-              // Measured host memory, not a selected REA budget.
               measuredExhaustion: true,
               remediationAction: failure.remediationAction,
             }
@@ -718,7 +701,7 @@ export class WebBundleAnalysisWorker {
             : new AnalysisOutputError(
                 OPERATION,
                 "Process ownership inspection or worker startup failed",
-                { cause },
+                { cause, ...darwinOwnershipPrerequisite(cause)?.details },
               );
     return retainProcessInspectionCleanup(
       cause,
@@ -898,6 +881,7 @@ export class WebBundleAnalysisWorker {
               this.heapMb,
             ),
           });
+          const heapLimit = webBundleHeapLimit(exhaustion);
           return new AnalysisResourceConstraintError(
             OPERATION,
             "memory",
@@ -910,7 +894,12 @@ export class WebBundleAnalysisWorker {
             },
             {
               capturedOutput,
-              limit: webBundleHeapLimit(exhaustion),
+              ...(heapLimit !== undefined
+                ? { limit: heapLimit }
+                : {
+                    remediationAction:
+                      webBundleHeapExhaustedRemediation(exhaustion),
+                  }),
               ...(failure.exhaustion === undefined
                 ? {}
                 : {
@@ -920,7 +909,6 @@ export class WebBundleAnalysisWorker {
                       ),
                     },
                   }),
-              remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
             },
           );
         }
@@ -983,7 +971,6 @@ export class WebBundleAnalysisWorker {
         OPERATION,
         "Web analyzer returned an unavailable result without partial facts",
       );
-    // The refusal and its recovery come from the allowance this host sent.
     return {
       status: "unavailable",
       script_key: facts.script_key,
@@ -1043,7 +1030,6 @@ export class WebBundleAnalysisWorker {
   }
 }
 
-/** Web-analyzer workers and their runtimes retained by one host. */
 export class WebBundleWorkerCleanup {
   readonly runtimes: WorkerCleanupRegistry;
 
@@ -1056,7 +1042,6 @@ export class WebBundleWorkerCleanup {
   }
 }
 
-/** Workers constructed without a host. Their runtimes stay on the process registry. */
 export const processWebBundleCleanup = new WebBundleWorkerCleanup(
   processWorkerCleanup,
 );

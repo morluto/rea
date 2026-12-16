@@ -1,7 +1,7 @@
 import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "./ProtobufDescriptorsProviderIdentity.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -74,14 +74,13 @@ const failureFor = (
   );
 };
 
-/** Descriptor recovery over one bounded, identity-checked managed assembly. */
 export class ProtobufDescriptorsProvider implements ProtobufDescriptorsPort {
   readonly identity = PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY,
       OPERATION,
     );

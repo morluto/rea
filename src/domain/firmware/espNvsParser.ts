@@ -1,3 +1,4 @@
+import { hex32Literal as hex32 } from "../hex32Literal.js";
 import { setImmediate } from "node:timers/promises";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader, readUint32At } from "../binaryContainer.js";
@@ -31,9 +32,6 @@ import {
 } from "./espNvsItemDecoder.js";
 import { reassembleNvsV2Blobs } from "./espNvsBlobReassembly.js";
 
-const hex32 = (value: number): string => `0x${(value >>> 0).toString(16)}`;
-
-/** ESP-IDF `Page::PageState` values; see `nvs_constants.h`. */
 const PAGE_STATES: ReadonlyMap<number, EspNvsPageState> = new Map([
   [0xffff_ffff, "empty"],
   [0xffff_fffe, "active"],
@@ -43,14 +41,12 @@ const PAGE_STATES: ReadonlyMap<number, EspNvsPageState> = new Map([
   [0x0000_0000, "invalid"],
 ]);
 
-/** Page states whose entries ESP-IDF reads. */
 const READABLE_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
   "active",
   "full",
   "freeing",
 ]);
 
-/** Initialized ESP-IDF page states whose 32-byte header carries version and CRC32. */
 const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
   "active",
   "full",
@@ -61,11 +57,6 @@ const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
 const PAGES_PER_YIELD = 16;
 
-/**
- * Whether `prefix` begins a standalone 4096-byte-multiple ESP-IDF v1/v2 NVS
- * partition: an initialized page state, v1/v2 format byte (`0xff`/`0xfe`),
- * ESP-IDF's 19 `0xff` reserved header bytes, and a matching header CRC32.
- */
 export const hasEspNvsHeader = (
   prefix: Uint8Array,
   fileSize: number,
@@ -129,7 +120,6 @@ const undecodedReason = (
   return "its state is not an ESP-IDF page state";
 };
 
-/** Decode the written entries of a page whose header and state ESP-IDF reads. */
 const walkPageEntries = (
   page: {
     readonly pageBytes: Buffer;
@@ -272,8 +262,6 @@ const decodeSinglePage = (
         acc,
       )
     : { inconsistentItems: 0, consistentItems: 0 };
-  // NVS encryption (XTS-AES) leaves the page header and entry-state bitmap in
-  // plaintext and encrypts each 32-byte entry, so every item header fails.
   if (inconsistentItems > 0 && consistentItems === 0)
     recordAnomaly(
       acc,
@@ -299,19 +287,11 @@ const decodeSinglePage = (
   });
 };
 
-/** The type class under which ESP-IDF looks an item up; both blob forms share one. */
 const lookupClass = (entry: PendingNvsEntry): string =>
   entry.data_type === "blob_v1" || entry.data_type === "blob_v2"
     ? "blob"
     : String(entry.raw_type_code);
 
-/**
- * Mark every copy of a namespace, key and type older than its newest copy.
- * A rewrite writes the new item before erasing the old one, and a page move
- * copies items before the freeing page is erased, so an interruption leaves
- * both. The newest copy has the higher page sequence number, or the later
- * slot on the same page. Orphan blob chunks are not lookup targets.
- */
 const markSuperseded = (
   entries: PendingNvsEntry[],
   seqByPage: ReadonlyMap<number, number>,
@@ -370,7 +350,6 @@ export interface ParseEspNvsOptions {
   readonly onCheckpoint?: (() => void) | undefined;
 }
 
-/** Decode a complete ESP-IDF v1/v2 Non-Volatile Storage partition slice. */
 export const parseEspNvsPartition = async (
   options: ParseEspNvsOptions,
 ): Promise<

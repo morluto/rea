@@ -59,7 +59,6 @@ const requestFor = <
     fields: fieldsOf(fields),
   });
 
-/** Filters precede paging; omitted fields preserve the existing full rows. */
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -78,8 +77,6 @@ export const managedMembersViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-// Filtered/projected rows always carry this coordinate. Historical unfiltered
-// pages keep their original full-row shape without it.
 const sourceIndex = { source_index: z.int().nonnegative().exactOptional() };
 const rowsOf = <C extends string, S extends z.ZodObject>(
   collection: C,
@@ -136,7 +133,6 @@ export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
 
 const nullableCount = z.int().nonnegative().nullable();
 
-/** Keep identity, selection and coverage; member collections remain retained. */
 export const managedMemberSummarySchema = z.strictObject({
   signature_resolution: member.signature_resolution,
   nesting_read: member.nesting_read,

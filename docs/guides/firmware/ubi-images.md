@@ -53,6 +53,8 @@ PEBs are mapped to a LEB, free (an EC header with an erased VID area), erased
 number of stale LEB copies. A PEB whose EC or VID header has a bad magic,
 version or CRC, or whose VID header declares sizes that do not fit a LEB, is
 counted in `corrupt_peb_count`, skipped and named in the limitations. When
+any PEB is corrupt, inventory and extraction coverage are unknown. Complete
+volumes remain available. When
 only the VID header is corrupt, the valid EC header still counts toward the
 erase counter range and the `image_seq` agreement check.
 

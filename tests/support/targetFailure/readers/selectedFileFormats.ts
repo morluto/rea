@@ -5,9 +5,9 @@ import {
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { peCertificateFixture } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
+import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** An ELF magic with nothing after it: every ELF-reading owner refuses it. */
 const truncatedElfHeader: TargetFailureCase = {
   name: "elf-magic-only",
   kind: "malformed",
@@ -15,7 +15,35 @@ const truncatedElfHeader: TargetFailureCase = {
   identity: true,
 };
 
-/** A managed PE whose first section's raw data starts past the end of the file. */
+const truncatedMzHeader: TargetFailureCase = {
+  name: "mz-magic-only",
+  kind: "malformed",
+  bytes: () => Buffer.from("MZ"),
+  identity: true,
+};
+
+const foreignElfHeader: TargetFailureCase = {
+  ...truncatedElfHeader,
+  kind: "unrecognized",
+};
+
+const machoObject: TargetFailureCase = {
+  name: "arm64-macho-object",
+  kind: "unrecognized",
+  bytes: () =>
+    Buffer.from(
+      "z/rt/gwAAAEAAAAAAQAAAAQAAAAYAQAAAAAAAAAAAAAZAAAAmAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+        "AAAAAAAAAAgAAAAAAAAAOAEAAAAAAAAIAAAAAAAAAAcAAAAHAAAAAQAAAAAAAABfX3RleHQAAAAA" +
+        "AAAAAAAAX19URVhUAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAA4AQAAAAAAAAAAAAAAAAAAAAQA" +
+        "gAAAAAAAAAAAAAAAADIAAAAYAAAAAQAAAAAACwAAAAAAAAAAAAIAAAAYAAAAQAEAAAIAAABgAQAA" +
+        "EAAAAAsAAABQAAAAAAAAAAEAAAABAAAAAQAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAWAUsADX9YJAAAADgEAAAAAAAAAAAAAAQAAAA8B" +
+        "AAAAAAAAAAAAAABfYW5zd2VyAGx0bXAwAAA=",
+      "base64",
+    ),
+  identity: true,
+};
+
 const managedSectionPastEof = (): Buffer => {
   const bytes = buildManagedPeFixture();
   const pe = bytes.readUInt32LE(0x3c);
@@ -32,7 +60,6 @@ const universalMachoBytes = (): Buffer => {
   return Buffer.from(fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]));
 };
 
-/** A universal Mach-O whose first declared slice runs into the second. */
 const overlappingUniversalMacho = (): Buffer => {
   const bytes = universalMachoBytes();
   const first = bytes.readUInt32BE(8 + 8);
@@ -41,11 +68,9 @@ const overlappingUniversalMacho = (): Buffer => {
   return bytes;
 };
 
-/** A universal Mach-O cut off inside its FAT table: 20 of its 48 table bytes. */
 const truncatedUniversalMacho = (): Buffer =>
   universalMachoBytes().subarray(0, 20);
 
-/** A PE image whose first WIN_CERTIFICATE declares less than its own header. */
 const shortCertificateHeader = (): Buffer => {
   const bytes = peCertificateFixture();
   bytes.writeUInt32LE(4, bytes.readUInt32LE(0x98 + 96 + 4 * 8));
@@ -80,25 +105,55 @@ const overlappingSlices: TargetFailureCase = {
   identity: true,
 };
 
-/**
- * Selected-file readers whose format owner raises its parse failure once.
- * The selected file's bytes are at fault, not the request.
- */
 export default targetFailureReaders([
   ...[
     "inspect_python_pyc",
+    "inspect_devicetree",
+    "inspect_native_exports",
+    "inspect_binary_hardening",
+  ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+  ...[
     "inspect_elf_notes",
     "inspect_elf_dependencies",
     "inspect_elf_debug_link",
     "inspect_elf_unwind_ranges",
-    "inspect_devicetree",
-    "inspect_pe_imports",
     "inspect_kernel_module",
+  ].map((operation) => ({
+    operation,
+    cases: [truncatedElfHeader, machoObject],
+  })),
+  {
+    operation: "inspect_elf_unwind_ranges",
+    cases: [
+      {
+        ...machoObject,
+        name: "mach-o-magic-only",
+        bytes: () => machoObject.bytes().subarray(0, 4),
+      },
+    ],
+  },
+  {
+    operation: "inspect_elf_dependencies",
+    cases: [
+      {
+        name: "pe32-plus",
+        kind: "unrecognized",
+        bytes: () => peImportImage({ bits: 64 }),
+        facts: { format: "native-binary" },
+        identity: true,
+      },
+    ],
+  },
+  ...[
+    "inspect_pe_imports",
     "inspect_pe_load_config",
     "inspect_pe_resources",
-    "inspect_native_exports",
-    "inspect_binary_hardening",
-  ].map((operation) => ({ operation, cases: [truncatedElfHeader] })),
+    "inspect_pe_overlay",
+    "inspect_pe_unwind_ranges",
+  ].map((operation) => ({
+    operation,
+    cases: [truncatedMzHeader, foreignElfHeader, machoObject],
+  })),
   ...[
     "inspect_go_binary",
     "inspect_rust_binary",
@@ -116,7 +171,6 @@ export default targetFailureReaders([
     cases: [
       truncatedElfHeader,
       {
-        // The JSON body ends inside its declared report object.
         name: "ips-truncated-body",
         kind: "malformed",
         bytes: () => appleIpsBytes({ truncateBody: true }),
@@ -140,7 +194,9 @@ export default targetFailureReaders([
   {
     operation: "inspect_pe_certificates",
     cases: [
-      truncatedElfHeader,
+      truncatedMzHeader,
+      foreignElfHeader,
+      machoObject,
       {
         name: "short-certificate-header",
         kind: "malformed",

@@ -18,7 +18,7 @@ import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmi
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   ArtifactResourceScope,
-  closeArtifactResources,
+  closeArtifactScope,
   type StableArtifactFileSystem,
 } from "../../resources/index.js";
 import { inspectLiteralPools } from "./literalPoolInspection.js";
@@ -27,7 +27,6 @@ import { inspectSplitImmediate } from "./splitImmediateInspection.js";
 
 const FORMAT = "firmware-mmio";
 
-/** Portable literal-pool and split-immediate firmware MMIO disassembler over one regular file. */
 export class FirmwareMmioProvider implements FirmwareMmioPort {
   readonly identity = FIRMWARE_MMIO_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -38,8 +37,8 @@ export class FirmwareMmioProvider implements FirmwareMmioPort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_MMIO_PROVIDER,
       OPERATION,
     );

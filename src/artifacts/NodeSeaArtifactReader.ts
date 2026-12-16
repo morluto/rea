@@ -30,6 +30,7 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const SNAPSHOT_PATH = "__node_sea__/snapshot";
 const CODE_CACHE_PATH = "__node_sea__/code-cache";
@@ -37,7 +38,6 @@ const ASSET_FALLBACK_PREFIX = "__node_sea__/assets/";
 
 type NodeSeaRole = "main-script" | "snapshot" | "code-cache" | "asset";
 
-/** Read a Node.js SEA blob out of a Mach-O, ELF, or PE carrier without running it. */
 export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetadata> {
   override readonly format = "node-sea" as const;
   #admission: NodeSeaAdmission | undefined;
@@ -48,14 +48,9 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     private readonly limits: NodeSeaReaderLimits = DEFAULT_NODE_SEA_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Node SEA",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#admission = admission;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Node SEA", source);
+    this.#admission = format;
   }
 
   override formatMetadata(): NodeSeaMetadata | undefined {
@@ -65,13 +60,11 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     }));
   }
 
-  /** Also drop the admitted decode, which only a completed preparation releases. */
   override async close(): Promise<void> {
     await super.close();
     this.#admission = undefined;
   }
 
-  /** Reuse only the decode admitted under this accepted policy. */
   async #readBlob(
     source: StableRegularFileDescriptor,
     signal?: AbortSignal,

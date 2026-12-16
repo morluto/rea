@@ -20,7 +20,6 @@ import {
 import { RegularFileOperationCancelled } from "../../filesystem/RegularFile.js";
 import { FileReadCancelled } from "../../filesystem/readFileHandleChunks.js";
 
-/** The capture's existing scope retains exact leases without admitting work. */
 export interface ProcessCaptureCleanupRetainer {
   retain(lease: AnalysisCleanupLease): void;
 }
@@ -29,7 +28,6 @@ type Cancellation = { readonly reason: unknown };
 
 type CloseRetention = RegularFileCleanupFailure["retention"];
 
-/** One physical read outcome plus any exact descriptor owners still unresolved. */
 export class ProcessCaptureReadFailure<
   Value = unknown,
 > extends ProcessCaptureError {
@@ -39,7 +37,6 @@ export class ProcessCaptureReadFailure<
   readonly cleanupCause: unknown;
   readonly operationFailure: OwnedRegularFileOperationFailure | undefined;
   readonly retention: CloseRetention;
-  /** An observed abort is independent of whether cancellation caused the read failure. */
   readonly cancellation: Cancellation | undefined;
 
   constructor(options: {
@@ -146,7 +143,6 @@ const operationCancellation = (cause: unknown): Cancellation | undefined => {
   return undefined;
 };
 
-/** Keep an admitted file descriptor, its operation result, and close owner together. */
 export const withProcessCaptureFile = async <Value>(
   path: string,
   handle: FileHandle,
@@ -197,7 +193,6 @@ export const withProcessCaptureFile = async <Value>(
   }
 };
 
-/** Read and close an explicit directory without losing completed entries on close failure. */
 export const withProcessCaptureDirectory = async <Value>(
   path: string,
   directory: Dir,

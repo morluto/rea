@@ -13,7 +13,7 @@ import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { nativeCallGraphSchema } from "../../../src/domain/native/nativeCallGraph.js";
-import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/native/nativeObservation.js";
+import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/native/nativeOperations.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
@@ -193,13 +193,10 @@ it("follows native overflow continuations through MCP without repeating provider
     },
     close: async () => ok(null),
   }));
-  // Exercise the real delivery/SDK path with a small injected response budget.
   const server = createServer(
     { kind: "session", session },
     { delivery: createToolResultDelivery(32 * 1024) },
   );
-  // Each observation asks for complete Evidence, which overflows the 32 KiB
-  // transport and returns a paging continuation.
   const client = applyCompleteEvidenceByDefault(
     new Client(
       {

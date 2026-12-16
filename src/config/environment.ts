@@ -127,7 +127,6 @@ const environmentSchema = z.object({
   REA_REFERENCE_SECRET_PATTERNS_JSON: z.string().default("[]"),
 });
 
-/** Copy producer-owned update facts from a Zod issue without inventing them. */
 const configurationSettingFromIssue = (issue: {
   readonly path: readonly PropertyKey[];
   readonly message: string;
@@ -152,7 +151,6 @@ const configurationSettingFromIssue = (issue: {
   };
 };
 
-/** Parse the JEB-only timeout at its isolated provider-composition boundary. */
 export const parseJebMcpTimeoutMs = (
   value: string | undefined,
 ): Result<number | undefined, ConfigurationError> => {
@@ -181,16 +179,10 @@ export type Environment = Omit<
   readonly referenceSecretPatterns: readonly string[];
 };
 
-/** Check OS environment representability before semantic parsing or diagnostics.
- * Rejected values must never reach a child-process error message. */
 export const validateEnvironmentEntries = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),
 ): Result<null, ConfigurationError> => {
-  // Unknown client-specific entries are preserved by registration owners and
-  // still cross the child-process boundary. Check names and byte admission before
-  // the known-setting schema strips them; never include rejected values.
-  // Cordis expression values stay unknown, but their literal names are known.
   const keys = new Set([...Object.keys(environment), ...unresolvedSettings]);
   const invalidEntries = [...keys]
     .filter(
@@ -214,22 +206,17 @@ export const validateEnvironmentEntries = (
   return ok(null);
 };
 
-/** Parse individual settings before layered registration fragments are merged. */
 export const parseEnvironmentValues = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),
 ): Result<Environment, ConfigurationError> => {
   const entries = validateEnvironmentEntries(environment, unresolvedSettings);
   if (!entries.ok) return entries;
-  // An expression has no known runtime value to validate or default. Its
-  // original text was checked for invalid bytes above and remains with its owner.
   const literals = Object.fromEntries(
     Object.entries(environment).filter(([key]) => !unresolvedSettings.has(key)),
   );
   const parsed = environmentSchema.safeParse(literals);
   if (!parsed.success) {
-    // Zod messages name the constraint, never the rejected value.
-    // A producer may attach update_mode and pending_restart on a custom issue.
     const settings = parsed.error.issues.map((issue) =>
       configurationSettingFromIssue(issue),
     );
@@ -259,10 +246,8 @@ export const parseEnvironmentValues = (
   });
 };
 
-/** Validate complete runtime semantics without probing the host or persisting defaults. */
 export const parseEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
-  // Registration expressions are not evaluated; their absence is not proven.
   unresolvedSettings: ReadonlySet<string> = new Set(),
 ): Result<Environment, ConfigurationError> => {
   const parsed = parseEnvironmentValues(environment, unresolvedSettings);
@@ -319,7 +304,6 @@ export const parseEnvironment = (
         })),
       }),
     );
-  // Ghidra's analyzeHeadless accepts -cspec only together with -processor.
   if (
     env.REA_GHIDRA_COMPILER_SPEC_ID !== undefined &&
     env.REA_GHIDRA_LANGUAGE_ID === undefined &&

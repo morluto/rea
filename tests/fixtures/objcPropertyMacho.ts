@@ -1,8 +1,3 @@
-/**
- * arm64 Mach-O with one Objective-C class, `Fixture`, whose two properties
- * `first` and `second` share one attribute string. The first name may be
- * replaced and the second name pointer may target an unmapped offset.
- */
 export const machoWithPropertyAttributes = (
   attributes: string,
   {

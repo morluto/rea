@@ -19,20 +19,16 @@ import {
   NODE_MAX_STRING_LENGTH,
 } from "./toolResultEncoding.js";
 
-/** Resource template name, as `resources/templates/list` reports it. */
 export const RETAINED_EVIDENCE_RESOURCE = "retained-evidence";
 
 const URI_PREFIX = "rea://evidence/";
 const MIME_TYPE = "application/json";
 
-/** The resource URI of one retained Evidence record. */
 export const retainedEvidenceUri = (evidenceId: string): string =>
   `${URI_PREFIX}${encodeURIComponent(evidenceId)}`;
 
-/** Wire bytes of the read result around the record's escaped JSON text. */
 const READ_ENVELOPE_BYTES = 1_024;
 
-/** The exact-JSON cursor that pages the same record within any budget. */
 const pagingCall = (evidenceId: string) => ({
   operation: RETAINED_SUMMARY_VIEW_TOOL,
   arguments: {
@@ -42,16 +38,6 @@ const pagingCall = (evidenceId: string) => ({
   },
 });
 
-/**
- * Whether one read of the record fits this connection: its JSON text,
- * escaped inside the read result with the result's envelope, within
- * `budgetBytes` of UTF-8 and within REA's single-string limit. The read and
- * the link offer share this check, so a linked record never refuses its
- * read. Measures part by part and stops at the first bound it crosses,
- * optionally collecting admitted chunks for delivery. Returns undefined when
- * the read fits, else the bound it crossed; a part that crosses both names
- * the string limit, which no response budget raises.
- */
 const measureRetainedEvidenceRead = (
   evidence: Evidence,
   budgetBytes: number,
@@ -61,8 +47,6 @@ const measureRetainedEvidenceRead = (
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
   for (const part of jsonParts(evidence)) {
-    // Each part escaped on its own, less its quotes; a surrogate pair split
-    // across two parts is overcounted, never undercounted.
     bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
     codeUnits += jsonStringCodeUnits(part) - 2;
     if (codeUnits > stringLimit) return "string-length";
@@ -72,7 +56,6 @@ const measureRetainedEvidenceRead = (
   return undefined;
 };
 
-/** Test whether a resource link can promise a complete read. */
 export const retainedEvidenceReadFits = (
   evidence: Evidence,
   budgetBytes: number,
@@ -80,14 +63,6 @@ export const retainedEvidenceReadFits = (
 ): boolean =>
   measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit) === undefined;
 
-/**
- * Read one retained record as its exact JSON text: byte-identical to the
- * record that `evidence-json` pages, in one read. A record whose read would
- * exceed this connection's response budget or REA's single-string limit is
- * refused with the cursor that pages it, naming the bound it crossed. An ID
- * this session does not retain (never retained, from another session, or
- * cleared by a reset) is not found.
- */
 export const readRetainedEvidenceResource = (
   uri: URL,
   evidenceId: string,
@@ -128,11 +103,6 @@ export const readRetainedEvidenceResource = (
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 
-/**
- * Serve `rea://evidence/{evidence_id}`. The template is advertised by
- * `resources/templates/list`; retained records are not enumerated by
- * `resources/list`, since tool results link the ones they replace.
- */
 export const registerRetainedEvidenceResource = (
   server: McpServer,
   read: () => {
@@ -162,13 +132,6 @@ export const registerRetainedEvidenceResource = (
   );
 };
 
-/**
- * The link to a retained complete record a summary replaced. `size` is the
- * record's exact UTF-8 JSON bytes. Offer the link only when one read fits.
- * The name is a fixed label: Claude Code renders a link to the model as
- * `[Resource link: <name>] <uri>`, and the URI already carries the ID, whose
- * digest would cost about 40 more tokens per result.
- */
 export const retainedEvidenceLink = (
   evidence: Evidence,
   completeBytes: number,

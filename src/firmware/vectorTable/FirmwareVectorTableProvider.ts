@@ -8,7 +8,7 @@ import {
 import {
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   readAdmittedRange,
   withStableArtifactHandle,
   type StableArtifactFileSystem,
@@ -108,7 +108,6 @@ const vectorOffsetRangeError = (
   );
 };
 
-/** Portable ARM M-profile and RISC-V vector/trap table decoder over one regular file. */
 export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
   readonly identity = FIRMWARE_VECTOR_TABLE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -119,8 +118,8 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_VECTOR_TABLE_PROVIDER,
       OPERATION,
     );

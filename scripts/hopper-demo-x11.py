@@ -40,8 +40,6 @@ DEMO_DIALOG_ABSENT = 81
 INVALID_DIALOG_TIMEOUT = 82
 DEFAULT_DIALOG_TIMEOUT_MS = 10_000
 DIALOG_TIMEOUT_MINIMUM_MS = 1
-# Node schedules a delay above this signed 32-bit bound as 1 ms. Keep the
-# watcher on the same ceiling as REA's other millisecond settings.
 DIALOG_TIMEOUT_MAXIMUM_MS = 2_147_483_647
 DIALOG_TIMEOUT_ENV = "REA_HOPPER_DEMO_DIALOG_TIMEOUT_MS"
 DIAGNOSTIC_PREFIX = "REA_X11_DIAGNOSTIC="
@@ -229,7 +227,6 @@ class OwnerLifetime:
     def __init__(self, enabled: bool) -> None:
         self._poll = select.poll() if enabled else None
         if self._poll is not None:
-            # Node/libuv can implement piped stdio with a Unix socket pair.
             mode = os.fstat(0).st_mode
             if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
                 raise AdapterFailure(
@@ -256,7 +253,6 @@ def wait_for_hopper(child: subprocess.Popen[bytes], owner: OwnerLifetime) -> int
             return child.wait(timeout=0.1)
         except subprocess.TimeoutExpired:
             continue
-    # run_launch's finally owns cleanup of both direct, unreaped children.
     return 0
 
 
@@ -838,8 +834,6 @@ def run_launch(args: argparse.Namespace) -> int:
     hopper = Path(args.hopper)
     socket = Path(args.socket)
     try:
-        # The parent owns publisher/package interpretation. Recheck its admitted
-        # launcher bytes immediately before execution, preserving all X11 guards.
         supported = digest(hopper) == args.expected_launcher_sha256
     except OSError as error:
         raise AdapterFailure(

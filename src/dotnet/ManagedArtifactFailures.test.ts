@@ -136,8 +136,6 @@ it("reports both invalid stream names at their relocated file offset", () => {
     original.subarray(rawOffset),
   ]);
   relocated.writeUInt32LE(rawOffset + 0x200, section + 20);
-  // The PE fixture places the metadata root at 0x300 before relocation
-  // and the first table stream name 40 bytes into that root.
   const nameOffset = 0x528;
   expect(relocated.toString("ascii", nameOffset, nameOffset + 2)).toBe("#~");
   const baseline = inspectManagedArtifactBytes(

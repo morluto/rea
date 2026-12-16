@@ -6,7 +6,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
@@ -22,18 +22,13 @@ import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 
 const OPERATION = "inspect_elf_dependencies";
 
-/** Portable parser over one bounded, identity-checked regular file. */
-/**
- * Satisfies ElfDependenciesPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class ElfDependenciesProvider {
   readonly identity = ELF_DEPENDENCIES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEPENDENCIES_PROVIDER,
       OPERATION,
     );
@@ -72,7 +67,6 @@ export class ElfDependenciesProvider {
   }
 }
 
-/** The count budgets the parser names in its limit. */
 const COUNT_BUDGETS = ["max_needed", "max_versions", "max_imports"] as const;
 
 const elfDependenciesFailure = (

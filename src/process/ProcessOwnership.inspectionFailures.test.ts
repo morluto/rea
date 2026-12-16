@@ -28,7 +28,6 @@ const row: ProcessTableEntry = {
   command: "fixture",
 };
 
-/** Two synthetic groups only; no native host, process launch or OS signal port. */
 const replay = (stage: Stage, failure: unknown) => {
   const other: ProcessTableEntry = { ...row, pid: 200, processGroupId: 200 };
   const before: readonly (readonly ProcessTableEntry[])[] =

@@ -44,11 +44,6 @@ export interface ProviderRequestBudgetResolver {
     analysisProvider: AnalysisProviderSelector,
     environment: Readonly<Record<string, string>>,
   ): Promise<Result<number | undefined, ConfigurationError>>;
-  /**
-   * Settings needed for the provider and lookup selected by the literals.
-   * An unresolved expression blocks that lookup when it could change its
-   * inputs. An omitted declaration keeps the fail-closed whole-environment gate.
-   */
   readonly budgetSettings?: (
     analysisProvider: AnalysisProviderSelector,
     environment: Readonly<Record<string, string>>,
@@ -57,7 +52,6 @@ export interface ProviderRequestBudgetResolver {
 
 export interface ClientRegistrationEnvironmentDetails {
   readonly values: Readonly<Record<string, string>>;
-  /** The platform-admitted keys used for launch setting and budget lookup. */
   readonly runtimeEnvironment: Readonly<Record<string, string>>;
   readonly configHomeFallbackApplied?: true;
   readonly unresolvedSettings: ReadonlySet<string>;
@@ -92,7 +86,6 @@ const environmentSchema = clientConfigurationRecordSchema.transform(
   },
 );
 
-/** Invalid recorded shape, with literal environment keys kept for source attribution. */
 export class ClientRegistrationEnvironmentShapeError extends ConfigurationError {
   constructor(
     field: string,
@@ -122,7 +115,6 @@ export class ClientRegistrationEnvironmentShapeError extends ConfigurationError 
  */
 const VAR_EXPANDING_CLIENTS: ReadonlySet<string> = new Set(["qwen_code"]);
 
-/** Recorded setting names whose value is an expression, not a literal. */
 const expressionSettings = (
   clientName: string | undefined,
   values: Readonly<Record<string, string>>,
@@ -139,7 +131,6 @@ const expressionSettings = (
       )
     : new Set();
 
-/** Admission of the recorded strings alone, shared by ownership and readiness. */
 const readRecordedEnvironment = (
   registration: unknown,
   profile: SetupClient["registrationProfile"] | undefined,
@@ -163,7 +154,6 @@ const readRecordedEnvironment = (
   return ok(existing.data);
 };
 
-/** A recorded PATH overrides the inherited PATH if its value is literal. */
 export const clientRegistrationCommandLookup = (
   value: unknown,
   client: SetupClient,
@@ -187,7 +177,6 @@ export const clientRegistrationCommandLookup = (
   };
 };
 
-/** Read explicit REA overrides without dropping peers when one value is invalid. */
 export const clientRegistrationEnvironment = (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -205,8 +194,6 @@ export const clientRegistrationEnvironment = (
   return details.ok ? ok(details.value.values) : details;
 };
 
-/** Retain original strings and parser-owned timeout facts. Diagnostic observation
- * deliberately supplies no admitted timeout facts and never validates a launch. */
 export const clientRegistrationEnvironmentDetails = (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -247,8 +234,6 @@ export const clientRegistrationEnvironmentDetails = (
     parsed?.environmentKey ?? "env",
   );
   if (!existing.ok) return existing;
-  // Validate known settings with the runtime's parser, but retain the original
-  // string overrides, including unknown client-specific keys and no defaults.
   const merged = mergeRegistrationEnvironment(
     existing.value,
     overrides,
@@ -265,15 +250,8 @@ export const clientRegistrationEnvironmentDetails = (
     : validated;
 };
 
-/** Consume a resolved setting inside its reader without including its value in diagnostics. */
 export type ProviderSettingObserver = (name: string, value: string) => void;
 
-/**
- * Compare settings selected in this process with a registration's own file.
- * The server's environment also depends on what its client passes on, which is
- * not observable here, so a gap is never a claim about the effective value.
- * Returns only names: recorded values stay in the file that owns them.
- */
 export const recordedProviderSettings = (
   parsed: ClientConfigurationDocument,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -327,7 +305,26 @@ export const recordedProviderSettings = (
     : { ...facts, ...(owned.length === 0 ? {} : { owned }) };
 };
 
-/** Resolve the async provider-specific budget through its retained reader owner. */
+export const registrationRecordsSetting = (
+  parsed: ClientConfigurationDocument,
+  client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
+  setting: string,
+  platform: NodeJS.Platform,
+): boolean | undefined => {
+  const details = clientRegistrationEnvironmentDetails(
+    parsed,
+    client,
+    platform,
+    {},
+    "fragment",
+  );
+  if (!details.ok) return undefined;
+  return (
+    details.value.runtimeEnvironment[setting] !== undefined ||
+    details.value.unresolvedSettings.has(setting)
+  );
+};
+
 export const clientRegistrationEnvironmentDetailsWithBudget = async (
   parsed: ClientConfigurationDocument | undefined,
   client: Pick<SetupClient, "name" | "registrationProfile"> | undefined,
@@ -346,9 +343,6 @@ export const clientRegistrationEnvironmentDetailsWithBudget = async (
     validation,
   );
   if (!details.ok) return details;
-  // The budget gate stays fail-closed: settings the resolver may read must be
-  // literals, and an undeclared read set keeps every unresolved expression
-  // blocking, because an unreadable budget cannot be treated as absent.
   const { timeoutInputs, runtimeEnvironment } = details.value;
   const budgetSettings =
     timeoutInputs === undefined

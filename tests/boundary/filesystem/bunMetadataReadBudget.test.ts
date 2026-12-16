@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -52,7 +53,9 @@ it("keeps scattered tiny metadata reads proportional to the graph instead of cac
       );
   });
   try {
-    const located = await locateBunGraphFixture(counted, bytes.length);
+    const located = await locateBunGraphFixture(
+      artifactFileByteSource(counted, bytes.length),
+    );
     if (located.status !== "present" || located.graph === undefined)
       throw new Error("Missing graph");
     const decoded = await decodeBunModuleGraph(located.graph);
@@ -92,7 +95,9 @@ it("refuses cumulative uncached metadata work before the next file read", async 
         : Reflect.get(target, key),
   });
   try {
-    const located = await locateBunGraphFixture(counted, bytes.length);
+    const located = await locateBunGraphFixture(
+      artifactFileByteSource(counted, bytes.length),
+    );
     if (located.status !== "present" || located.graph === undefined)
       throw new Error("Missing graph");
     const graph = located.graph;

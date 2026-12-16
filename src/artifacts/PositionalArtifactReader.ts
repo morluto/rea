@@ -1,19 +1,24 @@
 import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
 import { Readable, Transform } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
 import {
   ArtifactReaderFailure,
+  artifactFixedLimitFailure,
+  artifactParseFailure,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
+  type ArtifactTraversalOmission,
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
   ArtifactFileSource,
+  malformedArtifact,
 } from "../resources/index.js";
 import {
   ArtifactStreamLifecycle,
@@ -24,15 +29,15 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { ArtifactContainerIntegrityPair } from "../domain/artifactIntegrity.js";
+import type { ArtifactLimitBoundary } from "../domain/artifactOperationError.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 
-/** An entry whose bytes are one range of the carrier. */
 export type PositionalArtifactEntry = ArtifactEntry & {
   readonly byteOffset: number;
   readonly declaredSize: number;
 };
 
-/** Describe a named, uncompressed file region with the adapter's metadata and key prefix. */
 export const positionalRegionEntry = (
   region: {
     readonly path: string;
@@ -57,41 +62,101 @@ export const positionalRegionEntry = (
   formatMetadata,
 });
 
-/** The entries one preparation established and the coverage to report. */
+export interface PositionalParserAllowance {
+  readonly fixedAllowance: { readonly name: string; readonly unit: string };
+  readonly boundary: ArtifactLimitBoundary;
+}
+
+export const positionalParseFailure = (
+  failure: unknown,
+  allowances: ReadonlyMap<string, PositionalParserAllowance>,
+  signal?: AbortSignal,
+): unknown => {
+  if (
+    failure instanceof ParseFailureError &&
+    failure.failure.kind === "limit"
+  ) {
+    const { name, maximum } = failure.failure.limit;
+    const allowance = allowances.get(name);
+    if (allowance !== undefined)
+      return artifactFixedLimitFailure(
+        {
+          name: allowance.fixedAllowance.name,
+          kind: "parser",
+          limit: maximum,
+          unit: allowance.fixedAllowance.unit,
+        },
+        failure.message,
+        allowance.boundary,
+        { cause: failure },
+      );
+  }
+  return artifactParseFailure(failure, signal);
+};
+
 export interface PositionalArtifactEntries<
   Metadata = never,
   Entry extends ArtifactEntry = PositionalArtifactEntry,
 > {
   readonly entries: readonly Entry[];
-  /** The coverage the preparation established, including complete coverage. */
   readonly coverage: ArtifactReaderTraversal;
+  readonly omissions?: readonly ArtifactTraversalOmission[];
   readonly formatMetadata?: Metadata;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
-  /** Report a stopped traversal after publishing its established prefix. */
   readonly terminalFailure?: ArtifactReaderFailure;
 }
 
-/**
- * Serve entries that are byte ranges of one carrier file. Preparation runs
- * once; every traversal, open and completed entry stream rechecks the
- * carrier's identity, and close retires open streams before the carrier.
- * Encrypted entries, and any a subclass refuses, are listed but never opened.
- */
+export const budgetedPositionalEntries = <
+  Metadata extends ArtifactFormatMetadata,
+>(
+  layout: {
+    readonly regions: readonly {
+      readonly path: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly metadata: ArtifactFormatMetadata;
+    }[];
+    readonly complete: boolean;
+    readonly limitations: readonly string[];
+    readonly metadata: Metadata;
+  },
+  keyPrefix: string,
+  fileSize: number,
+  expandedBytes: number | undefined,
+): PositionalArtifactEntries<Metadata> => {
+  admitPositionalRegionBytes(layout.regions, fileSize, expandedBytes);
+  return {
+    entries: layout.regions.map((region) =>
+      positionalRegionEntry(region, keyPrefix, region.metadata),
+    ),
+    coverage: {
+      status: layout.complete ? "complete" : "unknown",
+      limitations: [...layout.limitations],
+    },
+    formatMetadata: layout.metadata,
+  };
+};
+
 export abstract class PositionalArtifactReader<
   Metadata extends ArtifactFormatMetadata = never,
   Entry extends ArtifactEntry = PositionalArtifactEntry,
 > implements ArtifactReader {
   abstract readonly format: ArtifactReader["format"];
+  protected readonly malformedEntryLabel: string | undefined = undefined;
   readonly #scope = new ArtifactResourceScope();
   readonly #lifecycle: ArtifactStreamLifecycle;
   readonly #label: string;
   readonly #source: ArtifactFileSource;
   readonly #verifySelectedPath: boolean;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.assertOpen(signal),
+  );
   #prepared:
     | {
         readonly entries: ReadonlyMap<string, Entry>;
         readonly coverage: ArtifactReaderTraversal;
+        readonly omissions: readonly ArtifactTraversalOmission[];
         readonly terminalFailure: ArtifactReaderFailure | undefined;
         readonly formatMetadata: Metadata | undefined;
         readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
@@ -122,7 +187,6 @@ export abstract class PositionalArtifactReader<
     this.#source = new ArtifactFileSource(path, sourceLabel, admitted);
   }
 
-  /** Read the carrier once and describe its entries. */
   protected abstract prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<Metadata, Entry>>;
@@ -131,7 +195,6 @@ export abstract class PositionalArtifactReader<
     return this.snapshotMetadata(structuredClone);
   }
 
-  /** Metadata from the same validated preparation that established entries and coverage. */
   protected snapshotMetadata(
     copy: (metadata: Metadata) => Metadata,
   ): Metadata | undefined {
@@ -162,14 +225,8 @@ export abstract class PositionalArtifactReader<
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.assertOpen(signal);
-      // The first preparation validates before publishing; cached traversals
-      // still need their own freshness admission.
       if (this.#prepared !== undefined) await this.verifyCarrier(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.assertOpen(signal);
     const prepared = this.#prepared;
@@ -177,13 +234,14 @@ export abstract class PositionalArtifactReader<
       throw invariantViolation(
         "Positional artifact preparation did not complete",
       );
+    for (const omission of prepared.omissions)
+      options?.onOmission?.({ ...omission });
     options?.onCoverage?.({
       ...prepared.coverage,
       limitations: [...prepared.coverage.limitations],
     });
     let index = 0;
     for (const entry of prepared.entries.values()) {
-      // Yield between batches so a large inventory does not hold the loop.
       if (index++ % 256 === 0) await setImmediate();
       this.assertOpen(signal);
       yield copyArtifactEntry(entry);
@@ -202,8 +260,6 @@ export abstract class PositionalArtifactReader<
         stored,
         `${this.#label} entry does not match its owning inventory`,
       );
-      // A changed carrier is reported as changed before cached facts refuse
-      // the entry's content.
       const carrier = await this.verifyCarrier(signal);
       this.assertOpen(signal);
       const refusal = this.contentRefusal(stored);
@@ -245,10 +301,6 @@ export abstract class PositionalArtifactReader<
     return [];
   }
 
-  /**
-   * Why a listed entry's bytes cannot be served as one carrier range, decided
-   * from its prepared facts after the carrier's identity is rechecked.
-   */
   protected contentRefusal(entry: Entry): ArtifactReaderFailure | undefined {
     return entry.encrypted
       ? new ArtifactReaderFailure(
@@ -258,14 +310,6 @@ export abstract class PositionalArtifactReader<
       : undefined;
   }
 
-  /**
-   * The bytes to serve for an entry that is not one stored carrier range,
-   * such as a decoded segment; undefined serves the stored range. The source
-   * must honor the member's signal and report cancellation through its
-   * `cancellationFailure`. The base reader owns the returned stream like any
-   * other member: close waits for it, and its length is checked against the
-   * entry's `declaredSize` after the carrier is rechecked.
-   */
   protected entrySource(
     _entry: Entry,
     _carrier: StableRegularFileDescriptor,
@@ -274,7 +318,6 @@ export abstract class PositionalArtifactReader<
     return undefined;
   }
 
-  /** Recheck the carrier's identity and borrow its descriptor. */
   protected verifyCarrier(
     signal?: AbortSignal,
   ): Promise<StableRegularFileDescriptor> {
@@ -283,7 +326,6 @@ export abstract class PositionalArtifactReader<
       : this.#source.read(signal);
   }
 
-  /** Refuse work once the caller cancels or close begins. */
   protected assertOpen(signal?: AbortSignal): void {
     assertArtifactReadActive(signal);
     if (this.#lifecycle.closed)
@@ -303,13 +345,13 @@ export abstract class PositionalArtifactReader<
     this.#prepared = {
       entries,
       coverage: prepared.coverage,
+      omissions: prepared.omissions ?? [],
       terminalFailure: prepared.terminalFailure,
       formatMetadata: prepared.formatMetadata,
       containerIntegrity: prepared.containerIntegrity,
     };
   }
 
-  /** Format-specific failure when an entry without a physical byte range is opened. */
   protected noPhysicalRange(entry: Entry): ArtifactReaderFailure {
     return new ArtifactReaderFailure(
       "path",
@@ -317,8 +359,12 @@ export abstract class PositionalArtifactReader<
     );
   }
 
-  /** Format-specific failure when a member stream ends before its declared byte count. */
   protected entryEndedEarly(entry: Entry): ArtifactReaderFailure {
+    if (this.malformedEntryLabel !== undefined)
+      return malformedArtifact(
+        this.format,
+        `${this.malformedEntryLabel} ended early: ${entry.path}`,
+      );
     return new ArtifactReaderFailure(
       "integrity",
       `${this.#label} entry ended early: ${entry.path}`,
@@ -330,8 +376,6 @@ export abstract class PositionalArtifactReader<
     const label = this.#label;
     let bytes = 0;
     const check = async (): Promise<void> => {
-      // A carrier that changed during the read reports that change; only a
-      // stable carrier's short member is the format's fault.
       await lifecycle.verify((signal) => this.verifyCarrier(signal));
       if (bytes !== entry.declaredSize) throw this.entryEndedEarly(entry);
     };
