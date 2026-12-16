@@ -84,6 +84,8 @@
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
+- Size long escaped JSON strings faster while preserving bounded budget checks and exact UTF-8 lengths.
+
 - Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
 
 - Speed up reference-field inference for wide lists and stop when an item lists different fields. [#19889](https://github.com/morluto/rea/pull/19889). Thanks @ShuaixinHuang.

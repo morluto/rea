@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { CanonicalDigestError } from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
-import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
+import { jsonStringChunkEnd } from "./jsonStringByteLength.js";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
