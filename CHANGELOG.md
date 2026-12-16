@@ -104,7 +104,7 @@
 
 - Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
 
-- Report unclaimed ranges inside Android OTA payload blobs as unknown coverage while preserving partition bytes and declared signatures. Thanks @Plastic-time.
+- Report unclaimed ranges inside Android OTA payload blobs as unknown coverage while preserving partition bytes and declared signatures. [#20199](https://github.com/morluto/rea/pull/20199) Thanks @Plastic-time.
 
 - Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
 
