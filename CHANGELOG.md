@@ -177,8 +177,6 @@
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
 
-- Stop CI reports from repeating GitHub API requests after a rate-limit response. Retain collected observations and record incomplete lookups.
-
 - Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
@@ -576,6 +574,8 @@
 - Advertise the Frida remote address character filter in tool input schemas. Thanks @saimmehmood.
 
 - Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
+
+- Stop CI reports from repeating GitHub API requests after a rate-limit response. Retain collected observations and record incomplete lookups.
 
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
