@@ -113,15 +113,18 @@ const secretPatterns = (
   });
 };
 
-const spellingUnits = (secret: string): number =>
-  [
-    ...new Set(
-      [
+const spellingUnits = (secret: string): number => {
+  const query = browserQueryValueSpelling(secret);
+  return [
+    ...new Set([
+      ...[
         ...secretPatterns(secret, "text"),
         ...secretPatterns(secret, "url"),
       ].flatMap(({ text, searchText }) => [text, searchText]),
-    ),
+      ...(query === undefined ? [] : [query, lowercasePercentEscapes(query)]),
+    ]),
   ].reduce((units, spelling) => units + spelling.length, 0);
+};
 
 const URI_KEPT = /[\w.!~*'()-]/u;
 const FORM_KEPT = /[\w .*-]/u;

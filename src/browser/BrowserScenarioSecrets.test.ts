@@ -120,6 +120,17 @@ describe("browser scenario cursor redaction", () => {
     });
   });
 
+  it("counts the browser-normalized query spelling against the saved-value limit", () => {
+    const fits = BrowserScenarioSecrets.resolve(scenario, {});
+    if (!fits.ok) throw fits.error;
+    fits.value.save("save", "token", `${"x".repeat(600_000)}\n`, true);
+    const exceeds = BrowserScenarioSecrets.resolve(scenario, {});
+    if (!exceeds.ok) throw exceeds.error;
+    expect(() =>
+      exceeds.value.save("save", "token", `${"x".repeat(700_000)}\n`, true),
+    ).toThrow(/cannot be saved/u);
+  });
+
   it("still redacts an ordinary declared token in text and bytes", () => {
     const secrets = resolveDeclared("tok-123");
     expect(secrets.redact("Bearer tok-123 ok")).not.toContain("tok-123");
