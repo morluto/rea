@@ -332,7 +332,6 @@ export const safeParseImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, true);
 
-/** Consume a freshly decoded JSON tree and seal its authenticated records. */
 export const safeParseOwnedImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> =>

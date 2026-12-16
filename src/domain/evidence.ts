@@ -272,7 +272,6 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
-/** Validate a record from an exclusively owned JSON tree before sealing it. */
 export const ownedEvidenceSchema = evidenceBaseSchema
   .safeExtend({
     parameters: ownedJsonObjectSchema,
