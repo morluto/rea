@@ -42,7 +42,7 @@ import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { readEvidence, safeParseEvidence } from "./evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "./evidenceFormat.js";
 import {
-  artifactInspectionResultSchema,
+  parseArtifactInspectionResult,
   type ArtifactInspectionResult,
 } from "./artifactInspection.js";
 
@@ -187,6 +187,7 @@ export const parseArtifactInventoryEvidence = (
           index,
         );
       const { normalized_result, subject } = carrier;
+      immutableJsonSnapshotMember(carrier, "normalized_result");
       return withInventoryValidation(
         () => parseInspectionInventoryPayload(normalized_result, subject).pages,
       );
@@ -245,10 +246,9 @@ const parseInspectionInventoryPayload = (
   readonly pages: readonly ArtifactInventoryResult[];
   readonly evidenceIds: readonly string[];
 } => {
-  const parsedInspection = artifactInspectionResultSchema.parse(input);
-  const inspection = canBorrowParsedJsonSnapshot(input, parsedInspection)
-    ? input
-    : isImmutableJsonSnapshot(input)
+  const parsedInspection = parseArtifactInspectionResult(input);
+  const inspection =
+    parsedInspection !== input && isImmutableJsonSnapshot(input)
       ? freezeJsonSnapshot(parsedInspection)
       : parsedInspection;
   const sealedSubsteps = immutableJsonSnapshotMember(inspection, "substeps");

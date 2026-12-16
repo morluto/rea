@@ -61,7 +61,7 @@ export const collectArtifactInventorySourceEvidence = (
     visited.add(record.evidence_id);
     const embedded =
       record.operation === "inspect_artifact"
-        ? readArtifactInspectionSources(record.normalized_result)
+        ? readArtifactInspectionSources(record)
         : undefined;
     return {
       record,
