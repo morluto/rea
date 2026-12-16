@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
-
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
@@ -523,6 +521,8 @@
 - Keep Markdown tables compact when records contain long values or have few fields in common, while preserving the displayed values. [#19318](https://github.com/morluto/rea/pull/19318). Thanks @ArianFouladfar.
 
 - Preserve exact decimal values for large integers in nested Markdown cells and mixed arrays. [#20076](https://github.com/morluto/rea/pull/20076). Thanks @ShuaixinHuang.
+
+- Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
 
 - Avoid repeated XML run lookups when drafting desktop text checks. [#19934](https://github.com/morluto/rea/pull/19934). Thanks @ShuaixinHuang01.
 
