@@ -418,6 +418,42 @@ it("retains an older two-field UDL file under its verified namespace", () => {
   expect(decoded.coverage.status).toBe("complete");
 });
 
+it("retains an older two-field UDL file when the crate shares its verified namespace's name", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ENGINE",
+      bytes: metadata(6, "engine", "engine"),
+    },
+    {
+      name: "UNIFFI_META_ENGINE_UDL_ENGINE",
+      bytes: metadata(8, "engine", "engine"),
+    },
+    { name: "ffi_engine_uniffi_contract_version", bytes: x86Return32(22) },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces).toMatchObject([
+    {
+      name: "engine",
+      contract_version: 22,
+      metadata: [
+        {
+          kind: "namespace",
+          fields: { crate_name: "engine", name: "engine" },
+        },
+        {
+          kind: "udl_file",
+          fields: { module_path: "engine", file_stub: "engine" },
+        },
+      ],
+    },
+  ]);
+  expect(decoded.namespaces[0]?.metadata[1]?.fields).not.toHaveProperty(
+    "namespace",
+  );
+  expect(decoded.coverage.status).toBe("complete");
+  expect(decoded.limitations).toEqual([]);
+});
+
 it("lists unknown shapes and other metadata kinds without guessing", () => {
   const { exports, read } = library([
     { name: "ffi_tool_uniffi_contract_version", bytes: x86Return32(29) },

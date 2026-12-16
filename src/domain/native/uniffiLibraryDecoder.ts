@@ -108,11 +108,12 @@ const legacyUdlOwner = (
   const version =
     namespace === undefined ? undefined : contracts.get(namespace);
   // An unreadable namespace contract is still legacy evidence when no crate
-  // scaffolding competes for the metadata.
-  // A crate named like the namespace is the same owner, not a competitor.
+  // scaffolding competes for the metadata. A crate named like that namespace
+  // is the same owner, not a competitor, and its layout stays unknown; a
+  // verified legacy contract still decides the layout below.
   if (
     version === undefined ||
-    crate === namespace ||
+    (version === null && crate === namespace) ||
     (version !== null && version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
   )
     return undefined;
