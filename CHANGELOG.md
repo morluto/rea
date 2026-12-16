@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Bound ranking and distinct value counting in managed feature summaries.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -689,6 +687,8 @@
 - Deliver Ghidra request and read-ahead cancellation even when another listener stops abort propagation. [#19471](https://github.com/morluto/rea/pull/19471). Thanks @ShuaixinHuang.
 
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
+
+- Bound ranking and distinct value counting in managed feature summaries.
 
 - Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
 
