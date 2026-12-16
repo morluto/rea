@@ -244,7 +244,17 @@ const fieldBlame = (
   );
   if (writes.partial.size === 0 || whole.length === 0) return undefined;
   // A field the state holds and no exercised update wrote may differ by any exercised write's effect.
-  const written = new Set([...writes.partial.values()].flat());
+  // A null owner means multiple distinct updates wrote this field.
+  const written = new Map<string, string | null>();
+  for (const [writer, fields] of writes.partial) {
+    for (const field of fields) {
+      const previous = written.get(field);
+      written.set(
+        field,
+        previous === undefined || previous === writer ? writer : null,
+      );
+    }
+  }
   const shown = renderStateEntity(read.entity, read.view, read.volatile);
   if (
     Object.keys(read.object).some(
@@ -263,18 +273,13 @@ const fieldBlame = (
   // Serving answers an update from the state, so a response showing an unwritten field otherwise than the read would be answered wrongly.
   const answered = (name: string): boolean => {
     const response = writes.responses.get(name);
-    const others = new Set(
-      [...writes.partial]
-        .filter(([other]) => other !== name)
-        .flatMap(([, fields]) => fields),
-    );
     return (
       response === undefined ||
       Object.keys(response).every(
         (field) =>
           !Object.hasOwn(read.object, field) ||
           read.volatile.has(field) ||
-          others.has(field) ||
+          (written.has(field) && written.get(field) !== name) ||
           same(response[field], ownMember(read.object, field)),
       )
     );
@@ -287,16 +292,17 @@ const fieldBlame = (
       !lacking.unruled.has(name),
   );
   // When updates' changes the state lacks are the read's whole difference, the entity's own writer is not blamed for them.
+  const confirmedNames = new Set(confirmed);
   const owned =
     lacking.fields > 0 &&
     !lacking.unowned &&
     [...writes.partial.keys()].every(
-      (name) => confirmed.includes(name) || lacking.unruled.has(name),
+      (name) => confirmedNames.has(name) || lacking.unruled.has(name),
     );
   return {
     contradicted: [...writes.exercised].filter(
       (name) =>
-        !confirmed.includes(name) &&
+        !confirmedNames.has(name) &&
         !lacking.unruled.has(name) &&
         !(owned && !writes.partial.has(name)),
     ),

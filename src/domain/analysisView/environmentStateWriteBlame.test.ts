@@ -62,6 +62,24 @@ describe("blame for a failed item read", () => {
     });
   });
 
+  it("leaves an earlier rename unconfirmed when a later writer changes the same field", () => {
+    const rows = createdThenRenamed(RENAMED_THIRD);
+    const later = renamedBook(THIRD_BOOK, "Final Title", 5);
+    rows.splice(
+      5,
+      1,
+      ["PUT", "/api/books/3", later, 200, { name: "Final Title" }],
+      ["GET", "/api/books/3", shelved(later)],
+    );
+    expect(planOf(rows, "post_books")).toMatchObject({
+      reason: "contradicted",
+      contradicted_by: 6,
+    });
+    expect(planOf(rows, "put_books_by_id")).toMatchObject({ served: true });
+    expect(planOf(rows, "patch_books_by_id")).toMatchObject({
+      reason: "unconfirmed",
+    });
+  });
   it("contradicts an update whose response shows a field it did not send otherwise than the read", () => {
     const covered = (entry: Book, cover: string): Book => ({ ...entry, cover });
     const rows = createdThenRenamed(
