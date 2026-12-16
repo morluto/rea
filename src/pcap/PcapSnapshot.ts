@@ -11,6 +11,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   PCAP_PRODUCER_LIMITS,
@@ -93,7 +94,7 @@ export class PcapSnapshot {
       );
       lease.bindCleanupError(cleanup);
       this.completionCleanup.set(handle, lease);
-      if (signal?.aborted !== true) throw cleanup;
+      if (!isAborted(signal)) throw cleanup;
       const cancelled = cancelledBy(OPERATION, signal, {
         cleanup: {
           reason: "Owned snapshot descriptor close could not be confirmed",

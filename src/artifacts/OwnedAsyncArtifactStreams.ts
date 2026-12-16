@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 
@@ -37,7 +38,7 @@ export const cancellableArtifactChunks = (
         } finally {
           pending = false;
         }
-        if (signal?.aborted) throw cancelled();
+        if (isAborted(signal)) throw cancelled();
         if (next.done) return;
         yield next.value;
       }
@@ -52,7 +53,7 @@ export const cancellableArtifactChunks = (
   const onAbort = (): void => {
     if (!pending && !output.destroyed) output.destroy(cancelled());
   };
-  if (signal?.aborted === true) onAbort();
+  if (isAborted(signal)) onAbort();
   else if (signal !== undefined) {
     const listener = addAbortListener(signal, onAbort);
     output.once("close", () => listener[Symbol.dispose]());
@@ -83,7 +84,7 @@ export class OwnedAsyncArtifactStreams {
     const chunks = readChunks(controller.signal);
     const abortChunks = (): void => controller.abort(signal?.reason);
     let listener: Disposable | undefined;
-    if (signal?.aborted === true) abortChunks();
+    if (isAborted(signal)) abortChunks();
     else if (signal !== undefined)
       listener = addAbortListener(signal, abortChunks);
     const output = cancellableArtifactChunks(chunks, {

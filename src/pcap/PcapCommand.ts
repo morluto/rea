@@ -22,6 +22,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisProtocolError,
   cancelledBy,
+  isAborted,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -130,7 +131,7 @@ export const runPcapCommand = async (options: {
       );
     return unrecognised(`Packet capture tool ${command} failed: ${diagnostic}`);
   };
-  if (signal?.aborted) throw cancelledBy(operation, signal);
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
   const hostEnvironment = {
     ...options.environment,
     LC_ALL: "C",
