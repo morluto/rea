@@ -192,7 +192,6 @@ class TransportUserinfoTests(unittest.TestCase):
                 self.assert_location_retained(value, b"file")
 
     def test_rejected_special_hosts_keep_their_source(self):
-        # A rejected host or port fails the whole URL, so it has no userinfo.
         for value in [
             "https:user@%",
             "https://user@",
@@ -222,7 +221,6 @@ class TransportUserinfoTests(unittest.TestCase):
                 self.assertEqual(capture.without_userinfo(value), expected)
 
     def test_unicode_hosts_that_may_map_to_accepted_hosts_remove_userinfo(self):
-        # UTS #46 maps these to 1.2.3.4; mapping is not modeled, so redact.
         for host in ["%EF%BC%91.2.3.4", "1。2.3.4", "%C2%AD1.2.3.4", "１.2.3.4"]:
             with self.subTest(host=host):
                 self.assertEqual(
@@ -231,11 +229,9 @@ class TransportUserinfoTests(unittest.TestCase):
         self.assert_location_redacted(
             b"https://user:pw@%EF%BC%91.2.3.4/", "https://%EF%BC%91.2.3.4/", b"https"
         )
-        # ASCII rejections still hold for non-ASCII hosts.
         self.assertEqual(capture.without_userinfo("https://user@１^/"), "https://user@１^/")
 
     def test_trailing_controls_and_spaces_do_not_hide_userinfo(self):
-        # WHATWG strips trailing C0 controls and spaces before parsing.
         for suffix in [b" ", b"\x01", b"\x00 \x1f"]:
             with self.subTest(suffix=suffix):
                 value = b"https://user:pw@example.test" + suffix
@@ -259,7 +255,6 @@ class TransportUserinfoTests(unittest.TestCase):
                 self.assertEqual(capture.without_userinfo(value), value)
 
     def test_overlong_ports_are_compared_without_numeric_overflow(self):
-        # Python 3.11+ refuses int() on decimal strings over 4300 digits.
         accepted = "https://user@host:" + "0" * 5000 + "80/x"
         self.assertEqual(capture.without_userinfo(accepted), "https://host:" + "0" * 5000 + "80/x")
         rejected = "https://user@host:" + "9" * 5000 + "/x"
@@ -297,7 +292,6 @@ class OfflineLimitTests(unittest.TestCase):
 
     def test_tighter_hard_limits_are_kept_and_shutdown_still_runs(self):
         infinity = 2 ** 62
-        # Linux never reports a soft limit above its hard limit. Start at that ceiling.
         limits = {
             1: (1024, 1024),
             2: (5, 5),
@@ -342,8 +336,6 @@ class OfflineLimitTests(unittest.TestCase):
         infinity = 2 ** 62
         address_limit = 768 * 1024 * 1024
         output_bytes = 1000
-        # Unlimited CPU, and finite soft limits strictly below their hard limits.
-        # Writing the new soft value into the hard limit fails these pairs.
         limits = {
             1: (address_limit * 2, address_limit * 4),
             2: (infinity, infinity),

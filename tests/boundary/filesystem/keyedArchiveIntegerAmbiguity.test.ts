@@ -116,7 +116,6 @@ const verify = (
       $plist_type: "integer",
       decimal: "9007199254740993",
     });
-    // If a literal count is reported, opaque content must not inflate it.
     const countNote = result.limitations.find((note) =>
       /integer literal\(s\)/u.test(note),
     );
