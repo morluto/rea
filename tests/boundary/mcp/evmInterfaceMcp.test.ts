@@ -20,7 +20,7 @@ import {
   AnalysisCapabilityUnavailableError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { evmInterfaceSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { evmInterfaceSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/evmInterfaceSummarySchema.js";
 import { inspectSolidityMetadata } from "../../../src/evm/SolidityMetadata.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -409,7 +409,6 @@ it("returns the exact inferred interface summary while preserving complete defau
   );
   expect(derived.evidence_id).not.toBe(original.evidence_id);
   expect(derived.evidence_links).toEqual([original.evidence_id]);
-  // Retention and paging do not make inferred candidates more certain.
   expect(original.confidence).toBe("inferred");
   expect(derived.confidence).toBe("inferred");
   const { hex: _hex, ...bytecode } = value.bytecode;

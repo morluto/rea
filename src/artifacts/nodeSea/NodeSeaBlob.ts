@@ -16,7 +16,6 @@ import type { NodeSeaMainCodeFormat } from "../../domain/formatMetadata/packageA
 import { hostRangeErrorKind } from "../../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** Node `SeaBlob::kMagic` from `src/node_sea.h` (v24). */
 const NODE_SEA_MAGIC = 0x143da20;
 const SIZE_BYTES = 8;
 const MIN_ASSET_ROW_BYTES = 2 * SIZE_BYTES;
@@ -72,7 +71,6 @@ export interface NodeSeaAsset {
 
 export type NodeSeaExecArgvExtension = "none" | "env" | "cli";
 
-/** Decoded SEA blob. Ranges are relative to the start of the blob. */
 export interface DecodedNodeSeaBlob {
   readonly magic: typeof NODE_SEA_MAGIC;
   readonly flags: number;
@@ -106,12 +104,6 @@ const formatFailure = (
 const truncatedFailure = (message: string): ArtifactReaderFailure =>
   truncatedArtifact("node-sea", message);
 
-/**
- * Decode either SEA layout with an exec-argv extension byte.
- * Lengths are 64-bit little-endian `size_t` values. Trailing zero padding is
- * admitted; any other trailing byte fails closed. 32-bit `size_t` producers
- * are outside this reader.
- */
 export const decodeNodeSeaBlob = async (
   bytes: Buffer,
   signal?: AbortSignal,
@@ -180,7 +172,6 @@ export const decodeNodeSeaBlob = async (
   };
 };
 
-/** Classify every observed `NODE_SEA_FUSE_<32 lowercase hex>:[01]` sentinel. */
 export const observeNodeSeaFuseMatches = (
   matches: readonly string[],
 ): NodeSeaFuseObservation => {
@@ -225,7 +216,6 @@ const extensionName = (value: number): NodeSeaExecArgvExtension => {
   throw formatFailure(NODE_SEA_UNKNOWN_EXTENSION);
 };
 
-/** Sequential little-endian reader over one owned blob buffer. */
 class BlobCursor {
   #offset = 0;
   readonly #reader: BinaryReader;
@@ -249,10 +239,6 @@ class BlobCursor {
     return this.bytes[this.#takeOffset(1)]!;
   }
 
-  /** The byte after the legacy size field is either the first path byte or the
-   * high byte of the newer size field. A producer cannot open a path that
-   * starts with NUL, and a readable blob cannot fit a size of 2^56 or more.
-   */
   mainCodeFormat(): NodeSeaMainCodeFormat | undefined {
     if (this.bytes[this.#offset + SIZE_BYTES] !== 0) return undefined;
 
@@ -262,7 +248,6 @@ class BlobCursor {
     throw formatFailure("Node SEA main code format is unknown");
   }
 
-  /** `charge` sees the raw byte length before decoding allocates a string. */
   text(
     allowEmpty: boolean,
     emptyMessage: string,

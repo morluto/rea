@@ -1,6 +1,7 @@
 export interface PortableLockEntry {
   version?: string;
   dev?: boolean;
+  devOptional?: boolean;
   optional?: boolean;
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;

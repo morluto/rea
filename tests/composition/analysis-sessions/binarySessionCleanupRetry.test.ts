@@ -198,7 +198,6 @@ it.each(["close", "switch", "open after close"] as const)(
 it("offers a caller's close retry only while the session retains its cleanup", async () => {
   const fixture = await retryFixture();
   expect((await fixture.session.open(fixture.targets[0])).ok).toBe(true);
-  // One-shot callers name no retry and therefore receive none.
   const oneShot = await fixture.session.close();
   if (oneShot.ok) throw new Error("Expected retained cleanup");
   expect(projectAnalysisError(oneShot.error)).not.toHaveProperty("recovery");
@@ -243,11 +242,8 @@ it("offers a close retry after a saved snapshot but not after a failed save", as
     await session.close();
   });
   expect((await session.open(first)).ok).toBe(true);
-  // The composite route creates the provider client on first use.
   expect((await session.execute("address_name", {})).ok).toBe(true);
 
-  // A retained session file owner shows the offer does not follow pending
-  // cleanup alone: the failed save keeps the target open.
   let releaseFile = false;
   session.resourceScope.retain(
     {
@@ -575,7 +571,6 @@ it("reports released-unsaved edits on a close whose session file cleanup fails",
     },
     "session-file",
   );
-  // The engine closes, releasing its edits; the session's own file does not.
   const closed = await session.close({ cleanupRetry: CLOSE_RETRY });
   if (closed.ok) throw new Error("Expected retained file cleanup");
   expect(projectAnalysisError(closed.error).details).toMatchObject({

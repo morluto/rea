@@ -1,5 +1,8 @@
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
-import { hasElfMagic } from "../../domain/binaryContainer.js";
+import {
+  hasElfMagic,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import { hasDosMzMagic } from "../../domain/dosMz.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import {
@@ -92,9 +95,7 @@ const RT_RCDATA = 10;
 const RESOURCE_NAME = "NODE_SEA_BLOB";
 const SEA_SECTION = "__NODE_SEA_BLOB";
 const FUSE_LENGTH = "NODE_SEA_FUSE_".length + 32 + 2;
-// PE header structures must fit this prefix for the bounded name probe.
 
-/** One injected blob inside a native carrier. Offsets are carrier file offsets. */
 export interface NodeSeaLocation {
   readonly carrier: "mach-o" | "elf" | "pe";
   readonly blobOffset: number;
@@ -140,14 +141,6 @@ const admitBlobBytes = (carrier: Carrier, required: number): void => {
     );
 };
 
-/**
- * Find a postject `NODE_SEA_BLOB` slot. Mach-O accepts segment `NODE_SEA`
- * (the postject name) and `__NODE_SEA`. ELF matches the full note owner
- * `NODE_SEA_BLOB` in `PT_NOTE` and `SHT_NOTE`. PE matches RCDATA type 10
- * named `NODE_SEA_BLOB`. Tables that cannot be parsed before that name is
- * confirmed leave the carrier unrecognized. A confirmed slot that is
- * truncated, ambiguous, or declared twice fails closed.
- */
 export const locateNodeSea = async (
   handle: FileHandle,
   fileSize: number,
@@ -182,7 +175,6 @@ export const locateNodeSea = async (
   return undefined;
 };
 
-/** Read a located blob, refusing declarations above the in-memory cap. */
 export const readNodeSeaBlob = async (
   source: StableRegularFileDescriptor,
   location: NodeSeaLocation,
@@ -214,15 +206,11 @@ const isNodeSeaFuseAt = (buffer: Buffer, offset: number): boolean => {
   for (let index = 0; index < 32; index += 1) {
     if (!isLowerHexByte(buffer[hashStart + index]!)) return false;
   }
-  if (buffer[hashStart + 32] !== 0x3a) return false; // ':'
+  if (buffer[hashStart + 32] !== 0x3a) return false;
   const state = buffer[hashStart + 33];
-  return state === 0x30 || state === 0x31; // '0' | '1'
+  return state === 0x30 || state === 0x31;
 };
 
-/**
- * Stream the carrier for `NODE_SEA_FUSE_<hash>:[01]`. The blob bytes are
- * included, so a script that embeds the sentinel text is observed too.
- */
 export const scanNodeSeaFuse = async (
   handle: FileHandle,
   fileSize: number,
@@ -262,8 +250,6 @@ export const scanNodeSeaFuse = async (
       if (hit < 0 || hit > windowLength - FUSE_LENGTH) break;
       if (isNodeSeaFuseAt(window, hit)) {
         matches.add(window.toString("ascii", hit, hit + FUSE_LENGTH));
-        // Two distinct sentinels already establish conflict. The public fact
-        // needs no unbounded set of all sentinel-like strings in asset bytes.
         if (matches.size > 1) return observeNodeSeaFuseMatches([...matches]);
         searchFrom = hit + FUSE_LENGTH;
       } else {
@@ -416,8 +402,6 @@ const locateThinMachO = async (
         segment64,
         little,
       );
-      // Incomplete segments cannot establish a SEA carrier. Interpret names
-      // and section framing only from the shared fixed-record observation.
       const segment = parsedSegment.ok ? parsedSegment.value : undefined;
       const name =
         segment === undefined
@@ -451,8 +435,6 @@ const locateThinMachO = async (
             throw truncatedFailure(NODE_SEA_MACHO_SEGMENT_TRUNCATED);
           const record = parsedSection.value;
           if (decodeMachoFixedName(record.nameBytes) !== SEA_SECTION) continue;
-          // Only a named declaration is attributed to SEA. A mismatch
-          // cannot supply bytes or block an independently admitted sibling.
           if (identityIssue !== null) return { ranges: [], identityIssue };
           if (!admission.ok)
             throw formatFailure(`Node SEA ${admission.error.message}`);
@@ -460,8 +442,6 @@ const locateThinMachO = async (
           if (issue !== null)
             throw formatFailure(`Mach-O Node SEA section ${issue}`);
           const fileOffset = record.offset;
-          // The segment and section bounds admit every nonempty payload.
-          // Empty segments can still declare an offset outside the image.
           if (fileOffset > sliceSize)
             throw truncatedFailure(NODE_SEA_TRUNCATED);
           const length = Number(record.size);
@@ -495,13 +475,9 @@ const locateElfNotes = async (
   const { programs: programDeclarations, sections: sectionDeclarations } =
     raw.value;
   const phoff =
-    programDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(programDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(programDeclarations.offset) ?? undefined;
   const shoff =
-    sectionDeclarations.offset <= BigInt(Number.MAX_SAFE_INTEGER)
-      ? Number(sectionDeclarations.offset)
-      : undefined;
+    safeUnsignedBinaryNumber(sectionDeclarations.offset) ?? undefined;
   const phentsize = programDeclarations.width;
   const phnum = programDeclarations.count;
   const shentsize = sectionDeclarations.width;
@@ -521,14 +497,9 @@ const locateElfNotes = async (
     alignment: bigint,
   ): Promise<void> => {
     const note = {
-      offset:
-        offset <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(offset) : undefined,
-      length:
-        length <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(length) : undefined,
-      align:
-        alignment <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(alignment)
-          : undefined,
+      offset: safeUnsignedBinaryNumber(offset) ?? undefined,
+      length: safeUnsignedBinaryNumber(length) ?? undefined,
+      align: safeUnsignedBinaryNumber(alignment) ?? undefined,
     };
     const scanned = await scanElfNoteTable(
       carrier,
@@ -559,14 +530,10 @@ const locateElfNotes = async (
       if (program.type !== PT_NOTE) continue;
       await scanNote(program.offset, program.fileSize, program.alignment);
     }
-  // The runtime locates the blob through PT_NOTE segments. Injectors can
-  // leave stale or misaligned SHT_NOTE entries, so section notes are only a
-  // fallback when no program-header table is readable.
   if (programs !== undefined && phnum > 0) {
     if (found.length > 0 && opaque !== undefined) throw formatFailure(opaque);
     return found;
   }
-  // A malformed section declaration cannot supply a fallback note location.
   if (!validateElfSectionTableFields(raw.value).ok) return [];
   const sections = await readElfTables(carrier, {
     offset: shoff,
@@ -640,7 +607,6 @@ const readElfTables = async (
   return entries;
 };
 
-/** One carrier's note byte order and the framing reads it may still perform. */
 interface NoteScan {
   readonly little: boolean;
   frames: number;
@@ -695,8 +661,6 @@ const scanElfNoteTable = async (
     if (!frame.ok || frame.value.framing === "truncated-name")
       return failNoteTable(alreadyFound || found.length > 0);
     const { namesz, descsz, descriptor, next, framing } = frame.value;
-    // Only the exact SEA owner matters here. A bounded prefix distinguishes
-    // it without retaining an unrelated vendor's potentially long name.
     const name = await readExact(
       carrier,
       note.offset + cursor + ELF_NOTE_HEADER_BYTES,
@@ -746,8 +710,6 @@ const locatePeResources = async (
   carrier: Carrier,
   prefix: Buffer,
 ): Promise<ArtifactCarrierRange[]> => {
-  // Probe for the NODE_SEA_BLOB name first so a malformed resource tree in an
-  // ordinary PE stays a native-classification concern, not a SEA failure.
   if (
     !(await hasPeResourceName(
       prefix,
@@ -766,8 +728,6 @@ const locatePeResources = async (
   }
   const bytes = await readExact(carrier, 0, carrier.fileSize);
   if (bytes === undefined) throw truncatedFailure(NODE_SEA_TRUNCATED);
-  // A native-looking file need not be an admitted PE image. Once the layout
-  // is admitted, resource errors remain failures rather than inferred absence.
   let layout: ReturnType<typeof readPeResourceLayout>;
   try {
     layout = readPeResourceLayout(bytes);

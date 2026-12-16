@@ -27,7 +27,6 @@ const document =
   "Inline browser scenario JSON, JSON file path, or '-' for stdin";
 const callerPaths = [["browser", "executable_path"]] as const;
 
-/** Register controlled browser execution and offline validation commands. */
 export const registerBrowserScenarioCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -58,7 +57,6 @@ export const registerBrowserScenarioCommands = (
         "Browser scenario capture failed",
       );
       if (!scenario.ok) return scenario.error;
-      // Load Playwright only for this command, not during CLI startup.
       const provider =
         options.createProvider === undefined
           ? await import("../composition/browserScenario.js").then(
@@ -90,8 +88,6 @@ export const registerBrowserScenarioCommands = (
       });
     },
   );
-  // Validation admits the capture document without provider or environment
-  // access.
   registerContractDocumentCommand(
     cli,
     logger,
@@ -123,10 +119,6 @@ export const registerBrowserScenarioCommands = (
   );
 };
 
-/**
- * Both commands report the canonical scenario parser's field diagnostics,
- * citing the document as the caller spelled it.
- */
 const parseBrowserScenario = (
   input: unknown,
   spelled: unknown,

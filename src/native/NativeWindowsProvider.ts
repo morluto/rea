@@ -1,5 +1,8 @@
-import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
-import { NativeOperationQueue } from "./NativeOperationQueue.js";
+import {
+  retryNativeRuntimeCleanup,
+  type NativeRuntimeCleanupFailure,
+} from "./retryNativeRuntimeCleanup.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -41,7 +44,6 @@ import {
 
 const IDENTITY = NATIVE_WINDOWS_PROVIDER_IDENTITY;
 
-/** Windows-only read-only native process sampling provider. */
 export class NativeWindowsProvider implements AnalysisProvider {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #capabilities: readonly CapabilityDescriptor[];
@@ -80,7 +82,7 @@ export class NativeWindowsProvider implements AnalysisProvider {
 
 class NativeWindowsClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<WindowsProcessSampleRuntime>();
-  readonly #operations = new NativeOperationQueue();
+  readonly #operations = new SerialTaskQueue();
   #closed = false;
 
   constructor(
@@ -231,10 +233,7 @@ class NativeWindowsClient implements AnalysisClient {
   }
 
   #cleanupFailure(
-    failures: readonly {
-      readonly runtime: WindowsProcessSampleRuntime;
-      readonly cause: unknown;
-    }[],
+    failures: readonly NativeRuntimeCleanupFailure<WindowsProcessSampleRuntime>[],
     operation: string,
     partialObservation?: WindowsProcessSamplingResult,
   ): ProviderCleanupError {

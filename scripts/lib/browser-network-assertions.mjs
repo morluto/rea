@@ -11,7 +11,6 @@ const retained = (event) => {
   return Buffer.from(event.body.content, "base64");
 };
 
-/** Verify association against server-authored markers rather than provider-derived expectations. */
 export function assertBrowserNetworkEvidence(
   capture,
   origin,
@@ -146,7 +145,6 @@ export function assertBrowserNetworkEvidence(
   );
   assert.ok(first && next);
   assert.equal(next.redirected_from_transaction_id, first.transaction_id);
-  // Every request is stamped when it was observed; finished ones carry the browser's duration.
   for (const request of requestEvents)
     assert.ok(
       Number.isFinite(Date.parse(request.observed_at)),

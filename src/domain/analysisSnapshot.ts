@@ -64,18 +64,15 @@ const architectureSchema = z.enum(BINARY_ARCHITECTURES);
 const formatSchema = z.enum(BINARY_TARGET_FORMATS);
 const kindSchema = z.enum(["executable", "database", "archive", "artifact"]);
 type SnapshotFormat = z.infer<typeof formatSchema>;
-/** The selection each format's open targets make inside their bytes. */
 const SNAPSHOT_SELECTION_KINDS: Partial<
   Record<SnapshotFormat, FileTargetSelection["kind"]>
 > = {
   "raw-binary": "entry-point",
   "gamecube-dol": "entry-point",
-  // The caller's inputs select how the dump is read, so they are identity.
   "esp-flash-image": "esp-flash",
   "mach-o-universal": "universal-slice",
 };
 const RAW_ONLY = new Set<string>(RAW_ONLY_ARCHITECTURES);
-/** Whether a format admits an architecture, as `binaryTargetIdentity` produces it. */
 const snapshotArchitectureAllowed = (
   format: SnapshotFormat,
   architecture: string | null,
@@ -87,10 +84,6 @@ const snapshotArchitectureAllowed = (
       : format === "esp-flash-image"
         ? architecture === null
         : architecture === null || !RAW_ONLY.has(architecture);
-/**
- * The persisted target: the path-free identity `binaryTargetIdentity`
- * produces, plus the binary kind that query IDs commit to.
- */
 const targetSchema = z
   .strictObject({
     kind: kindSchema,
@@ -100,8 +93,6 @@ const targetSchema = z
     }),
   })
   .superRefine(({ kind, identity }, context) => {
-    // Query IDs commit to the kind, so a kind the format cannot have would
-    // admit entries that no live lookup or export of this target can reach.
     if (kind !== BINARY_TARGET_FORMAT_KINDS[identity.format])
       context.addIssue({
         code: "custom",
@@ -174,7 +165,6 @@ const createWorkflowEntrySchema = (
 const entrySchema = createEntrySchema(jsonValueSchema, jsonObjectSchema);
 const workflowEntrySchema = createWorkflowEntrySchema(entrySchema);
 
-/** Provider- and profile-exact cache of successful immutable analysis calls. */
 export const analysisSnapshotSchema = z.object({
   target: targetSchema,
   binding: bindingSchema,
@@ -201,7 +191,6 @@ export type AnalysisSnapshotWorkflowEntry = z.infer<typeof workflowEntrySchema>;
 export type AnalysisSnapshotTarget = z.infer<typeof targetSchema>;
 export type AnalysisSnapshotBinding = z.infer<typeof bindingSchema>;
 
-/** Recognize an already-parsed JSON file envelope; this does not validate or authenticate a snapshot. */
 export const resemblesAnalysisSnapshot = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return false;
@@ -222,38 +211,31 @@ export const resemblesAnalysisSnapshot = (value: unknown): boolean => {
   );
 };
 
-// These handles only represent entries parsed in this realm. File readers can
-// release their payloads while retaining an authenticated comparison operand.
 const preparedEntryBrand = Symbol("prepared-snapshot-entry");
 export interface PreparedSnapshotEntry {
   readonly [preparedEntryBrand]: true;
 }
-type EntryMetadata = Omit<AnalysisSnapshotEntry, "execution"> & {
-  readonly execution: Omit<
-    AnalysisSnapshotEntry["execution"],
-    "result" | "raw_result"
-  >;
+type EntryMetadata<
+  Entry extends AnalysisSnapshotEntry = AnalysisSnapshotEntry,
+> = Omit<Entry, "execution"> & {
+  readonly execution: Omit<Entry["execution"], "result" | "raw_result">;
 };
-type WorkflowMetadata = Omit<AnalysisSnapshotWorkflowEntry, "execution"> & {
-  readonly execution: Omit<
-    AnalysisSnapshotWorkflowEntry["execution"],
-    "result" | "raw_result"
-  >;
-};
-type PreparedEntry =
-  | {
-      readonly kind: "provider";
-      readonly entry: EntryMetadata;
-      readonly digest: string;
-    }
-  | {
-      readonly kind: "workflow";
-      readonly entry: WorkflowMetadata;
-      readonly digest: string;
-    };
+type WorkflowMetadata = EntryMetadata<AnalysisSnapshotWorkflowEntry>;
+type PreparedEntry = { readonly digest: string } & (
+  | { readonly kind: "provider"; readonly entry: EntryMetadata }
+  | { readonly kind: "workflow"; readonly entry: WorkflowMetadata }
+);
 const preparedEntries = new WeakMap<PreparedSnapshotEntry, PreparedEntry>();
 
-/** Capture a cache entry without retaining a second copy of its full payload. */
+const prepareEntry = <Entry extends AnalysisSnapshotEntry>(entry: Entry) => {
+  const payload: Entry["execution"] = entry.execution;
+  const { result, raw_result, ...execution } = payload;
+  return {
+    entry: { ...entry, execution },
+    digest: snapshotContentDigest(result, raw_result, execution),
+  };
+};
+
 export const prepareSnapshotEntry = (
   input: unknown,
   kind: "provider" | "workflow",
@@ -261,23 +243,12 @@ export const prepareSnapshotEntry = (
   const handle: PreparedSnapshotEntry = Object.freeze({
     [preparedEntryBrand]: true as const,
   });
-  if (kind === "provider") {
-    const entry = entrySchema.parse(input);
-    const { result, raw_result, ...execution } = entry.execution;
-    preparedEntries.set(handle, {
-      kind,
-      entry: { ...entry, execution },
-      digest: snapshotContentDigest(result, raw_result, execution),
-    });
-  } else {
-    const entry = workflowEntrySchema.parse(input);
-    const { result, raw_result, ...execution } = entry.execution;
-    preparedEntries.set(handle, {
-      kind,
-      entry: { ...entry, execution },
-      digest: snapshotContentDigest(result, raw_result, execution),
-    });
-  }
+  preparedEntries.set(
+    handle,
+    kind === "provider"
+      ? { kind, ...prepareEntry(entrySchema.parse(input)) }
+      : { kind, ...prepareEntry(workflowEntrySchema.parse(input)) },
+  );
   return handle;
 };
 
@@ -287,10 +258,6 @@ const snapshotFileHeaderSchema = z.object({
   evidence_bundle: z.unknown(),
 });
 
-/**
- * The bundle is validated on its own, so locate its schema issues within the
- * snapshot document, as entry issues are.
- */
 const parseSnapshotBundle = <Bundle>(
   value: unknown,
   parse: (value: unknown) => Bundle,
@@ -308,7 +275,6 @@ const parseSnapshotBundle = <Bundle>(
   }
 };
 
-/** Reconstruct file entries only from fully authenticated matching Evidence. */
 export const parsePreparedAnalysisSnapshot = (
   input: unknown,
   entries: readonly PreparedSnapshotEntry[],
@@ -371,7 +337,15 @@ const snapshotContentDigest = (
   });
 };
 
-/** The subject facts a snapshot content digest commits to; the display name is not one. */
+const snapshotEntryContentDigest = (
+  entry: AnalysisSnapshotEntry | AnalysisSnapshotWorkflowEntry,
+): string =>
+  snapshotContentDigest(
+    entry.execution.result,
+    entry.execution.raw_result,
+    entry.execution,
+  );
+
 const subjectContent = (subject: Evidence["subject"]) => ({
   identity: subject.identity,
   local_path: subject.local_path,
@@ -413,7 +387,6 @@ type SnapshotExecutionProjection = Pick<
   | "subject"
 >;
 
-/** Own one execution's snapshot data independently of its caller-visible result. */
 const snapshotExecutionProjection = (
   execution: SnapshotExecution,
   provider: AnalysisSnapshotEntry["execution"]["provider"],
@@ -435,14 +408,12 @@ const canonicalJsonValidated = canonicalJsonSerializer(
 const canonicalJson = (value: unknown): string =>
   canonicalJsonValidated(jsonValueSchema.parse(value));
 
-/** The persisted snapshot target of an open binary: its target identity and kind. */
 export const snapshotTarget = (target: BinaryTarget): AnalysisSnapshotTarget =>
   targetSchema.parse({
     kind: target.kind,
     identity: binaryTargetIdentity(target),
   });
 
-/** Build the immutable provider/profile binding used by a cached snapshot. */
 export const snapshotBinding = (
   profile: AnalysisProfileCommitment,
 ): AnalysisSnapshotBinding =>
@@ -451,14 +422,12 @@ export const snapshotBinding = (
     analysis_profile: profile,
   });
 
-/** Compare an open binary with the immutable target identity in a snapshot. */
 export const snapshotMatchesTarget = (
   snapshot: AnalysisSnapshotTarget,
   target: BinaryTarget,
 ): boolean =>
   sameTargetIdentity(snapshot.identity, binaryTargetIdentity(target));
 
-/** Compare a snapshot binding with the selected concrete analysis profile. */
 export const snapshotMatchesProfile = (
   binding: AnalysisSnapshotBinding,
   profile: AnalysisProfileCommitment,
@@ -466,7 +435,6 @@ export const snapshotMatchesProfile = (
   committedProvidersEqual(binding.provider, profile.provider) &&
   analysisProfilesEqual(binding.analysis_profile, profile);
 
-/** Confirmed differences in the same target and profile commitments used for replay. */
 export interface SnapshotBindingMismatch {
   readonly target?: {
     readonly snapshot: AnalysisSnapshotTarget;
@@ -480,15 +448,11 @@ export interface SnapshotBindingMismatch {
     readonly snapshot: string;
     readonly selected: string;
   };
-  /** A selected profile was not available at this validation boundary. */
   readonly profile_comparison?: "not_compared";
-  /** A matching profileless binding contains workflows outside its permitted scope. */
   readonly workflow_scope?: "incompatible";
-  /** Staged internal state has no complete binding to compare. */
   readonly staged_binding?: "incomplete";
 }
 
-/** Explain only comparisons made against authenticated binding facts. */
 export const snapshotBindingMismatch = (
   snapshot: Pick<AnalysisSnapshot, "target" | "binding">,
   target: BinaryTarget,
@@ -533,7 +497,6 @@ export const snapshotBindingMismatch = (
   };
 };
 
-/** Find exact persisted CLI Evidence without starting an analysis provider. */
 export const snapshotEvidenceForQuery = (
   snapshot: AnalysisSnapshot,
   query: {
@@ -573,16 +536,14 @@ export const snapshotEvidenceForQuery = (
   let expectedWorkflowKey: string | undefined;
   let evidence: Evidence | undefined;
   for (const record of snapshot.evidence_bundle.records) {
-    if (
-      !(
-        evidenceFileTarget(record)?.sha256 === target.sha256 &&
-        record.operation === operation &&
-        committedProvidersEqual(record.provider, provider) &&
-        record.analysis_profile !== null &&
-        analysisProfilesEqual(record.analysis_profile, evidenceProfile) &&
-        canonicalJson(record.parameters) === encodedParameters
-      )
-    )
+    if (!(
+      evidenceFileTarget(record)?.sha256 === target.sha256 &&
+      record.operation === operation &&
+      committedProvidersEqual(record.provider, provider) &&
+      record.analysis_profile !== null &&
+      analysisProfilesEqual(record.analysis_profile, evidenceProfile) &&
+      canonicalJson(record.parameters) === encodedParameters
+    ))
       continue;
     let recordKey: string | undefined;
     const getRecordKey = (): string => (recordKey ??= evidenceMatchKey(record));
@@ -609,8 +570,6 @@ export const snapshotEvidenceForQuery = (
           )),
       );
     if (!matchesEntry && !matchesWorkflow) continue;
-    // Entries bind the result, not every part of the Evidence commitment
-    // (for example, upstream links). Do not choose provenance by ID sort order.
     if (evidence !== undefined && evidence.evidence_id !== record.evidence_id)
       return undefined;
     evidence = record;
@@ -620,7 +579,6 @@ export const snapshotEvidenceForQuery = (
     : rebindEvidenceToTargetPath(evidence, target);
 };
 
-/** Create one exact replay record for a derived application workflow result. */
 export const createAnalysisSnapshotWorkflowEntry = (input: {
   readonly target: AnalysisSnapshotTarget;
   readonly binding: AnalysisSnapshotBinding;
@@ -654,7 +612,6 @@ export const createAnalysisSnapshotWorkflowEntry = (input: {
   };
 };
 
-/** Match an authenticated Evidence record to one exact provider cache binding. */
 export const evidenceMatchesEntry = (
   evidence: Evidence,
   entry: AnalysisSnapshotEntry,
@@ -667,7 +624,6 @@ export const evidenceMatchesEntry = (
     () => entryEvidenceKey(entry, snapshot.binding),
   );
 
-/** Compute the stable lookup key for one provider/profile-specific query. */
 export const analysisQueryId = (
   target: AnalysisSnapshotTarget,
   binding: AnalysisSnapshotBinding,
@@ -676,7 +632,6 @@ export const analysisQueryId = (
 ): string =>
   `query_${sha256Hex(canonicalJson({ target, binding, operation, parameters }))}`;
 
-/** Create one serializable snapshot entry from a successful provider call. */
 export const createAnalysisSnapshotEntry = (input: {
   readonly target: AnalysisSnapshotTarget;
   readonly binding: AnalysisSnapshotBinding;
@@ -703,7 +658,6 @@ export const createAnalysisSnapshotEntry = (input: {
 
 const validatedSnapshots = new WeakMap<object, AnalysisSnapshot>();
 
-/** Parse a provider/profile-exact snapshot and verify its entries and evidence. */
 export const parseAnalysisSnapshot = (input: unknown): AnalysisSnapshot =>
   authenticateSnapshot(input, true).parsed;
 
@@ -727,26 +681,17 @@ const authenticateSnapshot = (
     parsed.entries.map((entry) => ({
       kind: "provider",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
     parsed.workflow_entries.map((entry) => ({
       kind: "workflow",
       entry,
-      digest: snapshotContentDigest(
-        entry.execution.result,
-        entry.execution.raw_result,
-        entry.execution,
-      ),
+      digest: snapshotEntryContentDigest(entry),
     })),
   );
   return { parsed, restored };
 };
 
-/** Own an authenticated immutable cache while preserving mutable caller exports. */
 export const immutableAnalysisSnapshot = (input: unknown): AnalysisSnapshot =>
   sealSnapshot(authenticateSnapshot(input, false).restored);
 
@@ -759,6 +704,18 @@ const sealSnapshot = (snapshot: AnalysisSnapshot): AnalysisSnapshot => {
   validatedSnapshots.set(snapshot, snapshot);
   return snapshot;
 };
+
+const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
+  entry: Entry,
+  evidence: Evidence,
+) => ({
+  ...entry,
+  execution: {
+    ...entry.execution,
+    result: evidence.normalized_result,
+    raw_result: evidence.raw_result,
+  },
+});
 
 const restoreSnapshot = (
   header: Pick<AnalysisSnapshot, "target" | "binding">,
@@ -857,14 +814,7 @@ const restoreSnapshot = (
       "entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   const workflow_entries = workflowRows.map(({ entry, digest }) => {
     const provider = entry.execution.analysis_profile.provider;
@@ -879,14 +829,7 @@ const restoreSnapshot = (
       "workflow entry",
       entry.operation,
     );
-    return {
-      ...entry,
-      execution: {
-        ...entry.execution,
-        result: evidence.normalized_result,
-        raw_result: evidence.raw_result,
-      },
-    };
+    return restoreEntryPayload(entry, evidence);
   });
   return {
     target: header.target,
@@ -912,11 +855,6 @@ const hasCanonicalQueryOrder = (
   return true;
 };
 
-/**
- * Whether Evidence is about the snapshot target's bytes. A subject in the
- * target's own format is the target, so its whole identity, including the
- * selection that the query IDs commit to, must agree with the header.
- */
 const subjectNamesSnapshotTarget = (
   evidence: Evidence,
   target: AnalysisSnapshotTarget,
@@ -968,11 +906,7 @@ const entryEvidenceKey = (
 ): string =>
   compositeKey([
     entryQueryKey(entry, binding),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
+    snapshotEntryContentDigest(entry),
   ]);
 
 const isWorkflowEvidence = (
@@ -991,7 +925,6 @@ const isWorkflowEvidence = (
   ) &&
   committedProvidersEqual(evidence.provider, entry.execution.provider);
 
-/** Match an authenticated Evidence record to one exact composed cache binding. */
 export const evidenceMatchesWorkflowEntry = (
   evidence: Evidence,
   entry: AnalysisSnapshotWorkflowEntry,
@@ -1026,6 +959,5 @@ const matchesWorkflowEvidence = (
   isWorkflowEvidence(evidence, snapshot, entry) &&
   recordKey() === expectedKey();
 
-/** Serialize a validated snapshot with byte-stable canonical entry ordering. */
 export const serializeAnalysisSnapshot = (snapshot: AnalysisSnapshot): string =>
   `${canonicalJsonValidated(authenticateSnapshot(snapshot, false).parsed)}\n`;

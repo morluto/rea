@@ -1,3 +1,4 @@
+import { compareUtf16Strings as order } from "../canonicalOrdering.js";
 import {
   coverageStatusSchema,
   knownCoverageStatusSchema,
@@ -287,7 +288,6 @@ export type JavaScriptRouteCaptureOmission = NonNullable<
   z.infer<typeof javaScriptRouteGapSchema>["capture_omission"]
 > & { readonly reason: string };
 const routeId = (path: string): string => lookupId("jsr", path);
-const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const ranks = { low: 0, medium: 1, high: 2 } as const;
 const classify = (
   path: string,
@@ -325,7 +325,6 @@ const INVENTORY_LIMITATIONS = [
   "Unbound path strings require a top-level segment supported by structural routes or navigation candidates. Unknown or missing source facts do not establish route absence.",
 ] as const;
 
-/** Join only owned syntax facts and source metadata; never fetch or reinterpret source text. */
 export function* buildJavaScriptRouteInventorySteps(
   inputs: readonly JavaScriptRouteInventoryInput[],
   byteBudget = JAVASCRIPT_STATIC_FACT_BYTES,
@@ -343,8 +342,6 @@ export function* buildJavaScriptRouteInventorySteps(
     source: JavaScriptRouteInventorySource;
     metadataPath: string | undefined;
   }[] = [];
-  // Reserve a conservative envelope before admitting rows. It covers the four
-  // arrays, digests, fixed limitations and every counter at its widest encoding.
   const headerBytes = jsonValueByteLength({
     inventory_id: `jsri:${"f".repeat(64)}`,
     source_manifest_sha256: "f".repeat(64),
@@ -501,8 +498,6 @@ export function* buildJavaScriptRouteInventorySteps(
   }
   const pathIncludesBase = (path: string, base: string): boolean =>
     path === base || path.startsWith(`${base}/`);
-  // Anchors and constants share application segments even when one source
-  // already includes its inferred deployment base. Output paths stay exact.
   const applicationRoot = (
     path: string,
     source: JavaScriptRouteInventorySource,
@@ -541,8 +536,6 @@ export function* buildJavaScriptRouteInventorySteps(
     origin: JavaScriptRouteOccurrence["origin"],
   ): void => {
     if (capacity !== null) return;
-    // Next module paths are already application-relative. Other source
-    // destinations may include the deployment base themselves.
     const applicationRelative = candidate.mechanism === "next-app-chunk";
     const base = source.base_path?.value;
     const path =

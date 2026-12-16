@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
@@ -12,7 +13,7 @@ import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -92,11 +93,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
-    // Do not inherit the caller's home or credentials into the isolated native profile.
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = {
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
@@ -124,9 +121,7 @@ await withVerifierCleanup(async () => {
         { cause },
       );
     }
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -141,7 +136,6 @@ await withVerifierCleanup(async () => {
           "Copilot must send the selected wire model",
         );
         wireModels.push(body.model);
-        // Auxiliary requests without tools cannot execute the analyst's workflow.
         if (tools.length === 0)
           return { role: "assistant", content: "REA fixture title" };
         const analysis = tools.find((t) =>
@@ -186,7 +180,6 @@ await withVerifierCleanup(async () => {
           }
         }
         const replies = body.messages.filter((m) => m.role === "tool");
-        // Native skill activation injects its context as a user message after the acknowledgement.
         skillLoaded ||=
           skillRequested &&
           expectedSkillBody !== undefined &&

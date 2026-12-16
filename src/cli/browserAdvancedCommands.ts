@@ -29,7 +29,6 @@ import {
   type BrowserCaptureComparisonRequest,
 } from "../domain/browserCaptureComparison.js";
 
-/** Register WebMCP, capture-diff, and screenshot CLI equivalents. */
 export const registerAdvancedBrowserCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -82,8 +81,6 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
     description:
       "Compare two normalized passive captures or recorded browser scenarios",
   };
-  // Scenario captures embed screenshots that can exceed the host's
-  // command-line length limit, so each side may be a JSON file.
   const beforeJson = "beforeJson must be inline JSON or a JSON file path";
   const afterJson = "afterJson must be inline JSON or a JSON file path";
   const before = {
@@ -140,10 +137,6 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
   ]);
 };
 
-/**
- * Compare the captures one input shape admits. Admission parsed the decoded
- * captures with that shape, so the handler reuses its parse.
- */
 const compareCaptures = async (
   _input: unknown,
   {
@@ -172,8 +165,6 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
     {
       description: "Compare two self-verifying PNG artifact JSON values",
       positionals: ["before", "after"],
-      // Screenshot artifacts embed PNG bytes that can exceed the host's
-      // command-line length limit, so each may be a JSON file.
       jsonInputs: {
         before: "beforeJson must be inline JSON or a JSON file path",
         after: "afterJson must be inline JSON or a JSON file path",
@@ -190,6 +181,16 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
         },
         channel_threshold: {
           description: "Per-channel difference threshold for changed pixels",
+        },
+        region_cell_pixels: {
+          description:
+            "Cell size that groups nearby changed pixels into one region",
+        },
+        max_regions: {
+          description: "Most changed regions to return, largest first",
+        },
+        include_diff_image: {
+          description: "Also return a PNG with changed pixels in red",
         },
         max_region_pixel_visits: {
           description:

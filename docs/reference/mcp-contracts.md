@@ -509,10 +509,14 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes the first 64 recorded
-observations, exact source parameters and provider/profile identity, relationship
-coverage where recorded, and the retained complete parent's ID. Continue with
-`view: {"kind":"native-observation","offset":64,"limit":64}`. Array positions
+[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+observations within the analysis-view page byte budget (continuing via
+`coverage.next_offset`), exact source parameters and provider/profile identity, relationship
+coverage where recorded, and the retained complete parent's ID. Continue from
+`coverage.next_offset` (for example `view: {"kind":"native-observation","offset":64,"limit":64}`). Both `native-observation`
+and `native-context` pages fit the analysis-view page byte budget, so a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+exceeding the budget returns on its own for transport delivery. Array positions
 retain `source_index`; graph rows additionally retain their original `level`.
 Graph pages order levels by Unicode code point and keep original row order within
 each level. A recorded empty level is a `status: "empty-level"` row with
@@ -1337,6 +1341,12 @@ requirements. With the default full catalog, compare the union of group names wi
 that a client received the full catalog. An operation absent from all groups is
 missing from the complete inventory; it is not an implicit unavailable entry.
 
+For `analyze_javascript_application` and `capture_process_scenario`, discovery
+checks whether REA can supervise a child process. This can run `ps` on Linux,
+check the selected packaged helper or Swift toolchain on macOS, or inspect the
+Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
+application. A successful check cannot guarantee the next launch will work.
+
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
 unavailable until a request for it dispatched later succeeds. A provider adapter
@@ -1540,9 +1550,9 @@ resource root reports its `layout` as `contents`, `root`,
 When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
-first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy` and
-`inspect_yara_matches`, which accept any file, and the explicit `raw-binary`
-load for headerless machine code.
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
+`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
+the explicit `raw-binary` load for headerless machine code.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
@@ -1578,7 +1588,9 @@ resource readers remain read-only within the selected bundle.
 `path` selects a plist in that context and does not create a session;
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
-executable is open, the Evidence subject remains that program.
+executable is open, the Evidence subject names that plist by `source_path` and
+`source_sha256` with format `plist`; a resource-only session keeps a null
+subject.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -1697,8 +1709,14 @@ validation finishes after cancellation never start.
 Body forwarding stops when SDK request processing ends, including early header
 and size refusals, rather than remaining active until the session closes.
 HTTP input/route dispatch is limited to eight concurrent requests by default,
-shared by MCP and plain routes. Excess requests receive `503` with a closing
-connection before their bodies are converted, read or cloned. An embedder can
+shared by MCP and plain routes. Excess requests receive `429` with
+`Retry-After: 1` and a closing connection before their bodies are converted,
+read or cloned. The permit returns when the pending dispatch finishes, so the
+refusal is transient and a client may retry. A terminal response-cleanup failure
+on the same listener is answered with `503` and no `Retry-After`. The two
+refusals are therefore distinguishable by status, but a client that retries any
+non-2xx response still retries the terminal one; only a client that keys on
+`429`, or that honours `Retry-After`, tells them apart. An embedder can
 select `maxConcurrentDispatches`; the SDK's per-body size limit still applies.
 MCP responses with fully read or bodyless requests do not hold admission slots,
 so an idle MCP SSE stream does not prevent later calls. Plain routes retain their
@@ -1862,6 +1880,17 @@ An atomic Evidence bundle or snapshot write can commit before later cancellation
 or staging cleanup failure. Cancellation observed before publication leaves the
 destination unchanged; once publication has started, the owning operation can
 complete it.
+A refused no-overwrite hard-link publication reports
+`reason: hardlink-publication-refused` and the observed `system_code`
+(`EPERM`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS` or `EXDEV`). Choose another
+destination that permits hard links. `EXDEV` requires staging and publication
+on the same filesystem. For the other codes, when the operation exposes `overwrite`, its recovery
+also offers that option if replacement is intended; it never enables replacement
+automatically. The refusal alone does not establish that the filesystem lacks
+hard-link support. A pending staging cleanup remains `cleanup_incomplete`; after
+cleanup succeeds the publication refusal is `resource_constraint` with
+`retry_class: change_first`.
+
 Inspect the returned receipt before retrying or replacing output:
 
 | Outcome                                                                 | Receipt                                                                    |
@@ -1963,6 +1992,13 @@ characters in both `structuredContent` and the text block, so a full read fits
 the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
 longer range as consecutive calls that start where the previous `returned_bytes`
 ended.
+`read_bytes` also accepts `detail: "complete"` or `detail: "summary"`. Omitted
+`detail` follows the [agent result budget](limits-and-recovery.md#agent-result-budget):
+the complete read is returned inline when its UTF-8 JSON fits
+`delivery.agent_result_budget_bytes`, and otherwise the session retains the
+complete Evidence and returns its summary (`address`, counts, `bytes_sha256`,
+and a bounded `preview_hex` prefix) along with the `inspect_analysis_view`
+`evidence-json` continuation; `detail: "complete"` forces full inline delivery.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -2041,7 +2077,7 @@ These deadlines have different owners:
 | Hopper startup       | REA allows 120,000 ms by default; `REA_HOPPER_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Startup failure is reported by the first provider query.                                                                                          |
 | Ghidra startup       | REA allows 330,000 ms by default; `REA_GHIDRA_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid supplied values fail configuration validation. Startup failure is reported by the first provider query.                                                                                 |
 | Darwin swiftc helper | REA allows 120,000 ms by default for ownership-helper compilation; `REA_SWIFTC_COMPILE_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Set it in the environment that starts REA and restart REA; the next ownership-helper compile uses the new value. |
-| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.3.1 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
+| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
 missing tool deadlines from the known provider allowance plus 120 seconds of
@@ -2092,7 +2128,7 @@ The pinned SDK can reset the request's inactivity timeout on progress with
 argument of `callTool`. Without that explicit client policy, the default
 60-second request deadline still expires despite waiting notifications.
 
-SDK 2.3.1 checks `maxTotalTimeout` when progress resets the timer; it does not
+SDK 2.4.0 checks `maxTotalTimeout` when progress resets the timer; it does not
 schedule a separate absolute timer for that setting. A silent interval can
 therefore run beyond the declared total. For an absolute caller deadline,
 also pass `signal: AbortSignal.timeout(totalBudgetMs)`. If the caller already
@@ -2312,10 +2348,10 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
-(`lua-bytecode-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
@@ -2623,7 +2659,10 @@ family exclusions continue to apply.
 ### Tool family advertising scope
 
 Agents pay context for every advertised tool schema, and clients that send
-catalog payloads with each request (see the Claude Code measurements above)
+catalog payloads with each request (see
+[clients with tool limits](../getting-started/client-configuration.md#client-tool-limits)
+and the
+[Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
 the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
 subset of the catalog's tool-family ids (the `tools.families` entries in the

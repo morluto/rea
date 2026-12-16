@@ -16,7 +16,7 @@ import type {
   ProjectedPropertyCoverage,
   ProjectedReturnField,
 } from "./javascriptExportShapeComparisonSchemas.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticCallResolution.js";
 import {
@@ -35,7 +35,6 @@ interface ReturnExpression {
   readonly location: JavaScriptSemanticReturnSite["location"];
 }
 
-/** Evaluate direct returns while excluding every nested callable. */
 export const collectSemanticReturns = (
   state: JavaScriptSemanticAnalysisState,
   parserPartial: boolean,
@@ -96,7 +95,6 @@ const semanticReturnSiteId = (
     String(location.end.column),
   ].join(":");
 
-/** Finalize exported bindings only when lexical resolution is unique and exact. */
 export const resolveSemanticModuleCallables = (
   state: JavaScriptSemanticAnalysisState,
   callables: readonly JavaScriptSemanticCallable[],
@@ -108,8 +106,6 @@ export const resolveSemanticModuleCallables = (
   );
   return state.moduleLinks.map((link) => {
     if (link.kind === "type-import") return { ...link, callableId: null };
-    // Named exports follow their lexical binding, including every assignment.
-    // A declaration's ID or a callable's display name cannot prove that link.
     const captured = state.defaultExportExpressions.get(link);
     if (link.localName === null && captured === undefined)
       return link.callableId !== null && callableIds.has(link.callableId)
@@ -150,8 +146,6 @@ const callableIdsForBinding = (
   seen: ReadonlySet<string>,
   read?: t.Node,
 ): string[] => {
-  // A single initializer does not prove an assignment executes or replace
-  // the unknown incoming value of a parameter/catch binding.
   if (
     seen.has(binding.bindingId) ||
     (read === undefined && binding.initializers.length !== 1) ||
@@ -211,7 +205,6 @@ const callableIdsForNode = (
   return [];
 };
 
-/** Flatten a semantic value to bounded JSON-pointer leaves for graph projection. */
 export const flattenSemanticReturnValue = (
   value: JavaScriptSemanticValue,
 ): {
@@ -221,10 +214,8 @@ export const flattenSemanticReturnValue = (
   const fields: ProjectedReturnField[] = [];
   const propertyCoverage: ProjectedPropertyCoverage[] = [];
   flattenValue(value, "", fields, propertyCoverage);
-  fields.sort((left, right) => compareUnicodeCodePoints(left.path, right.path));
-  propertyCoverage.sort((left, right) =>
-    compareUnicodeCodePoints(left.path, right.path),
-  );
+  sortByStringKey(fields, "path");
+  sortByStringKey(propertyCoverage, "path");
   return { fields, propertyCoverage };
 };
 

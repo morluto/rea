@@ -11,9 +11,35 @@ import {
   createEvidence,
   evidenceSubjectInput,
   type Evidence,
+  type EvidenceSubjectTarget,
 } from "../../src/domain/evidence.js";
 
-/** Require an explicitly observed occurrence in a real inventory. */
+export const recreateArtifactSummary = (
+  target: EvidenceSubjectTarget,
+  summary: Evidence,
+  normalizedResult: Evidence["normalized_result"],
+  parameters: Evidence["parameters"] = summary.parameters,
+): Evidence =>
+  createEvidence(target, summary.provider, {
+    predicateType: summary.predicate_type,
+    operation: summary.operation,
+    parameters,
+    result: normalizedResult,
+    ...(summary.analysis_profile === null
+      ? {}
+      : { analysisProfile: summary.analysis_profile }),
+    rawResult: summary.raw_result,
+    confidence: summary.confidence,
+    authority: summary.authority,
+    environment: summary.environment,
+    limitations: summary.limitations,
+    ...(summary.relationship_coverage === null
+      ? {}
+      : { relationshipCoverage: summary.relationship_coverage }),
+    locations: summary.locations,
+    evidenceLinks: summary.evidence_links,
+  });
+
 export const artifactOccurrenceAt = (
   inventory: ArtifactInventoryResult,
   path: string,
@@ -32,7 +58,6 @@ export const occurrenceAt = (evidence: Evidence, path: string) =>
     path,
   );
 
-/** Recommit altered inventory occurrences as a historically recorded observation. */
 export const historicalInventoryEvidence = (
   source: Evidence,
   alter: (
@@ -70,7 +95,6 @@ export const historicalInventoryEvidence = (
   });
 };
 
-/** Partition a real scan into authenticated partial observations for merge tests. */
 export const fragmentInventoryEvidence = (
   evidence: Evidence,
   count: number,
@@ -101,7 +125,6 @@ export const fragmentInventoryEvidence = (
   );
 };
 
-/** Metadata for a parser fixture's caller-selected path and exact bytes. */
 export const fixtureArtifact = (path: string, bytes: Uint8Array) => ({
   path,
   sha256: sha256(bytes),

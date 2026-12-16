@@ -48,8 +48,6 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
     "toon",
     "[2]{id,name}:\n  1,a\n  2,b",
   ],
-  ["JSON object text as JSON", '  {"a":1}  ', "json", '{\n  "a": 1\n}'],
-  ["JSON array text as JSON", "[1,2]", "json", "[\n  1,\n  2\n]"],
   ["malformed JSON text as JSON", "{not json", "json", '"{not json"'],
   ["plain text as JSON", "plain", "json", '"plain"'],
   [
@@ -73,6 +71,23 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
   ],
 ])("formats %s", (_name, value, format, expected) => {
   expect(formatCliOutput(value, format)).toBe(expected);
+});
+
+it.each(['  {"a":9007199254740993}  ', "[1e400]"])(
+  "keeps top-level JSON-looking strings unchanged: %s",
+  (value) => {
+    expect(JSON.parse(formatCliOutput(value, "json"))).toBe(value);
+  },
+);
+
+it("keeps large integers in sparse Markdown records", () => {
+  const records = Array.from({ length: 8 }, (_, index) => ({
+    [`count_${index}`]: 9007199254740993n + BigInt(index),
+  }));
+  const markdown = formatCliOutput(records, "md");
+  expect(markdown).toContain("| Record");
+  expect(markdown).toContain("9007199254740993");
+  expect(markdown).toContain("9007199254741000");
 });
 
 const parseDelimited = (source: string, delimiter: string): string[][] => {
@@ -223,4 +238,15 @@ it("refuses formula-leading column headers", () => {
     ok: false,
     error: { _tag: "AnalysisInputError" },
   });
+});
+
+it("preserves nested big integers in dense Markdown cells and mixed arrays", () => {
+  const count = 9007199254740993n;
+  const rows = [{ detail: { count } }, { detail: [count] }];
+  const markdown = formatCliOutput(rows, "md");
+  expect(markdown).toContain('\\{"count"&#58;"9007199254740993"\\}');
+  expect(markdown).toContain('\\["9007199254740993"\\]');
+  expect(formatCliOutput([count, null], "md")).toBe(
+    '\\["9007199254740993",null\\]',
+  );
 });

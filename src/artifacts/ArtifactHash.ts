@@ -14,10 +14,8 @@ import {
   type ArtifactClassificationEvidence,
 } from "./ArtifactClassificationProbe.js";
 
-/** Full stream digest and byte count with bounded classification evidence. */
 export type HashResult = ArtifactClassificationEvidence & StreamDigest;
 
-/** Hash every stream byte, optionally feeding the same bytes to a scan aggregate. */
 export const hashReadable = async (
   stream: Readable,
   signal?: AbortSignal,
@@ -36,9 +34,6 @@ export const hashReadable = async (
   return completed;
 };
 
-/** Keep a fully delivered digest so its owner can validate before late cancellation.
- * Source stability remains the stream or caller's responsibility.
- */
 export const hashReadableToCompletion = async (
   stream: Readable,
   signal?: AbortSignal,
@@ -59,7 +54,6 @@ export const hashReadableToCompletion = async (
   return { ...digest, ...probe.finish(digest.bytes) };
 };
 
-/** Hash and revalidate an open root descriptor, with the root's classification evidence. */
 export const classifyStableRootArtifactHandle = async (
   path: string,
   handle: FileHandle,

@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 
-/** Static LabVIEW RSRC inspection is independent of a LabVIEW installation. */
 export const LABVIEW_TOOL_CONTRACTS = [
   {
     name: "inspect_labview_artifact",

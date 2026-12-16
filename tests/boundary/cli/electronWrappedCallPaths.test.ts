@@ -17,10 +17,8 @@ import {
   analyzeJavaScriptDirectory,
   parseApplicationResult,
 } from "../../support/cli/javascriptApplication.js";
-import {
-  analysisViewResultSchema,
-  javascriptApplicationSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { javascriptApplicationSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/javascriptApplicationSummarySchema.js";
 
 const sourcePositionSchema = z.object({ line: z.number(), column: z.number() });
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
@@ -184,8 +182,6 @@ cliTest(
       "desktop.quoted -> app:quoted",
       "desktop.template -> app:template",
     ]);
-    // Every invocation of the wrapper supplies an exact channel, so neither
-    // renderer invoke competes with the wrapper's own unresolved site.
     expect(application.summary.ipc).toMatchObject({
       paired_renderer_transmissions: 2,
       ambiguous_renderer_transmissions: 0,
@@ -793,8 +789,6 @@ for (const surface of ["CLI", "stdio MCP"] as const) {
             unknown_members: 0,
             resolution_basis: "direct-syntax",
           },
-          // The traced invocation with an unresolved key stays unknown rather
-          // than lending its members to a resolved key.
           {
             api_key: null,
             api_key_expression: "key",
@@ -1020,7 +1014,6 @@ cliTest(
     });
     expect(candidateJoin?.evidence.limitations?.length).toBeGreaterThan(0);
 
-    // A known second handler is not merely a hidden-coverage uncertainty.
     await writeFile(
       join(root, "main.cjs"),
       'const e=require("electron"); e.ipcMain.on("shared:run", () => {}); e.ipcMain.on("shared:run", () => {});',
@@ -1293,8 +1286,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         load(9);
         ${name === "outer-patch-after" ? "Object.defineProperty=()=>{};" : ""}
       })();`;
-        // Node executes only this test-owned fixture with a recording Electron
-        // substitute: an independent descriptor-semantics oracle, not provider proof.
         const channels: string[] = [];
         const run = () =>
           runInNewContext(
@@ -1353,8 +1344,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       terminals.map(({ properties }) => properties.channel).sort(),
     ).toEqual(
       descriptorCases
-        // A factory with a later global patch can run repeatedly: its native
-        // intrinsic is unknown even though this test invokes it only once.
         .filter(([, , sends, , admitted = sends]) => admitted)
         .map(([name]) => `${name}:copy`)
         .sort(),

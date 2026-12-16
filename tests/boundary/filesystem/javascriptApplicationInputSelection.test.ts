@@ -127,7 +127,6 @@ describe("JavaScript application input selection", () => {
         operation: "analyze_javascript_application",
         path: binary,
         failure_kind: "unsupported",
-        // The owner names the accepted inputs; the projection owns recovery.
         reason: expect.stringContaining(".asar"),
       },
     });

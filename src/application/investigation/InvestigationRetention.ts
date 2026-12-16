@@ -10,13 +10,11 @@ import {
   requireAuthenticationHeadroom,
 } from "../JsonAuthenticationHeadroom.js";
 
-/** Instance policy; the live authentication allowance is never retained state. */
 export interface InvestigationRetentionPolicy {
   readonly maximumRepresentationBytes?: number;
   readonly availableAuthenticationBytes?: () => number;
 }
 
-/** Owner admission used before materializing a completed recovery record. */
 export type RecoveryAdmission = (
   input: unknown,
   operation: string,
@@ -26,11 +24,6 @@ export type RecoveryAdmission = (
   },
 ) => Result<void, AnalysisError>;
 
-/**
- * Reserve one retained representation, two authentication/canonical working
- * copies and one detached export/control representation from current V8 room.
- * This is conservative representation accounting, not a process RSS guarantee.
- */
 export const investigationMaximumRepresentationBytes = (
   policy: InvestigationRetentionPolicy,
 ): number => {
@@ -44,7 +37,6 @@ export const investigationMaximumRepresentationBytes = (
   return maximum;
 };
 
-/** Validate borrowed JSON before the authentication estimator accesses it. */
 export const admitInvestigationAuthentication = (
   input: unknown,
   operation: string,
@@ -73,7 +65,6 @@ export const admitInvestigationAuthentication = (
   });
 };
 
-/** Exact for admitted data; above the budget it establishes only a lower bound. */
 export const investigationValueBytes = (
   input: unknown,
   remainingBytes: number,
@@ -102,6 +93,7 @@ export const admitInvestigationRetention = (
             maximum_representation_bytes: maximumBytes,
           },
           {
+            measuredExhaustion: true,
             remediationAction:
               "Export the retained investigation and start a new investigation, or increase the parent Node process heap before starting it. Retention never evicts existing Evidence or Unknown history.",
           },

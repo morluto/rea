@@ -237,8 +237,10 @@ These parameters report that limit:
 | `annotate_native_function`                    | `signature_max_utf16`             | 2048       |    16 |                                 4096 | `src/domain/analysisResourceLimits.ts`    |
 | `define_native_data_types`                    | `declarations_max_utf16`          | 4096       |    16 |                                 8192 | `src/domain/analysisResourceLimits.ts`    |
 | `annotate_native_function`                    | `parenthesis_max_depth`           | 8          |     1 |                                   12 | `src/domain/analysisResourceLimits.ts`    |
+| `inspect_binary_hardening`                    | `max_table_entries`               | 65536      |     1 |                              1048576 | `src/domain/native/binaryHardening.ts`    |
 | `inspect_il2cpp_metadata`                     | `max_native_index_bytes`          | 1073741824 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/il2cpp/il2cppMetadata.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/elfReadBudgets.ts`     |
+| `inspect_elf_debug_link`                      | `max_candidate_bytes`             | 4294967295 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/native/elfDebugLink.ts`       |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_entries`                     | 128        |     1 |                                  256 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_kernel_module`                       | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/kernelModule.ts`       |
 | `inspect_kernel_module`                       | `max_entries`                     | 8192       |     1 |                                65536 | `src/domain/native/kernelModule.ts`       |
@@ -250,6 +252,17 @@ Refusals that still name a per-call control only in prose are counted by
 `scripts/verify/fixed-ceilings.mjs` against
 `scripts/verify/untyped-budget-refusal-baseline.json` and tracked in
 [#14234](https://github.com/morluto/rea/issues/14234).
+
+Additional `inspect_il2cpp_metadata` per-call parameters (heap-bound allowances keep their existing ceilings):
+
+| Operation                 | Parameter                     |    Default | Floor |    Maximum | Owner                                 |
+| ------------------------- | ----------------------------- | ---------: | ----: | ---------: | ------------------------------------- |
+| `inspect_il2cpp_metadata` | `max_file_bytes`              |  268435456 |     1 |  268435456 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_output_bytes`            |   67108864 |     1 |   67108864 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_binary_bytes`            | 1073741824 |     1 | 1073741824 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_native_type_text_bytes`  |   67108864 |     1 |   67108864 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_native_candidates`       |      65536 |     1 |      65536 | `src/domain/il2cpp/il2cppMetadata.ts` |
+| `inspect_il2cpp_metadata` | `max_module_array_candidates` |         64 |     1 |       4096 | `src/domain/il2cpp/il2cppMetadata.ts` |
 
 Fixed ceilings are listed with their class and reason in
 `scripts/verify/fixed-ceiling-registry.json`, which `npm run lint` checks with

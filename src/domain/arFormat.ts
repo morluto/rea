@@ -53,10 +53,12 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF_64 SORTED",
 ]);
 
-/** Only the fixed header's trailing ASCII spaces are padding. */
+const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+
 export const readArHeader = (
   bytes: Uint8Array,
   archiveKind: "regular" | "thin" = "regular",
+  allowCoffEcIndex = false,
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -74,9 +76,10 @@ export const readArHeader = (
   if (rawName === "//") name = { kind: "gnu-table" };
   else if (
     AR_SYMBOL_NAMES.has(rawName) ||
-    (archiveKind === "regular" && rawName === "/<ECSYMBOLS>/")
+    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
   )
     name = { kind: "symbol-table", value: rawName };
+  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");
@@ -110,7 +113,6 @@ export const readArHeader = (
   });
 };
 
-/** BSD inline names may have trailing NUL padding, but not interior NULs. */
 export const arInlineName = (bytes: Buffer): Buffer | null => {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0) end -= 1;
@@ -123,13 +125,6 @@ type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 const GNU_NAME_TERMINATOR = Buffer.from("/\n", "ascii");
 const COFF_NAME_TERMINATOR = Buffer.of(0);
 
-/**
- * Each admitted table owns its parsed entries, including malformed ones.
- * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
- * NUL-terminated names instead, so a table whose final name ends with NUL uses
- * that convention for every entry. llvm-lib and lld-link pad an odd-length
- * table with one newline inside its declared size, after that final NUL.
- */
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
   readonly #terminator: Buffer;

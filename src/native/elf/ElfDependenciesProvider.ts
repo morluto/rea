@@ -6,14 +6,11 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   elfDependencyBudgetLimit,
@@ -25,18 +22,13 @@ import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 
 const OPERATION = "inspect_elf_dependencies";
 
-/** Portable parser over one bounded, identity-checked regular file. */
-/**
- * Satisfies ElfDependenciesPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class ElfDependenciesProvider {
   readonly identity = ELF_DEPENDENCIES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEPENDENCIES_PROVIDER,
       OPERATION,
     );
@@ -75,7 +67,6 @@ export class ElfDependenciesProvider {
   }
 }
 
-/** The count budgets the parser names in its limit. */
 const COUNT_BUDGETS = ["max_needed", "max_versions", "max_imports"] as const;
 
 const elfDependenciesFailure = (
@@ -84,10 +75,9 @@ const elfDependenciesFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed?: ElfDependencies,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEPENDENCIES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -144,15 +134,8 @@ const elfDependenciesFailure = (
             ),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_DEPENDENCIES_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

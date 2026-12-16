@@ -33,12 +33,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Logical path for a recorded member name. An absolute name, such as the
- * `C:\build\decode.obj` that lib.exe records for an absolute object path,
- * names a build-host location rather than archive structure, so it keeps only
- * its last component, as `llvm-ar x` does; source_path keeps the full name.
- */
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
@@ -86,6 +80,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let offset = AR_MAGIC.length;
     let headers = 0;
     let symbolTables = 0;
+    let leadingCoffLinkerMembers = 0;
     const retainedNames = new Budget(this.limits.retained_name_bytes);
     let terminalFailure: ArtifactReaderFailure | undefined;
     const limit = (field: keyof ArReaderLimits, required: number) => {
@@ -112,7 +107,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      const parsed = readArHeader(bytes, archiveKind);
+      const allowCoffEcIndex =
+        archiveKind === "regular" &&
+        leadingCoffLinkerMembers === 2 &&
+        (headers === 2 || (headers === 3 && nameTable !== undefined));
+      const parsed = readArHeader(bytes, archiveKind, allowCoffEcIndex);
       if (!parsed.ok) {
         limitations.push(
           `Invalid or truncated ar header at byte ${String(offset)}.`,
@@ -190,6 +189,12 @@ export class ArArtifactReader extends PositionalArtifactReader<
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
+        if (
+          headers <= 2 &&
+          name.kind === "symbol-table" &&
+          (name.value === "/" || (headers === 1 && name.value === "/SYM64/"))
+        )
+          leadingCoffLinkerMembers += 1;
       } else {
         const path =
           sourcePath === null

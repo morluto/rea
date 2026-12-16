@@ -340,7 +340,6 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
   await client.connect(clientTransport);
 
   const { tools } = await client.listTools();
-  // Every ADB contract must be advertised once, with its input schema intact.
   const operationNames = ADB_TOOL_CONTRACTS.map(({ name }) => name);
   assertAdvertisedMcpContracts(operationNames, tools);
   const listed = await client.callTool({
@@ -434,7 +433,7 @@ it("rejects invalid tool input before reaching the provider", async () => {
 
   const rejected = await client.callTool({
     name: "inspect_adb_device",
-    arguments: { serial: "bad serial" },
+    arguments: { serial: "bad'serial" },
   });
   expect(rejected.isError).toBe(true);
   expect(parseMcpToolError(rejected)).toMatchObject({

@@ -13,30 +13,13 @@ import {
   type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
 
-/**
- * Locate and frame the APK Signing Block (APK Signature Scheme v2+). The block
- * sits between the last ZIP entry and the central directory:
- *   [ zip entries ][ APK Signing Block ][ central directory ][ EOCD ]
- * and is framed as:
- *   uint64 size | id-value pairs | uint64 size | "APK Sig Block 42"
- * where each pair is `uint64 length | uint32 id | value[length-4]`.
- *
- * Dependency-free and bounded: the end-of-central-directory record is found by a
- * bounded backward scan, every size/offset is checked against the buffer before
- * use, and a malformed or absent block yields a tagged {@link Result}, never a
- * throw. Absence of the block is `ok(null)` (the APK is v1-only or unsigned),
- * not an error. All integers are little-endian (ZIP).
- */
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
 
-/** "APK Sig Block 42" — the 16-byte block magic (JAR/APK signing block spec). */
 const BLOCK_MAGIC = "APK Sig Block 42";
-/** A single pair is at least 12 bytes (uint64 length + uint32 id); cap the count. */
 export const APK_SIGNING_BLOCK_MAX_PAIRS = 4096;
 
-/** Validate one size-prefixed pair without reading or allocating its value. */
 export const apkSigningPairEnd = (
   length: bigint,
   offset: number,
@@ -46,7 +29,6 @@ export const apkSigningPairEnd = (
   return offset + 8 + Number(length);
 };
 
-/** Well-known APK Signing Block pair IDs. */
 export const APK_BLOCK_ID = {
   signatureV2: 0x7109871a,
   signatureV3: 0xf05368c0,
@@ -60,7 +42,6 @@ export type ApkSigningBlockError =
   | { readonly kind: "zip64-unsupported"; readonly detail: string }
   | { readonly kind: "multi-disk-unsupported"; readonly detail: string }
   | {
-      /** A ZIP whose end-of-central-directory is damaged or inconsistent. */
       readonly kind: "malformed-zip";
       readonly offset: number;
       readonly detail: string;
@@ -77,17 +58,11 @@ export interface ZipTail {
   readonly centralDirectoryOffset: number;
   readonly centralDirectorySize: number;
   readonly totalEntries: number;
-  /**
-   * The classic EOCD record's 16-bit entry count. apksig takes the record
-   * count from this field alone (it ignores a Zip64 record), so it reads only
-   * this many records when Zip64 declares more.
-   */
   readonly classicEntryCount: number;
 }
 
 export interface ApkSigningBlockPair {
   readonly id: number;
-  /** View over the block buffer; not copied. */
   readonly value: Uint8Array;
 }
 
@@ -96,14 +71,12 @@ export interface ApkSigningBlock {
   readonly pairs: readonly ApkSigningBlockPair[];
 }
 
-/** Read an unsigned 64-bit little-endian value as a Number, or null if unsafe/oob. */
 const u64 = (reader: BinaryReader, at: number): number | null => {
   if (at < 0 || at + 8 > reader.bytes.length) return null;
   const value = reader.word(at, 64);
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
 };
 
-/** The archive starts with a ZIP local file header (`PK\x03\x04`). */
 const hasLocalFileHeader = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   bytes[0] === 0x50 &&
@@ -118,7 +91,6 @@ interface CentralDirectory {
   readonly end: number;
 }
 
-/** Admit a classic directory only when its offset describes this selected disk. */
 const classicDirectory = (
   eocd: ZipEndOfCentralDirectory,
 ): Result<CentralDirectory, ApkSigningBlockError> => {
@@ -173,7 +145,7 @@ const parseApkSigningBlockBytes = (
 
   const pairs: ApkSigningBlockPair[] = [];
   let cursor = 8;
-  const pairsEnd = blockBytes.length - 24; // stop before trailing size + magic
+  const pairsEnd = blockBytes.length - 24;
   while (cursor < pairsEnd) {
     const length = u64(reader, cursor);
     const next =
@@ -209,14 +181,9 @@ const parseApkSigningBlockBytes = (
   return ok({ blockStart, pairs });
 };
 
-/** Maximum ZIP EOCD + comment + Zip64 locator + fixed Zip64 EOCD tail window. */
 const ZIP_TAIL_WINDOW_BYTES =
   65535 + ZIP_EOCD_BYTES + ZIP64_LOCATOR.bytes + ZIP64_END.fixedBytes;
 
-/**
- * Parse the ZIP end-of-central-directory from a random-access reader without
- * buffering the whole archive. Also returns the raw EOCD bytes when valid.
- */
 export const parseZipTailFromReader = async (
   source: PrefixedByteSource,
 ): Promise<
@@ -441,10 +408,6 @@ export const parseZipTailFromReader = async (
   });
 };
 
-/**
- * Locate and frame the APK Signing Block from a random-access reader without
- * buffering the whole archive.
- */
 export const locateApkSigningBlockFromReader = async (
   source: PrefixedByteSource,
   tail: ZipTail,

@@ -36,7 +36,6 @@ const authenticateInventorySource = (
   return selected.ok ? readEvidence(selected.value) : selected;
 };
 
-/** Authenticate one selected source and resolve its exact complete inventory owner. */
 export const resolveArtifactInventoryEvidence = async (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
@@ -51,12 +50,6 @@ export const resolveArtifactInventoryEvidence = async (
     : err(resolved.error.retainDiagnostics({ input_path: [...context.path] }));
 };
 
-/**
- * Collect every authenticated record reachable from `root` via `evidence_links`,
- * preferring exact records from `lookup` (input bundle or ledger) and falling
- * back to nested `inspect_artifact` substep inventories. Dependencies precede
- * the records that cite them.
- */
 export const collectArtifactInventorySourceEvidence = (
   roots: readonly Evidence[],
   lookup: EvidenceLookup | undefined,
@@ -102,10 +95,6 @@ export const collectArtifactInventorySourceEvidence = (
   return collected;
 };
 
-/**
- * Resolve an already-authenticated artifact summary's exact retained owner.
- * The caller must authenticate the supplied Evidence before invoking this helper.
- */
 const resolveCompleteArtifactInventory = async (
   evidence: Evidence,
   evidenceById: EvidenceLookup | undefined,
@@ -155,18 +144,10 @@ const resolveCompleteArtifactInventory = async (
     (evidenceId) => (evidenceId === parentId ? presentation : undefined),
   );
   if (!reprojected.ok) return reprojected;
-  // Only the current format's projection identifies the summary; the format
-  // owner refuses earlier projections instead of rebuilding them.
   if (reprojected.value.evidence_id !== evidence.evidence_id) return mismatch();
   return ok(owner);
 };
 
-/**
- * The owner as the summary presented it. A local owner may be presented at a
- * later caller-selected alias of the same identity. An owner whose identity
- * is unknown, such as a partial directory walk, has no alias to rebind: the
- * exact reprojection alone binds the summary to it.
- */
 const summaryPresentation = (
   summary: Evidence,
   owner: Evidence,
@@ -183,9 +164,6 @@ const summaryPresentation = (
     !sameTargetIdentity(identity, ownerIdentity)
   )
     return undefined;
-  // The ledger preserves its original display path; summary delivery may use a
-  // later caller-selected alias for this same authenticated owner identity.
-  // The alias names the whole target, selection included.
   const { name: _name, ...aliasTarget } = target;
   return rebindEvidenceToTargetPath(owner, {
     ...aliasTarget,

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import { malformedInput } from "../parseFailure.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 
 const objectNode = z.strictObject({
   id: z.string().min(1),
@@ -40,18 +41,13 @@ const APPKIT_SINGLE_OBJECT_ANNOTATION_CONNECTORS = new Set([
   "NSIBUserDefinedRuntimeAttributesConnector",
 ]);
 
-/** UIKit runtime connection classes store their endpoints and labels under UI-prefixed keys. */
 export const isUIKitRuntimeConnectionClass = (className: string): boolean =>
   /^UIRuntime\w*Connection$/u.test(className);
 
-/** AppKit NIB connector classes and UIKit runtime connection records. */
 export const isInterfaceBuilderConnectionClass = (className: string): boolean =>
   isUIKitRuntimeConnectionClass(className) ||
-  // Keep unfamiliar AppKit connector records so projection can report their
-  // missing owner as unresolved instead of silently dropping their identity.
   (className.startsWith("NS") && className.endsWith("Connector"));
 
-/** These AppKit records annotate one object and only mean a connection if a source key is encoded. */
 export const isSourceLessAppKitAnnotationConnector = (
   className: string,
   values: Readonly<Record<string, unknown>>,
@@ -59,13 +55,11 @@ export const isSourceLessAppKitAnnotationConnector = (
   APPKIT_SINGLE_OBJECT_ANNOTATION_CONNECTORS.has(className) &&
   !Object.hasOwn(values, "NSSource");
 
-/** The connection class selects the source archive field namespace. */
 export const interfaceBuilderConnectionFieldNames = (className: string) =>
   isUIKitRuntimeConnectionClass(className)
     ? { source: "UISource", destination: "UIDestination", label: "UILabel" }
     : { source: "NSSource", destination: "NSDestination", label: "NSLabel" };
 
-/** Only Interface Builder's known placeholder records establish an authored class override. */
 export const interfaceBuilderRuntimeClassName = (
   archivedClass: string | null,
   authoredName: (field: string) => string | null,
@@ -82,7 +76,6 @@ export const interfaceBuilderRuntimeClassName = (
   }
 };
 
-/** A decoded plist is not an Interface Builder document merely because it is named .nib. */
 export const requireInterfaceBuilderArchive = (value: unknown): void => {
   const root = record(value);
   if (root.$archiver === "NSKeyedArchiver" && Array.isArray(root.$objects))
@@ -99,7 +92,6 @@ export const requireInterfaceBuilderArchive = (value: unknown): void => {
   );
 };
 
-/** Parse ibtool dictionaries or compiled keyed archives into typed records. */
 export const parseInterfaceBuilderRecords = (
   value: unknown,
 ): {
@@ -138,8 +130,6 @@ export const parseInterfaceBuilderRecords = (
       attributes["name"],
       className,
     );
-    // class_name, name, and id already carry these values; repeating them in
-    // attributes doubled them on every graph node.
     const carried = new Set<string>();
     if (attributes["customClass"] === className) carried.add("customClass");
     if (attributes["label"] === label) carried.add("label");
@@ -195,7 +185,6 @@ export const parseInterfaceBuilderRecords = (
   };
 };
 
-/** Archive references retain their binary marker identity through plist projection. */
 const archiveUid = (value: unknown): number | undefined => {
   const uid = plistUidValue(value);
   return uid !== undefined && Number.isInteger(uid) ? uid : undefined;
@@ -204,13 +193,6 @@ const archiveUid = (value: unknown): number | undefined => {
 const HIERARCHY_KEY =
   /(?:subviews|contentview|childviewcontrollers|children|views)$/iu;
 
-/**
- * Read an NSKeyedArchiver object table without expanding it into a tree.
- * Archived objects reference each other freely, including cycles such as a
- * view and its superview, so inlining every reference grows exponentially.
- * A reference instead resolves to the referenced string, or to a stub that
- * names the referenced object; the hierarchy walk visits each object once.
- */
 const keyedArchiveTable = (objectTable: readonly unknown[]) => {
   type ClassFacts = {
     readonly name: string | null;
@@ -255,7 +237,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     classFactsOfReference(record(value).$class);
   const classNameOf = (value: unknown): string | null =>
     classFactsOfObject(value)?.name ?? null;
-  /** The string an archived string object holds, if it is one. */
   const archivedString = (target: unknown): string | undefined => {
     if (typeof target === "string") return target;
     const text = record(target)["NS.string"];
@@ -264,7 +245,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
       ? text
       : undefined;
   };
-  /** Only an encoded UID proves which archived object a connector names. */
   const objectReference = (...values: unknown[]): string | null => {
     for (const value of values) {
       const uid = archiveUid(value);
@@ -278,7 +258,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     return null;
   };
   const reference = (uid: number): unknown => {
-    // UID 0 is the archived nil.
     const target = uid === 0 ? null : objectTable[uid];
     if (target === undefined || target === null) return null;
     if (typeof target !== "object") return target;
@@ -289,7 +268,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
       className: classNameOf(target),
     };
   };
-  /** Resolve one object's own fields, leaving references to other objects as stubs. */
   const resolve = (value: unknown): unknown => {
     const uid = archiveUid(value);
     if (uid !== undefined) return reference(uid);
@@ -297,9 +275,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     if (typeof value !== "object" || value === null) return value;
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, child]) => {
-        // `$class` describes the archived object's type. Keep that derived fact
-        // outside its serialized fields so an authored `className` key remains
-        // ordinary application data.
         return key === "$class" ? [] : [[key, resolve(child)]];
       }),
     );
@@ -316,7 +291,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
       if (entry === undefined) break;
       const { value: reference, output } = entry;
       const uid = archiveUid(reference);
-      // UID0 is archived nil, not a missing hierarchy object.
       if (uid === 0) continue;
       const value = uid === undefined ? reference : objectTable[uid];
       if (uid !== undefined) {
@@ -347,7 +321,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
       }
       let children = output;
       if (uid === undefined) {
-        // Inline dictionaries forward referenced children without inventing a parent ID.
         omittedReferences += 1;
       } else {
         children = [];
@@ -385,7 +358,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
   };
 };
 
-/** Project class and connection objects from an NSKeyedArchiver object table. */
 const parseKeyedArchive = (
   root: Record<string, unknown>,
 ): ReturnType<typeof parseInterfaceBuilderRecords> | null => {
@@ -409,9 +381,6 @@ const parseKeyedArchive = (
     const resolved = record(resolve(raw));
     const classFacts = classFactsOfObject(raw);
     const archivedClassName = classFacts?.name ?? null;
-    // An archived object names its class with its own `$class` reference;
-    // when that reference cannot be resolved the object is still observed,
-    // with an unknown class. Scalars and class descriptors are not objects.
     if (archivedClassName === null && !Object.hasOwn(record(raw), "$class"))
       continue;
     objectCount += 1;
@@ -422,10 +391,7 @@ const parseKeyedArchive = (
     );
     if (className !== archivedClassName)
       fields.interface_builder_archived_class_name = archivedClassName;
-    // Keep the unresolvable class reference itself, e.g. a dangling UID.
     if (className === null) fields.$class = record(raw).$class;
-    // Authored objectID, object-id, id and archiveUID fields are data. Only
-    // the original table position identifies an archived object.
     const objectId = String(index);
     const kind = classifyObject(className, classFacts?.superclasses ?? []);
     let safeAttributes: Record<string, JsonValue> | undefined;
@@ -455,8 +421,6 @@ const parseKeyedArchive = (
     ) {
       const controlAction = /ControlConnector/iu.test(className);
       const uiKit = isUIKitRuntimeConnectionClass(className);
-      // AppKit and UIKit archive the same endpoint roles under their own
-      // class-specific field namespaces; the source is the outlet owner.
       const connectionFields = interfaceBuilderConnectionFieldNames(className);
       if (isSourceLessAppKitAnnotationConnector(className, fields)) continue;
       const rawFields = record(raw);
@@ -469,9 +433,6 @@ const parseKeyedArchive = (
             controlAction ? rawFields.target : rawFields.owner,
           );
       if (source === null) {
-        // A recognized connector that cannot name its owner is an unresolved
-        // connection, not an absent one, and cannot be represented as a
-        // connection because connection identity requires a source.
         unresolvedConnections += 1;
         continue;
       }
@@ -530,7 +491,6 @@ const parseKeyedArchive = (
   };
 };
 
-/** Borrow decoded dictionaries without copying away keys or UID source identity. */
 export const record = (value: unknown): Record<string, unknown> =>
   value !== null &&
   typeof value === "object" &&
@@ -540,17 +500,12 @@ export const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-/** First non-empty string among the candidates, otherwise null. */
 export const firstString = (...values: unknown[]): string | null => {
   for (const value of values)
     if (typeof value === "string" && value.length > 0) return value;
   return null;
 };
 
-/**
- * Framework base classes whose presence in an archived `$classes` chain settles
- * an object's kind, most specific first: UIControl and NSControl are views.
- */
 const archivedKindBases: readonly (readonly [
   InterfaceBuilderObject["kind"],
   readonly string[],
@@ -563,11 +518,6 @@ const archivedKindBases: readonly (readonly [
   ["view", ["UIView", "NSView", "UIWindow", "NSWindow"]],
 ];
 
-/**
- * Classify an object by its declared superclass chain when the archive records
- * one, otherwise by its class name alone. Names are only a heuristic:
- * `UINavigationController` names no view controller and contains "control".
- */
 const classifyObject = (
   className: string | null,
   classChain: readonly string[] = [],
@@ -670,14 +620,7 @@ const sanitizeJsonValue = (
       if (sanitized === UNSERIALIZABLE_JSON_VALUE)
         return UNSERIALIZABLE_JSON_VALUE;
       if (sanitized === OMIT_JSON_VALUE) continue;
-      if (key === "__proto__")
-        Object.defineProperty(out, key, {
-          value: sanitized,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      else out[key] = sanitized;
+      setJsonProperty(out, key, sanitized);
     }
     return out;
   } finally {
@@ -700,16 +643,8 @@ const jsonSafeRecord = (
         sanitized === UNSERIALIZABLE_JSON_VALUE
       )
         continue;
-      if (key === "__proto__")
-        Object.defineProperty(out, key, {
-          value: sanitized,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      else out[key] = sanitized;
+      setJsonProperty(out, key, sanitized);
     } catch (cause: unknown) {
-      // Unserializable entries are omitted from the record.
       void cause;
       seen.clear();
     }

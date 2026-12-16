@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../../domain/fileSnapshotObservation.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -85,7 +86,6 @@ const importDocument = async (
   );
 };
 
-/** Shared CLI/MCP entrypoint; format owners read selected files without network or execution. */
 export const inspectApiContractEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
@@ -116,6 +116,6 @@ export const inspectApiContractEvidence = async (
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
       ...source.value.artifact,
-    });
+    } satisfies FileSnapshotPartialObservation);
   return result;
 };

@@ -64,8 +64,9 @@ Decoded scalars keep JSON-safe forms: 64-bit integers, `Decimal` values and
 `TimeSpan` ticks are decimal text; a `DateTime` is ISO 8601 text with its
 100-nanosecond ticks and `date_time_kind`. `ToBinary` stores a `utc` or
 `local` value as its UTC instant, so that text ends with `Z`; an
-`unspecified` value has no instant and no suffix. JSON
-cannot carry non-finite or negative-zero floating values, or a lone surrogate
+`unspecified` value has no instant and no suffix. Near the calendar boundaries,
+a Local value's stored UTC instant can fall in year 0000 or 10000; year 10000
+uses the expanded ISO spelling `+010000`. JSON cannot carry non-finite or negative-zero floating values, or a lone surrogate
 `Char`, faithfully, so those `value`s are null; the member bytes keep the
 stored value. Serialized objects are never deserialized: the entry names the
 type from the set's type table and the bytes stay as stored. A version 1 set

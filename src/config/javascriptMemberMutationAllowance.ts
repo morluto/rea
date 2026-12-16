@@ -9,11 +9,10 @@ import {
   type JavaScriptMemberMutationAllowance,
 } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 const constraint = `${JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES_ENVIRONMENT} must be a decimal integer from 1 to ${String(MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES)} alias states; the default is ${String(DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES)}.`;
 
-/** Optional decimal count for the JavaScript member-mutation work allowance. */
 export const javaScriptMemberMutationAliasStatesSchema =
   positiveDecimalIntegerSchema(
     1,
@@ -21,11 +20,6 @@ export const javaScriptMemberMutationAliasStatesSchema =
     constraint,
   );
 
-/**
- * Resolve the allowance for one accepted operation: a runtime override wins,
- * then the launch seed, then the default. A malformed seed is refused before
- * analysis, never replaced by the default.
- */
 export const resolveJavaScriptMemberMutationAllowance = (
   environment: Readonly<Record<string, string | undefined>> | undefined,
   overrides?: Readonly<Partial<AnalysisSettingValues>>,

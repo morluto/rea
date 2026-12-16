@@ -4,6 +4,7 @@ import {
   type FileStatStamp,
 } from "../filesystem/FileStatStamp.js";
 import { boundedList, type BoundedList } from "../domain/boundedList.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
@@ -326,7 +327,6 @@ type GuidanceResult<Value> = Result<
   AnalysisInputError | ProviderCleanupError
 >;
 
-/** Admit the complete request once; file reads belong to its independent child. */
 const runGuidanceOperation = async <Value>(
   resources: ArtifactResourceScope,
   operationName: string,
@@ -358,7 +358,6 @@ const runGuidanceOperation = async <Value>(
   }
 };
 
-/** Reader seams receive the operation child rather than re-entering the root. */
 export const searchGuidanceWithReader = (
   input: unknown,
   readGuide: GuidanceReader,
@@ -391,7 +390,6 @@ export const searchGuidance = async (
   Result<SearchGuidanceOutput, AnalysisInputError | ProviderCleanupError>
 > => searchGuidanceWithReader(input, readPackagedGuide, resources);
 
-/** Reader seam keeps packaged-guide drift and missing-file behavior testable. */
 const searchGuidanceInScope = async (
   input: unknown,
   readGuide: GuidanceReader,
@@ -479,11 +477,8 @@ const searchGuidanceInScope = async (
 
 interface TermCoverage {
   readonly section: GuideSection;
-  /** Query words in the section's own text, in query order. */
   readonly own: readonly string[];
-  /** Query words anywhere in the section, including subsections. */
   readonly subtree: Set<string>;
-  /** One subsection alone contains every specific query word. */
   childCovers: boolean;
 }
 
@@ -492,11 +487,8 @@ interface RankedSection {
   readonly scope: "section" | "subsections";
   readonly matched: readonly string[];
   readonly score: number;
-  /** Query words in the section's own text. */
   readonly own: readonly string[];
-  /** Specific words absent from the section's own text. */
   readonly scattered: readonly string[];
-  /** Position of this section in document-ordered coverage. */
   readonly index: number;
 }
 
@@ -505,10 +497,6 @@ interface SectionRanking {
   readonly ranked: readonly RankedSection[];
 }
 
-/**
- * Own text is tokenized once; subtree coverage is folded upward in reverse
- * document order, so every subsection is complete before its parent reads it.
- */
 const rankSections = (
   bundle: GuidanceBundle,
   queryWords: readonly string[],
@@ -548,7 +536,6 @@ const rankSections = (
     if (!covers(fact.subtree)) continue;
     const own = new Set(fact.own);
     const focused = covers(own);
-    // A subsection holding every term is already a match of its own.
     if (!focused && fact.childCovers) continue;
     const matched = focused
       ? fact.own
@@ -570,13 +557,11 @@ const rankSections = (
   }
   ranked.sort(
     (left, right) =>
-      // Co-located terms rank before terms gathered across subsections.
       Number(left.scope === "subsections") -
         Number(right.scope === "subsections") ||
       right.score - left.score ||
-      // Prefer a focused recipe over a long overview when term scores tie.
       left.section.content.length - right.section.content.length ||
-      compareText(left.section.guide, right.section.guide) ||
+      compareUtf16Strings(left.section.guide, right.section.guide) ||
       left.section.ordinal - right.section.ordinal,
   );
   return { coverage, ranked };
@@ -590,17 +575,11 @@ const isWithin = (section: GuideSection, ancestor: GuideSection): boolean => {
   return false;
 };
 
-/**
- * Greedy cover of the terms absent from a scattered match's own text: each
- * pointer is the subsection whose own text locates the most remaining terms,
- * earliest in the document on ties.
- */
 const subsectionPointers = (
   match: RankedSection,
   coverage: readonly TermCoverage[],
 ): BoundedList<TermCoverage> => {
   const descendants: TermCoverage[] = [];
-  // Document order keeps every subsection contiguous after its parent.
   for (let index = match.index + 1; index < coverage.length; index += 1) {
     const fact = coverage[index];
     if (fact === undefined || !isWithin(fact.section, match.section)) break;
@@ -618,7 +597,6 @@ const subsectionPointers = (
         bestCount = count;
       }
     }
-    // Admission guarantees every scattered term has a subsection owner.
     if (best === undefined) break;
     for (const word of best.own) remaining.delete(word);
     pointers.push(best);
@@ -668,7 +646,6 @@ export const readGuidanceSection = async (
   Result<ReadGuidanceSectionOutput, AnalysisInputError | ProviderCleanupError>
 > => readGuidanceSectionWithReader(input, readPackagedGuide, resources);
 
-/** Reader seam keeps packaged-guide drift and missing-file behavior testable. */
 const readGuidanceSectionInScope = async (
   input: unknown,
   readGuide: GuidanceReader,
@@ -792,7 +769,6 @@ const contextFor = (content: string, matched: readonly string[]): string => {
   const lines = content.split("\n");
   const heading = lines[0] ?? "";
   const terms = new Set(matched);
-  // Center an unmatched excerpt on the second body line.
   let bestIndex = 2;
   let bestScore = 0;
   for (let index = 1; index < lines.length; index += 1) {
@@ -806,6 +782,3 @@ const contextFor = (content: string, matched: readonly string[]): string => {
     .replaceAll(/\s+/gu, " ")
     .slice(0, 500);
 };
-
-const compareText = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

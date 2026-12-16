@@ -475,3 +475,18 @@ it("limits typed diagnostics to selected files and runs full typed lint for over
   expect(traversal.status).toBe(1);
   expect(traversal.stderr).toContain("Invalid changed file path");
 });
+
+it("clears stale typed diagnostics when changed-file selection fails", async () => {
+  const root = await fixture();
+  const directory = join(root, ".cache/static-checks");
+  await mkdir(directory, { recursive: true });
+  const report = join(directory, "typed-oxlint.json");
+  await writeFile(report, "{}");
+  const result = invokeWithEnvironment(root, "typed-lint-changed", {
+    ...process.env,
+    CI_TYPED_LINT_FILES: JSON.stringify(["missing.ts"]),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("missing.ts");
+  await expect(access(report)).rejects.toMatchObject({ code: "ENOENT" });
+});

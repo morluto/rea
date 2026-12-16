@@ -61,8 +61,6 @@ describe("native export stable filesystem boundary", () => {
     const root = await createTestTempDirectory("rea-native-export-aliases-");
     const service = createNativeExportsService();
     try {
-      // A malformed forwarder suppresses all rows, but its names still occupy
-      // the intermediate inventory and must be bounded before EAT traversal.
       for (const target of [0x3000, 0x1080, 0]) {
         const path = join(root, `aliases-${String(target)}.dll`);
         const bytes = peRepeatedExportNamesImage(target);
@@ -77,9 +75,6 @@ describe("native export stable filesystem boundary", () => {
             coverage: { status: "complete", examined_entries: 1, exports: 0 },
           });
         } else {
-          // 4100 aliases of one 4096-byte name exceed the 16 MiB retained-text
-          // byte budget while staying far below the 262144-entry ceiling, so
-          // recovery must name the byte allowance, not the entry count.
           if (result.ok) throw new Error("Expected retained-text refusal");
           expect(result.error).toMatchObject({
             _tag: "AnalysisResourceConstraintError",
@@ -92,7 +87,6 @@ describe("native export stable filesystem boundary", () => {
               unit: "bytes",
             },
           });
-          // The text check stops at the first excess, so its need is unknown.
           expect(
             "limit" in result.error ? result.error.limit : undefined,
           ).not.toHaveProperty("required_value");
@@ -287,8 +281,6 @@ describe("native export text capacity", () => {
         const bytes = elfExportImage({
           symbols: [],
           versionDefinitions: Array<string>(count).fill("v".repeat(60_000)),
-          // Definitions replace requirements at the same indices; released
-          // names must not remain charged against the live map's allowance.
           ...(count === 279
             ? {
                 versionRequirements: Array.from(
@@ -544,7 +536,6 @@ describe("native export encoding and failures", () => {
         operation: "inspect_native_exports",
         issues: [{ path: ["path"], reason }],
       });
-    // Malformed bytes are a target refusal, not a request-field error.
     expect(await failure({ path: malformed })).toMatchObject({
       _tag: "AnalysisTargetFailureError",
       operation: "inspect_native_exports",

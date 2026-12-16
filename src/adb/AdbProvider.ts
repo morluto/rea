@@ -1,4 +1,3 @@
-import { unknownTarget } from "../domain/targetIdentity.js";
 import { ADB_PROVIDER_IDENTITY } from "./AdbProviderIdentity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -57,7 +56,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { stableFileHashCause } from "../filesystem/StableFileHash.js";
 import { RegularFileCancelled } from "../filesystem/OwnedRegularFile.js";
-import { createEvidence } from "../domain/evidence.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   PrivateRuntimeRoot,
@@ -161,11 +159,6 @@ const SCREEN_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 const BUGREPORT_TIMEOUT_MS = 600_000;
 const BUGREPORT_MAX_OUTPUT_BYTES = 1024 * 1024;
 
-/**
- * Commit an ADB observation as Evidence that names the device's authority. Every
- * retained receipt and partial travels through here so none can fall back to the
- * subject-derived default for a target REA does not own.
- */
 const createObservationEvidence = (
   operation: string,
   parameters: Record<string, JsonValue>,
@@ -181,11 +174,6 @@ const createObservationEvidence = (
     "observed",
   );
 
-/**
- * Stamp the device's authority on every successful execution at the adapter
- * boundary, so a caller-projected or retained observation cannot fall back to a
- * subject-derived authority for a target REA does not own.
- */
 const observedExecution = (
   result: Result<AnalysisExecution, AnalysisError>,
 ): Result<AnalysisExecution, AnalysisError> =>
@@ -198,24 +186,12 @@ const observedExecution = (
 
 export interface AdbProviderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
-  /** Override runtime-root creation at the provider's owned-resource boundary. */
   readonly createRuntimeRoot?: (
     options?: PrivateRuntimeRootOptions,
   ) => Promise<AdbRuntimeRoot>;
-  /** The host adb and its pulled files live on; defaults to the running host. */
   readonly platform?: NodeJS.Platform;
 }
 
-/**
- * ADB device inspection and acquisition over a caller-selected adb binary.
- *
- * Every operation composes fixed adb argument vectors: caller values occupy
- * positional arguments, escaped when adb forwards them to the device shell.
- * The provider never starts an emulator, installs platform tools, or drives
- * the device UI. Some operations mutate device state; a caller-requested file
- * push requires an explicit overwrite choice and verifies its transfer digest
- * when the device provides `sha256sum`.
- */
 export class AdbProvider {
   private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly platform: NodeJS.Platform;
@@ -245,7 +221,6 @@ export class AdbProvider {
       ((rootOptions) => PrivateRuntimeRoot.create(rootOptions));
   }
 
-  /** The selected adb binary, with this provider retaining its commands' unfinished cleanup. */
   private async selection(signal?: AbortSignal): Promise<AdbCommandHost> {
     return {
       ...(await resolveAdbBinary(this.environment, this.platform, signal)),
@@ -253,7 +228,6 @@ export class AdbProvider {
     };
   }
 
-  /** Probe the selected adb binary; never contacts devices or the server. */
   async inspectAvailability(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
@@ -290,7 +264,6 @@ export class AdbProvider {
     }
   }
 
-  /** Keep admitted probes and requests owned until their final cleanup settles. */
   #beginOperation(): () => void {
     let release!: () => void;
     const active = new Promise<void>((resolve) => {
@@ -303,7 +276,6 @@ export class AdbProvider {
     };
   }
 
-  /** Retry removal of owned output directories retained after failed cleanup. */
   close(): Promise<void> {
     this.#closing = true;
     if (this.#closePromise !== undefined) return this.#closePromise;
@@ -312,8 +284,6 @@ export class AdbProvider {
       const failures: unknown[] = [];
       const failedLeases = new Set<AnalysisCleanupLease>();
       let allFailuresHaveExactLeaseOwners = true;
-      // Directory errors may also depend on a retained digest descriptor.
-      // Settle those owners before deciding whether the directory error resolved.
       for (const cleanup of [
         () => this.#resources.close(),
         () => this.#retryOutputDirectoryCleanup(),
@@ -452,9 +422,6 @@ export class AdbProvider {
                     `The caller input could not be staged for adb: ${cause.sourcePath}`,
                     { cause: cause.primaryCause ?? cause },
                   );
-            // Snapshot handle cleanup may recover when the runtime-root lease
-            // is drained during close. Keep that historical failure linked to
-            // the typed primary error while the lease owns live cleanup state.
             return err(
               primary.retainSecondaryFailure(
                 new AnalysisOutputError(
@@ -713,8 +680,6 @@ export class AdbProvider {
         ),
       );
     }
-    // Device operations reach the shared adb server, which REA may start
-    // once local inputs/outputs are admitted, and never stops.
     let serverStarted:
       | Promise<Result<{ readonly daemonStarted: boolean }, AnalysisError>>
       | undefined;
@@ -970,8 +935,6 @@ export class AdbProvider {
         );
       destinationNames.add(entry.file_name);
     }
-    // `adb pull` copies a directory tree without a byte limit; pull only
-    // device paths established as non-directories.
     for (const entry of parsed.paths) {
       const probe = await probeAdbPathDirectory(
         operation,
@@ -982,7 +945,6 @@ export class AdbProvider {
         signal,
       );
       if (!probe.ok) {
-        // Keep the completed pm path answer and the path being checked.
         probe.error.retainPartialObservation({
           provider_id: "adb",
           operation,
@@ -1002,7 +964,9 @@ export class AdbProvider {
             device_paths: parsed.paths.map(({ device_path }) => device_path),
             coverage: "partial",
           },
-        });
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
         return probe;
       }
       if (probe.value.matches)
@@ -1036,8 +1000,6 @@ export class AdbProvider {
       remove: () =>
         removeOwnedOutputDirectory(packageDirectory, packageDirectoryIdentity),
     });
-    // The caller's output_directory already holds this package: refuse the
-    // selection before creating anything, as for an existing output file.
     if (
       await lstat(packageDirectory).then(
         () => true,
@@ -1166,7 +1128,9 @@ export class AdbProvider {
           ],
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return err(error);
     };
     for (const entry of parsed.paths) {
@@ -1204,7 +1168,9 @@ export class AdbProvider {
               ],
               coverage: "partial",
             },
-          });
+          } satisfies
+            | AdbAcquiredFilePartialObservation
+            | AdbPackagePullPartialObservation);
           return err(pulled.error);
         }
         if (pulled.error instanceof AnalysisCancelledError)
@@ -1328,7 +1294,9 @@ export class AdbProvider {
           failures: observedFailures(),
           coverage: "partial",
         },
-      });
+      } satisfies
+        | AdbAcquiredFilePartialObservation
+        | AdbPackagePullPartialObservation);
       return failOwnedPackage(primary);
     }
     return ok(
@@ -1384,7 +1352,6 @@ export class AdbProvider {
     const localPath = appendCallerPath(directory.value, derived.fileName);
     const existing = await refuseExistingTarget(operation, localPath);
     if (existing !== undefined) return err(existing);
-    // `adb pull` copies a directory tree without a byte limit; refuse one.
     const directoryProbe = await probeAdbPathDirectory(
       operation,
       input.serial,
@@ -1430,9 +1397,6 @@ export class AdbProvider {
       signal,
     );
     if (!pulled.ok) {
-      // A failed adb process can leave caller-visible bytes at the selected
-      // destination. Report only an observed regular file; its transfer and
-      // digest are unconfirmed, and the caller owns the output.
       const output = await lstat(localPath).catch(() => undefined);
       if (output?.isFile() === true && !output.isSymbolicLink())
         pulled.error.retainPartialObservation({
@@ -1446,7 +1410,9 @@ export class AdbProvider {
             digest_status: "unknown",
             transfer_status: "unconfirmed",
           },
-        });
+        } satisfies
+          | AdbAcquiredFilePartialObservation
+          | AdbPackagePullPartialObservation);
       return pulled;
     }
     try {
@@ -1659,8 +1625,6 @@ export class AdbProvider {
           const cancelled =
             deviceDigest.error instanceof AnalysisCancelledError;
           const cleanupIncomplete = deviceDigest.error.cleanupIncomplete;
-          // The check never started and the push already completed, so a
-          // retryable error would invite a repeat that overwrite=false refuses.
           const hostCapacity =
             deviceDigest.error instanceof AnalysisResourceConstraintError &&
             deviceDigest.error.resource === "capacity";
@@ -1683,21 +1647,7 @@ export class AdbProvider {
           });
           if (verificationFailed)
             deviceDigest.error.retainPartialObservation(
-              createEvidence(
-                completed.subject ?? unknownTarget("not-observed"),
-                completed.provider,
-                {
-                  operation,
-                  parameters: input,
-                  result: completed.result,
-                  rawResult: completed.rawResult,
-                  limitations: completed.limitations,
-                  locations: completed.locations,
-                  confidence: "observed",
-                  authority:
-                    completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                },
-              ),
+              createObservationEvidence(operation, input, completed),
             );
           return verificationFailed ? err(deviceDigest.error) : ok(completed);
         }
@@ -1729,20 +1679,10 @@ export class AdbProvider {
               devicePath,
               `The device-reported digest does not match the staged local file: ${localPath}`,
               {
-                partialObservation: createEvidence(
-                  completed.subject ?? unknownTarget("not-observed"),
-                  completed.provider,
-                  {
-                    operation,
-                    parameters: input,
-                    result: completed.result,
-                    rawResult: completed.rawResult,
-                    limitations: completed.limitations,
-                    locations: completed.locations,
-                    confidence: "observed",
-                    authority:
-                      completed.authority ?? ADB_DEVICE_OBSERVATION_AUTHORITY,
-                  },
+                partialObservation: createObservationEvidence(
+                  operation,
+                  input,
+                  completed,
                 ),
               },
             ),
@@ -1907,13 +1847,9 @@ export class AdbProvider {
           if (signal?.aborted === true)
             return err(cancelledBy(operation, signal));
           try {
-            // A same-filesystem hard link atomically publishes without replacing
-            // caller output. Its success is the publication cutoff.
             await link(stagedPath, localPath);
           } catch (cause: unknown) {
             if (!hardLinksUnsupported(cause)) throw cause;
-            // Exclusive creation prevents replacement, but makes the path
-            // visible while the fallback writes the complete file.
             usedExclusiveFallback = true;
             publicationCloseFailure =
               (await publishScreenExclusively(

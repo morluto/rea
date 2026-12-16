@@ -1,3 +1,5 @@
+import type { Client } from "@modelcontextprotocol/client";
+import type { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { GhidraVerifierTimeouts } from "./ghidra-verifier-timeouts.mjs";
 
 type GhidraVerifierRequestOptions = GhidraVerifierTimeouts["requestOptions"] & {
@@ -15,7 +17,6 @@ export interface GhidraVerifierMcpClient<Reply> {
   ): Promise<Reply>;
 }
 
-/** Bind every verifier MCP operation to the same owned request budget. */
 export function createGhidraVerifierMcpOperations<Reply>(
   client: GhidraVerifierMcpClient<Reply>,
   requestOptions: GhidraVerifierRequestOptions,
@@ -26,4 +27,14 @@ export function createGhidraVerifierMcpOperations<Reply>(
     decode: (reply: Reply, name: Name) => Value,
     beforeCall?: () => void,
   ): (name: Name, args?: Record<string, unknown>) => Promise<Awaited<Value>>;
+};
+
+export function createGhidraVerifierMcpSession(
+  entrypoint: string,
+  env: Readonly<NodeJS.ProcessEnv>,
+  name: string,
+): {
+  readonly client: Client;
+  readonly transport: StdioClientTransport;
+  readonly readStderr: () => string;
 };

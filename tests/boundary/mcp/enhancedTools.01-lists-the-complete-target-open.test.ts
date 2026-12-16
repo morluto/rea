@@ -259,7 +259,6 @@ describe("enhanced MCP tools", () => {
       ["analyze_swift_types", { category: "classes", pattern: "Fixture" }],
       ["find_xrefs_to_name", { name: "entry" }],
       ["binary_overview", {}],
-      // This server retains no Evidence, so the complete dossier is the deliverable shape.
       ["analyze_function", { procedure: "0x1", detail: "complete" }],
       ["inspect_native_api", { procedure: "0x1" }],
       ["trace_feature", { query: "hello" }],
@@ -438,7 +437,6 @@ describe("enhanced MCP tools", () => {
         ]),
       },
     });
-    // A fixed adapter has no session to retain source Evidence for the trace.
     expect(results[13]).toMatchObject({
       error: {
         code: "capability_unavailable",

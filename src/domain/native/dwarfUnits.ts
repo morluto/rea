@@ -21,26 +21,21 @@ import {
 } from "../localPath.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_DWARF_UNITS_FILE_BYTES = 536870912;
-/** `max_file_bytes` of `inspect_dwarf_units`. */
 export const DWARF_UNITS_FILE_BYTES = {
   minimum: 64,
   maximum: MAX_INSPECT_DWARF_UNITS_FILE_BYTES,
   default_value: 67_108_864,
   unit: "bytes",
 } as const satisfies ParameterBudget;
-/** The `max_file_bytes` control that refused an image. */
 export const dwarfUnitsFileLimit = (effectiveValue: number) =>
   parameterBudgetLimit(
     "max_file_bytes",
     DWARF_UNITS_FILE_BYTES,
     effectiveValue,
   );
-/** `max_decompressed_bytes` when omitted: decompressed DWARF debug bytes for one image. */
 export const MAX_DWARF_DECOMPRESSED_SECTION_BYTES = 268435456;
 
-/** `max_decompressed_bytes`: decompressed DWARF sections are retained in memory. */
 export const DWARF_DECOMPRESSED_BUDGET = {
   minimum: 1,
   maximum: 1024 * 1024 * 1024,
@@ -48,38 +43,21 @@ export const DWARF_DECOMPRESSED_BUDGET = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/** The `max_decompressed_bytes` control that stopped a DWARF decode. */
 export const dwarfDecompressedLimit = (effectiveValue: number) =>
   parameterBudgetLimit(
     "max_decompressed_bytes",
     DWARF_DECOMPRESSED_BUDGET,
     effectiveValue,
   );
-/** Maximum compile-unit rows returned in one call. */
 export const MAX_INSPECT_DWARF_UNITS_LIMIT = 256;
-/** Default page size. */
 export const DEFAULT_INSPECT_DWARF_UNITS_LIMIT = 32;
-/** Maximum unit index a caller may request. */
-export const MAX_DWARF_UNIT_OFFSET = 100_000;
-/** Walk cap. A stop at this count is not a complete census when bytes remain. */
-export const MAX_DWARF_UNITS = 100_000;
-/** Abbreviations admitted from one table, and retained across cached tables. */
 export const MAX_DWARF_ABBREV_ENTRIES = 8192;
-/** Attributes admitted on one abbreviation. */
 export const MAX_DWARF_ABBREV_ATTRIBUTES = 256;
-/** ULEB128 and SLEB128 byte cap. */
 export const MAX_DWARF_ULEB_BYTES = 10;
-/** Bytes retained from one NUL-terminated DWARF string. */
 export const MAX_DWARF_STRING_BYTES = 65_536;
-/** Form decoding steps, including each DW_FORM_indirect hop, shared by one walk. */
 export const MAX_DWARF_FORM_DECODE_STEPS = 1_048_576;
-/** Issues retained on one compile unit. */
 export const MAX_DWARF_UNIT_ISSUES = 32;
 
-/**
- * DWARF 5 language codes, Table 7.3, without the `DW_LANG_` prefix.
- * Codes outside this table stay unnamed.
- */
 export const DWARF_LANGUAGE_NAMES: Readonly<Record<number, string>> = {
   0x0001: "C89",
   0x0002: "C",
@@ -120,7 +98,6 @@ export const DWARF_LANGUAGE_NAMES: Readonly<Record<number, string>> = {
   0x0025: "BLISS",
 };
 
-/** Name a DWARF 5 language code, or null when the code is unnamed. */
 export const dwarfLanguageName = (code: number): string | null =>
   DWARF_LANGUAGE_NAMES[code] ?? null;
 
@@ -190,18 +167,13 @@ const issueSchema = z.strictObject({
 
 const unitSchema = z
   .strictObject({
-    /** Byte offset of the unit inside decompressed `.debug_info`. */
     offset: safeInt,
-    /** Artifact file offset. Null when `.debug_info` is compressed. */
     file_offset: safeInt.nullable(),
-    /** Framed byte length, including the initial length field. */
     length: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     version: z.number().int().min(0).max(0xffff).nullable(),
-    /** Null when the header has no unit-type byte. */
     unit_type: z.number().int().min(0).max(0xff).nullable(),
     address_size: z.number().int().min(0).max(0xff).nullable(),
     offset_size: z.union([z.literal(4), z.literal(8)]),
-    /** Null when the header stops first or an unapplied ET_REL relocation hides it. */
     abbrev_offset: safeInt.nullable(),
     tag: z.number().int().min(0).max(0xffff).nullable(),
     die_complete: z.boolean(),
@@ -210,10 +182,8 @@ const unitSchema = z
     producer: stringFactSchema,
     dwo_name: stringFactSchema,
     language: numberFactSchema,
-    /** Null when the language is absent, unresolved, unknown, or unnamed. */
     language_name: z.string().nullable(),
     stmt_list: numberFactSchema,
-    /** Null when the abbreviation set was not read. */
     low_pc_present: z.boolean().nullable(),
     issues: z.array(issueSchema).max(MAX_DWARF_UNIT_ISSUES),
   })
@@ -255,7 +225,6 @@ const unitSchema = z
   });
 
 const sectionSchema = z.strictObject({
-  /** Stored section name, including a Mach-O or `.zdebug_*` spelling. */
   name: z.string().min(1),
   role: z.enum(DWARF_SECTION_ROLES),
   offset: safeInt,
@@ -264,7 +233,6 @@ const sectionSchema = z.strictObject({
   uncompressed_size: safeInt,
 });
 
-/** One explicit-file DWARF compile-unit inspection. */
 export const inspectDwarfUnitsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF, Mach-O, or PE image",
@@ -282,7 +250,7 @@ export const inspectDwarfUnitsInputSchema = z.strictObject({
     .number()
     .int()
     .min(0)
-    .max(MAX_DWARF_UNIT_OFFSET)
+    .max(Number.MAX_SAFE_INTEGER)
     .default(0)
     .describe("Index of the first compile unit to return"),
   limit: z
@@ -327,8 +295,13 @@ export const dwarfUnitsSchema = z
     units: z.array(unitSchema).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
     total_units: safeInt,
     page: z.strictObject({
-      offset: z.number().int().min(0).max(MAX_DWARF_UNIT_OFFSET),
+      offset: safeInt,
       limit: z.number().int().min(1).max(MAX_INSPECT_DWARF_UNITS_LIMIT),
+      next_offset: safeInt
+        .nullable()
+        .describe(
+          "Offset of the next page of framed units, or null when this page reaches total_units",
+        ),
     }),
     coverage: z.strictObject({
       status: coverageStatusSchema,
@@ -356,6 +329,16 @@ export const dwarfUnitsSchema = z
         "units",
         "Unit page length does not match offset, limit, and total_units",
       );
+    const pageEnd = report.page.offset + report.units.length;
+    if (
+      report.page.next_offset !==
+      (pageEnd < report.total_units ? pageEnd : null)
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["page", "next_offset"],
+        message: "next_offset must follow this page while units remain",
+      });
     if (
       report.coverage.status !== "complete" &&
       report.coverage.reason === null

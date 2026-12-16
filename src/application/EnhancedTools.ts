@@ -53,7 +53,10 @@ import {
   projectObjcClassCandidates,
   selectObjcClassCandidates,
 } from "../domain/symbolAnalysis.js";
-import { inspectNativeDispatch } from "./native/NativeDispatchMetadataInspection.js";
+import {
+  inspectNativeDispatch,
+  NATIVE_DISPATCH_METADATA_SOURCES,
+} from "./native/NativeDispatchMetadataInspection.js";
 import { traceNativeValues } from "./native/NativeValueTrace.js";
 import { traceNativeUiAction } from "./native/NativeUiActionTrace.js";
 import { decompileAll } from "./decompileDirectory/decompileAll.js";
@@ -83,6 +86,7 @@ import { traceCallPath } from "./CallPathTracing.js";
 import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
 import {
   parseProcedureAddress,
+  remapProcedureAddressError,
   resolveProcedureAddress,
 } from "./ProcedureAddressResolution.js";
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
@@ -101,7 +105,6 @@ type BatchReadyItem = {
   readonly providerProcedure: string;
 };
 
-/** Empty and non-text answers are malformed; null is a separate observation. */
 const missingPseudocodeError = (pseudocode: JsonValue): AnalysisError =>
   new AnalysisOutputError(
     "procedure_pseudo_code",
@@ -110,7 +113,6 @@ const missingPseudocodeError = (pseudocode: JsonValue): AnalysisError =>
       : "provider returned non-text pseudocode",
   );
 
-/** Complete and interrupted batches share one projection of admitted items. */
 const batchDecompileResult = (items: BatchDecompileItem[]) => {
   const succeeded = items.filter(({ status }) => status === "ok").length;
   return {
@@ -121,15 +123,9 @@ const batchDecompileResult = (items: BatchDecompileItem[]) => {
   };
 };
 
-/**
- * Composes direct provider operations into reverse-engineering tools.
- * Direct callers use `execute`; adapters that own validation use
- * `executeValidated` so an MCP input is parsed exactly once.
- */
 export class EnhancedTools {
   constructor(private readonly analysis: AnalysisOperationPort) {}
 
-  /** Parse direct workflow input and dispatch it with schema defaults. */
   execute(
     name: DirectEnhancedToolName,
     input: unknown,
@@ -200,7 +196,6 @@ export class EnhancedTools {
     }
   }
 
-  /** Dispatch input already parsed by a trusted adapter boundary. */
   executeValidated(
     call: ValidatedEnhancedCall,
     signal?: AbortSignal,
@@ -475,16 +470,11 @@ export class EnhancedTools {
     signal?: AbortSignal,
   ): EnhancedResult {
     const items: BatchDecompileItem[] = [];
-    // Index after the last item a read-ahead window already named.
     let namedUntil = 0;
     for (const [
       index,
       { address, procedure, providerProcedure },
     ] of ready.entries()) {
-      // Every item sends its own request, so a window planned here always
-      // starts with the function this request carries. Each item is named in
-      // one window only; later items in it are served from the provider's
-      // prepared results, or decompiled by their own request if not.
       let upcomingDecompiles: readonly string[] | undefined;
       if (index >= namedUntil) {
         const window = ready
@@ -517,9 +507,6 @@ export class EnhancedTools {
         continue;
       }
       const { result: pseudocode, pseudocodeAbsence } = observed.value;
-      // Each item keeps its own observation's caveats, so repeated selectors
-      // that the provider answered differently stay distinguishable; the batch
-      // Evidence still aggregates them.
       const limitations = [...new Set(observed.value.limitations)];
       const itemLimitations = limitations.length === 0 ? {} : { limitations };
       if (typeof pseudocode === "string" && pseudocode.length > 0) {
@@ -600,7 +587,11 @@ export class EnhancedTools {
       { procedure: input.address },
       signal,
     );
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "get_call_graph", "address"),
+      );
+    }
     for (const limitation of resolved.value.limitations)
       limitations.add(limitation);
     const parsedAddress = parseProcedureAddress(resolved.value.result);
@@ -667,9 +658,6 @@ export class EnhancedTools {
               limited_directions: directionFallback,
             }
           : withRequiredLimitedDirections(reportedCoverage, directionFallback);
-      // relationship_coverage already carries reported limitations, its
-      // reason and its diagnostics. A node keeps only the provider's own
-      // caveats that no coverage classified.
       const nodeLimitations =
         reportedCoverage === undefined
           ? [...new Set(execution.limitations)].sort(compareUnicodeCodePoints)
@@ -719,16 +707,26 @@ export class EnhancedTools {
       input,
       symbols.ok ? symbols.value : [],
     );
+    if (!symbols.ok)
+      result.limitations.push(
+        "The provider's symbol inventory is unavailable; demangled procedures could not be joined to their Swift aliases.",
+      );
+
+    const reader = NATIVE_DISPATCH_METADATA_SOURCES.binary;
+    if (
+      (result.total === 0 || result.unclassified.length > 0) &&
+      this.analysis.isOperationAvailable?.(reader) === true
+    )
+      result.limitations.push(
+        `Use ${reader} to look for decoded Swift type declarations in this target. That reader reports its own coverage.`,
+      );
+
     return ok(
       symbols.ok
         ? result
         : {
             ...result,
             symbol_inventory_error: projectAnalysisError(symbols.error),
-            limitations: [
-              ...result.limitations,
-              "The provider's symbol inventory is unavailable; demangled procedures could not be joined to their Swift aliases.",
-            ],
           },
     );
   }
@@ -855,7 +853,6 @@ export class EnhancedTools {
     return inventory.ok ? ok(addressedNames(inventory.value.fact)) : inventory;
   }
 
-  /** This tool's port: every call goes through `#observe`'s cancellation checks. */
   readonly #observed: AnalysisOperationPort = {
     execute: (name, arguments_, options) =>
       this.#observe(name, arguments_, options?.signal, options?.selectorOrigin),

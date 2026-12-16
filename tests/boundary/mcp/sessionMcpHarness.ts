@@ -47,9 +47,6 @@ const unusedHostToolExecution = async (): Promise<never> => {
   throw new Error("Host-tool execution is outside the target-free fixture");
 };
 
-// These fixed ports keep this fake-session harness independent of whichever
-// Android tools happen to be installed on the test host. The dedicated public
-// availability test below continues to exercise status projection separately.
 const androidAnalysis: AndroidAnalysisPort = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
