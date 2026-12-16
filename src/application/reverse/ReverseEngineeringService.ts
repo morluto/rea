@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
@@ -611,10 +612,11 @@ export class ReverseEngineeringService {
         ),
       );
     const controller = new AbortController();
+    let subscription: Disposable | undefined;
     const relayAbort = (): void => controller.abort(signal?.reason);
     if (signal instanceof AbortSignal) {
       if (signal.aborted) relayAbort();
-      else signal.addEventListener("abort", relayAbort, { once: true });
+      else subscription = addAbortListener(signal, relayAbort);
     }
     const operationSignal =
       signal === undefined || signal instanceof AbortSignal
@@ -637,7 +639,7 @@ export class ReverseEngineeringService {
           : result,
       )
       .finally(() => {
-        signal?.removeEventListener("abort", relayAbort);
+        subscription?.[Symbol.dispose]();
         this.#activeOperations.delete(controller);
         this.#reservedOutput.refund(outputBudgetBytes);
       });
