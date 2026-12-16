@@ -95,7 +95,6 @@ export const parseDevicetree = (
     admit(128);
     reservationFacts.push({ offset: cursor - 16, address, size });
   }
-  // DTSpec 5.3.2 forbids overlap. Sort a copy so reported rows keep file order.
   let previousReservationEnd = 0n;
   for (const { address, size } of reservationFacts.toSorted((left, right) =>
     left.address < right.address ? -1 : left.address > right.address ? 1 : 0,
