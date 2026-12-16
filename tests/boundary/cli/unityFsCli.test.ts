@@ -268,21 +268,42 @@ cliTest(
     const root = await createTestTempDirectory("rea-unity-mcp-");
     const path = join(root, "bundle");
     const payload = Buffer.from("serialized bytes");
-    await writeFile(path, buildUnityFs([{ path: "CAB", data: payload }]));
-    const call = await cli.sharedMcpCall!();
+    const inspectThroughCli = async () => {
+      const cliRun = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(cliRun.exitCode, cliRun.stdout + cliRun.stderr).toBe(0);
+      const graph = artifactInspectionResultSchema.parse(
+        parseEvidence(cliRun.json).normalized_result,
+      ).substeps[0]!.evidence.normalized_result;
+      const rootRow = graph.occurrences?.find(
+        (row) => row.logical_path === ".",
+      );
+      return {
+        coverage: graph.coverage,
+        rootMetadata: rootRow?.format_metadata,
+      };
+    };
     let outputRoot: string | undefined;
     try {
+      const call = await cli.sharedMcpCall!();
+      await writeFile(path, buildUnityFs([{ path: "CAB", data: payload }]));
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       const reply = await call("inspect_artifact", {});
       const inspection = evidenceResult(reply, artifactInspectionResultSchema);
-      expect(
-        inspection.substeps[0]!.evidence.normalized_result.occurrences,
-      ).toContainEqual(
+      const facts = inspection.substeps[0]!.evidence.normalized_result;
+      expect(facts.occurrences).toContainEqual(
         expect.objectContaining({
           logical_path: "CAB",
           hash_status: "verified",
           source_location: null,
         }),
+      );
+      const cliFacts = await inspectThroughCli();
+      expect(cliFacts.coverage).toEqual(facts.coverage);
+      expect(cliFacts.rootMetadata).toEqual(
+        facts.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
       );
       const extracted = await call("extract_artifact", {});
       const result = evidenceResult(extracted, artifactExtractionResultSchema);
@@ -314,6 +335,12 @@ cliTest(
           },
         },
       ]);
+      const cliUnknown = await inspectThroughCli();
+      expect(cliUnknown.coverage).toEqual(unknown.coverage);
+      expect(cliUnknown.rootMetadata).toEqual(
+        unknown.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      );
       const refusedOutput = join(root, "unsupported-output");
       const refused = await call("extract_artifact", {
         output_root: refusedOutput,
@@ -344,26 +371,12 @@ cliTest(
         }),
       );
       await call("close_binary", {});
-
-      // The CLI adapter reports the same root metadata for the same image.
-      const cliRun = await cli.run({
-        arguments: ["inspect-artifact", path, "--json"],
-      });
-      expect(cliRun.exitCode, cliRun.stdout + cliRun.stderr).toBe(0);
-      const cliInspection = artifactInspectionResultSchema.parse(
-        parseEvidence(cliRun.json).normalized_result,
-      );
-      const cliGraph = cliInspection.substeps[0]?.evidence
-        .normalized_result as {
-        occurrences?: readonly {
-          logical_path?: string;
-          format_metadata?: unknown;
-        }[];
-      };
-      expect(
-        cliGraph.occurrences?.find((row) => row.logical_path === ".")
+      const cliLzma = await inspectThroughCli();
+      expect(cliLzma.coverage).toEqual(lzma.coverage);
+      expect(cliLzma.rootMetadata).toEqual(
+        lzma.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,
-      ).toEqual(lzma.occurrences[0]?.format_metadata);
+      );
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
