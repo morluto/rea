@@ -118,6 +118,38 @@ export const createImmutableEvidenceBundle = (
   return bundle;
 };
 
+const bundleArtifactManifests = (
+  records: readonly Evidence[],
+): EvidenceBundle["artifacts"] => {
+  const manifests = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const byDigest = new Map<string, EvidenceBundle["artifacts"][number]>();
+  for (const record of records) {
+    const file = evidenceFileTarget(record);
+    if (file === undefined) continue;
+    const { sha256, format, architecture } = file;
+    const previous = byDigest.get(sha256);
+    if (
+      previous !== undefined &&
+      previous.format === format &&
+      previous.architecture === architecture
+    )
+      continue;
+    const manifest = artifactManifestSchema.parse({
+      digest: { sha256 },
+      format,
+      architecture,
+    });
+    byDigest.set(sha256, manifest);
+    manifests.set(JSON.stringify(manifest), manifest);
+  }
+  const keys = [...manifests.keys()];
+  const hasSupplementaryKey = keys.some((key) =>
+    /[\u{10000}-\u{10ffff}]/u.test(key),
+  );
+  keys.sort(hasSupplementaryKey ? compareUnicodeCodePoints : undefined);
+  return keys.map((key) => manifests.get(key)!);
+};
+
 export const createEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
@@ -125,21 +157,7 @@ export const createEvidenceBundle = (
   const sortedRecords = sortByStringKey([...records], "evidence_id");
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
-    artifacts: uniqueSortedBy(
-      sortedRecords.flatMap((record) => {
-        const file = evidenceFileTarget(record);
-        return file === undefined
-          ? []
-          : [
-              artifactManifestSchema.parse({
-                digest: { sha256: file.sha256 },
-                format: file.format,
-                architecture: file.architecture,
-              }),
-            ];
-      }),
-      JSON.stringify,
-    ),
+    artifacts: bundleArtifactManifests(sortedRecords),
     providers: uniqueSortedBy(
       sortedRecords.map(({ provider }) => provider),
       JSON.stringify,
