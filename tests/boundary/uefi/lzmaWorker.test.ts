@@ -8,6 +8,7 @@ import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import { UefiLzmaSession } from "../../../src/uefi/UefiLzmaSession.js";
 import type { UefiDecodeResult } from "../../../src/uefi/UefiScanContext.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import { testWaitDeadline } from "../../support/testWait.js";
 
 const { compressFile } = createRequire(import.meta.url)("lzma-purejs") as {
   compressFile(
@@ -263,7 +264,7 @@ it("cancels a pending LZMA worker frame write when another abort listener stops 
     controller.abort(reason);
     const result = await Promise.race([
       pending,
-      delay(1000, "timed-out", { signal: waitController.signal }),
+      delay(testWaitDeadline(), "timed-out", { signal: waitController.signal }),
     ]);
     expect(result).toMatchObject({
       _tag: "AnalysisCancelledError",
