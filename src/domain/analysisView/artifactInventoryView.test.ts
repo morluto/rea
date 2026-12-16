@@ -12,6 +12,7 @@ import {
   type ArtifactInventoryResult,
 } from "../artifactGraph.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
+import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import {
   artifactInventoryViewRequestSchema,
   projectArtifactInventoryView,
@@ -216,7 +217,7 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   const [root, child] = inventory.occurrences;
   if (root === undefined || child === undefined)
     throw new Error("Expected root and child occurrences");
-  const source = parent(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
   const selection = {
     kind: "inventory",
     collection: "occurrences",
@@ -266,6 +267,22 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
       logical_paths: [child.logical_path],
     }).items,
   ).toEqual([]);
+
+  const request = { kind: "inventory", collection: "occurrences" };
+  expect(
+    page(source, {
+      ...request,
+      logical_paths: [child.logical_path, child.logical_path],
+    }).items,
+  ).toEqual([child]);
+  expect(
+    page(source, {
+      ...request,
+      entry_kinds: [child.entry_kind],
+      offset: 1,
+    }).items,
+  ).toEqual([child]);
+  expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
 it("keeps an explicitly empty occurrence ID selection empty", () => {
@@ -427,4 +444,42 @@ it("reuses immutable facts while binding each view to its current Evidence ident
       ]),
     }),
   );
+});
+
+it("includes hash status counts in a windows-prefetch summary", () => {
+  const inventory = freshInventory();
+  const prefetch = parent(inventory);
+  if (prefetch.subject === undefined) throw new Error("Expected a subject");
+  inventory.manifest = {
+    ...inventory.manifest,
+    root_format: "windows-prefetch",
+  };
+  inventory.occurrences[0]!.artifact_format = "windows-prefetch";
+  inventory.nodes[0]!.format = "windows-prefetch";
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  inventory.manifest = {
+    ...inventory.manifest,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+  const result = projectArtifactInventoryView(
+    {
+      ...prefetch,
+      subject: changedEvidenceSubject(prefetch.subject, {
+        format: "windows-prefetch",
+      }),
+    },
+    analysisViewRequestSchema.parse({ kind: "summary" }),
+  );
+  if (!result.ok) throw result.error;
+  if (!("summary" in result.value))
+    throw new Error("Expected a summary result");
+  expect(result.value.summary).toMatchObject({
+    available_hash_status_counts: expect.any(Object),
+  });
 });

@@ -239,8 +239,6 @@ const expectHarnessFailureCleanup = async (
   expectOwnedCleanup(events, ready.runtime, [ready.leader, ready.descendant]);
 };
 
-// Packaging, installation, and WABT are authored boundaries. The copied verifier,
-// private runtime root, Node processes, ownership inspection, and cleanup are real.
 it.skipIf(process.platform === "win32").each([
   { denied: false, harnessFailure: false },
   { denied: true, harnessFailure: false },
@@ -254,8 +252,6 @@ it.skipIf(process.platform === "win32").each([
     const allow = workspace.path("allow-cleanup");
     const runtimeParent = await workspace.mkdir("runtime");
     await workspace.mkdir("scripts/lib");
-    // VerifierFixture loads src/process/PrivateRuntimeRoot.ts beside its
-    // copied scripts/lib, so the observer stands in for it there.
     await workspace.mkdir("src/process");
     await Promise.all([
       workspace.write("package.json", '{"type":"module"}\n'),

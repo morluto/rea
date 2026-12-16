@@ -2,9 +2,9 @@
 
 `inspect_yara_matches` / `inspect-yara-matches` scans one selected local file
 with YARA rule files that the caller supplies, using the `yara` command
-installed on the host. It reports the matching rules with their tags,
-metadata, and string match offsets, bound to the SHA-256 of the scanned file
-and of each rule file. The file is read, never executed. REA ships no rules,
+(YARA 4.x) or the `yr` command (YARA-X) installed on the host. It reports the
+matching rules with their tags, metadata, and string match offsets, bound to
+the SHA-256 of the scanned file and of each rule file. The file is read, never executed. REA ships no rules,
 installs nothing, and downloads nothing.
 
 ```bash
@@ -30,15 +30,38 @@ path of the extracted file.
 
 ## Setup
 
-Install YARA 4.x from your package manager or the
-[YARA releases](https://github.com/VirusTotal/yara/releases), then either put
-`yara` on `PATH` or set `REA_YARA_COMMAND` to the executable. REA runs that
-command and does not verify its implementation or version; the Evidence
-records it as `yara.command` with no version.
+Install YARA-X or YARA 4.x. On macOS with Homebrew, run:
+
+```bash
+brew install yara-x
+```
+
+Elsewhere, use your package manager, the
+[YARA-X releases](https://github.com/VirusTotal/yara-x/releases), or the
+[YARA releases](https://github.com/VirusTotal/yara/releases). With YARA-X's
+`yr` on `PATH`, nothing needs to be configured. REA selects the command in
+this order:
+
+1. `REA_YARA_COMMAND`, when set, names the executable.
+2. Otherwise `yara` on `PATH`.
+3. Otherwise `yr` on `PATH`.
+
+`PATH` is the one REA was started with. An MCP client that starts REA without
+the Homebrew directory on `PATH` needs `REA_YARA_COMMAND` set to the
+executable, for example `/opt/homebrew/bin/yr`.
+
+REA chooses the implementation from the executable's file name: a file named
+`yr` (on Windows, `yr` with any extension, in any case) runs as YARA-X, and any
+other name runs as YARA 4.x. A YARA-X executable renamed to something else, or
+a YARA 4.x executable named `yr`, fails with a usage or provider output error
+rather than producing a result. REA does not probe the command's version. The
+Evidence records the provider as `yara.command` named `yara command` or
+`YARA-X yr command`, with no version, and the report's `implementation` field
+is `yara` or `yara-x`.
 
 When the command cannot be found or started, the call fails with
-`capability_unavailable` and the remediation names `REA_YARA_COMMAND`. Other
-tools are unaffected.
+`capability_unavailable` and the remediation names `brew install yara-x` and
+`REA_YARA_COMMAND`. Other tools are unaffected.
 
 ## How the scan runs
 
@@ -46,15 +69,23 @@ REA streams each rule file and the scanned file into an owned private temporary
 snapshot directory while computing each file's SHA-256 digest and verifying that
 the source file did not change during acquisition. A rule file with an
 `include` directive is refused before yara starts (see [Errors](#errors)), so
-yara compiles only the hashed snapshot files. It then runs:
+yara compiles only the hashed snapshot files. It then runs, for YARA 4.x:
 
 ```text
 yara -s -L -m -g -q [-f] rea:<snapshot_rule_path>... <snapshot_target_path>
 ```
 
+and for YARA-X:
+
+```text
+yr scan --output-format=ndjson --print-strings=512 --print-meta --print-tags \
+  --disable-console-logs [--fast-scan] rea:<snapshot_rule_path>... <snapshot_target_path>
+```
+
 The command is started directly with an argument list, never through a shell,
-with its working directory at the root of the snapshot's filesystem. `-f` is
-added when `fast_scan` is true. The child runs with `LC_ALL=C` and `LANG=C`.
+with its working directory at the root of the snapshot's filesystem. `-f` (or
+`--fast-scan`) is added when `fast_scan` is true. The child runs with
+`LC_ALL=C` and `LANG=C`.
 Each rule argument carries a `rea:` namespace prefix so yara never splits a path
 containing `:` into `NAMESPACE:FILE`. Match output names rules without the
 namespace, and REA maps compile diagnostics and warnings back to the caller's
@@ -69,9 +100,16 @@ files changed during the scan (failing with `artifact_changed` if one did) and
 removes the snapshot directory. Cleanup that cannot be proven is retained and
 retried before the next scan and on close.
 
-YARA output is parsed as it streams. Rule lines must name the scanned path, and
-every string line must follow a rule line; anything else fails with a provider
-output error instead of a partial result.
+YARA output is parsed as it streams. For YARA 4.x, rule lines must name the
+scanned path, and every string line must follow a rule line. For YARA-X, stdout
+must be at most one JSON record for the scanned path, with only the rule and
+pattern-match fields `yr` 1.25 emits. Anything else fails with a
+provider output error instead of a partial result.
+
+YARA-X reports an error while scanning the file (for example when it cannot
+read it) on stderr and still exits 0. REA treats any error yr reports as a
+failed scan: the call fails with a provider error that lists yr's messages,
+because the matches would be incomplete.
 
 ## Observations
 
@@ -83,19 +121,26 @@ Each entry in `matches` has:
 - `rule`: the rule identifier.
 - `tags`: the rule's tags in declaration order.
 - `meta`: each metadata entry with its `identifier`, `type` (`string`,
-  `integer`, `boolean`, or `bytes`), and `value`. A string value that is not
-  valid UTF-8 is reported as `bytes` with lowercase hex. An integer outside the
-  safe JSON range is reported as decimal text.
+  `integer`, `boolean`, `bytes`, or, for YARA-X only, `float`), and `value`. A
+  string value that is not valid UTF-8 is reported as `bytes` with lowercase
+  hex. An integer outside the safe JSON range is reported as decimal text.
 - `string_match_count`: every string match yara reported for the rule.
 - `strings`: the listed string matches, each with `identifier`, `file_offset`,
-  `length`, and `data`. `data` is yara's display text: printable ASCII with
-  `\xNN` escapes for text and regex strings, and spaced hex for hex strings.
-  YARA may shorten long matches, so read `length` bytes at `file_offset` from
-  the artifact for the exact bytes.
+  `length`, and `data`. `data` is the implementation's display text of at most
+  the first 512 matched bytes. YARA 4.x prints printable ASCII with `\xNN`
+  escapes for text and regex strings, and spaced hex for hex strings. YARA-X
+  prints printable ASCII with backslash escapes for every kind of pattern,
+  followed by ` ... N more bytes` when it shortened the match; REA derives
+  `length` from that text, because YARA-X's JSON output carries no length.
+  YARA-X's `length` is the full match length. YARA 4.x reports a match longer
+  than 512 bytes as 512 long (yara 4.6.0 reported a 600-byte match as 512).
+  Read `length` bytes at `file_offset` from the artifact for the exact bytes.
 
 Rules that did not match are absent. `warnings` holds the warning lines yara
 printed, such as slow-string warnings, verbatim, followed by any other stderr
-line that matches none of yara's documented diagnostic forms.
+line that matches none of yara's documented diagnostic forms. For YARA-X each
+warning is yr's whole multi-line warning block. YARA-X reads
+`~/.yara-x.toml`, which can disable warnings; REA does not override it.
 
 ## Limits
 
@@ -115,7 +160,8 @@ rather than replaced by the default.
   process group and the call fails with a timeout that names the setting.
 - `max_output_bytes` bounds the stdout REA parses and the stderr it keeps.
   Output beyond it stops the scan with a resource error that names the
-  setting.
+  setting. YARA-X's JSON output spends more bytes per match than YARA 4.x's
+  text, so the same limit admits fewer YARA-X matches.
 - `max_matches` bounds the string matches listed across all rules. Later
   matches are still counted in `string_match_count` and `coverage`, so
   `coverage.status` is `partial` and a limitation states how many are unlisted.
@@ -136,14 +182,22 @@ string; string match counts are then lower bounds.
   file, up to 32 each, with a `total`. To use the included rules, remove the
   directive and pass the included file as another `rule_paths` entry, or
   inline its rules: rules in different selected files can refer to each other.
-  Detection follows yara 4.x's lexer, so `include` inside a comment, string,
-  regular expression or longer identifier is not a directive, while a directive
-  inside a rule body is.
+  Detection follows the selected implementation's lexer, so `include` inside a
+  comment, string, regular expression or longer identifier is not a directive,
+  while a directive inside a rule body is. Under YARA-X, `include` is a
+  reserved keyword: it is a directive wherever it appears as a token, including
+  when a newline, comment or non-ASCII whitespace separates it from its path,
+  or when no path follows (reported with a `null` path). The YARA-X detection
+  agrees with `yr` on every rule file that compiles. `yr` keeps reading after
+  a syntax error, so in a rule file that does not compile it can open an
+  include that REA did not detect; the call still fails as a compile error
+  with no matches, and the diagnostics may quote the included file.
 - A rule file that yara cannot compile fails with `invalid_request`. Each issue
   names the rule file (`rule_paths[i]` when it is one of the selected files, or
   `rule_paths` when yara named another file), the line, the rule when yara
   named one, and yara's message. `diagnostics.compile_errors` records each
-  error with a `kind` read from yara 4.x's message text: `syntax`,
+  error with a `kind` read from the message text (yara 4.x's, or the title of
+  YARA-X's `error[E…]` block with its primary label): `syntax`,
   `undefined` (an undefined identifier or string, or an unknown module),
   `duplicate` (a duplicated rule, string, tag, or metadata identifier),
   `unreadable_file`, or `other`. When a file name or message itself contains
@@ -156,8 +210,30 @@ string; string match counts are then lower bounds.
 - Cancellation stops the yara process group before the call returns. Cleanup
   that cannot be proven is retained and retried before the next scan.
 
+## YARA 4.x and YARA-X compared
+
+Running the same rule files and target through REA with yara 4.6.0 and yr
+1.25.0 gives the same matching rules in the same order, the same tags,
+metadata, string match counts, string identifiers and offsets, and the same
+`data` for text and regex patterns. Private rules are absent from both, and
+rules in different selected files can refer to each other in both. They
+differ in:
+
+- `length` above 512 bytes, and `data` for hex patterns, as described under
+  [Observations](#observations).
+- `warnings`: yara prints one line per warning; yr prints a multi-line block,
+  and warns about more (for example a condition that is always true).
+- Compile errors: the `kind`, rule file and line agree, but the message text
+  differs, yr does not name the rule (`rule` is `null`), and for a syntax
+  error at the end of a file yr gives the line where the file ends and yara
+  gives line 0.
+- `fast_scan`: both stop early, at different points, so counts may differ;
+  both are lower bounds.
+- `meta` of type `float` exists only in YARA-X.
+
 ## What the Evidence does not establish
 
-- Which yara implementation or version ran.
+- Which yara version ran. The implementation is inferred from the executable's
+  file name, not verified.
 - Module data yara read; only the selected rule files are hashed.
 - Why a rule did not match.

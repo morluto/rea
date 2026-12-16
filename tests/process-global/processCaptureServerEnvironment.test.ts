@@ -8,8 +8,6 @@ import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
-// Windows rejects capture before it reads the environment, so record the
-// environment the MCP adapter hands to the capture owner on every host.
 vi.mock(
   "../../src/process/capture/ProcessHarness.js",
   async (importOriginal) => ({

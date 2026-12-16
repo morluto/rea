@@ -50,7 +50,6 @@ it.each(["decode_signal_recording", "inspect_signal_decoders"])(
         code: "capability_unavailable",
         details: {
           operation: tool.name,
-          // Only Linux bounds sigrok natively; other hosts are refused first.
           reason: expect.stringContaining(
             process.platform === "linux"
               ? "REA_SIGROK_COMMAND"

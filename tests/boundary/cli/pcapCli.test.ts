@@ -1,28 +1,31 @@
 import { expect, it } from "vitest";
 
+import {
+  pcapCaptureHostSupported,
+  PCAP_CAPTURE_HOST_REMEDIATION,
+  PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+} from "../../../src/domain/pcap/pcapAnalysis.js";
 import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
 
+// distinct-adapter: CLI checks host admission and Wireshark configuration refusals. MCP checks advertised pcap schemas plus inline evidence and Evidence bundle records through an injected provider.
 it.each([
   ["inspect-pcap-client"],
   ["inspect-pcap-capture", "/nonexistent/capture.pcap"],
-  // The CLI resolves a relative capture against its working directory.
   ["inspect-pcap-capture", "nonexistent/capture.pcap"],
-])("%s names the missing Wireshark tool to configure", async (...argv) => {
+])("%s reports the first unmet prerequisite", async (...argv) => {
   const result = await serveCli([...argv, "--json"], {
     REA_TSHARK_COMMAND: "/nonexistent/tshark",
     REA_CAPINFOS_COMMAND: "/nonexistent/capinfos",
   });
-  // Only Linux and Windows bound capture decoding natively; elsewhere the host
-  // is refused before any tool setting is read, so no setting is named.
   if (
     argv[0] === "inspect-pcap-capture" &&
-    !["linux", "win32"].includes(process.platform)
+    !pcapCaptureHostSupported(process.platform)
   ) {
     expectConfigurationRefusal(
       result,
-      "Packet summaries require an enforceable native memory bound",
-      "Run packet-capture summaries on Linux",
+      PCAP_CAPTURE_UNSUPPORTED_HOST_REASON,
+      PCAP_CAPTURE_HOST_REMEDIATION,
     );
     expect(result.stdout).not.toContain("REA_TSHARK_COMMAND");
     return;

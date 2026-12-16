@@ -48,21 +48,18 @@ import {
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
 import type { CliInstance } from "./types.js";
 
-/** The root page's description of REA. */
 export const CLI_DESCRIPTION =
   "Reverse engineer anything from your terminal or agent.";
 
 export const MCP_GROUP_DESCRIPTION = "Register as MCP server";
 export const COMPLETIONS_DESCRIPTION = "Generate shell completion script";
 
-/** REA's verified update command is the only CLI installation workflow. */
 export const CLI_UPDATE_REFUSAL = {
   code: "UPDATE_FAILED",
   message:
     "Use 'rea update' to update the identified installation. The '--update' alias accepts only global output flags.",
 } as const;
 
-/** Shells in the order the completions page lists them. */
 const HELP_SHELLS = [...CLI_COMPLETION_SHELLS].sort();
 
 const completionsHint = (name: string): string => {
@@ -110,7 +107,6 @@ const rootPage = (cli: CliInstance): string =>
     },
   });
 
-/** The position of an integration command: first, or after the CLI's own name. */
 const integrationIndex = (
   command: readonly string[],
   name: string,
@@ -122,7 +118,6 @@ const integrationIndex = (
       ? 1
       : -1;
 
-/** A document REA writes instead of running a command, and the status it ends with. */
 type DiscoveryAnswer =
   | {
       readonly kind: "text";
@@ -205,10 +200,6 @@ const sortedCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
     left.name.localeCompare(right.name),
   );
 
-/**
- * `--llms` and `--llms-full`: Markdown unless a structured format is chosen.
- * A known command first scopes the manifest to that command.
- */
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -233,10 +224,6 @@ const llmsAnswer = (
   );
 };
 
-/**
- * `--schema` for a command, or the error for an unknown one. Known-command
- * Markdown stays with the dispatcher until the remaining execution migration.
- */
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -260,8 +247,6 @@ const schemaAnswer = (
     });
     if (!structuredOutputRequested(controls) || !validation.ok)
       return answer(`Error: ${failure.message}`, 1);
-    // A selected format receives the same structured diagnostic as any
-    // other unknown command, not terminal text.
     return failureAnswer(
       failure,
       { command, duration: `${Math.round(performance.now() - started)}ms` },
@@ -278,15 +263,12 @@ const schemaAnswer = (
   );
 };
 
-/** Facts about one invocation's process that discovery output depends on. */
 interface Invocation {
   readonly environment: UpdateEnvironment;
   readonly stdoutIsTerminal: boolean;
-  /** `performance.now()` when the dispatcher received the invocation. */
   readonly started: number;
 }
 
-/** Preserve the existing installer refusal without delegating to an installer. */
 const updateRefusalAnswer = (
   global: CliGlobalArguments,
   invocation: Invocation,
@@ -304,7 +286,6 @@ const updateRefusalAnswer = (
     : documentAnswer(failure, controls.format, false, 1);
 };
 
-/** The production MCP entry owns server startup; a command cannot start another. */
 const retiredMcpAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -336,11 +317,6 @@ const retiredMcpAnswer = (
   );
 };
 
-/**
- * An unknown command: the closest command name, the corrected invocation and
- * the help command. On a terminal without an explicit format the error is
- * text, followed by the update notice when one is due.
- */
 const unknownCommandAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -381,18 +357,6 @@ const unknownCommandAnswer = (
   );
 };
 
-/**
- * The document an invocation asks for instead of running a command, or
- * undefined. Precedence (after the detached update refresh): `--update`
- * without help is refused; per-command `--mcp` is retired and a root MCP
- * entry stays with the production launcher; the LLM manifests answer
- * next; then the
- * integrations (`completions` shows its page for help or without a shell,
- * `mcp` shows its page without a subcommand); then `--version` without help;
- * then the root page for no command; then a command's page for help (help
- * after an unknown command shows the root page); then `--schema`; then the
- * unknown-command error.
- */
 const discoveryAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -456,7 +420,6 @@ const discoveryAnswer = (
           globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
         }),
       );
-    // `mcp add` renders its own page; an unknown subcommand is an error.
     return help && subcommand === "doctor"
       ? answer(
           formatCommandHelp(`${cli.name} mcp doctor`, {
@@ -487,11 +450,6 @@ const discoveryAnswer = (
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
-/**
- * Answer the detached update refresh, help, `--version`, `--schema`, the
- * LLM manifests and unknown commands, reading the arguments as the command dispatcher receives
- * them. Returns undefined when the invocation asks for something else.
- */
 export const serveDiscovery = (
   cli: CliInstance,
   arguments_: readonly string[],
@@ -501,7 +459,6 @@ export const serveDiscovery = (
   parsed?: CliGlobalArguments,
 ): Promise<void> | undefined => {
   const global = parsed ?? parseCliGlobalArguments(arguments_);
-  // The refresh writes nothing and answers before every other flag.
   if (global.flags.has(UPDATE_CHECK_FLAG))
     return refreshUpdateCache(
       cli.name,
@@ -517,8 +474,6 @@ export const serveDiscovery = (
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
     presentDiscoveryAnswer(result, global, stdoutIsTerminal),
   );
-  // Set the exit code rather than exiting: a pipe on macOS drains stdout
-  // asynchronously, and an immediate exit would truncate the answer.
   if (result.exitCode !== 0) {
     if (options.exit !== undefined) options.exit(result.exitCode);
     else process.exitCode = result.exitCode;

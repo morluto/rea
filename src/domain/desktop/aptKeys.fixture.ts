@@ -1,4 +1,3 @@
-/** Two ed25519 vendor keys GnuPG 2.4.4 made on Ubuntu 24.04, each as `gpg --export` writes it. */
 export const VENDOR_A = {
   fingerprint: "6C1716CACE3F98B181C3CE346701CFD5B893036C",
   key: Buffer.from(
@@ -23,7 +22,6 @@ export const VENDOR_B = {
   ),
 };
 
-/** `gpg --armor --export A`, GnuPG 2.4.9. */
 export const A_ARMORED = `-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mDMEauuPaBYJKwYBBAHaRw8BAQdAU6pi/2EhXePFnrHKRH29KuHZHwAQElOjI9pN
@@ -35,7 +33,6 @@ n1ytPPD61xkA/j+dC/mvcEkT5YfMLx7KFPrlRnp+SAAWZBzW9ywLNo4A
 -----END PGP PUBLIC KEY BLOCK-----
 `;
 
-/** `gpg --armor --export B`, GnuPG 2.4.9. */
 export const B_ARMORED = `-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mDMEauuPaBYJKwYBBAHaRw8BAQdA7npYbfFfwg0YB91jv2Ion9nZATrqRjMxfyoM
@@ -47,7 +44,6 @@ FNiRbBi99DQBAJTsAHBzv2QhQ4t3tCelAnVI/u7T47wfKi3NgIp1MBkC
 -----END PGP PUBLIC KEY BLOCK-----
 `;
 
-/** The Signed-By field `add-apt-repository ppa:…` writes for a key on Ubuntu 24.04: each line indented, an empty one as ` .`. */
 export const inlineSignedBy = (armored: string): string =>
   [
     "Signed-By: ",
@@ -57,7 +53,6 @@ export const inlineSignedBy = (armored: string): string =>
       .map((line) => (line === "" ? " ." : ` ${line}`)),
   ].join("\n");
 
-/** `gpg --armor --export A B`: both keys in one armor block. */
 export const BOTH_ARMORED = `-----BEGIN PGP PUBLIC KEY BLOCK-----
 
 mDMEauuPaBYJKwYBBAHaRw8BAQdAU6pi/2EhXePFnrHKRH29KuHZHwAQElOjI9pN
@@ -74,7 +69,6 @@ F4AACgkQ+uUZIWP8omi6wwEAwdUiyGmAnfqDDEbm5jx1LyKa7NtHEEcHFNiRbBi9
 -----END PGP PUBLIC KEY BLOCK-----
 `;
 
-/** A Release clearsigned by both keys with `gpg -u A -u B --clearsign`, as an InRelease. */
 export const SIGNED_BY_BOTH = `-----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA512
 
@@ -93,7 +87,6 @@ cVyCYu6RZ3Sj7QUwAP0Rcr0se3BN61bGOOi2sU73A4+ahQF7l/57P+2OEc/NAQ==
 -----END PGP SIGNATURE-----
 `;
 
-/** gpgv 2.4.4's status for SIGNED_BY_BOTH checked with A's key alone; it exits 2. */
 export const GPGV_A_ONLY = [
   "[GNUPG:] NEWSIG",
   "[GNUPG:] KEY_CONSIDERED 6C1716CACE3F98B181C3CE346701CFD5B893036C 0",

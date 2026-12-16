@@ -82,7 +82,6 @@ it("preserves advertised schemas and handler meaning when presentation order cha
       sweepTokenOwnedProcesses: true,
     },
     {
-      // A prepared catalog run needed about 32s on two CPU cores.
       timeoutMs: 60_000,
       diagnosticBytes: 16 * 1024 * 1024,
     },

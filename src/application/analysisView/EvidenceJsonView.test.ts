@@ -11,7 +11,6 @@ import {
 import * as jsonSerialization from "../../domain/jsonSerialization.js";
 import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
 
-/** Text bytes of a domain page whose limit is omitted. */
 const PAGE_BYTES = 512;
 
 const parentEvidence = (): Evidence =>
@@ -21,7 +20,6 @@ const parentEvidence = (): Evidence =>
     {
       operation: "inspect_byte_entropy",
       parameters: {},
-      // A non-BMP character makes a page boundary able to split a surrogate pair.
       result: {
         rows: Array.from({ length: 200 }, (_, index) => ({
           index,
@@ -80,7 +78,6 @@ describe("evidence-json view", () => {
     const joined = pages.join("");
     expect(joined).toBe(expected);
     expect(JSON.parse(joined)).toEqual(JSON.parse(JSON.stringify(parent)));
-    // No page ends between the halves of a surrogate pair.
     for (const text of pages.slice(0, -1)) {
       const last = text.charCodeAt(text.length - 1);
       expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
@@ -88,8 +85,6 @@ describe("evidence-json view", () => {
   });
 
   it("pages a record it does not cache from a window, matching the cached pages", () => {
-    // A mutable inline parent is never cached, so each page streams the
-    // serialization and keeps only the requested window.
     const inline = parentEvidence();
     const ledger = new EvidenceLedger();
     expect(ledger.record(parentEvidence()).ok).toBe(true);
@@ -186,12 +181,8 @@ describe("evidence-json view", () => {
 
   it("pages a retained record past the cache size from a window without caching it", () => {
     const ledger = new EvidenceLedger();
-    // jsonParts yields parts of up to 16 Ki code units; this record spans
-    // many, so the window can keep far fewer than the whole record.
     const parent = retainedParent(ledger, "large", 4000);
     const text = JSON.stringify(parent.evidence);
-    // Read the whole record twice with different limits, rewinding the window
-    // for the second pass.
     const cache = new EvidenceJsonSerializationCache(
       Math.floor(text.length / 2),
     );
@@ -200,13 +191,10 @@ describe("evidence-json view", () => {
     }
     expect(cache.holds(parent.evidence)).toBe(false);
     expect(cache.cachedCodeUnits).toBe(0);
-    // The resumed serializer keeps only parts around the selected window.
     const page = cache.serialize(parent.evidence as never, 0, 8);
     const kept = page.chunks.reduce((units, chunk) => units + chunk.length, 0);
     expect(page.totalLength).toBe(text.length);
     expect(kept).toBeLessThan(text.length / 2);
-    // A smaller window inside the last one, as a page shrunk to its budget
-    // reads, reuses that window instead of scanning the record again.
     expect(cache.serialize(parent.evidence as never, 0, 4)).toBe(page);
 
     const fullCache = new EvidenceJsonSerializationCache();
@@ -251,7 +239,6 @@ describe("evidence-json view", () => {
     const first = retainedParent(ledger, "rec-a");
     const second = retainedParent(ledger, "rec-b");
     const third = retainedParent(ledger, "rec-c");
-    // Equal-length labels give every record the same serialized size.
     const size = JSON.stringify(first.evidence).length;
     expect(JSON.stringify(second.evidence).length).toBe(size);
     const cache = new EvidenceJsonSerializationCache(size * 2 + 64);
@@ -266,14 +253,12 @@ describe("evidence-json view", () => {
     read(second);
     expect(cache.holds(first.evidence)).toBe(true);
     expect(cache.holds(second.evidence)).toBe(true);
-    // Reading the first again makes the second the least recently used.
     read(first);
     read(third);
     expect(cache.holds(first.evidence)).toBe(true);
     expect(cache.holds(second.evidence)).toBe(false);
     expect(cache.holds(third.evidence)).toBe(true);
     expect(cache.cachedCodeUnits).toBeLessThanOrEqual(cache.maximumCodeUnits);
-    // An evicted record still pages exactly from a fresh scan.
     expect(joinPages(second, cache, 97)).toBe(JSON.stringify(second.evidence));
   });
 
@@ -299,7 +284,6 @@ describe("evidence-json view", () => {
           cache,
         );
       }
-      // 8 insertions into a 1-record cache trigger 7 evictions, each unregistered.
       expect(unregister).toHaveBeenCalledTimes(7);
       expect(cache.cachedCodeUnits).toBe(size);
     } finally {
@@ -319,7 +303,6 @@ describe("evidence-json view", () => {
   });
 
   it("sizes an omitted limit by escaped UTF-8 bytes of its view Evidence, not code units", () => {
-    // Three-byte characters and quotes would overflow a code-unit page.
     const parent = createEvidence(
       { path: "/fixture/wide.bin", sha256: "d".repeat(64), format: "elf" },
       { id: "fixture", name: "Fixture", version: "1" },

@@ -199,9 +199,6 @@ it.each(["before command", "during command"] as const)(
         );
       const result = await client.execute("list_architectures", {});
       if (result.ok) throw new Error("Expected target identity refusal");
-      // A target replaced before the command no longer matches the admitted
-      // digest, which only reopening clears; one replaced during the command
-      // changed under the read.
       expect(result.error).toMatchObject(
         phase === "before command"
           ? {

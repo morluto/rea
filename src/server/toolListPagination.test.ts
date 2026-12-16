@@ -21,16 +21,8 @@ import { canonicalJson } from "../domain/comparisonSemantics.js";
 import * as canonicalDigest from "../domain/canonicalDigest.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/**
- * The compact presentation strips field descriptions before advertising, so
- * one fixture tool advertises about 2 KiB and an 80-tool catalog about
- * 150 KiB: far under the default page budget. The paging tests set explicit
- * small budgets against the advertised size instead of growing prose that
- * gets removed.
- */
 const PAGING_TEST_PAGE_BUDGET_BYTES = 8_192;
 
-/** One fixture tool advertises about 2 KiB, so it exceeds this budget. */
 const OVERSIZED_TEST_PAGE_BUDGET_BYTES = 1_024;
 
 const bigInputSchema = (seed: string, fields = 40, repeats = 3) => {
@@ -382,8 +374,6 @@ describe("tools/list cursor identity", () => {
     const second = listedTool("b", "b".repeat(16));
     const third = listedTool("c", "c".repeat(5));
     const whole = toolsListMessage([first, second, third]);
-    // The resumed page holds the last two tools exactly: the second tool
-    // plus a cursor exceeds the budget, but both tools without a cursor fit.
     const finalPage = toolsListMessage([second, third]);
     const budget = pageBudget(
       Buffer.byteLength(JSON.stringify(finalPage), "utf8"),

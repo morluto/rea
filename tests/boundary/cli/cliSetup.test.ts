@@ -49,8 +49,6 @@ const execute = async (
     [() => commands.close()],
   );
 };
-// Children that inherit this process's environment must not resolve the
-// developer's own client configuration, such as Claude Code's CLAUDE_CONFIG_DIR.
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
 const decisionMarker = "REA_SETUP_DECISION:";
@@ -231,10 +229,6 @@ cliTest(
   },
 );
 
-/**
- * Approval asks about one change, or names the count when the host can also
- * install Hopper. Either question is the consent prompt.
- */
 const setupApprovalQuestion = /Apply this change\?|Apply these \d+ changes\?/u;
 
 const runSetupInTty = async (
@@ -244,7 +238,6 @@ const runSetupInTty = async (
   environment: NodeJS.ProcessEnv = {},
   { terminalStdin = true }: { readonly terminalStdin?: boolean } = {},
 ): Promise<{ readonly exitCode: number; readonly output: string }> => {
-  // Without a terminal stdin, only stdout and stderr stay on the terminal.
   const command = terminalStdin
     ? { file: process.execPath, args: ["scripts/rea.mjs", "setup"] }
     : {
@@ -257,7 +250,6 @@ const runSetupInTty = async (
       };
   const terminal = spawn(command.file, [...command.args, ...arguments_], {
     cwd: process.cwd(),
-    // Client locations such as CODEX_HOME must follow the temporary home.
     env: {
       ...process.env,
       ...isolatedSetupEnvironment(home),
@@ -306,7 +298,6 @@ const manualConnectorFixture = async (): Promise<{
   await writeFile(hopper, "#!/bin/sh\necho 'Hopper Disassembler v6.0.0'\n", {
     mode: 0o755,
   });
-  // Linux's executable probe runs ldd before accepting this inert launcher.
   await writeFile(join(bin, "ldd"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const runner of ["npx", "npm", "bun"])
     await writeFile(join(bin, runner), "#!/bin/sh\nexit 99\n", {
@@ -1262,8 +1253,6 @@ const runJourney = async (
   return new Promise<JourneyResult>((resolvePromise, reject) => {
     let output = "";
     let nextStep = 0;
-    // Each step waits for its prompt after the previous one, so a prompt
-    // that renders again is matched at its new appearance.
     let searchFrom = 0;
     let settled = false;
     const terminal = spawn(

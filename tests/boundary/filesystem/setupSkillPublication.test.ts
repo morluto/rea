@@ -33,10 +33,8 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFileWithMode } from "../../fixtures/fileMode.js";
 
-/** The host whose skill locations these tests exercise. */
 const testPlatform = process.platform;
 
-/** The shared skill manifest path setup selects for `home`. */
 const skillManifest = (home: string): string =>
   join(skillDestinations(home, [], {}, testPlatform)[0]!.path, "SKILL.md");
 

@@ -19,16 +19,12 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
 
-// The observer is attached before the protocol reader. A queued microtask
-// runs after both readers have synchronously processed the current chunk.
 const observeWorkerFrames = (
   stdout: Readable | null | undefined,
   observe: (frame: JavaScriptWorkerMessage, beforeEof: boolean) => void,
 ): void => {
   if (stdout === null || stdout === undefined)
     throw new Error("Expected fixture worker stdout pipe");
-  // The runtime attaches its diagnostic and protocol readers together after
-  // adopting the launch. Wait for that owner before starting a flowing reader.
   const attach = (event: string | symbol): void => {
     if (event !== "data") return;
     stdout.off("newListener", attach);
@@ -746,7 +742,6 @@ it("admits a final valid control frame written after the worker exit event", asy
 
 it.each([
   ["at the start of stderr", 0],
-  // The 256 KiB retention budget keeps only the head; the report lies past it.
   ["past the retained stderr budget", 300 * 1024],
 ])(
   "retains the owned worker's V8 heap exhaustion classification %s",
@@ -769,8 +764,6 @@ it.each([
         expect(result.error.error).toBeInstanceOf(
           AnalysisResourceConstraintError,
         );
-        // The runtime's own report survives even when it lies past the
-        // retained stderr.
         expect(result.error.error.diagnostics).toMatchObject({
           runtime_exhaustion_report: {
             runtime: "v8",
@@ -783,8 +776,6 @@ it.each([
           expect(projected.message).toContain(
             "128 MiB V8 old-space heap (max_heap_mb)",
           );
-          // The adapter-neutral remediation names the request field; only
-          // the CLI renders its option.
           expect(projected.remediation.action).toContain(
             "Pass a larger max_heap_mb",
           );
@@ -1161,7 +1152,6 @@ it.each([
           ],
         });
         observeWorkerFrames(launched.process.stdout, (frame) => {
-          // This launcher observer precedes the worker's protocol reader.
           if (frame.kind === "phase") controller.abort(null);
           if (controller.signal.aborted && frame.kind === "failure")
             failureFrameSeenAfterAbort = true;

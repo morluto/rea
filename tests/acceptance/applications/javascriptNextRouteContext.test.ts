@@ -1,6 +1,6 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
-import { createPackageWithOptions } from "@electron/asar";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createPackageFromFiles } from "@electron/asar";
 
 import { expect } from "vitest";
 
@@ -95,7 +95,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps an unreadable nearest Next package unknown and recovers after restoration through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-next-unavailable-package-");
-    const source = join(root, "source");
+    const source = join(root, ".source[fixture]");
     const input = join(root, "input");
     const archive = join(input, "app.asar");
     const manifest = JSON.stringify({ dependencies: { next: "16.4.2" } });
@@ -107,12 +107,14 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "app/widget/app/page.js": "export default function Page(){return null;}",
     });
     await mkdir(input);
-    // ASAR matches unpack globs against absolute source filenames, where a
-    // `**` segment skips dot-prefixed directories such as a sandbox's
-    // ~/.cache/tmp, so name the one file exactly.
-    await createPackageWithOptions(source, archive, {
-      unpack: join(source, nestedManifest).split(sep).join("/"),
-    });
+    const entries = await readdir(source, { recursive: true });
+    await createPackageFromFiles(
+      source,
+      archive,
+      entries.sort().map((entry) => join(source, entry)),
+      {},
+      { unpack: "package.json" },
+    );
     const companion = join(`${archive}.unpacked`, nestedManifest);
     await rm(companion);
     const missing = await analyzeJavaScriptDirectory(surface, cli, input);

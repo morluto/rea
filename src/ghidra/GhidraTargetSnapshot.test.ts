@@ -35,14 +35,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     rm: vi.fn(actual.rm),
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
-      // Hook every companion DWARF member open, source and staged; only the
-      // source is chunk-read, so the read spy never affects the staged copy.
-      // Match both separators: the fixture joins platform-native paths.
       if (/Contents[\\/]Resources[\\/]DWARF[\\/]/.test(String(args[0]))) {
         controls.read?.(handle);
         if (controls.closeFailure?.(String(args[0]))) {
-          // The first close fails without invalidating the descriptor, so the
-          // retained-lease retry in the resource scope can really close it.
           const close = handle.close.bind(handle);
           let reported = false;
           handle.close = async () => {
@@ -103,7 +98,6 @@ interface FatSliceFixture {
 const CPU_TYPE_ARM64 = 0x0100000c;
 const CPU_TYPE_X86_64 = 0x01000007;
 
-/** Build a big-endian 32-bit universal Mach-O container with aligned slices. */
 const createFatMachO = (
   slices: readonly {
     readonly cpuType: number;
@@ -266,8 +260,6 @@ it("skips and cleans up when the sibling dSYM has an unexpected layout", async (
 it("still skips silently when the staged companion bundle itself cannot be created", async () => {
   const { root, runtime, source, sha256 } = await fixture();
   await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
-  // An unexpected regular file at the staged bundle path makes the DWARF
-  // member directory creation fail; the companion must stay optional.
   await writeFile(
     join(runtime, `target-${sha256.slice(0, 12)}.bin.dSYM`),
     "not a bundle",
@@ -378,7 +370,6 @@ it("propagates a failed companion descriptor close instead of committing a null 
         resources: [sourceDwarf],
       }),
     });
-    // The failed close stays retained in the scope for its owner to retry.
     expect(resources.hasPending).toBe(true);
   } finally {
     await resources.retryCleanup();
@@ -408,7 +399,6 @@ it("propagates a failed companion descriptor close after its staged bytes are co
     ).rejects.toMatchObject({
       cleanup: expect.objectContaining({ resources: [stagedDwarf] }),
     });
-    // The staged bundle is gone, so no leftover DWARF is visible to Ghidra.
     await expect(
       stat(join(runtime, `${stagedName}.dSYM`)),
     ).rejects.toMatchObject({ code: "ENOENT" });
@@ -434,7 +424,6 @@ it("refuses admission and removes the staged companion when the source descripto
     ).rejects.toMatchObject({
       cleanup: expect.objectContaining({ resources: [sourceDwarf] }),
     });
-    // The already-copied bundle is removed so it cannot outlive the refusal.
     await expect(stat(stagedBundle)).rejects.toMatchObject({ code: "ENOENT" });
     expect(resources.hasPending).toBe(true);
   } finally {
@@ -484,9 +473,7 @@ it("refuses to continue without the companion when the staged bundle removal fai
         resourceScope: resources,
       }),
     ).rejects.toMatchObject({ systemCode: "EACCES" });
-    // The companion failure that required the cleanup stays reachable.
     expect(removal.cause).toBeInstanceOf(RegularFileChangedError);
-    // The leftover bundle stays with the failure for the runtime owner.
     expect((await stat(stagedBundle)).isDirectory()).toBe(true);
   } finally {
     await resources.retryCleanup();
@@ -717,8 +704,6 @@ it("keeps unknown-symbol semantics for an empty companion DWARF", async () => {
   await writeCompanionDwarf(root, Buffer.alloc(0));
   const resources = new ArtifactResourceScope();
   try {
-    // The probe and staging must agree: neither commits a digest for an
-    // empty companion, or the client rejects every start of the same target.
     await expect(
       ghidraCompanionDsymDigest(source, resources),
     ).resolves.toBeNull();

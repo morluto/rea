@@ -16,12 +16,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const denied = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(`${code}: operation not permitted`), { code });
 
-/**
- * A Ghidra session root may not contain a dot-prefixed element, so the probe
- * falls back from an inherited temp such as an agent sandbox's `~/.cache/tmp`.
- * These cases stub a root the probe uses as is: the canonical host temp when
- * it is dot-free, otherwise the canonical POSIX `/tmp`.
- */
 const dotFreeTemporaryParent = async (): Promise<string> => {
   const primary = await fs.realpath(tmpdir());
   return process.platform === "win32" ||

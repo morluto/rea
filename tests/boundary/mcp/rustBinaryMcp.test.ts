@@ -62,8 +62,6 @@ fileInspectionTest(
     expect(
       parseRustReport(absent.structuredContent).auditable_metadata,
     ).toBeNull();
-    // The listed tools let the client check WebAssembly's null word size
-    // against the advertised output schema, not only the source contract.
     const module = join(root, "sample.wasm");
     await writeFile(module, createRustWasmModule());
     const wasm = await client.callTool({

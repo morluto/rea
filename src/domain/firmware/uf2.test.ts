@@ -194,7 +194,6 @@ it("counts identical rewrites and refuses a conflicting rewrite of one address",
 });
 
 it("keeps families apart even when they target the same addresses", () => {
-  // A Pico SDK universal image: an RP2350 absolute block, then RP2040 and RP2350 images.
   const absolute = rp2350WorkaroundBlock(false);
   const decoded = image(
     uf2File([
@@ -323,7 +322,6 @@ it("still reports a missing firmware block after an RP2350-E10 prefix", () => {
 });
 
 it("names the LibreTiny families that the cited registry lists", () => {
-  // LibreTiny also builds LN882H (0xa38090a8), which that registry omits.
   const families = new Map<number, string | null>([
     [0x9fff_d543, "RTL8710A"],
     [0x22e0_d6fc, "RTL8710B"],
@@ -365,7 +363,6 @@ it("reports numbered blocks that are absent and leaves coverage unknown", () => 
 });
 
 it("keeps equal-sized esptool copies complete and an identical resend complete", () => {
-  // esptool numbers each merged file from 0, so equal-sized files reuse numbers.
   const decoded = image(
     uf2File([
       ...uf2Image(0xc47e_5767, 0x0, patternBytes(512, 3)),
@@ -383,7 +380,6 @@ it("keeps equal-sized esptool copies complete and an identical resend complete",
   });
   expect(decoded.complete).toBe(true);
   expect(decoded.regions[1]?.familyName).toBe("ESP32S3");
-  // A block sent twice to its own address is one block, not a second copy.
   const blocks = uf2Image(RP2040_FAMILY, 0x1000_0000, patternBytes(512));
   const resent = image(uf2File([blocks[0]!, blocks[1]!, blocks[1]!]));
   expect(resent.complete).toBe(true);
@@ -613,7 +609,6 @@ it("counts MD5 and extension-tag flags as declared, unverified facts", () => {
 it("accepts boundary blocks beside the invalid ones", () => {
   const decoded = image(
     uf2File([
-      // A full 476-byte payload ends exactly at the top of the address space.
       uf2Block({
         address: 0xffff_ffff - 475,
         payload: patternBytes(476),
@@ -621,7 +616,6 @@ it("accepts boundary blocks beside the invalid ones", () => {
         numBlocks: 3,
         familyId: RP2040_FAMILY,
       }),
-      // A main-flash block may carry no payload.
       uf2Block({
         address: 0x1000_0000,
         payload: [],
@@ -629,7 +623,6 @@ it("accepts boundary blocks beside the invalid ones", () => {
         numBlocks: 3,
         familyId: RP2040_FAMILY,
       }),
-      // Blocks without a familyID form their own address space.
       standaloneBlock(0xffff_ffff - 475, patternBytes(476, 1)),
       uf2Block({
         address: 0x1000_0000,
@@ -682,7 +675,6 @@ it("refuses files above the fixed ceiling and more regions than retained", () =>
     ok: false,
     error: { kind: "limit", boundary: "capacity" },
   });
-  // Runs are not capped: blocks in reverse order still merge into one region.
   const reversed = Array.from({ length: 70_000 }, (_, index) =>
     standaloneBlock((69_999 - index) * 4, [1, 2, 3, 4]),
   );

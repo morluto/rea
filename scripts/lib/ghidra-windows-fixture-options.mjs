@@ -1,4 +1,3 @@
-/** Source-owned PE fixtures; these are encoded bytes, not compiled programs. */
 /** @type {readonly ["x86_64", "x86", "arm", "arm64"]} */
 export const WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES = Object.freeze([
   "x86_64",
@@ -15,7 +14,6 @@ export const WINDOWS_GHIDRA_FIXTURE_FLAGS = Object.freeze([
   "--dll",
 ]);
 
-/** Select one architecture without interpreting positional paths as flags. */
 /** @param {readonly string[]} arguments_ */
 export const windowsGhidraFixtureOptions = (arguments_) => {
   const selected = WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES.filter(

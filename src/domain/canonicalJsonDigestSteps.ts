@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
-import { CanonicalDigestError } from "./canonicalDigest.js";
+import {
+  canonicalScalarText,
+  CanonicalDigestError,
+} from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonStringChunkEnd } from "./jsonSerialization.js";
+import { JsonKeyEncoder, jsonStringChunkEnd } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
@@ -21,11 +24,6 @@ type DigestFrame =
       written: number;
     };
 
-/**
- * Hash owned, validated JSON in bounded steps without a document-sized string.
- * A `counted` total grows by the UTF-8 bytes hashed: the canonical text's exact
- * length, which equals `jsonValueByteLength` for JSON without undefined members.
- */
 export function* canonicalJsonDigestSteps(
   value: JsonValue,
   counted?: { bytes: number },
@@ -33,9 +31,7 @@ export function* canonicalJsonDigestSteps(
   const hash = createHash("sha256");
   const ancestors = new Set<object>();
   const stack: DigestFrame[] = [{ kind: "value", value }];
-  const encodedKeys = new Map<string, string>();
-  // Keep reusable key encodings within one existing digest-buffer quantum.
-  let remainingKeyCodeUnits = 8192;
+  const encodedKeys = new JsonKeyEncoder();
   let buffered = "";
   let flushed = false;
   const flush = (): void => {
@@ -102,7 +98,8 @@ export function* canonicalJsonDigestSteps(
           continue;
         }
         if (frame.written++ > 0) emit(",");
-        if (key.length > 8192) {
+        const encodedKey = encodedKeys.encode(key);
+        if (encodedKey === undefined) {
           emit('"');
           stack.push(
             frame,
@@ -112,14 +109,6 @@ export function* canonicalJsonDigestSteps(
           );
           continue;
         }
-        let encodedKey = encodedKeys.get(key);
-        if (encodedKey === undefined) {
-          encodedKey = JSON.stringify(key);
-          if (encodedKey.length <= remainingKeyCodeUnits) {
-            encodedKeys.set(key, encodedKey);
-            remainingKeyCodeUnits -= encodedKey.length;
-          }
-        }
         emit(encodedKey);
         emit(":");
         stack.push(frame);
@@ -127,7 +116,6 @@ export function* canonicalJsonDigestSteps(
       } else {
         item = frame.value;
       }
-      // Resume containers directly; scalar members need no temporary value frame.
       if (flushed) {
         flushed = false;
         yield;
@@ -136,11 +124,7 @@ export function* canonicalJsonDigestSteps(
         emit('"');
         stack.push({ kind: "string", value: item, index: 0 });
       } else if (item === null || typeof item !== "object") {
-        if (typeof item === "number" && !Number.isFinite(item))
-          throw new CanonicalDigestError(
-            Number.isNaN(item) ? "nan" : "infinity",
-          );
-        emit(JSON.stringify(item));
+        emit(canonicalScalarText(item));
       } else {
         if (ancestors.has(item)) throw new CanonicalDigestError("circular");
         ancestors.add(item);
