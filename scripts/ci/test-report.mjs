@@ -61,7 +61,8 @@ const failedFiles = files
   .map(({ name }) => name)
   .sort();
 const incompleteFiles = files.filter(
-  ({ state }) => state === "queued" || state === "pending",
+  ({ state }) =>
+    state !== undefined && !["passed", "failed", "skipped"].includes(state),
 );
 const workflowPassed =
   groupResults.every((state) => state === "success") &&
@@ -137,7 +138,7 @@ if (!passed) {
   failureDetails.push(`Failed test modules reported: ${failedFiles.length}.`);
   if (incompleteFiles.length)
     failureDetails.push(
-      `Queued or pending test modules reported: ${incompleteFiles.length}.`,
+      `Incomplete or unrecognized test module states reported: ${incompleteFiles.length}.`,
     );
   for (const name of failedFiles.slice(0, failureListLimit))
     failureDetails.push(`- ${JSON.stringify(name)}`);

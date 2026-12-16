@@ -672,6 +672,45 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
     stderr: expect.stringContaining("ENOENT"),
   });
   const windowsRoot = "D:\\a\\rea\\rea";
+  for (const conflict of [
+    { reason: "interrupted" },
+    { unhandledErrors: 1 },
+    {
+      files: [
+        { name: file, state: "passed" },
+        { name: file, state: "failed" },
+      ],
+    },
+  ]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name: file, state: "passed" }],
+        ...conflict,
+      }),
+    );
+    await expect(verify()).rejects.toMatchObject({
+      stderr: expect.stringContaining("Invalid Windows test coverage report"),
+    });
+  }
+  await writeFile(
+    report,
+    JSON.stringify({
+      version: 1,
+      success: true,
+      root: windowsRoot,
+      files: [
+        { name: file, state: "skipped" },
+        { name: windowsRoot + "\\tests\\launcher.test.ts", state: "passed" },
+      ],
+    }),
+  );
+  await expect(verify()).rejects.toMatchObject({
+    stderr: expect.stringContaining("Duplicate Windows test coverage"),
+  });
   for (const state of ["skipped", "passed"]) {
     await writeFile(
       report,
@@ -902,6 +941,12 @@ it.each([
     label: "failed module",
     success: true,
     state: "failed",
+    unhandledErrors: 0,
+  },
+  {
+    label: "unrecognized module outcome",
+    success: true,
+    state: "cancelled",
     unhandledErrors: 0,
   },
   {
