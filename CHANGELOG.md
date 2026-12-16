@@ -561,6 +561,8 @@
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
 
+- Reduce relationship encoding work when comparing artifact inventories, preserving producer facts and change ordering.
+
 - Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
 
 - Exclude shadowed browser network calls from web bundle endpoint candidates. Keep receiverless `navigator.sendBeacon` calls as unverified candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.
