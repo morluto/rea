@@ -1015,6 +1015,8 @@ complete observation.
   catalog metadata and the UI join; an unmatched key cannot establish absence
   when either source is incomplete. Resource wrappers retain their serialized
   class and authored runtime class, including AppKit `NSCustomResource` names.
+  UIKit image placeholders join by `UIResourceName` and catalog colors by
+  `UIDynamicCatalogName`.
   Invalid producer JSON and subprocess failures retain captured output with
   their typed failure reason and selected catalog path. A complete normal
   assetutil exit declaring that exact catalog path `is not a valid AssetCatalog`,

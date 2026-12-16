@@ -449,6 +449,59 @@ it("joins UIKit NIBArchive image placeholders by their resource name", async () 
   ]);
 });
 
+it("joins UIKit NIBArchive catalog colors by their dynamic catalog name", async () => {
+  const bundle = await createTestTempDirectory("rea-asset-uikit-nib-color-");
+  const resources = join(bundle, "Contents", "Resources");
+  await mkdir(resources, { recursive: true });
+  const archive = encodeNibArchiveFixture({
+    classes: ["NSObject", "NSArray", "UILabel", "UIColor", "NSString"],
+    objects: [
+      { classIndex: 0, values: { UINibTopLevelObjectsKey: { ref: 1 } } },
+      {
+        classIndex: 1,
+        values: [
+          ["NSInlinedValue", true],
+          ["UINibEncoderEmptyKey", { ref: 2 }],
+        ],
+      },
+      {
+        classIndex: 2,
+        values: { UITextColor: { ref: 3 }, UIBackgroundColor: { ref: 5 } },
+      },
+      {
+        classIndex: 3,
+        values: {
+          UIDynamicCatalogName: { ref: 4 },
+          UIDynamicCatalogUseNibBundle: true,
+        },
+      },
+      { classIndex: 4, values: { "NS.bytes": "AccentColor" } },
+      { classIndex: 3, values: { UISystemColorName: { ref: 6 } } },
+      { classIndex: 4, values: { "NS.bytes": "systemBackgroundColor" } },
+    ],
+  });
+  await writeFile(join(resources, "Label.nib"), archive);
+  await writeFile(join(resources, "Assets.car"), "inert catalog fixture");
+  const result = await analyzeFixtureCatalogs(bundle, () =>
+    Promise.resolve(
+      JSON.stringify([
+        { AssetType: "Color", Name: "AccentColor" },
+        { AssetType: "Color", Name: "systemBackgroundColor" },
+      ]),
+    ),
+  );
+  expect(result.resource_key_matches).toEqual([
+    expect.objectContaining({
+      field: "UIDynamicCatalogName",
+      key: "AccentColor",
+      source_path: "Contents/Resources/Label.nib",
+      source_archive_sha256: createHash("sha256").update(archive).digest("hex"),
+      status: "matched",
+      renditions: [expect.objectContaining({ record_index: 0 })],
+    }),
+  ]);
+});
+
 it("keeps recognized image fields on NIBArchive controls out of resource joins", async () => {
   const bundle = await createTestTempDirectory("rea-asset-nib-control-");
   const resources = join(bundle, "Contents", "Resources");
