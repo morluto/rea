@@ -75,6 +75,17 @@ const authoredOnly = (options) => {
     : 0;
 };
 
+/** A listener failure has structured transport facts, not a caller-adjustable budget. */
+const hasStructuredListenerFailure = (options) => {
+  if (!ts.isObjectLiteralExpression(options)) return false;
+  const diagnostics = namedProperty(options, "diagnostics");
+  return (
+    diagnostics !== undefined &&
+    ts.isObjectLiteralExpression(diagnostics.initializer) &&
+    namedProperty(diagnostics.initializer, "listener_failure") !== undefined
+  );
+};
+
 /**
  * Collect fixed-ceiling declaration lines and refusals whose only recovery
  * is an authored remediationAction. Forwarded or inferred options keep
@@ -117,7 +128,14 @@ export const fixedCeilingFacts = (content, path) => {
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
     ) {
-      authoredOnlyRefusals += authoredOnly(node.arguments?.[4]);
+      const resource = node.arguments?.[1];
+      const options = node.arguments?.[4];
+      const structuredListenerFailure =
+        ts.isStringLiteral(resource) &&
+        resource.text === "transport" &&
+        hasStructuredListenerFailure(options);
+      if (!structuredListenerFailure)
+        authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
       propertyName(node) === "fixedAllowance" &&
