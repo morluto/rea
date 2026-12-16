@@ -14,6 +14,7 @@ import {
   type ZipLocalRecord,
 } from "../domain/zip/zipMemberRegion.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
+import { accountZipTailRegion } from "../domain/zip/zipTailRegion.js";
 import { ZipArtifactReader, zipListingCoverage } from "../resources/index.js";
 
 interface Member {
@@ -60,7 +61,15 @@ const centralRecord = ({ name, data }: Member, offset: number): Buffer => {
  */
 const zip = (
   members: readonly Member[],
-  options: { prefix?: Buffer; gap?: Buffer; trailingRecords?: boolean } = {},
+  options: {
+    prefix?: Buffer;
+    gap?: Buffer;
+    trailingRecords?: boolean;
+    afterDirectory?: Buffer;
+    afterEnd?: Buffer;
+    comment?: Buffer;
+    directorySize?: number;
+  } = {},
 ): Buffer => {
   const prefix = options.prefix ?? Buffer.alloc(0);
   const locals: Buffer[] = [prefix];
@@ -80,13 +89,67 @@ const zip = (
     offset += options.gap.length;
   }
   const directory = Buffer.concat([...listed, ...trailing]);
+  const comment = options.comment ?? Buffer.alloc(0);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
   end.writeUInt16LE(listed.length, 8);
   end.writeUInt16LE(listed.length, 10);
-  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(options.directorySize ?? directory.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([
+    ...locals,
+    directory,
+    options.afterDirectory ?? Buffer.alloc(0),
+    end,
+    comment,
+    options.afterEnd ?? Buffer.alloc(0),
+  ]);
+};
+
+/** Insert a ZIP64 end record and locator before a comment-free archive's EOCD. */
+const zip64Tail = (
+  bytes: Buffer,
+  options: {
+    sentinel?: boolean;
+    gapBeforeRecord?: Buffer;
+    gapBeforeLocator?: Buffer;
+    gapBeforeEnd?: Buffer;
+    extensionBytes?: number;
+  } = {},
+): Buffer => {
+  const endAt = bytes.length - 22;
+  const end = Buffer.from(bytes.subarray(endAt));
+  const gap = options.gapBeforeRecord ?? Buffer.alloc(0);
+  const extension = options.extensionBytes ?? 0;
+  const record = Buffer.alloc(56 + extension);
+  record.writeUInt32LE(0x06064b50, 0);
+  record.writeBigUInt64LE(BigInt(44 + extension), 4);
+  record.writeUInt16LE(45, 12);
+  record.writeUInt16LE(45, 14);
+  record.writeBigUInt64LE(BigInt(end.readUInt16LE(8)), 24);
+  record.writeBigUInt64LE(BigInt(end.readUInt16LE(10)), 32);
+  record.writeBigUInt64LE(BigInt(end.readUInt32LE(12)), 40);
+  record.writeBigUInt64LE(BigInt(end.readUInt32LE(16)), 48);
+  const locator = Buffer.alloc(20);
+  locator.writeUInt32LE(0x07064b50, 0);
+  locator.writeBigUInt64LE(BigInt(endAt + gap.length), 8);
+  locator.writeUInt32LE(1, 16);
+  if (options.sentinel === true) {
+    end.writeUInt16LE(0xffff, 8);
+    end.writeUInt16LE(0xffff, 10);
+    end.writeUInt32LE(0xffffffff, 12);
+    end.writeUInt32LE(0xffffffff, 16);
+  }
+  return Buffer.concat([
+    bytes.subarray(0, endAt),
+    gap,
+    record,
+    options.gapBeforeLocator ?? Buffer.alloc(0),
+    locator,
+    options.gapBeforeEnd ?? Buffer.alloc(0),
+    end,
+  ]);
 };
 
 /** An APK Signature Scheme v2 block shape: size, pairs, size, magic. */
@@ -115,10 +178,21 @@ const list = async (
 };
 
 const complete = { status: "complete", limitations: [] };
+const accountedTail = {
+  unaccountedBytes: 0,
+  unaccountedRanges: 0,
+  firstUnaccountedOffset: undefined,
+};
 const unaccounted = (bytes: number, ranges: number, first: number) => ({
   status: "unknown",
   limitations: [
     `ZIP central directory does not account for ${String(bytes)} byte(s) in ${String(ranges)} range(s) before it, first at offset ${String(first)}; local entries it does not list may exist there.`,
+  ],
+});
+const unaccountedAfter = (bytes: number, ranges: number, first: number) => ({
+  status: "unknown",
+  limitations: [
+    `ZIP listing does not account for ${String(bytes)} byte(s) in ${String(ranges)} range(s) after the central directory records, first at offset ${String(first)}; another archive or payload may exist there.`,
   ],
 });
 /** Bytes of `localEntry(member("hidden.txt"))`. */
@@ -392,7 +466,7 @@ describe("ZIP deferred member extents", () => {
           return bytes.subarray(at, at + length);
         },
       );
-      expect(zipListingCoverage(account).status).toBe(
+      expect(zipListingCoverage(account, accountedTail).status).toBe(
         present ? "complete" : "unknown",
       );
       // Proof reads may follow each row, but must not reload a 64 KiB window
@@ -408,7 +482,7 @@ describe("ZIP deferred member extents", () => {
       [descriptorRecord(first.data)],
       bytes,
     );
-    expect(zipListingCoverage(account).status).toBe("unknown");
+    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
   });
 
   it("does not lose an unverified descriptor when an overlapping claim extends the covered interval", async () => {
@@ -440,7 +514,7 @@ describe("ZIP deferred member extents", () => {
       ],
       bytes,
     );
-    expect(zipListingCoverage(account).status).toBe("unknown");
+    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
   });
 });
 
@@ -470,7 +544,9 @@ describe("ZIP64 local metadata work", () => {
         unaccountedBytes: 0,
         unaccountedRanges: 0,
       });
-      expect(zipListingCoverage(account).status).toBe("complete");
+      expect(zipListingCoverage(account, accountedTail).status).toBe(
+        "complete",
+      );
       // Field-walk work follows source bytes plus directory rows, not their product.
       expect(fields.mock.calls.length).toBeLessThanOrEqual(
         4 * (bytes.length + records.length),
@@ -507,7 +583,7 @@ describe("ZIP64 local metadata work", () => {
     bytes.writeUInt16LE(1, count * step);
     bytes.writeUInt16LE(16, count * step + 2);
     const account = await accountFixtureRegion(records, bytes);
-    expect(zipListingCoverage(account).status).toBe("unknown");
+    expect(zipListingCoverage(account, accountedTail).status).toBe("unknown");
   });
 });
 
@@ -595,7 +671,14 @@ describe("ZIP listing coverage from the central directory", () => {
     );
     expect(paths).toEqual(["a.txt"]);
     expect(coverage).toEqual([
-      unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES),
+      {
+        status: "unknown",
+        limitations: [
+          ...unaccounted(HIDDEN_ENTRY_BYTES, 1, A_ENTRY_BYTES).limitations,
+          ...unaccountedAfter(56, 1, A_ENTRY_BYTES + HIDDEN_ENTRY_BYTES + 51)
+            .limitations,
+        ],
+      },
     ]);
   });
 
@@ -738,5 +821,570 @@ describe("ZIP listing coverage of APK signing block alignment padding", () => {
         )
       ).coverage,
     ).toEqual([complete]);
+  });
+});
+
+describe("ZIP listing coverage after the central directory", () => {
+  // One listed member: local entry 46 bytes, directory record 51, EOCD at 97.
+  const directoryEnd = A_ENTRY_BYTES + 51;
+  const hidden = Buffer.alloc(64, 0xaa);
+
+  it("reports bytes between the directory and the EOCD as unknown", async () => {
+    const bytes = zip([member("a.txt")], { afterDirectory: hidden });
+    expect(await list(bytes)).toEqual({
+      paths: ["a.txt"],
+      coverage: [unaccountedAfter(64, 1, directoryEnd)],
+    });
+  });
+
+  it("reports bytes after the EOCD as unknown", async () => {
+    const bytes = zip([member("a.txt")], { afterEnd: hidden });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd + 22),
+    ]);
+  });
+
+  it("reports gaps on both sides of the EOCD as two ranges", async () => {
+    const bytes = zip([member("a.txt")], {
+      afterDirectory: hidden,
+      afterEnd: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(128, 2, directoryEnd),
+    ]);
+  });
+
+  it("does not claim complete coverage for two concatenated archives", async () => {
+    const second = zip([member("b.txt")]);
+    const bytes = zip([member("a.txt")], { afterEnd: second });
+    expect(await list(bytes)).toEqual({
+      paths: ["b.txt"],
+      coverage: [unaccounted(directoryEnd + 22, 1, 0)],
+    });
+  });
+
+  it("reports gap bytes inside the declared directory size as unknown", async () => {
+    const bytes = zip([member("a.txt")], {
+      afterDirectory: hidden,
+      directorySize: 51 + hidden.length,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd),
+    ]);
+  });
+
+  it("accounts for the archive comment, but not bytes after it", async () => {
+    const comment = Buffer.from("archive comment");
+    expect((await list(zip([member("a.txt")], { comment }))).coverage).toEqual([
+      complete,
+    ]);
+    expect(
+      (await list(zip([member("a.txt")], { comment, afterEnd: hidden })))
+        .coverage,
+    ).toEqual([unaccountedAfter(64, 1, directoryEnd + 22 + comment.length)]);
+  });
+
+  it("accounts for a comment holding an EOCD signature", async () => {
+    const fake = Buffer.alloc(22);
+    fake.writeUInt32LE(0x06054b50, 0);
+    fake.writeUInt16LE(1, 20);
+    const comment = Buffer.concat([fake, Buffer.from("y")]);
+    expect((await list(zip([member("a.txt")], { comment }))).coverage).toEqual([
+      complete,
+    ]);
+  });
+
+  it.each([false, true])(
+    "accounts for a digital signature record (inside declared size: %s)",
+    async (inside) => {
+      const signature = Buffer.alloc(10);
+      signature.writeUInt32LE(0x05054b50, 0);
+      signature.writeUInt16LE(4, 4);
+      const bytes = zip([member("a.txt")], {
+        afterDirectory: signature,
+        ...(inside ? { directorySize: 51 + signature.length } : {}),
+      });
+      expect((await list(bytes)).coverage).toEqual([complete]);
+    },
+  );
+
+  it.each([
+    ["optional ZIP64 tail", {}],
+    ["required ZIP64 tail", { sentinel: true }],
+    ["ZIP64 extensible sector", { sentinel: true, extensionBytes: 6 }],
+  ] as const)("accounts for an %s", async (_case, options) => {
+    const bytes = zip64Tail(zip([member("a.txt")]), options);
+    expect((await list(bytes)).coverage).toEqual([complete]);
+  });
+
+  it("reports bytes between the directory and the ZIP64 record as unknown", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      sentinel: true,
+      gapBeforeRecord: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd),
+    ]);
+  });
+
+  it("reports bytes between the ZIP64 locator and the EOCD as unknown", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      gapBeforeEnd: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd + 76),
+    ]);
+  });
+
+  it("reports bytes after a ZIP64 archive's EOCD as unknown", async () => {
+    const archive = zip64Tail(zip([member("a.txt")]), { sentinel: true });
+    expect((await list(Buffer.concat([archive, hidden]))).coverage).toEqual([
+      unaccountedAfter(64, 1, archive.length),
+    ]);
+  });
+
+  it("accounts for an empty archive, but not bytes after its EOCD", async () => {
+    expect((await list(zip([]))).coverage).toEqual([complete]);
+    expect((await list(zip([], { afterEnd: hidden }))).coverage).toEqual([
+      unaccountedAfter(64, 1, 22),
+    ]);
+  });
+
+  it("reports bytes between the ZIP64 record and locator as unknown", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      gapBeforeLocator: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd + 56),
+    ]);
+  });
+
+  it("does not account for an inconsistent optional ZIP64 tail", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]));
+    bytes.writeBigUInt64LE(52n, directoryEnd + 40);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(76, 1, directoryEnd),
+    ]);
+  });
+
+  it("does not credit a second digital signature record", async () => {
+    const signature = Buffer.alloc(6);
+    signature.writeUInt32LE(0x05054b50, 0);
+    const bytes = zip([member("a.txt")], {
+      afterDirectory: Buffer.concat([signature, signature]),
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(6, 1, directoryEnd + 6),
+    ]);
+  });
+
+  it("does not credit a ZIP64 record without its locator", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]));
+    const withoutLocator = Buffer.concat([
+      bytes.subarray(0, directoryEnd + 56),
+      bytes.subarray(directoryEnd + 76),
+    ]);
+    expect((await list(withoutLocator)).coverage).toEqual([
+      unaccountedAfter(56, 1, directoryEnd),
+    ]);
+  });
+
+  it("does not credit a second ZIP64 locator", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]));
+    const locator = bytes.subarray(directoryEnd + 56, directoryEnd + 76);
+    const doubled = Buffer.concat([
+      bytes.subarray(0, bytes.length - 22),
+      locator,
+      bytes.subarray(bytes.length - 22),
+    ]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(20, 1, directoryEnd + 56),
+    ]);
+  });
+
+  it("accounts against the end record the listing selected", async () => {
+    const bytes = zip([member("a.txt")]);
+    const doubled = Buffer.concat([bytes, bytes.subarray(directoryEnd)]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(22, 1, directoryEnd),
+    ]);
+  });
+
+  it.each([false, true])(
+    "reports gaps on both sides of the ZIP64 record (required: %s)",
+    async (sentinel) => {
+      const bytes = zip64Tail(zip([member("a.txt")]), {
+        sentinel,
+        gapBeforeRecord: hidden,
+        gapBeforeLocator: hidden,
+      });
+      expect((await list(bytes)).coverage).toEqual([
+        unaccountedAfter(128, 2, directoryEnd),
+      ]);
+    },
+  );
+
+  it("keeps exact accounting when the declared directory size is short", async () => {
+    const bytes = zip([member("a.txt")], {
+      directorySize: 50,
+      afterEnd: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd + 22),
+    ]);
+  });
+
+  it("accounts for a classic archive at the entry-count limit", async () => {
+    const members = Array.from({ length: 0xffff }, () => member("a.txt"));
+    const bytes = zip(members);
+    expect((await list(bytes)).coverage).toEqual([complete]);
+    expect(
+      (await list(Buffer.concat([bytes, Buffer.alloc(7, 0xaa)]))).coverage,
+    ).toEqual([unaccountedAfter(7, 1, bytes.length)]);
+  });
+
+  it("does not credit a signature record overlapping the ZIP64 pair", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), { sentinel: true });
+    const pair = Buffer.from(bytes.subarray(directoryEnd, directoryEnd + 76));
+    pair.writeBigUInt64LE(BigInt(directoryEnd + 70), 56 + 8);
+    const signature = Buffer.alloc(6);
+    signature.writeUInt32LE(0x05054b50, 0);
+    signature.writeUInt16LE(hidden.length + pair.length, 4);
+    const overlapping = Buffer.concat([
+      bytes.subarray(0, directoryEnd),
+      signature,
+      hidden,
+      pair,
+      bytes.subarray(directoryEnd + 76),
+    ]);
+    expect((await list(overlapping)).coverage).toEqual([
+      unaccountedAfter(70, 1, directoryEnd),
+    ]);
+  });
+
+  it("accounts against the selected end record with a suffix", async () => {
+    const bytes = zip([member("a.txt")]);
+    const doubled = Buffer.concat([
+      bytes,
+      bytes.subarray(directoryEnd),
+      Buffer.from([0xaa]),
+    ]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(23, 2, directoryEnd),
+    ]);
+  });
+
+  it("reports gaps around a displaced ZIP64 locator as two ranges", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      gapBeforeLocator: hidden,
+      gapBeforeEnd: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(128, 2, directoryEnd + 56),
+    ]);
+  });
+
+  it("keeps exact accounting when the declared directory size is long", async () => {
+    const bytes = zip([member("a.txt")], {
+      directorySize: 52,
+      afterEnd: hidden,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, directoryEnd + 22),
+    ]);
+  });
+
+  it("does not claim complete coverage for a per-disk count sentinel", async () => {
+    const bytes = zip([member("a.txt")]);
+    bytes.writeUInt16LE(0xffff, bytes.length - 22 + 8);
+    expect((await list(bytes)).coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+        ],
+      },
+    ]);
+  });
+
+  it("ignores an appended end record the listing cannot reach", async () => {
+    const bytes = zip([member("a.txt")]);
+    const copy = Buffer.from(bytes.subarray(directoryEnd));
+    copy.writeUInt32LE(0, 16);
+    const doubled = Buffer.concat([bytes, copy, Buffer.from([0xaa])]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(23, 1, directoryEnd + 22),
+    ]);
+  });
+
+  it("credits a signature record holding ZIP64-shaped payload", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]));
+    const pair = Buffer.from(bytes.subarray(directoryEnd, directoryEnd + 76));
+    pair.writeBigUInt64LE(BigInt(directoryEnd + 6), 56 + 8);
+    const signature = Buffer.alloc(6);
+    signature.writeUInt32LE(0x05054b50, 0);
+    signature.writeUInt16LE(pair.length, 4);
+    const signed = Buffer.concat([
+      bytes.subarray(0, directoryEnd),
+      signature,
+      pair,
+      bytes.subarray(directoryEnd + 76),
+    ]);
+    // The classic end record follows the signature, not a ZIP64 pair.
+    signed.writeUInt32LE(51, signed.length - 22 + 12);
+    expect((await list(signed)).coverage).toEqual([complete]);
+  });
+
+  it("keeps exact accounting when ZIP64 and classic sizes disagree", async () => {
+    const archive = zip64Tail(zip([member("a.txt")]), { sentinel: true });
+    archive.writeUInt32LE(52, archive.length - 22 + 12);
+    const bytes = Buffer.concat([archive, hidden]);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64, 1, archive.length),
+    ]);
+  });
+
+  it("ignores an appended end record claiming a ZIP64 count", async () => {
+    const bytes = zip([member("a.txt")]);
+    const copy = Buffer.from(bytes.subarray(directoryEnd));
+    copy.writeUInt16LE(0xffff, 10);
+    const doubled = Buffer.concat([bytes, copy, Buffer.from([0xaa])]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(23, 1, directoryEnd + 22),
+    ]);
+  });
+
+  it("ignores an unreachable end record with a ZIP64 local offset", async () => {
+    const bytes = zip([member("a.txt")]);
+    const extra = Buffer.alloc(12);
+    extra.writeUInt16LE(0x0001, 0);
+    extra.writeUInt16LE(8, 2);
+    const archive = Buffer.concat([
+      bytes.subarray(0, directoryEnd),
+      extra,
+      bytes.subarray(directoryEnd),
+    ]);
+    archive.writeUInt16LE(12, A_ENTRY_BYTES + 30);
+    archive.writeUInt32LE(0xffffffff, A_ENTRY_BYTES + 42);
+    archive.writeUInt32LE(63, archive.length - 22 + 12);
+    const copy = Buffer.from(archive.subarray(archive.length - 22));
+    copy.writeUInt32LE(0, 16);
+    const doubled = Buffer.concat([archive, copy, Buffer.from([0xaa])]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(23, 1, archive.length),
+    ]);
+  });
+
+  it("uses the ZIP64 directory offset over a stale classic offset", async () => {
+    const archive = zip64Tail(zip([member("a.txt")]), { sentinel: true });
+    archive.writeUInt32LE(47, archive.length - 22 + 16);
+    const bytes = Buffer.concat([archive, Buffer.from([0xaa])]);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(1, 1, archive.length),
+    ]);
+  });
+
+  it("bounds reads while scanning displaced locator shapes", async () => {
+    const bytes = zip([member("a.txt")]);
+    const locator = Buffer.alloc(20);
+    locator.writeUInt32LE(0x07064b50, 0);
+    locator.writeBigUInt64LE(BigInt(directoryEnd), 8);
+    locator.writeUInt32LE(1, 16);
+    const archive = Buffer.concat([
+      bytes.subarray(0, directoryEnd),
+      ...Array.from({ length: 4000 }, () => locator),
+      Buffer.alloc(64 * 1024, 0xaa),
+      bytes.subarray(directoryEnd),
+    ]);
+    let requested = 0;
+    const account = await accountZipTailRegion(
+      {
+        directoryOffset: A_ENTRY_BYTES,
+        directoryLength: 51,
+        recordCount: 1,
+        commentLength: 0,
+        fileSize: archive.length,
+        firstLocalOffset: 0,
+      },
+      (offset, length) => {
+        requested += length;
+        return Promise.resolve(archive.subarray(offset, offset + length));
+      },
+    );
+    expect(account).toEqual({
+      unaccountedBytes: archive.length - directoryEnd - 22,
+      unaccountedRanges: 1,
+      firstUnaccountedOffset: directoryEnd,
+    });
+    expect(requested).toBeLessThan(512 * 1024);
+  });
+
+  it("ignores a ZIP64-count end copy after an optional ZIP64 pair", async () => {
+    const archive = zip64Tail(zip([member("a.txt")]));
+    const copy = Buffer.from(archive.subarray(archive.length - 22));
+    copy.writeUInt16LE(0xffff, 10);
+    const doubled = Buffer.concat([archive, copy, Buffer.from([0xaa])]);
+    expect((await list(doubled)).coverage).toEqual([
+      unaccountedAfter(23, 1, archive.length),
+    ]);
+  });
+
+  it("keeps exact accounting for a recovered classic directory offset", async () => {
+    const archive = zip([member("a.txt")]);
+    archive.writeUInt32LE(47, archive.length - 22 + 16);
+    const bytes = Buffer.concat([archive, Buffer.from([0xaa])]);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(1, 1, archive.length),
+    ]);
+  });
+
+  it("does not let an invalid locator hide a displaced valid pair", async () => {
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      gapBeforeLocator: hidden,
+      gapBeforeEnd: hidden,
+    });
+    const invalid = Buffer.from(
+      bytes.subarray(
+        directoryEnd + 56 + hidden.length,
+        directoryEnd + 76 + hidden.length,
+      ),
+    );
+    invalid.writeUInt32LE(2, 16);
+    invalid.copy(bytes, directoryEnd + 76 + hidden.length + 20);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(128, 2, directoryEnd + 56),
+    ]);
+  });
+
+  it("finds a displaced locator split across scan chunks", async () => {
+    const pad = Buffer.alloc(65526, 0xaa);
+    const bytes = zip64Tail(zip([member("a.txt")]), {
+      gapBeforeLocator: hidden,
+      gapBeforeEnd: pad,
+    });
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(64 + pad.length, 2, directoryEnd + 56),
+    ]);
+  });
+
+  it("accounts against a recovered end record after an earlier one", async () => {
+    const archive = zip([member("a.txt")]);
+    const second = Buffer.from(archive.subarray(directoryEnd));
+    second.writeUInt32LE(73, 12);
+    second.writeUInt32LE(47, 16);
+    const bytes = Buffer.concat([archive, second, Buffer.from([0xaa])]);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(23, 2, directoryEnd),
+    ]);
+  });
+
+  it("bounds reads across repeated rejected ZIP64 candidates", async () => {
+    const record = Buffer.alloc(56);
+    record.writeUInt32LE(0x06064b50, 0);
+    record.writeBigUInt64LE(44n, 4);
+    record.writeBigUInt64LE(1n, 24);
+    const locator = Buffer.alloc(20);
+    locator.writeUInt32LE(0x07064b50, 0);
+    locator.writeUInt32LE(1, 16);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(0xffff, 8);
+    end.writeUInt16LE(0xffff, 10);
+    end.writeUInt32LE(0xffffffff, 12);
+    end.writeUInt32LE(0xffffffff, 16);
+    const archive = Buffer.concat([
+      record,
+      Buffer.alloc(64 * 1024, 0xaa),
+      ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
+    ]);
+    let requested = 0;
+    let largest = 0;
+    const account = await accountZipTailRegion(
+      {
+        directoryOffset: 0,
+        directoryLength: 0,
+        recordCount: 0,
+        commentLength: 0,
+        fileSize: archive.length,
+      },
+      (offset, length) => {
+        requested += length;
+        largest = Math.max(largest, length);
+        return Promise.resolve(archive.subarray(offset, offset + length));
+      },
+    );
+    expect(account).toBeUndefined();
+    expect(requested).toBeLessThan(1024 * 1024);
+    expect(largest).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("does not credit a signature header the listing did not accept", async () => {
+    const archive = zip([member("a.txt")]);
+    const signature = Buffer.alloc(6);
+    signature.writeUInt32LE(0x05054b50, 0);
+    signature.writeUInt16LE(22, 4);
+    const end = Buffer.from(archive.subarray(directoryEnd));
+    end.writeUInt32LE(57, 12);
+    end.writeUInt32LE(47, 16);
+    const bytes = Buffer.concat([
+      archive.subarray(0, directoryEnd),
+      signature,
+      end,
+      end,
+    ]);
+    expect((await list(bytes)).coverage).toEqual([
+      unaccountedAfter(28, 2, directoryEnd),
+    ]);
+  });
+
+  it("bounds reads across dense ZIP64 record signatures", async () => {
+    const record = Buffer.alloc(56);
+    record.writeUInt32LE(0x06064b50, 0);
+    record.writeBigUInt64LE(44n, 4);
+    record.writeBigUInt64LE(1n, 24);
+    const locator = Buffer.alloc(20);
+    locator.writeUInt32LE(0x07064b50, 0);
+    locator.writeUInt32LE(1, 16);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(0xffff, 8);
+    end.writeUInt16LE(0xffff, 10);
+    end.writeUInt32LE(0xffffffff, 12);
+    end.writeUInt32LE(0xffffffff, 16);
+    const archive = Buffer.concat([
+      ...Array.from({ length: 1171 }, () => record),
+      ...Array.from({ length: 300 }, () => Buffer.concat([locator, end])),
+    ]);
+    let requested = 0;
+    const account = await accountZipTailRegion(
+      {
+        directoryOffset: 0,
+        directoryLength: 0,
+        recordCount: 0,
+        commentLength: 0,
+        fileSize: archive.length,
+      },
+      (offset, length) => {
+        requested += length;
+        return Promise.resolve(archive.subarray(offset, offset + length));
+      },
+    );
+    expect(account).toBeUndefined();
+    expect(requested).toBeLessThan(1024 * 1024);
+  });
+
+  it("reports prefix and appended bytes as separate limitations", async () => {
+    const prefix = Buffer.from("#!/bin/sh\n");
+    const bytes = zip([member("a.txt")], { prefix, afterEnd: hidden });
+    expect((await list(bytes)).coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          ...unaccounted(prefix.length, 1, 0).limitations,
+          ...unaccountedAfter(64, 1, prefix.length + directoryEnd + 22)
+            .limitations,
+        ],
+      },
+    ]);
   });
 });

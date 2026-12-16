@@ -7,6 +7,7 @@ export const ZIP_CENTRAL_HEADER = {
   bytes: 46,
   compressedSizeOffset: 20,
   uncompressedSizeOffset: 24,
+  uncompressedSizeOffset: 24,
   nameBytesOffset: 28,
   extraBytesOffset: 30,
   commentBytesOffset: 32,

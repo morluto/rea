@@ -64,6 +64,10 @@ import {
   type ZipLocalRecord,
   type ZipMemberRegionAccount,
 } from "../domain/zip/zipMemberRegion.js";
+import {
+  accountZipTailRegion,
+  type ZipTailAccount,
+} from "../domain/zip/zipTailRegion.js";
 import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -134,6 +138,8 @@ export const ZIP_READER_OPTIONS = {
   // REA applies its own provider-neutral path validation in scanReader and
   // must preserve that typed failure instead of zip.js rejecting first.
   filenameValidation: "tolerant",
+  // Bounded by the parser's appended-data tolerance; anchors coverage.
+  extractAppendedData: true,
 } as const satisfies ZipReaderConstructorOptions;
 
 class NodeFileReader extends Reader<string> {
@@ -334,21 +340,17 @@ export class ZipArtifactReader implements ArtifactReader {
         yield metadata;
       }
       this.#assertOpen(signal);
-      // The listing comes from the central directory; local entries it does
-      // not reference are only visible as bytes no record accounts for.
-      const directoryOffset = this.#reader.directoryOffset;
-      const account =
-        directoryOffset === undefined
-          ? undefined
-          : await accountZipMemberRegion(
-              records,
-              directoryOffset,
-              (at, length) => this.#source.readUint8Array(at, length),
-            );
+      const coverage = await zipReaderListingCoverage(
+        this.#reader,
+        records,
+        this.#source.size,
+        (at, length) => this.#source.readUint8Array(at, length),
+        prefixedMembers,
+      );
       this.#assertOpen(signal);
       await this.#source.verify();
       this.#assertOpen(signal);
-      options?.onCoverage?.(zipListingCoverage(account, prefixedMembers));
+      options?.onCoverage?.(coverage);
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
@@ -456,9 +458,10 @@ export const zipLocalRecord = (entry: Entry): ZipLocalRecord => ({
   dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
 });
 
-/** Coverage of a central-directory listing, given the member region's byte account. */
+/** Coverage of a central-directory listing, given both regions' byte accounts. */
 export const zipListingCoverage = (
   account: ZipMemberRegionAccount | undefined,
+  tail: ZipTailAccount | undefined,
   /** Listed members whose leading `./` the logical path omits. */
   prefixedMembers = 0,
 ): ArtifactReaderTraversal => {
@@ -491,11 +494,57 @@ export const zipListingCoverage = (
       : [
           `${String(account.unverifiedExtents)} ZIP central directory record(s) have payload extents that conflict with or cannot be established from their local headers or required data descriptors; those claims were not used to establish complete coverage.`,
         ]),
+    ...(tail === undefined
+      ? [
+          "ZIP end of central directory structures could not be established; bytes after the central directory records were not accounted for.",
+        ]
+      : tail.unaccountedRanges === 0
+        ? []
+        : [
+            `ZIP listing does not account for ${String(tail.unaccountedBytes)} byte(s) in ${String(tail.unaccountedRanges)} range(s) after the central directory records, first at offset ${String(tail.firstUnaccountedOffset)}; another archive or payload may exist there.`,
+          ]),
   ];
   return {
     status: gaps.length === 0 ? "complete" : "unknown",
     limitations: [...gaps, ...prefixed],
   };
+};
+
+/** Listing coverage from a reader's directory facts and the records it listed. */
+export const zipReaderListingCoverage = async (
+  reader: {
+    readonly directoryOffset?: number;
+    readonly directoryLength?: number;
+    readonly comment?: Uint8Array;
+    readonly digitalSignature?: Uint8Array;
+    readonly appendedData?: Uint8Array;
+  },
+  records: readonly ZipLocalRecord[],
+  fileSize: number,
+  read: (offset: number, length: number) => Promise<Uint8Array>,
+  prefixedMembers = 0,
+): Promise<ArtifactReaderTraversal> => {
+  const { directoryOffset, directoryLength, comment } = reader;
+  if (directoryOffset === undefined)
+    return zipListingCoverage(undefined, undefined, prefixedMembers);
+  const account = await accountZipMemberRegion(records, directoryOffset, read);
+  const tail =
+    directoryLength === undefined || comment === undefined
+      ? undefined
+      : await accountZipTailRegion(
+          {
+            directoryOffset,
+            directoryLength,
+            recordCount: records.length,
+            commentLength: comment.length,
+            fileSize,
+            firstLocalOffset: records[0]?.offset,
+            signatureLength: reader.digitalSignature?.length,
+            appendedLength: reader.appendedData?.length,
+          },
+          read,
+        );
+  return zipListingCoverage(account, tail, prefixedMembers);
 };
 
 const projectZipEntry = (
