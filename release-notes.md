@@ -290,6 +290,7 @@
 * **ci:** check for macOS tests in mixed selections ([#19830](https://github.com/morluto/rea/issues/19830)) ([3415e49](https://github.com/morluto/rea/commit/3415e49c82bcc68ad3a30bc199197904dddc0cfc))
 * **ci:** clear stale typed diagnostics before validating changed files ([#19032](https://github.com/morluto/rea/issues/19032)) ([b955ce3](https://github.com/morluto/rea/commit/b955ce314ec893480e731e028f7e3f5aa0344532))
 * **ci:** declare Android verification's local cache policy ([#19721](https://github.com/morluto/rea/issues/19721)) ([6b57f9d](https://github.com/morluto/rea/commit/6b57f9db6fe5759f647cffbe530482c48df1c6f8))
+* **ci:** detect macOS cases behind platform constants and reversed comparisons ([#19851](https://github.com/morluto/rea/issues/19851)) ([ffee963](https://github.com/morluto/rea/commit/ffee963f79d49bd558a414bd2e0c243e5a47f7c2))
 * **ci:** exclude rolled calendar dates from job timing aggregates ([#19429](https://github.com/morluto/rea/issues/19429)) ([feac1d8](https://github.com/morluto/rea/commit/feac1d8dc9ddd68440bdcf6ae5ff5eb090b206a6))
 * **ci:** exclude unfinished step timestamps from measured costs ([#19809](https://github.com/morluto/rea/issues/19809)) ([0a7fa91](https://github.com/morluto/rea/commit/0a7fa91ca3fb44a70d20ed4419be12bf00c2748a))
 * **ci:** keep PR health reports available when run timestamps are malformed ([#19685](https://github.com/morluto/rea/issues/19685)) ([4cde3f3](https://github.com/morluto/rea/commit/4cde3f337a5c3762c0aa9dd3f578ef40edb8f39b))
