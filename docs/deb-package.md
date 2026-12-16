@@ -87,7 +87,9 @@ them.
 
 ## Relationship to other tools
 
-- `inspect_artifact` recognizes a `.deb` and routes it to
-  `inspect_deb_package` without decoding Debian control or data.tar contents.
+- `inspect_artifact` recognizes a `.deb` and inventories its `data.tar*` archive
+  members (and `extract_artifact` accepts a selected occurrence from that
+  inventory for bounded extraction); use `inspect_deb_package` for full
+  control identity, relationships, and maintainer-script inspection.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.
