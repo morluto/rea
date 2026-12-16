@@ -114,15 +114,16 @@ const probePolicy = (
   });
 };
 
-it("profiles one module when a stderr chunk splits a UTF-8 character", async () => {
+it("preserves a split UTF-8 path in module profiles and startup failures", async () => {
   const diagnostic = Buffer.from(
     "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
   );
   const split = diagnostic.indexOf(0xc3) + 1;
+  let repeatDiagnostic = true;
   const start = StdioClientTransport.prototype.start;
   const transportStart = vi
     .spyOn(StdioClientTransport.prototype, "start")
-    .mockImplementationOnce(function (this: StdioClientTransport) {
+    .mockImplementation(function (this: StdioClientTransport) {
       const stderr = this.stderr;
       if (!(stderr instanceof PassThrough)) {
         throw new Error("Expected the startup probe's piped stderr");
@@ -130,7 +131,7 @@ it("profiles one module when a stderr chunk splits a UTF-8 character", async () 
       // Supply two distinct data events before the real MCP child starts.
       stderr.write(diagnostic.subarray(0, split));
       stderr.write(diagnostic.subarray(split));
-      stderr.write(diagnostic);
+      if (repeatDiagnostic) stderr.write(diagnostic);
       return start.call(this);
     });
 
@@ -144,6 +145,16 @@ it("profiles one module when a stderr chunk splits a UTF-8 character", async () 
     });
     expect(profile.unique_package_modules).toBe(1);
     expect(profile.truncated).toBe(false);
+
+    repeatDiagnostic = false;
+    await expect(
+      measureMcpStartup({
+        command: process.execPath,
+        args: [probeChild],
+        environment: { ...process.env, REA_MCP_PROBE_MODE: "fail" },
+        policy: probePolicy(),
+      }),
+    ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
   } finally {
     transportStart.mockRestore();
   }

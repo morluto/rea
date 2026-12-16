@@ -26,8 +26,8 @@ export async function measureMcpStartup({
     stderr: "pipe",
   });
   let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = boundedAppend(stderr, chunk.toString());
+  transport.stderr?.setEncoding("utf8").on("data", (text) => {
+    stderr = boundedAppend(stderr, text);
   });
   const rss = createLinuxRssSampler(() => transport.pid);
   const client = completeEvidenceClient(
