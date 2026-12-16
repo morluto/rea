@@ -32,8 +32,8 @@ rea inspect-native-load-image /absolute/path/to/kernel.img --target-format raw-b
 
 The example maps a 32-bit ARM-state image at `0x8000`. For `arm` without
 `architecture_variant`, decoding starts at the entry in ARM (A32) state.
-Cortex-M firmware runs only Thumb code and names its profile instead; see
-[ARM M-profile images](#arm-m-profile-images).
+For Cortex-M firmware, select the Thumb decoder with `architecture_variant`.
+See [ARM M-profile images](#arm-m-profile-images).
 
 `architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
