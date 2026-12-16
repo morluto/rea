@@ -193,6 +193,8 @@
 
 - Keep weekly CodeQL scans queued when new changes push to main.
 
+- Let active Scorecard scans publish while replacing superseded pending push runs and keeping weekly scans independent.
+
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
@@ -214,6 +216,8 @@
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
+
+- Run the documentation CI job on Linux ARM64 to reduce runner queue time.
 
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
