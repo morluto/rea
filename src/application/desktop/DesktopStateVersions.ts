@@ -183,22 +183,23 @@ export const observedFileAt = (
       ? null
       : baselinePresence(path, baselineChange, index);
   let sha256 = index.baseline.get(path) ?? null;
-  const byIndex = new Map(changes.map((entry) => [entry.index, entry.change]));
-  for (let checkpoint = 1; checkpoint <= position; checkpoint += 1) {
-    if (index.incomplete[checkpoint]) {
-      present = null;
-      sha256 = null;
-    }
-    const change = byIndex.get(checkpoint);
-    if (change !== undefined) {
-      present =
-        change.after === null
-          ? false
-          : change.after.type === "file"
-            ? true
-            : null;
-      sha256 = present ? (change.after?.sha256 ?? null) : null;
-    }
+  // A change replaces the entire observation. Only the last change at or
+  // before the requested position and subsequent coverage gaps can matter.
+  let low = 0;
+  let high = changes.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (changes[middle]!.index <= position) low = middle + 1;
+    else high = middle;
+  }
+  const latest = changes[low - 1];
+  const changedAt = latest?.index ?? 0;
+  if (position > 0 && index.incomplete.lastIndexOf(true, position) > changedAt)
+    return { present: null, sha256: null };
+  if (latest !== undefined && changedAt > 0) {
+    const { after } = latest.change;
+    present = after === null ? false : after.type === "file" ? true : null;
+    sha256 = present ? (after?.sha256 ?? null) : null;
   }
   return { present, sha256 };
 };
