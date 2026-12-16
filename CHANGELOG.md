@@ -32,6 +32,8 @@
 
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
+- Analyze MIPS32 Release 1 o32 relocatable objects in Ghidra when a GNU attribute declares soft-float and no ABI flags record is present. [#19544](https://github.com/morluto/rea/pull/19544). Thanks @EiNSTeiN-.
+
 - Add the per-call max_table_entries control to binary-hardening inspection, preserving partial findings when a table exceeds its selected budget. The default is 65,536 entries. [#14772](https://github.com/morluto/rea/pull/14772). Thanks @Plastic-time.
 
 - Find guide titles and section headings in the current website language. [#19629](https://github.com/morluto/rea/pull/19629). Thanks @mvanhorn.
