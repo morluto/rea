@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
@@ -442,9 +443,9 @@ export class GzipTarStream implements TarByteStream {
       // Cancellation wakes the wait too; the loop then raises it.
       await new Promise<void>((resolve) => {
         const onAbort = (): void => resolve();
-        signal?.addEventListener("abort", onAbort, { once: true });
+        const subscription = signal && addAbortListener(signal, onAbort);
         this.#wake = () => {
-          signal?.removeEventListener("abort", onAbort);
+          subscription?.[Symbol.dispose]();
           resolve();
         };
       });

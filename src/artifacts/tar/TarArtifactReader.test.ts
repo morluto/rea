@@ -894,6 +894,9 @@ describe("tar header edge cases", () => {
     const handle = { read: () => new Promise<never>(() => undefined) };
     const stream = new GzipTarStream(handle, 1024, () => undefined);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     try {
       const pending = stream.read(1, controller.signal);
       controller.abort(new Error("caller cancelled"));
