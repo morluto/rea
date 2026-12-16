@@ -14,7 +14,6 @@ import {
 } from "./CdpCaptureStorageFingerprints.js";
 import { recordsValue, cdpStringValue } from "./CdpCaptureValues.js";
 
-/** Capture redacted storage metadata for an authorized page and its origin. */
 export const captureStorage = async (
   context: {
     readonly connection: CdpConnection;
@@ -75,8 +74,6 @@ export const captureStorage = async (
         limitations,
       })
     : { items: [], complete: false };
-  // A malformed or partly unusable name list is an incomplete enumeration
-  // rather than an empty one.
   const structuredStorageComplete =
     indexedValues !== undefined &&
     indexed.length === indexedValues.length &&

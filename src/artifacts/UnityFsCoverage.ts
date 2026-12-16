@@ -2,7 +2,6 @@ import type { FileHandle } from "node:fs/promises";
 import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 
-/** Limitations for bundle bytes no header, table, block or file entry accounts for. */
 export const unityFsCoverageLimitations = async (input: {
   readonly handle: Pick<FileHandle, "read">;
   readonly header: {

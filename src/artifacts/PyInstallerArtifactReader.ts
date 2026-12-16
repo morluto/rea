@@ -60,8 +60,6 @@ import { readPyInstallerBytes } from "./pyinstaller/PyInstallerBytes.js";
 const MAX_PARSED_FACT_BYTES = 32 * 1024 * 1024;
 const MAX_RETAINED_ENTRY_BYTES = 64 * 1024 * 1024;
 const RECORD_OWNERSHIP_RESERVATION = 256;
-// Conservative allowance for registry/case trie nodes, maps and traversal state.
-// Repeated prefixes are charged again rather than underestimating retained work.
 const PATH_COMPONENT_RESERVATION = 1024;
 
 const carrierPathDialect = async (
@@ -100,7 +98,6 @@ const carrierPathDialect = async (
   if (thinMachO.identity !== null) return "posix";
   if (readFatContainerHeader(prefix, fileSize).state === "parsed")
     return "posix";
-  // A missing carrier proof does not establish POSIX separator semantics.
   return "unknown";
 };
 
@@ -119,10 +116,6 @@ interface LoadedArchive {
   readonly traversal: ArtifactReaderTraversal;
 }
 
-/**
- * Read-only inventory of a PyInstaller CArchive appended to a native executable.
- * Encrypted PYZ entries are reported and not decoded. Code members are not decompiled.
- */
 export class PyInstallerArtifactReader implements ArtifactReader {
   readonly format = "pyinstaller" as const;
   readonly #source: ArtifactFileSource;
@@ -235,8 +228,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
         await finished(parts.source, { cleanup: true }).catch(() => undefined);
         abortIfNeeded(active);
       }
-      // Keep one close attempt in this read. Failed owners stay in the store
-      // for reader.close() to retry, without losing the original failure.
       let closeAttempt: Promise<void> | undefined;
       const closeSource = (primary?: unknown) =>
         (closeAttempt ??= parts.close?.(primary));
@@ -367,8 +358,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     try {
       return await this.#parse(state);
     } catch (cause: unknown) {
-      // A cancelled attempt owns its private files until their cleanup settles.
-      // Failed cleanup stays with the reader and blocks reuse of the attempt.
       if (artifactReadCancelledBy(cause, signal)) {
         const cleanup = await this.#cleanup.release(owner);
         if (cleanup.kind === "failed")
@@ -426,8 +415,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     let opaqueImages = 0;
     for (const image of images.values())
       if (image.archive.kind === "opaque") opaqueImages++;
-    // Member offsets are archive-relative, so the account's offsets are
-    // rebased onto the archive start the entries themselves are reported at.
     const limitations = [
       ...(opaqueImages === 0
         ? []
@@ -457,8 +444,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
         "unavailable",
         "PyInstaller archive is closed",
       );
-    // Admission belongs to the reader. A departing caller cannot cancel a peer
-    // or replace a late descriptor owner; every caller joins the same admission.
     let handle: FileHandle;
     try {
       ({ handle } = await this.#source.read(this.#lifecycle.signal));
@@ -517,7 +502,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
   ): Promise<ReadonlyMap<CArchiveEntry, PyzImage>> {
     const { signal } = state;
     const images = new Map<CArchiveEntry, PyzImage>();
-    // Admit the complete filesystem footprint before the first private write.
     state.pyzStore.reserveImages(
       toc.reduce(
         (count, entry) =>
@@ -656,8 +640,6 @@ export class PyInstallerArtifactReader implements ArtifactReader {
 
   #reservePathComponents(state: ArchiveParseState, path: string): void {
     const remaining = MAX_RETAINED_ENTRY_BYTES - state.retainedEntryBytes;
-    // Case annotations can carry the path and two prefixes at every component.
-    // Reserve escaped text growth as well as registry/case trie nodes and maps.
     const componentCost =
       PATH_COMPONENT_RESERVATION + 6 * jsonValueByteLength(path);
     let reservation = componentCost;

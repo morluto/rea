@@ -130,12 +130,10 @@ import { WABT_PROVIDER_IDENTITY } from "../wasm/WabtRelease.js";
 
 type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
 
-/** Whole source groups grow with their canonical contracts; provider subsets stay explicit. */
 export type CapabilityOperationSelection =
   | readonly CanonicalOperationName[]
   | { readonly group: ToolContractGroupId };
 
-/** Static provenance bindings; host availability belongs to runtime inspection. */
 export interface CapabilityDeclaration {
   readonly providers: readonly {
     readonly identity: ProviderIdentity;
@@ -153,7 +151,6 @@ const singleOperation = <const Operation extends CanonicalOperationName>(
   operation: Operation,
 ) => ({ providers: [providerBinding(identity, [operation])] }) as const;
 
-/** Shared source facts, with no factory, schema or generated-catalog imports. */
 export const CAPABILITY_DECLARATIONS = {
   adbDevice: {
     providers: [

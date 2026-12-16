@@ -65,7 +65,6 @@ import {
   webPageInspectionSchema,
 } from "../domain/browserObservationSchemas.js";
 
-/** Each completed provider response is admitted by its own operation contract. */
 const browserResultSchemas = {
   list_browser_targets: browserTargetListSchema,
   inspect_web_page: webPageInspectionSchema,
@@ -77,14 +76,12 @@ const browserResultSchemas = {
   compare_web_screenshots: webScreenshotDiffSchema,
 };
 
-/** List browser targets within the endpoint and origin scope in the request. */
 export const listBrowserTargets =
   completedBrowserObservation<ListBrowserTargetsInput>(
     "list_browser_targets",
     (provider, input, options) => provider.listTargets(input, options),
   );
 
-/** Inspect one page within the endpoint and origin scope in the request. */
 export const inspectWebPage = async (
   browser: BrowserObservationPort | undefined,
   input: InspectWebPageInput,
@@ -111,7 +108,6 @@ export const inspectWebPage = async (
     : result;
 };
 
-/** Capture requested sources and derive static web-bundle evidence. */
 export const analyzeWebBundle = async (
   browser: BrowserObservationPort | undefined,
   input: AnalyzeWebBundleInput,
@@ -136,25 +132,18 @@ export const analyzeWebBundle = async (
   );
 };
 
-/** Observe navigation caused by external user actions during one armed window. */
 export const observeWebSession =
   completedBrowserObservation<ObserveWebSessionInput>(
     "observe_web_session",
     (provider, input, options) => provider.observeSession(input, options),
   );
 
-/** Discover WebMCP declarations without exposing an invocation surface. */
 export const discoverWebMcpTools =
   completedBrowserObservation<DiscoverWebMcpToolsInput>(
     "discover_webmcp_tools",
     (provider, input, options) => provider.discoverWebMcpTools(input, options),
   );
 
-/**
- * Compare two already-normalized web captures without external access. Each
- * capture is inline or a retained Evidence reference from `lookup`; the
- * comparison links the retained records it read.
- */
 export const compareWebCaptureEvidence = (
   request: unknown,
   lookup?: EvidenceLookup,
@@ -163,7 +152,6 @@ export const compareWebCaptureEvidence = (
     admitBrowserCaptureComparison(request, lookup),
   );
 
-/** Compare a request its adapter already parsed, reusing its inline captures. */
 export const compareParsedWebCaptureEvidence = (
   request: BrowserCaptureComparisonRequest,
   lookup?: EvidenceLookup,
@@ -197,7 +185,6 @@ const compareResolvedWebCaptures = async (
   }
 };
 
-/** Capture one visible-viewport screenshot from an existing configured page. */
 export const captureWebScreenshot = async (
   browser: BrowserObservationPort | undefined,
   input: CaptureWebScreenshotInput,
@@ -227,7 +214,6 @@ export const captureWebScreenshot = async (
     : captured;
 };
 
-/** Capture one visible-viewport screenshot in a disposable owned headless browser. */
 export const captureOwnedWebScreenshot = async (
   provider: BrowserScenarioCapturePort | undefined,
   input: OwnedCaptureWebScreenshotInput,
@@ -255,7 +241,6 @@ export const captureOwnedWebScreenshot = async (
     : captured;
 };
 
-/** Compare two self-verifying PNG artifacts without external access. */
 export const compareWebScreenshotEvidence = async (
   input: CompareWebScreenshotsInput,
 ): Promise<Result<Evidence, AnalysisError>> => {
@@ -383,14 +368,12 @@ const browserEvidence = (
 const NON_JSON_BROWSER_OBSERVATION =
   "Browser provider retained a non-JSON incomplete observation.";
 
-/** Promote completed page or bundle facts; keep only a JSON-safe incomplete observation. */
 const retainBrowserObservation = (
   error: AnalysisError,
   input: InspectWebPageInput | AnalyzeWebBundleInput,
   provider: BrowserObservationPort,
   errorOperation: "inspect_web_page" | "analyze_web_bundle",
 ): Result<Evidence, AnalysisError> => {
-  // Project source JSON before interpreting any provider-owned discriminants.
   keepIncompleteObservation(
     error,
     errorOperation,
@@ -416,7 +399,6 @@ const retainBrowserObservation = (
   return err(error);
 };
 
-/** Each cleanup owner can become the selected error after cleanup succeeds. */
 const promoteBrowserObservation = (
   partial: NonNullable<AnalysisError["partialObservation"]>,
   input: InspectWebPageInput | AnalyzeWebBundleInput,

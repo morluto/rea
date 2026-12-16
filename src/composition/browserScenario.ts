@@ -3,7 +3,6 @@ import { PlaywrightBrowserScenarioProvider } from "../browser/PlaywrightBrowserS
 import { PlaywrightScenarioSession } from "../browser/PlaywrightScenarioSession.js";
 import { captureOwnedPlaywrightScreenshot } from "../browser/PlaywrightOwnedScreenshot.js";
 
-/** Construct a fresh provider without opening a target or acquiring an engine. */
 export const createBrowserScenarioProvider = (
   environment: Readonly<Record<string, string | undefined>>,
 ): BrowserScenarioCapturePort =>

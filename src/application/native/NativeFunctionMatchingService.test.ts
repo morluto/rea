@@ -540,7 +540,6 @@ it("reconstructs discontiguous bodies from adjacent byte reads without next-proc
     ],
     right_observations: rightDetails,
   });
-  // Same concatenated bytes with a different body layout do not become a pair.
   expect(report.summary.matched).toBe(0);
   expect(report.matches[0]?.left[0]).toMatchObject({
     address,
@@ -933,8 +932,6 @@ const ghidraRow = (side: "1" | "2", index: number) => ({
 });
 
 it("charges a borrowed retained inventory for its emitted members, not its resident payload", async () => {
-  // One shared 40 KB string per row: ~40 KB resident, but a per-occurrence
-  // walk would charge 1000 copies of it.
   const resident = "r".repeat(40_000);
   const { left, right, references, lookup } = retainedInventories((side) =>
     Array.from({ length: 1000 }, (_, i) => ({
@@ -949,7 +946,6 @@ it("charges a borrowed retained inventory for its emitted members, not its resid
       borrowed.value.evidence.normalized_result,
     ).summary.matched,
   ).toBe(1000);
-  // Inline Evidence is authenticated by cloning, so its whole payload is charged.
   const inline = await matchNativeFunctions({
     left: structuredClone(left),
     right: structuredClone(right),
@@ -960,8 +956,6 @@ it("charges a borrowed retained inventory for its emitted members, not its resid
 });
 
 it("still charges a borrowed inventory's envelope, which matching copies into its result", async () => {
-  // Limitations are prefixed into the report and Evidence; 25 distinct
-  // 1 MiB entries are charged above the allowance although rows are few.
   const record = (side: "1" | "2", limitations: readonly string[]) =>
     immutableEvidence(
       createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
@@ -1004,7 +998,6 @@ it("matches 20,000 retained Ghidra-shaped rows per side and refuses an oversized
     nativeFunctionMatchingSchema.parse(matched.value.evidence.normalized_result)
       .summary,
   ).toEqual({ matched: 20_000, only_left: 0, only_right: 0, unresolved: 0 });
-  // A malformed final row would be an integrity failure if parsing began.
   const oversized = retainedInventories((side) => [
     ...Array.from({ length: 50_000 }, (_, i) => ghidraRow(side, i)),
     { address: "not an address", value: 1 },
@@ -1067,7 +1060,6 @@ it("enforces the caller-resolved representation allowance and names its setting"
     projectAnalysisError(lowered.error, "invocation").remediation.action,
   ).toContain("REA_NATIVE_MATCHING_REPRESENTATION_BYTES");
   expect((await matchNativeFunctions(small)).ok).toBe(true);
-  // A request refused by the 96 MiB default fits a raised allowance unchanged.
   const large = {
     left: nativeMatchingInventory("1", rows(15_000)),
     right: nativeMatchingInventory("2", rows(15_000)),

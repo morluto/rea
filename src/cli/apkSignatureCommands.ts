@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** CLI shares selected delivery and complete-Evidence publication with other artifact tools. */
 export const registerApkSignatureCommands = (
   cli: CliInstance,
   logger: Logger,

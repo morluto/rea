@@ -163,7 +163,6 @@ import type { BuildSettle } from "../application/desktop/DesktopBuildSettle.js";
 import type { BuildComputerDefaults } from "../desktop/BuildComputerEnvironment.js";
 import type { ComputerStartTiming } from "../desktop/AgentEnvComputer.js";
 
-/** Typed injection inputs shared by a capability host, independent of transport. */
 export interface CapabilityServiceOptions {
   readonly packetCapture?: PacketCaptureService;
   readonly signalRecording?: SignalRecordingService;
@@ -211,16 +210,12 @@ export interface CapabilityServiceOptions {
   readonly electronActiveObservation?: ElectronActiveObservationPort;
   readonly javascriptRuntimeObservation?: JavaScriptRuntimeObservationPort;
   readonly fridaInstrumentation?: FridaInstrumentationPort;
-  /** How build computers read an app until its files settle; the shipped timing on real time unless a test shortens or clocks it. */
   readonly desktopBuildSettle?: BuildSettle;
-  /** Where build computers look for unset settings; the host's PATH and REA cache unless a test isolates them. */
   readonly desktopBuildDefaults?: BuildComputerDefaults;
-  /** How long a build computer waits for its desktop to draw and how often its start reports progress; the shipped timing unless a test shortens it. */
   readonly desktopBuildStartTiming?: ComputerStartTiming;
   readonly reverseEngineering?: ReverseEngineeringService;
 }
 
-// Reuse a PATH probe for bursts of status calls and recheck installs/removals.
 const TSHARK_AVAILABILITY_CACHE_MS = 1_000;
 
 const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
@@ -232,7 +227,6 @@ const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
       ) !== undefined
     );
   } catch {
-    // A relative REA_TSHARK_COMMAND is configuration the tool reports at execution.
     return false;
   }
 };
@@ -297,7 +291,6 @@ const sharedObservationOwnership = (context: CapabilityHostContext) =>
 const closeObservation = (value: { close?: () => Promise<void> } | undefined) =>
   value?.close?.() ?? Promise.resolve();
 
-/** Each entry binds construction, ownership and observed availability once. */
 const modules = {
   wasmArtifact: service(
     ({ environment, options, settings }) =>
@@ -694,7 +687,6 @@ const modules = {
             tsharkHostSupported(platform),
           ),
         },
-        // Probe PATH only when `binary_session` queries default availability.
         observeOptionalFeatures: () => ({
           packetCaptureEnabled:
             options.packetCapture !== undefined ||
@@ -826,7 +818,6 @@ export type CapabilityServices = {
   >["value"];
 };
 
-/** Compose every service and its cleanup together, retaining precise typed ports. */
 export const createCapabilityServices = (
   hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
 ) => {
@@ -848,8 +839,6 @@ export const createCapabilityServices = (
   const optionalFeatureObservers: (() => Partial<OptionalAvailabilityFeatures>)[] =
     [];
   const availability = { hostUnsupported, optionalFeatures };
-  // This is a key-preserving map of a source-owned typed declaration, not an
-  // external value parser or a generic operation dispatcher.
   const services = Object.fromEntries(
     Object.entries(modules).map(([id, create]) => {
       const instance = create(context);

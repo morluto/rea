@@ -134,7 +134,6 @@ it("advertises only that operation's summary from analysis detail outputs", () =
   }
 });
 
-/** The `detail` alternatives an input JSON Schema declares, with their defaults. */
 const detailAlternatives = (
   schema: unknown,
 ): {

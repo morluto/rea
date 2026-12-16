@@ -34,10 +34,8 @@ type Omission = DesktopApplicationCapture["state"]["omitted_content"][number];
 
 class ChangedSinceWalk extends Error {}
 
-/** Permission refusals; path changes use the shared selected-file classification. */
 const DENIED_CODES = new Set(["EACCES", "EPERM", "ENXIO"]);
 
-/** Content-addressed copies of observed files under `<capture>/content`. */
 export class DesktopContentStore implements DesktopCaptureStore {
   readonly #directory: string;
   readonly #maxFileBytes: number;
@@ -48,9 +46,7 @@ export class DesktopContentStore implements DesktopCaptureStore {
   >();
   readonly #storedSizes = new Set<number>();
   readonly #omissions: Omission[] = [];
-  /** Handles whose close failed; kept owned so `close` can retry them. */
   readonly #unclosed = new ArtifactResourceScope();
-  /** Every partial file this store created but has not published or removed. */
   readonly #unpublished = new Set<string>();
   readonly #bytes: Budget;
 
@@ -81,28 +77,18 @@ export class DesktopContentStore implements DesktopCaptureStore {
     return this.#omissions;
   }
 
-  /** Where retained content is stored. */
   get directory(): string {
     return this.#directory;
   }
 
-  /** The existing capture cleanup owner also retains failed inspection resources. */
   get resourceScope(): ArtifactResourceScope {
     return this.#unclosed;
   }
 
-  /**
-   * Retry every handle whose close failed during a read. A handle that fails
-   * again stays owned, and the rejection carries its exact cleanup lease.
-   */
   close(): Promise<void> {
     return this.#unclosed.retryCleanup();
   }
 
-  /**
-   * Remove every file this store wrote, then its content directory. Rejects
-   * when the directory holds anything else or a removal fails.
-   */
   async discard(): Promise<void> {
     for (const path of this.#unpublished) {
       await rm(path, { force: true });
@@ -118,12 +104,6 @@ export class DesktopContentStore implements DesktopCaptureStore {
     });
   }
 
-  /**
-   * Copy one regular file if it is still the version the walk recorded and it
-   * holds still while read. Content already stored costs no budget; a file
-   * larger than the remaining budget is read only when stored content or an
-   * ongoing publication of the same size could make it a duplicate.
-   */
   async retain(
     path: string,
     expected: DesktopPathState,
@@ -140,7 +120,6 @@ export class DesktopContentStore implements DesktopCaptureStore {
     return stored;
   }
 
-  /** Store bytes already read, such as a verified apt key; over the per-file limit or the remaining budget they are omitted. */
   async retainBytes(bytes: Buffer): Promise<RetainOutcome> {
     const sha256 = sha256Hex(bytes);
     const size = bytes.byteLength;
@@ -248,12 +227,10 @@ export class DesktopContentStore implements DesktopCaptureStore {
         );
       if (cause instanceof ChangedSinceWalk)
         return { kind: "omitted", reason: "changed_since_walk" };
-      // The read finished or failed but its close did not; the owner is kept.
       if (cause instanceof RegularFileCleanupFailure)
         return { kind: "omitted", reason: "unreadable" };
       if (cause instanceof RegularFileChangedError)
         return { kind: "omitted", reason: "changed_during_read" };
-      // The path was renamed, removed or retyped after the walk.
       if (isSelectedRegularFileError(cause))
         return { kind: "omitted", reason: "changed_since_walk" };
       if (cause instanceof RegularFileCapacityError)

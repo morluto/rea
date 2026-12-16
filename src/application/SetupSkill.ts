@@ -46,7 +46,6 @@ export const isManagedSkillManifest = (content: string): boolean =>
   content.startsWith(`---\nname: ${PRODUCT_IDENTITY.skillName}\n`) ||
   content.startsWith(`---\r\nname: ${PRODUCT_IDENTITY.skillName}\r\n`);
 
-/** A skill or guide file larger than its caller's allowance. */
 export class SkillFileTooLargeError extends Error {
   override readonly name = "SkillFileTooLargeError";
   constructor(
@@ -118,7 +117,6 @@ export interface SkillInstallRollbackFailure {
   readonly reason: string;
 }
 
-/** Expected failure while replacing a managed skill bundle. */
 export class SetupSkillInstallError extends Error {
   readonly _tag = "SetupSkillInstallError";
   readonly path: string;
@@ -126,12 +124,10 @@ export class SetupSkillInstallError extends Error {
   readonly reason: string;
   readonly rollbackFailures: readonly SkillInstallRollbackFailure[];
   readonly recoveryBackupPaths: readonly string[];
-  /** All selected files were published and verified before cleanup failed. */
   readonly completed: boolean;
   readonly cleanupOwners: readonly SkillPublicationCleanupOwner[];
   readonly remediationAction: string;
 
-  /** Retry only retained staging cleanup; never reapply a pathname rollback. */
   async retryCleanup(): Promise<readonly SkillInstallRollbackFailure[]> {
     return closeSkillPublications(this.cleanupOwners);
   }
@@ -200,13 +196,11 @@ const systemSkillInstallFileOperations: SkillInstallFileOperations = {
   prepare: SkillFilePublication.prepare,
 };
 
-/** Managed skill location selected for a client family. */
 export interface SkillDestination {
   readonly client: string;
   readonly path: string;
 }
 
-/** Metadata and byte alignment observed in selected skill installations. */
 export interface InstalledSkillIdentity {
   readonly version: string | null;
   readonly toolCount: number | null;
@@ -214,7 +208,6 @@ export interface InstalledSkillIdentity {
   readonly issues?: readonly SkillPathIssue[];
 }
 
-/** Known management blockers and unresolved filesystem observations. */
 export interface SkillPathIssue {
   readonly path: string;
   readonly kind:
@@ -228,7 +221,6 @@ export interface SkillPathIssue {
   readonly detail: string;
 }
 
-/** Keep unresolved selected roots as diagnostics, never as writable destinations. */
 export const skillDestinationSelection = (
   home: string,
   clientIds: readonly string[] | undefined,
@@ -258,7 +250,6 @@ export const skillDestinationSelection = (
   };
 };
 
-/** Writable destinations are available only after all selected roots resolve. */
 export const skillDestinations = (
   home: string,
   clientIds: readonly string[] | undefined,
@@ -284,7 +275,6 @@ const throwSkillReadCleanupFailure = (cause: unknown): void => {
     throw cause;
 };
 
-/** Resolve existing REA-owned skill roots using setup's canonical destinations. */
 export const existingSkillDestinations = async (
   home: string,
   environment: Readonly<NodeJS.ProcessEnv> = {},
@@ -413,7 +403,6 @@ const skillDirectoryFailure = (
     cause: issues,
   });
 
-/** Validate only final selected roots; permission to install is separate from freshness. */
 export const validateCanonicalSkillDirectories = async (
   home: string,
   clientIds: readonly string[],
@@ -534,7 +523,6 @@ const inspectCanonicalSkill = async (
       if (original !== undefined) rootHasFiles = true;
       if (relativePath === "SKILL.md" && manifest === undefined)
         manifest = original?.bytes.toString("utf8");
-      // A mismatch settles freshness, but not coverage of later read failures.
       if (original === undefined) rootCanonical = false;
       else if (rootCanonical) {
         const content = await canonicalSkillContent(relativePath);
@@ -564,7 +552,6 @@ const inspectCanonicalSkill = async (
       });
 };
 
-/** Report whether setup would change any file in the managed REA skill bundle. */
 export const canonicalSkillNeedsInstall = async (
   home: string,
   clientIds: readonly string[] = [],
@@ -583,7 +570,6 @@ export const canonicalSkillNeedsInstall = async (
     return !inspection.ok || !inspection.value.canonical;
   } catch (cause: unknown) {
     throwSkillReadCleanupFailure(cause);
-    // A copy needs attention; selected-root admission decides whether it may be installed.
     void cause;
     return true;
   }
@@ -617,7 +603,6 @@ const closeSkillPublications = async (
   return failures;
 };
 
-/** Transactionally install the canonical skill bundle and optional references. */
 export const installCanonicalSkill = async (
   home: string,
   clientIds: readonly string[] = [],
@@ -672,7 +657,6 @@ export const installCanonicalSkill = async (
         Buffer.from(file.content, "utf8"),
         file.original,
       );
-      // Ownership exists before publish can succeed and subsequently reject.
       publications.push(publication);
       await publication.publish();
     }
@@ -730,7 +714,6 @@ export const installCanonicalSkill = async (
   }
 };
 
-/** Read installed skill metadata and compare every managed location. */
 export const readInstalledSkillIdentity = async (
   home: string,
   clientIds: readonly string[] | undefined,

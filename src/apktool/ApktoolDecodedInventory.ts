@@ -22,7 +22,6 @@ interface DecodedInventory {
   unreadableStringsTables: readonly StringsTableOmission[];
 }
 
-/** Count files over bounded examined coverage, including omitted special entries. */
 export const countDecodedFiles = async (
   workspace: ApktoolWorkspace,
   root: string,

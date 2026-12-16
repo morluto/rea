@@ -56,7 +56,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { presentRootDiscriminator } from "../domain/schemaAnnotations.js";
 
 const listOutputSchema = evidenceResultOf(browserTargetListSchema);
-/** Page inspection with agent-budgeted delivery; detail never reaches the capture. */
 const inspectWebPageRequestSchema = inspectWebPageShapeSchema
   .extend({ detail: analysisDetailSchema })
   .superRefine(refineInspectWebPageInput);
@@ -188,7 +187,6 @@ const exampleScenarioCapture = () => ({
   ],
 });
 
-/** Passive browser reverse-engineering contracts. */
 export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "list_browser_targets",

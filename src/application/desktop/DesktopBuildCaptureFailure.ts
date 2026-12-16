@@ -17,12 +17,9 @@ import {
   reportedFailure,
 } from "./DesktopBuildCommands.js";
 
-/** The most lines, and characters, a message quotes from the end of the app's stderr. */
 const STDERR_QUOTE = { lines: 8, characters: 800 } as const;
-/** The most characters a message quotes of a program or a progress line. */
 const LINE_QUOTE = 300;
 
-/** The end of `text`, at most `limit` characters, marked when cut. */
 const ending = (text: string, limit: number): string => {
   const characters = [...text.trim()];
   return characters.length <= limit
@@ -30,7 +27,6 @@ const ending = (text: string, limit: number): string => {
     : `…${characters.slice(-limit).join("")}`;
 };
 
-/** The last whole lines of the app's stderr within the quote's bounds. */
 const stderrEnding = (stderr: string): string => {
   const lines = stderr.trim().split("\n");
   const kept: string[] = [];
@@ -49,7 +45,6 @@ const stderrEnding = (stderr: string): string => {
   return kept.length < lines.length ? `…\n${quoted}` : quoted;
 };
 
-/** The capture's last progress message in a tail of its progress log, or its last line. */
 const lastProgress = (progress: string | undefined): string | undefined => {
   const lines = (progress ?? "")
     .split("\n")
@@ -68,11 +63,9 @@ const lastProgress = (progress: string | undefined): string | undefined => {
   return lines.at(-1);
 };
 
-/** Text with each declared secret replaced before a quote cuts it. */
 type Redact = (text: string) => string;
 const unredacted: Redact = (text) => text;
 
-/** Why the capture is not answering, from what the controller saw instead of the event; its output stays out of the message. */
 export const notAnswered = (
   operation: string,
   answer: BuildControllerAnswer,
@@ -92,16 +85,12 @@ export const notAnswered = (
   );
 };
 
-/** The step a capture that ended did not answer, as its errors name it. */
 export interface CaptureStep {
   readonly operation: string;
-  /** When the capture failed, after "The capture failed", such as "before checkpoint seed". */
   readonly when: string;
-  /** What to do when the app itself exited and so ended the capture. */
   readonly afterAppExit: string;
 }
 
-/** The app exited and so ended the capture: how it exited and what it said last, with the capture's record kept as details. */
 const appExited = (
   step: CaptureStep,
   recorded: DesktopApplicationCapture,
@@ -142,12 +131,6 @@ const appExited = (
   });
 };
 
-/**
- * Why a capture step got no answer. When the capture has ended, its own
- * output says how, read the same way for every step that waits on it: a
- * failure it reported, with its details, or the app exiting; otherwise, or
- * when that output cannot be read, what the controller saw.
- */
 export const endedCapture = async (
   computer: ControlledComputer,
   step: CaptureStep & { readonly folder: string; readonly redact?: Redact },

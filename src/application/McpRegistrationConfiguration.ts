@@ -89,12 +89,6 @@ const registrationDocumentFailure = (
         ),
       );
 
-/**
- * Merge REA's entry into one selected client document. `platform` is the host
- * the catalog resolved the client for; it decides the document's environment
- * name rules. `launcherEnvironment` is the environment the client will start
- * in, which decides client-level MCP switches such as Mastra Code's.
- */
 export const prepareRegistration = async (
   path: string,
   client: McpRegistrationClient,
@@ -158,7 +152,6 @@ export const prepareRegistration = async (
       : effectiveClientServer(inherited, PRODUCT_IDENTITY.mcpServerKey),
   );
   if (!desired.ok) return desired;
-  // The client's own settings policy can exclude or override this entry.
   if (client.setupClient !== undefined) {
     const policy = await readClientPolicyBlock(
       client.setupClient,
@@ -337,7 +330,6 @@ export type PreparedRegistration = Extract<
   { readonly ok: true }
 >["value"];
 
-/** Re-admit native layers around the caller's identity-verified target snapshot. */
 export const verifyEffectiveRegistration = async (
   prepared: PreparedRegistration,
   targetText: string,
