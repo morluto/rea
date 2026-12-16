@@ -358,6 +358,85 @@ it("writes informational JSON and Markdown from the supplied manifest using only
   expect(markdown).toContain("Unknown means evidence was incomplete");
 });
 
+it("reports live CI failures that fall outside the timing sample once per attempt", async () => {
+  const directory = await createTestTempDirectory("rea-ci-failure-index-");
+  const createdAfter = "2026-12-15T12:00:00.000Z";
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const indexCalls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(method, endpoint) {
+      expect(method).toBe("GET");
+      indexCalls.push(endpoint);
+      const query = new URL(`https://api.github.com/${endpoint}`).searchParams;
+      expect(query.get("created")).toBe(`>=${createdAfter}`);
+      expect(query.get("per_page")).toBe("100");
+      if (query.get("status") === "timed_out")
+        throw new Error("timed out listing unavailable");
+      const failure = { ...run(), created_at: createdAt };
+      return {
+        total_count: 5,
+        workflow_runs: [
+          failure,
+          { ...failure, id: 21 },
+          { ...failure, id: 30, repository: { full_name: "another/rea" } },
+          { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },
+          { ...failure, id: 32, path: ".github/workflows/release.yml" },
+        ],
+      };
+    },
+  });
+  const failureIndex = await api.listRecentFailures("owner/rea", createdAfter);
+  expect(indexCalls).toHaveLength(2);
+  expect(failureIndex.runs.map(({ id }) => id)).toEqual([10, 21]);
+  const calls: number[] = [];
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [
+        {
+          id: 10,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
+      ],
+    },
+    failureIndex,
+    api: {
+      ...api,
+      async getRun(_repository, id) {
+        calls.push(Number(id));
+        return run({ id });
+      },
+      async getJobs(_repository, id) {
+        return [
+          {
+            ...job({ name: "Test shard (1/12)" }),
+            run_id: Number(id),
+            run_attempt: 1,
+          },
+        ];
+      },
+    },
+    outputDirectory: directory,
+  });
+  expect(calls).toEqual([10, 21]);
+  expect(report.failures.map(({ runId }) => runId)).toEqual([10, 21]);
+  expect(report.boundedInput.failureIndex).toEqual({
+    indexedRuns: 2,
+    truncated: true,
+    errors: [
+      { conclusion: "timed_out", reason: "timed out listing unavailable" },
+    ],
+  });
+});
+
 it.each([
   [22, false],
   [6, true],
