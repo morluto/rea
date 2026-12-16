@@ -350,9 +350,13 @@ const checkpointProvesAbsence = (
     }
     // An unobserved root covers every descendant. A symlink gap covers
     // descendants only, whereas an observer-owned entry also hides itself.
-    if (path !== root && (excluded.has(root) || excluded.get(path))) return false;
+    if (path !== root && (excluded.has(root) || excluded.get(path)))
+      return false;
     for (let i = 0; i < path.length; i++)
-      if ((path[i] === "/" || path[i] === "\\") && excluded.has(path.slice(0, i)))
+      if (
+        (path[i] === "/" || path[i] === "\\") &&
+        excluded.has(path.slice(0, i))
+      )
         return false;
     return true;
   };
@@ -402,8 +406,7 @@ const hasKnownFilesystemDifference = (
         return true;
     }
     for (const [path, file] of peers)
-      if (file !== null && !files.has(path) && missingLeft(path))
-        return true;
+      if (file !== null && !files.has(path) && missingLeft(path)) return true;
     return false;
   });
 
