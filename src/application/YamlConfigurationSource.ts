@@ -290,13 +290,18 @@ const retainYamlMapSource = (
     retainedSources,
     document,
   );
+  // Only merges and source-only keys can put original pairs back in next.items.
+  const positions =
+    hasSourceOnlyKeys || hasMerges
+      ? new Map(previous.items.map((pair, index) => [pair, index] as const))
+      : undefined;
   // The source pair each rewritten pair replaces, including aliased keys.
   const matched = new Map<
     (typeof next.items)[number],
     (typeof previous.items)[number]
   >();
   for (const pair of next.items) {
-    if (previous.items.includes(pair)) continue;
+    if (positions?.has(pair)) continue;
     const key = isScalar(pair.key) ? pair.key.value : undefined;
     const prior = typeof key === "string" ? entries.get(key) : undefined;
     if (prior === undefined) continue;
@@ -321,12 +326,9 @@ const retainYamlMapSource = (
         document,
       );
   }
-  if (hasSourceOnlyKeys || hasMerges) {
+  if (positions !== undefined) {
     // Object property ordering moves integer-like keys ahead of their
     // source neighbors. Restore source order so aliases stay after anchors.
-    const positions = new Map(
-      previous.items.map((pair, index) => [pair, index] as const),
-    );
     const position = (pair: (typeof next.items)[number]): number => {
       const key = isScalar(pair.key) ? pair.key.value : undefined;
       const original = positions.has(pair)
