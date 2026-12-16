@@ -1,3 +1,4 @@
+import { detachText as detached } from "../kernel/detachText.js";
 import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
@@ -476,10 +477,6 @@ const jsonStringBytes = (value: string): number =>
   value.length <= 8192
     ? Buffer.byteLength(JSON.stringify(value), "utf8")
     : jsonByteLength(value);
-
-// UTF-16 keeps unpaired surrogates in a name byte-for-byte.
-const detached = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 const nullableStringBytesDelta = (value: string | null): number =>
   value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;

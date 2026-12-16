@@ -1,3 +1,4 @@
+import { detachText as copy } from "../kernel/detachText.js";
 import type {
   InspectPacketFieldsInput,
   PacketFieldRecord,
@@ -43,8 +44,6 @@ export interface ParsedFieldGlossaryRecord extends PacketFieldRecord {
 export function* iterateFieldGlossaryRecords(
   text: string,
 ): Iterable<ParsedFieldGlossaryRecord> {
-  const copy = (value: string) =>
-    Buffer.from(value, "utf16le").toString("utf16le");
   let sourceLine = 0;
   // Walk the bounded text once; detach retained fields from the much larger
   // producer string so a retained glossary never pins the raw dump.
