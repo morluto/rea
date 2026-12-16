@@ -30,6 +30,8 @@
 
 - Report component metadata URLs in Maven and Gradle inventories while preserving relative declarations and redacting URL credentials. [#16859](https://github.com/morluto/rea/pull/16859). Thanks @Kazumi565.
 
+- Use YARA-X for local artifact scans when classic YARA is unavailable, while honoring explicit command selection. [#19531](https://github.com/morluto/rea/pull/19531). Thanks @cameronaaron.
+
 - Prepare a relocatable Windows x64 bundle with Node, production dependencies and native controls for local CLI/MCP use without Node or npm installed on the destination. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Add the per-call max_table_entries control to binary-hardening inspection, preserving partial findings when a table exceeds its selected budget. The default is 65,536 entries. [#14772](https://github.com/morluto/rea/pull/14772). Thanks @Plastic-time.
