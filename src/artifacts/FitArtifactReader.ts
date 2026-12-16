@@ -60,7 +60,6 @@ const unexposedTrailingBytes = async (
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
-/** Whether every byte in `[start, start + bytes)` is zero. */
 const zeroFilled = async (
   { handle, assertActive }: FitCarrierRead,
   start: number,
@@ -77,10 +76,6 @@ const zeroFilled = async (
   return chunks.readCoverage().bytes === BigInt(bytes);
 };
 
-/**
- * Name every unexamined gap the covered extent jumped over, in file order.
- * Only zero bytes where mkimage writes padding or fill are accounted for.
- */
 const unexposedInteriorGaps = async (
   carrier: FitCarrierRead,
   { interiorGaps }: Pick<FitStructure, "interiorGaps">,
@@ -94,10 +89,6 @@ const unexposedInteriorGaps = async (
   return unexposed;
 };
 
-/**
- * Unreadable image fields and unexplained bytes inside or after the FIT both
- * leave coverage unknown. Keep each reason beside the status.
- */
 const fitCoverage = async (
   carrier: FitCarrierRead,
   structure: FitStructure,

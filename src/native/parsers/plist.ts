@@ -74,7 +74,6 @@ export interface PlistBundleMetadata {
   readonly short_version: string | null;
 }
 
-/** One decoded plist with bundle metadata, CarPlay facts and limitations. */
 export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
@@ -320,8 +319,6 @@ const projectPlistXml = (
   const value = mapJsonNumbers(projected.value, (item) =>
     literals.integers.has(item) ? numbers.project(item) : item,
   );
-  // Project before integer remapping replaces wrapper objects; the wrapped
-  // set above identifies exactly the wrappers this projection created.
   const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
   return ok({
     value,

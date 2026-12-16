@@ -22,11 +22,9 @@ import { comparePngScreenshots } from "../../dist/domain/pngVisualDiff.js";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createVerifierCommands } from "./verify-commands.mjs";
 
-// Parse through the tool's input schema so its defaults apply.
 const compareScreenshots = (input) =>
   comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
 
-/** Verify a real, large PNG through production CLI and stdio MCP boundaries. */
 export async function verifyLargeScreenshotE2e(endpoint, origin) {
   const commands = await createVerifierCommands();
   const entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url));
@@ -103,7 +101,6 @@ export async function verifyLargeScreenshotE2e(endpoint, origin) {
       args: [entrypoint, "mcp"],
       env: { ...env, REA_MCP_MAX_RESPONSE_BYTES: String(maxBufferSize) },
       stderr: "pipe",
-      // The SDK defaults to a 10 MiB receive buffer; inline PNG output is larger.
       maxBufferSize,
     });
     client = browserVerifierMcpClient("browser-screenshot-real-e2e");
