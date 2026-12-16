@@ -759,3 +759,93 @@ it("matches mixed-case explicit head evidence without relaxing repository identi
   });
   expect(match(74)).toEqual({ kind: "none" });
 });
+
+it("keeps a successful run uncertain when the API omits another run", async () => {
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    return {
+      total_count: 2,
+      workflow_runs: [
+        run({
+          run_attempt: 1,
+          pull_requests: [
+            { number: 62, head: { sha: headSha, repo: { id: 73 } } },
+          ],
+        }),
+      ],
+    };
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_inventory_incomplete",
+    runs: [{ id: 77 }],
+  });
+  expect(report.scan.workflowRunInventoryComplete).toBe(false);
+});
+
+it.each([
+  ["an unidentified run", 2, [{ status: "completed" }]],
+  ["an uncoercible ID", 2, [{ id: { toString: null } }]],
+  ["a boolean ID", 2, [{ id: true }]],
+  ["a malformed total", null, []],
+] as const)(
+  "retains the observed run when the response has %s",
+  async (_, total, other) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?"))
+        return [rawPull(62, { mergeable: true })];
+      return {
+        total_count: total,
+        workflow_runs: [
+          run({
+            run_attempt: 1,
+            pull_requests: [
+              { number: 62, head: { sha: headSha, repo: { id: 73 } } },
+            ],
+          }),
+          ...other,
+        ],
+      };
+    });
+    expect(report.pullRequests[0]?.ci).toMatchObject({
+      category: "unknown",
+      reason: "workflow_run_inventory_incomplete",
+      runs: [{ id: 77 }],
+    });
+    expect(report.scan.workflowRunInventoryComplete).toBe(false);
+  },
+);
+
+it("retains runs from a fetched page when the advertised total changes", async () => {
+  const associatedRun = (id: number, conclusion: string) =>
+    run({
+      id,
+      conclusion,
+      run_attempt: 1,
+      pull_requests: [{ number: 62, head: { sha: headSha, repo: { id: 73 } } }],
+    });
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    if (endpoint.endsWith("&page=1"))
+      return {
+        total_count: 101,
+        workflow_runs: [
+          associatedRun(77, "success"),
+          ...Array.from({ length: 99 }, (_, index) => ({ id: 1000 + index })),
+        ],
+      };
+    return { total_count: 102, workflow_runs: [associatedRun(78, "failure")] };
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "unknown",
+    reason: "workflow_run_inventory_incomplete",
+    runs: [
+      { id: 77, conclusion: "success" },
+      { id: 78, conclusion: "failure" },
+    ],
+  });
+  expect(report.scan).toMatchObject({
+    workflowRunInventoryComplete: false,
+    workflowRunPages: 2,
+  });
+});

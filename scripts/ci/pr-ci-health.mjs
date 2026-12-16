@@ -539,8 +539,10 @@ function listOpenPullRequests({ requestGet, identity }) {
   );
 }
 
-function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  return listPages(
+async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  let expected;
+  let countError;
+  const inventory = await listPages(
     MAX_WORKFLOW_RUN_PAGES,
     async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
@@ -549,6 +551,20 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
+      const count = response.total_count;
+      if (count !== undefined) {
+        if (
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        ) {
+          countError ??= "workflow_run_page_malformed";
+        } else {
+          expected ??= count;
+          if (expected !== count)
+            countError ??= "workflow_run_inventory_incomplete";
+        }
+      }
       return response.workflow_runs;
     },
     (rows) => {
@@ -556,6 +572,21 @@ function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       return rows;
     },
   );
+  if (countError !== undefined)
+    return {
+      ...inventory,
+      complete: false,
+      error: inventory.error ?? countError,
+    };
+  if (!inventory.complete || expected === undefined) return inventory;
+  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  return ids.has(null) || ids.size !== expected
+    ? {
+        ...inventory,
+        complete: false,
+        error: "workflow_run_inventory_incomplete",
+      }
+    : inventory;
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -634,6 +665,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
