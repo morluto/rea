@@ -121,7 +121,12 @@ it.skipIf(process.platform !== "darwin")(
           }
         },
         { interval: 20 },
-      );
+      ).catch((cause: unknown) => {
+        throw new Error(
+          `Pascal verifier did not reach fake compiler readiness.\n${stderr}`.trimEnd(),
+          { cause },
+        );
+      });
       verifier.kill("SIGTERM");
       expect(await closed).toMatchObject({ code: 143, signal: null });
       for (const pid of pids) expect(await processHasStopped(pid)).toBe(true);
