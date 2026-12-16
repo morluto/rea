@@ -335,6 +335,38 @@ it("keeps a commitment failure discovered across individually incomplete pages a
   );
 });
 
+it("checks the identity of edges whose occurrences appear on a partial page", () => {
+  const original = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const edge = {
+    edge_id: `edge_${"f".repeat(64)}`,
+    ordinal: 0,
+    parent_artifact_id: original.manifest.root_artifact_id,
+    relation: "contains" as const,
+    occurrence_id: original.occurrences[0]!.occurrence_id,
+    producer: null,
+  };
+  const page = (occurrences: typeof original.occurrences) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...original,
+        manifest: { ...original.manifest, edge_count: 1 },
+        nodes: [],
+        occurrences,
+        edges: [edge],
+      },
+    });
+  expect(parseArtifactInventoryEvidence(page([])).inventory.complete).toBe(
+    false,
+  );
+  expect(() =>
+    parseArtifactInventoryEvidence(page(original.occurrences)),
+  ).toThrow("Artifact edge ID does not match its identity");
+});
+
 it("reports incompatible independently valid manifests as caller composition", () => {
   expect(() =>
     parseArtifactInventoryEvidence([
