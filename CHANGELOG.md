@@ -385,6 +385,8 @@
 
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
 
+- Avoid building duplicate occurrence indexes during artifact inventory finalization.
+
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.

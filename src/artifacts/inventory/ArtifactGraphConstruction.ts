@@ -310,14 +310,23 @@ export const rekeyOccurrences = (
   }
 };
 
+export const indexArtifactOccurrencesById = (
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, ArtifactOccurrence> => {
+  const byId = new Map<string, ArtifactOccurrence>();
+  for (const occurrence of occurrences)
+    byId.set(occurrence.occurrence_id, occurrence);
+  return byId;
+};
+
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
+  byId: ReadonlyMap<string, ArtifactOccurrence>,
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  const byId = new Map(occurrences.map((item) => [item.occurrence_id, item]));
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
+  let byPath: ReturnType<typeof indexDestinationOccurrencesByPath> | undefined;
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -331,21 +340,25 @@ export const createArtifactEdges = (
         ? occurrence.logical_path.slice(0, -".map".length)
         : undefined;
     const sourceCandidates =
-      sourcePath === undefined ? [] : (byPath.get(sourcePath) ?? []);
+      sourcePath === undefined
+        ? undefined
+        : (byPath ??= indexDestinationOccurrencesByPath(occurrences)).get(
+            sourcePath,
+          );
     const mappedSource =
-      sourceCandidates.length === 1 &&
+      sourceCandidates?.length === 1 &&
       sourceCandidates[0]?.entry_kind === "file" &&
       sourceCandidates[0].artifact_id !== null
         ? sourceCandidates[0]
         : undefined;
     if (sourcePath !== undefined) {
       const unknownMapping =
-        sourceCandidates.length > 1
+        (sourceCandidates?.length ?? 0) > 1
           ? {
               occurrence: `Source-map target is unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
               coverage: `Source-map relationships are unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
             }
-          : sourceCandidates.length === 1 &&
+          : sourceCandidates?.length === 1 &&
               sourceCandidates[0]?.entry_kind === "file" &&
               mappedSource === undefined
             ? {
