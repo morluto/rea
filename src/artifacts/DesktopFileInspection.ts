@@ -1,5 +1,4 @@
 import { parseDotnetDepsJson } from "../domain/desktop/depsManifest.js";
-import { isStrictUtf8 } from "../domain/strictUtf8.js";
 import { hasDosMzMagic, observeMzWindowsHeader } from "../domain/dosMz.js";
 import { hasElfMagic, BinaryReader } from "../domain/binaryContainer.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
@@ -298,12 +297,6 @@ const inspectDepsJson = async (
           prefix,
           await read(prefix.length, size - prefix.length),
         ]);
-  if (!isStrictUtf8(full)) {
-    row.issues.push(
-      "Invalid .deps.json UTF-8 encoding: file contains malformed byte sequences.",
-    );
-    return;
-  }
   const availableRetained = Math.max(
     0,
     budget.maximumRetainedBytes - budget.retainedBytes - factReservation,

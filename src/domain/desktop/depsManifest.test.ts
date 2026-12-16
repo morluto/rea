@@ -59,6 +59,12 @@ describe("depsManifest", () => {
     ]);
   });
 
+  it("accepts one preamble in decoded manifest text", () => {
+    expect(parseDotnetDepsJson("\uFEFF" + SAMPLE_DEPS_JSON)).toEqual(
+      parseDotnetDepsJson(SAMPLE_DEPS_JSON),
+    );
+  });
+
   it("returns Result errors on damaged JSON/targets and enforces retained byte budget before allocating", () => {
     const invalidJson = parseDotnetDepsJson("{not valid json");
     expect(invalidJson.ok).toBe(false);

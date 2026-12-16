@@ -155,10 +155,11 @@ in `row.facts` with
 declared target frameworks/RIDs), and `assets` (`target`, `library`
 `Name/Version` key, `asset_path`, `file_name`, and `asset_kind` of
 `"runtime"`, `"native"`, or `"resource"` from `runtime`, `native`, `resources`,
-and `runtimeTargets` sections). Callers can filter `row.facts` for
-`kind === "dotnet-deps-manifest"` or pass `fact.value` to
-`lookupDotnetDepsDll(manifest, dllName, target?)` to resolve deployed DLLs back
-to their NuGet library key.
+and `runtimeTargets` sections). To look up a DLL, select the
+`dotnet-deps-manifest` fact for the manifest and match the DLL name against
+`assets[].file_name`. Filter by `assets[].target` if the manifest lists several
+targets. Each match reports the asset path and library key as declared,
+including keys for project assemblies.
 
 ## Probe ranking
 

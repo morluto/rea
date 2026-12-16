@@ -79,6 +79,12 @@ export class DepsJsonScanner {
   ) {
     this.#len = source.length;
     this.#isBytes = typeof source !== "string";
+    // .NET's dependency reader accepts one leading UTF-8 preamble.
+    if (typeof source === "string") {
+      if (source.charCodeAt(0) === 0xfeff) this.#pos = 1;
+    } else if (source[0] === 0xef && source[1] === 0xbb && source[2] === 0xbf) {
+      this.#pos = 3;
+    }
   }
 
   get atEnd(): boolean {
