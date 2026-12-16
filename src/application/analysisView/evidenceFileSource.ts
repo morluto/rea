@@ -253,7 +253,6 @@ export const readEvidenceFileSource = (
     site,
   );
 
-/** Share one authenticated file snapshot across sequential selections in one request. */
 export const shareEvidenceFileSource = (
   sharedPath: string,
 ): typeof readEvidenceFileSource => {
