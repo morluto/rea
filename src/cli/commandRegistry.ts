@@ -1,3 +1,4 @@
+import type { CliOutcome } from "../cliLogging.js";
 import type { z } from "zod";
 
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
@@ -40,6 +41,8 @@ export interface CliCommandRunContext<
    * and the command must not also render its own terminal presentation.
    */
   readonly structuredOutput: boolean;
+  /** Whether the selected result destination supports terminal presentation. */
+  readonly stdoutIsTerminal: boolean;
 }
 
 /** A command as its registrar defines it. */
@@ -55,7 +58,9 @@ export interface CliCommandDefinition<
   readonly alias?: Readonly<Record<string, string>> | undefined;
   /** `agent-only` hides the result on a terminal unless a format is chosen. */
   readonly outputPolicy?: "all" | "agent-only" | undefined;
-  readonly run: (context: CliCommandRunContext<Args, Options>) => unknown;
+  readonly run: (
+    context: CliCommandRunContext<Args, Options>,
+  ) => CliOutcome | Promise<CliOutcome>;
 }
 
 /** How a command was described, for readers that need the full projection. */

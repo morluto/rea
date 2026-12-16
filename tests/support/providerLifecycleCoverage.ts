@@ -390,6 +390,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "file-strings": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "decodes strings that span short physical reads at their file offsets",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "honors cancellation %s and closes any admitted descriptor",
+      ),
+    ),
+  ),
   "fiddler-saz": historicalCapture(
     covered(
       test(
@@ -1855,7 +1869,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity",
+        "advertises inspect_vsix_package and reads package identity (%j)",
       ),
     ),
     covered(
@@ -1882,8 +1896,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-protobuf-descriptors": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/protobufDescriptorsMcp.test.ts",
-        "advertises recover_protobuf_descriptors and recovers the descriptor",
+        "tests/acceptance/protobufDescriptorsCli.test.ts",
+        "advertises recover_protobuf_descriptors and returns the same Evidence through CLI and MCP",
       ),
     ),
     covered(
@@ -1896,8 +1910,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-managed-feature-inventory": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/managedFeatureInventoryMcp.test.ts",
-        "advertises inventory_managed_features and inventories the assembly",
+        "tests/acceptance/managedFeatureInventoryCli.test.ts",
+        "compares managed feature Evidence across CLI and MCP before and after row limit refusals",
       ),
     ),
     covered(
@@ -1910,8 +1924,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-baml": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/bamlMcp.test.ts",
-        "advertises inspect_baml and decodes the element tree",
+        "tests/acceptance/bamlCli.test.ts",
+        "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
       ),
     ),
     covered(

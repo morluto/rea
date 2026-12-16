@@ -88,6 +88,7 @@ import {
   bindExecutionTarget,
   commitExecutionProfile,
   prepareSessionExecution,
+  profileForCapability,
 } from "./BinarySessionExecution.js";
 import {
   retainCloseOutcome,
@@ -1039,6 +1040,7 @@ export class BinarySession
           this.fileResources,
           options.signal,
           "reset_investigation",
+          { operation: "reset_investigation" },
         );
         if (!written.ok) return written;
         saved = evidenceBundleExportReceipt(bundle, written.value);
@@ -1447,13 +1449,9 @@ export class BinarySession
         ),
       );
     const generation = this.#transitionGeneration;
-    const call = this.#execute(
-      name,
-      arguments_,
-      options,
-      this.#transition,
+    const call = this.#execute(name, arguments_, options, this.#transition, {
       recoveryParameters,
-    );
+    });
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
@@ -1518,8 +1516,11 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
+          isOperationAvailable: (name) => this.#currentlyAvailable(name),
           execute: (name, arguments_, options) =>
-            this.#execute(name, arguments_, options, Promise.resolve()),
+            this.#execute(name, arguments_, options, Promise.resolve(), {
+              callerOperation: operationName,
+            }),
           lookupCachedExecution: (name, arguments_, options) =>
             this.lookupCachedExecution(name, arguments_, options),
           retainResolvedExecution: (name, arguments_, execution, options) =>
@@ -1537,7 +1538,15 @@ export class BinarySession
     arguments_: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions | undefined,
     transition: Promise<void>,
-    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    {
+      callerOperation,
+      recoveryParameters,
+    }: {
+      readonly callerOperation?: string;
+      readonly recoveryParameters?:
+        | Readonly<Record<string, JsonValue>>
+        | undefined;
+    } = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const transitioned = await this.#waitForTransition(
       name,
@@ -1565,6 +1574,7 @@ export class BinarySession
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
+      callerOperation,
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
@@ -1572,6 +1582,11 @@ export class BinarySession
       isOperationAdvertised: options?.isOperationAdvertised,
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
+      alternativeProvider: (operation) =>
+        this.#providerRouter.alternativeProviderFor(
+          sessionBinding.route,
+          operation,
+        ),
       lookupSnapshot: (target, profile, operation, parameters) =>
         this.lookupSnapshot(
           target,
@@ -1764,11 +1779,7 @@ export class BinarySession
     if (active === undefined) return undefined;
     const capability = active.route.capabilities.get(name);
     if (capability?.available !== true) return undefined;
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     if (
       profile === undefined ||
       !isSnapshotCacheable(
@@ -1806,11 +1817,7 @@ export class BinarySession
     if (active === undefined) return ok(execution);
     const capability = active.route.capabilities.get(operation);
     if (capability?.available !== true) return ok(execution);
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     const cacheable =
       profile !== undefined &&
       isSnapshotCacheable(

@@ -10,6 +10,7 @@ it.each([
   ['path.join(__dirname, "page.html")', "page.html", "source-directory"],
   ['path.resolve(__dirname, "page.html")', "page.html", "source-directory"],
   ['__dirname + "/page.html"', "page.html", "source-directory"],
+  ["`${__dirname}/page.html`", "page.html", "source-directory"],
   ['path.join("pages", "page.html")', "pages/page.html", undefined],
   ['path.join("prefix", __dirname, "page.html")', null, undefined],
   ['path.join(__dirname, __dirname, "page.html")', null, undefined],
@@ -47,6 +48,33 @@ it.each(["loadFile", "loadURL"])(
     expect(analysis.limitations).toContain(
       "One or more static keys, expressions, or Electron boundary values were dynamic and remain unknown.",
     );
+  },
+);
+
+// The renderer URL is also reported as the call's network endpoint.
+it.each([
+  ["http", "80"],
+  ["https", "443"],
+])(
+  "removes URL userinfo from a %s BrowserWindow loadURL renderer path",
+  (scheme, port) => {
+    const raw = `${scheme}://fixture:placeholder@app.example.test:${port}/index.html?page=1#top`;
+    const clean = `${scheme}://app.example.test:${port}/index.html?page=1#top`;
+    const analysis = analyzeCommonJsStaticFixture(
+      `const{BrowserWindow}=require('electron');const win=new BrowserWindow();win.loadURL(${JSON.stringify(raw)});new BrowserWindow().loadURL("https://app.example.test/users/@me");`,
+    );
+    expect(analysis.role_paths.map(({ path }) => path)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    expect(analysis.endpoints.map(({ value }) => value)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    const intended = new URL(raw);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(clean).href).toBe(intended.href);
   },
 );
 
@@ -98,6 +126,8 @@ const anchoredExpressions = [
   ['__dirname + "/preload.js"', "preload.js"],
   ['__dirname + "/" + "preload.js"', "preload.js"],
   ['path.dirname(__filename) + "/lib" + "/preload.js"', "lib/preload.js"],
+  ["`${__dirname}/preload.js`", "preload.js"],
+  ["`${path.dirname(__filename)}/lib/preload.js`", "lib/preload.js"],
 ] as const;
 
 const unknownExpressions = [
@@ -126,6 +156,8 @@ const unknownExpressions = [
   'resolve("/app", "preload.js")',
   '__dirname + "preload.js"',
   'path.dirname(__filename) + "preload.js"',
+  "`${__dirname}preload.js`",
+  "`${__dirname}/${runtimeFile}`",
   'new URL("./pre%2Fload.js", import.meta.url)',
   'path.join(new URL("./", import.meta.url), "preload.js")',
   'path.resolve(new URL("./", import.meta.url), "preload.js")',
@@ -146,6 +178,46 @@ const unknownExpressions = [
 ];
 
 const pathValueExpressions = [
+  [
+    '`${__dirname + "/lib"}/preload.js`',
+    "lib/preload.js",
+    "filesystem-expression",
+  ],
+  [
+    "`${`${__dirname}/lib`}/preload.js`",
+    "lib/preload.js",
+    "filesystem-expression",
+  ],
+  [
+    '`${__dirname + "/lib/.."}/../preload.js`',
+    "../preload.js",
+    "filesystem-expression",
+  ],
+  ['"prefix" + "/preload.js"', "prefix/preload.js", "module-specifier"],
+  ['`prefix${"/preload.js"}`', "prefix/preload.js", "module-specifier"],
+  ['`prefix/${"preload.js"}`', "prefix/preload.js", "module-specifier"],
+  ['`${""}/app/preload.js`', "/app/preload.js", "filesystem-expression"],
+  [
+    'path.join("workers", "worker") + ".js"',
+    "workers/worker.js",
+    "filesystem-expression",
+  ],
+  [
+    '`${path.join("workers", "worker")}.js`',
+    "workers/worker.js",
+    "filesystem-expression",
+  ],
+  [
+    'path.resolve("/app", "worker") + ".js"',
+    "/app/worker.js",
+    "filesystem-expression",
+  ],
+  ['"workers/" + "worker.js"', "workers/worker.js", "module-specifier"],
+  [
+    '"workers/" + path.join("pool", "worker.js")',
+    "workers/pool/worker.js",
+    "module-specifier",
+  ],
   ['"./preload.js" as const', "./preload.js", "module-specifier"],
   [
     'path.join(__dirname, "preload.js") as string',
@@ -368,6 +440,22 @@ describe("inert JavaScript path resolution", () => {
   });
 });
 
+it("keeps a constant path call's filesystem context through concatenation", () => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    import path from "node:path";
+    const { utilityProcess } = require("electron");
+    const worker = path.join("workers", "worker");
+    utilityProcess.fork(worker + ".js");
+  `);
+  expect(analysis.parse_error_count).toBe(0);
+  expect(analysis.electron.utility_processes).toMatchObject([
+    {
+      module_path: "workers/worker.js",
+      module_resolution_context: "filesystem-expression",
+    },
+  ]);
+});
+
 it.each([
   "file:///app/preload%20file.js",
   "file:///app/%E2%9C%93.js",
@@ -409,6 +497,40 @@ it("retains Worker URL references through their separate URL-aware producer", ()
   ).toEqual([{ specifier, expression: null }]);
   expect(analysis.role_paths).toEqual([]);
 });
+
+// Node reads `options.eval` as a truthiness test: any falsy value loads the
+// URL filename, and any truthy value rejects it with ERR_INVALID_ARG_VALUE.
+it.each([
+  ["no options", "", true],
+  ["an explicit false", ", { eval: false }", true],
+  ["a falsy number", ", { eval: 0 }", true],
+  ["a falsy string", ', { eval: "" }', true],
+  ["a null", ", { eval: null }", true],
+  ["a true", ", { eval: true }", false],
+  ["a truthy number", ", { eval: 1 }", false],
+  ["a dynamic value", ", { eval: enabled }", false],
+  ["a spread", ", { ...options }", false],
+] as const)(
+  "resolves a Node Worker URL only when its options leave eval falsy: %s",
+  (_label, options, resolves) => {
+    const expression = `new Worker(new URL("./worker.js", import.meta.url)${options})`;
+    const analysis = analyzeCommonJsStaticFixture(`
+      import { Worker } from "node:worker_threads";
+      ${expression};
+    `);
+
+    expect(analysis.parse_error_count).toBe(0);
+    expect(
+      analysis.references
+        .filter(({ kind }) => kind === "worker")
+        .map(({ specifier, expression }) => ({ specifier, expression })),
+    ).toEqual(
+      resolves
+        ? [{ specifier: "./worker.js", expression: null }]
+        : [{ specifier: null, expression }],
+    );
+  },
+);
 
 const analyzePathConsumers = (expression: string) => {
   const property = `preload: ${expression}`;

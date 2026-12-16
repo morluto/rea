@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
@@ -38,7 +39,7 @@ const runRows = async (
   const { output, text: capturedText } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "rows", { run: () => value });
+  registerCliCommand(cli, "rows", { run: () => new CliOutcome(value) });
   let fallback = "";
   await cli.serve(args, {
     exit: (code) => {

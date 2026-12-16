@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { readCudaTarget } from "./CudaTarget.js";
 import {
   type AmdGpuAbi,
@@ -204,9 +205,7 @@ const indexCudaMetadata = async (
     seenMetadata.add(key);
     if (map !== undefined) {
       budget.retain({ text: row.info, section: row.index });
-      const values = map.get(row.info) ?? [];
-      values.push(row);
-      map.set(row.info, values);
+      appendToMapList(map, row.info, row);
     }
     if (global) {
       const infoBytes = await sectionBytes(source, row, budget);

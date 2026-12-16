@@ -1,4 +1,3 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   PSX_EXE_FORMAT,
@@ -7,14 +6,11 @@ import {
   type PsxExeMetadata,
 } from "../domain/psxExe.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import {
-  artifactParseFailure,
-  artifactReaderLimitFailure,
-} from "../resources/index.js";
+import { artifactParseFailure } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
-  positionalRegionEntry,
+  budgetedPositionalEntries,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
@@ -57,27 +53,16 @@ export class PsxExeArtifactReader extends PositionalArtifactReader<PsxExeMetadat
         throw artifactParseFailure(cause, signal);
       throw cause;
     }
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declared = 0n;
-    for (const region of image.entries) declared += BigInt(region.length);
-    if (declared > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declared,
-        "memory",
-      );
-    return {
-      entries: image.entries.map((region) =>
-        positionalRegionEntry(region, this.format, region.metadata),
-      ),
-      coverage: {
-        status: image.limitations.length === 0 ? "complete" : "unknown",
-        limitations: [...image.limitations],
+    return budgetedPositionalEntries(
+      {
+        regions: image.entries,
+        complete: image.limitations.length === 0,
+        limitations: image.limitations,
+        metadata: image.metadata,
       },
-      formatMetadata: image.metadata,
-    };
+      this.format,
+      fileSize,
+      this.expandedBytes,
+    );
   }
 }

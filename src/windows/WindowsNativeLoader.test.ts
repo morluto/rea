@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { windowsInspectionDefaults } from "../../tests/fixtures/windowsNativeObservation.js";
 import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -18,6 +19,7 @@ const fixture = (
     jobMemoryLimit?: unknown;
     runtimeWriteTransient?: unknown;
     processSample?: unknown;
+    configPathOwnership?: unknown;
     nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
@@ -45,14 +47,8 @@ const fixture = (
       loads++;
       return {
         call: () => ({
-          abiVersion: 1,
-          nodeApiVersion: 8,
-          architecture: "x64",
+          ...windowsInspectionDefaults,
           filesystem: identity,
-          privateDacl: true,
-          privateBridgeDescriptorAccess: true,
-          atomicJobAssignment: true,
-          killOnOwnerClose: true,
           ...inspectionCapabilities,
         }),
       };
@@ -194,6 +190,27 @@ describe("packaged Windows native compatibility", () => {
         available: false,
         failureStage: "inspection",
         reason: expect.stringContaining("processSample"),
+      });
+    }
+  });
+  it("admits configPathOwnership when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ configPathOwnership: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { configPathOwnership: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.configPathOwnership).toBeUndefined();
+    for (const configPathOwnership of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ configPathOwnership }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("configPathOwnership"),
       });
     }
   });

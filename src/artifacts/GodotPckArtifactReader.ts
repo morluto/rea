@@ -1,4 +1,7 @@
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  artifactFileByteSource,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   DEFAULT_GODOT_READER_LIMITS,
@@ -26,6 +29,7 @@ import {
   type GodotPckLocation,
 } from "./GodotPckLocation.js";
 import type { GodotPckMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
+import { godotPckByteAccountLimitations } from "./GodotPckByteAccount.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
@@ -34,6 +38,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
@@ -53,14 +58,9 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     private readonly limits: GodotReaderLimits = DEFAULT_GODOT_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Godot PCK",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#location = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Godot PCK", source);
+    this.#location = format?.location;
   }
 
   override formatMetadata(): GodotPckMetadata | undefined {
@@ -149,18 +149,34 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
           `member overlaps the directory: ${entry.sourcePath}`,
         );
     }
+    const coverageLimitations = [
+      ...(removalRecords === 0
+        ? []
+        : [
+            `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
+          ]),
+      ...(await godotPckByteAccountLimitations(
+        header,
+        directoryEnd,
+        entries,
+        (length) =>
+          readArtifactFileBytes(
+            "godot-pck",
+            handle,
+            directoryEnd,
+            length,
+            header.pack_end,
+            signal,
+          ),
+      )),
+    ];
     await this.verifyCarrier(signal);
     return {
       entries,
-      coverage:
-        removalRecords === 0
-          ? { status: "complete", limitations: [] }
-          : {
-              status: "unknown",
-              limitations: [
-                `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
-              ],
-            },
+      coverage: {
+        status: coverageLimitations.length === 0 ? "complete" : "unknown",
+        limitations: coverageLimitations,
+      },
     };
   }
   async #readEntry(
@@ -253,7 +269,11 @@ const readGodotPckHeader = async (
   admittedLocation?: GodotPckLocation,
 ): Promise<GodotPckMetadata> => {
   const location =
-    admittedLocation ?? (await locateGodotPck(handle, size, signal));
+    admittedLocation ??
+    (await locateGodotPck(
+      artifactFileByteSource(handle, size, signal),
+      signal,
+    ));
   if (location === undefined)
     throw formatFailure("no standalone header or executable trailer");
   const { start, end, embedded } = location;
@@ -388,7 +408,7 @@ class PckCursor {
     if (length > this.end - this.position)
       throw truncatedArtifact(
         "godot-pck",
-        "Godot PCK is malformed: directory entry exceeds the pack",
+        "Godot PCK is truncated: directory entry exceeds the pack",
         {
           offset: this.position,
           availableBytes: Math.max(0, this.end - this.position),

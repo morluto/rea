@@ -5,11 +5,11 @@ import {
   type AndroidDtboReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { ANDROID_DTBO_MAGIC } from "../domain/firmware/androidDtboFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/ArtifactReader.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import type { ArtifactEntry } from "../resources/ArtifactReader.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import {
   buildSyntheticAndroidDtbo,
   sampleAndroidDtboV0,
@@ -21,20 +21,9 @@ import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
 const writeTempImage = (bytes: Buffer, name = "dtbo.img"): Promise<string> =>
   createTestTempFile("rea-android-dtbo-reader-", name, bytes);
 
-async function readWithCoverage(reader: AndroidDtboArtifactReader): Promise<{
-  entries: ArtifactEntry[];
-  coverage: ArtifactReaderTraversal | undefined;
-}> {
-  const entries: ArtifactEntry[] = [];
-  let coverage: ArtifactReaderTraversal | undefined;
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (observed) => {
-      coverage = observed;
-    },
-  })) {
-    entries.push(entry);
-  }
-  return { entries, coverage };
+async function readWithCoverage(reader: AndroidDtboArtifactReader) {
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return { entries, coverage: coverage.at(-1) };
 }
 
 async function collectClosed(

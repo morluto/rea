@@ -1,8 +1,7 @@
 import { mipsElfWriters } from "../../fixtures/mipsElfWriters.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { open, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open, readFile } from "node:fs/promises";
 import { it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readMipsElfMetadata } from "../../../src/application/MipsElfMetadata.js";
@@ -13,7 +12,7 @@ import {
   ghidraMipsProfileParameters,
   ghidraMipsUnsupportedReason,
 } from "../../../src/ghidra/GhidraMipsProfile.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 const relOffset = 4096;
 const fixture = (little: boolean, count = 2): Buffer => {
@@ -48,12 +47,8 @@ const fixture = (little: boolean, count = 2): Buffer => {
   }
   return bytes;
 };
-const writeFixture = async (bytes: Buffer) => {
-  const directory = await createTestTempDirectory("rea-mips-shared-test-");
-  const path = join(directory, "shared.elf");
-  await writeFile(path, bytes);
-  return path;
-};
+const writeFixture = (bytes: Buffer) =>
+  createTestTempFile("rea-mips-shared-test-", "shared.elf", bytes);
 const inspectSource = async (path: string) => {
   const handle = await open(path, "r");
   try {

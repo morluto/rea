@@ -1,3 +1,4 @@
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
@@ -90,13 +91,16 @@ it("preserves a non-Error ZIP failure without classifying the package as malform
 });
 
 it("reads identity, license, repository, dependency groups and folder roles", async () => {
-  const bytes = await nugetNupkgFixture();
+  const bytes = await nugetNupkgFixture({
+    extraMembers: { tools: "root file", "./BUILD": "another root file" },
+  });
   const report = await parseFixtureReport(bytes);
   expect(report.identity).toEqual({
     id: "Demo.Package",
     version: "1.2.3",
     authors: "Alice, Bob",
     description: "A tiny fixture package.",
+    development_dependency: null,
   });
   expect(report.license).toEqual({ type: "expression", value: "MIT" });
   expect(report.repository).toEqual({
@@ -119,7 +123,6 @@ it("reads identity, license, repository, dependency groups and folder roles", as
           version: "13.0.1",
           include: null,
           exclude: null,
-          development_dependency: null,
         },
       ],
     },
@@ -131,7 +134,6 @@ it("reads identity, license, repository, dependency groups and folder roles", as
           version: "[12.0.3,13.0.0)",
           include: null,
           exclude: "Build,Analyzers",
-          development_dependency: null,
         },
       ],
     },
@@ -141,6 +143,8 @@ it("reads identity, license, repository, dependency groups and folder roles", as
       ["[Content_Types].xml", "opc"],
       ["_rels/.rels", "opc"],
       ["Demo.Package.nuspec", "nuspec"],
+      ["tools", "unknown"],
+      ["./BUILD", "unknown"],
       ["lib/net8.0/Demo.dll", "lib"],
       ["runtimes/win-x64/native/demo.dll", "runtimes"],
     ]),
@@ -169,6 +173,22 @@ it("keeps the stored ZIP member name beside its logical path", async () => {
   ).toMatchObject({ name: "lib/net8.0/Demo.dll" });
 });
 
+it("lists a nested .nuspec under its folder role beside the root manifest", async () => {
+  const bytes = await nugetNupkgFixture({
+    extraMembers: { "content/templates/Template.nuspec": "<package />" },
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
+  expect(
+    report.contents
+      .filter((entry) => entry.path.endsWith(".nuspec"))
+      .map((entry) => [entry.path, entry.role]),
+  ).toEqual([
+    ["Demo.Package.nuspec", "nuspec"],
+    ["content/templates/Template.nuspec", "content"],
+  ]);
+});
+
 it("records ungrouped dependencies as a group with a null target framework", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec,
@@ -185,7 +205,6 @@ it("records ungrouped dependencies as a group with a null target framework", asy
           version: "1.0.0",
           include: "Compile",
           exclude: null,
-          development_dependency: true,
         },
       ],
     },
@@ -193,6 +212,41 @@ it("records ungrouped dependencies as a group with a null target framework", asy
   expect(report.limitations).not.toContain(
     NUPKG_LIMITATIONS.ungroupedBesideGroups(1),
   );
+});
+
+it("reads developmentDependency from package metadata, where NuGet reads it", async () => {
+  // NuspecCoreReaderBase.GetDevelopmentDependency reads <metadata><developmentDependency>;
+  // NuspecReader builds each PackageDependency from id, version, include and
+  // exclude only, so an attribute on <dependency> never reaches restore.
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec
+      .replace(
+        "<dependencies>",
+        "<developmentDependency>true</developmentDependency>\n    <dependencies>",
+      )
+      .replace(
+        'include="Compile" />',
+        'include="Compile" developmentDependency="false" />',
+      ),
+    includeRels: false,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.identity?.development_dependency).toBe(true);
+  expect(report.dependency_groups[0]?.dependencies[0]).toEqual({
+    id: "Foo",
+    version: "1.0.0",
+    include: "Compile",
+    exclude: null,
+  });
+});
+
+it("leaves developmentDependency unknown when the metadata does not declare it", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec,
+    includeRels: false,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.identity?.development_dependency).toBeNull();
 });
 
 const NET8_GROUP =
@@ -221,7 +275,6 @@ it.for([
             version: "2.0.0",
             include: null,
             exclude: null,
-            development_dependency: null,
           },
         ],
       },
@@ -325,45 +378,20 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       ]),
     ),
   });
-  // The end-of-central-directory record declares the archive's entry total.
-  const packed = Buffer.from(bytes);
-  const declared = packed.readUInt16LE(
-    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
+      ...defaults,
+      max_entries: maximum,
+    }),
   );
-  expect(declared).toBeGreaterThan(20);
-  const original = ZipReader.prototype.getEntriesGenerator;
-  let yielded = 0;
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-      for await (const entry of original.call(this, options)) {
-        yielded += 1;
-        yield entry;
-      }
-      return true;
-    });
-  try {
-    await expect(
-      parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
-        ...defaults,
-        max_entries: 2,
-      }),
-    ).rejects.toMatchObject({
-      constructor: ParseFailureError,
-      failure: {
-        kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: declared },
-      },
-    });
-    expect(yielded).toBe(3);
-  } finally {
-    enumeration.mockRestore();
-  }
 });
 
 it("reports cancellation during a member read with the caller's reason", async () => {
   const bytes = await nugetNupkgFixture();
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { source: "caller-request", operation: "cancel" };
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi

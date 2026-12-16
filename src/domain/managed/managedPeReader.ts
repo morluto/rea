@@ -22,6 +22,7 @@ import {
   managedFailure,
   ManagedReaderFailure,
 } from "./managedReaderFailure.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 interface PeSection {
   readonly virtualAddress: number;
@@ -161,10 +162,7 @@ const resolveRva = (
 ): { readonly offset: number; readonly available: number } => {
   const { bytes, lookup, rva, size, scope } = mapping;
   if (
-    !Number.isSafeInteger(rva) ||
-    !Number.isSafeInteger(size) ||
-    rva < 0 ||
-    size < 0 ||
+    !isSafeByteRange(rva, size) ||
     rva > 0xffff_ffff ||
     (size > 0 && size > 0x1_0000_0000 - rva)
   )

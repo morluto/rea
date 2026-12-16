@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
@@ -35,6 +36,7 @@ import {
   type BunByteRange,
   type BunDecodedModule,
 } from "./bun/BunModuleGraphMembers.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 /**
  * Bun 1.4.3+ `HAS_LINKED_BYTECODE_PAYLOAD` (`1 << 13`, padding in Bun 1.3).
@@ -70,12 +72,9 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     private readonly limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const descriptor =
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted;
-    super(path, "Bun standalone", descriptor, { verifySelectedPath: true });
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-    }
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Bun standalone", source, { verifySelectedPath: true });
+    this.#admission = format;
   }
 
   override async close(): Promise<void> {
@@ -97,21 +96,21 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<BunStandaloneMetadata, ArtifactEntry>> {
     const source = await this.verifyCarrier(signal);
+    const input = artifactFileByteSource(
+      source.handle,
+      source.initial.size,
+      signal,
+    );
     const probe =
       this.#admission?.probe ??
-      (await probeBunStandaloneGraph(
-        source.handle,
-        source.initial.size,
-        signal,
-        this.limits,
-      ));
+      (await probeBunStandaloneGraph(input, signal, this.limits));
     if (probe.status === "absent")
       throw bunFormatFailure("no Bun section or trailer");
     if (probe.failure !== undefined) throw probe.failure;
     if (probe.claim === undefined)
       throw bunFormatFailure("graph claim was not admitted");
     const located = await loadBunStandaloneGraph(
-      source.handle,
+      input,
       probe.claim,
       signal,
       this.limits,

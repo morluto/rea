@@ -1,4 +1,5 @@
 import { boundedList } from "../domain/boundedList.js";
+import { committedProvidersEqual } from "../domain/analysisProfile.js";
 import { withRequiredLimitedDirections } from "../domain/relationshipCoverage.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import { withOverviewInventoryCoverage } from "../domain/native/inventoryCoverage.js";
@@ -52,7 +53,10 @@ import {
   projectObjcClassCandidates,
   selectObjcClassCandidates,
 } from "../domain/symbolAnalysis.js";
-import { inspectNativeDispatch } from "./native/NativeDispatchMetadataInspection.js";
+import {
+  inspectNativeDispatch,
+  NATIVE_DISPATCH_METADATA_SOURCES,
+} from "./native/NativeDispatchMetadataInspection.js";
 import { traceNativeValues } from "./native/NativeValueTrace.js";
 import { traceNativeUiAction } from "./native/NativeUiActionTrace.js";
 import { decompileAll } from "./decompileDirectory/decompileAll.js";
@@ -82,6 +86,7 @@ import { traceCallPath } from "./CallPathTracing.js";
 import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
 import {
   parseProcedureAddress,
+  remapProcedureAddressError,
   resolveProcedureAddress,
 } from "./ProcedureAddressResolution.js";
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
@@ -362,9 +367,15 @@ export class EnhancedTools {
       nameSubject.format !== bindingSubject.format ||
       native.data.target_sha256 !== nameSubject.sha256 ||
       native.data.target_architecture !== nameSubject.architecture ||
-      native.data.provider.id !== bindingsExecution.value.provider.id ||
-      namesExecution.analysisProfile?.provider.id !==
-        namesExecution.provider.id ||
+      !committedProvidersEqual(
+        native.data.provider,
+        bindingsExecution.value.provider,
+      ) ||
+      namesExecution.analysisProfile === undefined ||
+      !committedProvidersEqual(
+        namesExecution.analysisProfile.provider,
+        namesExecution.provider,
+      ) ||
       nativeSelection === undefined ||
       !machoTargetSelectionMatchesArchitecture(
         nativeSelection,
@@ -593,7 +604,11 @@ export class EnhancedTools {
       { procedure: input.address },
       signal,
     );
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "get_call_graph", "address"),
+      );
+    }
     for (const limitation of resolved.value.limitations)
       limitations.add(limitation);
     const parsedAddress = parseProcedureAddress(resolved.value.result);
@@ -712,16 +727,27 @@ export class EnhancedTools {
       input,
       symbols.ok ? symbols.value : [],
     );
+    if (!symbols.ok)
+      result.limitations.push(
+        "The provider's symbol inventory is unavailable; demangled procedures could not be joined to their Swift aliases.",
+      );
+
+    // Symbol-only dispatch fallback cannot decode nominal type declarations.
+    const reader = NATIVE_DISPATCH_METADATA_SOURCES.binary;
+    if (
+      (result.total === 0 || result.unclassified.length > 0) &&
+      this.analysis.isOperationAvailable?.(reader) === true
+    )
+      result.limitations.push(
+        `Use ${reader} to look for decoded Swift type declarations in this target. That reader reports its own coverage.`,
+      );
+
     return ok(
       symbols.ok
         ? result
         : {
             ...result,
             symbol_inventory_error: projectAnalysisError(symbols.error),
-            limitations: [
-              ...result.limitations,
-              "The provider's symbol inventory is unavailable; demangled procedures could not be joined to their Swift aliases.",
-            ],
           },
     );
   }

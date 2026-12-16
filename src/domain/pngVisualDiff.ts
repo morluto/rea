@@ -9,7 +9,17 @@ import {
   AnalysisResourceConstraintError,
   unsupportedTarget,
 } from "./analysisErrorCore.js";
-import { decodeCanonicalBase64 } from "./webScreenshot.js";
+import {
+  createWebScreenshotArtifact,
+  decodeCanonicalBase64,
+  DEFAULT_REGION_CELL_PIXELS,
+  DEFAULT_MAX_REGIONS,
+} from "./webScreenshot.js";
+import {
+  ChangedRegionGrid,
+  DiffImageWriter,
+  diffImageRawBytes,
+} from "./pngChangedRegions.js";
 import {
   createPngChunkReader,
   hasPngSignature,
@@ -18,6 +28,12 @@ import {
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
+import { SCREENSHOT_REGION_PIXEL_VISIT_BUDGET } from "./screenshotRegion.js";
+import {
+  estimateScreenshotRegionBytes,
+  admitScreenshotRegions,
+  compareScreenshotRegions,
+} from "./screenshotRegionDiff.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -41,18 +57,49 @@ const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
 /** Compare two validated screenshots using deterministic RGBA metrics. */
-export const comparePngScreenshots = (
-  input: CompareWebScreenshotsInput,
-): WebScreenshotDiff => {
-  admitEncodedInputPair(input.before, input.after);
+export const comparePngScreenshots = ({
+  region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
+  max_regions = DEFAULT_MAX_REGIONS,
+  include_diff_image = false,
+  ...input
+}: Omit<
+  CompareWebScreenshotsInput,
+  "region_cell_pixels" | "max_regions" | "include_diff_image"
+> &
+  Partial<
+    Pick<
+      CompareWebScreenshotsInput,
+      "region_cell_pixels" | "max_regions" | "include_diff_image"
+    >
+  >): WebScreenshotDiff => {
+  const regionMetadataBytes =
+    input.regions === undefined
+      ? undefined
+      : estimateScreenshotRegionBytes(input.regions);
+  admitEncodedInputPair(input.before, input.after, regionMetadataBytes);
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
-  admitPngPair(beforePlan, afterPlan);
+  const outputs = {
+    region_cell_pixels,
+    max_regions,
+    include_diff_image,
+  };
+  admitPngPair(beforePlan, afterPlan, regionMetadataBytes, outputs);
+  if (input.regions !== undefined)
+    admitScreenshotRegions(
+      beforePlan,
+      afterPlan,
+      input.regions,
+      input.max_region_pixel_visits ??
+        SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
+    );
   const before = decodePng(beforePlan, "retained");
   const after = decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
+      changed_bounds: null,
+      ...(input.regions === undefined ? {} : { region_diffs: null }),
       before: dimensions(before),
       after: dimensions(after),
       channel_threshold: input.channel_threshold,
@@ -63,44 +110,51 @@ export const comparePngScreenshots = (
       mean_absolute_channel_delta: null,
       limitations: limitations(),
     };
-  let changedPixels = 0;
-  let maximumDelta = 0;
-  let totalDelta = 0;
-  for (let offset = 0; offset < before.rgba.length; offset += 4) {
-    let changed = false;
-    for (let channel = 0; channel < 4; channel += 1) {
-      const delta = Math.abs(
-        (before.rgba[offset + channel] ?? 0) -
-          (after.rgba[offset + channel] ?? 0),
-      );
-      totalDelta += delta;
-      maximumDelta = Math.max(maximumDelta, delta);
-      if (delta > input.channel_threshold) changed = true;
-    }
-    if (changed) changedPixels += 1;
-  }
-  const pixels = before.width * before.height;
+  const grid = new ChangedRegionGrid(
+    before.width,
+    before.height,
+    outputs.region_cell_pixels,
+  );
+  const diffImage = outputs.include_diff_image
+    ? new DiffImageWriter(before.width, before.height)
+    : undefined;
+  const metrics = compareScreenshotRegions(
+    before,
+    after,
+    input.channel_threshold,
+    input.regions,
+    (x, y, changed, offset) => {
+      if (changed) grid.record(x, y);
+      diffImage?.pixel(x, y, changed, after.rgba, offset);
+    },
+  );
   const context = {
     before: dimensions(before),
     after: dimensions(after),
     channel_threshold: input.channel_threshold,
-    compared_pixels: pixels,
-    maximum_channel_delta: maximumDelta,
-    mean_absolute_channel_delta: totalDelta / (pixels * 4),
-    limitations: limitations(),
   };
-  if (changedPixels === 0)
-    return {
-      ...context,
-      status: "identical",
-      changed_pixels: 0,
-      changed_ratio: 0,
-    };
+  if (metrics.status === "identical")
+    return { ...context, ...metrics, limitations: limitations() };
+  const changedRegions = grid.regions(outputs.max_regions);
   return {
     ...context,
-    status: "different",
-    changed_pixels: changedPixels,
-    changed_ratio: changedPixels / pixels,
+    ...metrics,
+    changed_regions: changedRegions,
+    ...(diffImage === undefined
+      ? {}
+      : { diff_image: createWebScreenshotArtifact(diffImage.encode()) }),
+    limitations: [
+      ...limitations(),
+      ...(changedRegions.omitted > 0
+        ? [
+            "Returned the " +
+              String(changedRegions.items.length) +
+              " largest of " +
+              String(changedRegions.total) +
+              " changed regions; raise max_regions or region_cell_pixels to see the rest.",
+          ]
+        : []),
+    ],
   };
 };
 
@@ -269,18 +323,30 @@ const decodePng = (
 const admitEncodedInputPair = (
   before: WebScreenshotArtifact,
   after: WebScreenshotArtifact,
+  regionMetadataBytes = 0n,
 ): void => {
-  const sourceBytes = BigInt(before.bytes) + BigInt(after.bytes);
+  const sourceBytes =
+    BigInt(before.bytes) + BigInt(after.bytes) + regionMetadataBytes;
   if (sourceBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
-    throw pngWorkingMemoryError(sourceBytes, null, null);
+    throw pngWorkingMemoryError(sourceBytes, null, null, regionMetadataBytes);
 };
 
-const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
+const admitPngPair = (
+  before: ParsedPng,
+  after: ParsedPng,
+  regionMetadataBytes = 0n,
+  outputs?: Pick<
+    CompareWebScreenshotsInput,
+    "region_cell_pixels" | "max_regions" | "include_diff_image"
+  >,
+): void => {
   // Input buffers remain live for both plans. For each decode, count the
   // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
   // result and any separate RGBA allocation. The first frame has exactly sized
   // pixels; the temporary RGBA frame reuses its inflated rows.
-  const inputBytes = BigInt(before.bytes.byteLength + after.bytes.byteLength);
+  const inputBytes =
+    BigInt(before.bytes.byteLength + after.bytes.byteLength) +
+    regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
     const compressedBytes = current.compressed.reduce(
       (total, chunk) => total + BigInt(chunk.byteLength),
@@ -296,12 +362,39 @@ const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
       separateRgba
     );
   };
+  const sameSize =
+    before.width === after.width && before.height === after.height;
+  const outputBytes =
+    outputs === undefined || !sameSize
+      ? 0n
+      : ChangedRegionGrid.bytesFor(
+          before.width,
+          before.height,
+          outputs.region_cell_pixels,
+        ) +
+        BigInt(outputs.max_regions) * 256n +
+        // Reserve raw rows, deflate/chunk/PNG copies, base64 text and zlib scratch.
+        (outputs.include_diff_image
+          ? 8n * BigInt(diffImageRawBytes(before.width, before.height)) + 65536n
+          : 0n);
   const estimateBytes = [
     estimate(before, undefined),
     estimate(after, before),
+    outputBytes === 0n
+      ? 0n
+      : inputBytes +
+        before.rgbaBytes +
+        after.expectedRawBytes +
+        (after.channels === 3 ? after.rgbaBytes : 0n) +
+        outputBytes,
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
   if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
-    throw pngWorkingMemoryError(estimateBytes, before, after);
+    throw pngWorkingMemoryError(
+      estimateBytes,
+      before,
+      after,
+      regionMetadataBytes,
+    );
 };
 
 const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
@@ -338,6 +431,7 @@ const pngWorkingMemoryError = (
   estimateBytes: bigint,
   before: Pick<ParsedPng, "width" | "height"> | null,
   after: Pick<ParsedPng, "width" | "height"> | null,
+  regionMetadataBytes = 0n,
 ) =>
   new AnalysisResourceConstraintError(
     "compare_web_screenshots",
@@ -347,6 +441,9 @@ const pngWorkingMemoryError = (
       boundary: "png-screenshot-comparison",
       estimated_working_memory_bytes: estimateBytes.toString(),
       maximum_working_memory_bytes: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+      ...(regionMetadataBytes === 0n
+        ? {}
+        : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
       before_dimensions:
         before === null ? null : { width: before.width, height: before.height },
       after_dimensions:
@@ -359,7 +456,9 @@ const pngWorkingMemoryError = (
         limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
         unit: "bytes",
         narrowing:
-          "Capture smaller screenshots or reduce their viewport dimensions.",
+          regionMetadataBytes === 0n
+            ? "Capture smaller screenshots or reduce their viewport dimensions."
+            : "Capture smaller screenshots or compare fewer regions.",
       },
     ),
   );
