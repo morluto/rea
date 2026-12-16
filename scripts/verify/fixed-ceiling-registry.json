@@ -276,6 +276,12 @@
       "reason": "The ZIP reader's plaintext-work budget is derived from the admitted trace archive's own size, which trace_limits.archive_bytes bounds."
     }
   },
+  "src/captures/TsharkCaptureProvider.ts": {
+    "\"The Linux resource-limiter probe output allowance\"": {
+      "class": "protocol",
+      "reason": "Bounds only the util-linux prlimit `--version` and `--help` probes, whose replies are short fixed-format text; each tshark pass reports producer_limits.output_bytes instead."
+    }
+  },
   "src/cli/cliJsonInput.ts": {
     "\"The CLI JSON stdin allowance\"": {
       "class": "pending",

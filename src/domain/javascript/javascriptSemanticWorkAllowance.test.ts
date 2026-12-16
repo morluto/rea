@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { expect, it } from "vitest";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
@@ -135,13 +136,16 @@ it("does not advise raising an allowance already at its maximum", () => {
       source: "runtime",
     },
   );
-  // Only an allowance below the maximum names the tools that raise it.
-  for (const tool of [
+  expect(projectAnalysisError(below).remediation.action).toContain(
     "update_analysis_settings",
-    "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES",
-  ]) {
-    expect(below.remediationAction).toContain(tool);
-    expect(capped.remediationAction).not.toContain(tool);
+  );
+  expect(
+    projectAnalysisError(below, "invocation").remediation.action,
+  ).toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
+  for (const lifetime of ["continuing", "invocation"] as const) {
+    const action = projectAnalysisError(capped, lifetime).remediation.action;
+    expect(action).not.toContain("update_analysis_settings");
+    expect(action).not.toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
   }
   expect(capped.limit).toMatchObject({
     effective_value: MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,

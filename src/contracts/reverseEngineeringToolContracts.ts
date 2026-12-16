@@ -10,7 +10,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { analysisDetailOutputSchemaOf } from "./analysisDetail.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
-/** Caller-selected GNU objdump and Rizin observations. */
 export const REVERSE_ENGINEERING_TOOL_CONTRACTS = [
   {
     name: "inspect_with_objdump",

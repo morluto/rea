@@ -16,8 +16,8 @@ import {
   type NativeToolchainMarker,
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
+import { isPrintableAsciiOrTab } from "../../domain/printableAscii.js";
 
-/** Recovery for a control that stopped the search, by whether it can still be raised. */
 export const toolchainScanRetry = (
   parameter: string,
   effective: number,
@@ -27,7 +27,6 @@ export const toolchainScanRetry = (
     ? `Retry with a larger ${parameter} (at most ${String(maximum)}) to search further.`
     : `${parameter} is already at its maximum, ${String(maximum)}, and no narrower selection searches the remaining bytes, so this release cannot finish the search; the markers listed cover the examined bytes.`;
 
-/** Bytes read per step; the scan yields between steps. */
 const SCAN_CHUNK_BYTES = 1024 * 1024;
 
 export interface ToolchainScanResult {
@@ -40,10 +39,6 @@ interface NamedRange {
   readonly end: number;
   readonly name: string;
 }
-
-/** Printable ASCII and horizontal tab form one string run. */
-const printable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 
 const sectionRanges = (container: BinaryContainer): NamedRange[] =>
   container.sections.flatMap((section) =>
@@ -87,7 +82,6 @@ interface ByteRange {
   readonly end: number;
 }
 
-/** Sorted, merged ranges clipped to `[0, size)`. */
 const merge = (ranges: readonly ByteRange[], size: number): ByteRange[] => {
   const sorted = ranges
     .map((range) => ({
@@ -106,7 +100,6 @@ const merge = (ranges: readonly ByteRange[], size: number): ByteRange[] => {
   return merged;
 };
 
-/** Overlap of two sorted, merged range lists, in one linear pass. */
 const intersect = (
   left: readonly ByteRange[],
   right: readonly ByteRange[],
@@ -126,7 +119,6 @@ const intersect = (
   return overlap;
 };
 
-/** `[0, size)` minus merged `covered` ranges. */
 const complement = (
   covered: readonly ByteRange[],
   size: number,
@@ -141,12 +133,6 @@ const complement = (
   return gaps;
 };
 
-/**
- * Every image byte once, ordered so that a bounded scan reaches strings
- * first: sections without instructions, then bytes outside every section
- * (headers, Mach-O __LINKEDIT symbol strings, unsectioned data), then
- * instruction sections.
- */
 export const toolchainScanOrder = (
   container: BinaryContainer,
   size: number,
@@ -169,12 +155,6 @@ export const toolchainScanOrder = (
   return [...data, ...complement(all, size), ...code];
 };
 
-/**
- * Search one selected image for listed toolchain markers in printable ASCII
- * runs, in `toolchainScanOrder`, until `scanBytes` are examined. Offsets are
- * reported in the original file by adding `fileOffset`; section and segment
- * names come from the parsed container, never from the matched text.
- */
 export const scanToolchainMarkers = async (
   source: ByteSource,
   container: BinaryContainer,
@@ -191,19 +171,16 @@ export const scanToolchainMarkers = async (
     {
       occurrences: number;
       locations: NativeToolchainMarker["locations"];
-      /** Every distinct version seen, in scan order. */
       versions: Set<string>;
     }
   >();
   let stringsExamined = 0;
   let stringsTruncated = 0;
   let versionBytes = 0;
-  /** Image offset of the string that would pass maxVersionBytes. */
   let stoppedAt: number | undefined;
 
   let runStart = -1;
   let runLength = 0;
-  // Text of a run that began in an earlier chunk, capped at the matched prefix.
   let carried = "";
 
   const textOf = (chunk: Buffer, from: number, to: number): string => {
@@ -219,7 +196,6 @@ export const scanToolchainMarkers = async (
         text,
         terminated && runLength <= MAX_TOOLCHAIN_STRING_BYTES,
       );
-      // Account for new versions before keeping any fact from this string.
       let added = 0;
       for (const hit of hits)
         if (
@@ -275,7 +251,7 @@ export const scanToolchainMarkers = async (
       );
       let segmentStart = 0;
       for (let index = 0; index < chunk.length; index += 1) {
-        if (printable(chunk[index]!)) {
+        if (isPrintableAsciiOrTab(chunk[index]!)) {
           if (runStart < 0) {
             runStart = base + index;
             segmentStart = index;
@@ -295,12 +271,8 @@ export const scanToolchainMarkers = async (
           }
         }
       }
-      // A run still open continues into the next chunk from its first byte.
       if (runStart >= 0) carried = textOf(chunk, segmentStart, chunk.length);
     }
-    // A run ends with its range; one cut by max_scan_bytes is matched on
-    // the bytes examined. A run reaching the end of the image is known
-    // terminated, so its exact markers still count.
     if (runStart >= 0) emit(carried, end >= source.size);
     if (stoppedAt !== undefined) {
       examined += stoppedAt - range.start;

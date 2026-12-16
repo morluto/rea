@@ -1,4 +1,3 @@
-/** UF2 flag values from Microsoft's UF2 specification. */
 export const UF2_FLAGS = {
   notMainFlash: 0x0000_0001,
   fileContainer: 0x0000_1000,
@@ -16,16 +15,13 @@ export interface Uf2BlockFields {
   readonly payload: Uint8Array | readonly number[];
   readonly blockNo: number;
   readonly numBlocks: number;
-  /** Sets flag 0x2000 and the familyID word unless `fileSize` is given. */
   readonly familyId?: number;
   readonly fileSize?: number;
   readonly flags?: number;
-  /** A payload size field that differs from the payload, for malformed blocks. */
   readonly declaredSize?: number;
   readonly magics?: readonly [number, number, number];
 }
 
-/** One 512-byte block written from the specification's field layout. */
 export const uf2Block = (fields: Uf2BlockFields): Uint8Array => {
   const block = Buffer.alloc(512);
   const [start0, start1, end] = fields.magics ?? [
@@ -48,7 +44,6 @@ export const uf2Block = (fields: Uf2BlockFields): Uint8Array => {
   return block;
 };
 
-/** Numbered 256-byte blocks for one family, as RP2040 producers write them. */
 export const uf2Image = (
   familyId: number | undefined,
   address: number,
@@ -70,14 +65,12 @@ export const uf2Image = (
   );
 };
 
-/** Deterministic, address-dependent bytes so misplaced payloads are visible. */
 export const patternBytes = (length: number, seed = 0): Uint8Array =>
   Uint8Array.from({ length }, (_, index) => (index * 7 + seed) & 0xff);
 
 export const uf2File = (blocks: readonly Uint8Array[]): Buffer =>
   Buffer.concat(blocks);
 
-/** picotool's single-block RP2350-E10 prefix deliberately declares two blocks. */
 export const rp2350WorkaroundBlock = (
   withExtensionTag: boolean,
 ): Uint8Array => {

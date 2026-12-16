@@ -77,7 +77,6 @@ it("retains cancellation before decoder cleanup while compressed input is pendin
       settled,
       "descriptor read started",
     );
-    // The factory is a pass-through spy: observe genuine native decoder bytes.
     const created = vi.mocked(createInflateRaw).mock.results.at(-1);
     if (created?.type !== "return") throw new Error("Missing native decoder");
     const decoder = created.value;
@@ -255,8 +254,6 @@ it.each(cases)(
     await writeFile(
       path,
       dotnetBundleFixture([
-        // One physical read leaves the outer iterator suspended, with no
-        // outstanding prefetch. The separate EIO case covers that state.
         { path: "member", bytes: Buffer.alloc(1024, 65), compressed },
       ]).bytes,
     );
@@ -265,6 +262,9 @@ it.each(cases)(
       const entries = [];
       for await (const entry of reader.entries()) entries.push(entry);
       const controller = new AbortController();
+      controller.signal.addEventListener("abort", (event) => {
+        event.stopImmediatePropagation();
+      });
       const output = await reader.open(entries[0]!, controller.signal);
       const settled = finished(output).catch((cause: unknown) => cause);
       const errors: Error[] = [];

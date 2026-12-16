@@ -62,7 +62,6 @@ const buildEvidenceObservation = (
   };
 };
 
-/** Shared caller validation, output parsing, and cooperative Evidence provenance for CLI/MCP. */
 export class FirmwareMmioService extends BinaryDiagnosticService<FirmwareMmioPort> {
   inspect(
     rawInput: unknown,

@@ -20,8 +20,6 @@ import {
 
 const busy = vi.hoisted(() => ({ path: "" }));
 
-// Node opens files with full sharing, so a test process cannot hold one without read sharing
-// itself. This injects the error Windows returns for that sharing violation.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const filesystem = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -65,7 +63,6 @@ const inspectDoctorTarget = (host: DoctorHost, path: string) => {
   return host.inspectTarget(path);
 };
 
-// A busy target is a supported file whose current read failed, not an unsupported format.
 const expectBusyDoctorTarget = (check: DoctorCheck, path: string) =>
   expect(check).toMatchObject({
     name: "target",
@@ -78,7 +75,6 @@ const expectBusyDoctorTarget = (check: DoctorCheck, path: string) =>
   });
 
 const stopHolder = async (holder: ChildProcess) => {
-  // A holder that never started has no pid and emits only "error", never "exit".
   if (
     holder.pid === undefined ||
     holder.exitCode !== null ||
@@ -94,10 +90,6 @@ const stopHolder = async (holder: ChildProcess) => {
 
 const HOLDER_READY_TIMEOUT_MS = 10_000;
 
-/**
- * Hold the file open from another Windows process without read sharing. The holder joins
- * `holders` as soon as it is spawned, so cleanup stops it even when readiness never arrives.
- */
 const holdWithoutSharing = async (
   path: string,
   holders: ChildProcess[],
@@ -212,7 +204,6 @@ it.runIf(process.platform === "win32")(
     const service = createPeResourcesService();
     const doctor = systemDoctorHost();
     const holders: ChildProcess[] = [];
-    // One ordered cleanup: the holders must release the files before the workspace is removed.
     onTestFinished(async () => {
       await Promise.all(holders.map(stopHolder));
       await service.close();

@@ -21,7 +21,6 @@ import {
   type EnvironmentServeFixture,
 } from "./environmentServe.js";
 
-/** One recorded transaction; omit `status` for a request that never got a response. */
 export interface ScenarioExchange {
   readonly method: string;
   readonly url: string;
@@ -32,11 +31,8 @@ export interface ScenarioExchange {
   readonly body?: string | Buffer;
   readonly requestMediaType?: string;
   readonly requestBody?: string;
-  /** A request body Playwright did not expose. */
   readonly requestBodyHidden?: true;
-  /** The request event's header names. */
   readonly requestHeaderNames?: readonly string[];
-  /** Header values as `header_values` retains them; a null value is one the capture excluded. */
   readonly requestHeaders?: readonly ScenarioHeader[];
   readonly responseHeaders?: readonly ScenarioHeader[];
 }
@@ -60,7 +56,6 @@ const retainedHeaders = (headers: readonly ScenarioHeader[] | undefined) =>
 
 export const SCENARIO_ORIGIN = "http://127.0.0.1:3101";
 
-/** A small app session: a page load, JSON reads, a search, a JSON write, a redacted URL, binary bytes and a failure. */
 export const SCENARIO_EXCHANGES: readonly ScenarioExchange[] = [
   {
     method: "GET",
@@ -276,7 +271,6 @@ const step = (index: number) => ({
   error: null,
 });
 
-/** A complete, schema-valid scenario capture of the given transactions. */
 export const scenarioCaptureFixture = (
   exchanges: readonly ScenarioExchange[] = SCENARIO_EXCHANGES,
   networkContent = {
@@ -325,7 +319,6 @@ export const scenarioCaptureFixture = (
   });
 };
 
-/** The capture as Evidence, the way capture_browser_scenario records it. */
 export const scenarioCaptureEvidence = (
   capture: BrowserScenarioCapture = scenarioCaptureFixture(),
 ): Evidence =>
@@ -341,7 +334,6 @@ export const scenarioCaptureEvidence = (
     { id: "fixture", name: "fixture", version: "1" },
   );
 
-/** Project the scenario capture through the real view service, with every opt-in rule. */
 export const scenarioServeFixture = (
   capture: Evidence = scenarioCaptureEvidence(),
 ): EnvironmentServeFixture => {
@@ -356,7 +348,6 @@ export const scenarioServeFixture = (
   return { manifest: manifest.value, capture };
 };
 
-/** A scenario capture that kept header values but no bodies: it yields a manifest but no environment state. */
 export const scenarioHeaderOnlyCaptureEvidence = (): Evidence =>
   scenarioCaptureEvidence(
     scenarioCaptureFixture(undefined, {
@@ -375,7 +366,6 @@ const notRequestedArtifacts = {
   storage: { state: "not_requested" },
 } as const;
 
-/** A complete capture of a scenario's steps with no events, as a fake provider reports it. */
 export const scenarioCaptureFor = (
   scenario: BrowserScenario,
 ): BrowserScenarioCapture => {

@@ -64,7 +64,6 @@ cliTest.for([false, true])(
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    // Admission can close the reader before the producer finishes its write.
     child.stdin.on("error", (cause) => {
       writeFailure = cause;
     });
@@ -73,8 +72,6 @@ cliTest.for([false, true])(
       child.once("close", () => resolve());
     });
     await expect.poll(() => stderr.includes("REA_TEST_STDIN_READ")).toBe(true);
-    // This 7.5 MB document is below the pipe limit and contains 2.5 million
-    // empty array entries so heap admission can refuse it before decoding.
     const input = `[${"[],".repeat(2_499_999)}[]]`;
     child.stdin.end(input);
     expect(await waitForExit(child, 10_000), stderr).toBe(true);

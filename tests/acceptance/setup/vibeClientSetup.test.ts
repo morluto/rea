@@ -64,7 +64,6 @@ cliTest(
 
     const env = { VIBE_HOME: vibeHome };
 
-    // Preview plan with --dry-run does not modify config.toml
     const dryRun = await cli.run({
       arguments: [
         "setup",
@@ -89,7 +88,6 @@ cliTest(
     });
     expect(await readFile(config, "utf8")).toBe(original);
 
-    // Apply setup
     const first = await setupVibe(cli, home, [], env);
     expect(first.exitCode, first.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
@@ -112,12 +110,10 @@ cliTest(
       ],
     });
 
-    // Re-run setup keeps a single REA entry and identical bytes
     const second = await setupVibe(cli, home, [], env);
     expect(second.exitCode, second.stdout).toBe(0);
     expect(await readFile(config, "utf8")).toBe(configured);
 
-    // Doctor reports aligned & owned
     const doctor = await cli.run({
       arguments: ["doctor", "--client", "vibe", "--json"],
       cwd: home,
@@ -136,7 +132,6 @@ cliTest(
       },
     });
 
-    // Uninstall removes only REA and preserves sibling server + unrelated TOML
     const uninstall = await cli.run({
       arguments: ["uninstall", "--json"],
       cwd: home,

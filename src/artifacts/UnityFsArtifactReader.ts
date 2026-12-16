@@ -70,6 +70,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
   );
   #header: UnityFsMetadata | undefined;
   #blocks: readonly UnityFsBlock[] = [];
+  #coverageLimitations: readonly string[] = [];
   #dataStart = 0;
   #decodeBytes = new Budget(0);
   #remainingReadOperations = 0;
@@ -137,7 +138,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.(readerCoverageFromLimitations(trailing));
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([
+        ...this.#coverageLimitations,
+        ...trailing,
+      ]),
+    );
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -172,6 +178,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#blocks = [];
+    this.#coverageLimitations = [];
     this.#cachedBlock = undefined;
   }
 
@@ -214,13 +221,11 @@ export class UnityFsArtifactReader implements ArtifactReader {
       await this.#source.read(signal);
       this.#assertOpen(signal);
       this.#header = metadata;
+      this.#coverageLimitations = [];
       return;
     }
-    const { dataHash, blocks, nodes, dataStart } = await readUnityFsBlocksInfo(
-      handle,
-      header,
-      signal,
-    );
+    const { dataHash, blocks, nodes, dataStart, limitations } =
+      await readUnityFsBlocksInfo(handle, header, signal);
     const budget = artifactExpansionBudgetBytes(header.declaredSize);
     let streamBytes = 0n;
     for (const block of blocks) {
@@ -246,6 +251,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = preparedMetadata;
+    this.#coverageLimitations = limitations;
     this.#dataStart = dataStart;
     this.#blocks = readableBlocks;
     this.#decodeBytes = new Budget(budget);

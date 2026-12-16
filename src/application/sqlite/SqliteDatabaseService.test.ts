@@ -163,8 +163,6 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
     await foreignService.inspect(selectedTable("sqlite_schema")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 
-  // The documented `sqlite_master` alias reaches the same admission decision, so a caller that
-  // names the catalog that way is not refused at the result boundary.
   const aliasRows = {
     ...report,
     rows: { ...report.rows, table: "sqlite_master" },
@@ -187,8 +185,6 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
   });
 });
 
-// Evidence format 1 requires the reported worker deadline; a report from an
-// earlier format is refused rather than read as unknown.
 it("refuses a report without its worker deadline", () => {
   const { worker_timeout_ms: _default, ...historical } = fixture();
   expect(sqliteDatabaseSchema.safeParse(historical).success).toBe(false);

@@ -50,7 +50,6 @@ it.each([
 );
 
 describe("draftTaskFiles guards", () => {
-  /** A flyer's frames, each named, its text in an attribute, as Scribus saves them. */
   const flyer = (headline: string) =>
     `<SCRIBUS><DOCUMENT>${[
       ["10.5", "Headline", headline],
@@ -79,7 +78,6 @@ describe("draftTaskFiles guards", () => {
     expect(file.suggested).toEqual([
       frameText("Headline", "Harbor Lights Jazz Festival"),
     ]);
-    // The logo has no text, so it guards nothing but the frames' count.
     expect(file.guards).toEqual([
       frameText("Details", "Saturday at 7 PM"),
       frameText("Footer", "Free entry"),
@@ -98,7 +96,6 @@ describe("draftTaskFiles guards", () => {
   it("guards no sibling whose field changed too, and a number by the cell's whole text", () => {
     const sheet = (march: string, april: string) =>
       `<Sheet><Cells><Cell Row="2" Col="2">398.2</Cell><Cell Row="2" Col="3">${march}</Cell><Cell Row="2" Col="4">${april}</Cell><Cell Row="3" Col="3">174.9</Cell></Cells></Sheet>`;
-    // Each cell by the fewest attributes naming it alone.
     const cell = (selector: string) =>
       `/root/children/[name=Cells]/children/[name=Cell]${selector}`;
 
@@ -230,7 +227,6 @@ describe("draftTaskFiles guards beyond a sibling's same field", () => {
 });
 
 describe("draftTaskFiles guards of siblings named by the field they check", () => {
-  /** A Tiled map's objects, each with an id, a name and a free-form type of its own. */
   const map = (well: string) =>
     `<map><objectgroup id="2" name="Landmarks"><object id="1" name="${well}" type="well" x="95.9"/><object id="2" name="Blacksmith Door" type="door" x="320.1"/><object id="3" name="Harbor Gate" type="gate" x="191.8"/><object id="4" name="Player Spawn" type="spawn" x="48.6"/></objectgroup></map>`;
   const OBJECTS = "/root/children/[name=objectgroup][@id=2]/children";
@@ -263,7 +259,6 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
         equals: 4,
       },
     ]);
-    // Renaming the door fails its guard, which a guard selecting it by that name could not.
     const renamed = map("Wishing Well").replace("Blacksmith Door", "Bakery");
     expect(passing(FILE, xml(renamed), file.guards)).toEqual([
       false,
@@ -300,7 +295,6 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
 });
 
 describe("draftTaskFiles for components of a wiring diagram, as QElectroTech saves them", () => {
-  /** A component: its informations by name, and the texts it shows, one showing its label beside the name of that information. */
   const component = (
     uuid: string,
     [label, shown, fn]: readonly [string, string, string],
@@ -381,7 +375,6 @@ describe("draftTaskFiles for components of a wiring diagram, as QElectroTech sav
 });
 
 describe("draftTaskFiles for a dialog's buttons, as Glade saves them", () => {
-  /** A button in a GtkBuilder child: its label and flags, then where it is packed. */
   const button = (id: string, label: string, position: string) =>
     `<child><object class="GtkButton" id="${id}"><property name="label">${label}</property><property name="visible">True</property><property name="can-focus">True</property></object><packing><property name="expand">True</property><property name="position">${position}</property></packing></child>`;
   const dialog = (submit: string, moved = false) => {
@@ -422,7 +415,6 @@ describe("draftTaskFiles for a dialog's buttons, as Glade saves them", () => {
 });
 
 describe("draftTaskFiles for a plot's functions, as KmPlot saves them", () => {
-  /** A function: its colours, then its formula with a differential after it, laid out on lines of their own. */
   const fn = (color: string, formula: string, flipped = false) => {
     const attributes = [
       `f0-color="${color}"`,
@@ -474,7 +466,6 @@ describe("draftTaskFiles for a plot's functions, as KmPlot saves them", () => {
 });
 
 describe("draftGuards on a long list", () => {
-  /** A ledger of 4,000 operations, each worded as `wording` says. */
   const ledger = (wording: (index: number) => string) =>
     xml(
       `<homebank>${Array.from(
@@ -484,7 +475,6 @@ describe("draftGuards on a long list", () => {
       ).join("")}</homebank>`,
     );
   const payment = (index: number) => `Payment ${String(index)}`;
-  /** The guards of a check of op2000's wording, and a spy called once per sibling a guard is sought on. */
   const guardsOf = (
     baseline: ReturnType<typeof xml>,
     final: ReturnType<typeof xml>,

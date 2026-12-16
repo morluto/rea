@@ -1,6 +1,6 @@
+import { crc32Complement as dfuCrc } from "./crc32Complement.js";
 import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
-import { crc32 } from "node:zlib";
 
 import type { DfuSeMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
@@ -100,9 +100,6 @@ export const createDfuSeDecoder = (
 ): Result<RegionDecoder<DfuSeImage>, RegionDecodeFailure> =>
   regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
   ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
-
-/** The DFU suffix CRC: CRC-32 without the final inversion, over every byte before dwCRC. */
-const dfuCrc = (bytes: Uint8Array): number => ~crc32(bytes) >>> 0;
 
 const malformedAt = (
   offset: number,
