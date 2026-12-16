@@ -105,6 +105,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      advertised_schema_checks: ${{ steps.plan.outputs.advertised_schema_checks }}
       fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -691,29 +692,29 @@ jobs:
       # the uploads so dependent lanes keep their artifacts. Go is the runner's
       # toolchain; the Python engines are pinned wheels in a cached venv.
       - name: Identify the advertised schema engine interpreter
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-python
         run: python3 -c 'import sys; print(f"version={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
       - name: Restore advertised schema engines
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
           key: rea-schema-engines-v1-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-python.outputs.version }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt') }}
       - name: Install advertised schema engines
-        if: needs.changes.outputs.code == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/.cache/rea-schema-engines
           ~/.cache/rea-schema-engines/bin/pip install --disable-pip-version-check --no-input --require-hashes -r scripts/verify/advertised-schemas/requirements.txt
       - name: Save advertised schema engines
-        if: needs.changes.outputs.code == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
           key: ${{ steps.schema-engines.outputs.cache-primary-key }}
       - name: Check advertised schemas with client engines and validators
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
           # Full qualification adds the slower Python jsonschema check.

@@ -312,6 +312,38 @@ const classifyPaths = (
   full?: boolean,
 ) => classifyCommit(paths, event, full);
 
+it("keeps packaged schema validation for inputs beyond fast PR test files", async () => {
+  const testPath = "tests/boundary/filesystem/elfDebugLink.test.ts";
+  const sourceTest = "src/domain/elfFormat.test.ts";
+  expect(await classifyPaths([testPath, sourceTest])).toMatchObject({
+    tier: "fast",
+    code: true,
+    advertisedSchemaChecks: false,
+  });
+
+  for (const input of [
+    "src/contracts/toolContracts.ts",
+    "scripts/verify-advertised-schemas.mjs",
+    "scripts/verify/advertised-schemas/requirements.txt",
+    "package-lock.json",
+    ".github/workflows/ci.yml",
+  ]) {
+    expect(await classifyPaths([testPath, input]), input).toMatchObject({
+      code: true,
+      advertisedSchemaChecks: true,
+    });
+  }
+
+  expect(await classifyPaths([testPath], "pull_request", true)).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+  expect(await classifyPaths([testPath], "schedule")).toMatchObject({
+    tier: "full",
+    advertisedSchemaChecks: true,
+  });
+});
+
 const classifyPackage = (before: string, after: string) =>
   classifyCommit(["package.json"], "pull_request", false, { before, after });
 

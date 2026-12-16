@@ -110,6 +110,9 @@ const DOCS_CHECK_SCRIPTS = [
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
 
+const isTestFile = (file) =>
+  /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 // Leave space in the Linux runner's environment for JSON-escaped job outputs
 // and the other lane outputs consumed by the required gate.
@@ -350,7 +353,7 @@ export function planChanges(request, repository) {
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
-    if (/^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) {
+    if (isTestFile(file)) {
       selected.code = true;
       for (const [owner, { paths, testInputs }] of Object.entries(CI_LANES))
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
@@ -553,8 +556,9 @@ export function planChanges(request, repository) {
       reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
+  const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    event === "pull_request" && tier === "fast" && selected.code
+    fastPullRequest && selected.code
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {
@@ -564,6 +568,11 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    // Fast test-only PRs still build and run tests. They cannot change the
+    // advertised schemas or the verifier's inputs.
+    advertisedSchemaChecks:
+      selected.code &&
+      !(fastPullRequest && files.length > 0 && files.every(isTestFile)),
     // Only refine a text match when the snapshot the build will parse covers
     // every changed test. Explicit Apple scopes and broad plans keep the lane.
     confirmAppleTests:
