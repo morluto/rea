@@ -394,10 +394,12 @@ it.each([
     });
     const provider = new FlutterBuildProvider();
     onTestFinished(() => provider.close());
-    const result = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path },
-    });
+    const { signal } = new AbortController();
+    const result = await provider.execute(
+      { operation: "identify_flutter_build", input: { path } },
+      { signal },
+    );
+    expect(getEventListeners(signal, "abort")).toEqual([]);
     if (result.ok) throw new Error("expected owned I/O failure");
     expect(result.error.cause).toBe(cause);
     // Only storage exhaustion is a resource constraint; other owned-storage
@@ -657,10 +659,12 @@ it("reports aliased snapshot data symbols as partial coverage", async () => {
   const apk = await buildApk("aliased.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aliasedDataImage() },
   ]);
-  const result = await new FlutterBuildProvider().execute({
-    operation: "inspect_dart_aot",
-    input: { path: apk },
-  });
+  const { signal } = new AbortController();
+  const result = await new FlutterBuildProvider().execute(
+    { operation: "inspect_dart_aot", input: { path: apk } },
+    { signal },
+  );
+  expect(getEventListeners(signal, "abort")).toEqual([]);
   if (!result.ok) throw new Error(result.error.message);
   const value = result.value.result as {
     coverage: string;
