@@ -1000,7 +1000,7 @@ const strictJsonSyntax = (source: string): string => {
         edits.push({ offset, length: 1, content: "" });
     }
   }
-  return applyEdits(text, edits);
+  return applyJsonValueEdits(text, edits);
 };
 
 export interface ClientConfigurationShadowedMember {
