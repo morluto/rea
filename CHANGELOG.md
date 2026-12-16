@@ -604,7 +604,7 @@
 
 - Bound retained Interface Builder pages by serialized size while preserving document filters, decoder truncation, oversized rows and continuation. [#18601](https://github.com/morluto/rea/pull/18601). Thanks @ShuaixinHuang01.
 
-- Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong.
+- Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
 
 - Use PE and ELF export Evidence to verify managed native declaration names and report incomplete inventory coverage. [#15422](https://github.com/morluto/rea/pull/15422). Thanks @Jackzigen.
 
