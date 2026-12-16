@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { DesktopBuildOwnedWork } from "./DesktopBuildOwnedWork.js";
 import { ok } from "../../domain/result.js";
 
@@ -28,15 +29,28 @@ it("retains the failed helper and disposes siblings before retry", async () => {
   expect(disposed).toEqual(["second", "first"]);
 });
 
-it("publishes admitted work before it can call close", async () => {
+it("aborts and joins admitted work when the callback starts closing", async () => {
   const owner = new DesktopBuildOwnedWork();
-  let closing: Promise<Error[]> | undefined;
-  let stopped = false;
-  await owner.run("measure", new AbortController().signal, async (signal) => {
-    closing = owner.close();
-    stopped = signal.aborted;
-    return ok(1);
+  const held = phaseGate<{ signal: AbortSignal; closing: Promise<Error[]> }>();
+  const running = owner.run(
+    "measure",
+    new AbortController().signal,
+    async (signal) => {
+      await held.hold({ signal, closing: owner.close() });
+      return ok(1);
+    },
+  );
+  const { signal, closing } = await held.reached;
+  let closed = false;
+  const observedClose = closing.then((failures) => {
+    closed = true;
+    return failures;
   });
-  await closing;
-  expect(stopped).toBe(true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const closedBeforeRelease = closed;
+  held.release();
+  await expect(running).resolves.toEqual(ok(1));
+  await expect(observedClose).resolves.toEqual([]);
+  expect(signal.aborted).toBe(true);
+  expect(closedBeforeRelease).toBe(false);
 });
