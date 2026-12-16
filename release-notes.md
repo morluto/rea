@@ -713,6 +713,7 @@
 * **swift:** guide incomplete procedure inventories to available metadata ([#19734](https://github.com/morluto/rea/issues/19734)) ([ef56394](https://github.com/morluto/rea/commit/ef563942e5177631fba895a2801de1491e6edb77))
 * **tar:** account for retained pax owner names ([#15195](https://github.com/morluto/rea/issues/15195)) ([2f01f65](https://github.com/morluto/rea/commit/2f01f653cee86e3544f0e8fb892453c024d7e32d))
 * **tar:** avoid advancing archive cursors after cancellation ([#19661](https://github.com/morluto/rea/issues/19661)) ([6060980](https://github.com/morluto/rea/commit/60609807ad9204babb8aefc621fe12c883b3a61a))
+* **tar:** cancel gzip reads while waiting for output ([#19770](https://github.com/morluto/rea/issues/19770)) ([bd08170](https://github.com/morluto/rea/commit/bd08170922ff980c80d395dfda9a70d643a1d0fc))
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **target:** report targets held open by another process as retryable ([#3468](https://github.com/morluto/rea/issues/3468)) ([cbb24b6](https://github.com/morluto/rea/commit/cbb24b637fbb926c39fe6862b0e0168c5f57717c))
 * **tar:** keep gzip tar members when non-zero bytes follow the stream ([#19024](https://github.com/morluto/rea/issues/19024)) ([37bbd22](https://github.com/morluto/rea/commit/37bbd22ca2854bf933cc9cb16095cffef71ee85d))
