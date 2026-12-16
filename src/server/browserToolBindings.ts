@@ -48,7 +48,6 @@ import {
 import type { ArtifactResourceScope } from "../resources/index.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 
-/** The browser observation provider, or why it failed to load. */
 export interface BrowserObservationToolOptions {
   readonly browser: BrowserObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
@@ -56,38 +55,32 @@ export interface BrowserObservationToolOptions {
   readonly scenarioLoadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Passive Electron observation is independent of active scenario capture. */
 export interface ElectronObservationToolOptions {
   readonly provider: ElectronObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Existing owned Electron scenario execution and its independent load failure. */
 export interface ElectronScenarioToolOptions {
   readonly provider: ElectronActiveObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Static JavaScript analysis needs local artifacts, never an Electron runtime. */
 export interface JavaScriptApplicationToolOptions {
   readonly resources: ArtifactResourceScope;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly settings?: AnalysisSettingsReader;
 }
 
-/** The browser scenario provider, or why it failed to load. */
 export interface BrowserScenarioToolOptions {
   readonly provider: BrowserScenarioCapturePort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** The JavaScript runtime observation provider, or why it failed to load. */
 export interface JavaScriptRuntimeToolOptions {
   readonly runtime: JavaScriptRuntimeObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
-/** Browser observation runs through an optional provider; when it failed to load, every call reports it unavailable before admission. */
 export const bindBrowserObservationTools = (
   {
     browser,
@@ -107,8 +100,6 @@ export const bindBrowserObservationTools = (
     inspect_web_page: {
       admission: "sdk",
       ...optional,
-      // Delivery detail never reaches the capture, so its Evidence identity
-      // is the same for every detail.
       run: async ({ detail, ...request }, options) => {
         if (detail === "summary") {
           const ready = requireAnalysisViewRetention(
@@ -155,8 +146,6 @@ export const bindBrowserObservationTools = (
       run: (input, options) => discoverWebMcpTools(browser, input, options),
     },
     compare_web_captures: {
-      // The comparison admits the raw request once: inline captures parse as
-      // the comparison input, and retained references resolve first.
       admission: "application",
       run: (input) => compareWebCaptureEvidence(input, retention.evidenceById),
     },
@@ -193,7 +182,6 @@ export const bindBrowserObservationTools = (
   };
 };
 
-/** Passive Electron observation tools. */
 export const bindElectronObservationTools = ({
   provider,
   loadFailure,
@@ -210,7 +198,6 @@ export const bindElectronObservationTools = ({
   },
 });
 
-/** Active Electron scenario capture tool. */
 export const bindElectronScenarioTools = ({
   provider,
   loadFailure,
@@ -222,7 +209,6 @@ export const bindElectronScenarioTools = ({
   },
 });
 
-/** Static JavaScript application analysis and runtime reconciliation tools. */
 export const bindJavaScriptApplicationTools = (
   { resources, environment, settings }: JavaScriptApplicationToolOptions,
   retention: AnalysisViewRetention,
@@ -275,7 +261,6 @@ export const bindJavaScriptApplicationTools = (
   },
 });
 
-/** Browser scenario capture tool with schema field-path diagnostics before provider checks. */
 export const bindBrowserScenarioTools = ({
   provider,
   loadFailure,
@@ -305,7 +290,6 @@ export const bindBrowserScenarioTools = ({
   },
 });
 
-/** Passive JavaScript Inspector runtime observation tools. */
 export const bindJavaScriptRuntimeTools = ({
   runtime,
   loadFailure,

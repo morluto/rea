@@ -5,18 +5,12 @@ import {
   analyzeParsedJavaScriptStaticSource,
 } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
-// A bare `require` in a source without a declared runtime context is only a
-// candidate loader, and that candidate counts its own unknown. These fixtures
-// exercise the call-path walk, so parse them as established CommonJS. The
-// `import.meta` fixtures keep module syntax and stay on the bare analyzer.
 const analyze = (source: string) => {
   const parsed = parseJavaScriptSource(source, "main.cjs");
   if (parsed === null) throw new Error("fixture did not parse");
   return analyzeParsedJavaScriptStaticSource(source, parsed);
 };
 
-// A hoisted function reads a binding whose initializer appears later in the
-// module, the shape production bundles such as react-dom take for timers.
 const LATER_INITIALIZED_READ = `
 function schedule(callback) {
   return scheduleTimeout(callback, 0);
@@ -1151,9 +1145,6 @@ describe("later initializer precision", () => {
 });
 
 describe("later initializer alias write bounds", () => {
-  // 64 million alias and write pairs, as many as 8,000 of each. Member writes
-  // to one object cost quadratic time in the ambient write index, which this
-  // bound does not exercise, so the pairs come from more aliases.
   it("indexes 32,000 aliases and 2,000 writes without exhausting the worker heap", () => {
     const aliases = Array.from(
       { length: 32_000 },

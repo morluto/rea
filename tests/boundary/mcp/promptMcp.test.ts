@@ -122,7 +122,6 @@ it("retains rejected MCP and failed session closes while releasing independent p
       serverClose.mockRestore();
     },
     () => closePromptResources(),
-    // Exact owners remain available even when testing a registry-dropping mutation.
     () =>
       closeVerifierResources([
         () => client.close(),
@@ -402,7 +401,6 @@ describe("guided prompt family scope", () => {
     const tools = new Set(
       (await client.listTools()).tools.map(({ name }) => name),
     );
-    // The narrowed scope really does disable the workflows' broader tools.
     expect(tools.has("open_binary")).toBe(true);
     expect(tools.has("analyze_function")).toBe(false);
     expect(tools.has("analyze_javascript_application")).toBe(false);

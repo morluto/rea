@@ -14,8 +14,6 @@ afterEach(() => {
   process.exitCode = initialExitCode;
 });
 
-// These executable probes validate the real CLI and process environment boundary;
-// they do not establish native Apktool decoding behavior.
 it.skipIf(process.platform === "win32")(
   "preserves selected Apktool settings after the ambient environment changes",
   async () => {

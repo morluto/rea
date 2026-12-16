@@ -11,35 +11,19 @@ import type {
 
 interface HtmlScriptReference {
   readonly scriptPath: string;
-  /** Null for data blocks and other non-JavaScript script types. */
   readonly scriptType: HtmlInlineScript["scriptType"] | null;
-  /**
-   * The first base href in effect where this script appears, or null when no
-   * base tag precedes it. A base tag only applies to scripts that follow it
-   * in the source, as browsers resolve a script against the base URL in
-   * effect when the script is prepared.
-   */
   readonly baseHref: string | null;
-  /** The opening tag's range in parse5 coordinates. */
   readonly location: JavaScriptSourceRange;
 }
 
-/** JavaScript written directly in a script element instead of loaded by URL. */
 export interface HtmlInlineScript {
   readonly scriptType: "classic" | "module";
-  /** The body's range, between the opening and closing tags. */
   readonly location: JavaScriptSourceRange;
-  /** The body as the HTML parser decoded it. */
   readonly text: string;
 }
 
-/**
- * Inline bodies whose exact locations are retained per HTML file. Every body
- * is still counted; locations beyond this bound are reported as omitted.
- */
 export const HTML_INLINE_SCRIPT_LOCATION_LIMIT = 100;
 
-// The JavaScript MIME type essences from the WHATWG MIME Sniffing standard.
 const JAVASCRIPT_MIME_TYPES = new Set([
   "application/ecmascript",
   "application/javascript",
@@ -59,12 +43,6 @@ const JAVASCRIPT_MIME_TYPES = new Set([
   "text/x-javascript",
 ]);
 
-/**
- * Classify a script element's type as HTML "prepare the script element" does.
- * Only a type attribute is whitespace-stripped, and only for the JavaScript
- * MIME check; `module` must match the type string exactly, ignoring ASCII
- * case. Import maps, speculation rules and data blocks are not JavaScript.
- */
 const javaScriptType = (
   attrs: readonly { readonly name: string; readonly value: string }[],
 ): HtmlInlineScript["scriptType"] | null => {
@@ -89,7 +67,6 @@ const javaScriptType = (
 const asciiLowercase = (value: string): string =>
   value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
-/** SVG uses href/XLink and has no HTML language fallback or src attribute. */
 const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
   const html = node.namespaceURI === "http://www.w3.org/1999/xhtml";
   const source = html
@@ -118,12 +95,10 @@ interface LocatedBaseHref {
   readonly startOffset: number;
 }
 
-/** First base in document order that the parser had reached at this offset. */
 const baseHrefForScript = (
   bases: readonly LocatedBaseHref[],
   scriptOffset: number,
 ): string | null => {
-  // The retained bases have decreasing source offsets in document order.
   let low = 0;
   let high = bases.length;
   while (low < high) {
@@ -134,12 +109,10 @@ const baseHrefForScript = (
   return bases[low]?.href ?? null;
 };
 
-/** Extract script references with the base href in effect when each was parsed. */
 export const htmlArtifactReferences = (
   text: string,
 ): {
   readonly scripts: readonly HtmlScriptReference[];
-  /** The first inline bodies in document order, up to the location limit. */
   readonly inlineScripts: readonly HtmlInlineScript[];
   readonly inlineScriptCount: number;
 } => {
@@ -166,8 +139,6 @@ export const htmlArtifactReferences = (
       ) {
         const href = node.attrs.find(({ name }) => name === "href");
         const startOffset = node.sourceCodeLocation?.startTag?.startOffset;
-        // A later base in tree order can only have been active if the parser
-        // encountered it before every earlier base (e.g. table foster parenting).
         const earliest = bases.at(-1);
         if (
           href !== undefined &&
@@ -198,8 +169,6 @@ export const htmlArtifactReferences = (
         }
       }
     }
-    // Template content belongs to a separate inert document fragment. Only
-    // traverse the actual document children, without recursion on deep input.
     if ("childNodes" in node) {
       for (const child of node.childNodes.toReversed()) pending.push(child);
     }
@@ -214,7 +183,6 @@ export const htmlArtifactReferences = (
   };
 };
 
-/** Locate a script element's non-blank body; browsers ignore it when src is set. */
 const inlineScriptBody = (
   node: DefaultTreeAdapterTypes.Element,
 ): Pick<HtmlInlineScript, "location" | "text"> | undefined => {
@@ -229,8 +197,6 @@ const inlineScriptBody = (
     text += child.value;
     end = child.sourceCodeLocation ?? end;
   }
-  // An unclosed script's element range ends at its opening tag, so the body's
-  // own text location bounds it.
   if (blank || end == null) return undefined;
   return {
     location: {
@@ -241,7 +207,6 @@ const inlineScriptBody = (
   };
 };
 
-/** parse5 lines and UTF-16 columns are one-based; ranges use zero-based columns. */
 const sourcePoint = (line: number, column: number): JavaScriptSourcePoint => ({
   line,
   column: column - 1,

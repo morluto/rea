@@ -316,8 +316,6 @@ async function verifyGeneratedLauncher(
   home: string,
   environment: Record<string, string>,
 ): Promise<void> {
-  // Exercise the generated launcher. Native Cordis expression evaluation belongs
-  // to verify:deepseek-client, not this SDK transport journey.
   const transport = new StdioClientTransport({
     command: registration.command,
     args: registration.args,

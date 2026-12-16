@@ -261,7 +261,6 @@ describe("parseCliArgv", () => {
   });
 
   it("reports schema failures as field errors", () => {
-    // Positionals are validated first, so the missing path is reported alone.
     expect(failure(["--block-size", "abc", "--mode", "c"])).toMatchObject({
       kind: "validation",
       message: "Invalid input: expected string, received undefined",
@@ -276,7 +275,6 @@ describe("parseCliArgv", () => {
         },
       ],
     });
-    // Captured from incur 0.6.1's Parser.parse with the same schema and argv.
     expect(
       failure(["file", "--block-size", "abc", "--mode", "c"]),
     ).toMatchObject({

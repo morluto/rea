@@ -52,7 +52,6 @@ const segmentCommand = (vmaddr: bigint): Buffer => {
   return bytes;
 };
 
-/** One little-endian 64-bit slice with an LC_UUID and an optional __TEXT. */
 const machoSlice = (spec: SliceSpec): Buffer => {
   const commands = [
     ...(spec.uuid === null ? [] : [uuidCommand(spec.uuid)]),
@@ -69,7 +68,6 @@ const machoSlice = (spec: SliceSpec): Buffer => {
   return Buffer.concat([header, body]);
 };
 
-/** A FAT container wrapping the given slices at 0x1000-byte alignment. */
 const fatImage = (slices: readonly SliceSpec[]): Buffer => {
   const alignment = 0x1000;
   const table = Buffer.alloc(8 + slices.length * 20);

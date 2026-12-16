@@ -716,8 +716,6 @@ describe("JavaScript runtime reconciliation local paths", () => {
       const inspection = electronPageInspectionSchema.parse(
         original.normalized_result,
       );
-      // Keep target and script coordinates consistent so an unrelated target
-      // cannot activate the static layer after its script mapping was rejected.
       const runtime = createEvidence(
         evidenceSubjectInput(original.subject),
         original.provider,

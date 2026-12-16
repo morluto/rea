@@ -12,7 +12,6 @@ import { snapshotEnvironment } from "../snapshotEnvironment.js";
 import { processCaptureCancelled } from "./ProcessCaptureError.js";
 import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 
-/** Resolve caller-selected executable and observation paths for this execution. */
 export const resolveProcessScenarioRuntimePaths = async (
   scenario: ProcessScenario,
   environment: Readonly<Record<string, string | undefined>> = process.env,
@@ -70,14 +69,6 @@ export const resolveProcessScenarioRuntimePaths = async (
   };
 };
 
-/**
- * Resolve a selected executable through the caller's effective PATH. A denied
- * lookup of an explicitly selected path is a host access failure; PATH search
- * continues past denied directories, and an existing file without execute
- * permission remains an invalid selection. The harness verifies the file it
- * launches, so capture cannot defer to the host's search: where the lookup
- * stops because a native search can stop there, the scenario is rejected.
- */
 const resolveExecutable = async (
   command: string,
   workingDirectory: string,
@@ -98,14 +89,12 @@ const resolveExecutable = async (
       lookup.code,
       { cause: lookup.cause },
     );
-  // The scenario's working directory is already resolved, so it is readable.
   if (lookup.status === "no-working-directory")
     throw invalidScenarioPath(
       "working_directory",
       `working directory could not be read: ${workingDirectory}`,
       lookup.cause,
     );
-  // An unbounded lookup cannot be interrupted.
   if (lookup.status === "interrupted")
     throw invalidScenarioPath(
       "executable",
@@ -128,7 +117,6 @@ const invalidScenarioPath = (
     [{ path: [field], reason: "invalid_value", message }],
   );
 
-/** Host permissions denied resolving a selected path; not malformed input. */
 const hostAccessDenial = (
   selected: string,
   cause: unknown,
@@ -151,7 +139,6 @@ const osFailure = (cause: unknown): string => {
   return code === undefined ? "" : ` (${code})`;
 };
 
-/** Reject cancellation before a process capture operation begins. */
 export const assertNotCancelled = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted === true) throw processCaptureCancelled(signal.reason);
 };

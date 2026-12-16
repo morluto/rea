@@ -437,8 +437,6 @@ describe("commandcode registration status", () => {
   const entry = resolve("scripts/rea.mjs");
   const ownedArgs = (): readonly string[] => [entry, "mcp"];
 
-  // Published command-code1.88.5 file loading accepts defaults and type aliases;
-  // its management/add-json parser has a different, stricter grammar.
   it.each([
     { fields: {}, state: "aligned" },
     { fields: { type: "stdio" }, state: "aligned" },
@@ -621,8 +619,6 @@ describe("Ghidra multi-function deadline registration advice", () => {
       const entry = CURRENT_ENTRYPOINT_PATH;
       if (entry === undefined) throw new Error("missing current entrypoint");
       const configPath = join(home, ".codex/config.toml");
-      // One 600-second Ghidra decompile plus 330 s startup and 120 s headroom
-      // needs 1050 seconds. Setup raises a shorter choice and keeps a longer one.
       const original = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = ${timeout}\n[mcp_servers.rea.env]\nREA_ANALYSIS_PROVIDER = "${provider}"\nREA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS = "600"\n`;
       await writeFile(configPath, original);
       const [status] = await readClientRegistrationStatuses(home, entry, {

@@ -141,8 +141,6 @@ describe("parseUserConfig", () => {
         ],
       }),
     });
-    // The environment value stays with the WASM provider, whose
-    // directory_not_absolute diagnostic does not disable unrelated tools.
     expect(parseConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" }).ok).toBe(true);
   });
 
@@ -155,8 +153,6 @@ describe("parseUserConfig", () => {
         ],
       }),
     });
-    // A relative environment value reaches Kuna's open_options_invalid
-    // refusal instead of disabling unrelated tools.
     expect(parseConfig({ REA_KUNA_COMMAND: "bin/kuna" }).ok).toBe(true);
   });
 
