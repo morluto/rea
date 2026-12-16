@@ -109,7 +109,7 @@ it.each([
   ["bun-1.3.9", 0x5a],
   ["bun-1.3.9", 0],
 ] as const)(
-  "reports unknown coverage for %s graph bytes no module references",
+  "reports unknown coverage for %s graph bytes (fill %i) no module references",
   async (revision, fill) => {
     const payload = bunModuleGraphPayload({
       revision,
