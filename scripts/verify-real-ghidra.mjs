@@ -637,18 +637,10 @@ async function verifyTarget(targetPath, variant, expectedTarget = null) {
   try {
     const started = await client.start();
     if (!started.ok) throw started.error;
-    assertSession(
-      started.value,
-      profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(started.value, profile.digest, parsedTarget.value.sha256);
     const pinged = await client.ping();
     if (!pinged.ok) throw pinged.error;
-    assertSession(
-      pinged.value,
-      profile.digest,
-      parsedTarget.value.sha256,
-    );
+    assertSession(pinged.value, profile.digest, parsedTarget.value.sha256);
     runtimeCoordinates = client.diagnostics();
     assertRuntimeCoordinates(runtimeCoordinates);
 
