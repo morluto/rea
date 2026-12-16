@@ -590,6 +590,8 @@
 
 - Preserve exact decimal values for large integers in nested Markdown cells and mixed arrays. [#20076](https://github.com/morluto/rea/pull/20076). Thanks @ShuaixinHuang.
 
+- Render nested Markdown sections without exhausting the formatter's call stack, preserving heading order and paths. [#20040](https://github.com/morluto/rea/pull/20040). Thanks @ShuaixinHuang.
+
 - Avoid repeated XML run lookups when drafting desktop text checks. [#19934](https://github.com/morluto/rea/pull/19934). Thanks @ShuaixinHuang01.
 
 - Reuse CLI summaries for retained Evidence and avoid hashing records that exceed cache capacity. [#17898](https://github.com/morluto/rea/pull/17898).
