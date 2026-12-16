@@ -65,6 +65,9 @@ it.each([
     const operation = "inspect_uefi_firmware";
     const service = createUefiAnalysisService(createUefiAnalysisProvider());
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const cancelled = {
       reason: "cancelled while closing the selected firmware",
     };

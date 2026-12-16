@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
@@ -350,14 +351,14 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         // so its cleanup and completed work are preserved.
         if (!started.value) resolve(this.#cancelled(request, signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = addAbortListener(signal, onAbort);
       queued.then(
         (result) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve(result);
         },
         (cause: unknown) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve({
             ok: false,
             error: classifyProviderFailure(
@@ -389,8 +390,9 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       controller.abort(
         cancelledBy(request.operation, carriedReason(parent?.reason)),
       );
+    let subscription: Disposable | undefined;
     if (parent?.aborted) onParentAbort();
-    else parent?.addEventListener("abort", onParentAbort, { once: true });
+    else if (parent) subscription = addAbortListener(parent, onParentAbort);
     const checkpoint = (): void => {
       if (performance.now() >= deadline) expire();
       controller.signal.throwIfAborted();
@@ -414,7 +416,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       };
     } finally {
       clearTimeout(timer);
-      parent?.removeEventListener("abort", onParentAbort);
+      subscription?.[Symbol.dispose]();
     }
   }
 
