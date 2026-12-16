@@ -305,10 +305,12 @@ that fails, the reset still counts as applied and its result has no `frame`
 but a `screenshot_error` with the computer's message. A computer started from
 a request has no data operations, so it refuses a reset.
 
-`type_secret` is not a driver tool either: REA reads the secret from the file
-its `secret` names in `~/.config/rea/build-secrets` on this host (under
-`$XDG_CONFIG_HOME` when set), types it with the driver's `computer_type` and
-logs only the handle. It takes no `screenshot`; look with a `wait` after it.
+Use `type_secret` only in a focused, masked field. REA reads the file named by
+`secret` from `~/.config/rea/build-secrets` on the host running REA, or from
+`$XDG_CONFIG_HOME/rea/build-secrets` when `$XDG_CONFIG_HOME` is absolute. REA
+types the value with the driver's `computer_type` and logs only the handle.
+This action takes no screenshot. A later screenshot can expose a secret
+still visible on screen.
 
 Pointer actions also take `frame_id`, `space` and `norm_scale`, and every
 action but `screenshot` and `type_secret` takes `screenshot: true` for an
