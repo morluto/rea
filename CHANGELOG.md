@@ -76,6 +76,8 @@
 
 ### Fixes
 
+- Reuse repeated recording timestamp decodes while listing ISO 9660 directories.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
