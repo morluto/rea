@@ -1,3 +1,4 @@
+import { compareBigInt } from "../../domain/compareBigInt.js";
 import type { FileMapping } from "../../domain/virtualFileMapping.js";
 import { lastAtOrBelow } from "../../domain/virtualFileMapping.js";
 
@@ -27,9 +28,7 @@ export const lookupInterval = <Value>(
 };
 
 const uniqueSorted = (points: readonly bigint[]): bigint[] => {
-  const sorted = [...points].sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
+  const sorted = [...points].sort((left, right) => compareBigInt(left, right));
   return sorted.filter(
     (point, index) => index === 0 || point !== sorted[index - 1],
   );
