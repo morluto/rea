@@ -14,6 +14,8 @@ import {
 } from "./browserDeadline.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
+  BROWSER_PAGE_URL_ABSOLUTE_RULE,
+  BROWSER_PAGE_URL_CREDENTIALS_RULE,
   browserAllowedFilePathsSchema,
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
@@ -45,6 +47,33 @@ export const webScreenshotArtifactSchema = z
   });
 export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 
+const OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE =
+  "Owned mode uses url without cdp_endpoint";
+const OWNED_MODE_WITHOUT_TARGET_ID_RULE =
+  "Owned mode uses url without target_id";
+const OWNED_MODE_ALLOWED_FILE_PATHS_RULE =
+  "Owned mode captures HTTP(S) URLs and accepts no allowed_file_paths";
+const OWNED_MODE_DISCOVERY_TIMEOUT_RULE =
+  "Owned mode launches its own browser and accepts no discovery_timeout_ms";
+const PASSIVE_MODE_VIEWPORT_RULE =
+  "Passive mode inherits the page viewport; pass url to use owned mode";
+const MODE_SELECTION_RULE =
+  "Passive mode requires cdp_endpoint and target_id, or pass url for owned mode";
+// The compact advertisement drops root refinement detail, so each refusal
+// and URL constraint is also stated in the tool's advertised guidance.
+const CAPTURE_WEB_SCREENSHOT_INPUT_RULES = [
+  BROWSER_PAGE_URL_ABSOLUTE_RULE,
+  BROWSER_PAGE_URL_CREDENTIALS_RULE,
+  OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE,
+  OWNED_MODE_WITHOUT_TARGET_ID_RULE,
+  OWNED_MODE_ALLOWED_FILE_PATHS_RULE,
+  OWNED_MODE_DISCOVERY_TIMEOUT_RULE,
+  PASSIVE_MODE_VIEWPORT_RULE,
+  MODE_SELECTION_RULE,
+]
+  .map((rule) => `${rule}.`)
+  .join(" ");
+
 /** Input for one visible-viewport screenshot, passive or REA-owned. */
 export const captureWebScreenshotInputSchema = z
   .strictObject({
@@ -73,27 +102,25 @@ export const captureWebScreenshotInputSchema = z
         context.addIssue({
           code: "custom",
           path: ["cdp_endpoint"],
-          message: "Owned mode uses url without cdp_endpoint",
+          message: OWNED_MODE_WITHOUT_CDP_ENDPOINT_RULE,
         });
       if (input.target_id !== undefined)
         context.addIssue({
           code: "custom",
           path: ["target_id"],
-          message: "Owned mode uses url without target_id",
+          message: OWNED_MODE_WITHOUT_TARGET_ID_RULE,
         });
       if (input.allowed_file_paths.length > 0)
         context.addIssue({
           code: "custom",
           path: ["allowed_file_paths"],
-          message:
-            "Owned mode captures HTTP(S) URLs and accepts no allowed_file_paths",
+          message: OWNED_MODE_ALLOWED_FILE_PATHS_RULE,
         });
       if (input.discovery_timeout_ms !== undefined)
         context.addIssue({
           code: "custom",
           path: ["discovery_timeout_ms"],
-          message:
-            "Owned mode launches its own browser and accepts no discovery_timeout_ms",
+          message: OWNED_MODE_DISCOVERY_TIMEOUT_RULE,
         });
       return;
     }
@@ -101,24 +128,22 @@ export const captureWebScreenshotInputSchema = z
       context.addIssue({
         code: "custom",
         path: ["viewport"],
-        message:
-          "Passive mode inherits the page viewport; pass url to use owned mode",
+        message: PASSIVE_MODE_VIEWPORT_RULE,
       });
     if (input.cdp_endpoint === undefined)
       context.addIssue({
         code: "custom",
         path: ["cdp_endpoint"],
-        message:
-          "Passive mode requires cdp_endpoint and target_id, or pass url for owned mode",
+        message: MODE_SELECTION_RULE,
       });
     if (input.target_id === undefined)
       context.addIssue({
         code: "custom",
         path: ["target_id"],
-        message:
-          "Passive mode requires cdp_endpoint and target_id, or pass url for owned mode",
+        message: MODE_SELECTION_RULE,
       });
-  });
+  })
+  .describe(CAPTURE_WEB_SCREENSHOT_INPUT_RULES);
 export type CaptureWebScreenshotInput = z.infer<
   typeof captureWebScreenshotInputSchema
 >;

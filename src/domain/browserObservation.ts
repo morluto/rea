@@ -57,6 +57,12 @@ export const browserOriginSchema = z
     return origin;
   });
 
+/** URL rules no schema keyword carries, so the refusals and guidance state the same text. */
+export const BROWSER_PAGE_URL_ABSOLUTE_RULE =
+  "Browser page url must be an absolute HTTP(S) URL, such as https://app.example.test/";
+export const BROWSER_PAGE_URL_CREDENTIALS_RULE =
+  "Browser page url must use HTTP(S) and omit credentials";
+
 /** One absolute HTTP(S) page URL without credentials, normalized by URL. */
 export const browserPageUrlSchema = z
   .string()
@@ -70,8 +76,7 @@ export const browserPageUrlSchema = z
       void cause;
       context.addIssue({
         code: "custom",
-        message:
-          "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
+        message: BROWSER_PAGE_URL_ABSOLUTE_RULE,
       });
       return z.NEVER;
     }
@@ -82,7 +87,7 @@ export const browserPageUrlSchema = z
     ) {
       context.addIssue({
         code: "custom",
-        message: "Browser URLs must be HTTP(S) and omit credentials",
+        message: BROWSER_PAGE_URL_CREDENTIALS_RULE,
       });
       return z.NEVER;
     }
