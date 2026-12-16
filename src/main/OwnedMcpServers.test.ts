@@ -25,3 +25,20 @@ it("shares a failed SDK close across protocol and runtime shutdown and permits r
   expect(calls).toBe(2);
   expect(await servers.closeAll()).toEqual([]);
 });
+
+it("publishes the shared close before invoking a synchronous SDK close hook", async () => {
+  const servers = new OwnedMcpServers<{ close(): Promise<void> }>();
+  let calls = 0;
+  let joined: Promise<void> | undefined;
+  const server = servers.create(() => ({
+    close: () => {
+      calls += 1;
+      if (calls === 1) joined = server.close();
+      return Promise.resolve();
+    },
+  }));
+  const attempt = server.close();
+  await attempt;
+  expect(joined).toBe(attempt);
+  expect(calls).toBe(1);
+});
