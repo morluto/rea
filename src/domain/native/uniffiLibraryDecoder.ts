@@ -95,7 +95,11 @@ const constantReturn = (
   return null;
 };
 
-/** A legacy owner, null for a competing unreadable contract, or undefined without legacy evidence. */
+/**
+ * A legacy owner, null when a competing crate's contract is unknown, or
+ * undefined without legacy evidence. `contracts` holds every discovered
+ * namespace, null where its contract is missing or unreadable.
+ */
 const legacyUdlOwner = (
   contracts: ReadonlyMap<string, number | null>,
   namespace: string | undefined,
@@ -103,11 +107,12 @@ const legacyUdlOwner = (
 ): string | null | undefined => {
   const version =
     namespace === undefined ? undefined : contracts.get(namespace);
-  // An unreadable contract still names a namespace; keep it when no crate
-  // scaffold competes for the metadata.
-  if (version === null)
-    return crate === undefined || !contracts.has(crate) ? namespace : undefined;
-  if (version === undefined || version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+  // An unreadable namespace contract is still legacy evidence when no crate
+  // scaffolding competes for the metadata.
+  if (
+    version === undefined ||
+    (version !== null && version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+  )
     return undefined;
   const crateVersion = crate === undefined ? undefined : contracts.get(crate);
   if (crateVersion === null) return null;
@@ -341,6 +346,10 @@ export const decodeUniffiLibrary = (
       addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
+  /** Every discovered namespace's contract, null where none was read. */
+  const knownContracts = new Map(
+    ordered.map((name) => [name, contracts.get(name) ?? null]),
+  );
   /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
   const upperNamespaces = new PrefixIndex(upperNames.keys());
@@ -400,7 +409,7 @@ export const decodeUniffiLibrary = (
       uniffiExports += 1;
       const { failed, legacyOwner, ...decoded } = metadataBuffer(
         bytesAt(address, METADATA_WINDOW_BYTES),
-        contracts,
+        knownContracts,
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
@@ -409,7 +418,7 @@ export const decodeUniffiLibrary = (
         legacyOwner !== undefined
           ? legacyOwner
           : decoded.kind === "namespace"
-            ? legacyUdlOwner(contracts, decoded.fields.name, crate)
+            ? legacyUdlOwner(knownContracts, decoded.fields.name, crate)
             : undefined;
       if (legacyAssignment === null) {
         ambiguousMetadata += 1;
@@ -557,7 +566,7 @@ export const decodeUniffiLibrary = (
   if (ambiguousMetadata > 0) {
     limitations.push(
       String(ambiguousMetadata) +
-        " UNIFFI_META symbol(s) could belong to either of two namespaces because a competing contract is unreadable. Their metadata is not listed.",
+        " UNIFFI_META symbol(s) could belong to either of two namespaces because a competing contract is missing or unreadable. Their metadata is not listed.",
     );
     coverage.recordOmission("ambiguous metadata owners");
   }

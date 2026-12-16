@@ -339,6 +339,42 @@ it("keeps legacy metadata under its namespace when that contract is unreadable a
   );
 });
 
+it.each([
+  ["unreadable", undefined],
+  ["legacy", x86Return32(22)],
+] as const)(
+  "withholds metadata from a namespace with a %s contract when a crate appears only in scaffolding",
+  (_label, namespaceContract) => {
+    const { exports, read } = library([
+      {
+        name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+        bytes: metadata(6, "arithmetical", "arithmetic"),
+      },
+      {
+        name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+        bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic_file"),
+      },
+      {
+        name: "ffi_arithmetic_uniffi_contract_version",
+        ...(namespaceContract === undefined
+          ? {}
+          : { bytes: namespaceContract }),
+      },
+      { name: "uniffi_arithmetical_fn_func_add" },
+    ]);
+    const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+    expect(decoded.namespaces).toMatchObject([
+      { name: "arithmetic", metadata: [] },
+      { name: "arithmetical", metadata: [] },
+    ]);
+    expect(decoded.limitations).toContainEqual(
+      expect.stringContaining(
+        "2 UNIFFI_META symbol(s) could belong to either of two namespaces",
+      ),
+    );
+  },
+);
+
 it("retains an older two-field UDL file under its verified namespace", () => {
   const { exports, read } = library([
     {
