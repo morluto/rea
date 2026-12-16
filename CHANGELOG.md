@@ -106,6 +106,8 @@
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
+- Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
+
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
 - Speed up package verification by fetching locked platform archives in one npm command and checking every digest before extraction.
