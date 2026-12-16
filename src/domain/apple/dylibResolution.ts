@@ -281,7 +281,7 @@ interface ProcessContext {
   readonly root: string;
   readonly processIdentity: Pick<
     MachoSlice,
-    "architecture" | "cpu_type" | "cpu_subtype"
+    "architecture" | "cpu_type" | "cpu_subtype" | "platforms"
   >;
   readonly searchOverrides: readonly DyldSearchOverride[];
   readonly environmentRoots: Set<string>;
@@ -849,6 +849,7 @@ export const traceDylibLoading = async (
               architecture: slice.architecture,
               cpu_type: slice.cpu_type,
               cpu_subtype: slice.cpu_subtype,
+              platforms: slice.platforms,
             },
             searchOverrides,
             environmentRoots,

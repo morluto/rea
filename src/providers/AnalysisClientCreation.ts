@@ -33,12 +33,10 @@ import {
 interface ClientLease {
   readonly client: AnalysisClient;
   readonly lease: AnalysisCleanupLease;
-  /** The releasing close's report until a release outcome takes it. */
   report?: EngineCloseReport | null;
   failure?: AnalysisError;
 }
 
-/** Own deferred client creation while callers wait independently and close joins it. */
 export class AnalysisClientCreation {
   readonly #inspectionResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
@@ -48,10 +46,6 @@ export class AnalysisClientCreation {
   #client: AnalysisClient | undefined;
   #failure: AnalysisError | undefined;
   #closed = false;
-  /**
-   * The close owner of one exact client, and the failure its last close
-   * produced. External cleanup can settle that failure without the lease.
-   */
   #clientLease: ClientLease | undefined;
   #closing:
     | Promise<Result<EngineCloseReport | null, AnalysisError>>
@@ -85,7 +79,6 @@ export class AnalysisClientCreation {
     );
   }
 
-  /** Whether the leased client is gone: its lease or its settled close released it. */
   #clientReleased(): boolean {
     const entry = this.#clientLease;
     return (
@@ -241,7 +234,6 @@ export class AnalysisClientCreation {
           ? undefined
           : inspections.error;
         const closed = await this.#releaseClient(this.#closeOptions);
-        // What the client's close completed stays with this close's outcome.
         if (!closed.ok && inspectionFailure !== undefined)
           return err(
             retainCloseOutcome(
@@ -273,8 +265,6 @@ export class AnalysisClientCreation {
     const client = this.#client;
     if (options !== undefined) this.#closeOptions = options;
     if (this.#clientLease?.client !== client) this.#clientLease = undefined;
-    // The lease owns release; the report of the close that released the
-    // client is handed to one release outcome.
     if (this.#clientLease === undefined) {
       const created: ClientLease = {
         client,
@@ -313,9 +303,6 @@ export class AnalysisClientCreation {
         {
           cause,
           operation: "create_analysis_client",
-          // The client knows what its retained close needs; keep that advice
-          // and the control that stopped the close on the failure the caller
-          // reads.
           ...(cause instanceof ProviderAdapterError &&
           cause.remediationAction !== undefined
             ? { remediationAction: cause.remediationAction }

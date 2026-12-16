@@ -33,6 +33,7 @@ export default class TestTimingReporter {
       "test-timings.json",
       JSON.stringify({
         version: 1,
+        root: process.cwd(),
         success: reason === "passed" && errors.length === 0,
         reason,
         unhandledErrors: errors.length,

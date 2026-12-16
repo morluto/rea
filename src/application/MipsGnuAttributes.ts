@@ -8,10 +8,6 @@ const TAG_FILE = 1;
 const TAG_GNU_MIPS_ABI_FP = 4;
 const TAG_GNU_MIPS_ABI_MSA = 8;
 
-/**
- * Read only GNU file-scope MIPS ABI attributes REA understands. Unknown
- * vendors, scopes and tags fail closed; their declarations are not skipped.
- */
 export const parseMipsGnuAttributes = (
   bytes: Buffer,
   littleEndian: boolean,

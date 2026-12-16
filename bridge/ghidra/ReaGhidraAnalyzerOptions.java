@@ -231,11 +231,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             : json.substring(0, VALUE_CHARACTERS_SHOWN) + "... (" + json.length() + " characters)";
     }
 
-    /** REA classifies this marker as a configuration error naming the setting. */
     private static IllegalArgumentException rejected(String constraint) {
-        JsonObject rejection = new JsonObject();
-        rejection.addProperty("setting", SETTING);
-        rejection.addProperty("constraint", constraint);
-        return new IllegalArgumentException("REA setting rejected: " + rejection);
+        return ReaGhidraAnalysisOptions.rejected(SETTING, constraint);
     }
 }

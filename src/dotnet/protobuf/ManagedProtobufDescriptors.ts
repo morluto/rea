@@ -24,7 +24,7 @@ import {
   readMetadataString,
   readMetadataUserString,
 } from "../../domain/managed/managedMetadataHeaps.js";
-import { readManagedMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
+import { readManagedCliMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
 import { readMemberReferenceRowFacts } from "../../domain/managed/managedMemberReferenceRows.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import { ManagedReaderFailure } from "../../domain/managed/managedReaderFailure.js";
@@ -211,10 +211,10 @@ const recover = (
       "The file is not a managed assembly with a CLI header",
       { field: "cli-header" },
     );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-    pe.cli.metadata.size,
+    pe,
+    pe.cli.metadata,
     input.max_metadata_representation_bytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);
@@ -265,6 +265,7 @@ const recover = (
   let decodeSites = 0;
   let unreadable = 0;
   let duplicates = 0;
+  let conflictingDuplicates = 0;
   let descriptorBytes = 0;
 
   const admit = (text: string, type: string, methodToken: string): void => {
@@ -301,8 +302,11 @@ const recover = (
     }
     if (proto.name === "")
       return reject("the FileDescriptorProto names no file");
-    if (recovered.has(proto.name)) {
+    const earlier = recovered.get(proto.name);
+    if (earlier !== undefined) {
       duplicates += 1;
+      if (Buffer.compare(earlier.bytes, decoded) !== 0)
+        conflictingDuplicates += 1;
       return;
     }
     recovered.set(proto.name, {
@@ -451,6 +455,12 @@ const recover = (
     limitations.push(
       `${String(duplicates)} descriptor(s) repeat an earlier file name; only the first is listed.`,
     );
+  if (conflictingDuplicates > 0) {
+    limitations.push(
+      `${String(conflictingDuplicates)} descriptor(s) repeat an earlier file name with different bytes; only the first is listed.`,
+    );
+    coverage.recordOmission("conflicting file descriptors");
+  }
   if (missing.size > 0) {
     limitations.push(
       `${String(missing.size)} imported file(s) were neither recovered nor bundled; a registry built from the set lacks them.`,

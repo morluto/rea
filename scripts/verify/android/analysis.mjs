@@ -82,7 +82,7 @@ await verifyAndroidBridgeCatalog({
 const tasks = [
   {
     name: "inspect_android_package",
-    args: await completeEvidenceCliArguments(["inspect-android-package", path]),
+    args: ["inspect-android-package", path],
     input: { path },
   },
   {
@@ -92,21 +92,17 @@ const tasks = [
   },
   {
     name: "inspect_android_class",
-    args: await completeEvidenceCliArguments([
-      "inspect-android-class",
-      path,
-      fixture.class_name,
-    ]),
+    args: ["inspect-android-class", path, fixture.class_name],
     input: { path, class_name: fixture.class_name },
   },
   {
     name: "inspect_android_method",
-    args: await completeEvidenceCliArguments([
+    args: [
       "inspect-android-method",
       path,
       fixture.class_name,
       fixture.method_name,
-    ]),
+    ],
     input: {
       path,
       class_name: fixture.class_name,
@@ -133,7 +129,12 @@ const cliResults = new Map();
 for (const task of tasks) {
   const response = await execute(
     process.execPath,
-    [entrypoint, ...task.args, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments(task.args)),
+      "--format",
+      "json",
+    ],
     {
       cwd: repository,
       env: environment,
@@ -190,13 +191,15 @@ await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     process.execPath,
     [
       entrypoint,
-      "trace-android-references",
-      path,
-      overloadedInput.class_name,
-      "--method-name",
-      overloadedInput.method_name,
-      "--overload-index",
-      "0",
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        path,
+        overloadedInput.class_name,
+        "--method-name",
+        overloadedInput.method_name,
+        "--overload-index",
+        "0",
+      ])),
       "--format",
       "json",
     ],

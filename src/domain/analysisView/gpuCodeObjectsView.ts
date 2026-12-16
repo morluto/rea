@@ -43,7 +43,7 @@ import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
 import {
   itemsPageOwner,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 export const gpuCodeObjectsViewRequestSchema = z.discriminatedUnion(
   "collection",
@@ -339,7 +339,7 @@ export const projectGpuCodeObjectsView = (
   const ptx = null;
   const project = (row: (typeof rows)[number]) =>
     pickSourceOrderedFields(row, fields);
-  const page = selectByteBoundedViewRows(
+  const page = selectByteBoundedViewRowsWithSingleRowFallback(
     rows,
     view,
     {
@@ -351,8 +351,7 @@ export const projectGpuCodeObjectsView = (
       ptx,
     }),
   );
-  if (!page.ok) return page;
-  const { rows: items, total } = page.value;
+  const { rows: items, total } = page;
   return ok({
     ...envelope,
     items: gpuCodeObjectsItemsSchema.parse(items),

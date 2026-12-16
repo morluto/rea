@@ -1,8 +1,9 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
+import { write32 } from "../BinaryInteger.fixture.js";
 import {
   elfSectionTableFixture,
   type ElfFixtureSection,
 } from "./ElfSectionTable.fixture.js";
-const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
 /** One `__versions` record: unsigned long CRC plus a fixed NUL-padded name. */
 export const modversionEntry = (
@@ -50,6 +51,39 @@ export const moduleSignatureTrailer = (
   );
 };
 
+/** Encode known u32 records, including __version_ext_crcs, in ELF byte order. */
+export const crc32Array = (
+  crcs: readonly number[],
+  little: boolean,
+): Buffer => {
+  const bytes = Buffer.alloc(crcs.length * 4);
+  for (let index = 0; index < crcs.length; index += 1)
+    write32(bytes, index * 4, crcs[index]! >>> 0, little);
+  return bytes;
+};
+
+/** Encode paired `CONFIG_EXTENDED_MODVERSIONS` sections (`__version_ext_names`, `__version_ext_crcs`). */
+export const extendedVersionSections = (
+  entries: readonly { readonly crc: number; readonly name: string }[],
+  little: boolean,
+): { readonly names: Buffer; readonly crcs: Buffer } => ({
+  names: Buffer.from(
+    entries.map((entry) => `${entry.name}\0`).join(""),
+    "latin1",
+  ),
+  crcs: crc32Array(
+    entries.map((entry) => entry.crc),
+    little,
+  ),
+});
+
+export interface KernelModuleFixtureSection {
+  readonly name: string;
+  readonly type?: number;
+  readonly flags?: bigint;
+  readonly body: Buffer;
+}
+
 export interface KernelModuleFixtureOptions {
   readonly bits?: 32 | 64;
   readonly little?: boolean;
@@ -62,6 +96,13 @@ export interface KernelModuleFixtureOptions {
   readonly ksymtab?: Buffer | null;
   readonly initText?: Buffer | null;
   readonly exitText?: Buffer | null;
+  /** Null or undefined omits these optional sections. */
+  readonly ksymtabStrings?: Buffer | null;
+  readonly kcrctab?: Buffer | null;
+  readonly kcrctabGpl?: Buffer | null;
+  readonly versionExtNames?: Buffer | null;
+  readonly versionExtCrcs?: Buffer | null;
+  readonly extraSections?: readonly KernelModuleFixtureSection[];
   /** Null omits the trailer. Undefined appends a consistent PKCS#7 trailer. */
   readonly signature?: Buffer | null;
   /** Extra file-backed sections that share one name-table string; empty by default. */
@@ -98,8 +139,14 @@ export const kernelModuleFixture = (
   ): Buffer | null =>
     value === null ? null : value === undefined ? fallback() : value;
   const bodies: ElfFixtureSection[] = [];
-  const add = (name: string, body: Buffer | null): void => {
-    if (body !== null) bodies.push({ name, type: 1, body });
+  const add = (
+    name: string,
+    body: Buffer | null | undefined,
+    type = 1,
+    flags = 0n,
+  ): void => {
+    if (body !== null && body !== undefined)
+      bodies.push({ name, type, flags: Number(flags), body });
   };
   add(".modinfo", chosen(options.modinfo, defaultModinfo));
   add(
@@ -122,6 +169,13 @@ export const kernelModuleFixture = (
     ".exit.text",
     chosen(options.exitText, () => Buffer.from([0xc3])),
   );
+  add("__ksymtab_strings", options.ksymtabStrings);
+  add("__kcrctab", options.kcrctab);
+  add("__kcrctab_gpl", options.kcrctabGpl);
+  add("__version_ext_names", options.versionExtNames);
+  add("__version_ext_crcs", options.versionExtCrcs);
+  for (const extra of options.extraSections ?? [])
+    add(extra.name, extra.body, extra.type ?? 1, extra.flags ?? 0n);
   const shared = options.sharedNameSections;
   if (shared !== undefined)
     for (let index = 0; index < shared.count; index++)

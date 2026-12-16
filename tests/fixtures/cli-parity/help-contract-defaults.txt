@@ -11,6 +11,7 @@ Arguments:
 
 Options:
   --length <value>                                                                            Requested byte count (default: 256)
+  --detail <complete|summary>                                                                 Omit for complete Evidence when it fits the agent result budget (32768 compact JSON bytes by default, about 11k tokens) and its summary otherwise; complete always delivers everything; summary needs --evidence_output
   --target-format <dos-com|raw-binary|gamecube-dol>                                           Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection
   --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
   --entry-point <string>                                                                      Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)
@@ -18,6 +19,7 @@ Options:
   --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address
   --vector-table-address <string>                                                             Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address
   --provider <value>                                                                          Bind deep analysis to a provider ID or use deterministic auto selection
+  --evidence_output <string>                                                                  Save complete Evidence as a bundle; required for summary delivery. Never overwrites.
 
 Custom Global Options:
   --timings  Write measured command timing to stderr.

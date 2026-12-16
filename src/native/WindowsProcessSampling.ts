@@ -7,6 +7,7 @@ import {
   type AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { isPeFormat, type BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { fixedNativeAllowance } from "../domain/native/nativeDeadlines.js";
@@ -47,7 +48,6 @@ const INITIAL_SELECTION_FIELDS = new Map<string, "pid">([
   ["target-mismatch", "pid"],
 ]);
 
-/** Adapter-owned wire schema for raw `process_sample_snapshot` addon replies. */
 const nativeThreadSchema = z.strictObject({
   tid: z.int().nonnegative(),
   creation_time: z.number().nullable(),
@@ -101,7 +101,6 @@ const nativeResponseSchema = z.discriminatedUnion("ok", [
   }),
 ]);
 
-/** Narrow probe seam so sampling aggregation, cancellation, and failure handling are unit-testable on any host. */
 export type WindowsProcessSampleProbe = (
   request: Readonly<Record<string, unknown>>,
   signal?: AbortSignal,
@@ -174,7 +173,6 @@ const createOutputBudgetError = (
     ),
   );
 
-/** Keep caller cancellation observable through awaited worker cleanup without masking earlier failures. */
 export const finalizeWindowsProcessSampling = (
   result: Result<WindowsProcessSamplingResult, AnalysisError>,
   signal?: AbortSignal,
@@ -186,7 +184,6 @@ export const finalizeWindowsProcessSampling = (
   return result;
 };
 
-/** Sample an already-running Windows PE process read-only over a bounded interval. */
 export const sampleWindowsProcess = async (
   target: BinaryTarget,
   parameters: unknown,
@@ -240,7 +237,6 @@ export const sampleWindowsProcess = async (
   const clock = options.now ?? (() => performance.now());
   const delay = options.sleep ?? waitForAbortableDelay;
   const signal = options.signal;
-  const isAborted = (): boolean => signal?.aborted === true;
   const cancelError = (cause?: unknown) =>
     cancelledBy(OPERATION, signal ?? carriedReason(cause));
   let windowStartedAt = clock();
@@ -390,9 +386,6 @@ export const sampleWindowsProcess = async (
   const runSampling = async (): Promise<
     Result<WindowsProcessSamplingResult, AnalysisError>
   > => {
-    // Sample 0 (always collects initial module inventory when include_modules is true).
-    // Anchor the measurement window to the first observation so initial worker startup
-    // and target SHA-256 verification never consume the sampling duration.
     const initialProbe = await invokeProbe(
       input.include_threads,
       input.include_modules,
@@ -405,11 +398,10 @@ export const sampleWindowsProcess = async (
     });
     if (initialProbe.value.process_exited) exitedDuringSampling = true;
 
-    if (isAborted()) {
+    if (isAborted(signal)) {
       return cancelSample("Sampling was cancelled after the initial snapshot");
     }
 
-    // Subsequent interval samples until duration_ms, max_samples, or observed process exit.
     while (input.duration_ms > 0 && !exitedDuringSampling) {
       if (timedSamples.length >= input.max_samples) {
         const remaining = remainingWindowMs();
@@ -432,7 +424,7 @@ export const sampleWindowsProcess = async (
           cause,
         );
       }
-      if (isAborted()) {
+      if (isAborted(signal)) {
         return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
@@ -468,16 +460,13 @@ export const sampleWindowsProcess = async (
         exitedDuringSampling = true;
         break;
       }
-      if (isAborted()) {
+      if (isAborted(signal)) {
         return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
       }
     }
 
-    // If the loop ended after a non-module sample (e.g., an intermediate probe finished
-    // right after duration_ms elapsed), collect ONLY the final module inventory in a
-    // separate observation without overwriting or discarding any collected interval sample.
     const finalSample = timedSamples[timedSamples.length - 1]!;
     if (
       input.include_modules &&
@@ -486,7 +475,7 @@ export const sampleWindowsProcess = async (
       !finalSample.observation.modules_available &&
       initialProbe.value.modules_available
     ) {
-      if (isAborted()) {
+      if (isAborted(signal)) {
         return cancelSample(
           "Sampling was cancelled before final module delta enumeration",
         );
@@ -516,7 +505,7 @@ export const sampleWindowsProcess = async (
           windows_directory: finalModProbe.value.windows_directory,
           gaps: finalModProbe.value.gaps,
         };
-        if (isAborted()) {
+        if (isAborted(signal)) {
           return cancelSample(
             "Sampling was cancelled after final module delta enumeration",
           );
@@ -536,7 +525,7 @@ export const sampleWindowsProcess = async (
     }
 
     const report = buildReport();
-    return isAborted()
+    return isAborted(signal)
       ? err(cancelError().retainPartialObservation(report))
       : ok(report);
   };

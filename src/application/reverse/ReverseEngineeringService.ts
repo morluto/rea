@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
@@ -140,7 +141,6 @@ const reverseCommandOutputLimitation = (
   source: "default" | "request",
 ): string =>
   `REA stopped collecting output at max_output_bytes=${String(bytes)} bytes (source ${source}) and requested termination of the provider process; captured stdout and stderr are a prefix and command completion is unknown. Narrow or page the provider command, or raise the output_limit control for the next call; no restart is required. Confirm command effects and cleanup before deciding whether it is safe to repeat. Client receive limits are separate.`;
-// Bound simultaneous provider process families independently of output admission.
 const MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS = 8;
 const MAX_ACTIVE_CAPTURE_BYTES =
   MAX_CONCURRENT_REVERSE_ENGINEERING_OPERATIONS *
@@ -149,18 +149,11 @@ const MAX_ACTIVE_CAPTURE_BYTES =
 export interface ReverseEngineeringServiceOptions {
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
   readonly commands: ReverseEngineeringCommandPort;
-  /** Defaults to the host's PATH lookup and owned process execution. */
   readonly processes?: ReverseEngineeringProcesses;
   readonly digest?: typeof digestFile;
   readonly stat?: (path: string) => Promise<Stats>;
 }
 
-/**
- * The process boundary: where a provider command resolves and the owned
- * process primitive that runs it. Both are replaced together, so a faked
- * process never consults the host PATH; fakes run under the service's own
- * output capture, as host commands do.
- */
 export interface ReverseEngineeringProcesses {
   readonly lookup: typeof lookupExecutable;
   readonly runOwned: typeof runOwnedCommand;
@@ -197,7 +190,6 @@ export type ReverseEngineeringServiceRuntimeOptions = Omit<
   "commands" | "environment"
 >;
 
-/** Resolve one command for shared execution and adapter admission decisions. */
 export const resolveRizinCommandRequest = (
   input: unknown,
 ): Result<RizinInput, AnalysisInputError> => {
@@ -214,7 +206,6 @@ export const resolveRizinCommandRequest = (
       );
 };
 
-/** One accepted command, including the controls retained through admission and cleanup. */
 interface ReverseCommandObservation {
   readonly operation: ReverseEngineeringOperation;
   readonly profile: ReverseEngineeringProviderCommand;
@@ -225,7 +216,6 @@ interface ReverseCommandObservation {
   readonly outputBudgetBytes: number;
 }
 
-/** A configured command the host search did not find; nothing was launched. */
 const reverseCommandUnavailable = (
   operation: ReverseEngineeringOperation,
   unavailable: ReverseEngineeringCommandUnavailable,
@@ -259,7 +249,6 @@ const reverseCommandUnavailable = (
   );
 };
 
-/** Shared application workflow for caller-selected local analysis commands. */
 export class ReverseEngineeringService {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #commands: ReverseEngineeringCommandPort;
@@ -272,7 +261,6 @@ export class ReverseEngineeringService {
     RetainedCleanupOwner,
     {
       readonly observation: AnalysisCleanupObservation;
-      /** Confirmed by a later verified stop; retry failures read it. */
       readonly release: AnalysisCleanupRelease;
       readonly retryFailure?: AnalysisError;
     }
@@ -281,7 +269,6 @@ export class ReverseEngineeringService {
     AbortController,
     Promise<Result<Evidence, AnalysisError>>
   >();
-  /** Output capture admitted across active operations. */
   readonly #reservedOutput = new Budget(MAX_ACTIVE_CAPTURE_BYTES);
   #closing = false;
   readonly #closeAttempt = new RetryableClose();
@@ -308,7 +295,6 @@ export class ReverseEngineeringService {
     this.#stat = options.stat ?? statPath;
   }
 
-  /** Ask retained process owners to settle cleanup before admitting more work. */
   async retryCleanup(
     operation = "reverse_engineering_cleanup",
   ): Promise<Result<null, AnalysisError>> {
@@ -343,7 +329,6 @@ export class ReverseEngineeringService {
       );
       if (owners.length === 0) {
         if (failure !== undefined || this.#pendingCleanup.size === 0) break;
-        // Confirmed, then registered again under the same owner identity.
         visited.clear();
         continue;
       }
@@ -358,9 +343,6 @@ export class ReverseEngineeringService {
             reason: errorMessage(cause),
           };
         }
-        // A concurrent retry may have confirmed this owner meanwhile. A verified
-        // stop is authoritative; an incomplete one never resurrects a confirmed
-        // owner from this retry's stale snapshot.
         const current = this.#pendingCleanup.get(owner);
         if (stopped.status === "incomplete") {
           if (current === undefined) continue;
@@ -392,7 +374,6 @@ export class ReverseEngineeringService {
     return failure === undefined ? ok(null) : err(failure);
   }
 
-  /** Retry cleanup for provider process groups retained after an incomplete stop. */
   #outcome(operation: ReverseEngineeringOperation): CommandLaunchOutcome {
     const existing = this.#outcomes.get(operation);
     if (existing !== undefined) return existing;
@@ -401,10 +382,6 @@ export class ReverseEngineeringService {
     return created;
   }
 
-  /**
-   * Record that this dispatch could not run the configured command, unless a
-   * later dispatch has already succeeded or failed.
-   */
   #recordUnavailable(
     operation: ReverseEngineeringOperation,
     dispatch: number,
@@ -423,7 +400,6 @@ export class ReverseEngineeringService {
       };
   }
 
-  /** Current launch failures observed for caller-configured standalone tools. */
   observedLaunchFailures(): CommandProviderLaunchFailures {
     const result: Partial<
       Record<ReverseEngineeringOperation, CommandProviderLaunchFailure>
@@ -442,7 +418,6 @@ export class ReverseEngineeringService {
     return result;
   }
 
-  /** Forget runtime launch outcomes observed for standalone tools. */
   clearObservedFailures(): void {
     this.#outcomes.clear();
   }
@@ -531,7 +506,6 @@ export class ReverseEngineeringService {
       : Promise.resolve(parsed);
   }
 
-  /** Execute owner-validated input after the adapter has admitted its target. */
   executeRizinCommandValidated(
     request: RizinInput,
     options: { readonly signal?: AbortSignal } = {},
@@ -570,8 +544,6 @@ export class ReverseEngineeringService {
           ),
         ),
       );
-    // A command the host search did not find is this dispatch's outcome:
-    // discovery reports it like a launch failure until a later success.
     if (!selection.ok) {
       const refusal = reverseCommandUnavailable(operation, selection.error);
       this.#recordUnavailable(
@@ -603,16 +575,18 @@ export class ReverseEngineeringService {
             },
             {
               retryable: true,
+              measuredExhaustion: true,
               remediationAction: `Wait for active objdump or rizin work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`,
             },
           ),
         ),
       );
     const controller = new AbortController();
+    let subscription: Disposable | undefined;
     const relayAbort = (): void => controller.abort(signal?.reason);
     if (signal instanceof AbortSignal) {
       if (signal.aborted) relayAbort();
-      else signal.addEventListener("abort", relayAbort, { once: true });
+      else subscription = addAbortListener(signal, relayAbort);
     }
     const operationSignal =
       signal === undefined || signal instanceof AbortSignal
@@ -635,7 +609,7 @@ export class ReverseEngineeringService {
           : result,
       )
       .finally(() => {
-        signal?.removeEventListener("abort", relayAbort);
+        subscription?.[Symbol.dispose]();
         this.#activeOperations.delete(controller);
         this.#reservedOutput.refund(outputBudgetBytes);
       });
@@ -747,8 +721,6 @@ export class ReverseEngineeringService {
       outputBudgetBytes,
       hash,
     );
-    // An error before Evidence exists keeps the executable the caller
-    // selected and the target it already resolved and hashed.
     const selection = {
       provider_executable: command,
       ...(absolutePath === undefined || digest === undefined
@@ -848,8 +820,6 @@ export class ReverseEngineeringService {
           : undefined);
       if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
         outputLimitReached = true;
-      // Host capacity and an oversized argument list are classified by the
-      // shared launch owner; a refusal keeps this provider's repair below.
       const launch =
         preparationHostCapacityFailure(ownedCause) ??
         launcherFailureOf(
@@ -999,8 +969,6 @@ export class ReverseEngineeringService {
           });
         else {
           const { provider, remediationAction } = profile.repair;
-          // This provider's repair names the configured executable; the
-          // shared launch owner supplies the errno and syscall facts.
           const unavailable = (
             description: string,
             details: AnalysisErrorOptions,
@@ -1126,9 +1094,6 @@ export class ReverseEngineeringService {
       }
     }
     if (earlyFailure !== undefined) {
-      // Without command output there is no Evidence to carry the selection
-      // and what the lookup, hash and probe observed, so the failure keeps
-      // them.
       earlyFailure.retainDiagnostics(
         identification.observed
           ? {
@@ -1164,8 +1129,6 @@ export class ReverseEngineeringService {
       try {
         digestAfter = await hash(absolutePath);
       } catch (cause) {
-        // Preserve the provider's collected observations if the artifact vanished,
-        // became unreadable or its hash reached the deadline.
         digestAfterTimedOut = commandFailureCode(cause) === "ETIMEDOUT";
       }
     }
@@ -1193,8 +1156,6 @@ export class ReverseEngineeringService {
           : digestAfter !== digest;
     const outputBudgetSource =
       parameters.max_output_bytes === undefined ? "default" : "request";
-    // Only a completed process's diagnostics can establish a refusal; partial
-    // or failed captures keep their unknown completion.
     const rejection =
       completionStatus === "complete" &&
       (failure === undefined ||
@@ -1219,8 +1180,6 @@ export class ReverseEngineeringService {
       ...(rejection === undefined ? {} : { refusal: rejection.refusal }),
     };
     const limitations = [
-      // A pathless command reports no artifact; its provider says what the
-      // response does not establish.
       ...(absolutePath === undefined ? [] : identification.limitations),
       ...(profile.limitations ?? []),
       "A non-zero process exit is preserved as an observed command result.",
@@ -1327,14 +1286,6 @@ export class ReverseEngineeringService {
       : err(failure.retainPartialObservation(evidence));
   }
 
-  /**
-   * Resolve, hash and identify the selected executable, then run that same
-   * path. Every call probes, in its environment and under its deadline: a
-   * launcher keeps its path and digest while the tool it runs can change. A
-   * tool that cannot be identified still runs; only cancellation, the call's
-   * deadline and a probe whose process cleanup remains incomplete stop the
-   * command.
-   */
   async #identifyProvider(
     operation: ReverseEngineeringOperation,
     profile: ReverseEngineeringProviderCommand,
@@ -1345,12 +1296,9 @@ export class ReverseEngineeringService {
     hash: (file: string) => Promise<string>,
   ): Promise<Result<ProviderIdentification, AnalysisError>> {
     const probe = profile.versionProbe;
-    // Without an identifying banner, a probed provider's name is assumed.
     const unidentified = (
       reason: string,
       executable = profile.executable,
-      // What the lookup, hash and probe observed; absent when the lookup
-      // found no executable.
       observed?: Readonly<Record<string, JsonValue>>,
     ): ProviderIdentification => ({
       executable,
@@ -1377,7 +1325,6 @@ export class ReverseEngineeringService {
       { signal, timeoutMs },
     );
     if (lookup.status === "interrupted") {
-      // The path being checked names the PATH location that stalled.
       const diagnostics = {
         phase: "executable_lookup",
         executable_lookup_candidate: lookup.candidate,
@@ -1396,8 +1343,6 @@ export class ReverseEngineeringService {
             }),
       );
     }
-    // The command runs the path the host refused to inspect, so a launch
-    // failure keeps where access must be granted.
     if (lookup.status === "denied")
       return ok(
         unidentified(
@@ -1406,10 +1351,6 @@ export class ReverseEngineeringService {
           { provider_executable_path: lookup.path },
         ),
       );
-    // The command launch reports an executable that cannot be selected. It
-    // runs as the caller spelled it, which can launch where the absolute
-    // spelling of an explicit selection is too long to inspect, and Evidence
-    // or a launch failure keeps where the lookup looked and where it stopped.
     if (lookup.status !== "found") {
       const missing = lookup.status === "missing" ? lookup : undefined;
       const stopped = missing?.stoppedAt;
@@ -1430,7 +1371,6 @@ export class ReverseEngineeringService {
         ...(missing?.selectedPath === undefined
           ? {}
           : { provider_executable_path: missing.selectedPath }),
-        // Where a launch by name fails with EACCES and access must be granted.
         ...(denied === undefined
           ? {}
           : {
@@ -1465,7 +1405,6 @@ export class ReverseEngineeringService {
       sha256 = await hash(lookup.path);
     } catch (cause) {
       const code = commandFailureCode(cause);
-      // A hash that ends the call keeps the path the lookup found.
       const diagnostics = {
         phase: "executable_digest",
         provider_executable_path: lookup.path,
@@ -1478,7 +1417,6 @@ export class ReverseEngineeringService {
             { diagnostics },
           ),
         );
-      // Hashing past the deadline ends the call, as the lookup's deadline does.
       if (code === "ETIMEDOUT")
         return err(
           new AnalysisTimeoutError(operation, timeoutMs, {
@@ -1490,8 +1428,6 @@ export class ReverseEngineeringService {
             ),
           }),
         );
-      // The command still runs the path found, rather than searching PATH
-      // again, where another executable could answer.
       return ok(
         unidentified(
           `the executable could not be read${code === undefined ? "" : ` (${String(code)})`}`,
@@ -1515,14 +1451,8 @@ export class ReverseEngineeringService {
       timeoutMs,
       outputBudgetBytes,
     );
-    // A probe that ends the call keeps the path and digest it ran from.
     if (!outcome.ok) return err(outcome.error.retainDiagnostics(parameters));
     const completed = outcome.value;
-    // A spawned PATH search moves past a file that fails to start this way,
-    // so the command runs as selected and the host decides what runs, keeping
-    // that file as a candidate rather than as what ran. An explicitly selected
-    // path has no later candidate, so the command runs that path and keeps what
-    // the lookup and hash observed.
     if (completed.status === "not-started")
       return ok(
         lookup.selectedPath === undefined
@@ -1576,12 +1506,6 @@ export class ReverseEngineeringService {
     });
   }
 
-  /**
-   * Run one version probe under the call's deadline and cancellation. Its
-   * output stays separate from the command's but runs, before the command,
-   * within the output bytes the call reserved; a failed probe keeps bounded
-   * diagnostics.
-   */
   async #runVersionProbe(
     operation: ReverseEngineeringOperation,
     providerId: string,
@@ -1600,9 +1524,6 @@ export class ReverseEngineeringService {
         timeout: timeoutMs,
         maxBuffer: outputBudgetBytes,
       });
-      // Replacement characters could read as a version, and a banner accepted
-      // beside undecodable stderr would drop the probe's diagnostics, so output
-      // that is not valid UTF-8 on either stream identifies nothing.
       if (
         output.stdoutInvalidUtf8 === true ||
         output.stderrInvalidUtf8 === true
@@ -1611,13 +1532,8 @@ export class ReverseEngineeringService {
           status: "undecodable",
           diagnostics: versionProbeDiagnostics(0, output),
         });
-      // The budget and the record cover the first line as printed; only
-      // identification reads it without surrounding whitespace.
       const line = output.stdout.split(/\r?\n/u, 1)[0] ?? "";
       const banner = utf8HeadExcerpt(line, VERSION_PROBE_TEXT_BYTES);
-      // A cut banner identifies nothing: the cut could fall inside its
-      // version, whether the record's budget or the call's output allowance
-      // cut it. An uncut banner is identified from the line itself.
       const identification =
         banner.truncated || output.outputTruncated === true
           ? undefined
@@ -1642,10 +1558,6 @@ export class ReverseEngineeringService {
       const code = capture?.code ?? commandFailureCode(cause);
       const cleanupOwner =
         cause instanceof OwnedOutputFailure ? cause.cleanupOwner : undefined;
-      // Ownership preparation that failed or stopped ends the call as it would
-      // for the command, and its cleanup joins the same retained scope. Host
-      // capacity is classified by the shared launch owner first, so a transient
-      // EAGAIN, EMFILE, ENFILE or ENOMEM stays a retryable resource constraint.
       const preparation = ownershipPreparationFailure(cause);
       const capacity = preparationHostCapacityFailure(
         cause instanceof OwnedOutputFailure ? cause.cause : cause,
@@ -1701,8 +1613,6 @@ export class ReverseEngineeringService {
             cleanupOwner,
           ),
         );
-      // Incomplete cleanup ends the call; a deadline that also ended the
-      // probe stays the failure, with the cleanup attached, as for the command.
       if (cause instanceof OwnedOutputFailure && cause.cleanup !== undefined)
         return err(
           this.#registerCleanupFailure(
@@ -1720,17 +1630,11 @@ export class ReverseEngineeringService {
             cleanupOwner,
           ),
         );
-      // The file did not start, with an error a native PATH search moves
-      // past, as when a script's interpreter is missing or not executable,
-      // or one at which native searches differ. ETIMEDOUT stays the probe's
-      // deadline, which both runners report with that code.
       if (
         typeof code === "string" &&
         (searchMovesPast(code) || searchesDiffer(code))
       )
         return ok({ status: "not-started", code });
-      // Both runners report the call's deadline as ETIMEDOUT, even when the
-      // stop signal also ended the process.
       return ok({
         status: code === "ETIMEDOUT" ? "timed-out" : "failed",
         diagnostics: versionProbeDiagnostics(code, capture),
@@ -1748,27 +1652,22 @@ export class ReverseEngineeringService {
   }
 }
 
-/** The executable to run and the identity, limitations and provenance it records. */
 interface ProviderIdentification {
   readonly executable: string;
   readonly identity: Evidence["provider"];
   readonly limitations: readonly string[];
   readonly parameters: Readonly<Record<string, JsonValue>>;
-  /** The lookup found the executable; the parameters hold what it, the hash and any probe observed. */
   readonly observed: boolean;
 }
 
-/** One version probe's outcome. */
 type VersionProbeOutcome =
   | {
       readonly status: "read";
       readonly identification: ProviderToolIdentification;
-      /** The first stdout line, trimmed and bounded. */
       readonly banner: string;
       readonly bannerTruncated: boolean;
     }
   | {
-      /** A banner that identified no tool, kept with the probe's diagnostics. */
       readonly status: "unrecognized";
       readonly banner: string;
       readonly bannerTruncated: boolean;
@@ -1778,14 +1677,11 @@ type VersionProbeOutcome =
       readonly status: "failed" | "timed-out" | "undecodable";
       readonly diagnostics: Readonly<Record<string, JsonValue>>;
     }
-  /** The host did not start the file, with an error its PATH search moves past. */
   | { readonly status: "not-started"; readonly code: string };
 
-/** Observations read before the command cannot bind the tool that ran. */
 export const EXECUTABLE_OBSERVATION_TIMING =
   "The executable's SHA-256, and any -v banner, were read before the command launched, so they do not prove the bytes or the version that ran.";
 
-/** Why a probe that read no usable banner leaves the version unknown. */
 export const VERSION_PROBE_FAILURE_REASONS = {
   failed: "did not complete successfully",
   "timed-out": "reached the command deadline",
@@ -1798,11 +1694,8 @@ export const VERSION_PROBE_FAILURE_REASONS = {
   string
 >;
 
-// A banner is one line. This UTF-8 byte budget bounds the recorded banner and
-// each stream of a failed probe's diagnostics, cutting only between code points.
 const VERSION_PROBE_TEXT_BYTES = 2_048;
 
-/** Bounded exit facts and output of a probe that printed no usable banner. */
 const versionProbeDiagnostics = (
   code: string | number | null | undefined,
   output:
@@ -1827,7 +1720,6 @@ const versionProbeDiagnostics = (
     VERSION_PROBE_TEXT_BYTES,
   );
   return {
-    // An exit status of output that was not fully collected is not reported.
     exit_code:
       output?.collectionFailure !== true && typeof code === "number"
         ? code
@@ -1838,8 +1730,6 @@ const versionProbeDiagnostics = (
     stderr: stderr.text,
     output_truncated:
       output?.outputTruncated === true || stdout.truncated || stderr.truncated,
-    // As for the command: output that was not fully collected, or a probe that
-    // was killed, signalled or left no exit code, did not observably complete.
     completion_status:
       output?.collectionFailure !== true &&
       output?.killed !== true &&
@@ -1847,13 +1737,11 @@ const versionProbeDiagnostics = (
       typeof code === "number"
         ? "complete"
         : "unknown",
-    // Invalid UTF-8 is decoded as replacement characters; these mark it.
     stdout_invalid_utf8: output?.stdoutInvalidUtf8 === true,
     stderr_invalid_utf8: output?.stderrInvalidUtf8 === true,
   };
 };
 
-/** What retries an incomplete cleanup: a command's process or a preparation's helper. */
 type RetainedCleanupOwner = Pick<ProviderProcessSupervisor, "stop">;
 
 interface OwnedOutputFailureOptions {
@@ -2035,16 +1923,12 @@ const runtimeControlPreparationError = (
   return windowsNativeSpawnControlError(cause);
 };
 
-/** An owned run that ownership preparation ended, as its owner parsed it. */
 interface OwnershipPreparationFailure {
   readonly inspection: ProcessInspectionFailure;
-  /** What the runner threw. */
   readonly cause: Error;
-  /** The owned primitive's failure under the service's capture. */
   readonly ownedCause: Error;
 }
 
-/** The preparation failure a run ended with, if ownership preparation ended it. */
 const ownershipPreparationFailure = (
   cause: unknown,
 ): OwnershipPreparationFailure | undefined => {
@@ -2057,12 +1941,6 @@ const ownershipPreparationFailure = (
     : { inspection, cause, ownedCause };
 };
 
-/**
- * The failure an ownership preparation leaves when it fails or stops. The
- * command and its version probe share it, so a preparation failure ends the
- * call the same way at either. `code` is the failure code the runner reported;
- * Darwin preparation that a deadline interrupted stays a timeout.
- */
 const ownershipPreparationError = (
   { inspection, cause, ownedCause }: OwnershipPreparationFailure,
   code: string | number | null | undefined,
@@ -2091,8 +1969,6 @@ const ownershipPreparationError = (
             diagnostics: { stage: "ownership_preparation" },
           });
   }
-  // A deadline that interrupted preparation keeps what the helper's compiler
-  // printed, as a failed preparation does.
   if (code === "ETIMEDOUT")
     return new AnalysisTimeoutError(operation, timeoutMs, {
       cause,
@@ -2132,10 +2008,6 @@ const ownershipPreparationError = (
   );
 };
 
-/**
- * The deadline failure names `command_timeout_ms` and binds it as the
- * per-call control; each adapter names the option that sets it.
- */
 const reverseCommandTimeoutGuidance = (provider: string, timeoutMs: number) =>
   nativeDeadlineRecovery({
     timeoutMs,
@@ -2147,37 +2019,22 @@ const reverseCommandTimeoutGuidance = (provider: string, timeoutMs: number) =>
       " It covers target preflight, executable identification and the one-shot command (deadlineExpired); it is not a Ghidra or Hopper startup deadline or a debugger session deadline.",
   });
 
-/**
- * The limitation for a post-run hash that reached the call's deadline, for
- * example at a read or close that a stalled mount holds. The command's output
- * is unaffected; only the artifact comparison is missing.
- */
 export const postRunArtifactDigestDeadline = (
   provider: string,
   timeoutMs: number,
 ): string =>
   `The post-run artifact digest is unknown because hashing the artifact after the provider call reached the ${String(timeoutMs)} ms command_timeout_ms deadline (ETIMEDOUT), for example at a read or close that a stalled mount holds; artifact changes during the command remain unquantified. ${reverseCommandTimeoutGuidance(provider, timeoutMs).remediationAction}`;
 
-/** The limitation for a post-run hash that read the artifact and failed. */
 export const POST_RUN_ARTIFACT_UNREADABLE =
   "The post-run artifact digest is unknown because the artifact could not be read after the provider call.";
 
-/** Optional bounds and file access for one hash. */
 export interface FileDigestBounds {
   readonly signal?: AbortSignal | undefined;
-  /** Milliseconds for the whole hash. */
   readonly timeoutMs?: number | undefined;
   readonly stat?: (path: string) => Promise<Stats>;
   readonly open?: (path: string) => ReturnType<typeof createReadStream>;
 }
 
-/**
- * Hash a regular file within one deadline. The hash completes once its stream
- * has closed, so a close that a stalled mount holds reaches the deadline as a
- * stalled open or read does. Destroying a stream cancels none of these, so a
- * hash that stops waiting destroys its stream, whose close keeps running until
- * the mount answers.
- */
 export const digestFile = async (
   path: string,
   bounds: FileDigestBounds = {},
@@ -2205,7 +2062,6 @@ export const digestFile = async (
   }
 };
 
-/** The SHA-256 of a stream, once it has closed after its end. */
 const readDigest = (
   stream: ReturnType<typeof createReadStream>,
 ): Promise<string> =>
@@ -2228,7 +2084,6 @@ const readDigest = (
     });
   });
 
-/** The value of one hash step, or the error its failure or interruption reports. */
 const digestStep = <Value>(
   outcome: FileStepOutcome<Value>,
   signal: AbortSignal | undefined,
@@ -2256,11 +2111,6 @@ const PHYSICAL_FAILURE_CODES = new Set([
   "ERR_PROVIDER_LAUNCH",
 ]);
 
-/**
- * A late abort does not replace a recognized physical failure. Other rejections
- * observed while the caller signal is aborted remain cancellation; a bare
- * `ABORT_ERR` without the caller's abort is not.
- */
 const preflightCancelled = (
   signal: AbortSignal | undefined,
   cause: unknown,

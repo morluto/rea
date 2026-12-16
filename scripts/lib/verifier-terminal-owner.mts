@@ -14,7 +14,7 @@ import {
 } from "../../src/process/ProcessOwnershipObservation.js";
 import { PROCESS_CLEANUP_VERIFICATION_GRACE_MS } from "../../src/process/ProcessLifecycle.js";
 import { ProviderStartupDeadline } from "../../src/process/ProviderDeadline.js";
-import { processCaptureOwnershipUnavailableReason } from "../../src/process/capture/ProcessCaptureCapability.js";
+import { processCaptureHostRefusal } from "../../src/process/capture/ProcessCaptureCapability.js";
 import { retainOwnedCommandCleanup } from "../../src/providers/OwnedCommandCleanup.js";
 import type {
   VerifierCleanupOwner,
@@ -384,9 +384,7 @@ export async function runOwnedVerifierTerminal(
   options: VerifierTerminalOptions,
   dependencies: VerifierTerminalDependencies = {},
 ): Promise<VerifierTerminalResult> {
-  const unavailable = processCaptureOwnershipUnavailableReason(
-    process.platform,
-  );
+  const unavailable = processCaptureHostRefusal(process.platform)?.reason;
   if (unavailable !== undefined)
     throw new VerifierTerminalFailure("unsupported_platform", "", unavailable);
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)

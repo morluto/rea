@@ -94,10 +94,8 @@ describe("served writes modelled on later reads", () => {
       "Rui Castellanos",
     ]);
     expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
-    // The read finds only what a served delete kept: a reset starts again without it.
     contacts.store.reset();
     expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: false });
-    // A removal that keeps nothing, as a delete of a type that hard-deletes is, leaves no read.
     contacts.store.removeAll(contacts.store.startedWith("/api/contacts"));
     expect(contacts.refusal("get_contacts_by_id", { id: "1" })).toMatchObject({
       code: "invalid_request",

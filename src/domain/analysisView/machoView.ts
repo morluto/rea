@@ -1,4 +1,9 @@
 import { completeSummaryView } from "./analysisViewBase.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
@@ -25,7 +30,6 @@ const MACHO_COLLECTIONS = [
 ] as const;
 type MachoCollection = (typeof MACHO_COLLECTIONS)[number];
 
-/** Original inspect_macho rows; offsets count rows in the retained collection. */
 export const machoViewRequestSchema = z.strictObject({
   kind: z.literal("macho"),
   facet: z.enum([...MACHO_COLLECTIONS, "provenance"]),
@@ -34,11 +38,9 @@ export const machoViewRequestSchema = z.strictObject({
 });
 
 const { shape } = inspectMachoSchema;
-/** Preserve the existing exact page rows using the producer's fields and defaults. */
 const exactRows = <Shape extends z.ZodRawShape>(
   rows: z.ZodArray<z.ZodObject<Shape>>,
 ) => z.array(z.strictObject(rows.element.shape));
-/** Each facet's exact rows, owned by the complete producer contract. */
 export const machoViewRows = {
   entrypoints: exactRows(shape.entrypoints.shape.items),
   architectures: exactRows(shape.architectures.shape.items),
@@ -59,7 +61,6 @@ type MachoPageSelection = {
   };
 }[keyof typeof machoViewRows];
 
-/** The producer's own coverage of the paged collection, not of this page. */
 export const machoViewContextSchema = z.strictObject({
   source_total: z.int().nonnegative().nullable(),
   source_exhaustive: z.boolean(),
@@ -71,7 +72,6 @@ const collectionCountSchema = z.strictObject({
   exhaustive: z.boolean(),
 });
 
-/** Slice identity and per-collection counts without the collections themselves. */
 export const machoSummarySchema = z.strictObject({
   bundle_provenance: shape.bundle_provenance,
   format: shape.format,
@@ -92,7 +92,6 @@ export const machoSummarySchema = z.strictObject({
 
 type MachoReport = z.output<typeof inspectMachoSchema>;
 
-/** Counts replace rows; every collection caveat stays in the limitations. */
 const summarizeMacho = (
   report: MachoReport,
   parentLimitations: readonly string[],
@@ -132,7 +131,6 @@ const summarizeMacho = (
   };
 };
 
-/** Project retained inspect_macho Evidence without rerunning native tools. */
 export const projectMachoView = createReportProjector(
   inspectMachoSchema,
   ["summary", "macho"],
@@ -203,13 +201,28 @@ export const projectMachoView = createReportProjector(
       source_total: source.total,
       source_exhaustive: source.exhaustive,
     };
-    const item = source.items.slice(view.offset, view.offset + view.limit);
-    // The selected facet and its rows come from the same retained collection.
+    type RetainedRow = (typeof source.items)[number];
+    const { rows: item, total } =
+      selectByteBoundedViewRowsWithSingleRowFallback<RetainedRow, RetainedRow>(
+        source.items,
+        view,
+        { matches: undefined, project: (row) => row },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `Mach-O ${view.facet}`,
+          envelope: {
+            ...common,
+            view,
+            item: [],
+            coverage: PLACEHOLDER_COVERAGE,
+          } as JsonValue,
+        },
+      );
     const selection = { view: { ...view }, item } as MachoPageSelection;
     return ok({
       ...common,
       ...selection,
-      coverage: pageViewCoverage(view.offset, item.length, source.items.length),
+      coverage: pageViewCoverage(view.offset, item.length, total),
     });
   },
 );

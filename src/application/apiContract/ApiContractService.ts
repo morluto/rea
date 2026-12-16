@@ -105,7 +105,6 @@ const importDocument = async (
   );
 };
 
-/** Shared CLI/MCP entrypoint; format owners read selected files without network or execution. */
 export const inspectApiContractEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,

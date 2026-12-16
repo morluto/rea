@@ -59,7 +59,6 @@ import { ownCliProcessResource } from "./cliResources.js";
 
 let retainedResources: ArtifactResourceScope | undefined;
 
-/** Close the exact registration cleanup owners, retaining failures for retry. */
 export const closeCliMcpRegistrationResources = async (): Promise<void> => {
   const resources = retainedResources;
   if (resources === undefined) return;
@@ -92,7 +91,6 @@ interface RegistrationPresentation {
   fail(): void;
 }
 
-/** Route only the named REA registration operation; other builtin commands keep their owners. */
 export const serveMcpRegistration = (
   global: CliGlobalArguments,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -126,7 +124,6 @@ export const serveMcpRegistration = (
   })();
 };
 
-/** Bind one invocation's rendering, explicit redaction and exit behavior. */
 const createRegistrationPresentation = (
   global: CliGlobalArguments,
   options: ServeOptions,
@@ -202,7 +199,6 @@ const createRegistrationPresentation = (
   };
 };
 
-/** Discovery never resolves configuration locations or acquires resource owners. */
 const serveRegistrationDiscovery = async (
   flags: ReadonlySet<string>,
   presentation: RegistrationPresentation,

@@ -6,7 +6,6 @@ import {
   type RiscvTrapSlot,
 } from "./firmwareVectorTable.js";
 
-/** Interrupt `mcause` codes of the RISC-V Privileged Architecture (mcause table, Interrupt = 1). */
 const RISCV_STANDARD_INTERRUPTS: Readonly<Record<number, string>> = {
   1: "SupervisorSoftwareInterrupt",
   3: "MachineSoftwareInterrupt",
@@ -16,7 +15,6 @@ const RISCV_STANDARD_INTERRUPTS: Readonly<Record<number, string>> = {
   11: "MachineExternalInterrupt",
 };
 
-/** Causes 16 and up are designated for platform use. */
 const RISCV_LOCAL_INTERRUPT_CAUSE_BASE = 16;
 
 const signExtend = (value: number, bits: number): number => {
@@ -99,7 +97,6 @@ const decodeRiscvSlotInstruction = (
     ) {
       const hi20 = word & 0xfffff000;
       const lo12 = signExtend(word2 >>> 20, 12);
-      // RISC-V JALR clears bit 0 of (rs1 + sext(imm12)).
       const target = ((slotAddress + hi20 + lo12) & ~1) >>> 0;
       return {
         encoding: "auipc_jalr",

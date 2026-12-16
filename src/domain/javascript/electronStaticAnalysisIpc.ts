@@ -30,7 +30,6 @@ import type {
   JavaScriptFindingContext,
 } from "./javascriptStaticAnalysisState.js";
 
-/** Inspect Electron IPC operations and validation candidates. */
 export const inspectElectronIpcNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
@@ -47,11 +46,20 @@ const inspectIpcCall = (
   context: JavaScriptFindingContext,
 ): void => {
   const scoped = scopedIpcDescriptor(node, context);
-  const descriptor =
+  const direct =
     scoped?.descriptor ??
     ipcDescriptor(electronCalleePath(node.callee, context));
+  const bound =
+    direct === undefined
+      ? context.electronBoundCallable?.(node.callee)
+      : undefined;
+  const descriptor = direct ?? ipcDescriptor(bound?.path);
   if (descriptor === undefined) return;
-  const channelNode = argumentNode(node.arguments[0]);
+  const arguments_ =
+    bound === undefined
+      ? node.arguments
+      : [...bound.arguments, ...node.arguments];
+  const channelNode = argumentNode(arguments_[0]);
   const literal = electronStaticValue(context.source, channelNode);
   const channel =
     literal.status === "literal" && typeof literal.value === "string"
@@ -68,7 +76,7 @@ const inspectIpcCall = (
     context.accumulator.pendingIpcChannels.set(node.start, channelNode);
   const handlerNode =
     descriptor.mode === "listen" || descriptor.mode === "handle"
-      ? argumentNode(node.arguments[1])
+      ? argumentNode(arguments_[1])
       : undefined;
   const findingState =
     descriptor.mode === "send"
@@ -120,11 +128,6 @@ const inspectIpcCall = (
   });
 };
 
-/**
- * Resolve lexical values for direct sites left to the syntax pass. Wrapper
- * reconciliation owns replacements, guarded channels and per-invocation
- * registrations, so a known channel never absorbs one of those registrations.
- */
 export const finishElectronIpcChannels = (
   accumulator: JavaScriptAnalysisAccumulator,
   state: JavaScriptSemanticAnalysisState,

@@ -133,13 +133,11 @@ it.each([
       evidenceOwner: owner,
     });
     if (mode === "reused") {
-      // A replacement process cannot inherit the original child's history.
       expect(result.cleaned).toBe(true);
       expect(owner.candidates).not.toContainEqual(
         expect.objectContaining({ pid: child.pid }),
       );
     } else {
-      // The original child stays live even though its parent has exited.
       expect(result.cleaned).toBe(false);
       expect(owner.candidates).toContainEqual(
         expect.objectContaining({

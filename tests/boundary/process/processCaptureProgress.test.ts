@@ -193,8 +193,6 @@ const assertRateBound = (
   intermediateCount: number,
   elapsedMs: number,
 ): void => {
-  // Pipe/transport buffering can deliver correctly spaced sends together.
-  // Exact send spacing belongs to the reporter's controlled-clock test.
   expect(intermediateCount).toBeGreaterThan(1);
   expect(intermediateCount).toBeLessThanOrEqual(
     Math.floor(elapsedMs / PROGRESS_INTERVAL_MS) + 1,
@@ -263,7 +261,6 @@ itWithCaptureCapability(
     expect(Math.max(...elapsed) - Math.min(...elapsed)).toBeGreaterThanOrEqual(
       1_000,
     );
-    // Frames count retained PTY chunks; child writes may be split or coalesced.
     for (const [index, update] of running.entries()) {
       expect(update.details.frames).toBeLessThanOrEqual(recorded.frames.length);
       const previous = running[index - 1];
@@ -313,8 +310,6 @@ itWithCaptureCapability(
         TMPDIR: missingTempRoot,
         TMP: missingTempRoot,
         TEMP: missingTempRoot,
-        // Select caller-owned compilation so a shared Darwin helper cannot
-        // bypass the preparation failure this case exercises.
         REA_DARWIN_MODULE_CACHE_PATH: join(missingTempRoot, "modules"),
       },
     });
@@ -327,8 +322,6 @@ itWithCaptureCapability(
       code: "process_capture_failed",
       details: { execution_failure: expect.stringContaining(missingTempRoot) },
     });
-    // Inspector preparation or temporary-root allocation failed before any
-    // capture resources were acquired, so no capture cleanup is required.
     expect(capture.lines.at(-1)?.update).toMatchObject({
       phase: "cleanup",
       terminal: true,
@@ -576,7 +569,6 @@ itWithCaptureCapability(
     );
 
     const cancelling = await connectProgressClient(true);
-    // Prepare the SDK's full output-schema cache before timing capture control.
     await callOk(cancelling.client, "binary_session");
     const controller = new AbortController();
     const stall = setTimeout(() => controller.abort(), 5_000);
@@ -618,8 +610,6 @@ itWithCaptureCapability(
       controller.abort();
       await completion;
     }
-    // Cancellation ends the client wait before the server releases its tree.
-    // Bound the notification wait so a missing cleanup event reaches teardown.
     const cleanupMessage = () =>
       cancelling.notifications
         .map((note) => note.params.message)

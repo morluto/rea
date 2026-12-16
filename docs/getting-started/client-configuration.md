@@ -22,14 +22,8 @@ directories or `XDG_RUNTIME_DIR`, including through another symlink.
 This preserves durable manager aliases across
 version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
-runs through a package runner: the registration uses the selected cache entry
-and runtime, and clearing either makes startup fail without resolving another
-package from the client's project. Setup refreshes a registration of another
-installed `rea-agents` package. If npm removes the `_npx` cache entry setup
-saved, doctor reports that launcher as owned but stale and
-`npx rea-agents@latest setup` repairs it; other missing or unidentified
-launchers remain untouched. See
-[installation and recovery](installation.md#package-runners-and-global-installation).
+runs through a package runner. If the registered copy stops working, follow the
+[steps to repair a stale registration](installation.md#repair-a-stale-package-runner-registration).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
 the registration can follow the manager's REA installation across upgrades.
@@ -370,22 +364,41 @@ in the file the installed app reads:
   private copy when it exists. Before the package has saved one, they use the
   `%APPDATA%` file it still reads; with neither file, setup creates the
   private copy.
-- If `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` exists, setup, doctor
-  and uninstall report an unresolved location. Migrated MSIX installations
-  have been observed reading `claude_desktop_config.json` in this directory.
-  Quit Claude Desktop and verify its active configuration before registering
-  manually. See [#8968](https://github.com/morluto/rea/issues/8968).
-- If `%LOCALAPPDATA%\Packages` holds a `Claude_<publisher ID>` package from
-  another publisher, an `AnthropicPBC.Claude_<publisher ID>` package, or cannot
-  be read, REA cannot establish which file Claude
-  Desktop reads. Setup, doctor and uninstall report that instead of falling
-  back to `%APPDATA%`. Doctor then reports `claude_desktop` as invalid, and
-  uninstall stops before removing anything for any client.
-  The reported `AnthropicPBC.Claude_fnn82j28hfe8t` build can use the `Claude-3p`
-  deployment directory. REA recognizes that package as an unresolved location;
-  it does not assume that it reads the legacy AppData file or automatically
-  register in `Claude-3p`. See [#4432](https://github.com/morluto/rea/issues/4432)
-  for the reported build and manual registration evidence.
+- Current builds of that package and of the Microsoft Store package
+  (package family `AnthropicPBC.Claude_fnn82j28hfe8t`) move their data to
+  `%LOCALAPPDATA%\Claude-Data\<package family in lowercase>`, such as
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc`, and read
+  `claude_desktop_config.json` there
+  ([#8968](https://github.com/morluto/rea/issues/8968)). Once that folder
+  exists, setup and doctor use that file and no longer create or read the
+  package-private copy; uninstall removes REA's entry from it and from the
+  package-private and `%APPDATA%` files that older setups wrote. Setup, doctor
+  and uninstall report an unresolved location instead when
+  `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` also exists (a
+  third-party deployment; an empty `Claude-3p` folder, which the Store package
+  creates either way, does not count), or when neither package is installed
+  for your Windows account but a known `Claude-Data` folder remains.
+- Which file the Store package reads before it moves its data has not been
+  observed; it has been reported using the `Claude-3p` deployment directory
+  ([#4432](https://github.com/morluto/rea/issues/4432)). REA reports an
+  unresolved location until
+  `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t` exists. If
+  Claude Desktop has never been started, start it once, quit it fully, then
+  rerun setup.
+- If both packages are installed, or `%LOCALAPPDATA%\Packages` holds another
+  `Claude_<publisher ID>` or `AnthropicPBC.Claude_<publisher ID>` package, or
+  cannot be read, REA cannot establish which file Claude Desktop reads. Setup,
+  doctor and uninstall report that instead of falling back to `%APPDATA%`.
+  Doctor then reports `claude_desktop` as invalid, and uninstall stops before
+  removing anything for any client.
+
+The Store package's identity, its `Claude-Data` folder and that folder's
+exclusion from write virtualization were observed on Windows 11 with Store
+build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
+`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
+Claude Desktop configuration holding one. REA resolved that file both inside
+the app, where it reported the redirected view, and with read-only `doctor`.
+Setup and uninstall against the real Store app are unverified.
 
 Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
@@ -422,8 +435,8 @@ ordinary terminal and retry the registration there.
 Uninstall removes REA's entry from both the private copy and the `%APPDATA%`
 file, including registrations that earlier releases wrote to `%APPDATA%`.
 
-REA recognizes only the MSIX package. A non-MSIX Claude Desktop installed
-beside it, which would read the `%APPDATA%` file, is not detected.
+REA recognizes only the MSIX packages. A non-MSIX Claude Desktop installed
+beside them, which would read the `%APPDATA%` file, is not detected.
 
 The package identity, both file locations, the redirected view, and these
 setup and doctor results were observed on Windows 11 with the MSIX build
@@ -433,6 +446,20 @@ the app quit wrote the package-private copy; after the app restarted, the
 entry was still present, doctor reported it aligned, and Claude Desktop's MCP
 log showed REA starting and answering `tools/list`. Uninstall against the real
 app is unverified.
+
+On macOS, Claude Desktop starts MCP servers through
+`Claude.app/Contents/Helpers/disclaimer`, which disclaims TCC responsibility.
+macOS then attributes Hopper's Apple Events to REA's runtime (`node` or `bun`)
+instead of Claude Desktop and denies them without prompting, although Claude
+Desktop itself has the Apple Events entitlement. Hopper-backed analysis from
+this registration therefore fails; static and non-Hopper operations still work.
+When a Hopper launcher is configured or detected, or the registration records
+`HOPPER_LAUNCHER_PATH`, doctor reports a non-blocking
+`registration_apple_events:claude_desktop` advisory. For Hopper work in Claude
+Code, run `npx rea-agents@latest setup --client claude_code`. You can ask an
+agent with terminal access to run it and show you the setup plan before you
+approve it. This was observed on macOS 26.6.2 with Claude Desktop
+5.11492.5; see [#11597](https://github.com/morluto/rea/issues/11597).
 
 ## Claude Code
 
@@ -554,6 +581,32 @@ every other server. Local models often have small context windows; the default
 compact input schemas keep each advertised tool within a bounded size. LM Studio 0.4.26 on macOS loaded
 this registration, and a local model called an REA tool through it. Linux and
 Windows remain unverified.
+
+## Muse Code
+
+For Muse Code, setup writes `mcpServers.rea` into
+`$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
+`~/.config/muse/settings.json`. Muse Code documents only that location, so setup
+does not look for a second one. The entry setup writes is
+`{"type":"stdio","command":"rea","args":["mcp"]}`. Existing rows can also
+select stdio through `command` alone or the legacy `transport:"stdio"`
+selector. A row with both selectors, or with both `command` and `url`, is
+ambiguous and is not reported as aligned. Rewriting a legacy stdio row uses
+the canonical `type` selector while preserving its environment and policy.
+
+Muse Code requires `schema_version: 1` in `settings.json`. Setup supplies it
+when absent and refuses an unsupported existing version before writing.
+The reader requires strict JSON: comments, trailing commas, and a byte
+order mark are reported instead of rewritten.
+
+A document already using the legacy `mcp_servers` table keeps that table.
+Setup refuses documents containing both tables because Muse disables MCP
+for that configuration. `rea uninstall` can still remove an owned REA row
+from either table while preserving unrelated rows and settings, including
+an unsupported version.
+
+These rules follow the [upstream MCP configuration guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/extend/mcp-servers/).
+A native Muse Code session and trusted project overlay behavior remain unverified.
 
 ## Pi
 
@@ -1001,9 +1054,12 @@ registration policy.
 
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
-owned with a stale state, so setup can migrate it to the selected installation.
-Foreign or unresolved launchers remain unchanged. Verify the launcher before
-renaming or removing that entry; doctor's remediation names the file and entry.
+owned with a stale state, so setup can migrate it to the selected installation;
+setup backs the settings file up before replacing the entry. Foreign or
+unresolved launchers remain unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, verify the launcher, then rename or remove the entry and rerun
+setup; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -1376,6 +1432,22 @@ listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
 
+### If a new chat hits its token limit after adding REA
+
+If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
+set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
+above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
+catalog. DSH uses short tool summaries and loads the definitions when an
+agent needs them. Fully restart DSH, start a new chat, and ask your agent
+to use one REA tool.
+
+If your DSH version does not support that option, run
+`npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
+or ask your agent to run it for you. Review the setup plan before applying
+it, then fully restart DSH. This smaller catalog is suitable for testing
+session tools. Use the tool families your task needs, such as `artifact`
+for file identification.
+
 REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
 that a compatible client or gateway can use to group definitions. Those labels
 do not establish support for loading tools during an active task.
@@ -1594,8 +1666,9 @@ policy.
 
 Use `rea config --set NAME=VALUE` to save a provider path in
 `${XDG_CONFIG_HOME:-~/.config}/rea/rea.json`. `rea config --get NAME --json`
-shows the value and its source. For Hopper on macOS and Linux, it reports
-the launcher path the provider would try when no value is set.
+shows the value and its source. A missing value has source `none`. For Hopper
+on macOS and Linux, it reports the launcher path the provider would try when
+no value is set.
 `rea config --unset NAME` removes the saved value. Environment variables override the file, and absent settings
 use provider discovery. When setup relies on saved defaults from a non-default
 `XDG_CONFIG_HOME`, it records that directory only if the client registration

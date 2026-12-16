@@ -18,11 +18,6 @@ import type {
 } from "../../domain/targetFormats.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 
-/**
- * One admitted target per format. A format added to `BinaryTarget` fails
- * compilation here until it has a fixture, and the cases below then require
- * every vocabulary that persists or projects targets to accept it.
- */
 type TargetFixtures = {
   readonly [Format in TargetFormat]: BinaryTarget & {
     readonly format: Format;
@@ -140,8 +135,10 @@ const TARGETS: TargetFixtures = {
   "android-sparse-image": { ...archive, format: "android-sparse-image" },
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
+  romfs: { ...archive, format: "romfs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
+  "amiga-hunk": { ...archive, format: "amiga-hunk" },
   bflt: { ...archive, format: "bflt" },
   dmg: { ...archive, format: "dmg" },
   pkg: { ...archive, format: "pkg" },
@@ -174,6 +171,7 @@ const TARGETS: TargetFixtures = {
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },
+  "hermes-bytecode": { ...artifact, format: "hermes-bytecode" },
 };
 
 const provider = { id: "fixture", name: "Fixture", version: "1" } as const;
@@ -225,8 +223,6 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // ESP flash dumps and ESP8266 images are the caller-selected formats
-      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
         kind:

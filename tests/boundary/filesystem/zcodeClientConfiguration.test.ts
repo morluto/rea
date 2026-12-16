@@ -22,10 +22,6 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
-/**
- * The registration command setup writes on the host running the tests. Windows
- * wraps it in `cmd.exe /d /c`, so the expected entry follows the host too.
- */
 const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
@@ -226,7 +222,6 @@ describe("ZCode .agents fallback preservation", () => {
         if (JSON.parse(original).ui !== undefined)
           expect(parsed.ui).toEqual({ theme: "dark" });
       }
-      // The fallback file stays in place; ZCode ignores it from now on.
       expect(
         JSON.parse(await readFile(fallbackPath(home), "utf8")).mcpServers.other,
       ).toEqual({ command: "other-server", env: { TOKEN: "x" } });
@@ -300,7 +295,6 @@ describe("ZCode fallback uninstall", () => {
       await writeFile(fallbackPath(home), original);
       const result = await runUninstall(false, systemUninstallHost(home));
       expect(result.status).toBe("complete");
-      // The shared file is removed once and both of its clients report that.
       expect(result.items).toContainEqual(
         expect.objectContaining({ name: "freebuff", status: "removed" }),
       );
@@ -514,6 +508,15 @@ describe("ZCode fallback admission", () => {
 });
 
 describe("ZCode disabled registrations", () => {
+  const zcodeClientWithFallback = async (contents: string) => {
+    const { home, client } = await zcodeClient();
+    const fallback = client.zcodeFallbackPath;
+    if (fallback === undefined) throw new Error("missing ZCode fallback path");
+    await mkdir(join(home, ".agents"), { recursive: true });
+    await writeFile(fallback, contents);
+    return { home, client, fallback };
+  };
+
   it("reports enable: false as stale and repairs it on setup", async () => {
     const { home, client } = await zcodeClient();
     await writeFile(
@@ -534,8 +537,6 @@ describe("ZCode disabled registrations", () => {
         2,
       ),
     );
-    // Native ZCode storage has a single reader, so setup drops the flag
-    // and is the working repair; doctor must keep recommending it.
     expect(await readZcodeStatus(home)).toMatchObject({
       state: "stale",
       remediation: expect.stringContaining("rea setup"),
@@ -552,12 +553,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports the effective same-scope fallback registration and source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1) },
@@ -573,11 +569,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports a selected fallback parse failure as invalid at its source path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(fallback, "{ malformed");
+    const { home, fallback } = await zcodeClientWithFallback("{ malformed");
 
     expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
@@ -586,12 +578,7 @@ describe("ZCode disabled registrations", () => {
   });
 
   it("reports disabled fallback registrations as stale at the fallback path", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, fallback } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: command[0], args: command.slice(1), enable: false },
@@ -603,19 +590,12 @@ describe("ZCode disabled registrations", () => {
       config_path: fallback,
       command,
       state: "stale",
-      // The fallback view of shared storage is preserved by setup, so its
-      // disable is the manual conflict rather than a setup repair.
       manual_conflict: "shared_disabled_activation",
     });
   });
 
   it("prefers a nonempty native server table over the fallback", async () => {
-    const { home, client } = await zcodeClient();
-    const fallback = client.zcodeFallbackPath;
-    if (fallback === undefined) throw new Error("missing ZCode fallback path");
-    await mkdir(join(home, ".agents"), { recursive: true });
-    await writeFile(
-      fallback,
+    const { home, client } = await zcodeClientWithFallback(
       JSON.stringify({
         mcpServers: {
           rea: { command: "fallback-command", args: ["mcp"] },

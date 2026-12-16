@@ -33,7 +33,7 @@ import {
 } from "../../domain/managed/managedMetadataHeaps.js";
 import {
   MANAGED_CODED_INDEXES,
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
 } from "../../domain/managed/managedMetadataLayout.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import {
@@ -190,10 +190,10 @@ const recover = (
       "The file is not a managed assembly with a CLI header",
       { field: "cli-header" },
     );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-    pe.cli.metadata.size,
+    pe,
+    pe.cli.metadata,
     input.max_metadata_representation_bytes,
   );
   const budget = managedDecodeBudget(layout);
@@ -245,21 +245,24 @@ const recover = (
     budget.reserve(ROW_BYTES + rowText, null);
   };
 
-  // Enums: TypeDefs that extend System.Enum, with their constant members.
+  // Enums: TypeDefs that extend System.Enum, with their constant members. A
+  // core library defines System.Enum itself, so its enums extend a TypeDef.
   const typeNames = new Map<number, string>();
   const enumRows = new Map<number, ManagedFeatureEnum>();
   const enumTokens = new Set<string>();
   for (const { row, type } of parsedTypes.types) {
     typeNames.set(row, nameOf(TYPE_DEF_TABLE, row) ?? type.full_name);
     const base = type.extends_token;
-    if (
-      base === null ||
-      Number.parseInt(base.slice(2, 4), 16) !== TYPE_REF_TABLE
-    )
-      continue;
-    const reference = references(Number.parseInt(base.slice(4), 16));
-    if (reference?.namespace !== "System" || reference.name !== "Enum")
-      continue;
+    if (base === null) continue;
+    const baseTable = Number.parseInt(base.slice(2, 4), 16);
+    const baseRow = Number.parseInt(base.slice(4), 16);
+    const named =
+      baseTable === TYPE_REF_TABLE
+        ? references(baseRow)
+        : baseTable === TYPE_DEF_TABLE
+          ? ranges[baseRow - 1]
+          : undefined;
+    if (named?.namespace !== "System" || named.name !== "Enum") continue;
     enumTokens.add(type.token);
   }
   const fields = parseFields(bytes, layout, ranges, memberLists, {

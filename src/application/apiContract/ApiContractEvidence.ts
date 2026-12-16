@@ -7,7 +7,6 @@ import {
 import type { InspectApiContractInput } from "../../domain/apiContract/apiContractQuery.js";
 import type { GraphqlContract } from "../../domain/apiContract/graphqlContract.js";
 
-/** Bind the selected API documents to the retained report and its ordered locations. */
 export const apiContractEvidence = (
   input: InspectApiContractInput,
   report: ApiContract | GraphqlContract,

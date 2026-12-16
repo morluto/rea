@@ -27,11 +27,47 @@ const ROAMING_ENTRY_LIMIT = 1024;
 const PROBES_PER_DIRECTORY = 2;
 
 /**
- * Claude Desktop's MSIX package family: package name `Claude` and the
- * publisher ID Windows derives from `CN="Anthropic, PBC", O="Anthropic, PBC",
- * L=San Francisco, S=California, C=US, …`.
+ * Claude Desktop's MSIX package families. Each one moves its data out of
+ * package storage into `%LOCALAPPDATA%\Claude-Data\<family in lowercase>`,
+ * which its manifest excludes from write virtualization, and then reads the
+ * configuration there. Only the direct download's layout before that move has
+ * been observed (`readsPackageStorage`).
  */
-const CLAUDE_DESKTOP_PACKAGE_FAMILY = "Claude_pzs8sxrjxfjjc";
+const CLAUDE_DESKTOP_PACKAGES = [
+  {
+    /**
+     * The direct download: package name `Claude` and the publisher ID Windows
+     * derives from `CN="Anthropic, PBC", O="Anthropic, PBC", L=San Francisco,
+     * S=California, C=US, …`.
+     */
+    family: "Claude_pzs8sxrjxfjjc",
+    readsPackageStorage: true,
+  },
+  {
+    /**
+     * The Microsoft Store package: package name `AnthropicPBC.Claude` and the
+     * Store publisher `CN=0ED83B57-1FA9-465C-98F8-41F190D0DF7F` (version
+     * 18.19841.1.0, checked on 2026-12-09). Before moving its data it has
+     * been reported reading the third-party deployment's `Claude-3p`
+     * configuration instead (#4432).
+     */
+    family: "AnthropicPBC.Claude_fnn82j28hfe8t",
+    readsPackageStorage: false,
+  },
+] as const;
+
+type ClaudeDesktopPackage = (typeof CLAUDE_DESKTOP_PACKAGES)[number];
+
+const claudeDesktopPackage = (
+  family: string,
+): ClaudeDesktopPackage | undefined =>
+  CLAUDE_DESKTOP_PACKAGES.find(
+    (known) => known.family.toLowerCase() === family.toLowerCase(),
+  );
+
+/** Where a package keeps its data once it has moved it out of package storage. */
+const dataDirectory = (local: string, known: ClaudeDesktopPackage): string =>
+  join(local, "Claude-Data", known.family.toLowerCase());
 
 /** Observed Claude package names plus Windows' 13-character publisher ID. */
 const CLAUDE_PACKAGE_FAMILY =
@@ -87,10 +123,13 @@ const systemFileSystem: ClaudeDesktopLocationFileSystem = {
 
 /**
  * Resolve the `claude_desktop_config.json` that Windows Claude Desktop reads.
- * Without its MSIX package storage, that is the AppData file. With it, the
- * package reads its private copy when one exists and the AppData file
- * otherwise; a new registration goes to the private copy. Other Claude
- * package identities and deployments leave the reader unknown.
+ * Without its MSIX package storage, that is the AppData file. A package that
+ * has moved its data to `Claude-Data` reads the configuration there. Before
+ * that move, the direct download reads its private copy when one exists and
+ * the AppData file otherwise; a new registration goes to the private copy.
+ * Other Claude package identities and deployments, more than one installed
+ * package, and a data folder left while no package is installed leave the
+ * reader unknown. An installed package's own folders decide what it reads.
  */
 export const resolveWindowsClaudeDesktopLocation = (
   home: string,
@@ -114,35 +153,45 @@ export const resolveWindowsClaudeDesktopLocation = (
       });
     families = [];
   }
-  const foreign = families.filter(
-    (name) =>
-      name.toLowerCase() !== CLAUDE_DESKTOP_PACKAGE_FAMILY.toLowerCase(),
-  );
+  const installed: { family: string; known: ClaudeDesktopPackage }[] = [];
+  const foreign: string[] = [];
+  for (const family of families) {
+    const known = claudeDesktopPackage(family);
+    if (known === undefined) foreign.push(family);
+    else installed.push({ family, known });
+  }
   if (foreign.length > 0)
     return err({
       path: join(packagesDirectory, foreign[0] ?? ""),
-      message: `MSIX package storage ${foreign.map((name) => join(packagesDirectory, name)).join(", ")} has an unrecognized Claude Desktop package identity or deployment (the supported identity is ${CLAUDE_DESKTOP_PACKAGE_FAMILY}). REA cannot establish which ${CONFIG_FILE} that package reads and does not fall back to ${appDataConfigPath}. Quit Claude Desktop fully and register REA in the configuration the installed app reads.`,
+      message: `MSIX package storage ${foreign.map((name) => join(packagesDirectory, name)).join(", ")} has an unrecognized Claude Desktop package identity or deployment (the supported identities are ${CLAUDE_DESKTOP_PACKAGES.map(({ family }) => family).join(" and ")}). REA cannot establish which ${CONFIG_FILE} that package reads and does not fall back to ${appDataConfigPath}. Quit Claude Desktop fully and register REA in the configuration the installed app reads.`,
     });
-  const migratedDirectory = join(
-    roots.local,
-    "Claude-Data",
-    CLAUDE_DESKTOP_PACKAGE_FAMILY.toLowerCase(),
-  );
-  const migrated = present(fileSystem, migratedDirectory);
-  const migratedConfigPath = join(migratedDirectory, CONFIG_FILE);
-  const migrationFailure = !migrated.ok
-    ? migrated.error
-    : migrated.value
-      ? {
-          path: migratedConfigPath,
-          message: `Found migrated Claude Desktop storage at ${migratedDirectory}. REA cannot verify which configuration the installed app reads. Quit Claude Desktop fully, verify whether it reads ${migratedConfigPath}, then register REA manually in the active file.`,
-        }
-      : undefined;
-  const family = families[0];
-  if (family === undefined)
-    return migrationFailure === undefined
-      ? ok({ configPath: appDataConfigPath, markerPath: appDataDirectory })
-      : err(migrationFailure);
+  if (installed.length > 1)
+    return err({
+      path: join(packagesDirectory, installed[0]?.family ?? ""),
+      message: `MSIX package storage ${installed.map(({ family }) => join(packagesDirectory, family)).join(" and ")} holds more than one Claude Desktop package. REA cannot establish which one is in use, so it does not choose a ${CONFIG_FILE} and does not fall back to ${appDataConfigPath}. Uninstall the Claude Desktop you do not use and rerun, or quit Claude Desktop fully and register REA by hand in the configuration it reads.`,
+    });
+  const [selected] = installed;
+  if (selected === undefined) {
+    // Package storage goes with the package; its data folder stays behind.
+    for (const known of CLAUDE_DESKTOP_PACKAGES) {
+      const data = dataDirectory(roots.local, known);
+      const left = present(fileSystem, data);
+      if (!left.ok) return left;
+      if (left.value)
+        return err({
+          path: join(data, CONFIG_FILE),
+          message: `Claude Desktop data remains at ${data}, but its MSIX package ${known.family} is not installed for this Windows account. REA cannot establish which ${CONFIG_FILE} the installed Claude Desktop reads and does not fall back to ${appDataConfigPath}. Quit Claude Desktop fully and register REA by hand in the configuration it reads.`,
+        });
+    }
+    return ok({ configPath: appDataConfigPath, markerPath: appDataDirectory });
+  }
+  const { family, known } = selected;
+  // Current builds move the package's data out of package storage into this
+  // folder and read the configuration there: in #8968 the app loaded REA only
+  // from this file, and its private folder kept just a handoff marker.
+  const data = dataDirectory(roots.local, known);
+  const dataConfigPath = join(data, CONFIG_FILE);
+  const moved = present(fileSystem, data);
   const container = join(packagesDirectory, family);
   const privateRoaming = join(container, "LocalCache", "Roaming");
   const privateDirectory = join(privateRoaming, "Claude");
@@ -161,8 +210,32 @@ export const resolveWindowsClaudeDesktopLocation = (
     ),
   });
   // The current process view matters even when the active Claude config is unknown.
-  if (migrationFailure !== undefined)
-    return err({ ...migrationFailure, msixPackage: packageView() });
+  const unresolved = (
+    failure: Omit<ClaudeDesktopLocationFailure, "msixPackage">,
+  ): Result<never, ClaudeDesktopLocationFailure> =>
+    err({ ...failure, msixPackage: packageView() });
+  if (!moved.ok) return unresolved(moved.error);
+  if (moved.value) {
+    // A third-party (Claude-3p) deployment keeps its own configuration (#4432).
+    const thirdPartyConfigPath = join(roots.local, "Claude-3p", CONFIG_FILE);
+    const thirdParty = present(fileSystem, thirdPartyConfigPath);
+    if (!thirdParty.ok) return unresolved(thirdParty.error);
+    if (thirdParty.value)
+      return unresolved({
+        path: thirdPartyConfigPath,
+        message: `Claude Desktop keeps its data at ${data}, and ${thirdPartyConfigPath} holds a third-party deployment configuration. REA cannot establish which deployment the installed app runs, so it does not choose between ${dataConfigPath} and ${thirdPartyConfigPath}. Quit Claude Desktop fully and register REA by hand in the configuration it reads.`,
+      });
+    return ok({
+      configPath: dataConfigPath,
+      markerPath: container,
+      msixPackage: { ...packageView(), dataConfigPath },
+    });
+  }
+  if (!known.readsPackageStorage)
+    return unresolved({
+      path: container,
+      message: `Claude Desktop is installed as MSIX package ${family}, which has not moved its data to ${data}. REA cannot establish which ${CONFIG_FILE} that package reads before the move or in a third-party deployment, and does not fall back to ${appDataConfigPath}. If Claude Desktop has never been started, start it once, quit it fully, then rerun. Otherwise, quit Claude Desktop fully and register REA by hand in the configuration it reads.`,
+    });
   if (!privateCopy.ok) return privateCopy;
   const appDataCopy = privateCopy.value
     ? ok(false)

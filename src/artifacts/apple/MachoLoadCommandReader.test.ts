@@ -37,7 +37,6 @@ import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/apple/jvmClassFile.js";
 import { DirectoryArtifactReader } from "../../resources/index.js";
 
-// Independently exercise the dependency and reference budgets.
 const MAX_LAZY_INFO_DEPENDENCIES = 1024;
 const MAX_LAZY_INFO_SYMBOL_REFERENCES = 64 * 1024;
 
@@ -196,9 +195,6 @@ it.each([
   },
 );
 
-// LC_BUILD_VERSION platform 1 is macOS and 6 is macCatalyst; dyld folds that
-// pair into a zippered image. `platform` names one platform only, so the
-// declarations stay distinguishable from no declaration through `platforms`.
 it.each([
   { declared: [], platform: null },
   { declared: [1], platform: 1 },
@@ -503,8 +499,6 @@ it.each([false, true] as const)(
   },
 );
 
-// dyld absolute paths start with "/". On Windows the test root is a drive path
-// (`E:\...`), so a load path built from it is not dyld-absolute there.
 describe("absolute dyld candidate paths at the filesystem reader boundary", () => {
   it
     .skipIf(process.platform === "win32")
@@ -642,7 +636,6 @@ describe("absolute dyld candidate paths at the filesystem reader boundary", () =
 });
 
 describe("absolute dyld candidate traversal", () => {
-  // Needs symlink privilege, and its install name is built from a drive path.
   it.skipIf(process.platform === "win32")(
     "maps an absolute candidate spelled through the selected root symlink",
     async () => {
@@ -864,7 +857,6 @@ it.each([false, true])(
         detail: "Mach-O slices 0 and 1 overlap.",
       },
     });
-    // Header identity probes are allowed; load-command payloads are not.
     const firstOffset = bytes.readUInt32BE(16);
     expect(
       readAt.mock.calls.some(
@@ -900,7 +892,6 @@ it("reports a hidden ARM64 FAT row declared past the end of the file as truncate
     ]),
   );
   bytes.writeUInt32BE(1, 4);
-  // The hidden row is the second table row; its size field sits at byte 40.
   bytes.writeUInt32BE(bytes.length, 40);
   expect(await readMachoImage(readerOf(bytes), bytes.length)).toMatchObject({
     status: "failed",
@@ -1121,7 +1112,6 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
       lazyLoadDylibInfoPayload({
         path: "@rpath/libl.dylib",
       }).length;
-    // The file measured `image.length` bytes but shrank before the payload read.
     const shrunk = async (offset: number, length: number) =>
       offset >= payloadAt
         ? image.subarray(offset, offset + length - 1)
@@ -1524,8 +1514,6 @@ const lazyInfoPayloadWithSymbolCount = (
 ): Uint8Array => {
   const path = new TextEncoder().encode(pathText);
   const pathOffset = 24 + symbolCount * 4;
-  // One byte after the path NUL, because a load-path terminator in the
-  // payload's final byte is unterminated.
   const payload = new Uint8Array(pathOffset + path.length + 2);
   const view = new DataView(payload.buffer);
   view.setUint32(0, pathOffset, true);
@@ -1739,7 +1727,6 @@ describe("Mach-O load command reader: reads and validates universal binary slice
         expectedReadFailure("malformed", expect.stringContaining("disagrees")),
       );
     }
-    // One spare byte keeps the shifted slice inside the file.
     const unaligned = new Uint8Array(original.length + 1);
     unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
@@ -1769,7 +1756,6 @@ describe("Mach-O load command reader inputs", () => {
     expect(i386.status === "parsed" && i386.slices[0]?.architecture).toBe(
       "i386",
     );
-    // A Java class file shares the FAT magic; version fields are not a slice count.
     const javaClasses = [
       javaClassFile(),
       javaClassFile(4000),
@@ -1798,7 +1784,6 @@ describe("Mach-O load command reader inputs", () => {
     expect(await read(Uint8Array.from([0xcf, 0xfa]))).toEqual({
       status: "not-mach-o",
     });
-    // A recognized magic without room for a header is a truncated image.
     expect(
       await read(Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00])),
     ).toEqual(expectedReadFailure("truncated", "Mach-O header is truncated"));
@@ -1908,7 +1893,6 @@ describe("Mach-O load command reader failures", () => {
     }));
     const facts = await read(fatImage(slices));
     expect(facts.status === "parsed" && facts.slices).toHaveLength(128);
-    // An empty table is not a Java class file, whose major version is nonzero.
     for (const magic of [
       [0xca, 0xfe, 0xba, 0xbe],
       [0xbf, 0xba, 0xfe, 0xca],
@@ -2033,11 +2017,9 @@ describe("Mach-O load command reader defect precedence", () => {
       "malformed",
       expect.stringMatching(/load command 0\b.*too short.*string offset/iu),
     );
-    // An earlier command's decode defect wins over a later framing defect,
     expect(await read(machoImage({ commands: [shortRpath, unsized] }))).toEqual(
       decodeFirst,
     );
-    // An impossible declared count prevents any command from being decoded.
     const missing = machoImage({ commands: [shortRpath] });
     new DataView(missing.buffer).setUint32(16, 2, true);
     expect(await read(missing)).toMatchObject(
@@ -2046,14 +2028,12 @@ describe("Mach-O load command reader defect precedence", () => {
         expect.stringMatching(/count 2 cannot fit/iu),
       ),
     );
-    // An earlier decode defect wins over unconsumed command bytes.
     const unconsumed = machoImage({
       commands: [shortRpath, rpathCommand("x")],
     });
     new DataView(unconsumed.buffer).setUint32(16, 1, true);
     expect(await read(unconsumed)).toEqual(decodeFirst);
 
-    // A table whose declared size leaves the slice is malformed.
     const oversized = machoImage({});
     new DataView(oversized.buffer).setUint32(
       20,
@@ -2067,7 +2047,6 @@ describe("Mach-O load command reader defect precedence", () => {
       ),
     );
 
-    // A malformed FAT slice wins over an earlier or later unsupported one.
     const bigEndian = new Uint8Array(32);
     new DataView(bigEndian.buffer).setUint32(0, 0xfeedfacf, false);
     const overlong = machoImage({});
@@ -2087,7 +2066,6 @@ describe("Mach-O load command reader defect precedence", () => {
       });
     }
 
-    // The first FAT range issue is reported, whatever its category.
     const ranged = fatImage([
       { cpu: CPU.arm64, bytes: machoImage({}) },
       { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
@@ -2156,7 +2134,6 @@ it("does not borrow Mach-O header bytes beyond a short FAT declaration", async (
     { cpu: CPU.arm64, bytes: short.subarray(0, 12) },
   ]);
   const { offset, size } = fatSliceRange(fat, 1);
-  // Keep a complete header physically readable after the declared slice ends.
   const bytes = new Uint8Array(offset + short.length);
   bytes.set(fat);
   bytes.set(short, offset);
@@ -2210,7 +2187,6 @@ describe("Mach-O container read failures", () => {
       kind: "issue",
       failure: { kind: "truncated", format: "macho" },
     });
-    // The file measured 64 bytes, but the read returned four: it changed.
     expect(await readMachoContainer(readerOf(magic), 64)).toMatchObject({
       kind: "issue",
       failure: { kind: "changed", format: "macho" },
@@ -2219,7 +2195,6 @@ describe("Mach-O container read failures", () => {
 
   it("reports a FAT table re-read that comes up short as changed, not as foreign bytes", async () => {
     const bytes = universal();
-    // The file shrinks to two bytes after its eight-byte FAT header was read.
     let reads = 0;
     const shrinking = (offset: number, length: number) =>
       Promise.resolve(
@@ -2234,7 +2209,6 @@ describe("Mach-O container read failures", () => {
   it("reports a slice header re-read that comes up short as changed", async () => {
     const bytes = universal();
     const tableEnd = 8 + 2 * 20;
-    // The FAT table reads whole, then the file shrinks to the end of it.
     const shrinking = (offset: number, length: number) =>
       Promise.resolve(
         bytes.subarray(offset, Math.min(offset + length, tableEnd)),

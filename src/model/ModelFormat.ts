@@ -11,9 +11,18 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 
 /** The ParseFailure format of GGUF, Safetensors, PyTorch and pickle model headers. */
 export const MODEL_FORMAT = "model";
+
+/** One retained scalar metadata value: the value, with absent tensor facts. */
+export const scalarMetadata = (value: JsonValue) => ({
+  value,
+  element_type: null,
+  element_count: null,
+  complete: true,
+});
 
 /** A fixed model allowance refused the input; the limit name is its {@link ModelCapacityLimit}. */
 export const modelCapacityFailure = (

@@ -194,24 +194,28 @@ new Worker(new URL("./worker.js", import.meta.url));`;
   expect(worker?.specifier).toBe(specifier);
 });
 
-it("retains getter-derived ambient escapes once per invoked read site", () => {
-  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};
+it("retains projected ambient writes and escapes at their getter read sites", () => {
+  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader},get expose(){observe(this.loader)}};
 box.trigger;
-box.trigger;`;
+box.trigger;
+box.expose;`;
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("Expected getter fixture");
   const index = indexFixtureReceivers(parsed.program);
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
-  const effects = index.bindings.ambientEscapeEffects.filter(
-    ({ path }) =>
-      JSON.stringify(path) === JSON.stringify(["global", "require", null]),
-  );
-  expect(
-    effects.map(({ node }) =>
-      node === undefined ? null : source.slice(node.start ?? 0, node.end ?? 0),
-    ),
-  ).toEqual(["box.trigger", "box.trigger"]);
-  expect(effects[0]?.node).not.toBe(effects[1]?.node);
+  const loaderEffects = (effects: typeof index.bindings.ambientWriteEffects) =>
+    effects
+      .filter(({ path }) => path[0] === "global" && path[1] === "require")
+      .map(({ path, node }) => [path.slice(2), node?.start]);
+  expect(loaderEffects(index.bindings.ambientWriteEffects)).toEqual([
+    [["resolve"], source.indexOf("box.trigger")],
+    [["resolve"], source.lastIndexOf("box.trigger")],
+  ]);
+  expect(loaderEffects(index.bindings.ambientEscapeEffects)).toEqual([
+    [[null], source.indexOf("box.trigger")],
+    [[null], source.lastIndexOf("box.trigger")],
+    [[null], source.indexOf("box.expose")],
+  ]);
 });
 
 const globalFetchWriteSites = (body: string): string[] => {
@@ -334,8 +338,6 @@ it.each([
     expect(index.bindings.ambientEscapeEffects).toEqual([]);
     return reads;
   };
-  // Re-expanding the cycle's stored values separately for each store or
-  // effect query makes doubling the fixture quadruple stored-value work.
   const small = work(32);
   expect(small).toBeGreaterThan(0);
   expect(work(64)).toBeLessThan(3 * small);
@@ -450,9 +452,6 @@ it("queries settled widening coverage without scanning unrelated groups", () => 
     if (parsed === null) throw new Error("Expected widened groups fixture");
     const index = indexFixtureReceivers(parsed.program);
 
-    // The old resolver used one WeakMap membership probe per earlier group
-    // for each root reached by the escape query. Count those probes without
-    // wall-clock thresholds, and check that both distant groups contribute.
     const original = WeakMap.prototype.has;
     let probes = 0;
     WeakMap.prototype.has = function (key) {
@@ -540,8 +539,6 @@ it("keeps widened store values distinct from their upstream receiver", () => {
 });
 
 it("escapes a looping alias cycle in linear initializer work", () => {
-  // Every copy in the loop reads a binding whose initializers are the other
-  // binding's reads. Count reads of the copied values' own syntax only.
   const work = (count: number): number => {
     const copies = Array.from({ length: count }, (_, i) =>
       i % 2 === 0 ? "a=b;" : "b=a;",
@@ -576,8 +573,6 @@ it("escapes a looping alias cycle in linear initializer work", () => {
     );
     return reads;
   };
-  // The escape query takes each copied value once. Requeueing every
-  // initializer at each read of the other binding grows quadratically.
   expect(work(64)).toBeLessThan(3 * work(32));
 });
 
@@ -679,9 +674,6 @@ it.each([
   },
 );
 
-// An argument of a directly invoked source function expression reaches only
-// that function's parameter, whose effects are indexed like any other source
-// effect. Only arguments the body may reach another way escape.
 function expectAmbientEffectPaths({
   source,
   writes,
@@ -789,8 +781,6 @@ it.each([
   expectAmbientEffectPaths,
 );
 
-// A value thrown uncaught at the top level reaches the host's
-// uncaught-exception handlers, which may change it.
 it.each([
   ...[
     "throw this;",

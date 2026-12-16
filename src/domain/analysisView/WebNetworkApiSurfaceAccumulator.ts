@@ -8,6 +8,11 @@ import {
   type WebNetworkCaptureRecord,
 } from "../webNetworkCapture.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
+import {
+  createRowByteBudget,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { z } from "zod";
 import { apiSurfaceFields } from "./apiSurfaceSchema.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
@@ -310,16 +315,47 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
     };
   }
 
-  page(offset: number, limit: number) {
+  page(
+    offset: number,
+    limit: number,
+    envelopeContext: Readonly<Record<string, unknown>> = {},
+  ) {
     this.#groups.sort(
       (a, b) =>
         compare(a.origin, b.origin) ||
         compare(a.path_template, b.path_template) ||
         compare(a.method, b.method),
     );
-    const groups = this.#groups
-      .slice(offset, offset + limit)
-      .map((group): Group => ({
+    const templated_groups = this.#groups.reduce(
+      (count, group) => count + (group.segments.length > 0 ? 1 : 0),
+      0,
+    );
+    const excluded_records = [...this.#excluded];
+    const limitations = this.sortedLimitations();
+    const unknowns = [
+      ...(this.#unavailableResponse
+        ? [
+            "Some retained records have unavailable status or content type values.",
+          ]
+        : []),
+      ...(this.#unreadableHeaderMember ? [UNREADABLE_HEADER_NAMES] : []),
+    ];
+    const envelope = {
+      ...envelopeContext,
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
+      groups: [],
+      templated_groups,
+      excluded_records,
+      limitations,
+      unknowns,
+    } as unknown as JsonValue;
+    const budget = createRowByteBudget(envelope, "retain");
+    const groups: Group[] = [];
+    const start = Math.min(offset, this.#groups.length);
+    const end = Math.min(this.#groups.length, start + limit);
+    for (let index = start; index < end && budget.canAdmitMore(); index += 1) {
+      const group = this.#groups[index]!;
+      const projected: Group = {
         method: group.method,
         origin: group.origin,
         path_template: group.path_template,
@@ -351,24 +387,17 @@ export class WebNetworkApiSurfaceAccumulator extends WebNetworkProjectionAccumul
             ? ["mixed-content-types" as const]
             : []),
         ],
-      }));
+      };
+      if (budget.admit(projected as unknown as JsonValue))
+        groups.push(projected);
+    }
     return {
       coverage: pageViewCoverage(offset, groups.length, this.#groups.length),
       groups,
-      templated_groups: this.#groups.reduce(
-        (count, group) => count + (group.segments.length > 0 ? 1 : 0),
-        0,
-      ),
-      excluded_records: [...this.#excluded],
-      limitations: this.sortedLimitations(),
-      unknowns: [
-        ...(this.#unavailableResponse
-          ? [
-              "Some retained records have unavailable status or content type values.",
-            ]
-          : []),
-        ...(this.#unreadableHeaderMember ? [UNREADABLE_HEADER_NAMES] : []),
-      ],
+      templated_groups,
+      excluded_records,
+      limitations,
+      unknowns,
     };
   }
 }

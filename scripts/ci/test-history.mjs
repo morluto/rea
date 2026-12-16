@@ -3,6 +3,7 @@ import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -92,8 +93,7 @@ function findTimingRun({
         run.workflowPath?.file === ".github/workflows/ci.yml" &&
         events.includes(run.event) &&
         run.head_branch === branch &&
-        typeof run.head_repository?.full_name === "string" &&
-        run.head_repository.full_name.toLowerCase() === repository.toLowerCase()
+        sameGitHubRepository(run.head_repository?.full_name, repository)
       );
     };
     for (const artifact of candidates.slice(0, MAX_CANDIDATES)) {

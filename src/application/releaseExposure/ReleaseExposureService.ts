@@ -66,7 +66,19 @@ export interface ReleaseExposureOwners {
 export class ReleaseExposureService {
   constructor(private readonly owners: ReleaseExposureOwners) {}
 
-  async close(): Promise<void> {
+  #closing: Promise<void> | undefined;
+
+  close(): Promise<void> {
+    // Publish the shared attempt before any owner can reenter close().
+    this.#closing ??= Promise.resolve()
+      .then(() => this.#closeOwners())
+      .finally(() => {
+        this.#closing = undefined;
+      });
+    return this.#closing;
+  }
+
+  async #closeOwners(): Promise<void> {
     const owners = [
       ["reader", () => this.owners.reader.close()],
       ["electron fuses", () => this.owners.electronFuses.close()],

@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { execFile } from "node:child_process";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -311,6 +312,26 @@ describe("execFileOutput cancellation lifecycle", () => {
     },
   );
 });
+
+it.each([undefined, "SIGTERM"] as const)(
+  "rejects timer overflow before spawn and accepts the maximum delay (stop signal %s)",
+  async (stopSignal) => {
+    const options = stopSignal === undefined ? {} : { stopSignal };
+    const command = "/nonexistent/rea-command";
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS + 1,
+      }),
+    ).rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS,
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 describe.skipIf(process.platform === "win32")(
   "execFileOutput stop signal at a timeout",
@@ -1014,3 +1035,26 @@ it.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+it("stops an owned command even when another listener stops abort propagation", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const reason = new Error("cancel command");
+  const execution = execFileOutput(
+    process.execPath,
+    ["-e", "process.stdout.write('finished')"],
+    {
+      signal: controller.signal,
+      stopSignal: "SIGTERM",
+    },
+  );
+  controller.abort(reason);
+  await expect(execution).rejects.toMatchObject({
+    _tag: "ExecFileOutputCancelledError",
+    cause: reason,
+  });
+});

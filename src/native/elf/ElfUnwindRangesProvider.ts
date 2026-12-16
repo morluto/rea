@@ -18,7 +18,6 @@ import {
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
 import { ELF_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   ELF_UNWIND_FORMAT,
@@ -28,7 +27,6 @@ import {
 
 const OPERATION = "inspect_elf_unwind_ranges";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class ElfUnwindRangesProvider implements ElfUnwindRangesPort {
   readonly identity = ELF_UNWIND_RANGES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -97,9 +95,7 @@ const elfUnwindFailure = (
                 )),
           });
         }
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
-        return undefined;
+        return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
         new AnalysisResourceConstraintError(
