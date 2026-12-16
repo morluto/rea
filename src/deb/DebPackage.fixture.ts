@@ -1,6 +1,5 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 
-import { compressXz } from "../compression/xzDecoder.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
 import {
   AR_MAGIC,
@@ -8,6 +7,7 @@ import {
   arMemberHeader,
   type ArMemberSpec,
 } from "../domain/arFormat.fixture.js";
+import { compressXz } from "./xzDecoder.js";
 
 const TAR_BLOCK = 512;
 const octalField = (value: number, width: number): string =>

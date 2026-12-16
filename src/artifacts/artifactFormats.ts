@@ -86,7 +86,6 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
-import { DebArtifactReader } from "./DebArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
 import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
@@ -734,28 +733,7 @@ const NON_ZIP_FORMATS = {
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
-  deb: container("deb", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
-    readerLimitation:
-      "Debian package inventory lists members of the data.tar archive without installing the package or running maintainer scripts.",
-    createReader: (path, options) =>
-      new DebArtifactReader(
-        path,
-        sourceOf(options),
-        options.readerLimits?.expanded_bytes,
-        {
-          ...(options.readerLimits?.ar === undefined
-            ? {}
-            : { ar: options.readerLimits.ar }),
-          ...(options.readerLimits?.tar === undefined
-            ? {}
-            : { tar: options.readerLimits.tar }),
-        },
-      ),
-  }),
+  deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),
   // Compiled JavaScript is data to REA: nothing in it is decoded or executed.
   "hermes-bytecode": described("hermes-bytecode", {

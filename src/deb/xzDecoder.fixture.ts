@@ -1,7 +1,4 @@
-import {
-  compressXz,
-  replaceXzBindingForTests,
-} from "../compression/xzDecoder.js";
+import { compressXz, replaceXzBindingForTests } from "./xzDecoder.js";
 
 /** Abort the caller's signal when the fake decoder first reads the stream. */
 export const abortXzDecodeOnPull = (
