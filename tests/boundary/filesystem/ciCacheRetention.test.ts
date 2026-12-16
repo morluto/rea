@@ -306,6 +306,26 @@ describe("retention orchestration", () => {
   const repository = "morluto/rea";
   const prefix = "rea-static-v1-Linux-X64-";
 
+  it("blocks deletion when a short cache page omits advertised entries", async () => {
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository,
+        families: [{ prefix }],
+        request: async () => ({
+          total_count: 4,
+          actions_caches: [1, 2, 3].map((id) =>
+            cache(id, prefix + String(id), "2026-10-20T01:00:00Z"),
+          ),
+        }),
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow(/incomplete/u);
+    expect(deleted).toEqual([]);
+  });
+
   it("deletes nothing when a later list is incomplete", async () => {
     const deleted: number[] = [];
     const requests: string[] = [];

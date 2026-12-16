@@ -178,6 +178,7 @@ export function selectNpmDownloadDuplicateDeletions(caches) {
 
 export async function listAllCaches(request, repository, prefix) {
   const caches = [];
+  let expected;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const body = await request(
       "GET",
@@ -190,8 +191,26 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    if (body.total_count !== undefined) {
+      expected ??= body.total_count;
+      if (
+        !Number.isSafeInteger(expected) ||
+        expected < 0 ||
+        expected !== body.total_count
+      )
+        throw new Error(
+          "GitHub cache list is incomplete or changed during pagination",
+        );
+    }
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) return caches;
+    if (body.actions_caches.length < PAGE_SIZE) {
+      if (
+        expected !== undefined &&
+        new Set(caches.map((cache) => cache?.id)).size !== expected
+      )
+        throw new Error("GitHub cache list is incomplete");
+      return caches;
+    }
   }
   throw new Error(
     `Cache list for ${prefix} exceeded ${String(MAX_PAGES)} pages; deleted nothing`,
