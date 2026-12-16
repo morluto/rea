@@ -1,7 +1,7 @@
 import { open, readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { inspectSqliteDatabaseInputSchema } from "../domain/sqlite/sqliteDatabase.js";
-import { hasSqliteHeader, SQLITE_HEADER } from "../domain/sqliteFormat.js";
+import { foreignHeaderPrefix, SQLITE_HEADER } from "../domain/sqliteFormat.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedFileHandle } from "../filesystem/OwnedRegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
@@ -22,7 +22,7 @@ const snapshotHasForeignHeader = async (path: string): Promise<boolean> => {
   const owner = new OwnedFileHandle(await open(path, "r"));
   return withOwnedFileHandle(path, owner, {}, async (handle) => {
     const prefix = await readFileHandleRange(handle, 0, SQLITE_HEADER.length);
-    return prefix.length === SQLITE_HEADER.length && !hasSqliteHeader(prefix);
+    return foreignHeaderPrefix(prefix);
   });
 };
 
