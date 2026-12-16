@@ -501,6 +501,34 @@ it("returns unknown lengths for unknown GGUF types without inventing storage siz
   expect(report.totals.tensor_bytes).toBeNull();
 });
 
+it("keeps a GGUF with no unindexed tail at complete tensor ranges", async () => {
+  const report = await readFixtureHeader(ggufFixture().bytes);
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(
+    report.limitations.some((line) =>
+      line.includes("unindexed byte(s) after the last declared GGUF extent"),
+    ),
+  ).toBe(false);
+});
+
+it("discloses unindexed bytes after the last declared GGUF extent as partial tensor ranges", async () => {
+  const fixture = ggufFixture();
+  // weight covers [dataOffset, dataOffset + 16) and quant [.. + 32, .. + 50).
+  const extentEnd = fixture.dataOffset + 50;
+  const report = await readFixtureHeader(
+    Buffer.concat([fixture.bytes, Buffer.alloc(4096, 0x5a)]),
+  );
+  expect(report.limitations).toContainEqual(
+    `4096 unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(extentEnd)}, were not decoded.`,
+  );
+  // The unindexed tail downgrades tensor ranges; storage sizes stay complete.
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+  // The declared tensors still read normally.
+  expect(report.tensors.map(({ name }) => name)).toEqual(["weight", "quant"]);
+  expect(report.totals.tensor_bytes).toBe(34);
+});
+
 it.each([
   { version: 2, bigEndian: false, blockBytes: 36 },
   { version: 2, bigEndian: false, blockBytes: 40 },

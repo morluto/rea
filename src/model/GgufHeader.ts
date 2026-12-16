@@ -17,6 +17,7 @@ import {
   modelCapacityFailure,
   ModelReportBudget,
   rejectModel,
+  scalarMetadata,
 } from "./ModelFormat.js";
 import { ggmlType } from "./ModelTensorTypes.js";
 
@@ -55,13 +56,6 @@ interface GgufProgress {
   onTensorDirectoryStart(): void;
   onLimitation(message: string): void;
 }
-
-const scalarMetadata = (value: JsonValue) => ({
-  value,
-  element_type: null,
-  element_count: null,
-  complete: true,
-});
 
 /** Explicit-endian GGUF v2/v3 metadata and tensor-directory parser. */
 export class GgufHeader {
@@ -291,6 +285,8 @@ export class GgufHeader {
     metadata: ModelMetadata[];
     tensors: LocatedModelTensor[];
     limitations: string[];
+    /** Bytes past the last declared extent; null while a length is unknown. */
+    unindexed_trailing_bytes: number | null;
   }> {
     const versionBytes = await this.reader.take(4);
     const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
@@ -499,6 +495,14 @@ export class GgufHeader {
         rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
       end = Math.max(end, row.file_offset + (row.byte_length ?? 0));
     }
+    // Alignment gaps inside the tensor data section are format-expected; an
+    // unindexed tail past the last declared extent is not. An unknown tensor
+    // length leaves the indexed end unestablished, so no tail is named then.
+    const measured = completeTensors.every((row) => row.byte_length !== null);
+    if (measured && this.reader.size > end)
+      note(
+        `${String(this.reader.size - end)} unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(end)}, were not decoded.`,
+      );
     return {
       version,
       byte_order: this.#little ? "little" : "big",
@@ -507,6 +511,7 @@ export class GgufHeader {
       metadata,
       tensors: completeTensors,
       limitations: [...limitations],
+      unindexed_trailing_bytes: measured ? this.reader.size - end : null,
     };
   }
 }
