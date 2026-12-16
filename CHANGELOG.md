@@ -78,6 +78,8 @@
 
 ### Fixes
 
+- Use the sorted class index for small exact top-class filters in Android reference views.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
