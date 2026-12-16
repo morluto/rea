@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Speed up inventory and extraction views that filter paths with a single `*` in a segment.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
@@ -89,6 +87,8 @@
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
+
+- Speed up inventory and extraction views that filter paths with a single `*` in a segment.
 
 - Distinguish foreign files from damaged SQLite databases, including files shorter than the SQLite header. [#19811](https://github.com/morluto/rea/pull/19811). Thanks @SwintexD.
 
