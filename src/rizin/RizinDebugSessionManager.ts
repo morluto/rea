@@ -55,6 +55,7 @@ import {
   cancelledBy,
   carriedReason,
   OwnerCancellation,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   RIZIN_DEBUG_SESSION_TOOLS,
@@ -269,7 +270,7 @@ export class RizinDebugSessionManager {
       AnalysisError
     >
   > {
-    if (signal.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const occupied = this.#sessions.occupied();
     if (occupied >= this.#maxSessions.value)
@@ -421,7 +422,7 @@ export class RizinDebugSessionManager {
     }
     // TTY identity validation is asynchronous. Cancellation may arrive while
     // realpath/open/stat are pending, and must prevent the debugger spawn.
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const id = randomUUID();
     const resolvedPath = absoluteCallerPath(input.path);
@@ -436,7 +437,7 @@ export class RizinDebugSessionManager {
       signal,
     });
     if (!launchTarget.ok) return launchTarget;
-    if (signal?.aborted)
+    if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
     const arguments_ = [
       "-N",
@@ -464,7 +465,7 @@ export class RizinDebugSessionManager {
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (cause) {
-      if (signal?.aborted)
+      if (isAborted(signal))
         return err(
           cancelledBy(
             "start_rizin_debug_session",
@@ -566,7 +567,7 @@ export class RizinDebugSessionManager {
       // Let process and stream lifecycle notifications queued alongside the
       // initial frame run before publishing the session as ready.
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (signal?.aborted)
+      if (isAborted(signal))
         throw cancelledBy("start_rizin_debug_session", signal);
       if (session.exited)
         throw new RizinProcessExitError("Rizin exited during startup.");
@@ -578,7 +579,7 @@ export class RizinDebugSessionManager {
     } catch (caught) {
       const protocolFailure = session.protocolError;
       const cancellation =
-        signal?.aborted || caught instanceof AnalysisCancelledError
+        isAborted(signal) || caught instanceof AnalysisCancelledError
           ? cancelledBy(
               "start_rizin_debug_session",
               rizinCancellationReason(signal, caught),
@@ -686,7 +687,8 @@ export class RizinDebugSessionManager {
           stopped,
         ),
       );
-    if (signal?.aborted) return err(cancelledBy("rizin_debug_command", signal));
+    if (isAborted(signal))
+      return err(cancelledBy("rizin_debug_command", signal));
     if (session.pendingCommandCount >= this.#maxPendingCommands.value)
       return err(
         debuggerResourceConstraintError(
@@ -735,7 +737,7 @@ export class RizinDebugSessionManager {
     try {
       await waitForCommandTurn(previous, signal, "rizin_debug_command");
       acquired = true;
-      if (signal?.aborted)
+      if (isAborted(signal))
         return err(cancelledBy("rizin_debug_command", signal));
       const stoppedWhileQueued = this.#stopReason(session);
       if (stoppedWhileQueued !== undefined)
@@ -815,7 +817,7 @@ export class RizinDebugSessionManager {
         throw interruption.cause;
       }
       const captured = received.value;
-      if (signal?.aborted) throw cancelledBy("rizin_debug_command", signal);
+      if (isAborted(signal)) throw cancelledBy("rizin_debug_command", signal);
       // Only a truncated capture stops the session here.
       let stopped: OwnedDebuggerStopResult | undefined;
       let cleanupFailure: string | undefined;
@@ -884,7 +886,7 @@ export class RizinDebugSessionManager {
               launchTarget: session.launchTarget,
               limitations,
             });
-      if (signal?.aborted || cause instanceof AnalysisCancelledError) {
+      if (isAborted(signal) || cause instanceof AnalysisCancelledError) {
         if (!commandSent)
           return err(
             cancelledBy(
@@ -1595,7 +1597,7 @@ export class RizinDebugSessionManager {
     stopped: OwnedDebuggerStopResult | undefined,
     signal?: AbortSignal,
   ): Result<typeof observation, AnalysisError> {
-    if (signal?.aborted) {
+    if (isAborted(signal)) {
       const primary = cancelledBy(
         "rizin_debug_command",
         rizinCancellationReason(signal, undefined),
@@ -1642,7 +1644,7 @@ export class RizinDebugSessionManager {
     stopped: OwnedDebuggerStopResult | undefined,
     signal?: AbortSignal,
   ): AnalysisError {
-    if (signal?.aborted && !(primary instanceof AnalysisCancelledError))
+    if (isAborted(signal) && !(primary instanceof AnalysisCancelledError))
       primary.retainSecondaryFailure(cancelledBy(operation, signal), {
         finalization_cancelled: true,
       });
