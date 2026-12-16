@@ -30,6 +30,7 @@ import {
 } from "./HopperReleaseFeed.js";
 import type { VerifiedLinuxHopperPackage } from "./LinuxHopperPublisher.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import * as boundedOutput from "../process/ExecFileBoundedOutput.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
 import { LinuxHopperPythonError } from "./LinuxHopperPython.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
@@ -1017,6 +1018,30 @@ describe("Linux Hopper temporary cleanup ownership", () => {
     });
     expect(await owner.retry()).toBeUndefined();
     expect(attempts).toBe(2);
+  });
+
+  it("restores caller terminal echo before closing a retained handle", async () => {
+    const restore = vi
+      .spyOn(boundedOutput, "restoreTerminalMode")
+      .mockResolvedValue(undefined);
+    const handle = new OwnedFileHandle({
+      fd: 4,
+      close: async () => undefined,
+    } as FileHandle);
+    const owner = new LinuxHopperTerminalCloseOwner();
+    owner.retain([
+      {
+        handle,
+        cause: new Error("Could not restore the caller terminal"),
+        restore: "saved-mode",
+      },
+    ]);
+    try {
+      expect(await owner.retry()).toBeUndefined();
+      expect(restore).toHaveBeenCalledWith(4, "saved-mode");
+    } finally {
+      restore.mockRestore();
+    }
   });
 });
 

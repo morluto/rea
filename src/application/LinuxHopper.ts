@@ -4,16 +4,25 @@ import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscov
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
 import type { HopperInstallFailureReason } from "./SetupInstallFailure.js";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import {
   boundedStopLiveness,
   execFileBoundedOutput,
+  restoreTerminalMode,
   type BoundedStopTransaction,
   type BoundedTerminalClose,
 } from "../process/ExecFileBoundedOutput.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -171,12 +180,14 @@ export const linuxHopperInstallDisclosure = (
         family,
         `<verified-hopper.${family}>`,
         isRoot,
+        true,
       ),
       ...(family === "deb"
         ? [
             debianPythonLibraryCommand(
               "<libpython matching /usr/bin/python3, if not loadable>",
               isRoot,
+              true,
             ),
           ]
         : []),
@@ -486,9 +497,15 @@ export class LinuxHopperTerminalCloseOwner {
     const reasons: string[] = [];
     for (const close of this.#pending) {
       try {
+        if (close.restore !== undefined)
+          await restoreTerminalMode(close.handle.handle.fd, close.restore);
         await close.handle.close();
       } catch (cause: unknown) {
-        retained.push({ handle: close.handle, cause });
+        retained.push({
+          handle: close.handle,
+          cause,
+          ...(close.restore === undefined ? {} : { restore: close.restore }),
+        });
         reasons.push(errorMessage(cause));
       }
     }
@@ -1009,8 +1026,14 @@ const installSystemPackage = async (
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
+  const interactive = isRoot ? false : await callerTerminalAvailable();
   let hold: PackageArchiveHold = {};
-  for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
+  for (const command of linuxPackageManagerCommands(
+    family,
+    archive,
+    isRoot,
+    interactive,
+  )) {
     if (isAborted(signal)) return withPriorHold(cancelled(), hold);
     // The completion window is the only stop. Caller cancellation does not
     // signal a running transaction, because interrupting dpkg can leave
@@ -1062,7 +1085,7 @@ const installSystemPackage = async (
     );
   if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   const installed = await runPackageManagerCommand(
-    debianPythonLibraryCommand(packageName, isRoot),
+    debianPythonLibraryCommand(packageName, isRoot, interactive),
     environment,
     signal,
   );
@@ -1157,17 +1180,15 @@ const posixShellQuote = (value: string): string =>
 /**
  * script sets a terminal stdin to raw mode and copies a typed Ctrl+C into
  * the package session. It also turns a SIGINT delivered to itself into
- * SIGTERM for that session. This shell keeps the caller terminal cooked,
- * feeds script from a pipe, and runs script in its own session. Ctrl+C
- * signals the caller and does not reach script. The package command still
- * has its own terminal for the password prompt. Arguments passed as $1 are
- * single-quoted and are not evaluated as shell syntax.
+ * SIGTERM for that session. This shell feeds script from a pipe and runs
+ * it in its own session. The parent process turns echo off and restores it,
+ * including after this shell is killed: a trapped signal does not run until
+ * setsid returns, and the grace kill can arrive first. Arguments passed as
+ * $1 are single-quoted and are not evaluated as shell syntax.
  */
 export const linuxPackageTerminalShell = [
   'trap "" INT QUIT',
   "tty=/dev/tty",
-  'saved=$(stty -g < "$tty") || exit 125',
-  'stty -echo isig icanon < "$tty" || exit 125',
   "cleanup() {",
   "  trap - EXIT TERM HUP",
   '  if [ -n "${dir-}" ] && [ -f "$dir/script.pid" ]; then',
@@ -1179,7 +1200,6 @@ export const linuxPackageTerminalShell = [
   '    wait "$reader" 2>/dev/null',
   "  fi",
   '  if [ -n "${dir-}" ]; then rm -rf "$dir"; fi',
-  '  stty "$saved" < "$tty"',
   "}",
   "finish() { cleanup; exit 143; }",
   "trap cleanup EXIT",
@@ -1224,12 +1244,37 @@ const terminalAuthorizedCommand = (
   };
 };
 
+/** True when this process can open the caller's controlling terminal. */
+export const callerTerminalAvailable = async (): Promise<boolean> => {
+  let terminal: OwnedFileHandle | undefined;
+  try {
+    terminal = new OwnedFileHandle(await open("/dev/tty", "r+"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await terminal?.close().catch(() => undefined);
+  }
+};
+
+const unprivilegedPackageCommand = (
+  executable: string,
+  args: readonly string[],
+): PackageCommand => ({
+  ...timeoutCommand("pkexec", [executable, ...args]),
+  privilegedStop: false,
+});
+
 const withPackagePrivilege = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
+  interactive: boolean,
 ): PackageCommand => {
   if (isRoot) return timeoutCommand(executable, args);
+  // Without a caller terminal, pkexec can still use a desktop agent or an
+  // existing grant. The script wrapper would fail before that authorization.
+  if (!interactive) return unprivilegedPackageCommand(executable, args);
   // pkexec authorizes the package manager, not timeout. Its text agent opens
   // the controlling terminal of its own session. That session is a
   // pseudo-terminal fed from a pipe, so a typed Ctrl+C is not delivered to
@@ -1240,8 +1285,14 @@ const withPackagePrivilege = (
 const debianPythonLibraryCommand = (
   packageName: string,
   isRoot: boolean,
+  interactive: boolean,
 ): PackageCommand =>
-  withPackagePrivilege("apt-get", ["install", "-y", packageName], isRoot);
+  withPackagePrivilege(
+    "apt-get",
+    ["install", "-y", packageName],
+    isRoot,
+    interactive,
+  );
 
 const runPackageManagerCommand = async (
   command: PackageCommand,
@@ -1352,6 +1403,7 @@ const linuxPackageManagerCommands = (
   family: LinuxPackageFamily,
   archive: string,
   isRoot: boolean,
+  interactive: boolean,
 ): readonly PackageCommand[] => {
   const runtimeDependencies =
     family === "deb"
@@ -1382,7 +1434,12 @@ const linuxPackageManagerCommands = (
   return commands.map((command) => {
     const executable = command[0];
     if (executable === undefined) throw new Error("package command is empty");
-    return withPackagePrivilege(executable, command.slice(1), isRoot);
+    return withPackagePrivilege(
+      executable,
+      command.slice(1),
+      isRoot,
+      interactive,
+    );
   });
 };
 

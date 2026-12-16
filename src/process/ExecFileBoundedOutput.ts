@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { readdirSync, readFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
+import { isatty } from "node:tty";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
@@ -89,6 +90,11 @@ export interface BoundedCommandOutput {
 export interface BoundedTerminalClose {
   readonly handle: OwnedFileHandle<FileHandle>;
   readonly cause: unknown;
+  /**
+   * Present when echo was turned off and could not be restored before the
+   * handle is closed. A later retry applies this `stty -g` value first.
+   */
+  readonly restore?: string;
 }
 
 /** Identity of a package transaction whose exit could not yet be confirmed. */
@@ -823,16 +829,78 @@ const openCallerTerminal = async (
 ): Promise<OwnedFileHandle<FileHandle> | undefined> => {
   if (!relay) return undefined;
   try {
-    return new OwnedFileHandle(await open("/dev/tty", "w"));
+    return new OwnedFileHandle(await open("/dev/tty", "r+"));
   } catch {
     return undefined;
   }
 };
 
-const closeCallerTerminal = async (
+const runStty = (
+  fd: number,
+  args: readonly string[],
+): Promise<{ readonly code: number | null; readonly stdout: string }> =>
+  new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn("/bin/stty", [...args], {
+        stdio: [fd, "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch {
+      resolve({ code: null, stdout: "" });
+      return;
+    }
+    const out: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => {
+      out.push(chunk);
+    });
+    child.on("error", () => resolve({ code: null, stdout: "" }));
+    child.on("close", (code) =>
+      resolve({
+        code,
+        stdout: Buffer.concat(out).toString("utf8").trim(),
+      }),
+    );
+  });
+
+const prepareCallerTerminal = async (
   terminal: OwnedFileHandle<FileHandle> | undefined,
+): Promise<string | undefined> => {
+  if (terminal === undefined || !isatty(terminal.handle.fd)) return undefined;
+  const saved = await runStty(terminal.handle.fd, ["-g"]);
+  if (saved.code !== 0 || saved.stdout === "") return undefined;
+  const applied = await runStty(terminal.handle.fd, [
+    "-echo",
+    "isig",
+    "icanon",
+  ]);
+  return applied.code === 0 ? saved.stdout : undefined;
+};
+
+/** Put a saved `stty -g` value back on an open caller terminal. */
+export const restoreTerminalMode = async (
+  fd: number,
+  saved: string,
+): Promise<void> => {
+  const restored = await runStty(fd, [saved]);
+  if (restored.code !== 0)
+    throw new Error("Could not restore the caller terminal");
+};
+
+const finishCallerTerminal = async (
+  terminal: OwnedFileHandle<FileHandle> | undefined,
+  saved: string | undefined,
 ): Promise<BoundedTerminalClose | undefined> => {
   if (terminal === undefined) return undefined;
+  if (saved !== undefined) {
+    const restored = await runStty(terminal.handle.fd, [saved]);
+    if (restored.code !== 0)
+      return {
+        handle: terminal,
+        cause: new Error("Could not restore the caller terminal"),
+        restore: saved,
+      };
+  }
   try {
     await terminal.close();
     return undefined;
@@ -869,6 +937,7 @@ export const execFileBoundedOutput = (
         const terminal = await openCallerTerminal(
           options.relayTerminal === true,
         );
+        const savedTerminal = await prepareCallerTerminal(terminal);
         let child;
         try {
           child = spawn(executable, [...args], {
@@ -881,7 +950,10 @@ export const execFileBoundedOutput = (
             ),
           });
         } catch (cause) {
-          const terminalClose = await closeCallerTerminal(terminal);
+          const terminalClose = await finishCallerTerminal(
+            terminal,
+            savedTerminal,
+          );
           const code = launcherFailureOf(cause)?.code;
           if (code === undefined) {
             if (terminalClose !== undefined && cause instanceof Error)
@@ -918,7 +990,10 @@ export const execFileBoundedOutput = (
         let spawnError: NodeJS.ErrnoException | undefined;
         const stop = armBoundedStop(child, timeoutMs, (settlement) => {
           void (async () => {
-            const terminalClose = await closeCallerTerminal(terminal);
+            const terminalClose = await finishCallerTerminal(
+              terminal,
+              savedTerminal,
+            );
             resolve({
               exitCode: settlement.exitCode,
               stdout: stdout.text,

@@ -18,6 +18,7 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { err, ok } from "../domain/result.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import {
+  callerTerminalAvailable,
   linuxHopperInstallDisclosure,
   linuxPackageTerminalShell,
   systemLinuxHopperInstallHost,
@@ -64,6 +65,7 @@ const packageInvocation = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
+  interactive: boolean,
 ): readonly [string, readonly string[]] => {
   const timeoutArgs = [
     "--signal=TERM",
@@ -73,6 +75,18 @@ const packageInvocation = (
     ...args,
   ];
   if (isRoot) return ["/usr/bin/timeout", timeoutArgs];
+  if (!interactive)
+    return [
+      "/usr/bin/timeout",
+      [
+        "--signal=TERM",
+        "--kill-after=5s",
+        "900s",
+        "pkexec",
+        executable,
+        ...args,
+      ],
+    ];
   const inner = [
     "/usr/bin/timeout",
     "--foreground",
@@ -87,6 +101,22 @@ const packageInvocation = (
     .join(" ");
   return ["/bin/sh", ["-c", linuxPackageTerminalShell, "sh", inner]];
 };
+
+const boundedLaunchOptions = async (): Promise<
+  | { readonly timeoutMs: number }
+  | {
+      readonly timeoutMs: number;
+      readonly session: "inherit";
+      readonly relayTerminal: true;
+    }
+> =>
+  process.getuid?.() === 0 || !(await callerTerminalAvailable())
+    ? { timeoutMs: 15 * 60_000 }
+    : {
+        timeoutMs: 15 * 60_000,
+        session: "inherit",
+        relayTerminal: true,
+      };
 
 describe("Linux Hopper package runtime", () => {
   it("keeps a descendant on a successful package command", async () => {
@@ -389,6 +419,7 @@ describe("Linux Hopper package runtime", () => {
             "apt-get",
             ["install", "-y", "libpython3.14"],
             process.getuid?.() === 0,
+            await callerTerminalAvailable(),
           ),
         );
     } finally {
@@ -607,9 +638,7 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
     expect(disclosure.commands[debCommands]).toContain("script -q -e -c");
-    expect(disclosure.commands[debCommands]).toContain(
-      "stty -echo isig icanon",
-    );
+    expect(disclosure.commands[debCommands]).not.toContain("stty");
     expect(disclosure.commands[debCommands]).toContain("mkfifo");
     expect(disclosure.commands[debCommands]).toContain("setsid -w");
     expect(disclosure.commands[debCommands]).toContain("pkexec");
@@ -620,6 +649,30 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     );
     expect(disclosure.commands[debCommands]).toContain("--foreground");
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
+  });
+
+  it("authorizes through pkexec when the caller has no terminal", async () => {
+    if (await callerTerminalAvailable()) return;
+    const directory = await createTestTempDirectory("rea-hopper-no-tty-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue(commandSuccess);
+    try {
+      await host.installPackage("rpm", "/tmp/verified-hopper.rpm");
+      expect(command.mock.calls[0]?.[0]).toBe("/usr/bin/timeout");
+      expect(command.mock.calls[0]?.[1]).toContain("pkexec");
+      expect(command.mock.calls[0]?.[1]).not.toContain(
+        linuxPackageTerminalShell,
+      );
+      expect(command.mock.calls[0]?.[2]).not.toHaveProperty("relayTerminal");
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
   });
 
   it.skipIf(process.platform !== "linux")(
@@ -819,15 +872,7 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining(
-          process.getuid?.() === 0
-            ? { timeoutMs: 15 * 60_000 }
-            : {
-                timeoutMs: 15 * 60_000,
-                session: "inherit",
-                relayTerminal: true,
-              },
-        ),
+        expect.objectContaining(await boundedLaunchOptions()),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {
@@ -868,15 +913,7 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining(
-          process.getuid?.() === 0
-            ? { timeoutMs: 15 * 60_000 }
-            : {
-                timeoutMs: 15 * 60_000,
-                session: "inherit",
-                relayTerminal: true,
-              },
-        ),
+        expect.objectContaining(await boundedLaunchOptions()),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {

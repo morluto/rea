@@ -152,7 +152,7 @@ describe("execFileBoundedOutput", () => {
       .spyOn(fs, "open")
       .mockImplementation(async (path, flags) => {
         expect(path).toBe("/dev/tty");
-        expect(flags).toBe("w");
+        expect(flags).toBe("r+");
         return terminal as never;
       });
     const launch = execFileBoundedOutput("bad\0path", [], {
