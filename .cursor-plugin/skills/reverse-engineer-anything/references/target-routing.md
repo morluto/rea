@@ -62,7 +62,9 @@ at hand before calling its tool.
   observe execution. Runtime tools have distinct launch, attach, mutation and
   cleanup effects, and do not require a preliminary static session unless their
   own contract says so.
-- User-owned browser page already open: `list_browser_targets`.
+- Passive observation of a user-owned browser page: use `list_browser_targets`,
+  then `inspect_web_page` for a snapshot or `observe_web_session` for a window
+  while the caller performs the action.
 - Passive traffic capture of a SPA: the default scope is the page's own origin,
   and data APIs usually live on another origin. Discover API origins from
   absolute URLs in loaded bundles or script text via JavaScript analysis tools
@@ -73,7 +75,8 @@ at hand before calling its tool.
   API is absent. For long captures with body shapes, use
   `export_evidence_bundle` instead of expecting an inline result.
 - Browser action the agent must perform (click, type, navigate):
-  `capture_browser_scenario` with declared actions. See
+  `capture_browser_scenario` with declared actions. It navigates to `start_url`
+  in both connect and launch modes. See
   [runtime observation](runtime-observation.md) for connect/launch
   and the focused follow-up browser tools.
 - Agent environment (AgentEnv bundle) of a web application: read

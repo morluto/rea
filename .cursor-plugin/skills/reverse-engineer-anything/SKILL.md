@@ -95,8 +95,9 @@ on what each result proves.
 | Managed PE/CLI assembly                                                                       | `inspect_managed_artifact`                                                                          |
 | Firmware image / ESP32 image                                                                  | `inspect_firmware_regions`, `extract_firmware` / `inspect_artifact`                                 |
 | Native runtime behavior, instrumentation                                                      | [runtime observation](references/runtime-observation.md#native-runtime-questions)                   |
-| Open browser page / Electron runtime                                                          | `list_browser_targets` / `list_electron_targets` (check `inspect_electron_fuses` first)             |
-| Browser actions or SPA traffic                                                                | `capture_browser_scenario` (pass API origins in `allowed_origins`)                                  |
+| Passive observation of an open browser page or SPA                                            | `list_browser_targets`, then `inspect_web_page` or `observe_web_session`                            |
+| Open Electron runtime                                                                         | `list_electron_targets`                                                                             |
+| Browser actions the agent must perform                                                        | `capture_browser_scenario` (pass API origins in `allowed_origins`)                                  |
 | AgentEnv bundle (web) / desktop task / Linux desktop build                                    | [environments](references/environments.md), [desktop builds](references/desktop-build.md)           |
 | HAR / SAZ / mitmproxy / qlog capture                                                          | `inspect_web_network_capture`                                                                       |
 | Packet captures                                                                               | `inspect_packet_fields`, `inspect_packet_capture`, `inspect_pcap_capture`                           |
