@@ -60,7 +60,6 @@ export interface DebTarView {
   read(offset: number, length: number, signal?: AbortSignal): Promise<Buffer>;
 }
 
-/** Keep one decoded tar readable for inventory and repeated entry reads. */
 export class DebTarStorage {
   readonly #chunks: Uint8Array[] = [];
   #size = 0;

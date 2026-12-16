@@ -502,8 +502,6 @@ const inspectXzRange = async (
   limit: number,
   signal: AbortSignal | undefined,
 ): Promise<Result<XzInputRange, XzDecodeFailure>> => {
-  // The native decoder must see the same metadata the preflight admitted.
-  // Preflight does not check the opaque payload bytes in unvisited pages.
   const preflightDigests = new Map<number, Buffer>();
   const read = async (offset: number, length: number): Promise<Uint8Array> => {
     const bytes = await input.read(offset, length);
@@ -512,8 +510,6 @@ const inspectXzRange = async (
       throw new XzInputChangedError();
     return bytes;
   };
-  // The index and block-header walks interleave. Keep a few bounded pages
-  // so either walk can reuse its current metadata page.
   const pages = new Map<number, Uint8Array>();
   const page = async (start: number) => {
     const bytes =
