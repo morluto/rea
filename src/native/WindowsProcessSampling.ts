@@ -7,7 +7,6 @@ import {
   type AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
-  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { isPeFormat, type BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { fixedNativeAllowance } from "../domain/native/nativeDeadlines.js";
@@ -241,6 +240,7 @@ export const sampleWindowsProcess = async (
   const clock = options.now ?? (() => performance.now());
   const delay = options.sleep ?? waitForAbortableDelay;
   const signal = options.signal;
+  const isAborted = (): boolean => signal?.aborted === true;
   const cancelError = (cause?: unknown) =>
     cancelledBy(OPERATION, signal ?? carriedReason(cause));
   let windowStartedAt = clock();
@@ -405,7 +405,7 @@ export const sampleWindowsProcess = async (
     });
     if (initialProbe.value.process_exited) exitedDuringSampling = true;
 
-    if (isAborted(signal)) {
+    if (isAborted()) {
       return cancelSample("Sampling was cancelled after the initial snapshot");
     }
 
@@ -432,7 +432,7 @@ export const sampleWindowsProcess = async (
           cause,
         );
       }
-      if (isAborted(signal)) {
+      if (isAborted()) {
         return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
@@ -468,7 +468,7 @@ export const sampleWindowsProcess = async (
         exitedDuringSampling = true;
         break;
       }
-      if (isAborted(signal)) {
+      if (isAborted()) {
         return cancelSample(
           `Sampling was cancelled after ${String(timedSamples.length)} sample(s)`,
         );
@@ -486,7 +486,7 @@ export const sampleWindowsProcess = async (
       !finalSample.observation.modules_available &&
       initialProbe.value.modules_available
     ) {
-      if (isAborted(signal)) {
+      if (isAborted()) {
         return cancelSample(
           "Sampling was cancelled before final module delta enumeration",
         );
@@ -516,7 +516,7 @@ export const sampleWindowsProcess = async (
           windows_directory: finalModProbe.value.windows_directory,
           gaps: finalModProbe.value.gaps,
         };
-        if (isAborted(signal)) {
+        if (isAborted()) {
           return cancelSample(
             "Sampling was cancelled after final module delta enumeration",
           );
@@ -536,7 +536,7 @@ export const sampleWindowsProcess = async (
     }
 
     const report = buildReport();
-    return isAborted(signal)
+    return isAborted()
       ? err(cancelError().retainPartialObservation(report))
       : ok(report);
   };
