@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 
 import { compactStringIdentityKey } from "../../domain/compactStringIdentity.js";
+import { resolveBundleClientSdkFindings } from "../../domain/javascript/javascriptClientSdkEndpoints.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import {
   VITE_OUTPUT_DEPENDENCY_PREFIX,
@@ -82,7 +83,6 @@ interface ResolvedReference {
   readonly resolution?: ArtifactPathResolution;
 }
 
-/** Project imports, workers, roles, endpoints, storage, and source-map links. */
 export function* addJavaScriptStaticFindingsSteps(
   context: JavaScriptArtifactGraphContext,
 ): Generator<void, readonly string[]> {
@@ -90,15 +90,62 @@ export function* addJavaScriptStaticFindingsSteps(
     selfReferences: 0,
     imports: new Map<string, Set<string>>(),
   };
+  const sdkInputUnits = context.analysis.files.flatMap(({ file, javascript }) =>
+    javascript !== null &&
+    (javascript.endpoints.some(
+      (endpoint) => endpoint.sdk_profile !== undefined,
+    ) ||
+      (javascript.sdk_clients?.length ?? 0) > 0 ||
+      (javascript.deferred_sdk_calls?.length ?? 0) > 0)
+      ? [
+          {
+            id: file.path,
+            endpoints: javascript.endpoints,
+            sdkClients: javascript.sdk_clients ?? [],
+            deferredCalls: javascript.deferred_sdk_calls ?? [],
+          },
+        ]
+      : [],
+  );
+  const resolvedSdkByPath = new Map(
+    (sdkInputUnits.length > 0
+      ? resolveBundleClientSdkFindings(sdkInputUnits)
+      : []
+    ).map((unit) => [unit.id, unit]),
+  );
   for (const analyzed of context.analysis.files) {
     yield;
     const { file, javascript } = analyzed;
     const asset = context.assetNodes.get(file.path);
     if (javascript === null || asset === undefined) continue;
     const coverage = javascriptAnalysisCoverage(javascript);
+    const resolvedSdk = resolvedSdkByPath.get(file.path);
+    const endpoints: readonly StaticEndpoint[] =
+      resolvedSdk === undefined
+        ? javascript.endpoints
+        : [
+            ...resolvedSdk.endpoints,
+            ...resolvedSdk.promotedCalls.map((call): StaticEndpoint => ({
+              kind: "network",
+              value: call.resolvedValue,
+              mechanism: call.mechanism,
+              sdk_profile: call.profile,
+              target_name: call.target_name,
+              binding_evidence: call.binding_evidence,
+              ...(call.method === undefined ? {} : { method: call.method }),
+              ...(call.argument_keys === undefined
+                ? {}
+                : { argument_keys: call.argument_keys }),
+              module_key: call.module_key,
+              ...(call.module_runtime === undefined
+                ? {}
+                : { module_runtime: call.module_runtime }),
+              location: call.location,
+            })),
+          ];
     for (const value of javascript.references)
       addReference(context, { file, asset, value, coverage }, omissions);
-    for (const value of javascript.endpoints)
+    for (const value of endpoints)
       addEndpoint(context, { file, asset, value, coverage });
     for (const value of javascript.storage)
       addStorage(context, { file, asset, value, coverage });
@@ -116,8 +163,6 @@ export function* addJavaScriptStaticFindingsSteps(
         addApplicationRootCandidate(possible, root);
     }
   }
-  // An unknown loader may cross an inventoried archive boundary in either
-  // direction. Retain possible owners in every container it could reach.
   for (const file of context.fileSet.files) {
     yield;
     context.applicationPossibleRootsByContainer.set(
@@ -145,15 +190,10 @@ export function* addJavaScriptStaticFindingsSteps(
   );
 }
 
-/** A setter changes process-wide runtime state, not package ownership. */
 const changedApplicationRoots = (
   context: JavaScriptArtifactGraphContext,
 ): ReadonlySet<string> | null => {
   const roots = new Set<string>();
-  // An unchecked load can execute a setter even when the imported source has
-  // no retained AST. Package ownership alone does not prove its runtime path
-  // unchanged. Only launch owners that can reach the gap are affected; an
-  // unrelated unselected source is not evidence of a running setter.
   for (const sources of context.applicationModuleGapSources.values()) {
     for (const source of sources) {
       const owners = context.applicationRootsBySource.get(source);
@@ -165,19 +205,12 @@ const changedApplicationRoots = (
   for (const { file, javascript } of context.analysis.files) {
     if (!javascript?.electron.app_path_changes?.length) continue;
     const owners = context.applicationRootsBySource.get(file.path);
-    // A setter whose launching application is unknown cannot establish an
-    // unchanged root for any package-based fallback.
     if (owners === undefined) return null;
-    // Owner sets stop at two distinct roots once uniqueness is disproven.
-    // They cannot enumerate every application affected by a shared setter.
     if (owners.size >= 2) return null;
     for (const root of owners) roots.add(root);
     const possibleOwners = context.applicationPossibleRootsByContainer.get(
       applicationContainerIdentity(context.fileSet, file),
     );
-    // An unchecked loader can execute this setter in another application's
-    // process even when only one entrypoint has a proven import of this source.
-    // Possible-owner sets have the same two-root saturation as proven owners.
     if (possibleOwners !== undefined) {
       if (possibleOwners.size >= 2) return null;
       for (const root of possibleOwners) roots.add(root);
@@ -186,9 +219,6 @@ const changedApplicationRoots = (
   return roots;
 };
 
-/** Carry every entrypoint owner through already-resolved imports before roles.
- * Sets and change-driven traversal retain competition and terminate on cycles.
- */
 function* propagateApplicationOwners(
   context: JavaScriptArtifactGraphContext,
   imports: ReadonlyMap<string, ReadonlySet<string>>,
@@ -278,7 +308,6 @@ const addReference = (
   if (input.value.kind === "worker" || input.value.kind === "service-worker") {
     const worker = context.accumulator.addNode({
       kind: input.value.kind === "worker" ? "worker" : "service-worker",
-      // One spelling can name different files as a URL and as a filename.
       identity: artifactLocalIdentity(
         input.file.sha256,
         input.value.path_base === undefined
@@ -330,9 +359,6 @@ const addReference = (
       });
     return;
   }
-  // A reference that resolves to its own source, such as a bundled module
-  // requiring its own key, cannot become an edge: the application graph
-  // forbids self-referential edges and one would fail the whole analysis.
   if (resolved?.node?.node_id === source.node_id) {
     omissions.selfReferences += 1;
     return;
@@ -385,6 +411,14 @@ const addEndpoint = (
   const key = compactStringIdentityKey(input.value.value);
   const candidate = input.value.interpretation === "candidate";
   const partial = input.value.resolution === "partial";
+  const sdkInferred =
+    !candidate && input.value.binding_evidence?.state === "inferred";
+  const sdkConfidence =
+    input.value.binding_evidence?.basis === "sdk-call-shape"
+      ? ("low" as const)
+      : ("medium" as const);
+  const sdkLimitation =
+    "The client SDK receiver is minified or resolved across chunks; the endpoint binding remains inferred.";
   const candidateLimitation =
     input.value.kind === "route"
       ? "Only the property name suggests a route; the enclosing object has no router fields."
@@ -392,6 +426,21 @@ const addEndpoint = (
   const partialLimitation =
     "The request target is not an exact literal; the endpoint value retains the unresolved source expression.";
   const label = `${input.value.kind} ${candidate ? "endpoint candidate" : "endpoint"}`;
+  const sdkProperties = {
+    ...(input.value.method === undefined ? {} : { method: input.value.method }),
+    ...(input.value.sdk_profile === undefined
+      ? {}
+      : { sdk_profile: input.value.sdk_profile }),
+    ...(input.value.target_name === undefined
+      ? {}
+      : { target_name: input.value.target_name }),
+    ...(input.value.argument_keys === undefined
+      ? {}
+      : { argument_keys: [...input.value.argument_keys] }),
+    ...(input.value.binding_evidence === undefined
+      ? {}
+      : { binding_evidence: { ...input.value.binding_evidence } }),
+  };
   const node = context.accumulator.addNode({
     kind: "endpoint",
     identity: artifactLocalIdentity(
@@ -400,6 +449,9 @@ const addEndpoint = (
       JSON.stringify([
         input.value.interpretation ?? "literal",
         ...(partial ? ["partial", input.value.location] : []),
+        ...(input.value.sdk_profile === undefined
+          ? []
+          : [input.value.sdk_profile, input.value.method ?? "unknown"]),
         key,
       ]),
     ),
@@ -413,6 +465,7 @@ const addEndpoint = (
           mechanism: input.value.mechanism,
           ...(candidate ? { interpretation: input.value.interpretation } : {}),
           ...(partial ? { resolution: input.value.resolution } : {}),
+          ...sdkProperties,
         },
         evidence: candidate
           ? staticInferenceEvidence({
@@ -424,11 +477,21 @@ const addEndpoint = (
                 ...(partial ? [partialLimitation] : []),
               ],
             })
-          : astObservationEvidence({
-              ...findingEvidenceSource(input),
-              operation: "discover-static-endpoint",
-              ...(partial ? { limitations: [partialLimitation] } : {}),
-            }),
+          : sdkInferred
+            ? staticInferenceEvidence({
+                ...findingEvidenceSource(input),
+                operation: "infer-client-sdk-endpoint",
+                confidence: sdkConfidence,
+                limitations: [
+                  sdkLimitation,
+                  ...(partial ? [partialLimitation] : []),
+                ],
+              })
+            : astObservationEvidence({
+                ...findingEvidenceSource(input),
+                operation: "discover-static-endpoint",
+                ...(partial ? { limitations: [partialLimitation] } : {}),
+              }),
       },
     ],
   });
@@ -441,6 +504,7 @@ const addEndpoint = (
       mechanism: input.value.mechanism,
       ...(candidate ? { interpretation: input.value.interpretation } : {}),
       ...(partial ? { resolution: input.value.resolution } : {}),
+      ...sdkProperties,
     },
     ...(candidate
       ? {
@@ -450,9 +514,17 @@ const addEndpoint = (
             ...(partial ? [partialLimitation] : []),
           ],
         }
-      : partial
-        ? { limitations: [partialLimitation] }
-        : {}),
+      : sdkInferred
+        ? {
+            confidence: sdkConfidence,
+            limitations: [
+              sdkLimitation,
+              ...(partial ? [partialLimitation] : []),
+            ],
+          }
+        : partial
+          ? { limitations: [partialLimitation] }
+          : {}),
   });
 };
 
@@ -533,7 +605,6 @@ const addDiscoveredRole = (
       : input.value.role === "renderer" &&
           input.value.resolution_context === "filesystem-expression"
         ? {
-            // Raw loadFile literals belong to the application, not its caller.
             runtimePathKind: "application-file" as const,
             applicationRootPath:
               changedRoots === null || (root !== null && changedRoots.has(root))
@@ -583,7 +654,6 @@ const addDiscoveredRole = (
   });
 };
 
-/** Retain the requested path without asserting that an unknown loader creates an Electron role. */
 const addCandidateRole = (
   context: JavaScriptArtifactGraphContext,
   input: FindingInput<StaticRolePath>,
@@ -633,7 +703,6 @@ const addCandidateRole = (
   });
 };
 
-/** A source-directory anchor is a static inference about authored code. */
 const withSourceDirectoryAnchor = (
   resolution: ArtifactPathResolution,
   anchored: boolean,
@@ -744,10 +813,6 @@ const resolveReference = (
       ? null
       : resolveBundlerChunkReference(context, sourcePath, reference);
   if (chunk !== null) return chunk;
-  // Only a recovered factory loader names a bundle module key. A real CommonJS
-  // `require("electron")` inside a factory body records `commonjs-loader`, so its
-  // specifier is an external package name even though the finding sits inside a
-  // module range and carries that range's runtime.
   const module =
     isWorker ||
     reference.module_runtime === undefined ||
@@ -767,8 +832,6 @@ const resolveReference = (
           limitations: [],
         };
   }
-  // Worker scripts are URLs relative to the script, not module specifiers. A
-  // source-directory Node Worker filename runs as a Node entrypoint.
   const anchored = isWorker && reference.path_base === "source-directory";
   const resolution =
     viteDependency !== undefined
@@ -817,8 +880,6 @@ const resolveReference = (
           context.filesByPath.get(targetPath) ??
           context.unanalyzedFiles?.get(targetPath)
         )?.kind;
-  // Resolving bytes does not prove that the loader's module imports were read.
-  // Only an exact JSON loader target can be inert without JavaScript analysis.
   const targetIsJson =
     targetPath !== undefined && isJsonModuleTarget(targetPath, targetKind);
   const targetImportsUnexamined =
@@ -853,11 +914,6 @@ const resolveReference = (
   };
 };
 
-/**
- * Vite's preload helper prefixes the configured base to a path under the
- * build output directory, which is an ancestor of the importing chunk. Only
- * one ancestor holding the file establishes that directory.
- */
 const resolveViteOutputDependency = (
   context: JavaScriptArtifactGraphContext,
   sourcePath: string,
@@ -874,8 +930,6 @@ const resolveViteOutputDependency = (
       unanalyzedFiles: context.unanalyzedFiles,
     }),
   );
-  // An ancestor whose candidate exists but was not analyzed, or whose absence
-  // is unknown, may still be the build output directory. Keep it.
   const candidates = resolutions.filter(
     ({ resolution_status: status }) =>
       status === "resolved" || status === "unavailable",
@@ -916,7 +970,6 @@ const resolveViteOutputDependency = (
   };
 };
 
-/** The source's directory and each ancestor up to the selected root. */
 const ancestorDirectories = (sourcePath: string): string[] => {
   const directories: string[] = [];
   for (let directory = posix.dirname(sourcePath); ;) {

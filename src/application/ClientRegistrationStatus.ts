@@ -29,6 +29,7 @@ import {
 export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
+  clientConfigurationHasRequiredVersion,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
@@ -79,7 +80,7 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationPolicy,
   clientRegistrationOwnershipRemediation,
-  setupPreservesDisabledActivation,
+  setupPreservedActivation,
   type ClientRegistration,
 } from "./ClientRegistration.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -91,29 +92,14 @@ import { isEnoentError } from "./ClientConfigPath.js";
 interface ClientRegistrationStatusBase {
   readonly client: string;
   readonly config_path: string;
-  /** Configuration scope that produced or governs this status, when project scope is supported. */
   readonly scope?: ClientRegistrationScope;
-  /** Configuration scope that provides the launcher command, when distinct from scope. */
   readonly launcher_scope?: ClientRegistrationScope;
-  /** Parsed launcher ownership; independent of readiness and retained without reinspection. */
   readonly command_identity: ClientRegistrationCommandIdentity;
-  /** Exact package reference requested by npx/bunx, when registration uses one. */
   readonly package_reference?: string;
-  /** Timeout guidance: a client deadline below REA's requirement and what setup changes, or the scope of a derived deadline. */
   readonly advisory?: string;
-  /** Migration guidance for a former REA write target outside the live registration. */
   readonly migration_advisory?: string;
-  /** Provider settings this process selected that the registration's file does not carry. */
   readonly provider_settings?: RecordedProviderSettings;
-  /**
-   * The file records `HOPPER_LAUNCHER_PATH`, without its value. Read only for
-   * clients whose launch decides whether macOS lets REA drive Hopper.
-   */
   readonly records_hopper_launcher?: true;
-  /**
-   * A non-aligned state that setup cannot repair: the shared row's
-   * `enable: false`, which setup preserves for every reader of that storage.
-   */
   readonly manual_conflict?: "shared_disabled_activation";
 }
 
@@ -132,7 +118,6 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
         readonly remediation: string;
       }
     | {
-        /** Empty when the client's configuration location is unresolved. */
         readonly command: RegistrationCommand | readonly [];
         readonly state: "unknown";
         readonly remediation: string;
@@ -151,22 +136,11 @@ interface ClientRegistrationReadOptions {
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
   readonly selectedClientIds?: readonly string[];
-  /**
-   * Which evidence authorises inspection. `readiness` inspects a client whose
-   * product applicability is established, plus clients the caller selected
-   * explicitly. `ownership` also inspects shared registration storage, because
-   * a version-pinned registration REA wrote must be refreshed even when the
-   * product profile is absent.
-   */
   readonly evidence?: "readiness" | "ownership";
-  /** Limit inspection to user-scoped configuration files. Defaults to inspecting project files when present. */
   readonly scope?: "user" | "all";
   readonly resolveProviderRequestBudget?: ProviderRequestBudgetResolver;
-  /** Settings to compare with each registration's file; omitted skips that read. */
   readonly providerSettings?: Readonly<Record<string, string>>;
-  /** Which recorded provider settings hold a value the caller owns. */
   readonly ownedProviderSetting?: OwnedProviderSetting;
-  /** Supply probe-admitted settings without returning their values in status. */
   readonly observeProbeSetting?: (
     client: string,
     name: string,
@@ -174,20 +148,13 @@ interface ClientRegistrationReadOptions {
   ) => void;
 }
 
-/** Registration facts shared by diagnostics and update maintenance. */
 export interface ClientRegistrationInspection {
   readonly status: ClientRegistrationStatus;
   readonly activation: "enabled" | "disabled" | "unknown";
-  /** This effective registration has no user write target. */
   readonly readOnlyRegistration?: true;
-  /**
-   * The resolved client row this registration was read from, so maintenance
-   * can ask setup's own preflight whether it would refresh it.
-   */
   readonly client: SetupClient;
 }
 
-/** Project diagnostics from the same inspection used to select maintenance. */
 export const readClientRegistrationStatuses = async (
   home: string,
   currentCommandPath: string | undefined = CURRENT_ENTRYPOINT_PATH,
@@ -197,7 +164,6 @@ export const readClientRegistrationStatuses = async (
     await readClientRegistrationInspections(home, currentCommandPath, options)
   ).map(({ status }) => status);
 
-/** Report the read-only file the client runs instead of a writable layer. */
 const runningRegistrationView = (
   configuration: EffectiveClientRegistrationConfiguration,
 ): EffectiveClientRegistrationConfiguration => {
@@ -218,9 +184,6 @@ const runningRegistrationView = (
   return view;
 };
 
-/** Parse effective registrations and their client-specific activation once.
- * A supplied scope retains failed cleanup; otherwise transfer its exact failure.
- */
 export const readClientRegistrationInspections = async (
   home: string,
   currentCommandPath: string | undefined = CURRENT_ENTRYPOINT_PATH,
@@ -244,7 +207,6 @@ export const readClientRegistrationInspections = async (
     options.systemPaths,
     options.resources,
   )) {
-    // Maintenance refreshes the shared user registration through its owner.
     if (
       options.evidence === "ownership" &&
       client.registrationOwner !== undefined
@@ -308,8 +270,6 @@ export const readClientRegistrationInspections = async (
         remediation: message,
       });
     const selected = options.selectedClientIds?.includes(client.name) === true;
-    // An unresolved location leaves this client's registration unknown, never
-    // absent; diagnostics and maintenance still cover every other client.
     if (client.configPathError !== undefined) {
       recordUnavailable("unknown", {
         message: client.configPathError,
@@ -455,7 +415,6 @@ export const readClientRegistrationInspections = async (
       const launcherRegistrationScope = launcherScope ?? scope;
       selectedConfigPath = configPath;
       selectedScope = scope;
-      // A client applicable only through REA's registration has none to report.
       const reportsAbsence =
         selected || client.registrationApplicability !== true;
       if (parsed === undefined) {
@@ -536,7 +495,6 @@ export const readClientRegistrationInspections = async (
         effectiveClient,
       );
       if (!parsedRegistration.ok) {
-        // Invalid readiness settings do not erase a usable launcher identity.
         const commandIdentity = clientRegistrationOwnership(
           raw,
           client,
@@ -643,15 +601,17 @@ export const readClientRegistrationInspections = async (
       const packageVersionDrift =
         packageVersion !== undefined &&
         packageVersion !== PRODUCT_IDENTITY.packageVersion;
-      // Only a target whose setup preserves the flag is a manual conflict; a
-      // native row (for example ZCode's own storage) is repaired by setup.
-      const sharedDisabledConflict =
-        activation === "disabled" &&
-        registration.enable === false &&
-        setupPreservesDisabledActivation(
-          effectiveClient,
-          effectiveClient.format,
-        );
+      const preservedActivation =
+        activation === "disabled"
+          ? setupPreservedActivation(
+              effectiveClient,
+              effectiveClient.format,
+              registration,
+            )
+          : undefined;
+      const sharedDisabledConflict = preservedActivation?.key === "enable";
+      const piDisabledConflict =
+        preservedActivation?.key === "enabled" && scope !== "project";
       const timeoutInputs =
         registrationEnvironment?.ok === true
           ? registrationEnvironment.value.timeoutInputs
@@ -701,6 +661,7 @@ export const readClientRegistrationInspections = async (
           ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
+                clientConfigurationHasRequiredVersion(parsed) &&
                 !packageVersionDrift &&
                 alignment === "aligned" &&
                 effectiveIdentity === "owned" &&
@@ -766,6 +727,9 @@ export const readClientRegistrationInspections = async (
           (duplicates.count > 0
             ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
             : undefined),
+        activationRemediation: piDisabledConflict
+          ? "Open /mcp in Pi and enable the REA server."
+          : undefined,
         approvalRemediation: ampApprovalUnknown
           ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
           : undefined,
@@ -825,7 +789,6 @@ export const readClientRegistrationInspections = async (
   );
 };
 
-/** Inspect earlier shadowed rows with the same name in array-backed dialects. */
 const duplicateServerOwnership = (
   parsed: ClientConfigurationDocument,
   client: SetupClient,
@@ -854,7 +817,6 @@ const duplicateServerOwnership = (
   return { count: duplicates.length, nonOwned };
 };
 
-/** Former write targets can still serve older clients or explicit editor discovery. */
 const retiredRegistrationAdvisory = async (
   paths: readonly string[],
   client: SetupClient,
@@ -905,20 +867,14 @@ const registrationAligned = ({
   const { identity } = commandFacts;
   if (identity === "unknown") return "unknown";
   if (identity === "foreign") return "stale";
-  // Setup raises a client deadline below REA's requirement.
   if (deadlinePlans.some(({ write }) => write !== undefined)) return "stale";
-  // Native transport is admitted separately; the Harness route must name REA.
   if (client.format === "dsh" && registration.serverName !== "rea")
     return "stale";
-  // Legacy package runners and launchers of another installed REA package
-  // remain owned, but setup migrates them to the selected installation.
   if (
     commandFacts.package !== undefined ||
     commandFacts.installation === "other"
   )
     return "stale";
-  // Owning the script does not establish how its shebang interpreter resolves
-  // in the client. Setup migrates these launchers without losing ownership.
   if (commandFacts.launch === "managed_shim")
     return commandFacts.independentFallback === true ? "aligned" : "stale";
   return commandFacts.launch === "runtime_script" && !preferManaged
@@ -926,7 +882,6 @@ const registrationAligned = ({
     : "stale";
 };
 
-/** A client that rewrites its file from memory must be quit before setup. */
 const remediation = (
   client: SetupClient,
   configPath?: string,
@@ -944,7 +899,6 @@ const remediation = (
   return `Quit ${name} fully, run ${setupCommand} to refresh this registration, then start ${name} again. A running ${name} can rewrite its configuration from memory and drop the registration.${inline}`;
 };
 
-/** Setup cannot repair what a read-only inline layer sets for REA's entry. */
 const inlineRegistrationRemediation = (client: SetupClient): string => {
   const origins = inlineRegistrationOrigins(client);
   const name = PRODUCT_IDENTITY.mcpServerKey;
@@ -1011,6 +965,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly activationRemediation: string | undefined;
   readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
@@ -1026,6 +981,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    activationRemediation,
     approvalRemediation,
     packageReference,
     advisory,
@@ -1079,7 +1035,8 @@ const configuredStatus = (input: {
         )
       : undefined);
   const activationRepair =
-    activation === "disabled" &&
+    activationRemediation ??
+    (activation === "disabled" &&
     (scope === "project" ||
       launcherScope === "project" ||
       activationScope === "project")
@@ -1088,7 +1045,7 @@ const configuredStatus = (input: {
           activationConfigPath ?? configPath,
           activationScope ?? scope,
         )
-      : undefined;
+      : undefined);
   const repairs = [
     ...new Set(
       [launcherRepair, activationRepair, approvalRemediation].filter(
@@ -1155,7 +1112,6 @@ const packageLauncherRemediation = (
   return `This project-scoped registration in ${launcher.path} ${packageDetail}. ${repair} Restart the client after making the change.`;
 };
 
-/** Product discovery follows targets; configuration evidence retains entry presence. */
 const clientEvidencePresent = async (
   client: SetupClient,
   evidence: {
@@ -1171,12 +1127,7 @@ const clientEvidencePresent = async (
     | { readonly path: string; readonly detail: string }
   >
 > => {
-  // An explicit selection authorises the read outright: the caller named this
-  // client, so an unreadable config must surface as unreadable instead of
-  // collapsing to absence. The probes below serve automatic discovery only.
   if (evidence.selected) return ok(true);
-  // A read-only inline layer (KILO_CONFIG_CONTENT) that sets REA's entry is
-  // parsed evidence on its own, even when none of the client's folders exist.
   if (inlineRegistrationOrigins(client).length > 0) return ok(true);
   const qwen = client.qwenMcpSettings;
   const projectPaths =
@@ -1191,12 +1142,10 @@ const clientEvidencePresent = async (
   if (!projectPaths.ok) return projectPaths;
   const discoveryPaths = new Set(client.discoveryPaths ?? []);
   const paths = [
-    // Only the registration file can hold what REA wrote.
     ...(client.registrationApplicability === true
       ? [client.configPath, ...(client.configPaths ?? [])]
       : clientEvidencePaths(client)),
     ...projectPaths.value,
-    // Qwen's read-only layers are evidence for readiness inspection.
     ...(qwen === undefined || evidence.ownership
       ? []
       : [qwen.defaults, qwen.system]),

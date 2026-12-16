@@ -2,7 +2,6 @@ import { z } from "zod";
 import { literalFeatureMatchSchema } from "./literalFeatureMatch.js";
 import { traceContainingProcedureSchema } from "./nativeObservation.js";
 
-/** One observed reference with an independently resolved or unavailable owner. */
 export const literalFeatureReferenceSchema = z.object({
   target_address: z.string(),
   source_address: z.string(),
@@ -21,7 +20,6 @@ export const literalFeatureReferenceSchema = z.object({
     ),
 });
 
-/** Complete result of a native literal feature trace. */
 export const literalFeatureTraceSchema = z.object({
   query: z.string(),
   search_mode: z.literal("literal"),

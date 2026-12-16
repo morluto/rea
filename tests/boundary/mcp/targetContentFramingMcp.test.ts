@@ -272,8 +272,6 @@ describe.each([
               },
             }
           : undefined;
-        // The transport can repair markers for SDK-built errors. Observe the
-        // actual handler boundary too, so that fallback cannot mask omission.
         expect(emitted).toHaveLength(1);
         expect(emitted[0]?._meta).toEqual(expectedProvenance);
         expect(result._meta).toEqual(expectedProvenance);
@@ -304,7 +302,6 @@ it.each([
       }),
     );
     expect(error.code).toBe("target_unavailable");
-    // Malformed arguments with no target lead with the same scoped recovery.
     const misdirected = parseMcpToolError(
       await client.callTool({
         name: "read_bytes",

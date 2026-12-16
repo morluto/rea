@@ -4,13 +4,11 @@ import type {
   AnalysisCleanupResourceOwner,
 } from "../domain/analysisErrorBase.js";
 
-/** Link one resource's confirmed release to its originating analysis error. */
 export class AnalysisCleanupLease {
   #released = false;
   #releasePromise: Promise<void> | undefined;
   readonly #groups = new Set<AnalysisCleanupLeaseGroup>();
 
-  /** Whether this exact owner has confirmed release. */
   get released(): boolean {
     return this.#released;
   }
@@ -25,7 +23,6 @@ export class AnalysisCleanupLease {
       : this.#resourceOwner.cleanupResources;
   }
 
-  /** Adopt exact close authority while retaining its live labels across retries. */
   static forCloseOwner(
     owner: {
       close(): Promise<void>;
@@ -58,7 +55,6 @@ export class AnalysisCleanupLease {
     }
   }
 
-  /** Expose close authority with labels that follow this exact lease. */
   asCloseOwner(): AnalysisCleanupResourceOwner & { close(): Promise<void> } {
     const lease = this;
     return {
@@ -86,14 +82,12 @@ export class AnalysisCleanupLease {
     return attempt;
   }
 
-  /** Binding can follow a concurrent retry that already confirmed release. */
   bindCleanupError(error: AnalysisError): void {
     new AnalysisCleanupLeaseGroup(error, [this], {
       preserveResourceAttribution: true,
     });
   }
 
-  /** Bind one aggregate error to every exact lease in a failed retry set. */
   bindCleanupGroup(group: AnalysisCleanupLeaseGroup): void {
     if (this.#released) {
       group.ownerReleased(this);
@@ -105,10 +99,6 @@ export class AnalysisCleanupLease {
   }
 }
 
-/**
- * Conjunctive cleanup binding for an error covering multiple exact owners.
- * The error reads `cleanupReleased` when asked; release is never pushed to it.
- */
 export class AnalysisCleanupLeaseGroup implements AnalysisCleanupReleaseClaim {
   readonly #error: WeakRef<AnalysisError>;
   readonly #pending: Set<AnalysisCleanupLease>;
@@ -128,24 +118,20 @@ export class AnalysisCleanupLeaseGroup implements AnalysisCleanupReleaseClaim {
     for (const owner of this.#pending) owner.bindCleanupGroup(this);
   }
 
-  /** Unlabelled owners keep attribution unknown; never match resources by text. */
   get cleanupResources(): readonly string[] | undefined {
-    if (
-      [...this.#pending].some((owner) => owner.cleanupResources === undefined)
-    )
-      return undefined;
-    return [
-      ...new Set(
-        [...this.#pending].flatMap((owner) => owner.cleanupResources ?? []),
-      ),
-    ];
+    const resources = new Set<string>();
+    for (const owner of this.#pending) {
+      const labels = owner.cleanupResources;
+      if (labels === undefined) return undefined;
+      for (const label of labels) resources.add(label);
+    }
+    return [...resources];
   }
 
   get hasLiveError(): boolean {
     return this.#error.deref() !== undefined;
   }
 
-  /** Every owner in the set confirmed release. */
   get cleanupReleased(): boolean {
     return this.#pending.size === 0;
   }

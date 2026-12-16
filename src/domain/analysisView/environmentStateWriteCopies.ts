@@ -13,12 +13,10 @@ import {
   joinsAfter,
   joinsBefore,
   readClock,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
-/** Shorter body strings are too common to show that a field copied one. */
 export const COPY_MIN_LENGTH = 8;
 
-/** A string that embeds a generated value, or a long value copied from the call, delimited is rebuilt around the new value. */
 export const templateRule = (
   entity: JsonObject,
   field: string,
@@ -40,7 +38,6 @@ export const templateRule = (
   return undefined;
 };
 
-/** Body members the entity stores as sent, under their own name (echo) or only another (a copy of the whole member), or names an entity by (a reference). */
 export const storedMembers = (
   rules: readonly FieldRule[],
   entity: JsonObject,
@@ -50,17 +47,12 @@ export const storedMembers = (
       if (rule.rule === "echo") return [rule.field];
       if (rule.rule === "reference") return [rule.member];
       const tokens = rule.rule === "copy" ? jsonPointerTokens(rule.from) : [];
-      // A member also stored otherwise under its own name is not stored as sent.
       return tokens.length === 1 && !Object.hasOwn(entity, tokens[0]!)
         ? tokens
         : [];
     }),
   );
 
-/**
- * The texts that hold each token delimited, read in one pass per text: from each start after a
- * delimiter, each length a token has that a delimiter ends, rather than a search per token and text.
- */
 const holdersOf = (
   texts: ReadonlyMap<string, string>,
   tokens: ReadonlySet<string>,
@@ -83,7 +75,6 @@ const holdersOf = (
   return holders;
 };
 
-/** Copy or echo rules whose value also sits in text no template rebuilds around it, so a call changing their member would leave that text stale. */
 export const strandedCopies = (
   rules: readonly FieldRule[],
   entity: JsonObject,
@@ -122,13 +113,10 @@ export const strandedCopies = (
   );
 };
 
-/** A member name that reads as a reference to another entity: `parentId`, `parent_id`. */
 const REFERENCE_NAME = /(?:[a-z0-9]Id|[a-z0-9]ID|_id|_ID)$/;
 
-/** The shortest stem that ties a field's name to a member's. */
 const STEM_MIN_LENGTH = 3;
 
-/** A name's stem: letters and digits in lower case, less a reference's `Id`. */
 const stemOf = (name: string): string =>
   name
     .replace(REFERENCE_NAME, (suffix) => suffix.slice(0, -2))
@@ -136,7 +124,6 @@ const stemOf = (name: string): string =>
     .toLowerCase()
     .replace(/[^a-z0-9]/gu, "");
 
-/** Whether a field's name relates to a member's: one stem begins the other (`parentId` and `parentName`, `dateEndDate` and `dateEnd`). */
 const related = (member: string, field: string): boolean => {
   const [left, right] = [stemOf(member), stemOf(field)];
   return (
@@ -145,7 +132,6 @@ const related = (member: string, field: string): boolean => {
   );
 };
 
-/** The entities a member's value names: of the types whose paths hold its stem, when any does. */
 const namedBy = (
   member: string,
   id: string,
@@ -162,11 +148,6 @@ const namedBy = (
   return scoped.length > 0 ? scoped : candidates;
 };
 
-/**
- * Body members naming another entity whose own text a field named after the member repeats under
- * another name (a parent's name beside its id): a call naming another entity would leave that field
- * stale. A value shorter than a copy names an entity only under a member named as a reference.
- */
 export const referencedMembers = (
   body: JsonObject,
   entity: JsonObject,
@@ -185,7 +166,6 @@ export const referencedMembers = (
       (other) => other.fields !== entity,
     );
     if (referenced.length === 0) continue;
-    // A reference repeated under another reference's name is the same entity named twice, not its text.
     const repeats = (field: string): boolean => {
       const value = ownMember(entity, field);
       return (
@@ -206,19 +186,15 @@ export const referencedMembers = (
   return members;
 };
 
-/** A date the call sent and an instant derived from it differ by at most a time zone and a day boundary. */
 const DERIVED_INSTANT_MS = 2 * 86_400_000;
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The instant a string spells: an ISO date, or a time readClock reads. */
 const instantOf = (value: JsonValue | undefined): number | undefined => {
   if (typeof value !== "string") return undefined;
-  // Date.parse can roll invalid calendar dates into the following month.
   return readClock(DATE_ONLY.test(value) ? `${value}T00:00:00Z` : value)?.ms;
 };
 
-/** Body members sending a date or time that a constant named after the member lies within two days of: the application derived it, so another value would leave it stale. */
 export const instantMembers = (
   body: JsonObject,
   entity: JsonObject,

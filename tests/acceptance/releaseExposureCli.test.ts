@@ -145,6 +145,21 @@ cliTest("exits 3 when a shipped source map embeds sources", async ({ cli }) => {
     arguments: ["audit-release-exposure", root, "--fail_on", "high", "--json"],
   });
   expect(gated.exitCode, gated.stderr).toBe(3);
+  const full = await cli.run({
+    arguments: [
+      "audit-release-exposure",
+      root,
+      "--fail-on",
+      "high",
+      "--json",
+      "--full-output",
+    ],
+  });
+  expect(full.exitCode, full.stderr).toBe(3);
+  expect(full.json).toMatchObject({
+    ok: true,
+    data: { normalized_result: report },
+  });
 });
 
 cliTest(

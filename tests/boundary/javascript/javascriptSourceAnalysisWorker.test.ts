@@ -841,7 +841,9 @@ require("node:readline").createInterface({ input: process.stdin }).once("line", 
       },
     });
     expect(error.fixedAllowance).toBeUndefined();
-    expect(error.remediationAction).toContain("update_analysis_settings");
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "update_analysis_settings",
+    );
   } finally {
     await worker.close();
   }

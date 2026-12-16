@@ -1,3 +1,4 @@
+import { isPrintableAsciiByte } from "../printableAscii.js";
 import { hexBytes } from "../../kernel/byteToHex.js";
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
@@ -429,7 +430,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       start_segment_ip: this.#startSegment?.value[1] ?? null,
       header_hex: header === undefined ? null : hexBytes(header),
       header_text:
-        header?.every((byte) => byte >= 0x20 && byte <= 0x7e) === true
+        header?.every(isPrintableAsciiByte) === true
           ? String.fromCharCode(...header)
           : null,
       declared_data_record_count: this.#declaredCount?.value ?? null,

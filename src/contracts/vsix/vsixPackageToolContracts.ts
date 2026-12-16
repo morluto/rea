@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static VS Code extension package inspection is independent of install and marketplaces. */
 export const VSIX_PACKAGE_TOOL_CONTRACTS = [
   {
     name: "inspect_vsix_package",

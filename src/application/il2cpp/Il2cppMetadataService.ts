@@ -36,7 +36,6 @@ const NO_RETENTION: AnalysisViewRetention = {
   recordEvidence: undefined,
 };
 
-/** Shared exact input validation, artifact-bound Evidence and summary delivery for CLI and MCP. */
 export class Il2cppMetadataService {
   constructor(
     readonly provider: Il2cppMetadataPort,
@@ -80,7 +79,6 @@ export class Il2cppMetadataService {
     return this.#inspect(rawInput, options, retention);
   }
 
-  /** Explicit output workflow for CLI/SDK callers; ordinary inspection stays read-only. */
   inspectWithGhidraSeeds(
     rawInput: unknown,
     output: Il2cppSeedOutput,
@@ -89,7 +87,6 @@ export class Il2cppMetadataService {
     return this.#inspect(rawInput, options, NO_RETENTION, output);
   }
 
-  /** Inspect one explicitly selected file; detail changes delivery, not decoded coverage. */
   async #inspect(
     rawInput: unknown,
     options: ExecutionOptions | undefined,

@@ -181,7 +181,6 @@ it("matches source-map originals named relative to the map", async () => {
 
 it.each([
   { root: "../src/", expected: "https://example.test/src/index.js" },
-  // webpack 5 and tsc emit an empty root for map-relative sources.
   { root: "", expected: "https://example.test/maps/index.js" },
   { root: null, expected: "https://example.test/maps/index.js" },
   { root: "/", expected: "https://example.test/index.js" },

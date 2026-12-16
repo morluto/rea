@@ -55,7 +55,6 @@ cliTest.for([
       parseEvidence(response.json).normalized_result,
     );
     expect(result.summary.browser_windows).toBe(windows);
-    // The literal external stays observed even when the loader is unproven.
     expect(
       result.graph.nodes.flatMap(({ observations }) =>
         observations.map(({ properties }) => properties),

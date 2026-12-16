@@ -1,3 +1,9 @@
+import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
+import { fileIdentity } from "../../fixtures/evidenceSubject.js";
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -15,16 +21,10 @@ import {
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
 import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
-import {
-  canonicalInputSchema,
-  canonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
-import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
+import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -41,7 +41,6 @@ type Row = Record<string, unknown>;
 
 const CHANNELS = ["save-0", "save-1", "save-2"];
 
-/** A small Electron application whose IPC handlers reach storage and network endpoints. */
 const writeApplication = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-feature-trace-view-");
   await Promise.all([
@@ -72,14 +71,13 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
       ).join(",")}});`,
     ),
     writeFile(join(root, "index.html"), "<!doctype html><html></html>\n"),
-    // Distinct opaque addon bytes give two content-identified native handoffs.
     writeFile(join(root, "audio.node"), Buffer.from("rea-audio-addon")),
     writeFile(join(root, "crypto.node"), Buffer.from("rea-crypto-addon")),
   ]);
   return root;
 };
 
-const connect = async (maximumResponseBytes?: number) => {
+const connect = async (profile: "compact", maximumResponseBytes?: number) => {
   const application = await analyzeJavaScriptApplication({
     input_path: await writeApplication(),
   });
@@ -92,6 +90,7 @@ const connect = async (maximumResponseBytes?: number) => {
     clientIdentity: { name: "feature-trace-view", version: "1" },
     schemaValidator: schemaValidation,
     serverOptions: {
+      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: profile },
       ...(maximumResponseBytes === undefined
         ? {}
         : { delivery: createToolResultDelivery(maximumResponseBytes) }),
@@ -123,104 +122,105 @@ const bytes = (value: unknown): number =>
 
 type Harness = Awaited<ReturnType<typeof connect>>;
 
-it("returns selected feature-trace facts and retains the complete trace", async () => {
-  const harness = await connect();
-  const { client, session, inputs, call } = harness;
-  // Select first: the view call alone must retain the complete parent.
-  const summary = await call("trace_application_feature", {
-    ...inputs,
-    view: { kind: "summary" },
-  });
-  const parentId = z
-    .object({ parent_evidence_id: z.string() })
-    .parse(summary.evidence.normalized_result).parent_evidence_id;
-  const retained = session.evidenceById(parentId);
-  const complete = await call("trace_application_feature", inputs);
-  const parent = complete.evidence;
-  expect(parent.evidence_id).toBe(parentId);
-  expect(retained).toEqual(parent);
-  const full = traced(parent);
-  const graph = full.graph!;
-  expect(full.paths.length).toBeGreaterThan(1);
-  expect(graph.edges.length).toBeGreaterThan(graph.nodes.length);
-  expect(summary.evidence.confidence).toBe(parent.confidence);
-  expect(summary.evidence.normalized_result).toMatchObject({
-    kind: "summary",
-    parent_operation: "trace_application_feature",
-    artifact:
-      parent.subject === null
-        ? null
-        : {
-            path: parent.subject.local_path,
-            sha256: fileIdentity(parent.subject).sha256,
-          },
-    summary: {
+it.each(["compact"] as const)(
+  "returns selected feature-trace facts and retains the complete trace (%s)",
+  async (profile) => {
+    const harness = await connect(profile);
+    const { client, session, inputs, call } = harness;
+    const summary = await call("trace_application_feature", {
+      ...inputs,
+      view: { kind: "summary" },
+    });
+    const parentId = z
+      .object({ parent_evidence_id: z.string() })
+      .parse(summary.evidence.normalized_result).parent_evidence_id;
+    const retained = session.evidenceById(parentId);
+    const complete = await call("trace_application_feature", inputs);
+    const parent = complete.evidence;
+    expect(parent.evidence_id).toBe(parentId);
+    expect(retained).toEqual(parent);
+    const full = traced(parent);
+    const graph = full.graph!;
+    expect(full.paths.length).toBeGreaterThan(1);
+    expect(graph.edges.length).toBeGreaterThan(graph.nodes.length);
+    expect(summary.evidence.confidence).toBe(parent.confidence);
+    expect(summary.evidence.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_operation: "trace_application_feature",
+      artifact: {
+        path: parent.subject.local_path,
+        sha256: fileIdentity(parent.subject).sha256,
+      },
+      summary: {
+        trace_id: full.trace_id,
+        source_evidence_id: full.source_evidence_id,
+        seed: full.seed,
+        summary: full.summary,
+        trace_coverage: full.coverage,
+        graph_coverage: graph.coverage,
+        evidence_links: full.evidence_links,
+      },
+      coverage: { status: "complete-within-view", exhausted: true },
+    });
+    expect(bytes(summary.result)).toBeLessThan(bytes(complete.result) / 10);
+
+    const { tools } = await client.listTools();
+    const ajv = schemaValidation.assertions;
+    const traceTool = tools.find(
+      ({ name }) => name === "trace_application_feature",
+    )!;
+    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+      traceTool.name,
+    );
+    expect(ajv.validateSchema(outputSchema)).toBe(true);
+    const request = {
+      kind: "feature-trace",
+      collection: "paths",
+      where: { end_kinds: ["endpoint"] },
+      limit: 2,
+    };
+    for (const inputSchema of [
+      traceTool.inputSchema,
+      canonicalInputSchema(traceTool.name),
+    ]) {
+      expect(ajv.validateSchema(inputSchema)).toBe(true);
+      expect(ajv.validate(inputSchema, { ...inputs, view: request })).toBe(
+        true,
+      );
+    }
+    const selected = await call("trace_application_feature", {
+      ...inputs,
+      view: request,
+    });
+    for (const evidence of [summary.evidence, selected.evidence])
+      expect(ajv.validate(outputSchema, evidence)).toBe(true);
+    const endpointPaths = full.paths.filter(
+      ({ end_kind }) => end_kind === "endpoint",
+    );
+    expect(endpointPaths.length).toBeGreaterThan(2);
+    expect(selected.evidence.normalized_result).toMatchObject({
+      kind: "feature-trace",
+      parent_evidence_id: parent.evidence_id,
       trace_id: full.trace_id,
-      source_evidence_id: full.source_evidence_id,
-      seed: full.seed,
-      summary: full.summary,
       trace_coverage: full.coverage,
-      graph_coverage: graph.coverage,
-      evidence_links: full.evidence_links,
-    },
-    coverage: { status: "complete-within-view", exhausted: true },
-  });
-  expect(bytes(summary.result)).toBeLessThan(bytes(complete.result) / 10);
+      items: endpointPaths.slice(0, 2),
+      coverage: { total: endpointPaths.length, next_offset: 2 },
+    });
+    const mixed = {
+      ...jsonObjectSchema.parse(selected.evidence.normalized_result),
+      items: graph.edges.slice(0, 1),
+    };
+    expect(analysisViewResultSchema.safeParse(mixed).success).toBe(false);
+    expect(
+      ajv.validate(outputSchema, {
+        ...jsonObjectSchema.parse(selected.result.structuredContent),
+        normalized_result: mixed,
+      }),
+    ).toBe(false);
+    await assertRetainedTracePages(harness, parent.evidence_id, full);
+  },
+);
 
-  const { tools } = await client.listTools();
-  const ajv = schemaValidation.assertions;
-  const traceTool = tools.find(
-    ({ name }) => name === "trace_application_feature",
-  )!;
-  // `tools/list` omits output schemas unless a presentation is configured, so
-  // validate both sides against the contract's canonical schemas.
-  const inputSchema = canonicalInputSchema(traceTool.name);
-  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
-    traceTool.name,
-  );
-  expect(ajv.validateSchema(inputSchema)).toBe(true);
-  expect(ajv.validateSchema(outputSchema)).toBe(true);
-  const request = {
-    kind: "feature-trace",
-    collection: "paths",
-    where: { end_kinds: ["endpoint"] },
-    limit: 2,
-  };
-  expect(ajv.validate(inputSchema, { ...inputs, view: request })).toBe(true);
-  const selected = await call("trace_application_feature", {
-    ...inputs,
-    view: request,
-  });
-  for (const evidence of [summary.evidence, selected.evidence])
-    expect(ajv.validate(outputSchema, evidence)).toBe(true);
-  const endpointPaths = full.paths.filter(
-    ({ end_kind }) => end_kind === "endpoint",
-  );
-  expect(endpointPaths.length).toBeGreaterThan(2);
-  expect(selected.evidence.normalized_result).toMatchObject({
-    kind: "feature-trace",
-    parent_evidence_id: parent.evidence_id,
-    trace_id: full.trace_id,
-    trace_coverage: full.coverage,
-    items: endpointPaths.slice(0, 2),
-    coverage: { total: endpointPaths.length, next_offset: 2 },
-  });
-  // The advertised page contract binds each collection to its own rows.
-  const mixed = {
-    ...jsonObjectSchema.parse(selected.evidence.normalized_result),
-    items: graph.edges.slice(0, 1),
-  };
-  expect(analysisViewResultSchema.safeParse(mixed).success).toBe(false);
-  expect(
-    ajv.validate(outputSchema, {
-      ...jsonObjectSchema.parse(selected.result.structuredContent),
-      normalized_result: mixed,
-    }),
-  ).toBe(false);
-  await assertRetainedTracePages(harness, parent.evidence_id, full);
-});
-
-/** Page the retained parent through inspect_analysis_view without re-running the trace. */
 const assertRetainedTracePages = async (
   { call, reply }: Harness,
   parentId: string,
@@ -236,7 +236,6 @@ const assertRetainedTracePages = async (
     if (page.kind !== "feature-trace") throw new Error("Expected trace page");
     return page;
   };
-  // Successive small pages reproduce each complete collection in retained order.
   const collect = async (selection: Record<string, unknown>) => {
     const rows: Row[] = [];
     let offset: number | null = 0;
@@ -329,7 +328,6 @@ const assertRetainedTracePages = async (
       trace_coverage: full.coverage,
     });
 
-  // Views owned by other parents, and unknown filter values, are rejected rather than reinterpreted.
   for (const selection of [
     { kind: "page", collection: "modules", offset: 0, limit: 1 },
     {
@@ -347,7 +345,7 @@ const assertRetainedTracePages = async (
 };
 
 it("keeps a no-match trace's discovery and empty collections explicit", async () => {
-  const { inputs, call } = await connect();
+  const { inputs, call } = await connect("compact");
   const missing = {
     ...inputs,
     seed: { kind: "string", value: "absent-literal", match: "exact" },
@@ -417,7 +415,7 @@ it("refuses a selected view before tracing when the server retains no Evidence",
 
 it("recovers an oversized completed trace through its retained paths page", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, call, reply } = await connect(budget);
+  const { session, inputs, call, reply } = await connect("compact", budget);
   const failed = await reply("trace_application_feature", inputs);
   const error = parseMcpToolError(failed).error;
   expect(error.code).toBe("resource_constraint");
@@ -457,7 +455,6 @@ it("recovers an oversized completed trace through its retained paths page", asyn
     coverage: { total: full.paths.length, exhausted: true },
   });
   expect(bytes(first.result)).toBeLessThan(budget);
-  // A selected initial view also fits where the complete reply cannot.
   const summary = await call("trace_application_feature", {
     ...inputs,
     view: { kind: "summary" },
@@ -469,7 +466,7 @@ it("recovers an oversized completed trace through its retained paths page", asyn
 
 it("names the retained trace and a smaller page when a selected page is oversized", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, reply } = await connect(budget);
+  const { session, inputs, reply } = await connect("compact", budget);
   const selection = {
     kind: "feature-trace",
     collection: "nodes",
@@ -486,7 +483,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
   const reference = z
     .object({ kind: z.literal("retained-evidence"), evidence_id: z.string() })
     .parse(limits.evidence_reference);
-  // The reference names the retained trace, not the page record that did not fit.
   const parent = parseEvidence(session.evidenceById(reference.evidence_id));
   expect(parent.operation).toBe("trace_application_feature");
   const nodes = traced(parent).graph!.nodes;
@@ -500,7 +496,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
     source: reference,
     view: { ...selection, offset: 0, limit: 32 },
   });
-  // The retained parent pages the same selection once the page fits.
   const page = await reply(continuation.name, {
     ...continuation.arguments,
     view: { ...continuation.arguments.view, limit: 2 },
@@ -539,8 +534,6 @@ it("commits no session facts when cancelled after the trace completes", async ()
       view,
       cancelled.signal,
     );
-    // A derived workflow references sources it has not committed yet, so a
-    // cancelled request leaves the session unchanged.
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });

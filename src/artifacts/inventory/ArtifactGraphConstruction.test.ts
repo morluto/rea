@@ -13,7 +13,11 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
 } from "./ArtifactGraphConstruction.js";
-import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
+import {
+  ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  createArtifactClassificationProbe,
+} from "../ArtifactClassificationProbe.js";
+import { amigaObjectFile } from "../../domain/amigaHunk.fixture.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -54,6 +58,24 @@ const classification = (
   kind: Classification["kind"],
   format: Classification["format"],
 ): Classification => ({ kind, format });
+
+it("retains an Amiga unit name that passes the classification prefix", () => {
+  const bytes = amigaObjectFile([
+    {
+      name: "a".repeat(ARTIFACT_CLASSIFICATION_PREFIX_BYTES),
+      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+    },
+  ]);
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  const evidence = probe.finish(bytes.length);
+  expect(evidence.prefix.length).toBeGreaterThan(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+  );
+  expect(classifyArtifactContent("obj.o", evidence, bytes.length).format).toBe(
+    "amiga-hunk",
+  );
+});
 
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
@@ -622,7 +644,6 @@ it("classifies nested ESP images as containers by bytes", () => {
   expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual(
     classification("container", "esp-image"),
   );
-  // An unsupported ESP8266 image is a plain file, not a container.
   expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual(
     classification("resource", "file"),
   );
@@ -639,7 +660,6 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
   const dfu = dfuseFile({
     targets: [{ alternateSetting: 0, elements: [{ address: 0, data: [1] }] }],
   });
-  // The prefix alone is not DfuSe; the suffix is observed at the stream end.
   expect(classifyArtifactBytesAtPath("firmware/update.dfu", dfu)).toEqual(
     classification("resource", "file"),
   );
@@ -653,7 +673,6 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
       dfu.length,
     ),
   ).toMatchObject(classification("container", "dfuse"));
-  // Bytes the probe never saw may follow, so it reports no suffix at all.
   const partial = probe.finish(dfu.length + 1);
   expect(partial.suffix).toBeUndefined();
   expect(
@@ -668,7 +687,6 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
   expect(classifyArtifactBytesAtPath("media/disk.bin", bytes)).toEqual(
     classification("container", "iso9660"),
   );
-  // Routing needs only the signature; parsing reports the truncation.
   expect(
     classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
   ).toEqual(classification("container", "iso9660"));
@@ -722,7 +740,6 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual(
       classification("resource", "devicetree"),
     );
-  // The devicetree header owner refuses FDT v15, so those bytes stay a file.
   expect(
     classifyArtifactBytesAtPath(
       "firmware/board.dtb",

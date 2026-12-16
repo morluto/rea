@@ -72,6 +72,17 @@ fixtures have no entry routine or imports and expose two exported functions.
 The same native snapshot, path-admission and cleanup requirements apply to EXEs
 and DLLs.
 
+## Mach-O targets on Windows
+
+Windows Ghidra P0 declines Mach-O executables with `target_format_unsupported`.
+If you already have [IDA configured](ida-provider.md), select it for a supported
+thin Mach-O. For a universal binary, follow IDA's slice guidance before opening
+the target.
+
+To use Ghidra, reopen the target on a supported Linux or macOS host. From
+Windows, follow the [WSL2 setup above](#elf-targets-on-windows) and open the
+Mach-O using its Linux path.
+
 ## Database edit boundary
 
 Windows P0 is read-only. These database-edit operations are unavailable:

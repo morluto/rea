@@ -17,7 +17,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_resources";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PeResourcesService extends BinaryDiagnosticService<PeResourcesPort> {
   inspect(
     rawInput: unknown,
@@ -41,7 +40,6 @@ export class PeResourcesService extends BinaryDiagnosticService<PeResourcesPort>
   }
 }
 
-/** Check cross-field invariants before provider output becomes public Evidence. */
 const validReport = (
   report: PeResources,
   { max_entries }: InspectPeResourcesInput,

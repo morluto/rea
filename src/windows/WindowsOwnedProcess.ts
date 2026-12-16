@@ -76,6 +76,21 @@ export class WindowsNativeControlUnavailableError extends RuntimeControlUnavaila
   }
 }
 
+/** Check exactly the controls requested by a launch, including on older addons. */
+export const windowsProcessControlFailure = (
+  authority: WindowsNativeAuthority,
+  requested: {
+    readonly protocolStdin: boolean;
+    readonly jobMemoryLimit: boolean;
+  },
+): WindowsNativeControlUnavailableError | undefined => {
+  if (requested.protocolStdin && authority.inspection.protocolStdin !== true)
+    return new WindowsNativeControlUnavailableError("protocol-stdin");
+  if (requested.jobMemoryLimit && authority.inspection.jobMemoryLimit !== true)
+    return new WindowsNativeControlUnavailableError("job-memory-limit");
+  return undefined;
+};
+
 const WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS = new Set([
   "Create process atomically inside owned Job Object failed",
   "Owned Windows process requires an absolute executable path",
@@ -210,15 +225,11 @@ export class WindowsOwnedProcess extends EventEmitter {
     const protocolStdin = options.protocolStdin === true;
     this.#memoryLimitBytes = options.memoryLimitBytes;
     this.#authority = options.authority ?? requireWindowsNativeAuthority();
-    if (protocolStdin && this.#authority.inspection.protocolStdin !== true)
-      throw new WindowsNativeControlUnavailableError("protocol-stdin");
-    // A requested limit is never dropped: an artifact without the control
-    // refuses the launch instead of starting an unlimited process.
-    if (
-      this.#memoryLimitBytes !== undefined &&
-      this.#authority.inspection.jobMemoryLimit !== true
-    )
-      throw new WindowsNativeControlUnavailableError("job-memory-limit");
+    const failure = windowsProcessControlFailure(this.#authority, {
+      protocolStdin,
+      jobMemoryLimit: this.#memoryLimitBytes !== undefined,
+    });
+    if (failure !== undefined) throw failure;
     const entries = Object.entries(environment)
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .map(([key, value]) => `${key}=${value}`);

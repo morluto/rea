@@ -964,13 +964,10 @@ it("reports coverage unknown when the managed boundary inspection is unavailable
     },
   );
 
-  // Nothing was read on the managed side, so the result is unknown, and
-  // unknown wins beside the known gap of non-exhaustive native exports.
   for (const native of [exhaustive, partialExports])
     expect(withManagedCoverage("unavailable", [native]).coverage).toEqual({
       status: "unknown",
     });
-  // A partial inspection is a known gap.
   expect(withManagedCoverage("partial", [exhaustive]).coverage).toEqual({
     status: "partial",
   });
@@ -1013,7 +1010,6 @@ describe("managed/native verification result algebra", () => {
         candidates: verification.candidates,
       }).success,
     ).toBe(false);
-    // Valid item semantics cannot repair contradictory aggregate counts.
     expect(
       managedNativeVerificationResultSchema.safeParse({
         ...result,

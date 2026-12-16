@@ -58,7 +58,6 @@ it.each([
   (_case, fact, expected) => {
     const details = deliver(refusal(fact));
     expect(details.partial_observation).toEqual(expected);
-    // The refusal reason stays visible without repeating the partial record.
     expect(details.retention_error).toMatchObject({
       code: "unreadable_output",
     });

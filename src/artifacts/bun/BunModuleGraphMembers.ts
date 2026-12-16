@@ -19,10 +19,6 @@ import {
   type BunGraphData,
 } from "./BunModuleGraphLayout.js";
 
-/**
- * Loader discriminants are append-only in Bun 1.4.4 `src/ast/loader.rs`.
- * Unknown ids stay raw. The stale C header value for TOML is not used.
- */
 const LOADERS = [
   "jsx",
   "js",
@@ -87,11 +83,6 @@ export interface BunDecodedGraph {
   readonly modules: readonly BunDecodedModule[];
 }
 
-/**
- * Decode one located payload. Record size is selected by which known layout
- * is structurally valid. An unknown or ambiguous size is unsupported, not a
- * malformed graph. Flag bits stay raw: Bun 1.3 and 1.4 reuse the low bits.
- */
 export const decodeBunModuleGraph = async (
   graph: LocatedBunGraph,
   limits: BunReaderLimits = DEFAULT_BUN_READER_LIMITS,
@@ -106,7 +97,6 @@ export const decodeBunModuleGraph = async (
     throw unsupported(
       `record table length ${String(table.length)} matches no known revision`,
     );
-  // Count admission precedes table allocation, independently of payload size.
   if (candidates.every((size) => table.length / size > limits.module_count))
     throw bunModuleCountLimit(table.length / Math.max(...candidates), limits);
   const records = await data.read(table.offset, table.length);
@@ -118,8 +108,6 @@ export const decodeBunModuleGraph = async (
         recordBytes,
         failure: await assessLayout(graph, records, recordBytes, limits),
       });
-    // A budget refusal leaves that layout unexamined, not structurally invalid.
-    // Do not let a smaller module allowance choose another revision's records.
     for (const { failure } of assessments)
       if (failure?.reason === "limit") throw failure;
     const valid = assessments.filter((item) => item.failure === null);
@@ -149,8 +137,6 @@ export const decodeBunModuleGraph = async (
       "compile_exec_argv pointer exceeds the Bun module graph",
     );
   const modules: BunDecodedModule[] = [];
-  // Bound repeated pointer expansion before decoding strings. JSON escaping and
-  // UTF-16 strings can expand each source byte; aliased names count per record.
   let retained = graph.compileExecArgv.length * 6;
   if (retained > limits.representation_bytes)
     throw bunMetadataBytesLimit(retained, limits);
@@ -215,8 +201,6 @@ const assessLayout = async (
     return bunFormatFailure(
       `entry_point_id ${String(entryPointId)} is outside the module table`,
     );
-  // An invalid prefix can disprove an over-budget interpretation without
-  // walking its remaining records. A wholly valid prefix cannot prove it.
   for (
     let index = 0;
     index < Math.min(count, limits.module_count);
@@ -289,9 +273,6 @@ const decodeRecord = async (
         false,
       )
     : null;
-  // Discriminant 2 was an unused Utf8 slot. Bun 1.4.4 reuses it, on the
-  // 52-byte record only, for little-endian UTF-16. No version discriminator
-  // distinguishes these meanings, so keep the wide layout value unnamed.
   const encodingName =
     encoding === 2
       ? wide

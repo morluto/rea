@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+
 /** @typedef {import("vitest/node").Reporter} Reporter */
 /** @typedef {import("vitest/node").TestModule} TestModule */
 
@@ -8,6 +10,8 @@ const ACTIVE_SAMPLE_SIZE = 5;
 export default class TestProgressReporter {
   /** @type {Map<string, { file: string, since: number }>} */
   #active = new Map();
+  /** @type {string | undefined} */
+  #journal;
   #total = 0;
   #completed = 0;
   /** @type {NodeJS.Timeout | undefined} */
@@ -15,6 +19,9 @@ export default class TestProgressReporter {
 
   /** @param {import("vitest/node").Vitest} context */
   onInit(context) {
+    // Nested Vitest runs must not write to the parent shard's journal.
+    this.#journal = process.env.REA_SHARD_JOURNAL;
+    delete process.env.REA_SHARD_JOURNAL;
     context.onClose(() => this.#stop());
   }
 
@@ -36,12 +43,33 @@ export default class TestProgressReporter {
       file: module.relativeModuleId,
       since: performance.now(),
     });
+    this.#record("queued", module.relativeModuleId);
     if (first) this.#logProgress();
   }
 
   /** @param {Pick<TestModule, "id">} module */
   onTestModuleEnd(module) {
-    if (this.#active.delete(module.id)) this.#completed += 1;
+    const active = this.#active.get(module.id);
+    if (!active) return;
+    this.#active.delete(module.id);
+    this.#completed += 1;
+    this.#record("ended", active.file);
+  }
+
+  /** @param {"queued" | "ended"} event @param {string} file */
+  #record(event, file) {
+    if (!this.#journal) return;
+    try {
+      // No end-of-run flush is guaranteed on cancellation.
+      appendFileSync(
+        this.#journal,
+        JSON.stringify({ event, file, ms: Math.floor(performance.now()) }) +
+          "\n",
+      );
+    } catch (error) {
+      this.#journal = undefined;
+      console.warn("[test-shard] Progress journal disabled", error);
+    }
   }
 
   onTestRunEnd() {
