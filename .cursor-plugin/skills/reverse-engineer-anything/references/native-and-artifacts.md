@@ -1183,9 +1183,10 @@ decompilation or target execution is provided. See
 
 UnityFS AssetBundle containers (`.bundle`, `.ab`, YooAsset packages and other
 byte-identified files) list `CAB-*` SerializedFiles and `.resS` members with
-header and node facts; none/LZ4/LZ4HC member blocks stream on demand. Bundles
-declaring asset-bundle encryption keep header facts with unknown directory
-coverage; LZMA member bytes retain named occurrences with unavailable hashes.
+header and node facts; none/LZMA/LZ4/LZ4HC member blocks stream on demand.
+Bundles declaring asset-bundle encryption keep header facts with unknown
+directory coverage; members in a block above the 64 MiB per-decode budget
+retain named occurrences with unavailable hashes.
 Virtual member offsets are not physical carrier locations. Format 6–8 readers
 cache one decoded block and support retained filtered/paged views. No
 decryption or SerializedFile object decoding is provided. See
