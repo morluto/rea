@@ -127,7 +127,10 @@ export interface BinarySessionPort
     path: string,
     signal?: AbortSignal,
   ): Promise<Result<AnalysisSnapshot, AnalysisError>>;
-  exportAnalysisSnapshot(): Result<AnalysisSnapshot, AnalysisError>;
+  /** Export detached data by default, or a sealed snapshot for persistence. */
+  exportAnalysisSnapshot(
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError>;
   importAnalysisSnapshot(
     snapshot: AnalysisSnapshot,
   ): Result<number, AnalysisError>;
