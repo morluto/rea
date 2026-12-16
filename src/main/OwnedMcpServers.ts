@@ -13,9 +13,20 @@ export class OwnedMcpServers<Server extends { close(): Promise<void> }> {
       closeServer === undefined
         ? server.close.bind(server)
         : () => closeServer(server);
-    const ownedClose = async (): Promise<void> => {
-      await close();
-      this.servers.delete(server);
+    let attempt: Promise<void> | undefined;
+    const ownedClose = (): Promise<void> => {
+      attempt ??= Promise.resolve()
+        .then(close)
+        .then(
+          () => {
+            this.servers.delete(server);
+          },
+          (cause: unknown) => {
+            attempt = undefined;
+            throw cause;
+          },
+        );
+      return attempt;
     };
     this.servers.set(server, ownedClose);
     // A materialized runtime shares an SDK instance with the protocol owner.
