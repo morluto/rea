@@ -745,9 +745,9 @@ export class GdbSessionManager {
         session.startupReject = reject;
         const startupAbortListener = () =>
           reject(cancelledBy("start_gdb_session", signal));
-        startupSubscription =
-          signal && addAbortListener(signal, startupAbortListener);
-        if (signal?.aborted) startupAbortListener();
+        if (signal.aborted) startupAbortListener();
+        else
+          startupSubscription = addAbortListener(signal, startupAbortListener);
         startupTimer = setTimeout(
           () =>
             reject(
@@ -2171,11 +2171,11 @@ export class GdbSessionManager {
           );
         });
       };
-      subscription = signal && addAbortListener(signal, abortListener);
       if (signal?.aborted) {
         abortListener();
         return;
       }
+      subscription = signal && addAbortListener(signal, abortListener);
       this.#writeMiRequest(session, token, command);
     }).then((result) => ({ ...result, command }));
   }
