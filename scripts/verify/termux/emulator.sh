@@ -35,13 +35,15 @@ done
 git archive --format=tar HEAD > "$staging/source.tar"
 adb push "$staging/source.tar" /data/local/tmp/rea-source.tar
 adb push scripts/verify/termux/in-app.sh /data/local/tmp/rea-in-app.sh
-adb shell chmod 644 /data/local/tmp/rea-source.tar /data/local/tmp/rea-in-app.sh
+adb push "$staging/android-fixtures.tar" /data/local/tmp/rea-android-fixtures.tar
+adb shell chmod 644 /data/local/tmp/rea-source.tar /data/local/tmp/rea-in-app.sh /data/local/tmp/rea-android-fixtures.tar
 app_uid=$(adb shell stat -c %u /data/data/com.termux | tr -d '\r')
 [[ "$app_uid" =~ ^[0-9]+$ && "$app_uid" != 0 ]]
 adb shell mkdir -p "$app_home/rea-ci" "$app_home/.termux"
 adb shell "echo allow-external-apps=true > $app_home/.termux/termux.properties"
 adb shell cp /data/local/tmp/rea-in-app.sh "$app_home/rea-ci/in-app.sh"
 adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
+adb shell cp /data/local/tmp/rea-android-fixtures.tar "$app_home/rea-ci/android-fixtures.tar"
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
 # Reload the external-command policy and wait for Termux to finish launching.

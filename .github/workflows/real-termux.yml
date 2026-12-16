@@ -37,6 +37,18 @@ jobs:
           awk -v apk="$apk" '$2 == apk || $2 == "*" apk' "$sums" > selected.sha256
           test "$(wc -l < selected.sha256)" -eq 1
           sha256sum --check selected.sha256
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Stage checksum-pinned JADX fixtures on the runner
+        shell: bash
+        run: |
+          staging="$RUNNER_TEMP/rea-termux"
+          fixtures=$(mktemp -d "$staging/android.XXXXXXXXXX")
+          node scripts/fixtures/android/fetch.mjs "$fixtures"
+          (cd "$fixtures" && sha256sum -- *.jar *.apk > SHA256SUMS)
+          tar -cf "$staging/android-fixtures.tar" -C "$fixtures" .
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

@@ -45,7 +45,9 @@ dpkg-query -W nodejs-lts openjdk-21 termux-exec
 npm ci
 npm run build:termux
 fixture_root="$report/android"
-node scripts/fixtures/android/fetch.mjs "$fixture_root"
+mkdir -p "$fixture_root"
+tar -xf "$report/android-fixtures.tar" -C "$fixture_root"
+(cd "$fixture_root" && sha256sum --check SHA256SUMS)
 apk_name=$(node --input-type=module -e '
   import fixture from "./scripts/fixtures/android/apidemos.json" with { type: "json" };
   console.log(fixture.filename);
