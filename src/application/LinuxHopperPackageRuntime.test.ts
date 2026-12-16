@@ -56,6 +56,7 @@ const packageInvocation = (
     : [
         "/usr/bin/timeout",
         [
+          "--foreground",
           "--signal=TERM",
           "--kill-after=5s",
           "900s",
@@ -517,7 +518,7 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
     expect(disclosure.commands[debCommands]).toBe(
-      '/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
+      '/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
     );
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
@@ -609,7 +610,10 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining({ timeoutMs: 15 * 60_000 }),
+        expect.objectContaining({
+          timeoutMs: 15 * 60_000,
+          session: "inherit",
+        }),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {
@@ -650,7 +654,10 @@ describe("Linux Hopper package completion window", () => {
       });
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0]?.[2]).toEqual(
-        expect.objectContaining({ timeoutMs: 15 * 60_000 }),
+        expect.objectContaining({
+          timeoutMs: 15 * 60_000,
+          session: "inherit",
+        }),
       );
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("signal");
     } finally {

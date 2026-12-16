@@ -8,6 +8,7 @@ import { processHasStopped } from "../../tests/support/process/observePosixProce
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
+  boundedCommandDetached,
   boundedStopLiveness,
   execFileBoundedOutput,
   linuxTaskHasEnded,
@@ -223,6 +224,13 @@ describe("bounded command stop settlement", () => {
       groupKill.mockRestore();
     }
   }, 15_000);
+});
+
+it("keeps the caller's session when package authorization needs a terminal", () => {
+  expect(boundedCommandDetached("linux", "inherit")).toBe(false);
+  expect(boundedCommandDetached("linux", undefined)).toBe(true);
+  expect(boundedCommandDetached("win32", "inherit")).toBe(false);
+  expect(boundedCommandDetached("darwin", undefined)).toBe(true);
 });
 
 describe("bounded command stop facts", () => {

@@ -52,8 +52,10 @@ const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
  * Stop a package transaction that is still running after 15 minutes.
  * Hopper downloads use the same bound. A missing polkit agent or a held
  * dpkg lock must not wait without a bound. GNU timeout sends KILL after the
- * same grace. For a non-root install, pkexec's program stays the package
- * manager, so polkit still authorizes that path rather than timeout.
+ * same grace. A non-root install keeps timeout in the caller's session and
+ * passes --foreground, so pkexec can read the controlling terminal. pkexec's
+ * program stays the package manager, so polkit still authorizes that path
+ * rather than timeout.
  */
 const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
 const PACKAGE_STOP_GRACE_SECONDS = 5;
@@ -1054,9 +1056,11 @@ interface PackageCommand {
 const timeoutCommand = (
   executable: string,
   args: readonly string[],
+  foreground = false,
 ): PackageCommand => ({
   executable: "/usr/bin/timeout",
   args: [
+    ...(foreground ? ["--foreground"] : []),
     "--signal=TERM",
     `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
     `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
@@ -1073,12 +1077,12 @@ const withPackagePrivilege = (
   isRoot: boolean,
 ): PackageCommand => {
   if (isRoot) return timeoutCommand(executable, args);
-  // pkexec authorizes the program it is asked to run. That program stays the
-  // package manager. GNU timeout is the parent, so the deadline still owns
-  // the tree after this process exits, and polkit does not see timeout as
-  // the executable being authorized.
+  // pkexec authorizes the package manager, not timeout. Its text agent opens
+  // the controlling terminal. --foreground keeps pkexec in the caller's
+  // foreground process group so that read is not stopped as a background job.
+  // A new session would drop the terminal before the agent can open it.
   return {
-    ...timeoutCommand("pkexec", [executable, ...args]),
+    ...timeoutCommand("pkexec", [executable, ...args], true),
     privilegedStop: false,
   };
 };
@@ -1102,6 +1106,9 @@ const runPackageManagerCommand = async (
     env: environment,
     limit: PACKAGE_MANAGER_OUTPUT_BYTES,
     timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+    // Stay in this session. A new session has no controlling terminal, and
+    // pkexec's text authentication cannot open one.
+    session: "inherit",
   });
   // A transaction that exits 0 finished. A timeout that races that exit
   // does not replace the successful result. A descendant or an incomplete

@@ -361,7 +361,7 @@ describe("Linux Hopper installation", () => {
         nonRoot.some(
           (command) =>
             command.startsWith(
-              `/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec ${executable} `,
+              `/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec ${executable} `,
             ) && command.includes(`"<verified-hopper.${family}>"`),
         ),
       ).toBe(true);
@@ -373,7 +373,7 @@ describe("Linux Hopper installation", () => {
     (isRoot) => {
       const prefix = isRoot
         ? "/usr/bin/timeout --signal=TERM --kill-after=5s 900s "
-        : "/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec ";
+        : "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec ";
       expect(
         linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
       ).toEqual([

@@ -22,6 +22,16 @@ const PIPE_SETTLE_MS = 250;
 /** A package transaction does not approach this many live processes. */
 const MAX_TRACKED_PROCESSES = 256;
 
+/**
+ * A new session leads a process group and has no controlling terminal.
+ * Package authorization stays in the caller's session so pkexec can open
+ * that terminal.
+ */
+export const boundedCommandDetached = (
+  platform: NodeJS.Platform,
+  session: "inherit" | undefined,
+): boolean => (session === "inherit" ? false : platform !== "win32");
+
 const acceptedTimeout = (timeoutMs: number | undefined): number | undefined => {
   if (
     timeoutMs !== undefined &&
@@ -789,7 +799,8 @@ const armBoundedStop = (
 /**
  * Drain both streams while retaining bounded head and tail evidence.
  *
- * `timeoutMs` stops the process group when it elapses. `0` and omission wait
+ * `timeoutMs` stops the process group when the command leads one, and
+ * otherwise stops the command itself. `0` and omission wait
  * for the process to exit. A delay above Node's timer maximum is refused,
  * because Node would schedule it as 1 ms. A caller abort is not a stop, so
  * this helper does not accept one.
@@ -801,6 +812,12 @@ export const execFileBoundedOutput = (
     readonly env: Readonly<NodeJS.ProcessEnv>;
     readonly limit: number;
     readonly timeoutMs?: number;
+    /**
+     * Stay in the caller's session so a controlling terminal remains.
+     * The default starts a new session. That session leads a process group
+     * and has no controlling terminal.
+     */
+    readonly session?: "inherit";
   },
 ): Promise<BoundedCommandOutput> => {
   const timeoutMs = acceptedTimeout(options.timeoutMs);
@@ -811,9 +828,10 @@ export const execFileBoundedOutput = (
         env: options.env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        // POSIX detach starts a new session so the command leads a process
-        // group. Windows detach would only open a console.
-        detached: HOST_PLATFORM.platform !== "win32",
+        detached: boundedCommandDetached(
+          HOST_PLATFORM.platform,
+          options.session,
+        ),
       });
     } catch (cause) {
       const code = launcherFailureOf(cause)?.code;
