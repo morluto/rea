@@ -52,6 +52,14 @@ export interface FitImageDeclaration {
   readonly hashes: { node: string; algo: string; value: Buffer }[];
 }
 
+/** An unexamined byte range between the external data store and image data. */
+export interface FitInteriorGap {
+  /** First unexamined byte. */
+  readonly start: number;
+  /** Length of the unexamined range. */
+  readonly bytes: number;
+}
+
 export interface FitStructure {
   readonly metadata: FitMetadata;
   readonly images: FitImageDeclaration[];
@@ -60,6 +68,8 @@ export interface FitStructure {
   readonly extent: number;
   /** Exact padding lengths supported by mkimage's default alignment rules. */
   readonly trailingPaddingLengths: readonly number[];
+  /** Gaps the covered extent silently jumped over, in file order. */
+  readonly interiorGaps: readonly FitInteriorGap[];
 }
 
 interface FitLayout {
@@ -463,7 +473,7 @@ const assertImageDataLinks = (
 const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): Pick<FitStructure, "extent" | "trailingPaddingLengths"> => {
+): Pick<FitStructure, "extent" | "trailingPaddingLengths" | "interiorGaps"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -471,8 +481,12 @@ const checkedFitExtent = (
       (image) => image.metadata.data_source !== "embedded" && image.size > 0,
     )
     .sort((a, b) => a.start - b.start || a.index - b.index);
+  // mkimage stores external data from the four-byte-aligned end of the
+  // devicetree; the padding up to there is expected.
+  const storeStart = align4(totalsize);
   let previous: FitImageDeclaration | undefined;
   let end = totalsize;
+  const interiorGaps: FitInteriorGap[] = [];
   for (const image of ranges) {
     if (image.start < end) {
       if (
@@ -489,6 +503,12 @@ const checkedFitExtent = (
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
     }
+    // The covered extent only grows along examined image data: a range that
+    // starts past the store (or past the previous range) leaves the bytes
+    // before it unexamined, so the extent must not silently absorb them.
+    const gapStart = previous === undefined ? storeStart : end;
+    if (image.start > gapStart)
+      interiorGaps.push({ start: gapStart, bytes: image.start - gapStart });
     previous = image;
     end = image.start + image.size;
   }
@@ -502,6 +522,7 @@ const checkedFitExtent = (
       previous?.metadata.type === "flat_dt"
         ? [padding4, Math.ceil(size / 8) * 8 - size]
         : [padding4],
+    interiorGaps,
   };
 };
 

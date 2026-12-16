@@ -951,3 +951,114 @@ it.each([
     ).toBe(true);
   },
 );
+
+const GAP_DATA = Buffer.from("FIT-INTERIOR-GAP-PROBE", "latin1");
+
+/**
+ * A position-mode FIT whose single image data starts `gap` bytes past the
+ * aligned devicetree end. Cell values do not change the blob size, so a
+ * placeholder build fixes the store position first.
+ */
+const positionedKernel = (gap: number): { file: Buffer; store: number } => {
+  const build = (position: number) =>
+    fitFixture({
+      images: [
+        {
+          name: "kernel",
+          data: GAP_DATA,
+          properties: {
+            "data-position": cells(position),
+            "data-size": cells(GAP_DATA.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build(0).readUInt32BE(4) / 4) * 4;
+  const position = store + gap;
+  const placed = build(position);
+  const file = Buffer.alloc(position + GAP_DATA.length);
+  placed.copy(file, 0, 0, store);
+  GAP_DATA.copy(file, position);
+  return { file, store };
+};
+
+/** Only image data flush with the store keeps the covered extent contiguous. */
+it("reports an interior gap before the image data as unknown coverage", async () => {
+  const gap = 4096;
+  const { file, store } = positionedKernel(gap);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("interior-gap.itb", file),
+  );
+  const message = `${String(gap)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(store)}, were not exposed as entries.`;
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(message);
+  // The image past the gap still reads from its declared position.
+  const kernel = snapshot.occurrences.find(
+    (row) => row.logical_path === "images/kernel.bin",
+  );
+  const offset = kernel?.source_location?.offset ?? -1;
+  expect(kernel).toMatchObject({
+    declared_size: GAP_DATA.length,
+    source_location: { offset: store + gap },
+  });
+  expect(file.subarray(offset, offset + GAP_DATA.length).equals(GAP_DATA)).toBe(
+    true,
+  );
+});
+
+it("keeps a position-mode FIT with flush image data complete", async () => {
+  const { file } = positionedKernel(0);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("flush-position.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+  expect(
+    snapshot.limitations.some((line) =>
+      line.includes("between the FIT devicetree and its external image data"),
+    ),
+  ).toBe(false);
+});
+
+it("reports a gap between two external images as unknown coverage", async () => {
+  const first = Buffer.from("first image payload", "latin1");
+  const second = Buffer.from("second image payload", "latin1");
+  const build = (positions: [number, number]) =>
+    fitFixture({
+      images: [
+        {
+          name: "first",
+          data: first,
+          properties: {
+            "data-position": cells(positions[0] ?? 0),
+            "data-size": cells(first.length),
+          },
+        },
+        {
+          name: "second",
+          data: second,
+          properties: {
+            "data-position": cells(positions[1] ?? 0),
+            "data-size": cells(second.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build([0, 0]).readUInt32BE(4) / 4) * 4;
+  const positions: [number, number] = [store, store + first.length + 64];
+  const placed = build(positions);
+  const file = Buffer.alloc((positions[1] ?? 0) + second.length);
+  placed.copy(file, 0, 0, store);
+  first.copy(file, positions[0] ?? 0);
+  second.copy(file, positions[1] ?? 0);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("between-images-gap.itb", file),
+  );
+  const message = `64 byte(s) between the FIT devicetree and its external image data, starting at offset ${String(store + first.length)}, were not exposed as entries.`;
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(message);
+  const paths = snapshot.occurrences.map((row) => row.logical_path);
+  expect(paths).toContain("images/first.bin");
+  expect(paths).toContain("images/second.bin");
+});

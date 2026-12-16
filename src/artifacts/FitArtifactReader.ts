@@ -65,9 +65,18 @@ const unexposedTrailingBytes = async (
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
+/** Name every unexamined gap the covered extent jumped over, in file order. */
+const unexposedInteriorGaps = ({
+  interiorGaps,
+}: Pick<FitStructure, "interiorGaps">): readonly string[] =>
+  interiorGaps.map(
+    ({ start, bytes }) =>
+      `${String(bytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+  );
+
 /**
- * Unreadable image fields and unexplained bytes after the FIT both leave
- * coverage unknown. Keep each reason beside the status.
+ * Unreadable image fields and unexplained bytes inside or after the FIT both
+ * leave coverage unknown. Keep each reason beside the status.
  */
 const fitCoverage = async (
   carrier: FitCarrierRead,
@@ -81,11 +90,15 @@ const fitCoverage = async (
   for (const image of undecodable)
     for (const limitation of image.limitations)
       if (!limitations.includes(limitation)) limitations.push(limitation);
+  const interiorGaps = unexposedInteriorGaps(structure);
+  limitations.push(...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);
   return {
     status:
-      undecodable.length === 0 && trailing === undefined
+      undecodable.length === 0 &&
+      interiorGaps.length === 0 &&
+      trailing === undefined
         ? "complete"
         : "unknown",
     limitations,
