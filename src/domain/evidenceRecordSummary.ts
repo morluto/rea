@@ -6,6 +6,7 @@ import {
   evidenceLocalTarget,
   evidenceSchema,
   indexEvidenceById,
+  isImmutableEvidence,
   type Evidence,
 } from "./evidence.js";
 import type { EvidenceBundle } from "./evidenceBundle.js";
@@ -15,6 +16,16 @@ export interface EvidenceInspectionRecords {
   readonly records: readonly Evidence[];
   readonly unknownRevisions: number;
 }
+
+interface EvidenceLinkCoverage {
+  direct: number;
+  missing: number;
+}
+
+const summaryCoverage = new WeakMap<
+  readonly Evidence[],
+  EvidenceLinkCoverage
+>();
 
 export const evidenceRecordFiltersSchema = z.strictObject({
   evidence_id: prefixedDigestSchema("ev").optional(),
@@ -187,6 +198,58 @@ interface EvidenceRecordPage {
   readonly limit?: number | undefined;
 }
 
+const retainedEvidenceIds = (records: readonly Evidence[]) =>
+  new Set(records.map(({ evidence_id: id }) => id));
+
+const countDirectLinks = (
+  evidence: Evidence,
+  retained: ReadonlySet<string>,
+  counts: EvidenceLinkCoverage,
+): void => {
+  if (evidence.evidence_links.length === 0) return;
+  for (const link of new Set(evidence.evidence_links)) {
+    counts.direct += 1;
+    if (!retained.has(link)) counts.missing += 1;
+  }
+};
+
+const countAllDirectLinks = (
+  records: readonly Evidence[],
+): EvidenceLinkCoverage => {
+  const retained = retainedEvidenceIds(records);
+  const counts = { direct: 0, missing: 0 };
+  for (const evidence of records) countDirectLinks(evidence, retained, counts);
+  return counts;
+};
+
+const unfilteredLinkCoverage = (
+  records: readonly Evidence[],
+): EvidenceLinkCoverage | undefined => {
+  const existing = summaryCoverage.get(records);
+  if (existing !== undefined) return existing;
+  if (!Object.isFrozen(records) || !records.every(isImmutableEvidence))
+    return undefined;
+  const counts = countAllDirectLinks(records);
+  summaryCoverage.set(records, counts);
+  return counts;
+};
+
+const summaryRow = (
+  evidence: Evidence,
+  native = nativeSummary(evidence),
+): EvidenceBundleSummary["records"][number] => ({
+  evidence_id: evidence.evidence_id,
+  subject: evidence.subject,
+  provider: evidence.provider,
+  operation: evidence.operation,
+  confidence: evidence.confidence,
+  authority: evidence.authority,
+  analysis_profile_digest: evidence.analysis_profile?.digest ?? null,
+  retention: "complete-record",
+  limitation_count: evidence.limitations.length,
+  native_dossier: native,
+});
+
 export const summarizeEvidenceBundle = (
   bundle:
     | EvidenceInspectionRecords
@@ -198,44 +261,50 @@ export const summarizeEvidenceBundle = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
+  const selection = selectedFilters(filters);
+  const memo =
+    paged &&
+    Object.keys(selection).length === 0 &&
+    Number.isSafeInteger(offset) &&
+    offset >= 0 &&
+    Number.isSafeInteger(limit) &&
+    limit >= 0 &&
+    "unknownRevisions" in bundle
+      ? unfilteredLinkCoverage(bundle.records)
+      : undefined;
   const records: EvidenceBundleSummary["records"] = [];
-  const retained = new Set(bundle.records.map(({ evidence_id: id }) => id));
   let matchingRecords = 0;
-  let directLinks = 0;
-  let missingDirectLinks = 0;
-  for (const { evidence, native } of matchingEvidenceRecords(bundle, filters)) {
-    for (const link of new Set(evidence.evidence_links)) {
-      directLinks += 1;
-      if (!retained.has(link)) missingDirectLinks += 1;
+  let links: EvidenceLinkCoverage;
+  if (memo !== undefined) {
+    links = memo;
+    matchingRecords = bundle.records.length;
+    for (const evidence of bundle.records.slice(offset, offset + limit))
+      records.push(summaryRow(evidence));
+  } else {
+    const retained = retainedEvidenceIds(bundle.records);
+    links = { direct: 0, missing: 0 };
+    for (const { evidence, native } of matchingEvidenceRecords(
+      bundle,
+      filters,
+    )) {
+      countDirectLinks(evidence, retained, links);
+      const selected =
+        !paged || (matchingRecords >= offset && records.length < limit);
+      matchingRecords += 1;
+      if (selected) records.push(summaryRow(evidence, native));
     }
-    const selected =
-      !paged || (matchingRecords >= offset && records.length < limit);
-    matchingRecords += 1;
-    if (!selected) continue;
-    records.push({
-      evidence_id: evidence.evidence_id,
-      subject: evidence.subject,
-      provider: evidence.provider,
-      operation: evidence.operation,
-      confidence: evidence.confidence,
-      authority: evidence.authority,
-      analysis_profile_digest: evidence.analysis_profile?.digest ?? null,
-      retention: "complete-record",
-      limitation_count: evidence.limitations.length,
-      native_dossier: native ?? nativeSummary(evidence),
-    });
   }
   return {
     kind: "evidence-bundle-summary",
-    filters: selectedFilters(filters),
+    filters: selection,
     total_retained_records: bundle.records.length,
     matching_records: matchingRecords,
     unknown_revisions:
       "unknownRevisions" in bundle
         ? bundle.unknownRevisions
         : bundle.unknowns.length,
-    direct_links: directLinks,
-    missing_direct_links: missingDirectLinks,
+    direct_links: links.direct,
+    missing_direct_links: links.missing,
     records,
     ...(paged
       ? {
