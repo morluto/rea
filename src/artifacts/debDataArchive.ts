@@ -4,6 +4,7 @@ import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { debArchiveCompressionFromName } from "../domain/deb/debPackage.js";
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactReaderFailure,
   artifactFixedLimitFailure,
@@ -104,11 +105,7 @@ const expandZstdData = (
         "memory",
         { cause },
       );
-    throw malformedArtifact(
-      "deb",
-      cause instanceof Error ? cause.message : String(cause),
-      { cause },
-    );
+    throw malformedArtifact("deb", errorMessage(cause), { cause });
   }
 };
 
