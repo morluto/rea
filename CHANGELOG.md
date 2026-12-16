@@ -239,6 +239,8 @@
 
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
+- Include older failed CI attempts in failure diagnostics when the timing sample has filled with newer runs.
+
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
 
 - Run the documentation CI job on Linux ARM64 to reduce runner queue time.
