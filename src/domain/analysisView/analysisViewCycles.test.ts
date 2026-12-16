@@ -12,7 +12,6 @@ const root = dirname(fileURLToPath(import.meta.url));
  */
 const allowedCycles = [
   [
-    "StateRecordChronology.ts",
     "environmentStateListQuery.ts",
     "environmentStateRules.ts",
     "environmentStateWriteRules.ts",
@@ -22,9 +21,7 @@ const allowedCycles = [
 ];
 
 const allowedCycleEdges = [
-  "StateRecordChronology.ts -> environmentStateRules.ts",
   "environmentStateListQuery.ts -> environmentStateRules.ts",
-  "environmentStateRules.ts -> StateRecordChronology.ts",
   "environmentStateRules.ts -> environmentStateListQuery.ts",
   "environmentStateRules.ts -> environmentStateWriteRules.ts",
   "environmentStateWriteRules.ts -> environmentStateRules.ts",

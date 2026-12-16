@@ -16,7 +16,10 @@ import { fileURLToPath } from "node:url";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupFailure,
+  withProjectedCleanupResources,
+} from "../../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import {
   AnalysisOutputError,
@@ -171,11 +174,15 @@ export const runSourceMapCommand = async (
     const owner = new PreparationCleanup(preparation, path);
     retainedCleanup.owner = owner;
     return err(
-      analysisErrorWithCleanupFailure(
-        primary,
+      withProjectedCleanupResources(
+        analysisErrorWithCleanupFailure(
+          primary,
+          preparation.cleanupFailure,
+          OPERATION,
+        ),
         preparation.cleanupFailure,
-        OPERATION,
-      ).bindCleanupDependencies([preparation.cleanupFailure], owner),
+        owner,
+      ),
     );
   }
   const previous = session?.codec;
@@ -246,11 +253,11 @@ export const runSourceMapCommand = async (
   return completed.ok
     ? err(cleanup)
     : err(
-        analysisErrorWithCleanupFailure(
-          completed.error,
+        withProjectedCleanupResources(
+          analysisErrorWithCleanupFailure(completed.error, cleanup, OPERATION),
           cleanup,
-          OPERATION,
-        ).bindCleanupDependencies([cleanup], command),
+          command,
+        ),
       );
 };
 
@@ -272,18 +279,26 @@ class PreparationCleanup implements SourceMapCleanupOwner {
       if (this.preparation.cleanupOwner !== undefined)
         await this.preparation.cleanupOwner.close();
     } catch (cause: unknown) {
-      return new SourceMapCleanupFailure(cleanup.cleanupResources, {
-        map_path: this.path,
-        cleanup_failures: [errorMessage(cause)],
-      }).bindCleanupDependencies([cleanup], this);
+      return withProjectedCleanupResources(
+        new SourceMapCleanupFailure(cleanup.cleanupResources, {
+          map_path: this.path,
+          cleanup_failures: [errorMessage(cause)],
+        }),
+        cleanup,
+        this,
+      );
     }
     return cleanup.cleanupIncomplete
-      ? new SourceMapCleanupFailure(cleanup.cleanupResources, {
-          map_path: this.path,
-          cleanup_failures: [
-            "Ownership preparation cleanup remains incomplete",
-          ],
-        }).bindCleanupDependencies([cleanup], this)
+      ? withProjectedCleanupResources(
+          new SourceMapCleanupFailure(cleanup.cleanupResources, {
+            map_path: this.path,
+            cleanup_failures: [
+              "Ownership preparation cleanup remains incomplete",
+            ],
+          }),
+          cleanup,
+          this,
+        )
       : undefined;
   }
 }

@@ -12,6 +12,7 @@ import {
 /** Tracks tools automatically; other resource-using MCP callbacks use runRequest. */
 export class RequestTrackingMcpServer extends McpServer {
   readonly #calls = new Set<Promise<unknown>>();
+  readonly #drains = new Set<() => void>();
   #tracking = false;
 
   /** HTTP sessions share resources across transports; stdio keeps the SDK's original behavior. */
@@ -69,27 +70,33 @@ export class RequestTrackingMcpServer extends McpServer {
       return callback();
     });
     this.#calls.add(call);
-    return call.finally(() => this.#calls.delete(call));
+    return call.finally(() => {
+      this.#calls.delete(call);
+      if (this.#calls.size === 0 && this.#drains.size > 0) {
+        // Recheck after already queued continuations can register nested work.
+        queueMicrotask(() => {
+          if (this.#calls.size === 0) for (const wake of this.#drains) wake();
+        });
+      }
+    });
   }
 
   /** Wait for running handlers, including their finally blocks; a timeout retains ownership. */
   async drainRequests(timeoutMs?: number): Promise<boolean> {
     if (this.#calls.size === 0) return true;
-    const settled = (async (): Promise<true> => {
-      while (this.#calls.size > 0) await Promise.allSettled(this.#calls);
-      return true;
-    })();
-    if (timeoutMs === undefined) return settled;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        settled,
-        new Promise<false>((resolve) => {
-          timer = setTimeout(() => resolve(false), timeoutMs);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    // A timed-out session can retry while the same handler is still running.
+    // Keep only live waiters, without attaching reactions to the handler on each retry.
+    return new Promise<boolean>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (drained: boolean): void => {
+        this.#drains.delete(wake);
+        clearTimeout(timer);
+        resolve(drained);
+      };
+      const wake = (): void => finish(true);
+      this.#drains.add(wake);
+      if (timeoutMs !== undefined)
+        timer = setTimeout(() => finish(false), timeoutMs);
+    });
   }
 }

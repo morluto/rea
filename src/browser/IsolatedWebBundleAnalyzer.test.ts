@@ -193,7 +193,7 @@ it("keeps per-script refusal coverage and any completed facts under the selected
       reason: expect.stringContaining("resource_constraint"),
       affected_script_keys: [refusedKey],
       limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       refused_phase: "member-mutations",
     },
     {
@@ -201,7 +201,7 @@ it("keeps per-script refusal coverage and any completed facts under the selected
       reason: expect.stringContaining("resource_constraint"),
       affected_script_keys: [keys[2]],
       limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
     },
   ]);
 });

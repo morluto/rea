@@ -1,5 +1,5 @@
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { javaScriptRuntime } from "../domain/runtimeVersion.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
@@ -293,6 +294,40 @@ const waitForExit = async (child: ProviderProcessHandle): Promise<void> => {
   });
 };
 
+it("keeps Swift setup recovery when preparing web script analysis", async () => {
+  const cause = new DarwinProcessOwnershipInspectionError(
+    "macOS process ownership helper compilation failed via xcrun",
+    {
+      capturedOutput: {
+        stdout: "",
+        stderr: "missing Swift",
+        truncated: false,
+        exit_code: 1,
+        signal: null,
+      },
+    },
+  );
+  const prepare = vi
+    .spyOn(ownershipObservation, "prepareProcessOwnershipInspection")
+    .mockRejectedValue(cause);
+  const worker = new WebBundleAnalysisWorker();
+  try {
+    const error = failureOf(await worker.analyze(makeScript("0"), 5_000));
+    expect(error).toBeInstanceOf(AnalysisOutputError);
+    expect(error.capturedOutput).toEqual(cause.capturedOutput);
+    expect(projectAnalysisError(error)).toMatchObject({
+      message: cause.message,
+      remediation: {
+        action: ownershipObservation.DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+      },
+      details: { diagnostics: { stage: "ownership_preparation" } },
+    });
+  } finally {
+    prepare.mockRestore();
+    await worker.close();
+  }
+});
+
 it.each([false, true])(
   "preserves physical ownership inspection failure when cancellation follows (same reason: %s)",
   async (sameReason) => {
@@ -456,7 +491,7 @@ it("keeps a refused script's syntax facts and states the allowance the host sent
       reason: "resource_constraint",
       detail: expect.stringContaining("more than 8 alias states"),
       limit: refusal.limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       partial: {
         refused_phase: "member-mutations",
         parse_status: "parsed",
@@ -959,8 +994,11 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
         processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
       });
       expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
+      const action = projectAnalysisError(error).remediation.action;
+      if (exhaustion.kind === "bun-allocation")
+        expect(action).toBe(webBundleHeapExhaustedRemediation(exhaustion));
+      else expect(action).toContain("max_heap_mb");
       expect(error).toMatchObject({
-        remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
         ...(exhaustion.kind === "bun-allocation"
           ? {}
           : {

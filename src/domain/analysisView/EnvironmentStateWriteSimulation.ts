@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -17,7 +18,6 @@ import {
   type JsonObject,
   type ParsedRequestBody,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -315,6 +315,9 @@ export class EnvironmentStateWriteSimulation {
         plan: {
           ...unservedPlan(tool.name, effect, target, "no-state-target"),
           reason: effect === "none" ? "no-state-target" : null,
+          ...(effect === "none" && link.detail !== undefined
+            ? { reason_detail: link.detail }
+            : {}),
           ...(addressed === undefined ? {} : { address: addressed.address }),
         },
         observed: undefined,

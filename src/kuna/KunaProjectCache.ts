@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   regularFileState,
@@ -834,9 +835,10 @@ export class KunaProjectCache {
           ),
         );
       };
-      request.signal?.addEventListener("abort", onAbort, { once: true });
+      const subscription =
+        request.signal && addAbortListener(request.signal, onAbort);
       void entry.promise.then((result) => {
-        request.signal?.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
         if (settled) return;
         settled = true;
         leave();

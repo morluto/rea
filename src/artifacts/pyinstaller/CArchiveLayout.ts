@@ -9,6 +9,7 @@ import {
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import type { UnaccountedBytes } from "../../domain/unaccountedBytes.js";
 
 /** Magic at the start of a CArchive cookie. */
 const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
@@ -78,6 +79,11 @@ export interface CArchiveEntry {
   readonly compressionFlag: 0 | 1;
 }
 
+export interface CArchiveToc {
+  readonly entries: readonly CArchiveEntry[];
+  readonly gaps: UnaccountedBytes;
+}
+
 /** Role-defined declarations never own local payload bytes. */
 export const isCArchiveDeclaration = (entry: CArchiveEntry): boolean =>
   entry.role === "runtime-option" || entry.role === "dependency";
@@ -142,7 +148,7 @@ export const readCArchiveToc = async (
   cookie: PyInstallerCookie,
   signal?: AbortSignal,
   measuredEnd?: number,
-): Promise<Result<readonly CArchiveEntry[], PyInstallerFailure>> => {
+): Promise<Result<CArchiveToc, PyInstallerFailure>> => {
   if (cookie.tocLength > MAX_TOC_BYTES)
     return err(
       pyInstallerFailure(
@@ -161,8 +167,8 @@ export const readCArchiveToc = async (
   if (!read.ok) return read;
   const parsed = parseCArchiveToc(read.value);
   if (!parsed.ok) return parsed;
-  const valid = validateCArchiveMembers(parsed.value, cookie.tocOffset);
-  return valid.ok ? parsed : valid;
+  const gaps = measureCArchiveMembers(parsed.value, cookie.tocOffset);
+  return gaps.ok ? ok({ entries: parsed.value, gaps: gaps.value }) : gaps;
 };
 
 /** Parse TOC bytes. Each entry is a big-endian header plus a NUL-padded name. */
@@ -321,11 +327,11 @@ const decodeCArchiveName = (
     : ok(decoded);
 };
 
-/** Source directory semantics are validated once before any consumer projects paths. */
-const validateCArchiveMembers = (
+/** Validate member extents and account for bytes outside them before the TOC. */
+const measureCArchiveMembers = (
   entries: readonly CArchiveEntry[],
   tocOffset: number,
-): Result<null, PyInstallerFailure> => {
+): Result<UnaccountedBytes, PyInstallerFailure> => {
   for (const entry of entries) {
     if (isCArchiveDeclaration(entry)) {
       if (
@@ -365,6 +371,15 @@ const validateCArchiveMembers = (
     }))
     .sort((left, right) => left.start - right.start);
   let occupied = 0;
+  let gapBytes = 0;
+  let gapCount = 0;
+  let firstOffset: number | null = null;
+  const recordGap = (end: number) => {
+    if (end <= occupied) return;
+    gapBytes += end - occupied;
+    gapCount += 1;
+    firstOffset ??= occupied;
+  };
   for (const range of ranges) {
     if (
       !Number.isSafeInteger(range.end) ||
@@ -376,7 +391,9 @@ const validateCArchiveMembers = (
           `CArchive member extends outside the archive or overlaps another member at table index ${String(range.index)}`,
         ),
       );
+    recordGap(range.start);
     occupied = range.end;
   }
-  return ok(null);
+  recordGap(tocOffset);
+  return ok({ bytes: gapBytes, ranges: gapCount, firstOffset });
 };

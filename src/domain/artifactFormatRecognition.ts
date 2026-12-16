@@ -33,9 +33,11 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
+import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
@@ -142,10 +144,11 @@ type Recognition<Format extends ArtifactFormatId> =
       readonly reason: string;
     };
 
-export type ArtifactFormatRecognition =
-  Recognition<RecognizedArtifactFormat> & {
-    readonly index: number;
-  };
+export type ArtifactFormatRecognition = NonNullable<
+  ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
+> & {
+  readonly index: number;
+};
 
 /** `undefined` when the bytes do not claim this recognizer's format. */
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
@@ -227,6 +230,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ),
   when("apple-img4", hasImage4Prefix),
   when("mql-program", hasMqlProgramMagic),
+  when("romfs", hasRomfsMagic),
   // An invalid tar header is refused only after those magics: their own
   // content can hold `ustar` at 257 without a valid tar checksum.
   ({ prefix }) => {
@@ -264,6 +268,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     return format === undefined ? undefined : { state: "recognized", format };
   },
   when("uf2", hasUf2Block),
+  ({ prefix, fileSize }) => {
+    const claim = amigaHunkPrefixDecision(prefix, fileSize);
+    if (claim === undefined) return undefined;
+    return claim.state === "recognized"
+      ? { state: "recognized", format: "amiga-hunk" }
+      : {
+          state: "needs-input",
+          format: "amiga-hunk",
+          neededPrefixBytes: claim.bytes,
+        };
+  },
   when("bflt", hasBfltMagic),
   ({ prefix, suffix, fileSize }) => {
     if (!hasDfuSePrefix(prefix)) return undefined;

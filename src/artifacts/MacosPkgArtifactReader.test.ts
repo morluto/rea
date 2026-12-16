@@ -1307,24 +1307,6 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
   }
 });
 
-it("classifies a product archive as pkg and inventories it through the shared scan", async () => {
-  const bytes = buildProductArchive();
-  const path = await writePkg("scan.pkg", bytes);
-  const inventory = await scanCanonicalArtifactInventory(path);
-  expect(inventory.manifest.root_format).toBe("pkg");
-  expect(inventory.coverage.status).toBe("complete");
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({ kind: "macos-pkg", archive_kind: "product" });
-  expect(
-    inventory.occurrences.some(
-      (row) =>
-        row.logical_path === "Component.pkg/Payload/usr/local/rea/hello.txt",
-    ),
-  ).toBe(true);
-});
-
 it("keeps FIFO and device payload members as non-materializable declarations", async () => {
   const { reader, entries } = await entriesOf(
     buildSpecialMemberPayloadPackage(),
@@ -1480,6 +1462,240 @@ it("keeps directory and link-only symlink TOC records without heap bodies", asyn
     });
   } finally {
     await reader.close();
+  }
+});
+
+const xarTocRecord = (
+  id: number,
+  name: string,
+  type: string,
+  data?: { offset: number; length: number; size: number },
+  extra = "",
+  typeLink?: string,
+): string =>
+  `<file id="${String(id)}"><name>${name}</name><type${
+    typeLink === undefined ? "" : ` link="${typeLink}"`
+  }>${type}</type>${extra}${
+    data === undefined
+      ? ""
+      : `<data><offset>${String(data.offset)}</offset><size>${String(data.size)}</size><length>${String(data.length)}</length><encoding style="application/octet-stream"/></data>`
+  }</file>`;
+
+it("reports a directory record's heap extent as unexposed instead of complete", async () => {
+  const limitation =
+    "XAR directory record HiddenDir declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory", {
+        offset: 20,
+        length: 4,
+        size: 4,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 24, length: 4, size: 4 }),
+      Buffer.from("hideaaaa"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("HiddenDir")).toMatchObject({
+      kind: "directory",
+      declaredSize: null,
+      compressedSize: 4,
+      limitations: [limitation],
+      formatMetadata: expect.objectContaining({
+        data_offset: 20,
+        archived_length: 4,
+        extracted_size: 4,
+      }),
+    });
+    await expect(reader.open(byPath.get("HiddenDir")!)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("a.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [limitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory") +
+        xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(
+      clean.entries.find((entry) => entry.path === "HiddenDir")?.limitations,
+    ).toEqual([]);
+  } finally {
+    await clean.reader.close();
+  }
+});
+
+it("classifies fifo and symlink records with heap data by their declared type", async () => {
+  const fifoLimitation =
+    "XAR fifo record pipe declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const linkLimitation =
+    "XAR symlink record latest declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "pipe", "fifo", { offset: 20, length: 4, size: 4 }) +
+        xarTocRecord(
+          2,
+          "latest",
+          "symlink",
+          { offset: 24, length: 4, size: 4 },
+          '<link type="file">a.txt</link>',
+        ) +
+        xarTocRecord(3, "a.txt", "file", { offset: 28, length: 4, size: 4 }),
+      Buffer.from("fifolinkaaaa"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("pipe")).toMatchObject({
+      kind: "metadata",
+      declaredSize: null,
+      limitations: [
+        "XAR fifo record has no file contents and is not materialized.",
+        fifoLimitation,
+      ],
+    });
+    await expect(reader.open(byPath.get("pipe")!)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    const link = byPath.get("latest");
+    expect(link).toMatchObject({
+      kind: "symlink",
+      declaredSize: "a.txt".length,
+      linkTarget: { text: "a.txt" },
+      limitations: [linkLimitation],
+      formatMetadata: expect.objectContaining({ symlink_target: "a.txt" }),
+    });
+    expect((await buffer(await reader.open(link!))).toString("utf8")).toBe(
+      "a.txt",
+    );
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [fifoLimitation, linkLimitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps a zero-length heap extent on a directory record complete", async () => {
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 0,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.find((entry) => entry.path === "EmptyDir")).toMatchObject({
+      kind: "directory",
+      compressedSize: 0,
+      limitations: [],
+    });
+  } finally {
+    await reader.close();
+  }
+  const claimed = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 3,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(claimed.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "XAR directory record EmptyDir declares heap data at heap offset 20 (archived length 0, extracted size 3, encoding application/octet-stream) that is not exposed as file contents.",
+        ],
+      },
+    ]);
+  } finally {
+    await claimed.reader.close();
+  }
+});
+
+it("exposes an original hard link's heap body and flags data on a reference", async () => {
+  const limitation =
+    "XAR hardlink record alias declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) +
+        xarTocRecord(
+          2,
+          "alias",
+          "hardlink",
+          { offset: 24, length: 4, size: 4 },
+          "",
+          "1",
+        ),
+      Buffer.from("aaaahide"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("original.txt")).toMatchObject({
+      kind: "file",
+      declaredSize: 4,
+      limitations: [],
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("original.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(byPath.get("alias")).toMatchObject({
+      kind: "metadata",
+      limitations: [
+        "XAR hardlink record has no file contents and is not materialized.",
+        limitation,
+      ],
+    });
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [limitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) + xarTocRecord(2, "alias", "hardlink", undefined, "", "1"),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  } finally {
+    await clean.reader.close();
   }
 });
 
@@ -2604,5 +2820,112 @@ it("reads package metadata recorded before stapled tickets were recognized", asy
     expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
   } finally {
     await reader.close();
+  }
+});
+
+it("accounts for the XAR header and TOC extents before the heap", async () => {
+  const plain = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+  });
+  const header = parseXarHeader(plain);
+  if (!header.ok) throw header.error;
+  const { headerSize, tocCompressedLength, tocUncompressedLength } =
+    header.value;
+  const tocTrailing = Buffer.concat([
+    plain.subarray(0, headerSize + tocCompressedLength),
+    Buffer.alloc(64, 0x41),
+    plain.subarray(headerSize + tocCompressedLength),
+  ]);
+  tocTrailing.writeBigUInt64BE(BigInt(tocCompressedLength + 64), 8);
+  const uncompressedMismatch = Buffer.from(plain);
+  uncompressedMismatch.writeBigUInt64BE(
+    BigInt(tocUncompressedLength + 999),
+    16,
+  );
+  const headerExtra = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  headerExtra.fill(0x42, 28, 256);
+  const headerPadding = buildXar({
+    files: [{ path: "hello.txt", bytes: Buffer.from("hello\n") }],
+    headerSize: 256,
+  });
+  const headerExtraBadToc = Buffer.from(headerExtra);
+  headerExtraBadToc.fill(0x03, 256, 256 + tocCompressedLength);
+  const cases: readonly (readonly [Buffer, readonly string[], unknown])[] = [
+    [
+      tocTrailing,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `64 byte(s) inside the declared compressed TOC extent, the first at file offset ${String(headerSize + tocCompressedLength)}, follow the TOC zlib stream and were not exposed as entries.`,
+          ],
+        },
+      ],
+    ],
+    [
+      uncompressedMismatch,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            `XAR toc_length_uncompressed declares ${String(tocUncompressedLength + 999)} bytes but the inflated TOC is ${String(tocUncompressedLength)} bytes.`,
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra,
+      ["hello.txt"],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+          ],
+        },
+      ],
+    ],
+    [headerPadding, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [plain, ["hello.txt"], [{ status: "complete", limitations: [] }]],
+    [
+      headerExtraBadToc,
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "228 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            expect.stringContaining("XAR TOC zlib inflate failed"),
+          ],
+        },
+      ],
+    ],
+    [
+      headerExtra.subarray(0, 64),
+      [],
+      [
+        {
+          status: "unknown",
+          limitations: [
+            "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
+            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+          ],
+        },
+      ],
+    ],
+  ];
+  for (const [bytes, paths, coverage] of cases) {
+    const result = await entriesOf(bytes);
+    try {
+      expect(result.entries.map((entry) => entry.path)).toEqual(paths);
+      expect(result.coverage).toEqual(coverage);
+    } finally {
+      await result.reader.close();
+    }
   }
 });

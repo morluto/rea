@@ -130,15 +130,13 @@ export class AnalysisCleanupLeaseGroup implements AnalysisCleanupReleaseClaim {
 
   /** Unlabelled owners keep attribution unknown; never match resources by text. */
   get cleanupResources(): readonly string[] | undefined {
-    if (
-      [...this.#pending].some((owner) => owner.cleanupResources === undefined)
-    )
-      return undefined;
-    return [
-      ...new Set(
-        [...this.#pending].flatMap((owner) => owner.cleanupResources ?? []),
-      ),
-    ];
+    const resources = new Set<string>();
+    for (const owner of this.#pending) {
+      const labels = owner.cleanupResources;
+      if (labels === undefined) return undefined;
+      for (const label of labels) resources.add(label);
+    }
+    return [...resources];
   }
 
   get hasLiveError(): boolean {

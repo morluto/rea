@@ -50,12 +50,18 @@ interface SemanticAnalysis {
   readonly ir: JavaScriptModuleSemanticIr;
 }
 
+interface ModuleRelationshipEvidence {
+  readonly coverage: JavaScriptArtifactGraphCoverage;
+  readonly limitations: readonly string[];
+}
+
 interface RelationshipInput {
   readonly context: JavaScriptArtifactGraphContext;
   readonly file: JavaScriptArtifactFile;
   readonly semantic: SemanticAnalysis;
   readonly source: ApplicationNode;
   readonly link: JavaScriptSemanticModuleLink;
+  readonly evidence: ModuleRelationshipEvidence;
 }
 
 type ResolvedModuleTarget = {
@@ -103,6 +109,7 @@ export const addJavaScriptSourceModules = (
         exportedName === null || kind !== "type-import" ? [] : [exportedName],
       )
       .sort(compareUnicodeCodePoints);
+    const coverage = semanticCoverage(semantic.ir.coverage);
     const retainedExportSet = new Set(exports);
     const retainedExports = [...retainedExportSet];
     const candidateExportNames = new Set(
@@ -147,7 +154,7 @@ export const addJavaScriptSourceModules = (
             path: file.path,
             range: program.location,
             operation: "recover-source-module",
-            coverage: semanticCoverage(semantic),
+            coverage,
             limitations: [
               ...semantic.ir.limitations,
               ...(candidateExportNames.size === 0
@@ -166,7 +173,7 @@ export const addJavaScriptSourceModules = (
       target: source,
       file,
       range: program.location,
-      coverage: semanticCoverage(semantic),
+      coverage,
       properties: { logical_module_key: file.path },
     });
   }
@@ -189,11 +196,13 @@ export function* addJavaScriptModuleRelationshipsSteps(
     const { file, semantic } = analyzed;
     const source = context.sourceModuleNodes.get(file.path);
     if (semantic === null || source === undefined) continue;
+    let evidence: ModuleRelationshipEvidence | undefined;
     for (const link of semantic.ir.moduleLinks) {
       // One module can export thousands of bindings, each with return shapes.
       yield;
       if (link.kind === "type-import") continue;
-      const input = { context, file, semantic, source, link };
+      evidence ??= moduleRelationshipEvidence(semantic.ir);
+      const input = { context, file, semantic, source, link, evidence };
       if (isExportLink(link)) addExportRelationship(input, omissions);
       else if (link.specifier !== null)
         addImportRelationship(input, source, omissions, {
@@ -211,7 +220,7 @@ const addExportRelationship = (
 ): void => {
   const { context, file, semantic, source, link } = input;
   if (link.exportedName === null) return;
-  const baseCoverage = semanticCoverage(semantic);
+  const baseCoverage = input.evidence.coverage;
   const candidate = link.loaderAuthority === "candidate";
   const candidateLimitation =
     "The module wrapper is unknown, so this export is only a candidate.";
@@ -426,7 +435,7 @@ const unresolvedModuleNode = (
           path: input.file.path,
           range: input.link.location,
           operation: "retain-unresolved-semantic-module",
-          coverage: semanticCoverage(input.semantic),
+          coverage: input.evidence.coverage,
           confidence: "low",
           limitations: [
             ...input.semantic.ir.limitations,
@@ -506,33 +515,36 @@ const relationshipEvidence = (
     path: input.file.path,
     range: input.link.location,
     operation,
-    coverage: semanticCoverage(input.semantic),
+    coverage: input.evidence.coverage,
     confidence,
-    limitations: [
-      ...input.semantic.ir.limitations,
-      ...semanticCoverageResourceLimits(input.semantic.ir.coverage).map(
-        (limit) =>
-          semanticResourceLimitReason(
-            limit,
-            input.semantic.ir.coverage.precision,
-          ),
-      ),
-      ...limitations,
-    ],
+    limitations: [...input.evidence.limitations, ...limitations],
   });
 
+const moduleRelationshipEvidence = ({
+  coverage,
+  limitations,
+}: JavaScriptModuleSemanticIr): ModuleRelationshipEvidence => {
+  const resourceLimits = semanticCoverageResourceLimits(coverage);
+  return {
+    coverage: semanticCoverage(coverage, resourceLimits),
+    limitations: [
+      ...limitations,
+      ...resourceLimits.map((limit) =>
+        semanticResourceLimitReason(limit, coverage.precision),
+      ),
+    ],
+  };
+};
+
 const semanticCoverage = (
-  semantic: SemanticAnalysis,
+  coverage: JavaScriptModuleSemanticIr["coverage"],
+  resourceLimits = semanticCoverageResourceLimits(coverage),
 ): JavaScriptArtifactGraphCoverage => {
-  const resourceLimits = semanticCoverageResourceLimits(semantic.ir.coverage);
-  if (semantic.ir.coverage.status === "complete" && resourceLimits.length === 0)
+  if (coverage.status === "complete" && resourceLimits.length === 0)
     return completeApplicationCoverage();
   return partialApplicationCoverage(
-    semanticResourceLimitCoverage(
-      resourceLimits,
-      semantic.ir.coverage.precision,
-    ),
-    semantic.ir.coverage.omittedCount,
+    semanticResourceLimitCoverage(resourceLimits, coverage.precision),
+    coverage.omittedCount,
   );
 };
 

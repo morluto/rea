@@ -28,6 +28,12 @@ export const analysisErrorRefusal = (
       ceiling: error.fixedAllowance,
     };
   if (error instanceof AnalysisResourceConstraintError) {
+    if (error.hostCapacity !== undefined)
+      return {
+        kind: "host_capacity",
+        operation: error.operation,
+        capacity: error.hostCapacity,
+      };
     const { limit } = error;
     if (
       limit !== undefined &&
@@ -48,10 +54,11 @@ export const analysisErrorRefusal = (
   // registered setting without being resource-constraint errors.
   if (
     ((error instanceof ArtifactOperationError &&
-      error.readerLimit !== undefined) ||
+      (error.reason === "limit" || error.readerLimit !== undefined)) ||
       error instanceof BrowserObservationError) &&
     error.limit !== undefined &&
-    !("control_kind" in error.limit)
+    (!("control_kind" in error.limit) ||
+      error.limit.control_kind === "parameter")
   )
     return {
       kind: "adjustable_budget",
