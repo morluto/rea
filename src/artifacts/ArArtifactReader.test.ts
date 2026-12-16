@@ -247,6 +247,30 @@ it("discloses symbol and name tables outside their leading positions", async () 
   expect(bsdImpersonator.metadata?.symbol_tables).toBe(1);
   expect(bsdImpersonator.coverage[0]?.status).toBe("unknown");
 
+  const secondSym64 = await inspect(
+    arFile(
+      arMember("/", "index"),
+      arMember("/SYM64/", hidden),
+      arMember("real.o/", "real"),
+    ),
+  );
+  expect([...secondSym64.contents]).toEqual([["real.o", "real"]]);
+  expect(secondSym64.metadata?.symbol_tables).toBe(1);
+  expect(secondSym64.coverage[0]?.status).toBe("unknown");
+
+  for (const bsdIndex of [
+    arMember("#1/9", "__.SYMDEFindex"),
+    arMember("__.SYMDEF", "index"),
+  ]) {
+    const tableAfterBsd = await inspect(
+      arFile(bsdIndex, arMember("//", hidden), arMember("real.o/", "real")),
+    );
+    expect([...tableAfterBsd.contents]).toEqual([["real.o", "real"]]);
+    expect(tableAfterBsd.metadata?.symbol_tables).toBe(1);
+    expect(tableAfterBsd.coverage[0]?.status).toBe("unknown");
+    expect(tableAfterBsd.coverage[0]?.limitations).toHaveLength(1);
+  }
+
   const thin = await inspect(
     Buffer.concat([
       Buffer.from("!<thin>\n"),
@@ -322,7 +346,7 @@ it.for([
     label: "after a linker member and /SYM64/",
     preceding: [coffLinkerMembers[0], arMember("/SYM64/", "gnu-index")],
     symbolIndex: false,
-    unsafeNames: 1,
+    unsafeNames: 2,
   },
   {
     label: "after a name table and an ordinary COFF member",

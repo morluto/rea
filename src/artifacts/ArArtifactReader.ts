@@ -189,9 +189,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
           (nameTable === undefined &&
             (symbolTables === 0 ||
               (symbolTables === 1 &&
-                ((symbolName === "/" &&
-                  (firstSymbolName === "/" || firstSymbolName === "/SYM64/")) ||
-                  (symbolName === "/SYM64/" && firstSymbolName === "/"))))));
+                symbolName === "/" &&
+                (firstSymbolName === "/" || firstSymbolName === "/SYM64/")))));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -204,7 +203,13 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
-        if (seenOrdinaryMember || seenEcIndex || nameTable !== undefined)
+        if (
+          seenOrdinaryMember ||
+          seenEcIndex ||
+          nameTable !== undefined ||
+          (firstSymbolName !== undefined &&
+            AR_BSD_SYMBOL_NAMES.has(firstSymbolName))
+        )
           misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
