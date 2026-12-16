@@ -6,7 +6,6 @@ import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.mem.MemoryBlockSourceInfo;
 import java.math.BigInteger;
 
-/** Seed the caller-supplied raw-binary entry before default auto-analysis. */
 public final class ReaGhidraPrepareRaw extends GhidraScript {
     @Override
     public void run() throws Exception {
@@ -31,7 +30,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
         MemoryBlock block = base == null ? null : currentProgram.getMemory().getBlock(base);
         boolean fileStart = false;
         if (block != null) {
-            // Processor-defined zero page/stack blocks can precede the imported file.
             for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
                 if (source.getFileBytes().isPresent() && source.getFileBytesOffset() == 0 &&
                     base.equals(source.getMinAddress())) {
@@ -49,7 +47,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             throw new IllegalArgumentException("Raw binary entry must lie inside the source-backed load block");
         }
         if (!entryContext.equals("language-default")) {
-            // The committed language selects this context; refuse to analyze if it does not.
             String[] assignment = entryContext.split("=", 2);
             if (assignment.length != 2 || !assignment[1].startsWith("0x")) {
                 throw new IllegalArgumentException("Raw binary entry context must be language-default or REGISTER=0xVALUE");
@@ -62,9 +59,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             }
         }
         addEntryPoint(entry);
-        // Named as Ghidra's loaders name a program entry, whatever its role. The
-        // load image reports the role; a handler name such as Reset_Handler
-        // would claim a symbol the image does not carry.
         if (!disassemble(entry) || createFunction(entry, "entry") == null) {
             throw new IllegalStateException("Raw binary entry cannot be decoded as a function");
         }

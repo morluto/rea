@@ -58,8 +58,6 @@ public final class ReaGhidraApplySeeds extends GhidraScript {
             seeds.add(new Seed(address, fields[1], fields.length == 3 ? fields[2] : null));
         }
 
-        // Highest address first: a function body computed before analysis stops at
-        // an existing function entry, so later creations cannot swallow earlier ones.
         seeds.sort((left, right) -> {
             if (left.address() == null) return right.address() == null ? 0 : 1;
             if (right.address() == null) return -1;
@@ -139,7 +137,6 @@ public final class ReaGhidraApplySeeds extends GhidraScript {
         return getInstructionAt(address) == null ? "undecodable" : "function creation refused";
     }
 
-    /** Decode one instruction flow at an address, keeping an existing decode. */
     private boolean decoded(Address address) {
         if (getInstructionAt(address) != null) return true;
         if (getDataAt(address) != null || getInstructionContaining(address) != null) {

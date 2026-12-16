@@ -77,7 +77,6 @@ mcpTest(
       const root = await createTestTempDirectory("rea-wheel-mcp-mismatch-");
       const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
       const shipped = new TextEncoder().encode("def main():\n    return 0\n");
-      // The member was replaced after RECORD was written for the shipped bytes.
       await writeFile(
         path,
         await pythonWheelFixture({
@@ -118,7 +117,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-wheel-mcp-record-");
       const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
-      // A RECORD one byte past the 16 MiB max_metadata_bytes maximum.
       const maximum = 16 * 1024 * 1024;
       await writeFile(
         path,

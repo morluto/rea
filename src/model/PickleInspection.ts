@@ -34,11 +34,6 @@ interface ElementType {
   readonly itemsize: number;
 }
 
-/**
- * Element sizes of every dtype torch.save serializes: the keys of torch 2.12
- * `torch.storage._dtype_to_storage_type_map()` and `_new_dtypes()`, with each
- * `dtype.itemsize`.
- */
 const DTYPE_ITEMSIZES: Readonly<Record<string, number>> = {
   float64: 8,
   float32: 4,
@@ -74,11 +69,6 @@ const DTYPE_ITEMSIZES: Readonly<Record<string, number>> = {
   bits4x2: 1,
 };
 
-/**
- * The dtype each storage class holds: PyTorch's typed storage classes, and
- * UntypedStorage, whose elements are bytes. torch.save writes dtypes without a
- * typed class through UntypedStorage and `_rebuild_tensor_v3`.
- */
 const STORAGE_DTYPES: Readonly<Record<string, string>> = {
   DoubleStorage: "float64",
   FloatStorage: "float32",
@@ -105,7 +95,6 @@ const elementType = (dtype: string): ElementType | undefined =>
     ? { dtype, itemsize: DTYPE_ITEMSIZES[dtype]! }
     : undefined;
 
-/** The element type a `torch.<dtype>` global names. */
 const dtypeType = (name: string): ElementType | undefined => {
   const dtype = /^torch\.([a-z0-9_]+)$/u.exec(name)?.[1];
   return dtype === undefined ? undefined : elementType(dtype);
@@ -113,7 +102,6 @@ const dtypeType = (name: string): ElementType | undefined => {
 
 const storageType = (name: string | null): ElementType | undefined => {
   if (name === null) return undefined;
-  // torch.save names UntypedStorage by its defining module, torch.storage.
   const key =
     name === "torch.storage.UntypedStorage"
       ? "UntypedStorage"
@@ -133,12 +121,6 @@ const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter",
   "torch._utils._rebuild_parameter_with_state",
 ]);
-/**
- * PyTorch's other tensor rebuild functions (torch 2.12
- * `_weights_only_unpickler._tensor_rebuild_functions()` and the tensor
- * attribute wrapper). Their tensors are not read; tensors stored inside them,
- * such as a sparse tensor's indices and values, still are.
- */
 const UNREAD_REBUILDERS = new Set([
   "torch._utils._rebuild_qtensor",
   "torch._utils._rebuild_sparse_tensor",
@@ -149,7 +131,6 @@ const UNREAD_REBUILDERS = new Set([
   "torch._utils._rebuild_device_tensor_from_numpy",
   "torch._tensor._rebuild_from_type_v2",
 ]);
-/** Globals PyTorch writes as rebuild arguments, besides dtypes and storage classes. */
 const REBUILD_ARGUMENTS = new Set([
   "torch.Tensor",
   "torch.serialization._get_layout",
@@ -161,10 +142,6 @@ const REBUILD_ARGUMENTS = new Set([
 ]);
 const ORDERED_DICT = "collections.OrderedDict";
 
-/**
- * Callables PyTorch's own writer emits to rebuild tensors and state dicts.
- * Membership is a familiarity fact for reporting, not a safety verdict.
- */
 export const isAllowListedCallable = (name: string | null): boolean =>
   name !== null &&
   (name === ORDERED_DICT ||
@@ -180,7 +157,6 @@ const NAMED_LIMIT = 8;
 
 type CallableGroup = PickleFacts["callables"][number];
 
-/** The first groups with their first site, and how many more pickle.callables lists. */
 const listedGroups = (
   groups: readonly CallableGroup[],
   label: (group: CallableGroup) => string,
@@ -197,7 +173,6 @@ const listedGroups = (
     : listed;
 };
 
-/** What loading would import or call, by how the stream states each callable. */
 const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
   const limitations: string[] = [];
   const foreign = groups.filter(
@@ -217,14 +192,12 @@ const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
   return limitations;
 };
 
-/** Aggregate walked streams into reported pickle facts. */
 export const pickleFacts = (
   streams: readonly WalkedStream[],
   budget: ModelReportBudget,
 ): { facts: PickleFacts; limitations: string[] } => {
   const opcodes = new Map<number, number>();
   const references: PickleFacts["references"] = [];
-  // Group by how the stream states the callable: a name, an extension code, or neither.
   const callables = new Map<string, PickleFacts["callables"][number]>();
   streams.forEach(({ walker }, stream) => {
     for (const [code, count] of walker.opcodes)
@@ -311,8 +284,6 @@ const text = (node: PickleNode | undefined): string | undefined =>
 const tupleItems = (node: PickleNode | undefined): PickleNode[] | undefined =>
   node?.kind === "tuple" ? node.items : undefined;
 
-// Checked shape/stride tuples are shared: a memoized tuple reached by many
-// rebuild calls is converted once, not copied per call.
 const countsCache = new WeakMap<PickleNode, bigint[] | undefined>();
 
 const counts = (node: PickleNode | undefined): bigint[] | undefined => {
@@ -330,7 +301,6 @@ const counts = (node: PickleNode | undefined): bigint[] | undefined => {
   return result;
 };
 
-/** A persistent ID PyTorch writes for a storage: ('storage', type, key, location, numel, ...). */
 export interface StorageReference {
   readonly key: string;
   readonly storageType: string | null;
@@ -362,22 +332,16 @@ interface TensorCall {
   readonly storageOffset: bigint;
   readonly shape: bigint[];
   readonly stride: bigint[];
-  /**
-   * The `torch.<dtype>` global `_rebuild_tensor_v3` states; null when the
-   * tensor's elements are its storage's. Offset and stride count these elements.
-   */
   readonly dtype: string | null;
 }
 
 type TensorReading = TensorCall | "uninterpretable" | undefined;
 
-/** Read the rebuild call a node states; parameter wrappers unwrap iteratively. */
 const readTensor = (
   node: PickleNode,
   memo: Map<PickleNode, TensorReading>,
 ): TensorReading => {
   if (node.kind !== "call") return undefined;
-  // Collect a wrapper chain first, so a deep chain neither recurses nor repeats work.
   const wrappers: PickleCall[] = [];
   let current: PickleNode = node;
   let reading: TensorReading;
@@ -411,7 +375,6 @@ const readTensor = (
     memo.set(current, reading);
     break;
   }
-  // A non-tensor reached through a wrapper is not a tensor of that wrapper.
   if (reading === undefined && wrappers.length > 0) reading = "uninterpretable";
   for (let index = wrappers.length - 1; index >= 0; index--) {
     const wrapper = wrappers[index]!;
@@ -434,7 +397,6 @@ const rebuildCall = (
   const storageOffset = exactInt(args?.[1]);
   const shape = counts(args?.[2]);
   const stride = counts(args?.[3]);
-  // _rebuild_tensor_v3(storage, offset, size, stride, requires_grad, hooks, dtype, ...)
   const dtype =
     rebuilder !== REBUILD_TENSOR_V3
       ? null
@@ -463,7 +425,6 @@ const keyLabel = (key: PickleNode): string | null =>
       ? key.value.toString()
       : null;
 
-/** Children that may hold tensors, labelled when the container states an exact key or index. */
 const children = (node: PickleNode): [PickleNode, string | null][] => {
   switch (node.kind) {
     case "dict":
@@ -474,7 +435,6 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
     case "set":
       return node.items.map((item) => [item, null]);
     case "call": {
-      // The walker owns constructor entries and later SETITEMS replacements.
       const keyed = node.mapping && node.items.length === 0;
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
@@ -493,28 +453,20 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
 
 export interface PlacedTensor {
   readonly tensor: TensorCall;
-  /** Exact container keys from the root, or undefined when not unambiguous. */
   readonly path: string[] | undefined;
 }
 
 interface PathState {
   readonly named: boolean;
-  /** Characters of the dotted name, -1 for the root's empty path. */
   readonly length: number;
 }
 
-/**
- * Find tensors reachable from the root and name those with one unshared key
- * path. Every node is expanded and resolved once, and names are charged to
- * the report budget before they are built, so work stays linear in the stream.
- */
 export const placeTensors = (
   root: PickleNode,
   budget: ModelReportBudget,
 ): {
   tensors: PlacedTensor[];
   uninterpretable: number;
-  /** Calls to each PyTorch rebuild function whose tensors are not read. */
   unread: ReadonlyMap<string, number>;
 } => {
   const indegree = new Map<PickleNode, number>();
@@ -586,7 +538,6 @@ export const placeTensors = (
     if (tensor.call === root) return { tensor, path: undefined };
     const state = resolve(tensor.call);
     if (!state.named) return { tensor, path: undefined };
-    // The name and its JSON pointer are retained; charge both before building them.
     budget.charge(4 * state.length);
     const path: string[] = [];
     for (let current: PickleNode = tensor.call; current !== root;) {
@@ -600,12 +551,10 @@ export const placeTensors = (
   return { tensors, uninterpretable, unread };
 };
 
-/** Storage facts that a container layout supplies for one key. */
 export interface StorageRecord {
   readonly record: string | null;
   readonly recordBytes: number | null;
   readonly fileOffset: number | null;
-  /** Element count the storage bytes declare, when the layout states one. */
   readonly declaredElements: bigint | null;
 }
 
@@ -618,7 +567,6 @@ const safe = (value: bigint, what: string): number => {
   return Number(value);
 };
 
-/** Storage rows for every storage persistent ID, in first-reference order. */
 export const storageRows = (
   references: readonly StorageReference[],
   record: (key: string) => StorageRecord | undefined,
@@ -658,11 +606,6 @@ export const storageRows = (
   return rows;
 };
 
-/** Tensor rows with derived extents; extents past their declared storage are malformed. */
-/**
- * Product of shape dimensions, stopping as soon as it exceeds `cap` so an
- * adversarial shape cannot force an unbounded BigInt. Returns null on excess.
- */
 const boundedProduct = (
   values: readonly bigint[],
   cap: bigint,
@@ -689,8 +632,6 @@ export const tensorRows = (
     const known = tensor.dtype === null ? stored : dtypeType(tensor.dtype);
     const elements =
       storage.element_count === null ? null : BigInt(storage.element_count);
-    // Storage capacity in the tensor's own elements. A _rebuild_tensor_v3
-    // tensor views its storage's bytes as elements of the dtype it states.
     let capacity: bigint | null = null;
     let extent = "";
     if (elements !== null && tensor.dtype === null) {
@@ -705,9 +646,6 @@ export const tensorRows = (
       capacity = bytes / BigInt(known.itemsize);
       extent = `${String(bytes)}-byte storage`;
     }
-    // The logical element count is bounded on its own: a view may address
-    // fewer elements than it declares (stride 0, or a zero dimension), so
-    // only the addressed span is compared with the storage below.
     const numel = boundedProduct(tensor.shape, BigInt(Number.MAX_SAFE_INTEGER));
     if (numel === null)
       throw modelCapacityFailure(
@@ -716,7 +654,6 @@ export const tensorRows = (
       );
     let span = 0n;
     if (numel !== 0n) {
-      // span = 1 + sum((size - 1) * stride); accumulate with the same cap.
       span = 1n;
       const spanCap = capacity ?? BigInt(Number.MAX_SAFE_INTEGER);
       for (let axis = 0; axis < tensor.shape.length; axis++) {
@@ -783,8 +720,6 @@ export const tensorRows = (
         itemsize === null ? null : safe(span * itemsize, "tensor length"),
       parameter_count: numel.toString(),
       byte_length_state: itemsize === null ? "unknown" : "derived",
-      // A consistent storage checks a tensor's extent only when its element
-      // size is known; a _rebuild_tensor_v3 dtype REA does not know leaves it unchecked.
       storage_validation:
         known !== undefined && storage.validation === "consistent"
           ? "consistent"
@@ -797,7 +732,6 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  // Keep names used once; colliding paths take a free #index fallback.
   const used = new Set<string>();
   for (const [name, count] of countsByName) if (count === 1) used.add(name);
   for (const row of rows) {

@@ -12,7 +12,6 @@ const unwrap = createExpressionUnwrapper(
   "ChainExpression",
 );
 
-/** The module and imported name an identifier binds to, when it is an import. */
 const importedFrom = (sourceCode, identifier) => {
   const definition = findBinding(sourceCode, identifier)?.defs?.[0];
   if (definition?.type !== "ImportBinding") return undefined;
@@ -27,7 +26,6 @@ const importedFrom = (sourceCode, identifier) => {
   };
 };
 
-/** `name(...)` or `namespace.name(...)` imported from one of `modules`. */
 const callsImport = (sourceCode, call, modules, names) => {
   if (call?.type !== "CallExpression") return false;
   const callee = unwrap(call.callee);
@@ -58,11 +56,9 @@ const callsImport = (sourceCode, call, modules, names) => {
 const OPEN = new Set(["open"]);
 const DESCRIPTOR_CLOSE = new Set(["close", "closeSync"]);
 
-/** Whether an expression evaluates to a FileHandle from fs/promises open(). */
 const opensFileHandle = (sourceCode, expression) => {
   const value = unwrap(expression);
   if (callsImport(sourceCode, value, FS_PROMISES, OPEN)) return true;
-  // open(...).catch(...) still resolves to the opened handle.
   return (
     value?.type === "CallExpression" &&
     value.callee.type === "MemberExpression" &&
@@ -72,7 +68,6 @@ const opensFileHandle = (sourceCode, expression) => {
   );
 };
 
-/** Whether a type annotation names fs/promises' FileHandle, alone or in a union. */
 const namesFileHandle = (sourceCode, annotation) => {
   const type = annotation?.typeAnnotation ?? annotation;
   if (type?.type === "TSUnionType")
@@ -87,7 +82,6 @@ const namesFileHandle = (sourceCode, annotation) => {
       binding.imported === "FileHandle"
     );
   }
-  // fsp.FileHandle through a namespace import.
   if (name?.type === "TSQualifiedName" && name.right.name === "FileHandle") {
     const binding =
       name.left.type === "Identifier"
@@ -102,11 +96,6 @@ const namesFileHandle = (sourceCode, annotation) => {
   return false;
 };
 
-/**
- * The class body whose instance (or, when `isStatic`, whose constructor) the
- * `this` at `node` refers to. Arrow functions borrow the enclosing `this`;
- * ordinary functions and object methods bind their own, which is no class.
- */
 const thisClass = (node) => {
   for (let current = node.parent; current; current = current.parent) {
     if (current.type === "ArrowFunctionExpression") continue;
@@ -133,7 +122,6 @@ const thisClass = (node) => {
   return undefined;
 };
 
-/** A class field declared as a FileHandle, for `this.field.close()`. */
 const fieldHoldsFileHandle = (sourceCode, member) => {
   if (
     member.type !== "MemberExpression" ||
@@ -145,7 +133,6 @@ const fieldHoldsFileHandle = (sourceCode, member) => {
   const owner = thisClass(member);
   if (owner === undefined) return false;
   return owner.body.body.some((element) => {
-    // Constructor parameter properties are public or TS-private names, never `#name`.
     if (
       !owner.isStatic &&
       property.type === "Identifier" &&
@@ -173,7 +160,6 @@ const fieldHoldsFileHandle = (sourceCode, member) => {
   });
 };
 
-/** Whether `identifier` is a variable declared or ever assigned as a FileHandle. */
 const holdsFileHandle = (sourceCode, identifier) => {
   const variable = findBinding(sourceCode, identifier);
   if (variable === undefined) return false;
