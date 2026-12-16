@@ -84,8 +84,6 @@
 
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
-- Let npm retry registry connection timeouts during packaged update verification while preserving failures from the verifier itself.
-
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
@@ -683,6 +681,8 @@
 - Preserve combining marks when checking website links to GitHub-style Markdown headings. [#19687](https://github.com/morluto/rea/pull/19687). Thanks @Zarl-prog.
 
 - Attribute Objective-C methods to the class object that owns their method list, including when multiple classes share a runtime name. [#18652](https://github.com/morluto/rea/pull/18652). Thanks @lennartorlando.
+
+- Let npm retry registry connection timeouts during packaged update verification while preserving failures from the verifier itself.
 
 - Report unsupported localhost UNC package paths with hostname or local-drive recovery. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
