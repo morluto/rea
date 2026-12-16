@@ -9,6 +9,10 @@ import {
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
 import {
+  cpioEntryMetadataSchema,
+  cpioMetadataSchema,
+} from "./formatMetadata/cpioMetadata.js";
+import {
   dotnetResourcesEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
 } from "./formatMetadata/dotnetResourcesMetadata.js";
@@ -143,6 +147,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  cpioMetadataSchema,
+  cpioEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
   dotnetResourcesEntryMetadataSchema,
   dotnetAssemblyMetadataSchema,
@@ -307,6 +313,8 @@ const declarationsByKind: {
   "dotnet-assembly-resource": declaredFields("flags"),
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   "tar-entry": declaredFields("typeflag", "mode", "link_name"),
+  cpio: "Its fields come from the archive's own bytes, which content comparison covers.",
+  "cpio-entry": declaredFields("file_type", "mode"),
   pyinstaller:
     "Its fields come from the archive's own bytes, which content comparison covers.",
   "pyinstaller-entry": declaredFields(

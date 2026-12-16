@@ -276,6 +276,16 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
+export const DEFAULT_CPIO_READER_LIMITS = {
+  path_bytes: 4096,
+  metadata_bytes: 64 * 1024 * 1024,
+};
+export const cpioReaderLimitsSchema = z.strictObject({
+  path_bytes: representedBytes,
+  metadata_bytes: bytes,
+});
+export type CpioReaderLimits = z.output<typeof cpioReaderLimitsSchema>;
+
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
 };
@@ -536,6 +546,16 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
     ),
+  cpio: z
+    .strictObject({
+      path_bytes: cpioReaderLimitsSchema.shape.path_bytes.exactOptional(),
+      metadata_bytes:
+        cpioReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `cpio admission; omitted fields use ${JSON.stringify(DEFAULT_CPIO_READER_LIMITS)}. Path bytes bound one member name or symlink target before it is read; metadata bytes bound retained member metadata.`,
+    ),
   kubernetes_audit_log: z
     .strictObject({
       line_bytes:
@@ -573,6 +593,7 @@ const readerLimitGroups = {
   dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
+  cpio: cpioReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
 
@@ -597,6 +618,7 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    cpio: cpioReaderLimitsSchema.exactOptional(),
   });
 
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
@@ -679,6 +701,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.dotnet_resources,
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  cpio: { ...DEFAULT_CPIO_READER_LIMITS, ...selected?.cpio },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,

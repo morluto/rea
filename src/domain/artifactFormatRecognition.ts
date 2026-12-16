@@ -58,6 +58,7 @@ import {
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { arArchiveKind } from "./arFormat.js";
+import { hasCpioNewcHeader } from "./cpioFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
@@ -305,6 +306,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   when("windows-shortcut", hasWindowsShortcutHeader),
   when("deb", hasDebPackageHeader),
   when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  when("cpio", hasCpioNewcHeader),
   when("dotnet-resources", hasDotnetResourcesHeader),
   ({ prefix, fileSize }) =>
     hasEspNvsHeader(prefix, fileSize)

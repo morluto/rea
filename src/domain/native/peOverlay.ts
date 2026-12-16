@@ -93,6 +93,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "plist",
   "tar",
   "ar",
+  "cpio",
   "dotnet-resources",
   "dds",
   "glb",

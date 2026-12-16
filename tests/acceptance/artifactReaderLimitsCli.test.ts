@@ -15,6 +15,10 @@ import {
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../fixtures/tar.js";
+import {
+  cpioArchive,
+  CPIO_MODES,
+} from "../../src/domain/cpioFormat.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
 import {
   ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
@@ -154,6 +158,18 @@ const readers: readonly ReaderCase[] = [
     lower: { wxapkg: { table_bytes: 1 } },
     raised: { wxapkg: { table_bytes: 4096 } },
     parameter: "artifact_limits.wxapkg.table_bytes",
+    value: 1,
+  },
+  {
+    format: "cpio",
+    create: () =>
+      cpioArchive([
+        { name: "first.txt", mode: CPIO_MODES.file, data: "first" },
+        { name: "second.txt", mode: CPIO_MODES.file, data: "second" },
+      ]),
+    lower: { cpio: { path_bytes: 1 } },
+    raised: { cpio: { path_bytes: 10 } },
+    parameter: "artifact_limits.cpio.path_bytes",
     value: 1,
   },
   {
