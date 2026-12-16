@@ -72,9 +72,9 @@
 
 ### Fixes
 
-- Recover release proposal notes after transient GitHub errors by checking the recorded file and branch before retrying.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
+
+- Recover release proposal notes after transient GitHub errors by checking the recorded file and branch before retrying.
 
 - Name the type of failed GitHub request in release proposal logs.
 
