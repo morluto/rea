@@ -704,6 +704,94 @@ const openCallerTerminal = async (
 };
 
 const STTY_TIMEOUT_MS = 5_000;
+const TERMINAL_RELAY_BYTES = 64 * 1024;
+const TERMINAL_RETRY_MS = 20;
+
+export const queueTerminalOutput = (
+  write: (chunk: Buffer) => number,
+): {
+  push(chunk: Buffer): void;
+  close(): void;
+} => {
+  const pending: Buffer[] = [];
+  let pendingBytes = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopTimer = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const schedule = () => {
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      flush();
+    }, TERMINAL_RETRY_MS);
+    timer.unref();
+  };
+  const flush = () => {
+    while (pending.length > 0) {
+      const chunk = pending[0];
+      if (chunk === undefined || chunk.length === 0) {
+        pending.shift();
+        continue;
+      }
+      let wrote = 0;
+      try {
+        wrote = write(chunk);
+      } catch (cause) {
+        const code =
+          cause instanceof Error ? Reflect.get(cause, "code") : undefined;
+        if (code === "EAGAIN" || code === "EWOULDBLOCK") {
+          schedule();
+          return;
+        }
+        pending.length = 0;
+        pendingBytes = 0;
+        stopTimer();
+        return;
+      }
+      if (wrote <= 0) {
+        schedule();
+        return;
+      }
+      pendingBytes -= wrote;
+      if (wrote >= chunk.length) pending.shift();
+      else pending[0] = chunk.subarray(wrote);
+    }
+    stopTimer();
+  };
+  return {
+    push(chunk: Buffer) {
+      if (chunk.length === 0) return;
+      pending.push(chunk);
+      pendingBytes += chunk.length;
+      while (pendingBytes > TERMINAL_RELAY_BYTES && pending.length > 0) {
+        const first = pending[0];
+        if (first === undefined) break;
+        const excess = pendingBytes - TERMINAL_RELAY_BYTES;
+        if (first.length <= excess) {
+          pending.shift();
+          pendingBytes -= first.length;
+          continue;
+        }
+        pending[0] = first.subarray(excess);
+        pendingBytes -= excess;
+        break;
+      }
+      flush();
+    },
+    close() {
+      flush();
+      stopTimer();
+      pending.length = 0;
+      pendingBytes = 0;
+    },
+  };
+};
+
+const terminalRelay = (fd: number) =>
+  queueTerminalOutput((chunk) => writeSync(fd, chunk));
 
 const runStty = async (
   fd: number,
@@ -825,13 +913,12 @@ export const execFileBoundedOutput = (
         }
         const stdout = new BoundedOutputExcerpt(options.limit);
         const stderr = new BoundedOutputExcerpt(options.limit);
+        const relay =
+          terminal === undefined
+            ? undefined
+            : terminalRelay(terminal.handle.fd);
         const showOnTerminal = (chunk: Buffer): void => {
-          if (terminal === undefined) return;
-          try {
-            writeSync(terminal.handle.fd, chunk);
-          } catch {
-            return;
-          }
+          relay?.push(chunk);
         };
         child.stdout.on("data", (chunk: Buffer) => {
           stdout.append(chunk);
@@ -844,6 +931,7 @@ export const execFileBoundedOutput = (
         let spawnError: NodeJS.ErrnoException | undefined;
         const stop = armBoundedStop(child, timeoutMs, (settlement) => {
           void (async () => {
+            relay?.close();
             const terminalClose = await finishCallerTerminal(
               terminal,
               savedTerminal,

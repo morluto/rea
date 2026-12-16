@@ -126,6 +126,37 @@ const boundedLaunchOptions = async (): Promise<
       };
 
 describe("Linux Hopper package runtime", () => {
+  it("keeps an earlier hold when preparing the next package command throws", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const command = vi.spyOn(boundedCommands, "execFileBoundedOutput");
+    command.mockResolvedValueOnce({
+      ...commandSuccess,
+      unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+    });
+    command.mockRejectedValueOnce(
+      Object.assign(new Error("no space"), { code: "ENOSPC" }),
+    );
+    try {
+      const result = await host.installPackage(
+        "deb",
+        "/tmp/rea test/hopper.deb",
+      );
+      expect(result).toMatchObject({
+        status: "failed",
+        unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
+        failure: { exitCode: null, stderr: "no space" },
+      });
+      expect(command).toHaveBeenCalledTimes(2);
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
   it("keeps a descendant on a successful package command", async () => {
     const directory = await createTestTempDirectory("rea-hopper-command-");
     const host = systemLinuxHopperInstallHost(

@@ -13,6 +13,7 @@ import {
   boundedStopLiveness,
   execFileBoundedOutput,
   linuxTaskHasEnded,
+  queueTerminalOutput,
   type BoundedCommandOutput,
 } from "./ExecFileBoundedOutput.js";
 
@@ -61,6 +62,79 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+const blocked = (code: "EAGAIN" | "EIO"): Error =>
+  Object.assign(new Error(code), { code });
+
+describe("terminal output queue", () => {
+  it("retries the unwritten tail after the terminal is temporarily full", async () => {
+    const written: Buffer[] = [];
+    let calls = 0;
+    const queue = queueTerminalOutput((chunk) => {
+      calls += 1;
+      if (calls === 1) throw blocked("EAGAIN");
+      const size = Math.min(4, chunk.length);
+      written.push(Buffer.from(chunk.subarray(0, size)));
+      return size;
+    });
+    queue.push(Buffer.from("password: "));
+    expect(written).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(Buffer.concat(written).toString()).toBe("password: ");
+    queue.close();
+  });
+
+  it("keeps the newest bytes when the terminal stays full", () => {
+    let accept = false;
+    const written: Buffer[] = [];
+    const queue = queueTerminalOutput((chunk) => {
+      if (!accept) throw blocked("EAGAIN");
+      written.push(Buffer.from(chunk));
+      return chunk.length;
+    });
+    queue.push(Buffer.alloc(60 * 1024, 0x61));
+    queue.push(Buffer.alloc(8 * 1024, 0x62));
+    accept = true;
+    queue.push(Buffer.from("prompt"));
+    const output = Buffer.concat(written);
+    expect(output.length).toBe(64 * 1024);
+    expect(output.subarray(-6).toString()).toBe("prompt");
+    expect(
+      output
+        .subarray(0, output.length - 6 - 8 * 1024)
+        .every((byte) => byte === 0x61),
+    ).toBe(true);
+    expect(
+      output.subarray(-6 - 8 * 1024, -6).every((byte) => byte === 0x62),
+    ).toBe(true);
+    queue.close();
+  });
+
+  it("stops retrying when the terminal is gone", async () => {
+    let calls = 0;
+    const queue = queueTerminalOutput(() => {
+      calls += 1;
+      throw blocked("EIO");
+    });
+    queue.push(Buffer.from("secret"));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(calls).toBe(1);
+    queue.close();
+  });
+
+  it("does not write after the terminal owner closes the queue", async () => {
+    let calls = 0;
+    const queue = queueTerminalOutput(() => {
+      calls += 1;
+      throw blocked("EAGAIN");
+    });
+    queue.push(Buffer.from("secret"));
+    queue.close();
+    const callsAtClose = calls;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(calls).toBe(callsAtClose);
+  });
+});
 
 describe("bounded stop liveness", () => {
   it("reports a missing process as exited", () => {

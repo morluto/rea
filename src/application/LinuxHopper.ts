@@ -934,7 +934,12 @@ const installSystemPackage = async (
     interactive,
   )) {
     if (isAborted(signal)) return withPriorHold(cancelled(), hold);
-    const result = await runPackageManagerCommand(command, environment, signal);
+    let result;
+    try {
+      result = await runPackageManagerCommand(command, environment, signal);
+    } catch (cause) {
+      return withPriorHold(commandPreparationFailure(command, cause), hold);
+    }
     if (result.status !== "installed") return withPriorHold(result, hold);
     hold = mergeArchiveHold(hold, result);
   }
@@ -955,6 +960,11 @@ const installSystemPackage = async (
       hold,
     );
   const packageName = "libpython" + python.value.version.join(".");
+  const libraryCommand = debianPythonLibraryCommand(
+    packageName,
+    isRoot,
+    interactive,
+  );
   const libraryPath = python.value.library.path;
   if (
     posix.basename(libraryPath) !== packageName + ".so.1.0" ||
@@ -975,11 +985,19 @@ const installSystemPackage = async (
       hold,
     );
   if (isAborted(signal)) return withPriorHold(cancelled(), hold);
-  const installed = await runPackageManagerCommand(
-    debianPythonLibraryCommand(packageName, isRoot, interactive),
-    environment,
-    signal,
-  );
+  let installed;
+  try {
+    installed = await runPackageManagerCommand(
+      libraryCommand,
+      environment,
+      signal,
+    );
+  } catch (cause) {
+    return withPriorHold(
+      commandPreparationFailure(libraryCommand, cause),
+      hold,
+    );
+  }
   if (installed.status !== "installed") return withPriorHold(installed, hold);
   hold = mergeArchiveHold(hold, installed);
   if (isAborted(signal)) return withPriorHold(cancelled(), hold);
@@ -1154,6 +1172,20 @@ const debianPythonLibraryCommand = (
     isRoot,
     interactive,
   );
+
+const commandPreparationFailure = (
+  command: PackageCommand,
+  cause: unknown,
+): Extract<LinuxPackageInstallOutcome, { status: "failed" }> => ({
+  status: "failed",
+  failure: {
+    command: formatCommandForDisplay(command),
+    exitCode: null,
+    stdout: "",
+    stderr: errorMessage(cause),
+    outputTruncated: false,
+  },
+});
 
 const runPackageManagerCommand = async (
   command: PackageCommand,
