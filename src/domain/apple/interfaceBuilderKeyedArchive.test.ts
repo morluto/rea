@@ -463,3 +463,39 @@ it("retains action connectors as serialized helpers without inventing UI control
     destination_id: "1",
   });
 });
+
+it("reads a class shared by many objects once, not once per object", () => {
+  // Each object names its class by UID. Rereading one class's superclass list
+  // or name for every object made decoding scale with their product.
+  const count = 20_000;
+  const superclasses = Array.from(
+    { length: 100_000 },
+    (_, index) => `Base${String(index)}`,
+  );
+  const longName = "Custom".padEnd(1_000_000, "Z");
+  const source = {
+    $archiver: "NSKeyedArchiver",
+    $top: { root: uid(3) },
+    $objects: [
+      "$null",
+      { $classname: "CustomView", $classes: [...superclasses, "UIView"] },
+      { $classname: longName, $classes: [longName, "NSObject"] },
+      ...Array.from({ length: count }, (_, index) => ({
+        $class: uid(1 + (index % 2)),
+      })),
+    ],
+  };
+
+  const started = performance.now();
+  const parsed = parseInterfaceBuilderRecords(source);
+  const elapsedMs = performance.now() - started;
+
+  const kinds = new Map<string, number>();
+  for (const { kind } of parsed.objects)
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  expect(Object.fromEntries(kinds)).toEqual({
+    view: count / 2,
+    other: count / 2,
+  });
+  expect(elapsedMs).toBeLessThan(2_000);
+});
