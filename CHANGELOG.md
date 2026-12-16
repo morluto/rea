@@ -186,6 +186,8 @@
 
 - Keep the Swift compiler or SDK lookup error and its diagnostic when a macOS process prerequisite check is cancelled after the failure.
 
+- Retire an abandoned macOS process-helper compilation even when another listener stops abort propagation.
+
 - Name the native tool when a macOS native command reaches its configured deadline. [#5315](https://github.com/morluto/rea/issues/5315).
 
 - Report malformed Gradle metadata when the Gradle version, variant category, usage or available-at URL is present with a non-string value. Omitted fields remain valid. [#19355](https://github.com/morluto/rea/pull/19355).
