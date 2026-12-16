@@ -494,6 +494,7 @@
 * **html:** do not apply a base href to scripts before it ([#17789](https://github.com/morluto/rea/issues/17789)) ([0b8fec3](https://github.com/morluto/rea/commit/0b8fec352db9fe50f0c9ef4f35b386a1eec26089))
 * **i18n:** refine Bengali website translations ([#2142](https://github.com/morluto/rea/issues/2142)) ([8a31b42](https://github.com/morluto/rea/commit/8a31b4258cc58f7d8bc22d598b1dd33626ed92c0))
 * **ida:** bound each MCP HTTP reply message like stdio frames ([#15436](https://github.com/morluto/rea/issues/15436)) ([184e371](https://github.com/morluto/rea/commit/184e371e04d434b390b8e9b4af5a4b4212b8440b))
+* **ida:** interrupt MCP calls and retire parked diagnostic readers ([#19772](https://github.com/morluto/rea/issues/19772)) ([7ec6df2](https://github.com/morluto/rea/commit/7ec6df2069deb1883a8f106081d66d7344c774d1))
 * **ida:** list each xref source address once ([#15441](https://github.com/morluto/rea/issues/15441)) ([f559766](https://github.com/morluto/rea/commit/f559766c551fd630966dfad0c3d908fcc1f209ce))
 * **ida:** surface actionable error when headless decompile lacks pagination ([#8094](https://github.com/morluto/rea/issues/8094)) ([00ce075](https://github.com/morluto/rea/commit/00ce075e160304dd38b730e8eef2ffc26e12a0f9))
 * **il2cpp:** bound retained metadata pages by bytes ([#18567](https://github.com/morluto/rea/issues/18567)) ([368c8af](https://github.com/morluto/rea/commit/368c8af0432aca44fceb3a050fbc2e955e6d4e70))
