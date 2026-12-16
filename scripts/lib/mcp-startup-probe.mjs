@@ -136,11 +136,14 @@ export const parseLinuxVmRssBytes = (status) => {
 export const createEsmModuleProfileCollector = (packageName = "rea-agents") => {
   const modules = new Set();
   let buffer = "";
+  let skipping = false;
+  let bufferedBytes = 0;
   let debugLines = 0;
   let truncated = false;
   const consume = (line) => {
     if (line.startsWith("ESM ")) debugLines += 1;
     for (const match of line.matchAll(/file:\/\/\/[^\s'",}\])]+/gu)) {
+      if (modules.has(match[0])) continue;
       if (modules.size >= MAXIMUM_PROFILE_MODULES) {
         truncated = true;
         break;
@@ -150,17 +153,33 @@ export const createEsmModuleProfileCollector = (packageName = "rea-agents") => {
   };
   return {
     append(chunk) {
-      buffer += chunk;
-      if (Buffer.byteLength(buffer) > MAXIMUM_PROFILE_BUFFER_BYTES) {
-        buffer = buffer.slice(-MAXIMUM_PROFILE_BUFFER_BYTES);
-        truncated = true;
+      // Bound one unfinished diagnostic line, independent of transport chunking.
+      let start = 0;
+      while (start < chunk.length) {
+        const end = chunk.indexOf("\n", start);
+        if (!skipping) {
+          const part = chunk.slice(start, end < 0 ? chunk.length : end);
+          bufferedBytes += Buffer.byteLength(part);
+          if (bufferedBytes > MAXIMUM_PROFILE_BUFFER_BYTES) {
+            truncated = true;
+            skipping = true;
+            buffer = "";
+          } else buffer += part;
+        }
+        if (end < 0) break;
+        if (!skipping) consume(buffer);
+        buffer = "";
+        skipping = false;
+        bufferedBytes = 0;
+        start = end + 1;
       }
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) consume(line);
     },
     result() {
-      if (buffer.length > 0) consume(buffer);
+      if (buffer.length > 0) {
+        consume(buffer);
+        bufferedBytes = 0;
+        buffer = "";
+      }
       const values = [...modules];
       const packageSegment = `/node_modules/${packageName}/`;
       return {

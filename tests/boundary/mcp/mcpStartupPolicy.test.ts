@@ -310,3 +310,44 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
     expect(measurement.process_started_to_tools_list_ms).toBeLessThan(30_000);
   });
 });
+
+it("keeps complete diagnostic lines when a later line crosses the profile budget", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    "ESM 1: Storing file:///opt/node_modules/rea-agents/main.js\n" +
+      "x".repeat(2 * 1024 * 1024) +
+      "\nESM 2: file:///dep.js",
+  );
+  const first = collector.result();
+  expect(first).toMatchObject({
+    unique_file_modules: 2,
+    unique_package_modules: 1,
+    debug_lines: 2,
+    truncated: false,
+  });
+  expect(collector.result()).toEqual(first);
+});
+
+it("discards the rest of an oversized UTF-8 diagnostic before resuming", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append("界".repeat(700000));
+  collector.append("file:///discarded.js\nESM 2: file:///kept.js\n");
+  expect(collector.result()).toMatchObject({
+    unique_file_modules: 1,
+    debug_lines: 1,
+    truncated: true,
+  });
+});
+
+it("does not report lost modules for a repeat at the unique URL limit", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    Array.from({ length: 10000 }, (_, index) => `file:///${index}.js\n`).join(
+      "",
+    ),
+  );
+  collector.append("file:///0.js\n");
+  expect(collector.result().truncated).toBe(false);
+  collector.append("file:///new.js\n");
+  expect(collector.result().truncated).toBe(true);
+});
