@@ -55,6 +55,11 @@ export interface ExecutionOptions {
   readonly workScope?: AnalysisWorkScope;
   readonly snapshotContext?: "one-shot-target" | "session-target";
   readonly signal?: AbortSignal;
+  /**
+   * Procedures a composed workflow will decompile next, this request's own
+   * first. Advisory: a provider may prepare them together, and every later
+   * request still returns its own result or failure.
+   */
   readonly upcomingDecompiles?: readonly string[];
   readonly bundleExecutableProvenance?: BundleExecutableProvenance | null;
   readonly progress?: ProgressReporter;
@@ -80,6 +85,12 @@ export interface AnalysisExecution extends AnalysisObservation {
   readonly evidenceId?: string;
   readonly sessionLimitations?: readonly string[];
   readonly cachePolicy?: "live";
+  /**
+   * Whether the provider capped an `xrefs` read: true when it reported a
+   * truncation, false when it explicitly reported none. Absent when it reports
+   * nothing, which is not a completeness claim. The direct xrefs result stays
+   * address-only; composed workflows may use this fact to describe coverage.
+   */
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
   readonly referenceCoverageGaps?: readonly {
