@@ -209,13 +209,13 @@
 
 - Run pull-request title validation on Linux ARM64 to reduce time waiting for a runner.
 
+- Avoid a redundant hdiutil checksum command when setting up the caller-owned image in the macOS DMG recovery test.
+
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
 
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
-
-- Avoid a redundant hdiutil checksum command when setting up the caller-owned image in the macOS DMG recovery test.
 
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
