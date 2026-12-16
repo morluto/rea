@@ -677,9 +677,11 @@ cliTest(
 
 it("keeps a large source's partial route facts queryable through SDK delivery", async () => {
   const path = await createTestTempDirectory("rea-large-route-result-");
+  // Longer paths cross the same checkpoint ceiling with fewer AST nodes.
+  const segment = "x".repeat(1_024);
   const text = Array.from(
-    { length: 12000 },
-    (_, index) => `route('/reports/${index}/${"x".repeat(96)}');`,
+    { length: 2_600 },
+    (_, index) => `route('/reports/${index}/${segment}');`,
   ).join("\n");
   await writeFile(join(path, "routes.js"), text);
   const { call } = await connectLocalToolsMcp({
