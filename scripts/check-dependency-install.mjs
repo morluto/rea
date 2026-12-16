@@ -1,7 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
 
@@ -14,7 +13,6 @@ const directDependencies = (rootPackage) => ({
 
 const installedPackageKey = (name) => `node_modules/${name}`;
 
-/** Check required direct packages against npm's lockfiles and the installed tree. */
 const dependencyInstallProblems = (root, rootLock, installedLock) => {
   const rootPackage = rootLock.packages?.[""];
   if (rootPackage === undefined)
@@ -87,4 +85,4 @@ const main = async () => {
   }
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (import.meta.main) await main();

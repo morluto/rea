@@ -1,4 +1,3 @@
-/** Project the development manifest and lock into the shared runtime artifact. */
 export function pluginPackageMetadata(manifest, lock) {
   if (
     lock.lockfileVersion !== 3 ||
@@ -11,18 +10,10 @@ export function pluginPackageMetadata(manifest, lock) {
   const packageJson = { ...manifest };
   delete packageJson.devDependencies;
   delete packageJson.overrides;
-  // prepare patches development dependencies in a source checkout and does
-  // nothing in an installed package, but npm counts it as an install script
-  // and asks every global install to allow it.
   if (packageJson.scripts !== undefined) {
     packageJson.scripts = { ...packageJson.scripts };
     delete packageJson.scripts.prepare;
   }
-  // Codex's npm source fetches the archive without installing dependencies.
-  // Keep optional Frida outside the bundle so ordinary npm installs can still
-  // run its host-specific installer. Native platform binaries are transitive
-  // optionals of runtime dependencies; the archive producer adds every
-  // supported platform's copy (see pluginPlatformPackages).
   packageJson.bundleDependencies = Object.keys(manifest.dependencies ?? {});
   const root = { ...lock.packages[""] };
   delete root.devDependencies;
@@ -33,9 +24,6 @@ export function pluginPackageMetadata(manifest, lock) {
     ),
   };
   shrinkwrap.packages[""] = root;
-  // Claude skips installation when the published manifest declares overrides.
-  // Move exact runtime dependency pins into the published shrinkwrap and
-  // refuse rules that the locked runtime tree cannot represent.
   for (const [name, rule] of Object.entries(manifest.overrides ?? {})) {
     const matches = Object.entries(lock.packages).filter(
       ([path]) =>
@@ -78,8 +66,6 @@ export function pluginPackageMetadata(manifest, lock) {
   return { packageJson, shrinkwrap };
 }
 
-// Hosts a plugin archive must run on. npm ci on the producing host filters
-// other platforms' optional binaries, so these are restored explicitly.
 const PLUGIN_PLATFORMS = new Set(["darwin", "linux", "win32"]);
 const PLUGIN_ARCHITECTURES = new Set(["arm64", "x64"]);
 
@@ -87,7 +73,6 @@ const supportsPluginHost = (entry) =>
   (entry.os ?? []).some((os) => PLUGIN_PLATFORMS.has(os)) &&
   (entry.cpu ?? []).some((cpu) => PLUGIN_ARCHITECTURES.has(cpu));
 
-/** Resolve a dependency from a lock path the way Node walks node_modules. */
 const resolveLockedDependency = (packages, parentPath, name) => {
   let base = parentPath;
   for (;;) {
@@ -99,10 +84,6 @@ const resolveLockedDependency = (packages, parentPath, name) => {
   }
 };
 
-/**
- * List the platform-specific optional packages of the runtime tree that a
- * supported plugin host needs, at the lock path npm would install them.
- */
 export function pluginPlatformPackages(shrinkwrap) {
   const packages = shrinkwrap.packages;
   const required = new Map();
@@ -112,8 +93,6 @@ export function pluginPlatformPackages(shrinkwrap) {
       const path = resolveLockedDependency(packages, parentPath, name);
       const locked = path === undefined ? undefined : packages[path];
       if (locked === undefined) {
-        // An unlocked optional that names a platform family member cannot be
-        // judged, so refuse rather than ship an archive missing a host binary.
         throw new Error(`Plugin platform dependency is not locked: ${name}`);
       }
       if (locked.os === undefined && locked.cpu === undefined) continue;
@@ -131,4 +110,43 @@ export function pluginPlatformPackages(shrinkwrap) {
   return [...required.values()].sort((left, right) =>
     left.path.localeCompare(right.path),
   );
+}
+
+export async function packPluginPlatforms(packages, directory, commands) {
+  if (packages.length === 0) return [];
+  const spec = ({ name, version }) => `${name}@${version}`;
+  const requested = new Set(packages.map(spec));
+  const { stdout } = await commands.execNpm(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      directory,
+      ...requested,
+    ],
+    { cwd: directory },
+  );
+  const archives = JSON.parse(stdout);
+  if (
+    !Array.isArray(archives) ||
+    archives.length !== requested.size ||
+    archives.some(
+      (entry) =>
+        typeof entry?.filename !== "string" || entry.filename.length === 0,
+    ) ||
+    new Set(archives.map(({ filename }) => filename)).size !== requested.size
+  )
+    throw new Error(
+      "Expected one distinct archive per requested plugin platform package",
+    );
+  const bySpec = new Map(archives.map((archive) => [spec(archive), archive]));
+  return packages.map((locked) => {
+    const archive = bySpec.get(spec(locked));
+    if (archive?.integrity !== locked.integrity)
+      throw new Error(
+        `Plugin platform archive differs from the lock: ${locked.name}`,
+      );
+    return { path: locked.path, filename: archive.filename };
+  });
 }

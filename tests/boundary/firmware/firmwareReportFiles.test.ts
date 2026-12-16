@@ -123,8 +123,6 @@ it.each([
       },
     });
     expect(projected.message).not.toContain("rea doctor");
-    // Recorded arguments name a removed private workspace; recovery must not
-    // present them as a replayable command.
     expect(projected.remediation.action).toContain("diagnostics.report_state");
     expect(projected.remediation.action).toContain("cannot be replayed as-is");
     if (state === "oversized") {

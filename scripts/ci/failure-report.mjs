@@ -29,7 +29,6 @@ const MAX_MAIN_RUN_LOOKUPS = 100;
 const MAX_PATHS_PER_COMPARISON = 50;
 const MAX_API_REQUESTS = 250;
 
-/** Uses only failed CI candidates present in the supplied bounded timing manifest. */
 export async function reportCiFailures({
   repository,
   defaultBranch,
@@ -318,7 +317,6 @@ function mainEvidenceLookup(repository, api, entry, run) {
   };
 }
 
-// Selection and attribution share one immutable API observation per run/attempt.
 function verifiedRunLookup(repository, api) {
   const runs = new Map();
   return (entry) => {
