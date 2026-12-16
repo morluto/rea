@@ -1920,8 +1920,10 @@ elements. Real character references expand outside CDATA; integer and date
 literals use raw source text.
 Integers beyond the exact range of a JSON number are reported with the original
 decimal text as `{ "$plist_type": "integer", "decimal": "<exact digits>" }` when
-that source value can be associated unambiguously. Integral real values remain
-numbers. Colliding integer/real values, unclassified numbers, and malformed UID
+that source value can be associated unambiguously. Each binary integer is its
+own object with its exact value, so another number that rounds to the same
+value does not make it ambiguous. Integral real values remain numbers.
+Colliding XML integer/real values, unclassified numbers, and malformed UID
 markers remain decoded with an explicit precision limitation. The limitation
 also counts observed unsafe integer literals, including observations outside the
 selected object page. Incomplete supplemental metadata produces an explicit
