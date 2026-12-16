@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Skip byte-identical rows during screenshot comparison when no diff image is requested, preserving pixel metrics and changed-region bounds.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
@@ -146,6 +144,8 @@
 - Keep oversized input schemas within the advertised limit while preserving required fields and their types. [#19793](https://github.com/morluto/rea/pull/19793). Thanks @ShuaixinHuang.
 
 - Name unavailable sides and their diagnostics in managed member comparisons. [#4516](https://github.com/morluto/rea/pull/4516). Thanks @Wendy-hub.
+
+- Skip byte-identical rows during screenshot comparison when no diff image is requested, preserving pixel metrics and changed-region bounds.
 
 - Index native symbol names once for P/Invoke verification instead of rescanning every symbol for each import, preserving candidate order and platform-specific matching. [#20069](https://github.com/morluto/rea/pull/20069) Thanks @Plastic-time.
 
