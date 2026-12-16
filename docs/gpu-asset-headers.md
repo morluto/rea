@@ -76,8 +76,9 @@ disagreement is reported as a fact, not a refusal:
   are named in a limitation and make coverage `unknown`. The reader
   accounts for zero-filled padding before the SGD and before uncompressed
   levels with known format alignment. For `VK_FORMAT_UNDEFINED` levels,
-  such as UASTC, the texel block size is `bytesPlane0` of the DFD basic
-  descriptor block. Declared regions that fit within the file still list.
+  such as UASTC, the texel block size comes from `bytesPlane0` when the DFD
+  declares a complete Khronos basic descriptor of a supported version.
+  Declared regions that fit within the file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 

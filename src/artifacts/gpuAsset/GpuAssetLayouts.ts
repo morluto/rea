@@ -623,12 +623,24 @@ const ktx2LevelAlignment = async (
 ): Promise<number | undefined> => {
   if (vkFormat !== 0)
     return KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
-  if (dfd.length < 24) return undefined;
-  const block = await read(dfd.offset, 24);
-  if (block.length < 24) return undefined;
+  const sizeWordBytes = 4;
+  const basicHeaderBytes = 24;
+  const prefixBytes = sizeWordBytes + basicHeaderBytes;
+  if (dfd.length < prefixBytes) return undefined;
+  const block = await read(dfd.offset, prefixBytes);
+  if (block.length < prefixBytes) return undefined;
   const fields = new BinaryReader(block, true, "ktx2");
+  const blockBytes = fields.u16(10);
   const texelBlockBytes = fields.u8(20);
-  if (fields.u32(4) !== 0 || texelBlockBytes === 0) return undefined;
+  if (
+    fields.u32(0) !== dfd.length ||
+    fields.u32(4) !== 0 ||
+    fields.u16(8) !== 2 ||
+    blockBytes < basicHeaderBytes ||
+    blockBytes > dfd.length - sizeWordBytes ||
+    texelBlockBytes === 0
+  )
+    return undefined;
   return texelBlockBytes % 4 === 0
     ? texelBlockBytes
     : texelBlockBytes * (texelBlockBytes % 2 === 0 ? 2 : 4);
