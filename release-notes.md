@@ -251,6 +251,7 @@
 * **browser:** bound retained scenario record pages by bytes ([#19043](https://github.com/morluto/rea/issues/19043)) ([4cd902a](https://github.com/morluto/rea/commit/4cd902ad95fc418b71a74c7a80bd1e0c1d6992c8))
 * **browser:** compare saved captures without a CDP provider ([#16756](https://github.com/morluto/rea/issues/16756)) ([ee76d1a](https://github.com/morluto/rea/commit/ee76d1a05a3da619e30dbabee6d54538aa29c7a5))
 * **browser:** detach cancelled waiters from a shared CDP socket upgrade ([#19753](https://github.com/morluto/rea/issues/19753)) ([67425b9](https://github.com/morluto/rea/commit/67425b9d3d03f77b4e9efe46890d49f932416ec0))
+* **browser:** detach targets without disabling unused domains ([#19798](https://github.com/morluto/rea/issues/19798)) ([e712bc3](https://github.com/morluto/rea/commit/e712bc369edcae278a15b71842d60895ae490cd0))
 * **browser:** disclose unobserved out-of-process frame coverage ([#18556](https://github.com/morluto/rea/issues/18556)) ([78765fc](https://github.com/morluto/rea/commit/78765fc7d15e28bf86da9cdd22d7493a80403bd3))
 * **browser:** end saved response waits promptly on caller cancellation ([#19742](https://github.com/morluto/rea/issues/19742)) ([e425858](https://github.com/morluto/rea/commit/e4258586baeef90485efe1eef52ae1fc9b67759a))
 * **browser:** honor cancellation during scenario event finalization ([#19740](https://github.com/morluto/rea/issues/19740)) ([f379b93](https://github.com/morluto/rea/commit/f379b934cff8c92deb8ed6d97732e588e994b472))
