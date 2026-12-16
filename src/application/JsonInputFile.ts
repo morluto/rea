@@ -447,6 +447,18 @@ export const readJsonInputFile = (
         return native.ok && snapshot
           ? await sealOwnedJsonInput(native.value, operation, signal)
           : native;
+      const pack = packJsonScalars(operation, stats.size, path, {
+        readHeap,
+        maxStringCodeUnits,
+      });
+      const admit = admitJsonAssembly(
+        operation,
+        stats.size,
+        path,
+        snapshot ? 2 : 1,
+        readHeap,
+      );
+      const assemble = streamValues();
       await withJsonInputPipeline(signal, (pipelineSignal) =>
         pipeline(
           decodedChunks(
@@ -463,19 +475,11 @@ export const readJsonInputFile = (
           asStream(
             fun(
               jsonTokenizers(operation, stats.size, path),
-              packJsonScalars(operation, stats.size, path, {
-                readHeap,
-                maxStringCodeUnits,
-              }),
-              admitJsonAssembly(
-                operation,
-                stats.size,
-                path,
-                snapshot ? 2 : 1,
-                readHeap,
-              ),
-              streamValues(),
-              (row: unknown): typeof none => {
+              (fragment: parser.Token): typeof none => {
+                const token = pack(fragment);
+                if (token === none) return none;
+                const row = assemble(admit(token));
+                if (row === none) return none;
                 if (
                   found ||
                   typeof row !== "object" ||
