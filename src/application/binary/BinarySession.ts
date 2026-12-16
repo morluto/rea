@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
 import {
   bindSessionEvidenceExecution,
@@ -2109,9 +2110,9 @@ export class BinarySession
       const onAbort = (): void => {
         resolve(err(cancelledBy(operation, signal)));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = addAbortListener(signal, onAbort);
       const finish = (): void => {
-        signal.removeEventListener("abort", onAbort);
+        subscription[Symbol.dispose]();
         resolve(
           signal.aborted ? err(cancelledBy(operation, signal)) : ok(undefined),
         );
