@@ -82,6 +82,7 @@ import {
   AnalysisTargetFailureError,
   type AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_NATIVE_COMMAND_TIMEOUT_MS,
@@ -275,7 +276,7 @@ class NativeMacOSClient implements AnalysisClient {
           "Native provider client is closed",
         ),
       );
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return err(cancelledBy(operation, options.signal));
     if (operation === "health")
       return ok(createAnalysisExecution(null, IDENTITY));
@@ -1419,7 +1420,7 @@ class NativeMacOSClient implements AnalysisClient {
   ): Promise<Result<NativeObservation, AnalysisError>> {
     try {
       return await this.#nativeOperandResources.run(async () => {
-        if (signal?.aborted) return err(cancelledBy(operation, signal));
+        if (isAborted(signal)) return err(cancelledBy(operation, signal));
         let root: Pick<PrivateRuntimeRoot, "path" | "close">;
         try {
           root = await (this.privateRuntimeRootFactory?.() ??
@@ -1449,7 +1450,7 @@ class NativeMacOSClient implements AnalysisClient {
         let result: Result<NativeObservation, AnalysisError>;
         try {
           const operand = await prepare(root.path);
-          result = signal?.aborted
+          result = isAborted(signal)
             ? err(cancelledBy(operation, signal))
             : await inspect(operand);
         } catch (cause: unknown) {
@@ -1465,7 +1466,7 @@ class NativeMacOSClient implements AnalysisClient {
         }
         const released = await this.#nativeOperandResources.release(owner);
         const partial =
-          result.ok && (released.kind === "failed" || signal?.aborted)
+          result.ok && (released.kind === "failed" || isAborted(signal))
             ? (operation === "inspect_macho"
                 ? inspectMachoSchema
                 : inspectPlistSchema
@@ -1483,7 +1484,7 @@ class NativeMacOSClient implements AnalysisClient {
           if (partial !== undefined) cleanup.retainPartialObservation(partial);
           new AnalysisCleanupLeaseGroup(cleanup, [released.lease]);
           const primary = result.ok
-            ? signal?.aborted
+            ? isAborted(signal)
               ? cancelledBy(operation, signal, {
                   partialObservation: partial,
                 })
@@ -1499,7 +1500,7 @@ class NativeMacOSClient implements AnalysisClient {
                 ),
           );
         }
-        if (signal?.aborted && result.ok)
+        if (isAborted(signal) && result.ok)
           return err(
             cancelledBy(operation, signal, {
               partialObservation: partial,

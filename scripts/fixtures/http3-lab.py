@@ -83,8 +83,6 @@ class Endpoint(QuicConnectionProtocol):
 
     def quic_event_received(self, event):
         if isinstance(event, HandshakeCompleted):
-            # This is the negotiated runtime value in pinned aioquic 1.2.0,
-            # not configuration.supported_versions or mitmproxy's QUICv1 label.
             self.journal.emit("handshake", endpoint=self.endpoint, connection=self.identity,
                               alpn=event.alpn_protocol, quic_version=int(self._quic._version))
         if isinstance(event, (StreamReset, ConnectionTerminated)):
@@ -171,7 +169,6 @@ class Endpoint(QuicConnectionProtocol):
         self.http.send_headers(stream_id, headers)
         self.http.send_data(stream_id, PARTIAL_BODY, end_stream=False)
         self.transmit()
-        # Acknowledged application receipt, not a sleep or an assumption about buffering.
         await asyncio.wait_for(self.journal.partial_received.wait(), 5)
         self.reset_response(case, stream_id)
 
@@ -237,8 +234,6 @@ class Proxy:
 
     async def stop(self):
         if self.process is not None and self.process.poll() is None:
-            # The standalone mitmdump distribution has a bootloader parent.
-            # Signal its owned session together, including the interpreter child.
             os.killpg(self.process.pid, signal.SIGINT)
             try:
                 await asyncio.wait_for(asyncio.to_thread(self.process.wait), 10)
@@ -396,7 +391,6 @@ async def run(args):
         async with connection(root, journal) as client:
             requests = [client.request(f"parallel-{i}", bytes([0, 255, i]) + bytes(range(256))) for i in range(3)]
             await asyncio.wait_for(asyncio.gather(*(future for _, future in requests)), 10)
-        # cURL supplies an independently implemented HTTP/3 smoke case.
         code, result = await curl_request(root, journal, "curl", "--http3-only")
         if code != 0:
             raise RuntimeError("HTTP/3 cURL failed; inspect curl.stderr")
@@ -456,7 +450,6 @@ async def run(args):
         for index, child in enumerate(journal.children):
             actions.append((f"curl-child-{index}", lambda c=child: finish_child(c)))
         cleanup_errors = await attempt_all(actions)
-        # This runs after every close attempt, including failed setup.
         groups = []
         async def audit_groups():
             for proxy in proxies:
