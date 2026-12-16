@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { z } from "zod";
 
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
@@ -143,7 +144,7 @@ const completionInventoryLookup = async (
     session === undefined
       ? await analysis.execute(operation, parameters, options)
       : await session.executeIfProviderReady(operation, parameters, options);
-  return signal?.aborted === true ? undefined : result;
+  return isAborted(signal) ? undefined : result;
 };
 
 const providerCandidates = async (
