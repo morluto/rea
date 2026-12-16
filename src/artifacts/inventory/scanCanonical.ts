@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
@@ -327,7 +328,7 @@ const scanCanonical = async <T = undefined>(
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable" &&
       cause.partialObservation === undefined &&
-      options.signal?.aborted !== true
+      !isAborted(options.signal)
     ) {
       let retained: ArtifactInventorySnapshot | undefined;
       let rootFailure: unknown;
@@ -457,7 +458,7 @@ const cleanupInventoryOwners = async <T>({
     if (
       finalOutcome.kind === "completed" &&
       cleanupFailure === undefined &&
-      options.signal?.aborted === true
+      isAborted(options.signal)
     )
       finalOutcome = {
         kind: "failed",
