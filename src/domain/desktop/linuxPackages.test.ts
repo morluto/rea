@@ -234,6 +234,28 @@ describe("parseAptPolicyOrigins", () => {
 });
 
 describe("parseAptPolicyPackageSources", () => {
+  it("resets source deduplication for each package header", () => {
+    const shared = "https://apt.example.test/shared stable/main amd64 Packages";
+    const old = "https://apt.example.test/old stable/main amd64 Packages";
+    const latest = "https://apt.example.test/new stable/main amd64 Packages";
+    const output = [
+      "package-a:",
+      `        500 ${shared}`,
+      `        500 ${old}`,
+      "package-b:",
+      `        500 ${shared}`,
+      "package-a:",
+      `        500 ${shared}`,
+      `        500 ${latest}`,
+      `        500 ${shared}`,
+    ].join("\n");
+
+    expect([...parseAptPolicyPackageSources(output)]).toEqual([
+      ["package-a", [shared, latest]],
+      ["package-b", [shared]],
+    ]);
+  });
+
   it.each([
     "/var/lib/dpkg/status",
     "/custom/installed status",

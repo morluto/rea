@@ -197,11 +197,7 @@ export const parseAptPolicyPackageSources = (
         seen.clear();
         packages.set(name, current);
       }
-    } else if (
-      row.kind === "source" &&
-      current &&
-      !seen.has(row.source)
-    ) {
+    } else if (row.kind === "source" && current && !seen.has(row.source)) {
       seen.add(row.source);
       current.push(row.source);
     }
