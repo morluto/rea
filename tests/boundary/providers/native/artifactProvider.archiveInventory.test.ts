@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../fixtures/asarHeader.js";
@@ -46,10 +46,16 @@ describe("artifact archive inventory", () => {
       provider: { id: "rea-artifact-graph" },
       subject: { identity: { format: "apk" } },
     });
+    const parseInventory = vi.spyOn(artifactInventoryResultSchema, "parse");
+    let inspected: Awaited<ReturnType<typeof runProviderAnalysis>>;
+    try {
+      inspected = await runProviderAnalysis(zipPath, "inspect_artifact", {});
+      expect(parseInventory).toHaveBeenCalledTimes(1);
+    } finally {
+      parseInventory.mockRestore();
+    }
     const inspectionEvidence = parseEvidence(
-      await runProviderAnalysis(zipPath, "inspect_artifact", {}).then(
-        projectCliAnalysisResult,
-      ),
+      projectCliAnalysisResult(inspected),
     );
     const inspection = artifactInspectionResultSchema.parse(
       inspectionEvidence.normalized_result,
@@ -70,8 +76,8 @@ describe("artifact archive inventory", () => {
     expect(
       artifactInventoryResultSchema.parse(
         inspection.substeps[0]?.evidence.normalized_result,
-      ).occurrences,
-    ).toHaveLength(3);
+      ),
+    ).toEqual(zipResult);
     expect(inspectionEvidence.locations).toEqual([]);
     expect(inspection.substeps[0]?.evidence.locations).toEqual([]);
     expect(inspection.observations.map(({ kind }) => kind)).toEqual([
