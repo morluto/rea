@@ -96,6 +96,7 @@ describe("dependency install freshness", () => {
   ])("rejects root declaration drift at %j", async (manifest, dependency) => {
     const root = await fixture();
     await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+    await rm(join(root, "node_modules", ".package-lock.json"));
     const result = spawnSync(process.execPath, [script], {
       cwd: root,
       encoding: "utf8",
