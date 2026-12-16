@@ -1,9 +1,15 @@
+import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
   parseClientToml,
   serializeCodexConfiguration,
   serializeGrokConfiguration,
 } from "./ClientConfigurationToml.js";
 import {
+  serializeVibeConfiguration,
+  VibeConfigurationEditError,
+} from "./VibeConfigurationToml.js";
+import {
+  GooseConfigurationYamlError,
   parseGooseConfigurationYaml,
   stringifyGooseConfigurationYaml,
   editGooseConfigurationYaml,
@@ -17,6 +23,7 @@ import {
 } from "./DshCordisPatch.js";
 import {
   editHermesConfigurationYaml,
+  HermesConfigurationEditError,
   parseHermesConfigurationYaml,
   stringifyHermesConfigurationYaml,
 } from "./HermesConfigurationYaml.js";
@@ -35,11 +42,11 @@ import {
 import { z } from "zod";
 
 import { err, ok, type Result } from "../domain/result.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
   clientConfigurationRecordSchema,
-  clientConfigurationValuesEqual,
   isEmptyClientConfigurationText,
 } from "./ClientConfigurationValues.js";
 
@@ -63,16 +70,32 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The supported Muse settings format, shared by its reader and writer. */
+export const MUSE_SETTINGS_SCHEMA_VERSION = 1;
+
+/** The native server entry's environment member for this configuration dialect. */
+export const clientConfigurationEnvironmentKey = (
+  dialect: ClientRegistrationDialect,
+): ClientConfigurationDocument["environmentKey"] =>
+  dialect === "opencode" ||
+  dialect === "opencode_v2" ||
+  dialect === "fx" ||
+  dialect === "kilo"
+    ? "environment"
+    : dialect === "goose"
+      ? "envs"
+      : "env";
+
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
-) => dialect === "opencode_v2";
+) => dialect === "opencode_v2" || dialect === "mastracode";
 
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
   readonly document: Record<string, unknown>;
-  /** A repairable source syntax is admitted for preservation but must be rewritten
-   * before this client's strict reader can load the published registration. */
+  /** Source syntax or required document metadata needs repair before this
+   * client's strict reader can load the published registration. */
   readonly requiresRewrite?: true;
   /** Server table that registrations are written to. */
   readonly servers: Record<string, unknown>;
@@ -82,19 +105,45 @@ export interface ClientConfigurationDocument {
   /** Member holding explicit environment overrides in a server registration. */
   readonly environmentKey: "env" | "environment" | "envs";
   /**
-   * OpenCode V1 server members beside a native V2 `mcp.servers` table. OpenCode
-   * still loads them, and a native entry with the same name takes precedence.
+   * Rows in a separate legacy table. OpenCode can fall back to these rows;
+   * Muse retains them for ownership-only removal of ambiguous documents.
    */
   readonly legacyServers: Record<string, unknown>;
+  /** Root table holding physically distinct legacy rows, when present. */
+  readonly legacyServersKey?: string;
+  /**
+   * Earlier rows with the same server name in array-backed dialects (such as
+   * Mistral Vibe's `[[mcp_servers]]`) that are shadowed by the last row in
+   * `servers`. Parsed once at the document boundary for setup, uninstall, and
+   * doctor.
+   */
+  readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
+/** Required document version metadata is separate from registration ownership. */
+export const clientConfigurationHasRequiredVersion = ({
+  dialect,
+  document,
+}: ClientConfigurationDocument): boolean =>
+  dialect !== "muse" ||
+  document.schema_version === MUSE_SETTINGS_SCHEMA_VERSION;
+
 /**
- * Configuration a client reads from an environment variable instead of a file.
- * It is the client's highest-precedence layer, and REA never writes it.
+ * A client's highest-precedence layer, which REA never writes: configuration
+ * from an environment variable, or system files above the user's.
  */
 export interface ClientInlineConfiguration {
-  readonly origin: "KILO_CONFIG_CONTENT";
-  readonly parsed: ClientConfigurationDocument;
+  /** The environment variable or file that names this layer to the user. */
+  readonly origin: string;
+  /** The file supplying the layer; absent for an environment variable. */
+  readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly (ClientConfigurationDocument & {
+    /** The file a document came from, when REA may only read it. */
+    readonly readOnlyPath?: string;
+  })[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */
@@ -104,6 +153,7 @@ export const clientConfigurationServersKey = (
   switch (format) {
     case "toml":
     case "grok":
+    case "vibe":
     case "hermes":
       return "mcp_servers";
     case "opencode":
@@ -189,8 +239,11 @@ const CLIENT_CONFIGURATION_READERS = {
   claude_code: { ...STRICT_JSON_READER, bom: "accept" },
   // Kimi, LM Studio and ZCode read their files with JSON.parse; an empty
   // file holds nothing to preserve.
+  // Muse Code reads `settings.json` with a required numeric `schema_version`.
+  muse: STRICT_JSON_READER,
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
+  mastracode: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
   // Pi loads `mcp.json` with a strict `JSON.parse` and no BOM tolerance, so
   // comments, trailing commas, a BOM, or an empty existing file must be
@@ -199,6 +252,7 @@ const CLIENT_CONFIGURATION_READERS = {
   zcode_fallback: { ...STRICT_JSON_READER, emptyFile: "reject" },
   toml: { syntax: "toml" },
   grok: { syntax: "toml" },
+  vibe: { syntax: "toml" },
   goose: { syntax: "yaml", parse: parseGooseConfigurationYaml },
   // Hermes stores MCP servers in `mcp_servers` inside a YAML document.
   hermes: { syntax: "yaml", parse: parseHermesConfigurationYaml },
@@ -276,7 +330,7 @@ const parseDocument = (
 };
 
 /** A parsed configuration whose structure, not its syntax, cannot hold MCP servers. */
-export class ClientConfigurationShapeError extends TypeError {}
+class ClientConfigurationShapeError extends TypeError {}
 
 /** Validate source mappings and copy their own properties without rewriting values. */
 const requireObject = (
@@ -291,7 +345,7 @@ const requireObject = (
 };
 
 /** ZCode reads the same-scope fallback as strict JSON with a mcpServers table. */
-export const parseZcodeFallbackConfiguration = (
+const parseZcodeFallbackConfiguration = (
   text: string,
 ): ClientConfigurationDocument => {
   const { document } = parseDocument(
@@ -327,16 +381,16 @@ const fxConfigurationServersKey = (
   return legacy ? "mcp" : "mcpServers";
 };
 
-export const parseClientConfiguration = (
+const readClientDocument = (
   text: string,
-  format: ClientConfigurationFormat | undefined,
+  format: Exclude<ClientConfigurationFormat, "unsupported">,
+  ambiguity: "refuse" | "preserve" = "refuse",
 ): ClientConfigurationDocument => {
-  if (format === undefined || format === "unsupported")
-    throw new TypeError("client does not have a supported MCP config format");
   // DeepSeek Harness stores a Cordis patch list, not a server table.
   if (format === "zcode_fallback") return parseZcodeFallbackConfiguration(text);
   if (format === "dsh") return parseDshCordisDocument(text);
   const { document, requiresRewrite } = parseDocument(text, format);
+  if (format === "vibe") return parseVibeConfigurationDocument(document);
   if (
     format === "copilot_cli_project" &&
     !Object.hasOwn(document, "mcpServers")
@@ -371,16 +425,44 @@ export const parseClientConfiguration = (
         legacyServers: {},
       };
   }
-  const environmentKey =
-    format === "opencode" || format === "fx" || format === "kilo"
-      ? "environment"
-      : format === "goose"
-        ? "envs"
-        : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
-      : clientConfigurationServersKey(format);
+      : // A Muse document that already uses the legacy table keeps it: writing the
+        // canonical table beside it would leave both present, which is the state that
+        // disables MCP for the session.
+        format === "muse" &&
+          document.mcpServers === undefined &&
+          document.mcp_servers !== undefined
+        ? "mcp_servers"
+        : clientConfigurationServersKey(format);
+  // Muse Code disables MCP for the whole session when both the canonical
+  // `mcpServers` table and the legacy `mcp_servers` table are present, so a
+  // registration written into either one would be ignored without an error the
+  // user could see. Refuse instead of picking a table.
+  // A removal establishes ownership from either table, so it reads the
+  // ambiguous document instead of refusing it; only a write must choose one.
+  if (
+    format === "muse" &&
+    ambiguity === "refuse" &&
+    document.mcpServers !== undefined &&
+    document.mcp_servers !== undefined
+  )
+    throw new ClientConfigurationShapeError(
+      `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
+    );
+  // Only version 1 is supported. The writer supplies missing versions;
+  // ownership-only removal still reads unsupported settings without changing them.
+  if (
+    format === "muse" &&
+    ambiguity === "refuse" &&
+    Object.hasOwn(document, "schema_version") &&
+    document.schema_version !== MUSE_SETTINGS_SCHEMA_VERSION
+  )
+    throw new ClientConfigurationShapeError(
+      `Muse Code requires "schema_version": 1, and this settings file stores ${JSON.stringify(document.schema_version)}. Set it to 1 and run setup again.`,
+    );
   const value = document[serversKey];
   const servers =
     value === undefined ? {} : requireObject(value, `"${serversKey}"`);
@@ -410,7 +492,15 @@ export const parseClientConfiguration = (
       native !== null &&
       "type" in native &&
       typeof native.type === "string")
-  )
+  ) {
+    // A removal must see a row that lives only in the other table, so a preserved
+    // Muse document exposes the legacy rows too.
+    const legacyRows =
+      format === "muse" &&
+      ambiguity === "preserve" &&
+      serversKey !== "mcp_servers"
+        ? document.mcp_servers
+        : undefined;
     return {
       document,
       ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
@@ -418,20 +508,77 @@ export const parseClientConfiguration = (
       serversPath: [serversKey],
       dialect: format,
       environmentKey,
-      legacyServers: {},
+      legacyServers:
+        legacyRows === undefined
+          ? {}
+          : requireObject(legacyRows, '"mcp_servers"'),
+      ...(legacyRows === undefined ? {} : { legacyServersKey: "mcp_servers" }),
     };
+  }
   return {
     document,
     servers: requireObject(native, `"${serversKey}.servers"`),
     serversPath: [serversKey, "servers"],
     dialect: "opencode_v2",
     environmentKey,
+    legacyServersKey: serversKey,
     legacyServers: Object.fromEntries(
       Object.entries(servers).filter(
         ([name]) => !OPENCODE_V2_MCP_SETTINGS.has(name),
       ),
     ),
   };
+};
+
+type NativeDocumentError =
+  | CordisDocumentError
+  | GooseConfigurationYamlError
+  | HermesConfigurationEditError
+  | VibeConfigurationEditError;
+
+interface NativeDocumentFailure {
+  readonly kind: "document";
+  readonly detail: string;
+  readonly cause: NativeDocumentError;
+}
+
+const isNativeDocumentError = (cause: unknown): cause is NativeDocumentError =>
+  cause instanceof CordisDocumentError ||
+  cause instanceof GooseConfigurationYamlError ||
+  cause instanceof HermesConfigurationEditError ||
+  cause instanceof VibeConfigurationEditError;
+
+export type ClientConfigurationParseFailure =
+  | NativeDocumentFailure
+  | {
+      readonly kind: "unsupported" | "syntax" | "shape";
+      readonly detail: string;
+      readonly cause?: unknown;
+    };
+
+/** Parse one native client document and retain its failure at the format boundary. */
+export const parseClientConfiguration = (
+  text: string,
+  format: ClientConfigurationFormat | undefined,
+  /** Removal paths keep both tables so an owned row stays removable. */
+  ambiguity: "refuse" | "preserve" = "refuse",
+): Result<ClientConfigurationDocument, ClientConfigurationParseFailure> => {
+  if (format === undefined || format === "unsupported")
+    return err({
+      kind: "unsupported",
+      detail: "client does not have a supported MCP config format",
+    });
+  try {
+    return ok(readClientDocument(text, format, ambiguity));
+  } catch (cause: unknown) {
+    if (isNativeDocumentError(cause))
+      return err({ kind: "document", detail: cause.message, cause });
+    return err({
+      kind: cause instanceof ClientConfigurationShapeError ? "shape" : "syntax",
+      detail: errorMessage(cause),
+      cause,
+    });
+  }
 };
 
 /** Interpret activation in the authored dialect and preserve malformed values. */
@@ -484,9 +631,52 @@ export const clientServerForEdit = (
       ? effectiveClientServer(parsed, name)
       : undefined;
 
+/** Mistral Vibe stores named server rows in a `[[mcp_servers]]` array of tables. */
+const parseVibeConfigurationDocument = (
+  document: Record<string, unknown>,
+): ClientConfigurationDocument => {
+  if (
+    document.enable_mcp !== undefined &&
+    typeof document.enable_mcp !== "boolean"
+  )
+    throw new ClientConfigurationShapeError(
+      'Mistral Vibe CLI setting "enable_mcp" must be a boolean',
+    );
+  const raw = document.mcp_servers;
+  const servers: Record<string, unknown> = Object.create(null);
+  const duplicates: Record<string, unknown[]> = Object.create(null);
+  if (raw !== undefined) {
+    if (!Array.isArray(raw))
+      throw new ClientConfigurationShapeError(
+        '"mcp_servers" must be an array of tables',
+      );
+    for (const entry of raw) {
+      const table = requireObject(entry, 'Each "mcp_servers" entry');
+      if (typeof table.name !== "string" || table.name.trim().length === 0)
+        throw new ClientConfigurationShapeError(
+          'Each "mcp_servers" entry must define a non-empty string "name"',
+        );
+      if (Object.hasOwn(servers, table.name))
+        (duplicates[table.name] ??= []).push(servers[table.name]);
+      servers[table.name] = table;
+    }
+  }
+  return {
+    document,
+    servers,
+    serversPath: ["mcp_servers"],
+    dialect: "vibe",
+    environmentKey: "env",
+    legacyServers: {},
+    ...(Object.keys(duplicates).length === 0
+      ? {}
+      : { duplicateServers: duplicates }),
+  };
+};
+
 /**
- * Return `parsed.document` with `servers` at its server table. A legacy OpenCode
- * V1 member named in `removeLegacy` is removed beside a native V2 table. The
+ * Return `parsed.document` with `servers` at its server table. A separately parsed
+ * legacy member named in `removeLegacy` is removed from its own table. The
  * platform names the environment identity a Cordis entry is written with.
  */
 export const withClientServers = (
@@ -505,23 +695,61 @@ export const withClientServers = (
           platform,
         })
       : editDshDocument(parsed);
+  if (parsed.dialect === "vibe")
+    return withVibeServers(parsed.document, servers);
   if (parsed.serversPath.length === 0) return { ...servers };
   const [key = "", nested] = parsed.serversPath;
-  if (nested === undefined) return { ...parsed.document, [key]: servers };
-  // A fresh document may not hold the outer table yet (for example a new
-  // ZCode `config.json` without an `mcp` object), so treat absence as empty.
   const outerValue = parsed.document[key];
   const outer =
     outerValue === undefined
       ? {}
       : clientConfigurationRecordSchema.parse(outerValue);
+  const document = {
+    ...parsed.document,
+    [key]: nested === undefined ? servers : { ...outer, [nested]: servers },
+  };
+  const legacyKey = parsed.legacyServersKey;
   if (
-    parsed.dialect === "opencode_v2" &&
     removeLegacy !== undefined &&
-    !OPENCODE_V2_MCP_SETTINGS.has(removeLegacy)
-  )
-    delete outer[removeLegacy];
-  return { ...parsed.document, [key]: { ...outer, [nested]: servers } };
+    legacyKey !== undefined &&
+    Object.hasOwn(parsed.legacyServers, removeLegacy)
+  ) {
+    const legacy = clientConfigurationRecordSchema.parse(document[legacyKey]);
+    delete legacy[removeLegacy];
+    document[legacyKey] = legacy;
+  }
+  return document;
+};
+
+const withVibeServers = (
+  document: Record<string, unknown>,
+  servers: Record<string, unknown>,
+): Record<string, unknown> => {
+  const key = PRODUCT_IDENTITY.mcpServerKey;
+  const existing = Array.isArray(document.mcp_servers)
+    ? document.mcp_servers
+    : [];
+  const next: unknown[] = [];
+  let inserted = false;
+  const desired = Object.hasOwn(servers, key) ? servers[key] : undefined;
+  for (const item of existing) {
+    const table = clientConfigurationRecordSchema.safeParse(item);
+    if (table.success && table.data.name === key) {
+      if (desired !== undefined && !inserted) {
+        next.push(desired);
+        inserted = true;
+      }
+      continue;
+    }
+    next.push(item);
+  }
+  if (desired !== undefined && !inserted) next.push(desired);
+  if (next.length === 0) {
+    const { mcp_servers: removed, ...rest } = document;
+    void removed;
+    return rest;
+  }
+  return { ...document, mcp_servers: next };
 };
 
 /** Read the value at a key path, or `undefined` when any member is absent. */
@@ -632,7 +860,7 @@ const effectiveJsonObject = (
  */
 export interface ShadowedClientServers {
   readonly servers: readonly unknown[];
-  /** Repeats among OpenCode V1 members beside a native V2 table. */
+  /** Repeats in the separately parsed legacy table. */
   readonly legacyServers: readonly unknown[];
 }
 
@@ -682,6 +910,13 @@ export const shadowedClientServers = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): ShadowedClientServers => {
+  // Vibe stores named rows in an array, so duplicate `name` rows can shadow
+  // earlier ones in the same document.
+  if (parsed.dialect === "vibe")
+    return {
+      servers: parsed.duplicateServers?.[name] ?? [],
+      legacyServers: [],
+    };
   // TOML rejects repeated keys, Hermes parses YAML with unique keys, and the
   // Harness owner edits REA's entry by id rather than through a server table.
   if (
@@ -699,9 +934,10 @@ export const shadowedClientServers = (
       name,
     ),
     legacyServers:
-      parsed.dialect === "opencode_v2" && !OPENCODE_V2_MCP_SETTINGS.has(name)
+      parsed.legacyServersKey !== undefined &&
+      Object.hasOwn(parsed.legacyServers, name)
         ? shadowedJsonMembers(
-            effectiveJsonObject(root, parsed.serversPath.slice(0, 1)),
+            effectiveJsonObject(root, [parsed.legacyServersKey]),
             name,
           )
         : [],
@@ -737,16 +973,46 @@ const jsonChildRemovalEdits = (
   const siblings = object.children ?? [];
   const removed = new Set(properties);
   const anyKept = siblings.some((member) => !removed.has(member));
+  const separators = siblings.map((member) =>
+    nextJsoncToken(text, member.offset + member.length),
+  );
+  const whitespaceOnly = (from: number, to: number): boolean =>
+    /^[\t\n\r ]*$/u.test(text.slice(from, to));
   const edits: Edit[] = [];
   let earlierKept = false;
   for (const [index, member] of siblings.entries()) {
-    if (removed.has(member))
-      edits.push({ offset: member.offset, length: member.length, content: "" });
-    else earlierKept = true;
-    const separator = nextJsoncToken(text, member.offset + member.length);
+    const separator = separators[index]!;
     const next = siblings[index + 1];
     if (separator.kind !== JSON_COMMA && next !== undefined)
       throw new TypeError("JSON property separator was not found");
+    if (removed.has(member)) {
+      // Take the member's own line break and indentation with it, and an
+      // emptied object's closing indentation. A comment in either gap belongs
+      // to the surrounding text and keeps that gap intact.
+      const gapStart =
+        index === 0 ? object.offset + 1 : separators[index - 1]!.offset + 1;
+      const memberEnd = member.offset + member.length;
+      const start = whitespaceOnly(gapStart, member.offset)
+        ? gapStart
+        : member.offset;
+      // A trailing JSONC comma of an emptied object goes with that gap.
+      const closing =
+        separator.kind === JSON_COMMA && next === undefined
+          ? nextJsoncToken(text, separator.offset + 1).offset
+          : separator.offset;
+      const end =
+        !anyKept &&
+        next === undefined &&
+        whitespaceOnly(memberEnd, separator.offset) &&
+        whitespaceOnly(
+          separator.kind === JSON_COMMA ? separator.offset + 1 : closing,
+          closing,
+        )
+          ? closing
+          : memberEnd;
+      edits.push({ offset: start, length: end - start, content: "" });
+      if (end > separator.offset) continue;
+    } else earlierKept = true;
     // Keep the separator before the next retained member, matching the
     // existing single-member deletion rule. JSONC may retain a trailing comma.
     const keepSeparator =
@@ -775,18 +1041,27 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
     const record = clientConfigurationRecordSchema.safeParse(value);
     if (record.success) {
       const members = node.children ?? [];
-      const removed = members.filter((member) => {
+      // Index effective values once. Later duplicate keys replace earlier ones.
+      const effective = new Map<string, Node>();
+      const removed: Node[] = [];
+      for (const member of members) {
         const key: unknown = member.children?.[0]?.value;
-        return (
-          typeof key === "string" &&
-          (!Object.hasOwn(record.data, key) || record.data[key] === undefined)
-        );
-      });
+        if (typeof key !== "string") continue;
+        if (
+          !Object.hasOwn(record.data, key) ||
+          record.data[key] === undefined
+        ) {
+          removed.push(member);
+          continue;
+        }
+        const child = member.children?.[1];
+        if (child !== undefined) effective.set(key, child);
+      }
       const edits = jsonChildRemovalEdits(text, node, removed);
       const added: string[] = [];
       for (const [key, next] of Object.entries(record.data)) {
         if (next === undefined) continue;
-        const child = effectiveJsonProperty(node, key)?.children?.[1];
+        const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
         else edits.push(...jsonValueEdits(text, child, next));
@@ -951,7 +1226,7 @@ export interface ClientConfigurationEditOptions {
  * Serialize a validated client document, retaining JSONC and TOML comments.
  * JSON edits fail only when they would activate a shadowed duplicate member.
  */
-export const serializeClientConfiguration = (
+const editClientDocument = (
   document: Record<string, unknown>,
   format: ClientConfigurationFormat | undefined,
   originalText?: string,
@@ -964,6 +1239,8 @@ export const serializeClientConfiguration = (
     return ok(serializeCodexConfiguration(document, originalText));
   if (format === "grok")
     return ok(serializeGrokConfiguration(document, originalText));
+  if (format === "vibe")
+    return ok(serializeVibeConfiguration(document, originalText));
   if (format === "hermes")
     return ok(serializeHermesConfiguration(document, originalText));
   if (format === "goose") {
@@ -1010,19 +1287,37 @@ export const serializeClientConfiguration = (
   );
 };
 
+export type ClientConfigurationEditFailure =
+  | ClientConfigurationShadowedMember
+  | NativeDocumentFailure
+  | { readonly kind: "serialize"; readonly cause: unknown };
+
+export const serializeClientConfiguration = (
+  ...args: Parameters<typeof editClientDocument>
+): Result<string, ClientConfigurationEditFailure> => {
+  try {
+    return editClientDocument(...args);
+  } catch (cause: unknown) {
+    return isNativeDocumentError(cause)
+      ? err({ kind: "document", detail: cause.message, cause })
+      : err({ kind: "serialize", cause });
+  }
+};
+
 /** Key path of a named registration in the server table. */
 export const clientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
-/** Key path of a present OpenCode V1 entry beside a native V2 table. */
+/** Key path of a present row in the separately parsed legacy table. */
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): string[] | undefined =>
+  parsed.legacyServersKey !== undefined &&
   Object.hasOwn(parsed.legacyServers, name)
-    ? [parsed.serversPath[0] ?? "mcp", name]
+    ? [parsed.legacyServersKey, name]
     : undefined;
 
 /**
@@ -1068,6 +1363,9 @@ export const clientRegistrationLauncherEntry = (
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
+    // Write the canonical selector even though Muse can infer it from command.
+    case "muse":
+      return { type: "stdio", command: executable, args };
     case "vscode":
     case "omp":
     case "pi":
@@ -1076,6 +1374,13 @@ export const clientRegistrationLauncherEntry = (
       return { type: "stdio", command: executable, args };
     case "commandcode":
       return { transport: "stdio", command: executable, args };
+    case "vibe":
+      return {
+        name: PRODUCT_IDENTITY.mcpServerKey,
+        transport: "stdio",
+        command: executable,
+        args,
+      };
     default:
       return { command: executable, args };
   }
@@ -1099,18 +1404,11 @@ export const clientRegistrationEntry = (
               description: "",
               envs: {},
               enabled: true,
-              timeout: 300,
             }
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }
             : {};
-  const environmentKey = ["opencode", "opencode_v2", "fx", "kilo"].includes(
-    format,
-  )
-    ? "environment"
-    : format === "goose"
-      ? "envs"
-      : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
     ...defaults,

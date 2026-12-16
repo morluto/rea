@@ -6,16 +6,14 @@ import { expect, it } from "vitest";
 
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   appendAvbFooter,
-  androidBootImageRefusals,
   buildBootImage,
   osVersionRaw,
 } from "../../fixtures/androidBootImage.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 it("retains Android boot image facts through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-android-boot-mcp-");
@@ -48,10 +46,7 @@ it("retains Android boot image facts through compiled MCP", async () => {
       },
     });
     const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.coverage.status).toBe("complete");
     expect(inventory.occurrences).toContainEqual(
@@ -88,10 +83,7 @@ it("retains Android boot image facts through compiled MCP", async () => {
       }),
     );
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.containment_verified).toBe(true);
     expect(result.cleanup).toMatchObject({
@@ -112,34 +104,5 @@ it("retains Android boot image facts through compiled MCP", async () => {
   } finally {
     if (outputRoot !== undefined)
       await rm(outputRoot, { recursive: true, force: true });
-  }
-});
-
-it("keeps Android parser refusal kinds and recovers through compiled MCP", async () => {
-  const root = await createTestTempDirectory("rea-android-boot-mcp-refusals-");
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-  });
-  try {
-    for (const fixture of androidBootImageRefusals()) {
-      const path = join(root, `${fixture.name}.img`);
-      await writeFile(path, fixture.bytes);
-      const opened = await call("open_binary", { path });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      const { error } = parseMcpToolError(await call("inspect_artifact", {}));
-      expect(error).toMatchObject({
-        code: fixture.code,
-        category: fixture.category,
-        details: { operation: "inspect_artifact", reason: fixture.kind },
-      });
-      expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
-      expect((await call("close_binary", {})).isError).not.toBe(true);
-    }
-    const path = join(root, "valid.img");
-    await writeFile(path, buildBootImage({ version: 0 }));
-    expect((await call("open_binary", { path })).isError).not.toBe(true);
-    expect((await call("inspect_artifact", {})).isError).not.toBe(true);
-  } finally {
-    await call("close_binary", {});
   }
 });

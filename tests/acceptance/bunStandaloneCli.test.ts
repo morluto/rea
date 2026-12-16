@@ -2,8 +2,14 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
+import { createApplicationMcpHarness } from "../fixtures/applicationMcpHarness.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { ArtifactProvider } from "../../src/artifacts/ArtifactProvider.js";
 import {
   bunModuleGraphPayload,
   bunPrefixedPayload,
@@ -15,13 +21,10 @@ import { DEFAULT_BUN_READER_LIMITS } from "../../src/domain/artifactReaderLimits
 import { CPU_ARM64, universalMacho } from "../fixtures/universalMacho.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactInventoryResultSchema,
-  artifactExtractionResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest(
-  "does not resolve Bun layout ambiguity by lowering the module budget",
+  "preserves Bun layout ambiguity through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bun-layout-ambiguity-");
     const path = join(root, "app");
@@ -34,20 +37,23 @@ cliTest(
         }),
       ),
     );
+    const { client } = await createApplicationMcpHarness({
+      session: createTestBinarySession(new ArtifactProvider({})),
+      clientIdentity: { name: "bun-layout-budget", version: "1" },
+    });
+    const open = await client.callTool({
+      name: "open_binary",
+      arguments: { path },
+    });
+    expect(open.isError).not.toBe(true);
     for (const moduleCount of [9, 13]) {
-      const result = await cli.run({
-        arguments: [
-          "inspect-artifact",
-          path,
-          "--artifact-limits",
-          JSON.stringify({ bun: { module_count: moduleCount } }),
-          "--json",
-        ],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: moduleCount < 13 ? "truncated" : "artifact_operation_failed",
-        retryable: moduleCount < 13,
+      const artifactLimits = { bun: { module_count: moduleCount } };
+      const expected = {
+        code:
+          moduleCount < 13
+            ? "resource_constraint"
+            : "artifact_operation_failed",
+        retryable: false,
         details:
           moduleCount < 13
             ? {
@@ -59,6 +65,26 @@ cliTest(
                 },
               }
             : { reason: "unavailable" },
+      };
+      const result = await cli.run({
+        arguments: [
+          "inspect-artifact",
+          path,
+          "--artifact-limits",
+          JSON.stringify(artifactLimits),
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(1);
+      expect(result.json).toMatchObject(expected);
+      const reply = await client.callTool({
+        name: "inspect_artifact",
+        arguments: { artifact_limits: artifactLimits },
+      });
+      expect(reply.isError).toBe(true);
+      expect(parseMcpToolError(reply).error).toMatchObject({
+        ...expected,
+        retry_class: "change_first",
       });
     }
   },
@@ -89,7 +115,7 @@ cliTest(
       return result.json;
     };
     expect(await inspect()).toMatchObject({
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {
@@ -101,10 +127,13 @@ cliTest(
     });
     section.writeBigUInt64LE(BigInt(payload.length + 1));
     expect(await inspect()).toMatchObject({
+      code: "unsupported_target",
       retryable: false,
+      retry_class: "never",
       details: {
-        reason: "format",
-        detail: expect.stringContaining("truncated"),
+        path: source,
+        failure_kind: "truncated",
+        format: "bun-standalone",
       },
     });
   },
@@ -173,13 +202,8 @@ cliTest(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("bun-standalone");
-    expect(inspection.next_probes).toEqual([
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale: expect.any(String),
-      },
-    ]);
+    // The ELF carrier's readers follow the package reader.
+    expectCarrierProbes(inspection.next_probes, "elf", ["extract_artifact"]);
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,
@@ -207,10 +231,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(
       await readFile(join(result.output_root, "$bunfs/root/main.js"), "utf8"),

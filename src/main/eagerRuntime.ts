@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -45,11 +46,14 @@ export const runEager = async (
   const logger = createLogger("mcp", config.value.logLevel);
   const serverLogger = logger.child({ layer: "server" });
   const analysisSettings = new AnalysisSettings(environment);
+  // One MCP session serves many calls, so shared provider limitations are
+  // stated once and referenced.
   const session = createBinarySession(
     config.value,
     logger,
     environment,
     analysisSettings.read,
+    "reference",
   );
   const startup = new AbortController();
   let transport: Awaited<ReturnType<typeof startMcpTransport>> | undefined;
@@ -97,6 +101,14 @@ export const runEager = async (
           shutdown.request();
         })
       : undefined;
+  const outerStartup = dependencies.startupSignal;
+  const cancelStartup = (): void => {
+    startup.abort(outerStartup?.reason ?? OwnerCancellation.ownerClosed);
+  };
+  let subscription: Disposable | undefined;
+  if (outerStartup?.aborted === true) cancelStartup();
+  else if (outerStartup)
+    subscription = addAbortListener(outerStartup, cancelStartup);
   dependencies.captureShutdown?.(async () => {
     startup.abort(OwnerCancellation.ownerClosed);
     await shutdown.shutdown();
@@ -133,7 +145,18 @@ export const runEager = async (
           analysisSettings,
           environment,
           signal: startup.signal,
-          delivery: createToolResultDelivery(config.value.mcpMaxResponseBytes),
+          ...(dependencies.transport !== "http" &&
+          dependencies.captureShutdown === undefined
+            ? {
+                onTransportClose: () => {
+                  shutdown.request();
+                },
+              }
+            : {}),
+          delivery: createToolResultDelivery(
+            config.value.mcpMaxResponseBytes,
+            environment,
+          ),
           loadOptionalProviders:
             dependencies.loadOptionalProviders ??
             (() =>
@@ -153,6 +176,7 @@ export const runEager = async (
     startupRejected = true;
     startupCause = cause;
   } finally {
+    subscription?.[Symbol.dispose]();
     settleStartup();
     startupInput?.close();
   }

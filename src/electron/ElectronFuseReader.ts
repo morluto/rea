@@ -1,6 +1,6 @@
+import { hasElfMagic } from "../domain/binaryContainer.js";
 import { observeMzWindowsHeader } from "../domain/dosMz.js";
 import {
-  malformedInput,
   unsupportedInput,
   ParseFailureError,
   type LimitRef,
@@ -14,6 +14,7 @@ import { lstat, type FileHandle } from "node:fs/promises";
 
 import { readMachoImage } from "../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   hasMachoMagic,
   readFatHeaderPrefix,
@@ -35,6 +36,7 @@ import {
   ArtifactResourceScope,
   assertArtifactReadActive,
   withArtifactRegularFile,
+  readFailureError,
 } from "../resources/index.js";
 
 /** Admission and search bounds for one Electron executable. */
@@ -100,7 +102,7 @@ export const readElectronFuseImage = async (
       assertArtifactReadActive(signal);
       return metadata;
     } catch (cause: unknown) {
-      if (selection !== undefined && isMissingPath(cause))
+      if (selection !== undefined && isMissingPathError(cause))
         throw new RegularFileChangedError(path);
       throw cause;
     }
@@ -205,7 +207,7 @@ const identifyContainer = async (
 }> => {
   const head = await readAt(0, Math.min(size, 8));
   if (hasMachoMagic(head)) return identifyMacho(readAt, size, head, path);
-  if (isElf(head)) {
+  if (hasElfMagic(head)) {
     const header = await readAt(0, 64);
     const parsed = readElfFixedHeader(Buffer.from(header), size);
     return {
@@ -245,13 +247,12 @@ const identifyMacho = async (
 }> => {
   const facts = await readMachoImage(readAt, size);
   if (facts.status !== "parsed") {
-    const reason =
-      facts.status === "not-mach-o"
-        ? `Selected artifact ${path} does not contain a Mach-O, ELF, or PE container.`
-        : facts.reason;
-    throw facts.status === "malformed"
-      ? malformedInput("macho", reason)
-      : unsupportedInput("macho", reason);
+    throw facts.status === "not-mach-o"
+      ? unsupportedInput(
+          "macho",
+          `Selected artifact ${path} does not contain a Mach-O, ELF, or PE container.`,
+        )
+      : readFailureError(facts.failure);
   }
   const fat = readFatHeaderPrefix(head);
   const format =
@@ -474,13 +475,6 @@ const readExact = async (
   return buffer;
 };
 
-const isElf = (head: Uint8Array): boolean =>
-  head.length >= 4 &&
-  head[0] === 0x7f &&
-  head[1] === 0x45 &&
-  head[2] === 0x4c &&
-  head[3] === 0x46;
-
 const identifyPe = async (
   readAt: ReadAt,
   size: number,
@@ -520,8 +514,3 @@ const identifyPe = async (
       machine?.nativeOsOverride === false ? machine.architecture : null,
   };
 };
-
-const isMissingPath = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));

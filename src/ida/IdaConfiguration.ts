@@ -1,3 +1,5 @@
+import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
@@ -16,6 +18,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   withOwnedRegularFile,
   regularFileCancellation,
+  RegularFileCancelled,
   RegularFileCleanupFailure,
   type RegularFileOperationOutcome,
 } from "../filesystem/OwnedRegularFile.js";
@@ -194,15 +197,7 @@ export const readIdaConfiguration = (
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           retainFailedClose: (owner) => {
             closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-            options.resourceScope.retain(
-              {
-                close: () => closeLease!.release(),
-                get cleanupResources() {
-                  return closeLease!.cleanupResources;
-                },
-              },
-              path,
-            );
+            options.resourceScope.retain(closeLease.asCloseOwner(), path);
           },
         },
         async ({ handle, initial: metadata }) => {
@@ -261,6 +256,20 @@ export const readIdaConfiguration = (
         ),
       );
     } catch (cause: unknown) {
+      if (cause instanceof WindowsChangeTimeConfigurationError)
+        return err(cause);
+      const rejection =
+        cause instanceof RegularFileCancelled ||
+        cause instanceof RegularFileCleanupFailure
+          ? completedRegistrationRejection(cause.outcome)
+          : undefined;
+      const cancellation = regularFileCancellation(cause);
+      if (cause instanceof RegularFileCancelled && rejection !== undefined)
+        return err(
+          rejection.retainSecondaryFailure(
+            cancelledBy("ida:registration", carriedReason(cause.reason)),
+          ),
+        );
       if (cause instanceof NonRegularFileReadError)
         return err(
           idaConfigurationError(
@@ -269,8 +278,7 @@ export const readIdaConfiguration = (
           ),
         );
       if (cause instanceof AnalysisCancelledError) throw cause;
-      const cancellation = regularFileCancellation(cause);
-      if (cancellation !== undefined) {
+      if (cancellation !== undefined && rejection === undefined) {
         if (cause instanceof RegularFileCleanupFailure) {
           const error = cancelledBy(
             "ida:registration",
@@ -296,8 +304,7 @@ export const readIdaConfiguration = (
         const primary =
           cause.outcome.kind === "failed"
             ? cause.outcome.cause
-            : (completedRegistrationRejection(cause.outcome) ??
-              cause.cleanupCause);
+            : (rejection ?? cause.cleanupCause);
         const primaryMessage =
           primary instanceof ConfigurationError
             ? primary.message
@@ -319,6 +326,10 @@ export const readIdaConfiguration = (
             },
           ],
         });
+        if (cancellation !== undefined)
+          error.retainSecondaryFailure(
+            cancelledBy("ida:registration", carriedReason(cancellation.reason)),
+          );
         closeLease?.bindCleanupError(error);
         return err(error);
       }
@@ -399,3 +410,9 @@ export const idaConfigurationError = (
     ...(cause === undefined ? {} : { cause }),
     settings: [{ setting: "REA_IDA_MCP_CONFIG", constraint }],
   });
+
+/** Remediation when no IDA registration is selected: what IDA is, then how. */
+export const IDA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "ida",
+  "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+);

@@ -229,3 +229,13 @@ describe("withheld file settings", () => {
     expect(result).toBe("literal file bytes");
   });
 });
+
+it("keeps a shortened variable distinct from a matching ordinary filename", () => {
+  const long = "settings/".repeat(12) + "profile";
+  const [shortened] = withheldSettings("notes", [long]);
+  const ordinary = shortened!.variable.slice("REA_NOTES_".length);
+  const files = withheldSettings("notes", [ordinary, long]);
+  expect(new Set(files.map((item) => item.variable)).size).toBe(2);
+  expect(new Set(files.map((item) => item.handle)).size).toBe(2);
+  expect(files.every((item) => item.variable.length <= 60)).toBe(true);
+});

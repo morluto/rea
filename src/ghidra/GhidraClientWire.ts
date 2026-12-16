@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 
 import {
@@ -15,7 +16,10 @@ import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { Logger } from "pino";
-import type { PendingOperations } from "../process/PendingOperations.js";
+import {
+  type PendingOperations,
+  validatePendingOperationTimeout,
+} from "../process/PendingOperations.js";
 import type {
   GhidraAdmittedLimits,
   GhidraRequestOptions,
@@ -46,15 +50,26 @@ export interface GhidraWireOptions {
 export class GhidraWire {
   readonly #options: GhidraWireOptions;
   #replyLimit: BridgeMaxReplyBytes = DEFAULT_BRIDGE_MAX_REPLY;
+  /** Reply ceilings of written requests whose replies have not settled. */
+  readonly #inFlightReplyLimits = new Map<number, BridgeMaxReplyBytes>();
   #sessionLimits: GhidraAdmittedLimits | undefined;
 
   constructor(options: GhidraWireOptions) {
     this.#options = options;
   }
 
-  /** Reply ceiling of the request last written; the default before any. */
+  /**
+   * The ceiling for the next reply line. The stream measures a line before it
+   * can read the reply's id, so while requests overlap (a shutdown written
+   * beside an active request) the largest in-flight ceiling applies. With
+   * none in flight it is the ceiling of the request last written.
+   */
   replyLimit(): BridgeMaxReplyBytes {
-    return this.#replyLimit;
+    let selected: BridgeMaxReplyBytes | undefined;
+    for (const limit of this.#inFlightReplyLimits.values())
+      if (selected === undefined || limit.maximumBytes > selected.maximumBytes)
+        selected = limit;
+    return selected ?? this.#replyLimit;
   }
 
   /**
@@ -93,7 +108,9 @@ export class GhidraWire {
   }
 
   #refused(cause: ConfigurationError): GhidraSessionError {
-    return this.#options.failure("admission", cause.message, cause);
+    return this.#options.failure("admission", cause.message, cause, {
+      configurationFailure: cause,
+    });
   }
 
   /** Write one authenticated request and return its correlated reply. */
@@ -121,11 +138,26 @@ export class GhidraWire {
         ),
       );
     const timeoutMs = options.timeoutMs;
+    validatePendingOperationTimeout(timeoutMs);
+    const limits =
+      options.limits === undefined ? this.admitLimits() : ok(options.limits);
+    if (!limits.ok) return limits;
+    const { requestLimit, replyLimit } = limits.value;
     const payloadValue = {
       id,
       token,
       method,
-      params,
+      params:
+        method === "list_procedures" &&
+        params !== null &&
+        typeof params === "object" &&
+        !Array.isArray(params) &&
+        params.export_body_metadata === true
+          ? {
+              ...params,
+              export_body_metadata: replyLimit.maximumBytes,
+            }
+          : params,
       ...(options.decompileTimeoutSeconds === undefined
         ? {}
         : { decompile_timeout_seconds: options.decompileTimeoutSeconds }),
@@ -135,11 +167,10 @@ export class GhidraWire {
       ...(options.decompileMaxPayloadMiB === undefined
         ? {}
         : { decompile_max_payload_mib: options.decompileMaxPayloadMiB }),
+      ...(options.decompileReadAhead === undefined
+        ? {}
+        : { decompile_read_ahead: [...options.decompileReadAhead] }),
     };
-    const limits =
-      options.limits === undefined ? this.admitLimits() : ok(options.limits);
-    if (!limits.ok) return limits;
-    const { requestLimit, replyLimit } = limits.value;
     const payloadBytes = jsonValueByteLength(
       payloadValue,
       requestLimit.maximumBytes,
@@ -158,9 +189,14 @@ export class GhidraWire {
       );
     }
     const payload = JSON.stringify(payloadValue);
+    // Ownership of background work moves only with a frame that passed
+    // admission. An oversized hint never reaches the socket and must not
+    // replace the previous owner.
+    options.onAdmitted?.();
     // Only the request being written owns the next reply's ceiling; a
     // refused or still-queued request never changes it.
     this.#replyLimit = replyLimit;
+    this.#inFlightReplyLimits.set(id, replyLimit);
     const response = this.#options.pending.wait(id, {
       ...(timeoutMs === undefined
         ? {}
@@ -179,6 +215,21 @@ export class GhidraWire {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       cancelledValue: () => err(this.#cancelled(options.signal)),
     });
+    // A cancel is a request frame with its own id and no reply: the reply of
+    // the request it names is the acknowledgement.
+    const onInterrupt = (): void => {
+      if (!this.#options.pending.has(id) || socket.destroyed) return;
+      socket.write(
+        `${JSON.stringify({
+          id: this.#options.nextId(),
+          token,
+          method: "cancel",
+          params: { request_id: id },
+        })}\n`,
+      );
+    };
+    const subscription =
+      options.interrupt && addAbortListener(options.interrupt, onInterrupt);
     socket.write(`${payload}\n`, (cause) => {
       if (cause !== undefined && cause !== null)
         this.#options.pending.settle(
@@ -192,13 +243,35 @@ export class GhidraWire {
           ),
         );
     });
-    const result = await response;
+    const result = await response.finally(() => {
+      subscription?.[Symbol.dispose]();
+      this.#inFlightReplyLimits.delete(id);
+    });
     this.#options.logger[result.ok ? "debug" : "warn"](
       { method, status: result.ok ? "ok" : "error" },
       "Ghidra bridge request completed",
     );
     return result;
   }
+
+  /**
+   * Stop read-ahead workers without waiting for the Program request ahead of
+   * them. Like cancel, this frame has no reply.
+   */
+  abandonReadAhead(): void {
+    const socket = this.#options.getSocket();
+    const token = this.#options.getToken();
+    if (socket === undefined || socket.destroyed || token === undefined) return;
+    socket.write(
+      `${JSON.stringify({
+        id: this.#options.nextId(),
+        token,
+        method: "abandon_decompile_read_ahead",
+        params: {},
+      })}\n`,
+    );
+  }
+
   #cancelled(signal: AbortSignal | undefined): GhidraSessionError {
     return this.#options.failure(
       "cancelled",

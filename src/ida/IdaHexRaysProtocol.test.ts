@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { access, readdir, rm } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIdaTarget } from "../../tests/fixtures/idaMcp.js";
 import { RecordingHexRaysIdaMcp } from "../../tests/fixtures/idaHexRaysMcp.js";
 import {
@@ -21,34 +21,10 @@ import { readCallGraphCallees } from "./IdaCallGraph.js";
 import { IdaSessionClient } from "./IdaSessionClient.js";
 import { runHexRaysQuery } from "./IdaHexRaysProtocol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // A retained workspace keeps its native owner, which blocks rm on Windows.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
+registerIdaFixtureCleanup(roots);
 
 const fixture = async () => {
   const { root, target } = await createIdaTarget();
@@ -203,10 +179,12 @@ describe("Hex-Rays query line", () => {
         1000,
       );
       // Parse only the generated line; evaluating literals runs no code.
+      // -S skips site, whose host sitecustomize may write to stderr.
       const decoded = spawnSync(
         "python3",
         [
           "-I",
+          "-S",
           "-c",
           [
             "import ast, json, sys",

@@ -17,7 +17,7 @@ import {
   unsupportedVolumeBodyReason,
   type FirmwareVolumeHeader,
 } from "./FirmwareVolume.js";
-import { imageRegion } from "./UefiBytes.js";
+import { hexOffset as hex, imageRegion } from "./UefiBytes.js";
 import {
   ArtifactReaderFailure,
   sameArtifactEntry,
@@ -29,8 +29,8 @@ import {
   readArtifactFileChunks,
   streamChunkToBuffer,
 } from "../resources/index.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const volumePath = (offset: number): string => `firmware-volume-${hex(offset)}`;
 
 const IMAGE_TRUNCATION_LIMITATION =
@@ -51,7 +51,7 @@ export class UefiArtifactReader implements ArtifactReader {
   readonly #entries = new Map<string, ArtifactEntry>();
   readonly #ownsSource: boolean;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     private readonly path: string,
@@ -122,6 +122,10 @@ export class UefiArtifactReader implements ArtifactReader {
     for (const hit of scan.volumes) {
       const header = hit.header;
       const name = volumePath(header.absoluteBase);
+      const checksumLimitation = header.checksumValid
+        ? undefined
+        : `Firmware volume at ${hex(header.absoluteBase)} failed header checksum verification (fv-checksum-mismatch): header words do not sum to zero over ${header.headerLength} bytes.`;
+      if (checksumLimitation !== undefined) limitations.add(checksumLimitation);
       const entry: ArtifactEntry = {
         path: name,
         kind: "directory",
@@ -134,6 +138,7 @@ export class UefiArtifactReader implements ArtifactReader {
         unpacked: true,
         limitations: [
           volumeLimitation(header),
+          ...(checksumLimitation === undefined ? [] : [checksumLimitation]),
           ...(imageTruncated && hit === scan.volumes[0]
             ? [IMAGE_TRUNCATION_LIMITATION]
             : []),
@@ -394,11 +399,7 @@ export class UefiArtifactReader implements ArtifactReader {
 
   async close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= this.#closeSource().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeSource());
   }
 
   async #closeSource(): Promise<void> {
@@ -443,7 +444,7 @@ export class UefiArtifactReader implements ArtifactReader {
       const primary =
         cause.cause instanceof NonRegularFileReadError
           ? new ArtifactReaderFailure(
-              "format",
+              "path",
               `UEFI flash image source is not a regular file: ${this.path}`,
               { cause: cause.cause },
             )

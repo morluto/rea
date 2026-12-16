@@ -3,20 +3,48 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
-from urllib.parse import urljoin
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from urllib.parse import quote, urljoin
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, PageMetadata, SITE_ORIGIN, page_url
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, write_download_member
 
 
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+class SectionMarkdown(MarkdownConverter):
+    def convert_pre(self, el, text, parent_tags):
+        # Examples can themselves contain Markdown fences.
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        fence = "`" * max(3, longest + 1)
+        code = text.removesuffix("\n")
+        return f"\n\n{fence}\n{code}\n{fence}\n\n"
+
+
+def section_payload(main, canonical):
+    """Reuse the reading page's cleaned markup and absolute resource URLs."""
+    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    sections = {}
+    for section in main.select("section.article-section[id]"):
+        if not section.find("h2", recursive=False):
+            continue
+        for hidden in section.select("[hidden]"):
+            hidden.decompose()
+        source = canonical + "#" + quote(section["id"], safe="")
+        sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
+    if not sections:
+        return ""
+    # Keep Markdown links out of the plain-text URL scan and escape HTML script delimiters.
+    payload = json.dumps(sections, ensure_ascii=False).replace("<", "\\u003c").replace("/", "\\/")
+    return f'<script type="application/json" id="section-markdown">{payload}</script>\n'
 
 
 def prepare_discovery(root, site):
@@ -38,10 +66,7 @@ def prepare_discovery(root, site):
     with ZipFile(artifact, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
-            entry = ZipInfo(f"{name}/{relative.as_posix()}", (1980, 1, 1, 0, 0, 0))
-            entry.create_system = 3
-            entry.external_attr = 0o100644 << 16
-            archive.writestr(entry, skill if path == manifest else path.read_bytes(), compress_type=ZIP_DEFLATED)
+            write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
     artifact_url = f"{SITE_ORIGIN}/.well-known/agent-skills/{artifact.name}"
     write_json(discovery / "index.json", {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
@@ -74,19 +99,36 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
+def index_guide(site, path, soup, main, indexes):
+    """Return the index URL relative to this guide, including on project Pages."""
+    parts = path.parent.relative_to(site).parts
+    language = soup.html.get("lang", "en") if soup.html else "en"
+    edition = site
+    if parts and language != "en" and parts[0] == language:
+        edition /= language
+        parts = parts[1:]
+    if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
+        return ""
+    title = main.find("h1")
+    if not title:
+        return ""
+    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    sections = [
+        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2") if heading.parent["id"]
+    ]
+    indexes.setdefault(edition, []).append({
+        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+    })
+    return "../" * len(parts) + "guide-search.json"
+
+
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
     converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    indexes = {}
     count = 0
-    for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
-            continue
-        source = path.read_text(encoding="utf-8")
-        metadata = PageMetadata()
-        metadata.feed(source)
-        # Drafts and English fallbacks keep their HTML indexing policy intact.
-        if metadata.noindex:
-            continue
+    for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
         soup = BeautifulSoup(source, "html.parser")
         main = soup.find("main")
         if main is None:
@@ -95,6 +137,7 @@ def prepare_markdown(site):
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
+        index = index_guide(site, path, soup, main, indexes)
         # These spans are separate lines in the shared flow component's CSS.
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
@@ -107,6 +150,13 @@ def prepare_markdown(site):
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
         path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        # Keep the complete page export independent of the section controls.
+        parts = path.relative_to(site).parts
+        if parts[0] == (soup.html or {}).get("lang"):
+            parts = parts[1:]
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            payload = section_payload(main, canonical)
+            source = source.replace("</body>", payload + "</body>", 1)
         alternate = page_url(site, path.with_suffix(".md"))
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'
@@ -114,6 +164,10 @@ def prepare_markdown(site):
             f'<link rel="ai-catalog" type="application/ai-catalog+json" href="{SITE_ORIGIN}/.well-known/ai-catalog.json" />\n'
             f'<link rel="related" type="application/json" title="Agent skills index" href="{SITE_ORIGIN}/.well-known/agent-skills/index.json" />\n'
         )
+        if index:
+            links += f'<meta name="guide-search" content="{index}" />\n'
         path.write_text(source.replace("</head>", links + "</head>", 1), encoding="utf-8")
         count += 1
+    for edition, guides in indexes.items():
+        write_json(edition / "guide-search.json", guides)
     print(f"Prepared Markdown for {count} reading pages.")

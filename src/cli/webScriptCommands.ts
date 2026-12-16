@@ -23,6 +23,10 @@ export const registerWebScriptCommands = (
         "Export retained website scripts into an absent directory for static JavaScript analysis",
       positionals: ["capture_path", "output_directory"],
       callerPaths: ["capture_path", "output_directory"],
+      omit: {
+        capture:
+          "The CLI reads the capture from capture_path, which also accepts a complete Evidence file",
+      },
       fields: {
         capture_path: {
           description:

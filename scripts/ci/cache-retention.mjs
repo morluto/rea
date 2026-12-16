@@ -3,6 +3,8 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
+
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -33,23 +35,6 @@ function assertRetentionPrefix(prefix) {
     );
 }
 
-const CACHE_TIMESTAMP =
-  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
-
-/** Accept timestamp strings only and rule out native Date rollover. */
-function parseCacheTimestamp(value) {
-  if (typeof value !== "string") return NaN;
-  const date = CACHE_TIMESTAMP.exec(value)?.groups?.date;
-  if (date === undefined) return NaN;
-  const midnight = new Date(`${date}T00:00:00Z`);
-  if (
-    !Number.isFinite(midnight.getTime()) ||
-    midnight.toISOString().slice(0, 10) !== date
-  )
-    return NaN;
-  return Date.parse(value);
-}
-
 function normalizeCache(cache, index) {
   if (typeof cache !== "object" || cache === null || Array.isArray(cache))
     throw new Error(`Cache entry ${String(index + 1)} is malformed`);
@@ -58,8 +43,8 @@ function normalizeCache(cache, index) {
     throw new Error(`Cache entry ${String(index + 1)} has an invalid id`);
   if (typeof key !== "string" || key.length === 0 || /[\r\n]/u.test(key))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid key`);
-  const createdAt = parseCacheTimestamp(cache.created_at);
-  const accessedAt = parseCacheTimestamp(
+  const createdAt = parseGitHubTimestamp(cache.created_at);
+  const accessedAt = parseGitHubTimestamp(
     cache.last_accessed_at ?? cache.created_at,
   );
   if (!Number.isFinite(createdAt) || !Number.isFinite(accessedAt))
@@ -140,15 +125,17 @@ export function selectPrefixDeletions(
       throw new Error(
         `Refusing to evaluate a cache outside ${prefix}: ${entry.key}`,
       );
-  // A newer snapshot on a different ref is unavailable to this ref.
-  const newestByRef = new Map();
+  // A cache restore requires its version as well as a visible ref.
+  // Preserve fallbacks for jobs using either version during a transition.
+  const newestByRestoreScope = new Map();
   for (const entry of entries.toSorted(byNewest)) {
-    const newest = newestByRef.get(entry.ref) ?? [];
+    const scope = `${entry.ref}\n${entry.version}`;
+    const newest = newestByRestoreScope.get(scope) ?? [];
     if (newest.length >= keepGenerations) continue;
     newest.push(entry.id);
-    newestByRef.set(entry.ref, newest);
+    newestByRestoreScope.set(scope, newest);
   }
-  const protectedIds = new Set([...newestByRef.values()].flat());
+  const protectedIds = new Set([...newestByRestoreScope.values()].flat());
   if (keepKey !== undefined)
     for (const entry of entries)
       if (entry.key === keepKey) protectedIds.add(entry.id);
@@ -191,6 +178,7 @@ export function selectNpmDownloadDuplicateDeletions(caches) {
 
 export async function listAllCaches(request, repository, prefix) {
   const caches = [];
+  let expected;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const body = await request(
       "GET",
@@ -203,8 +191,19 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    const count = body.total_count;
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new Error("GitHub cache list has a missing or invalid total_count");
+    expected ??= count;
+    // GitHub may report zero on a page beyond the last matching cache.
+    if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
+      throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) return caches;
+    if (body.actions_caches.length < PAGE_SIZE) {
+      if (new Set(caches.map((cache) => cache?.id)).size !== expected)
+        throw new Error("GitHub cache list is incomplete");
+      return caches;
+    }
   }
   throw new Error(
     `Cache list for ${prefix} exceeded ${String(MAX_PAGES)} pages; deleted nothing`,
@@ -223,13 +222,7 @@ export async function retainCaches({
   dedupeNpmDownloads = false,
   dryRun = false,
 }) {
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
+  validateRepository(repository);
   for (const family of families) {
     assertRetentionPrefix(family.prefix);
     if (
@@ -260,18 +253,6 @@ export async function retainCaches({
     ])
       await deleteCache(entry.id);
   return { dryRun, plan, npmDeletions };
-}
-
-function repositoryFromEnv(env) {
-  const repository = env.CI_REPOSITORY;
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
-  return repository;
 }
 
 function familyWithKeepKey(env, prefixName, keepName) {
@@ -337,13 +318,13 @@ async function main() {
   const env = process.env;
   const dryRun = env.CACHE_RETENTION_DRY_RUN === "true";
   const report = await retainCaches({
-    repository: repositoryFromEnv(env),
+    repository: validateRepository(env.CI_REPOSITORY),
     request: (method, endpoint) => githubRequest(method, endpoint, env),
     deleteCache: async (id) => {
       try {
         await githubRequest(
           "DELETE",
-          `repos/${repositoryFromEnv(env)}/actions/caches/${String(id)}`,
+          `repos/${validateRepository(env.CI_REPOSITORY)}/actions/caches/${String(id)}`,
           env,
         );
       } catch (error) {

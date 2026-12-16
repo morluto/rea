@@ -1,3 +1,4 @@
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,8 +17,7 @@ import {
 } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
@@ -30,6 +30,7 @@ import {
   relocateSingleFatSlice,
 } from "./lib/real-hopper-source-binding.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const verifierRun = createVerifierRun();
 // xcrun resolves clang and lipo before a workspace exists. A failed probe must
@@ -104,10 +105,6 @@ const workspace = await VerifierFixture.open({
   throw cause;
 });
 const directory = workspace.path;
-const retainWorkspace = (message, options) => {
-  workspace.retain(message);
-  return new Error(message, options);
-};
 const hostFatArchitecture = process.arch === "arm64" ? "arm64" : "x86_64";
 const source = fileURLToPath(
   new URL("../tests/conformance/c/fixture.c", import.meta.url),
@@ -123,7 +120,9 @@ let preparedImagePath;
 const before = (
   await snapshotHopperRuntime("/tmp", HOPPER_TARGET_LEASE_DIRECTORY)
 ).paths;
-const client = new Client({ name: "hopper-fat-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "hopper-fat-verifier", version: "1" }),
+);
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["dist/main.js"],
@@ -395,9 +394,7 @@ try {
       );
     }
     assert.equal(
-      createHash("sha256")
-        .update(await readFile(path))
-        .digest("hex"),
+      await sha256File(path),
       sourceHash,
       "native analysis modified source executable bytes",
     );
@@ -550,48 +547,13 @@ if (hopperCleanupFailure !== undefined)
           [primaryFailure, hopperCleanupFailure],
           "Hopper FAT verification and Hopper cleanup both failed",
         );
-let commandCleanupFailure;
-try {
-  await workspace.closeEarly([() => commands.close()]);
-} catch (cause) {
-  commandCleanupFailure = cause;
-}
-if (commandCleanupFailure !== undefined)
-  throw retainWorkspace(
-    `Hopper FAT command cleanup failed; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? commandCleanupFailure
-          : new AggregateError(
-              [primaryFailure, commandCleanupFailure],
-              "Hopper FAT verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw retainWorkspace(
-    `Cleanup unverified; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper FAT verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw retainWorkspace(
-    `Hopper FAT verification failed; retained workspace: ${directory}`,
-    { cause: primaryFailure },
-  );
-await workspace.release();
+await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspace,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Hopper FAT",
+});
 console.log(
   JSON.stringify(
     {

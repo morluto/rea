@@ -6,12 +6,16 @@ import {
   readUInt32,
   requireIl2cppBinaryImage,
 } from "../../../src/il2cpp/Il2cppBinaryImage.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisTargetFailureError,
+} from "../../../src/domain/analysisErrorCore.js";
 import type { Il2cppBinaryArchitecture } from "../../../src/domain/il2cpp/il2cppMetadata.js";
 import { describe, expect, it } from "vitest";
 import { findCodeRegistration } from "../../../src/il2cpp/Il2cppBinaryRegistration.js";
 import {
   linkIl2cppBinarySteps,
+  linkIl2cppBinaryCooperative,
   type Il2cppCodeGenModule,
 } from "../../../src/il2cpp/Il2cppBinaryFile.js";
 import {
@@ -58,6 +62,55 @@ const expectedAddress = (value: bigint | "no-body" | "unknown") =>
       }
     : { state: value, address: null, rva: null };
 const expectedAddresses = FIXTURE_METHOD_ADDRESSES.map(expectedAddress);
+
+it("preserves absent native types and cancels before completing the type columns", async () => {
+  const binary = createIl2cppBinaryFixture();
+  const absent = {
+    ...facts,
+    returnTypes: new Int32Array(facts.returnTypes.length).fill(-1),
+    fieldTypes: new Int32Array(facts.fieldTypes.length).fill(-1),
+    parameterTypes: new Int32Array(facts.parameterTypes.length).fill(-1),
+  };
+  const total =
+    absent.returnTypes.length +
+    absent.fieldTypes.length +
+    absent.parameterTypes.length;
+  expect(total).toBeGreaterThan(absent.returnTypes.length);
+  let observed = 0;
+  const complete = linkIl2cppBinary(binary, metadata, absent, {
+    onRow: (row) => {
+      if ("type" in row) observed++;
+    },
+  });
+  expect(observed).toBe(total);
+  for (const [rows, count] of [
+    [complete.return_types, absent.returnTypes.length],
+    [complete.field_types, absent.fieldTypes.length],
+    [complete.parameter_types, absent.parameterTypes.length],
+  ] as const)
+    expect(rows).toEqual(
+      Array.from({ length: count }, () => ({ type: -1, name: null })),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel native type columns");
+  let beforeCancellation = 0;
+  await expect(
+    linkIl2cppBinaryCooperative(
+      binary,
+      metadata,
+      absent,
+      {
+        onRow: (row) => {
+          if ("type" in row && ++beforeCancellation === 1)
+            controller.abort(reason);
+        },
+      },
+      async () => controller.signal.throwIfAborted(),
+    ),
+  ).rejects.toBe(reason);
+  expect(beforeCancellation).toBeGreaterThan(0);
+  expect(beforeCancellation).toBeLessThan(total);
+});
 
 // The provider selects a universal slice before linking, as here.
 const link = (bytes: Buffer, architecture?: Il2cppBinaryArchitecture) =>
@@ -133,6 +186,20 @@ const selectionIssue = (
     throw cause;
   }
   throw new Error("expected a selection failure");
+};
+/** The universal file's own format refusal, which names the binary's path. */
+const containerFailure = (
+  bytes: Buffer,
+  architecture?: Il2cppBinaryArchitecture,
+) => {
+  try {
+    link(bytes, architecture);
+  } catch (cause) {
+    if (cause instanceof AnalysisTargetFailureError)
+      return { path: cause.path, ...cause.failure };
+    throw cause;
+  }
+  throw new Error("expected a container failure");
 };
 const addElfLoadAlias = (
   bytes: Buffer,
@@ -227,13 +294,15 @@ it("still rejects distinct MetadataRegistration fields", () => {
   ).toEqual({ reason: "metadata-registration-not-found", kind: "malformed" });
 });
 
-it("rejects reused MethodDef tokens within an image but preserves cross-image reuse and folded addresses", () => {
-  const duplicateTokens = Uint32Array.from(facts.methodTokens);
-  duplicateTokens[1] = duplicateTokens[0]!;
+it("rejects a MethodDef row past the module's method pointers but preserves cross-image reuse and folded addresses", () => {
+  // A valid MethodDef row the binary's 3-slot module does not hold: the
+  // metadata admits it, so only the pair disagrees.
+  const beyondModule = Uint32Array.from(facts.methodTokens);
+  beyondModule[0] = 0x06000004;
   expect(() =>
     linkIl2cppBinary(createIl2cppBinaryFixture(), metadata, {
       ...facts,
-      methodTokens: duplicateTokens,
+      methodTokens: beyondModule,
     }),
   ).toThrow(
     expect.objectContaining({
@@ -340,9 +409,11 @@ it("rejects a universal Mach-O whose slices overlap before selecting one", () =>
   const first = universal.readUInt32BE(8 + 8);
   const second = universal.readUInt32BE(8 + 20 + 8);
   universal.writeUInt32BE(second - first + 16, 8 + 12);
-  expect(selectionIssue(universal, "arm64")).toMatchObject({
-    path: ["binary_path"],
-    reason: "invalid_format",
+  expect(containerFailure(universal, "arm64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "malformed",
+    format: "macho",
+    detail: "Mach-O slices 0 and 1 overlap.",
   });
 });
 
@@ -491,7 +562,7 @@ it("refuses an image name repeated past the search bound", () => {
       failure: expect.objectContaining({
         kind: "limit",
         format: "il2cpp-binary",
-        limit: { name: "native-index-capacity", maximum: 65536 },
+        limit: { name: "native-candidates", maximum: 65536 },
       }),
     }),
   );
@@ -1419,13 +1490,38 @@ it("refuses an ambiguous architecture instead of choosing the first FAT slice", 
     message: expect.stringContaining("no slice was selected"),
   });
 });
+it("refuses a selected slice that ends inside its Mach-O identity as a truncated binary", () => {
+  const bytes = createUniversalFixture([
+    { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
+  ]);
+  bytes.writeUInt32BE(8, 8 + 12);
+  expect(containerFailure(bytes, "arm64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "truncated",
+    format: "macho",
+    offset: bytes.readUInt32BE(8 + 8),
+  });
+});
+it("refuses an architecture the universal binary does not hold as the caller's selection", () => {
+  const bytes = createUniversalFixture([
+    { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
+  ]);
+  expect(selectionIssue(bytes, "amd64")).toMatchObject({
+    path: ["binary_architecture"],
+    reason: "invalid_value",
+  });
+});
 it("checks the observed slice header against the caller-selected FAT architecture", () => {
   const bytes = createUniversalFixture([
     { cpu: 0x01000007, bytes: createIl2cppBinaryFixture() },
   ]);
-  expect(selectionIssue(bytes, "amd64")).toMatchObject({
-    path: ["binary_path"],
-    reason: "invalid_format",
+  // The table and the slice header are two records of one file, so their
+  // disagreement is the file's malformed container, not the caller's choice.
+  expect(containerFailure(bytes, "amd64")).toMatchObject({
+    path: "/GameAssembly.dylib",
+    kind: "malformed",
+    format: "macho",
+    detail: expect.stringContaining("disagrees with its Mach-O header"),
   });
 });
 it.each([1, 0x80000000])(
@@ -1434,9 +1530,10 @@ it.each([1, 0x80000000])(
     const thin = createIl2cppBinaryFixture();
     thin.writeUInt32LE(subtype, 8);
     const bytes = createUniversalFixture([{ cpu: 0x0100000c, bytes: thin }]);
-    expect(selectionIssue(bytes, "arm64")).toMatchObject({
-      path: ["binary_path"],
-      reason: "invalid_format",
+    expect(containerFailure(bytes, "arm64")).toMatchObject({
+      path: "/GameAssembly.dylib",
+      kind: "malformed",
+      format: "macho",
     });
     bytes.writeUInt32BE(subtype, 12);
     expect(link(bytes, "arm64").method_addresses).toEqual(expectedAddresses);

@@ -17,12 +17,9 @@ import {
 } from "../../domain/analysisView/environmentManifestRules.js";
 import type { EnvironmentBuildReport } from "../../domain/environmentBundleExport.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import {
   ENVIRONMENT_EXPORT_OPERATION,
   planEnvironmentBundle,
-  registryPackageSource,
-  type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import {
   anonymousOrigin,
@@ -240,13 +237,6 @@ const environmentName = (
 const shellWord = (path: string): string =>
   /^[\w./@%+=:,-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 
-const packageSourceValue = (
-  source: EnvironmentPackageSource,
-): EnvironmentBuildReport["package_source"] =>
-  source.kind === "registry"
-    ? { kind: "registry", specifier: source.specifier }
-    : { kind: "tarball", path: source.path };
-
 /**
  * Build an agent environment bundle from capture Evidence: project the
  * manifest from the in-memory capture, authenticate the pair, prepare the
@@ -274,6 +264,8 @@ export const buildEnvironment = async (
   const capture = evidence.value;
   const templateRules = canonicalTemplateRules(input.templateRules);
   input.progress?.("manifest");
+  const { inspectAnalysisView } =
+    await import("../analysisView/AnalysisViewService.js");
   const projected = await inspectAnalysisView(
     {
       source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
@@ -317,7 +309,7 @@ export const buildEnvironment = async (
   if (beforeState !== undefined) return err(beforeState);
   input.progress?.("state");
   // Prepared as the export prepares it, so its report and the bundle's README match the three-step path.
-  const served = prepareServedState(source.value, input.capture.value, {
+  const served = await prepareServedState(source.value, input.capture.value, {
     name,
     operation: ENVIRONMENT_EXPORT_OPERATION,
   });
@@ -326,10 +318,6 @@ export const buildEnvironment = async (
     ...savedCredentialWarnings(capture.parameters),
   );
 
-  const packageSource: EnvironmentPackageSource =
-    input.packageTarball === undefined
-      ? registryPackageSource()
-      : { kind: "tarball", path: input.packageTarball };
   const base = {
     name,
     capture: {
@@ -357,9 +345,9 @@ export const buildEnvironment = async (
   if (input.dryRun) {
     const beforePlan = await cancelled(input.signal);
     if (beforePlan !== undefined) return err(beforePlan);
-    const plan = planEnvironmentBundle(source.value, {
+    const plan = await planEnvironmentBundle(source.value, {
       name,
-      packageSource,
+      packageTarball: input.packageTarball,
       served: () => served,
     });
     if (!plan.ok) return plan;
@@ -373,9 +361,13 @@ export const buildEnvironment = async (
     ];
     if (
       plan.value.copies.tarball !== null &&
-      input.packageTarball !== undefined
+      plan.value.packageSource.kind === "tarball"
     ) {
-      const bytes = await packageTarballBytes(input.packageTarball);
+      const bytes = await packageTarballBytes(
+        plan.value.packageSource.path,
+        ENVIRONMENT_BUILD_OPERATION,
+        input.signal,
+      );
       if (!bytes.ok) return bytes;
       files.push({ path: plan.value.copies.tarball, bytes: bytes.value });
     }
@@ -386,7 +378,7 @@ export const buildEnvironment = async (
       directory: input.directory ?? null,
       ...base,
       tool_count: plan.value.toolCount,
-      package_source: packageSourceValue(packageSource),
+      package_source: plan.value.packageSource,
       files,
       next: [],
     });
@@ -412,7 +404,7 @@ export const buildEnvironment = async (
     directory,
     ...base,
     tool_count: exported.value.tool_count,
-    package_source: packageSourceValue(packageSource),
+    package_source: exported.value.package_source,
     files: [...exported.value.files],
     next: [`agent-env run ${shellWord(directory)}`],
   };

@@ -2,7 +2,10 @@ import type { JsonValue } from "./jsonValue.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
 import { ProviderCleanupError } from "./providerCleanupError.js";
 import { childFailureDiagnostics } from "./analysisErrorProjection.js";
-import type { AnalysisError } from "./analysisErrorBase.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "./analysisErrorBase.js";
 import {
   analysisErrorUserMessage,
   composedCallerGuidance,
@@ -65,16 +68,35 @@ export const analysisErrorWithCleanupFailure = (
  * has no cleanup record of its own: it completes once the primary's and the
  * cleanup's records both report release, each read from its owner.
  */
-export const analysisErrorWithCleanupDependencies = (
+export function analysisErrorWithCleanupDependencies<
+  Failure extends AnalysisError,
+>(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation: string,
+  compose: (primary: AnalysisError, cleanup: AnalysisError) => Failure,
+): Failure;
+export function analysisErrorWithCleanupDependencies(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation?: string,
+  compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
+): AnalysisError;
+export function analysisErrorWithCleanupDependencies(
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
-): AnalysisError =>
-  analysisErrorWithCleanupFailure(
-    primary,
-    cleanup,
-    operation,
-  ).bindCleanupDependencies([primary, cleanup]);
+  compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
+): AnalysisError {
+  const failure =
+    compose?.(primary, cleanup) ??
+    analysisErrorWithCleanupFailure(primary, cleanup, operation);
+  // An existing envelope already owns its dependencies. New projections
+  // must follow both source errors without acquiring either owner again.
+  return failure === cleanup || failure === primary
+    ? failure
+    : failure.bindCleanupDependencies([primary, cleanup]);
+}
 
 /**
  * Compose a failure with a close rejection whose completion may be unknown. A
@@ -148,6 +170,7 @@ export const providerCleanupErrorFromCloseRejections = (
     readonly operation: string;
     readonly message: string;
     readonly remediationAction?: string;
+    readonly invocationDiagnostics?: AnalysisErrorOptions["invocationDiagnostics"];
   },
 ): ProviderCleanupError => {
   const owners = rejections.flatMap(({ cleanupOwner }) =>
@@ -169,6 +192,9 @@ export const providerCleanupErrorFromCloseRejections = (
     diagnostics,
     {
       operation: options.operation,
+      ...(options.invocationDiagnostics === undefined
+        ? {}
+        : { invocationDiagnostics: options.invocationDiagnostics }),
       cause: new AggregateError(
         rejections.map(({ cause }) => cause),
         options.message,
@@ -202,6 +228,13 @@ export const withInheritedCleanupOwnership = <Failure extends AnalysisError>(
   owner: AnalysisError,
 ): Failure =>
   owner.cleanupIncomplete ? failure.bindCleanupDependencies([owner]) : failure;
+
+/** Follow completion on the original error while reporting the wrapper's live resource view. */
+export const withProjectedCleanupResources = <Failure extends AnalysisError>(
+  failure: Failure,
+  owner: AnalysisError,
+  projection: Pick<AnalysisError, "cleanupResources">,
+): Failure => failure.bindCleanupDependencies([owner], projection);
 
 /** Delegate both cleanup completion and live resource reporting to `owner`. */
 export const withDelegatedCleanupOwner = <Failure extends AnalysisError>(

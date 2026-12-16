@@ -1,5 +1,7 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
+  succeeded,
   ownMember,
   at,
   requestJson,
@@ -10,11 +12,10 @@ import {
   scalarText,
   segmentsOf,
   type JsonObject,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";
-import { entityTarget, succeeded } from "./environmentStateWriteChecks.js";
+import { entityTarget } from "./environmentStateWriteChecks.js";
 import type { WriteIo } from "./environmentStateWriteEffects.js";
 import {
   pathValuesOf,
@@ -96,9 +97,7 @@ export const itemAction = (
   )
     return undefined;
   const views = facts.itemViews(target);
-  const itemKey = pathParameterKeys(tool.path_template).get(
-    segments.length - 2,
-  )!;
+  const itemKey = pathParameterKeys(segments).get(segments.length - 2)!;
   const showsEntity = (record: StateRecordFacts): boolean => {
     const id = pathValuesOf(tool.path_template, record.path)?.get(itemKey);
     if (id === undefined || record.status === 201) return false;

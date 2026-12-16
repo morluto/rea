@@ -1,6 +1,10 @@
 import type { JsonValue } from "../jsonValue.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import {
+  succeeded,
   ownMember,
   at,
   collectionPathOf,
@@ -13,11 +17,10 @@ import {
   scalarText,
   type JsonObject,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import { queryValues, replayReason } from "./environmentStateVariants.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 
 /** A read a create's observation takes fields from: an item read's respell the response's clocks and add fields, a list read's only add fields. */
 export interface ObservedRead {
@@ -220,9 +223,6 @@ export const projectedRead = (
     );
   });
 };
-
-const succeeded = (record: StateRecordFacts): boolean =>
-  record.status !== null && record.status >= 200 && record.status < 300;
 
 /**
  * The first later read, before the next write, that shows a written entity: an item read of

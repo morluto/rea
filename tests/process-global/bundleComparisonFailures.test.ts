@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import { createCli } from "../../src/cli.js";
+import * as bundleCommands from "../../src/application/EvidenceBundleCommands.js";
 import { compareEvidenceBundlesCommand } from "../../src/application/EvidenceBundleCommands.js";
 import {
   readEvidenceBundle,
@@ -311,6 +312,51 @@ const standaloneBundleArguments = (
       : command === "evidence-export"
         ? [command, path, output]
         : [command, path];
+
+it.each([
+  ["evidence-import", "importEvidenceBundleCommand"],
+  ["evidence-export", "exportEvidenceBundleCommand"],
+  ["compare", "compareEvidenceBundlesCommand"],
+] as const)(
+  "keeps successful %s data even when it describes an error",
+  async (command, operation) => {
+    const value = {
+      error: {
+        code: "target_unavailable",
+        category: "unavailable",
+        message: "The source describes a missing target.",
+        retryable: false,
+        remediation: { action: "Check the original target." },
+      },
+    };
+    const run = vi
+      .spyOn(bundleCommands, operation)
+      .mockResolvedValueOnce({ ok: true, value });
+    const previous = process.exitCode;
+    onTestFinished(() => {
+      run.mockRestore();
+      process.exitCode = previous;
+    });
+    process.exitCode = 0;
+    let stdout = "";
+    await createCli({}).serve(
+      [
+        ...standaloneBundleArguments(command, "source.json", "out.json"),
+        "--json",
+        "--full-output",
+      ],
+      {
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+        exit: () => {},
+      },
+    );
+    expect(run).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ ok: true, data: value });
+  },
+);
 
 it.each([
   "evidence-import",

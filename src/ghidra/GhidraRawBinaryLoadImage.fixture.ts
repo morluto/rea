@@ -1,39 +1,91 @@
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "../../tests/support/sha256.js";
 
 import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImage.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  RawBinaryLoad,
+} from "../domain/binaryTargetTypes.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
+import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
 
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
+export type FixtureRawBinaryArchitecture = "arm" | "arm64" | "x86" | "x86_64";
 
-export const fixtureRawBinaryLoadImage = (): {
+const DEFAULT_ENTRY_POINTS: Record<FixtureRawBinaryArchitecture, string> = {
+  arm: "0x8000000",
+  arm64: "0x40080000",
+  x86: "0x100000",
+  x86_64: "0x100000000",
+};
+/**
+ * An ARM raw-binary target, its snapshot facts and the import Ghidra reports
+ * for it, all derived from `bytes` mapped at the load's base. The default is
+ * a legacy load of an ARM `bx lr` at its entry.
+ */
+export const fixtureRawBinaryLoadImage = (
+  bytes: Buffer = Buffer.from("1eff2fe1", "hex"),
+  rawLoad: RawBinaryLoad = {
+    baseAddress: "0x8000000",
+    entryPoint: "0x8000000",
+    entrySource: { kind: "caller" },
+  },
+): {
+  snapshot: { sha256: string; bytes: number };
+  target: Extract<BinaryTarget, { format: "raw-binary" }>;
+  observation: NativeLoadImageObservation;
+} => buildRawBinaryLoadImageFixture("arm", bytes, rawLoad);
+
+export const fixtureRawBinaryLoadImageForArch = (
+  architecture: FixtureRawBinaryArchitecture,
+  entryPoint = DEFAULT_ENTRY_POINTS[architecture],
+  bytes: Buffer = Buffer.from("1eff2fe1", "hex"),
+): {
+  snapshot: { sha256: string; bytes: number };
+  target: Extract<BinaryTarget, { format: "raw-binary" }>;
+  observation: NativeLoadImageObservation;
+} =>
+  buildRawBinaryLoadImageFixture(
+    architecture,
+    bytes,
+    rawLoadAtEntry(entryPoint),
+  );
+
+const buildRawBinaryLoadImageFixture = (
+  architecture: FixtureRawBinaryArchitecture,
+  bytes: Buffer,
+  rawLoad: RawBinaryLoad,
+): {
   snapshot: { sha256: string; bytes: number };
   target: Extract<BinaryTarget, { format: "raw-binary" }>;
   observation: NativeLoadImageObservation;
 } => {
-  const bytes = Buffer.from("1eff2fe1", "hex");
+  const language = ghidraRawBinaryLanguage(
+    architecture,
+    rawLoad.architectureVariant,
+  );
   const digest = hash(bytes);
+  const last = BigInt(rawLoad.baseAddress) + BigInt(bytes.length) - 1n;
+  const fileName =
+    architecture === "arm" ? "ecu.bin" : `firmware-${architecture}.bin`;
   return {
     snapshot: { sha256: digest, bytes: bytes.length },
     target: {
-      path: "/tmp/ecu.bin",
+      path: `/tmp/${fileName}`,
       sha256: digest,
       kind: "executable",
       format: "raw-binary",
-      architecture: "arm",
-      availableArchitectures: ["arm"],
-      entryPoint: "0x8000000",
-      entryPointSource: "0x08000000",
+      architecture,
+      availableArchitectures: [architecture],
+      rawLoad,
     },
     observation: {
       executable_format: "Raw Binary",
-      language_id: "ARM:LE:32:v7",
-      compiler_spec_id: "default",
+      language_id: language.languageId,
+      compiler_spec_id: language.compilerSpecId,
       image_base: "0x0",
-      default_address_space: "ram",
+      default_address_space: language.defaultAddressSpace,
       source_files: [
         {
-          name: "ecu.bin",
+          name: fileName,
           size: bytes.length,
           original_sha256: digest,
           modified_sha256: digest,
@@ -42,9 +94,9 @@ export const fixtureRawBinaryLoadImage = (): {
       mappings: [
         {
           block: "ram",
-          start: "0x8000000",
-          end: "0x8000003",
-          address_space: "ram",
+          start: rawLoad.baseAddress,
+          end: `0x${last.toString(16)}`,
+          address_space: language.defaultAddressSpace,
           initialized: true,
           loaded: true,
           overlay: false,
@@ -58,7 +110,7 @@ export const fixtureRawBinaryLoadImage = (): {
         },
       ],
       relocations: [],
-      entry_points: ["0x8000000"],
+      entry_points: [rawLoad.entryPoint],
       entry_context: [],
     },
   };

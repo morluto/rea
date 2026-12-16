@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
@@ -20,10 +21,11 @@ const shell = () =>
           register: (_module, { cli }) => {
             registerCliCommand(cli, "fixture", {
               options: z.object({ value: z.string().optional() }),
-              run: ({ options }) => ({
-                selected: options.value,
-                "--mcp": "preserved",
-              }),
+              run: ({ options }) =>
+                new CliOutcome({
+                  selected: options.value,
+                  "--mcp": "preserved",
+                }),
             });
           },
         },
@@ -117,10 +119,9 @@ it.for([false, true])(
           tokenLimit: undefined,
           tokenOffset: undefined,
         },
+        false,
       );
-    expect(Number(render(true))).toBe(
-      estimateTokenCount(render(false).trimEnd()),
-    );
+    expect(Number(render(true))).toBe(estimateTokenCount(render(false)));
   },
 );
 
@@ -154,7 +155,11 @@ cliTest(
           "--mcp",
           ...declarations,
           "--token-limit",
-          "22",
+          String(
+            estimateTokenCount(
+              'code: MCP_MODE_REMOVED\nmessage: "Per-command [REDACTED]',
+            ),
+          ),
         ],
       });
     const control = await run([]);
@@ -210,6 +215,7 @@ it.for([false, true])(
         tokenLimit: 5,
         tokenOffset: 1000,
       },
+      false,
     );
     expect(output).toMatch(/\[truncated: showing tokens (\d+)–\1 of \1\]/u);
     expect(output).not.toContain("nextOffset");

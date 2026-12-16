@@ -97,12 +97,13 @@ const TOOL_DESCRIPTION_LIMIT = 4096;
 export const ADVERTISED_DESCRIPTION_MAX_CHARACTERS = 1024;
 /** llama.cpp grammars fail at length and item bounds of this value or more. */
 export const ADVERTISED_BOUND_LIMIT = 1999;
-// Moonshot's function-calling API rejects requests while any single tool
-// parameters schema exceeds its literal serialized size cap. Community
-// measurements bound the cap between ~13.7 KB (accepted) and ~15 KB
-// (rejected); 13 KiB leaves margin under the lower bound. See
-// https://github.com/morluto/rea/issues/1484 for the measured evidence.
-export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 13 * 1024;
+// The smallest per-tool input schema size a client acts on. Codex compacts
+// any MCP input schema above 5,000 serialized bytes
+// (DEFAULT_COMPACT_TOOL_SCHEMA_BYTES in codex-rs/tools/src/json_schema/
+// compaction.rs), dropping descriptions and nested structure first. Moonshot
+// rejects a request above a larger cap, measured between ~13.7 KB and ~15 KB
+// (https://github.com/morluto/rea/issues/1484), so this budget satisfies both.
+export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 5_000;
 
 // ---- Portable regex grammar -------------------------------------------------
 //
@@ -367,7 +368,10 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaArrays.has(key) && Array.isArray(value)) {
+    } else if (
+      Array.isArray(value) &&
+      (schemaArrays.has(key) || schemaChildren.has(key))
+    ) {
       for (let index = 0; index < value.length; index++)
         if (
           visitSchemas(
@@ -379,31 +383,17 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaChildren.has(key)) {
-      if (Array.isArray(value)) {
-        for (let index = 0; index < value.length; index++)
-          if (
-            visitSchemas(
-              value[index],
-              trackPaths ? `${path}.${key}[${String(index)}]` : "",
-              visit,
-              key,
-              trackPaths,
-            )
-          )
-            return true;
-      } else if (
-        visitSchemas(
-          value,
-          trackPaths ? `${path}.${key}` : "",
-          visit,
-          key,
-          trackPaths,
-        )
-      ) {
-        return true;
-      }
-    }
+    } else if (
+      schemaChildren.has(key) &&
+      visitSchemas(
+        value,
+        trackPaths ? `${path}.${key}` : "",
+        visit,
+        key,
+        trackPaths,
+      )
+    )
+      return true;
   }
   return false;
 };

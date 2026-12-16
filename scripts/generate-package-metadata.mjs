@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureGeneratedFile } from "./lib/generated-file.mjs";
+import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const { parseAuthoredSkillManifest } = await importVerifierSource(
@@ -10,10 +10,7 @@ const { parseAuthoredSkillManifest } = await importVerifierSource(
   import.meta.url,
 );
 
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown package metadata option: ${argument}`);
+const check = checkOnly("package metadata");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(
@@ -48,6 +45,9 @@ export const PACKAGE_METADATA = {
   serverSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/server"))},
   clientSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/client"))},
   coreSdkVersion: ${JSON.stringify(versionOf("@modelcontextprotocol/core"))},
+  evmoleVersion: ${JSON.stringify(versionOf("evmole"))},
+  jsoncParserVersion: ${JSON.stringify(versionOf("jsonc-parser"))},
+  losslessJsonVersion: ${JSON.stringify(versionOf("lossless-json"))},
   skillVersion: ${JSON.stringify(skillVersion)},
 } as const;
 `;
@@ -55,6 +55,6 @@ const outputPath = join(root, "src/generatedPackageMetadata.ts");
 await ensureGeneratedFile({
   path: outputPath,
   source,
-  check: arguments_.has("--check"),
+  check,
   generateCommand: "npm run metadata:generate",
 });

@@ -1,15 +1,19 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
+  succeeded,
   isObject,
   normalizedPath,
   replaceAt,
   type JsonObject,
-  type StateRecordFacts,
 } from "./environmentStateRules.js";
-import { isUuid, readClock } from "./environmentStateWriteValues.js";
+import {
+  isUuid,
+  readClock,
+} from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
 /** Fewest repeats, across the capture, that show a member minted on every response rather than changed once. */
@@ -17,9 +21,6 @@ const MINIMUM_REPEATS = 2;
 
 /** The paths whose repeated reads showed each member minted anew, so only views of those paths leave it out. */
 export type MintedMembers = ReadonlyMap<string, ReadonlySet<string>>;
-
-const succeeded = (record: StateRecordFacts): boolean =>
-  record.status !== null && record.status >= 200 && record.status < 300;
 
 /** A body's top-level members whose value looks minted: a UUID or a clock reading. */
 const mintedValues = (

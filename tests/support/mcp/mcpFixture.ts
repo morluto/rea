@@ -3,15 +3,43 @@ import {
   InMemoryTransport,
   type ClientOptions,
 } from "@modelcontextprotocol/client";
-import type { McpServer } from "@modelcontextprotocol/server";
-import { test as base } from "vitest";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { expect, test as base } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  applyCompleteEvidenceByDefault,
+  type TestDelivery,
+} from "../completeEvidenceByDefault.js";
 
 /** Client identity used during an in-memory MCP negotiation. */
 export interface McpClientIdentity {
   readonly name: string;
   readonly version: string;
 }
+
+/** Create a schema-validating client while leaving connection and teardown to the test. */
+export const createSchemaClient = (name: string) =>
+  new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+
+/** Connect an SDK client while leaving teardown with the caller, including a partial handshake. */
+export const connectFixtureClient = async (
+  server: McpServer,
+  identity: McpClientIdentity,
+  resources: Array<{ close(): Promise<void> }>,
+): Promise<Client> => {
+  const client = new Client(identity, {
+    jsonSchemaValidator: createMcpSchemaValidation(),
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(client, server);
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+};
 
 /** Registry for production MCP servers and SDK clients owned by one test. */
 export interface TestMcp {
@@ -20,6 +48,7 @@ export interface TestMcp {
     server: McpServer,
     identity?: McpClientIdentity,
     jsonSchemaValidator?: NonNullable<ClientOptions["jsonSchemaValidator"]>,
+    delivery?: TestDelivery,
   ): Promise<Client>;
   close(): Promise<void>;
 }
@@ -83,6 +112,7 @@ export const createTestMcp = (): TestMcp => {
       server,
       identity = DEFAULT_CLIENT_IDENTITY,
       jsonSchemaValidator,
+      delivery = "completeEvidenceByDefault",
     ) => {
       if (closed) return Promise.reject(registryClosed());
       // Compile shared schema references once per connection instead of
@@ -93,7 +123,10 @@ export const createTestMcp = (): TestMcp => {
         validation = createMcpSchemaValidation();
         jsonSchemaValidator = validation;
       }
-      const client = new Client(identity, { jsonSchemaValidator });
+      const client = applyCompleteEvidenceByDefault(
+        new Client(identity, { jsonSchemaValidator }),
+        delivery,
+      );
       const [clientTransport, serverTransport] =
         InMemoryTransport.createLinkedPair();
       const connection: McpConnectionOwner = {
@@ -172,3 +205,24 @@ export const mcpTest = base.extend<{ mcp: TestMcp }>({
     }
   },
 });
+
+export const successfulTool = async (
+  client: Client,
+  name: string,
+  arguments_: Record<string, unknown> = {},
+  failureDetails: "content" | "reply" = "content",
+): Promise<CallToolResult> => {
+  const reply = await client.callTool({ name, arguments: arguments_ });
+  const message =
+    failureDetails === "reply"
+      ? JSON.stringify(reply)
+      : `${name}: ${JSON.stringify(reply.content)}`;
+  expect(reply.isError, message).not.toBe(true);
+  return reply;
+};
+
+export const callStructured = async (
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+) => (await successfulTool(client, name, args, "reply")).structuredContent;

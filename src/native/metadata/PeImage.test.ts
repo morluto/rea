@@ -3,17 +3,24 @@ import {
   readPeImage,
   readPeImageFromReader,
 } from "../../domain/native/peImage.js";
-import { pe } from "../../domain/binaryTarget.fixture.js";
+import {
+  dosMzWithHeaderPadding,
+  pe,
+} from "../../domain/binaryTarget.fixture.js";
 import { parseMzHeaderEvidence } from "../../domain/dosMz.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
-import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
 import {
-  goByteSource,
+  readBinaryContainer,
+  readBinaryContainerCooperative,
+  readBinaryContainerFromReader,
+} from "../../domain/native/readBinaryContainer.js";
+import {
   readGoFixture,
   GO_MODULE_TEXT,
   createGoBinaryFixture,
   setGoPeVirtualSize,
 } from "../../../tests/fixtures/go/image.js";
+import { bufferByteSource } from "../../domain/byteSource.js";
 
 for (const bits of [32, 64] as const) {
   it.each([
@@ -28,8 +35,8 @@ for (const bits of [32, 64] as const) {
       if (declarations.ok) throw new Error("Expected invalid MZ declarations");
       expect(() => readPeImage(bytes)).toThrow(
         expect.objectContaining({
-          kind: "malformed",
-          message: declarations.error,
+          kind: "unrecognized",
+          message: "Missing DOS MZ signature",
         }),
       );
     },
@@ -55,14 +62,7 @@ it("classifies a confirmed overlapping PE as an unsupported layout", () => {
 });
 
 it("reports complete DOS MZ images as outside the PE reader", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
+  const bytes = dosMzWithHeaderPadding();
   expect(() => readPeImage(bytes)).toThrow(
     "DOS MZ images are outside the supported ELF, PE and thin Mach-O formats",
   );
@@ -90,7 +90,7 @@ it.each([32, 64] as const)(
       setGoPeVirtualSize(fixture.bytes, 0);
 
       const container = await readPeImageFromReader(
-        goByteSource(fixture.bytes),
+        bufferByteSource(fixture.bytes, 4096),
       );
       expect(container.sections[0]).toMatchObject({
         name: ".data",
@@ -279,5 +279,188 @@ it.each([0x014c, 0x8664])(
     expect(streamed).toEqual(readPeImage(image));
     expect(streamed.sections).toEqual([]);
     expect(reads.every((length) => length > 0)).toBe(true);
+  },
+);
+
+/** PE32 header-only image with SizeOfHeaders covering its headers. */
+const headerOnlyPe = (): Buffer => {
+  const bytes = pe(0x014c);
+  bytes.writeUInt32LE(512, 64 + 24 + 60);
+  return bytes;
+};
+const anomalyCodes = (bytes: Buffer) =>
+  readPeImage(bytes).pe_header_anomalies.map(({ code }) => code);
+
+it("reads consistent headers without header anomalies", () => {
+  expect(readPeImage(headerOnlyPe())).toMatchObject({
+    pe_size_of_headers: 512,
+    pe_header_anomalies: [],
+  });
+});
+
+it.each([0, 96, 144])(
+  "reads fixed fields and directories at their offsets when SizeOfOptionalHeader is %i",
+  async (optionalSize) => {
+    // corkami mini.exe (0) and ddsect.exe (144): the loader reads the
+    // optional header at fixed offsets; the size only locates sections.
+    const bytes = headerOnlyPe();
+    bytes.writeUInt32LE(0x3000, 64 + 24 + 96 + 8);
+    bytes.writeUInt32LE(0x28, 64 + 24 + 96 + 12);
+    bytes.writeUInt16LE(optionalSize, 64 + 20);
+    const image = readPeImage(bytes);
+    expect(image.pe_data_directories[1]).toEqual({
+      address: 0x3000,
+      size: 0x28,
+      offset: 104,
+    });
+    expect(image.pe_header_anomalies).toEqual([
+      {
+        code: "optional_header_size_below_fields",
+        message: expect.stringContaining(
+          `SizeOfOptionalHeader ${String(optionalSize)}`,
+        ),
+      },
+    ]);
+    await expect(
+      readPeImageFromReader({
+        size: bytes.length,
+        prefix: bytes.subarray(0, 64),
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      }),
+    ).resolves.toEqual(image);
+  },
+);
+
+it("reads only the 16 directories the loader reads when NumberOfRvaAndSizes is larger", () => {
+  // corkami maxvals.exe declares 0xffffffff.
+  const bytes = headerOnlyPe();
+  bytes.writeUInt32LE(0xffffffff, 64 + 24 + 92);
+  const image = readPeImage(bytes);
+  expect(image.pe_data_directories).toHaveLength(16);
+  expect(anomalyCodes(bytes)).toEqual(["directory_count_above_maximum"]);
+});
+
+it.each([
+  ["before the section table end", 44],
+  ["past the file end", 0x10000],
+])("records SizeOfHeaders %s instead of refusing", (_, sizeOfHeaders) => {
+  // corkami foldedhdr.exe (44) and maxsec_lowaligW7.exe layouts.
+  const bytes = headerOnlyPe();
+  bytes.writeUInt32LE(sizeOfHeaders, 64 + 24 + 60);
+  expect(readPeImage(bytes)).toMatchObject({
+    pe_size_of_headers: sizeOfHeaders,
+    pe_header_mapping: { size: Math.min(sizeOfHeaders, bytes.length) },
+  });
+  expect(anomalyCodes(bytes)).toEqual(["size_of_headers_inconsistent"]);
+});
+
+it("refuses mapped section bytes past the file but admits them for header-only readers", () => {
+  const bytes = headerOnlyPe();
+  bytes.writeUInt16LE(1, 64 + 6);
+  const section = 64 + 24 + 224;
+  bytes.writeUInt32LE(0x1000, section + 8);
+  bytes.writeUInt32LE(0x1000, section + 12);
+  bytes.writeUInt32LE(0x1000, section + 16);
+  bytes.writeUInt32LE(bytes.length, section + 20);
+  expect(() => readPeImage(bytes)).toThrow(
+    expect.objectContaining({ kind: "truncated" }),
+  );
+  expect(readPeImage(bytes, "headers")).toMatchObject({
+    mappings: [],
+    sections: [{ raw_size: 0x1000, file_backed: false }],
+  });
+});
+
+it("keeps an unrecognized Windows signature malformed when the DOS module is invalid", () => {
+  // pe() declares no DOS pages, so the bytes are neither a DOS module nor a
+  // PE image once e_lfanew points at "PX".
+  const bytes = headerOnlyPe();
+  bytes.write("PX\0\0", 64, "latin1");
+  expect(() => readPeImage(bytes)).toThrow(
+    expect.objectContaining({ kind: "malformed" }),
+  );
+});
+
+it.each([
+  { bits: 32, table: "optional header", maximum: 240, sectionCount: 1 },
+  { bits: 64, table: "optional header", maximum: 240, sectionCount: 1 },
+  { bits: 32, table: "section table", maximum: 280, sectionCount: 7 },
+  { bits: 64, table: "section table", maximum: 280, sectionCount: 7 },
+] as const)(
+  "PE structure budget admits exactly $maximum bytes of PE$bits $table before reading",
+  async ({ bits, maximum, sectionCount }) => {
+    const { bytes } = createGoBinaryFixture({ format: "pe", bits });
+    if (sectionCount === 7) {
+      const peOffset = bytes.readUInt32LE(60);
+      const sectionOffset = peOffset + 24 + bytes.readUInt16LE(peOffset + 20);
+      bytes.writeUInt16LE(sectionCount, peOffset + 6);
+      bytes.fill(0, sectionOffset, sectionOffset + 280);
+    }
+    const unbounded = readPeImage(bytes);
+    expect(unbounded).toMatchObject({ format: "pe", bits });
+    expect(unbounded.sections).toHaveLength(sectionCount);
+    const reads: number[] = [];
+    const source = {
+      size: bytes.length,
+      prefix: bytes.subarray(0, 64),
+      readRange: async (offset: number, length: number) => {
+        reads.push(length);
+        return bytes.subarray(offset, offset + length);
+      },
+    };
+    expect(readPeImage(bytes, "mapped", maximum)).toEqual(unbounded);
+    await expect(
+      readPeImageFromReader(source, "mapped", maximum),
+    ).resolves.toEqual(unbounded);
+    const refusal = expect.objectContaining({
+      boundary: "structure",
+      maximum_bytes: maximum - 1,
+      unit: "bytes",
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: expect.objectContaining({
+          name: "max_structure_bytes",
+          maximum: maximum - 1,
+        }),
+      }),
+    });
+    expect(() => readPeImage(bytes, "mapped", maximum - 1)).toThrow(refusal);
+    reads.length = 0;
+    await expect(
+      readPeImageFromReader(source, "mapped", maximum - 1),
+    ).rejects.toThrow(refusal);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((length) => length <= maximum - 1)).toBe(true);
+    await expect(readPeImageFromReader(source)).resolves.toEqual(unbounded);
+  },
+);
+
+it.each(["buffer", "cooperative", "streamed"] as const)(
+  "PE structure budget reaches the PE reader through the %s container path",
+  async (mode) => {
+    const { bytes } = createGoBinaryFixture({ format: "pe" });
+    const read = () => {
+      if (mode === "buffer")
+        return readBinaryContainer(bytes, "inspect_il2cpp_metadata", 64);
+      if (mode === "cooperative")
+        return readBinaryContainerCooperative(
+          bytes,
+          "inspect_il2cpp_metadata",
+          () => Promise.resolve(),
+          64,
+        );
+      return readBinaryContainerFromReader(
+        bufferByteSource(bytes, 64),
+        "inspect_il2cpp_metadata",
+        () => Promise.resolve(),
+        64,
+      );
+    };
+    await expect(Promise.resolve().then(read)).rejects.toMatchObject({
+      boundary: "structure",
+      maximum_bytes: 64,
+      failure: { limit: { name: "max_structure_bytes", maximum: 64 } },
+    });
   },
 );

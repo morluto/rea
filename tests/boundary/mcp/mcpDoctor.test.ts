@@ -176,8 +176,11 @@ const assertStatusCatalogIdentity = async (
     createBinarySession: () => session,
   });
   expect(status).toMatchObject({
-    server_identity: {
-      catalog: { counts: identity.counts, digests: identity.digests },
+    ok: true,
+    value: {
+      server_identity: {
+        catalog: { counts: identity.counts, digests: identity.digests },
+      },
     },
   });
 };

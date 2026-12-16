@@ -110,6 +110,35 @@ describe("runSolveHelper", () => {
     expect(retained).toHaveLength(0);
   });
 
+  it("keeps a finished solve's outcome when its trajectory totals fall outside the report's types", async () => {
+    // Python counts a boolean as an int; the report's strict schema refuses
+    // it, a negative total and an unsafe integer, which used to discard the
+    // whole report.
+    for (const totals of [
+      { turns: true, usd: -0.5 },
+      { turns: -1, usd: 0.1 },
+      { turns: 2 ** 53, usd: 0.1 },
+    ]) {
+      const runner = await fakeAgentEnvSolves([{ ...SOLVE, ...totals }]);
+      const retained: SolveCleanupOwner[] = [];
+
+      const report = await runSolveHelper({
+        ...(await options(runner.environment)),
+        signal: new AbortController().signal,
+        retainCleanup: (owner) => retained.push(owner),
+      });
+
+      expect(report).toMatchObject({
+        outcome: "passed",
+        turns: null,
+        usd: totals.usd < 0 ? null : totals.usd,
+        error: null,
+        cleanup: { unknown: false, sandboxes: [] },
+      });
+      expect(retained).toHaveLength(0);
+    }
+  });
+
   it("keeps a helper whose cleanup failed, so closing can retry it, and reports what is left", async () => {
     const runner = await fakeAgentEnvSolves([SOLVE]);
     const retained: SolveCleanupOwner[] = [];

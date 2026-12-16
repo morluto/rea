@@ -29,24 +29,13 @@ import {
   trailingBytesKernelConfigFixture,
   truncatedKernelConfigFixture,
 } from "./KernelBuildConfig.fixture.js";
-import type { NativeByteSource } from "../../domain/native/nativeSectionDirectory.js";
 import {
   KernelBuildConfigBudgetFailure,
   parseKernelBuildConfigFromHandle,
 } from "./KernelBuildConfig.js";
+import { bufferByteSource } from "../../domain/byteSource.js";
 
 const artifactPath = "/artifacts/vmlinux";
-
-const bufferSource = (bytes: Buffer): NativeByteSource => ({
-  size: bytes.length,
-  prefix: bytes,
-  readRange: (offset, length) =>
-    Promise.resolve(
-      offset < 0 || length <= 0 || offset >= bytes.length
-        ? Buffer.alloc(0)
-        : bytes.subarray(offset, Math.min(bytes.length, offset + length)),
-    ),
-});
 
 const parse = async (
   bytes: Buffer,
@@ -54,7 +43,7 @@ const parse = async (
 ) =>
   kernelBuildConfigSchema.parse(
     await parseKernelBuildConfigFromHandle(
-      bufferSource(bytes),
+      bufferByteSource(bytes),
       { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
       inspectKernelBuildConfigInputSchema.parse({
         path: artifactPath,
@@ -265,20 +254,18 @@ it("reads the full little-endian gzip extra field before the config", async () =
 
 it("checks the optional gzip header CRC before accepting a member", async () => {
   const plain = Buffer.from(SAMPLE_KERNEL_CONFIG, "latin1");
-  const frame = (member: Buffer): Buffer =>
-    Buffer.concat([Buffer.from("IKCFG_ST"), member, Buffer.from("IKCFG_ED")]);
-  expect((await parse(frame(headerCrcGzipMember(plain)))).config).toMatchObject(
-    {
-      status: "present",
-      option_count: 9,
-    },
-  );
+  expect(
+    (await parse(framed(headerCrcGzipMember(plain)))).config,
+  ).toMatchObject({
+    status: "present",
+    option_count: 9,
+  });
   const good = headerCrcGzipMember(plain);
   const damaged = headerCrcGzipMember(
     plain,
     (good.readUInt16LE(17) ^ 0xffff) & 0xffff,
   );
-  expect((await parse(frame(damaged))).config.status).not.toBe("present");
+  expect((await parse(framed(damaged))).config.status).not.toBe("present");
   const payload = await parse(
     bzImageFixture(
       headerCrcGzipMember(
@@ -301,11 +288,7 @@ it("reports a framed member that does not decode as malformed, not absent", asyn
   damaged[10] = 0x07;
   const cutOff = member.subarray(0, member.length - 20);
   for (const body of [damaged, cutOff]) {
-    const bytes = Buffer.concat([
-      Buffer.from("IKCFG_ST"),
-      body,
-      Buffer.from("IKCFG_ED"),
-    ]);
+    const bytes = framed(body);
     const report = await parse(bytes);
     expect(report.config).toMatchObject({
       status: "malformed",
@@ -525,7 +508,8 @@ it("rejects a short positional read of an admitted banner range", async () => {
       input,
     ),
   ).rejects.toMatchObject({
-    reason: "format",
+    reason: "integrity",
+    integrityCheck: "read-coverage",
     message: "Kernel image ended before the admitted file range.",
   });
 });
@@ -738,7 +722,7 @@ it("yields to the event loop while decoding and validating one long value", asyn
   } as unknown as AbortSignal;
   try {
     const report = await parseKernelBuildConfigFromHandle(
-      bufferSource(bytes),
+      bufferByteSource(bytes),
       artifact,
       input,
       signal,
@@ -809,7 +793,7 @@ it("yields to the event loop while marker searches find nothing", async () => {
   } as unknown as AbortSignal;
   try {
     const report = await parseKernelBuildConfigFromHandle(
-      bufferSource(bytes),
+      bufferByteSource(bytes),
       artifact,
       input,
       signal,

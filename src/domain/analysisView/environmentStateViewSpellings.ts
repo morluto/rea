@@ -5,7 +5,10 @@ import {
   same,
   type JsonObject,
 } from "./environmentStateRules.js";
-import { readClock, type ClockFormat } from "./environmentStateWriteValues.js";
+import {
+  readClock,
+  type ClockFormat,
+} from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
 /** Retain the bytes a view's learned members keep, as the gate's budget counts them. */

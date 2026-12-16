@@ -1,4 +1,7 @@
+import { addAbortListener } from "node:events";
+import type { Result } from "../domain/result.js";
 import { Deadline } from "../domain/deadline.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 
 /** Result of an abort-aware interval wait. */
 export type AbortableWaitResult = "elapsed" | "aborted";
@@ -9,10 +12,14 @@ export const waitForAbortableDelay = (
   signal?: AbortSignal,
 ): Promise<AbortableWaitResult> => {
   if (signal?.aborted === true) return Promise.resolve("aborted");
+  // Node converts overflow to 1 ms. NaN also prevents a polling target
+  // from ever comparing as elapsed, repeatedly waking until startup expires.
+  if (Number.isNaN(milliseconds) || milliseconds > MAX_NODE_TIMER_DELAY_MS)
+    return Promise.reject(new RangeError("Invalid provider delay"));
   return new Promise((resolve) => {
     const settle = (result: AbortableWaitResult): void => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
       resolve(result);
     };
     const onAbort = (): void => settle("aborted");
@@ -20,7 +27,8 @@ export const waitForAbortableDelay = (
       () => settle("elapsed"),
       Math.max(0, milliseconds),
     );
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
   });
 };
 
@@ -43,9 +51,10 @@ export class ProviderStartupDeadline {
   readonly #controller = new AbortController();
   readonly #budget: Deadline;
   readonly #externalSignal: AbortSignal | undefined;
-  readonly #onExternalAbort: () => void;
+  readonly #externalListener: Disposable | undefined;
   #timer: NodeJS.Timeout | undefined;
   #interruption: "cancelled" | "timeout" | undefined;
+  #timeoutElapsedMs: number | undefined;
 
   constructor(
     readonly timeoutMs: number,
@@ -56,23 +65,21 @@ export class ProviderStartupDeadline {
       throw new RangeError("Provider startup timeout must be positive");
     this.#budget = Deadline.after(timeoutMs, options);
     this.#externalSignal = signal;
-    this.#onExternalAbort = () => {
+    const onExternalAbort = () => {
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#interruption = "cancelled";
       this.#abort(signal?.reason);
     };
     if (signal?.aborted === true) {
-      this.#onExternalAbort();
+      onExternalAbort();
       return;
     }
-    signal?.addEventListener("abort", this.#onExternalAbort, { once: true });
+    if (signal !== undefined)
+      this.#externalListener = addAbortListener(signal, onExternalAbort);
     this.#armDeadlineTimer(timeoutMs);
   }
 
@@ -83,9 +90,17 @@ export class ProviderStartupDeadline {
 
   /** First control path that interrupted startup, if any. */
   get interruption(): "cancelled" | "timeout" | undefined {
-    return (
-      this.#interruption ?? (this.#budget.expired() ? "timeout" : undefined)
-    );
+    if (this.#interruption !== undefined) return this.#interruption;
+    if (!this.#budget.expired()) return undefined;
+    this.#timeoutElapsedMs ??= this.#budget.elapsedMs();
+    return "timeout";
+  }
+
+  /** Elapsed startup time at the first recorded observation of expiry. */
+  get timeoutElapsedMs(): number | undefined {
+    return this.interruption === "timeout"
+      ? (this.#timeoutElapsedMs ??= this.#budget.elapsedMs())
+      : undefined;
   }
 
   /** Milliseconds still available to the next startup phase. */
@@ -125,6 +140,16 @@ export class ProviderStartupDeadline {
     return poll();
   }
 
+  /** Settle readiness under this deadline while leaving failed startup primary. */
+  async finishStartup<Value, Failure>(
+    start: () => Promise<Result<Value, Failure>>,
+    interrupt: () => Promise<Result<never, Failure>>,
+  ): Promise<Result<Value, Failure>> {
+    const outcome = await start();
+    if (!outcome.ok) return outcome;
+    return this.interruption === undefined ? outcome : interrupt();
+  }
+
   /**
    * Begin finalizing a failed or interrupted startup. The finalize budget
    * starts now and only the caller's signal interrupts it, so work that
@@ -141,12 +166,20 @@ export class ProviderStartupDeadline {
   /** Release the deadline timer and external abort listener. */
   dispose(): void {
     this.#clearTimer();
-    this.#externalSignal?.removeEventListener("abort", this.#onExternalAbort);
+    this.#externalListener?.[Symbol.dispose]();
+  }
+
+  #expire(): void {
+    this.#interruption = "timeout";
+    this.#timeoutElapsedMs ??= this.#budget.elapsedMs();
+    this.#abort(
+      new DOMException("Provider startup deadline elapsed", "TimeoutError"),
+    );
   }
 
   #abort(reason: unknown): void {
     this.#clearTimer();
-    this.#externalSignal?.removeEventListener("abort", this.#onExternalAbort);
+    this.#externalListener?.[Symbol.dispose]();
     this.#controller.abort(reason);
   }
 
@@ -166,10 +199,7 @@ export class ProviderStartupDeadline {
       this.#timer = undefined;
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#armDeadlineTimer(this.remainingMs());

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -19,15 +20,10 @@ export class NativeUiInterruptionControl {
   readonly signal: AbortSignal;
   #controller = new AbortController();
   #interruption: Interruption | undefined;
-  #caller: AbortSignal | undefined;
+  #callerListener: ReturnType<typeof addAbortListener> | undefined;
+  #deadlineListener: ReturnType<typeof addAbortListener> | undefined;
   #deadline: AbortSignal;
   #deadlineMs: number;
-  #onCallerAbort = (): void => {
-    this.#interrupt("caller", this.#caller?.reason);
-  };
-  #onDeadlineAbort = (): void => {
-    this.#interrupt("deadline", this.#deadline.reason);
-  };
 
   /** Selected `native_ui_deadline_ms`, including the omitted default. */
   get deadlineMs(): number {
@@ -39,7 +35,6 @@ export class NativeUiInterruptionControl {
     deadline: AbortSignal,
     deadlineMs = DEFAULT_NATIVE_UI_DEADLINE_MS,
   ) {
-    this.#caller = caller;
     this.#deadline = deadline;
     this.#deadlineMs = deadlineMs;
     this.signal = this.#controller.signal;
@@ -48,9 +43,12 @@ export class NativeUiInterruptionControl {
     if (caller?.aborted) this.#interrupt("caller", caller.reason);
     else if (deadline.aborted) this.#interrupt("deadline", deadline.reason);
     else {
-      caller?.addEventListener("abort", this.#onCallerAbort, { once: true });
-      deadline.addEventListener("abort", this.#onDeadlineAbort, {
-        once: true,
+      if (caller !== undefined)
+        this.#callerListener = addAbortListener(caller, () => {
+          this.#interrupt("caller", caller.reason);
+        });
+      this.#deadlineListener = addAbortListener(deadline, () => {
+        this.#interrupt("deadline", deadline.reason);
       });
     }
   }
@@ -105,8 +103,8 @@ export class NativeUiInterruptionControl {
   }
 
   dispose(): void {
-    this.#caller?.removeEventListener("abort", this.#onCallerAbort);
-    this.#deadline.removeEventListener("abort", this.#onDeadlineAbort);
+    this.#callerListener?.[Symbol.dispose]();
+    this.#deadlineListener?.[Symbol.dispose]();
   }
 
   /** Record the first interruption; a later one leaves it primary. */

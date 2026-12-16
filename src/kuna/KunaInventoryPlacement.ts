@@ -1,14 +1,15 @@
 import { isMachoZeroFillSection } from "../domain/apple/machoSectionHeader.js";
-import { MAX_LOAD_COMMAND_BYTES } from "../domain/apple/machoLoadCommandReader.js";
 import {
+  MAX_LOAD_COMMAND_BYTES,
+  readBoundedMachoLoadCommandTableHeader,
   readMachoHeaderDeclarations,
-  readMachoLoadCommandTableHeader,
 } from "../domain/apple/machoLoadCommands.js";
 import { decodeMachoFixedName } from "../domain/apple/appleMachoNames.js";
 import { parseFailureFromCause } from "../domain/parseFailure.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import type { KunaInputPrefix } from "./KunaCommand.js";
 import type { KunaInventoryFunction } from "./KunaProjectFiles.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 // Section types and attributes from <mach-o/loader.h>.
 const SECTION_TYPE = 0xff;
@@ -128,14 +129,10 @@ export const readKunaMachoLayout = async (head: {
   readonly prefix: Buffer;
 }): Promise<KunaInventoryLayout> => {
   const { bytes, prefix } = head;
-  const declared = readMachoLoadCommandTableHeader(prefix, bytes);
-  if (!declared.ok) return unavailable(declared.error);
+  const declared = readBoundedMachoLoadCommandTableHeader(prefix, bytes);
+  if (!declared.ok) return unavailable(declared.error.message);
   if (declared.value === null) return unavailable("it has no Mach-O header");
   const { headerSize, commandBytes } = declared.value;
-  if (commandBytes > MAX_LOAD_COMMAND_BYTES)
-    return unavailable(
-      `its load commands occupy ${String(commandBytes)} bytes, above the ${String(MAX_LOAD_COMMAND_BYTES)}-byte load-command limit`,
-    );
   let commands: Awaited<ReturnType<typeof readMachoCommandNames>>["commands"];
   try {
     ({ commands } = await readMachoCommandNames(
@@ -143,6 +140,8 @@ export const readKunaMachoLayout = async (head: {
       bytes,
       MAX_LOAD_COMMAND_BYTES,
       MAX_LAYOUT_RECORDS,
+      undefined,
+      declared.value,
     ));
   } catch (cause: unknown) {
     const failure = parseFailureFromCause(cause);
@@ -205,17 +204,12 @@ const regionAt = (
   regions: readonly PlacedRegion[],
   address: bigint,
 ): PlacedRegion | undefined => {
-  let low = 0;
-  let high = regions.length - 1;
-  let found: PlacedRegion | undefined;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const region = regions[middle]!;
-    if (region.start <= address) {
-      found = region;
-      low = middle + 1;
-    } else high = middle - 1;
-  }
+  const index =
+    partitionPoint(
+      regions.length,
+      (middle) => regions[middle]!.start <= address,
+    ) - 1;
+  const found = index < 0 ? undefined : regions[index];
   return found !== undefined && address < found.end ? found : undefined;
 };
 

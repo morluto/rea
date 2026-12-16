@@ -108,8 +108,9 @@ export const classifyLaunchFailure = (
     ...(failure.syscall === undefined ? {} : { syscall: failure.syscall }),
     ...(command === undefined ? {} : { command }),
   };
-  const details: AnalysisErrorOptions = {
-    ...context.details,
+  const { limit: _ignoredLimit, ...contextDetails } = context.details ?? {};
+  const details: Omit<AnalysisErrorOptions, "limit"> = {
+    ...contextDetails,
     diagnostics: {
       ...context.details?.diagnostics,
       ...launchFacts,
@@ -253,8 +254,6 @@ export interface ProviderOutcomeContext {
   readonly resourceSignal?: (signal: "SIGXCPU" | "SIGXFSZ") => {
     readonly limits: ReportedLimits;
     readonly recovery: ResourceConstraintRecovery;
-    /** The per-call control that raises this allowance, when the caller selects it. */
-    readonly limit?: AnalysisLimit;
     /** Provider facts appended to the shared report, such as the selected allowance. */
     readonly detail?: string;
   };
@@ -294,8 +293,9 @@ export const classifyProviderOutcome = (
   context: ProviderOutcomeContext,
 ): AnalysisError => {
   const { operation } = context;
-  const details: AnalysisErrorOptions = {
-    ...context.details,
+  const { limit: _ignoredLimit, ...contextDetails } = context.details ?? {};
+  const details: Omit<AnalysisErrorOptions, "limit"> = {
+    ...contextDetails,
     cause: outcome.cause,
     ...(outcome.output === undefined
       ? {}
@@ -333,10 +333,14 @@ export const classifyProviderOutcome = (
         context.outputLimit.limits,
         {
           ...details,
-          ...context.outputLimit.recovery,
-          ...(context.outputLimit.limit === undefined
-            ? {}
-            : { limit: context.outputLimit.limit }),
+          ...(context.outputLimit.limit !== undefined
+            ? {
+                limit: context.outputLimit.limit,
+                ...(context.outputLimit.recovery.retryable === undefined
+                  ? {}
+                  : { retryable: context.outputLimit.recovery.retryable }),
+              }
+            : context.outputLimit.recovery),
         },
       );
     case "memory-limit":
@@ -357,7 +361,6 @@ export const classifyProviderOutcome = (
         {
           ...details,
           ...reported?.recovery,
-          ...(reported?.limit === undefined ? {} : { limit: reported.limit }),
         },
       );
     }

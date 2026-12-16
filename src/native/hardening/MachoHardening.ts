@@ -1,5 +1,8 @@
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
-import { validateFatSliceIdentity } from "../../domain/apple/machoContainer.js";
+import {
+  validateFatSliceIdentity,
+  type FatSliceRangeFailure,
+} from "../../domain/apple/machoContainer.js";
 import {
   machoArchitectureName,
   machoKnownArm64Subtype,
@@ -21,26 +24,32 @@ import {
 } from "../../domain/apple/machoSegmentHeader.js";
 import { machoBinaryArchitecture } from "../../domain/binaryTarget.js";
 import { decodeMachoFixedName } from "../../domain/apple/appleMachoNames.js";
+import { elfStringTableText } from "../../domain/elfStringTable.js";
 import {
-  elfStringTableText,
-  observeElfStringTableWindow,
-} from "../../domain/elfStringTable.js";
+  STREAM_WINDOW_BYTES,
+  HardeningSymbolNameWindow,
+} from "./HardeningSymbolNameWindow.js";
 import {
   type BinaryHardeningImage,
   type BinaryHardeningRow,
+  observedHardeningRow as row,
   type BinaryHardeningSlice,
   MACHO_HARDENING_PROPERTIES,
   MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
   MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES,
-  MAX_BINARY_HARDENING_TABLE_ENTRIES,
+  normalizeBinaryHardeningTableEntryBudget,
 } from "../../domain/native/binaryHardening.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  assertArtifactReadActive,
+  readFailureError,
+} from "../../resources/index.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  bufferView,
 } from "../../domain/binaryContainer.js";
 import { readMachoEncryption } from "../../domain/apple/machoEncryptionReader.js";
-import type { NativeByteSource } from "../../domain/native/nativeSectionDirectory.js";
 import {
   frameLoadCommands,
   readMachoContainer,
@@ -49,8 +58,11 @@ import {
   type MachoSliceHeader,
   type ReadAt,
 } from "../../domain/apple/machoLoadCommandReader.js";
-
-const STREAM_WINDOW_BYTES = 65536;
+import {
+  bufferByteSource,
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const MH_EXECUTE = 0x2;
 const MH_DYLIB = 0x6;
@@ -60,27 +72,6 @@ const MH_PIE = 0x200000;
 const MH_NO_HEAP_EXECUTION = 0x1000000;
 const CPU_TYPE_ARM64 = 0x0100000c;
 const MAPPING_BUDGET = 4096;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const row = (
-  property: BinaryHardeningRow["property"],
-  state: BinaryHardeningRow["state"],
-  basis: string,
-  location: BinaryHardeningRow["location"] = null,
-  note: string | null = null,
-  nextProbe: string | null = null,
-): BinaryHardeningRow => ({
-  property,
-  state,
-  confidence: "observed",
-  basis,
-  location,
-  note,
-  next_probe: nextProbe,
-});
 
 type SliceRef = {
   readonly thin: boolean;
@@ -99,57 +90,42 @@ type SliceRef = {
 export const readMachoHardening = async (
   bytes: Buffer,
   signal?: AbortSignal,
+  maxTableEntries?: number,
 ): Promise<BinaryHardeningImage[]> => {
   assertArtifactReadActive(signal);
-  const readAt: ReadAt = async (offset, length) => {
-    assertArtifactReadActive(signal);
-    if (offset < 0 || length < 0 || offset > bytes.length)
-      return Buffer.alloc(0);
-    return bytes.subarray(offset, Math.min(bytes.length, offset + length));
-  };
-  return readMachoHardeningFromReader(readAt, bytes.length, signal);
+  return readMachoHardeningFromHandle(
+    bufferByteSource(bytes),
+    signal,
+    maxTableEntries,
+  );
 };
 
 /** Same Mach-O hardening read over a random-access handle without buffering the full image. */
 export const readMachoHardeningFromHandle = async (
-  source: NativeByteSource,
+  source: ByteSource,
   signal?: AbortSignal,
+  maxTableEntries?: number,
 ): Promise<BinaryHardeningImage[]> => {
   assertArtifactReadActive(signal);
   const readAt: ReadAt = async (offset, length) => {
     assertArtifactReadActive(signal);
-    if (offset < 0 || length <= 0 || offset >= source.size)
-      return Buffer.alloc(0);
-    const clamped = Math.min(length, source.size - offset);
-    if (source.prefix !== undefined && offset + clamped <= source.prefix.length)
-      return source.prefix.subarray(offset, offset + clamped);
-    return source.readRange(offset, clamped);
+    if (offset < 0) return Buffer.alloc(0);
+    return readByteSourceSlice(source, offset, length);
   };
-  return readMachoHardeningFromReader(readAt, source.size, signal);
-};
-
-const readMachoHardeningFromReader = async (
-  readAt: ReadAt,
-  fileSize: number,
-  signal?: AbortSignal,
-): Promise<BinaryHardeningImage[]> => {
+  const fileSize = source.size;
   const container = await readMachoContainer(readAt, fileSize);
   if (container.kind === "not-mach-o")
     throw new BinaryFormatFailure(
       "unsupported",
       "File is not ELF, PE, or Mach-O",
     );
-  if (container.kind === "issue")
-    throw new BinaryFormatFailure(container.status, container.reason);
+  if (container.kind === "issue") throw readFailureError(container.failure);
   if (
     container.kind === "fat" &&
     container.hidden !== null &&
     container.hidden.status !== "declared"
   )
-    throw new BinaryFormatFailure(
-      container.hidden.status,
-      container.hidden.reason,
-    );
+    throw readFailureError(container.hidden.failure);
   const refs = sliceRefs(container, fileSize);
   const encryption = await readMachoEncryption(
     readAt,
@@ -162,7 +138,7 @@ const readMachoHardeningFromReader = async (
       "File is not ELF, PE, or Mach-O",
     );
   if (encryption.status !== "parsed")
-    throw new BinaryFormatFailure(encryption.status, encryption.reason);
+    throw readFailureError(encryption.failure);
   if (encryption.slices.length !== refs.length)
     malformed("Mach-O encryption slice coverage disagrees with the container");
   const images: BinaryHardeningImage[] = [];
@@ -174,10 +150,29 @@ const readMachoHardeningFromReader = async (
     )
       malformed("Mach-O encryption slice order disagrees with the container");
     assertArtifactReadActive(signal);
-    images.push(await readSliceImage(readAt, fileSize, ref, encrypted));
+    images.push(
+      await readSliceImage(
+        readAt,
+        fileSize,
+        ref,
+        encrypted,
+        normalizeBinaryHardeningTableEntryBudget(maxTableEntries),
+      ),
+    );
   }
   return images;
 };
+
+/** Hardening status for a FAT row whose own range cannot be read. */
+const sliceRangeIssue = (
+  issue: FatSliceRangeFailure | null,
+): SliceRef["rangeIssue"] =>
+  issue === null
+    ? null
+    : {
+        status: issue.kind === "unsupported" ? "unknown" : "malformed",
+        reason: issue.detail,
+      };
 
 const sliceRefs = (
   container: Exclude<
@@ -207,14 +202,7 @@ const sliceRefs = (
       size: declaration.size,
       cpuType: declaration.cpuType,
       cpuSubtype: declaration.cpuSubtype,
-      rangeIssue:
-        issue === null
-          ? null
-          : {
-              status:
-                issue.category === "unsupported" ? "unknown" : "malformed",
-              reason: issue.reason,
-            },
+      rangeIssue: sliceRangeIssue(issue),
     };
   });
   const hidden = container.hidden;
@@ -226,10 +214,7 @@ const sliceRefs = (
       size: hidden.declaration.size,
       cpuType: hidden.declaration.cpuType,
       cpuSubtype: hidden.declaration.cpuSubtype,
-      rangeIssue:
-        hidden.rangeIssue === null
-          ? null
-          : { status: "malformed", reason: hidden.rangeIssue },
+      rangeIssue: sliceRangeIssue(hidden.rangeIssue),
     });
   return refs;
 };
@@ -272,38 +257,24 @@ const readSliceImage = async (
   fileSize: number,
   ref: SliceRef,
   encrypted: MachoSliceEncryption,
+  maxTableEntries: number,
 ): Promise<BinaryHardeningImage> => {
   if (ref.rangeIssue !== null)
     return failedImage(ref, ref.rangeIssue.status, ref.rangeIssue.reason);
   const table = await readSliceCommandTable(readAt, ref.offset, ref.size);
   if (table.status !== "read") {
     // A thin image has no sibling slice. A bad header is a failed file.
-    if (ref.thin)
-      throw new BinaryFormatFailure(
-        table.status === "unsupported" ? "unsupported" : "malformed",
-        table.reason,
-      );
+    if (ref.thin) throw readFailureError(table.failure);
     return failedImage(
       ref,
-      table.status === "unsupported" ? "unknown" : "malformed",
-      table.reason,
+      table.failure.kind === "unsupported" ? "unknown" : "malformed",
+      table.failure.detail,
       table.header,
     );
   }
   const { header } = table;
   if (!ref.thin) {
-    const identity = validateFatSliceIdentity(
-      {
-        index: ref.index,
-        offset: ref.offset,
-        size: ref.size,
-        alignmentExponent: 0,
-        cpuType: ref.cpuType,
-        cpuSubtype: ref.cpuSubtype,
-        reserved: null,
-      },
-      { cpuType: header.cpuType, cpuSubtype: header.cpuSubtype },
-    );
+    const identity = validateFatSliceIdentity(ref, header);
     if (identity !== null)
       return failedImage(ref, "malformed", identity, header);
   }
@@ -317,6 +288,7 @@ const readSliceImage = async (
       header,
       facts,
       encrypted,
+      maxTableEntries,
     );
     return {
       format: "mach-o",
@@ -379,7 +351,7 @@ const readCommandFacts = (
       facts.symtab = command;
     }
   });
-  if (framed.status !== "framed") malformed(framed.reason);
+  if (framed.status !== "framed") malformed(framed.failure.detail);
   return facts;
 };
 
@@ -422,6 +394,7 @@ const buildRows = async (
   header: MachoSliceHeader,
   { restrict, restrictSegment, signature, symtab }: CommandFacts,
   encrypted: MachoSliceEncryption,
+  maxTableEntries: number,
 ): Promise<BinaryHardeningRow[]> => {
   const flagLocation = {
     offset: ref.offset + MACHO_HEADER_FLAGS_OFFSET,
@@ -506,7 +479,7 @@ const buildRows = async (
         ),
     encryptionRow(encrypted),
     arm64Row(header.cpuType, header.cpuSubtype, ref.offset),
-    await stackRow(readAt, fileSize, ref, header.wide, symtab),
+    await stackRow(readAt, fileSize, ref, header.wide, symtab, maxTableEntries),
     row(
       "hardened_runtime",
       "unknown",
@@ -628,17 +601,13 @@ const arm64Row = (
   );
 };
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
   ref: SliceRef,
   wide: boolean,
   symtab: MachoLoadCommand | null,
+  maxTableEntries: number,
 ): Promise<BinaryHardeningRow> => {
   if (symtab === null)
     return row(
@@ -658,7 +627,10 @@ const stackRow = async (
   if (symbolsEnd > fileSize - ref.offset || stringsEnd > fileSize - ref.offset)
     malformed("Mach-O symbol or string table extends outside the file");
   // Keep header rows and sibling slices when the backed table exceeds the scan limit.
-  if (nsyms > MAX_BINARY_HARDENING_TABLE_ENTRIES) return unknownStackBudget();
+  if (!(nsyms <= maxTableEntries))
+    return unknownStackBudget(
+      `Mach-O LC_SYMTAB has ${String(nsyms)} symbols, above the ${String(maxTableEntries)}-entry max_table_entries budget, so this import sign is unknown.`,
+    );
   const stringAt = ref.offset + stroff;
   const stringSize = stringsEnd - stroff;
   const stringEnd = stringAt + stringSize;
@@ -668,15 +640,16 @@ const stackRow = async (
   let symReader = new BinaryReader(symChunk, true, "macho");
   let symChunkFirst = 0;
   let symChunkCount = 0;
-  let strWinBuf: Buffer = Buffer.alloc(0);
-  let strWinStart = 0;
+  const names = new HardeningSymbolNameWindow();
   let scanned = 0;
   let unterminated = false;
   let found: BinaryHardeningRow | null = null;
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
-      symChunk = asBuffer(await readAt(symBase + index * width, batch * width));
+      symChunk = bufferView(
+        await readAt(symBase + index * width, batch * width),
+      );
       symReader = new BinaryReader(symChunk, true, "macho");
       symChunkFirst = index;
       symChunkCount = batch;
@@ -707,35 +680,14 @@ const stackRow = async (
       malformed("Mach-O symbol name offset is outside the string table");
     const absPos = stringAt + nameOffset;
     const remaining = stringEnd - absPos;
-    const maximum = MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES;
-    const observe = () =>
-      observeElfStringTableWindow(
-        strWinBuf.subarray(
-          absPos - strWinStart,
-          absPos - strWinStart + maximum,
-        ),
+    const observed =
+      names.cachedAt(absPos, remaining) ??
+      names.replace(
+        absPos,
         remaining,
+        bufferView(await readAt(absPos, names.readLength(remaining))),
       );
-    const cached =
-      absPos >= strWinStart && absPos < strWinStart + strWinBuf.length
-        ? observe()
-        : null;
-    let observed = cached;
-    if (
-      cached === null ||
-      (cached.state === "truncated" &&
-        cached.scanLimited &&
-        cached.examinedBytes < maximum)
-    ) {
-      const readLen = Math.min(
-        Math.max(STREAM_WINDOW_BYTES, maximum),
-        remaining,
-      );
-      strWinBuf = asBuffer(await readAt(absPos, readLen));
-      strWinStart = absPos;
-      observed = observe();
-    }
-    if (observed === null || observed.state === "outside")
+    if (observed.state === "outside")
       malformed("Mach-O symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)

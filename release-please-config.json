@@ -20,6 +20,10 @@
         { "type": "generic", "path": "docs/getting-started/installation.md" },
         {
           "type": "generic",
+          "path": "examples/github-actions/rea-analysis.yml"
+        },
+        {
+          "type": "generic",
           "path": "src/generatedPackageMetadata.ts"
         },
         {
@@ -51,6 +55,10 @@
           "type": "json",
           "path": ".codex-plugin/mcp.json",
           "jsonpath": "$.mcpServers.rea.args[1]"
+        },
+        {
+          "type": "generic",
+          "path": ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"
         },
         {
           "type": "json",

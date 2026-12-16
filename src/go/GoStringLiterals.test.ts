@@ -1,4 +1,4 @@
-import { readGoFixture, goByteSource } from "../../tests/fixtures/go/image.js";
+import { readGoFixture } from "../../tests/fixtures/go/image.js";
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import { expect, it } from "vitest";
 import { GO_ANALYSIS_BUDGET_DEFAULTS } from "../domain/go/goBinary.js";
@@ -10,6 +10,10 @@ import type {
 import { createGoRodataStringFixture } from "../../tests/fixtures/go/rodataStringImage.js";
 import { readBinaryContainerFromReader } from "../domain/native/readBinaryContainer.js";
 import { recoverGoStringLiteralsFromReader } from "./GoStringLiterals.js";
+import { bufferByteSource } from "../domain/byteSource.js";
+
+const inspectFixtureWithLiterals = (bytes: Buffer) =>
+  readGoFixture(bytes, { includeStringLiterals: true });
 
 const recoverStringFixture = (
   bytes: Buffer,
@@ -18,7 +22,7 @@ const recoverStringFixture = (
   checkActive?: () => void,
 ) =>
   recoverGoStringLiteralsFromReader(
-    goByteSource(bytes),
+    bufferByteSource(bytes, 4096),
     container,
     budgets,
     checkActive,
@@ -90,11 +94,8 @@ it.each([
       (await readGoFixture(fixture.bytes)).string_literals,
     ).toBeUndefined();
 
-    const recovered = (
-      await readGoFixture(fixture.bytes, {
-        includeStringLiterals: true,
-      })
-    ).string_literals;
+    const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+      .string_literals;
     expect(recovered).toEqual({
       evidence_kind: "inferred",
       discovered_count: 3,
@@ -160,11 +161,8 @@ it.each([
       },
     ],
   });
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "ListResourceProviders",
     "genai",
@@ -205,11 +203,8 @@ it("recovers only admitted printable ranges at the default literal length", asyn
   });
   fixture.bytes.write("CODE", 0x1000);
 
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "café\t日本語\n",
     "a".repeat(DEFAULT_LITERAL_BYTES),
@@ -342,11 +337,8 @@ it.each([false, true])(
       ],
     });
 
-    const recovered = (
-      await readGoFixture(fixture.bytes, {
-        includeStringLiterals: true,
-      })
-    ).string_literals;
+    const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+      .string_literals;
     expect(recovered?.items).toEqual([
       {
         value: "ListResourceProviders",
@@ -401,11 +393,8 @@ it("rejects invisible/bidi Cf format controls while keeping U+200C ZWNJ, U+200D 
     headers,
   });
 
-  const recovered = (
-    await readGoFixture(fixture.bytes, {
-      includeStringLiterals: true,
-    })
-  ).string_literals;
+  const recovered = (await inspectFixtureWithLiterals(fixture.bytes))
+    .string_literals;
   expect(recovered?.items.map((item) => item.value)).toEqual([
     "می\u200cخواهم",
     "👩\u200d💻",
@@ -449,7 +438,7 @@ it("bounds rejected-slice caching across thousands of distinct NUL slices withou
     headers,
   });
 
-  const source = goByteSource(fixture.bytes);
+  const source = bufferByteSource(fixture.bytes, 4096);
   const container = await readBinaryContainerFromReader(
     source,
     "inspect_go_binary",
@@ -549,6 +538,8 @@ it("indexes 25,000 Mach-O load regions and sections without quadratic stalls and
   const container: BinaryContainer = {
     format: "macho",
     macho_cpu_type: 0x0100000c,
+    macho_file_type: 2,
+    macho_segments: [],
     architecture: "arm64",
     bits: 64,
     byte_order: "little",
@@ -711,6 +702,8 @@ it.each([
     const container: BinaryContainer = {
       format: "macho",
       macho_cpu_type: 0x0100000c,
+      macho_file_type: 2,
+      macho_segments: [],
       architecture: "arm64",
       bits: 64,
       byte_order: "little",
@@ -785,9 +778,7 @@ it("recovers longer literals with a selected budget without conflating offset/le
       { section: "data", offsetInSection: 32, ptr: 0x102001n, len: 808n },
     ],
   });
-  const limited = await readGoFixture(fixture.bytes, {
-    includeStringLiterals: true,
-  });
+  const limited = await inspectFixtureWithLiterals(fixture.bytes);
   expect(limited.string_literals).toMatchObject({
     truncated: true,
     limits_reached: ["max_string_literal_bytes"],
@@ -839,7 +830,7 @@ it("charges and reads only the admitted bytes of distant short string candidates
     return bytes.subarray(offset, offset + length);
   };
   const container = await readBinaryContainerFromReader(
-    goByteSource(bytes),
+    bufferByteSource(bytes, 4096),
     "inspect_go_binary",
     async () => {},
   );

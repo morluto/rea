@@ -11,6 +11,11 @@ const batchScript = fileURLToPath(
   new URL("../../../scripts/ci/job-timings-batch.mjs", import.meta.url),
 );
 
+const readBatchManifest = async (outputDirectory: string) =>
+  JSON.parse(
+    await readFile(join(outputDirectory, "batch-manifest.json"), "utf8"),
+  );
+
 it("collects the latest attempt for recent completed CI and Release runs into a bounded manifest", async () => {
   const recent = new Date().toISOString();
   const fixture = await createFixture([
@@ -45,19 +50,21 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
         },
       ],
     },
-    completedJobs("Release lane", "success", recent, 50),
-    completedJobs("Failed lane", "failure", recent, 55),
-    completedJobs("Cancelled lane", "cancelled", recent, 30),
+    completedJobs(43, 2, "Release lane", "success", recent, 50),
+    completedJobs(42, 3, "Failed lane", "failure", recent, 55),
+    completedJobs(41, 1, "Cancelled lane", "cancelled", recent, 30),
   ]);
   const result = await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   const calls = JSON.parse(await readFile(fixture.calls, "utf8"));
 
+  for (const workflow of ["ci.yml", "release.yml"])
+    expect(calls).toContainEqual([
+      "api",
+      expect.stringContaining(
+        `/workflows/${workflow}/runs?status=completed&exclude_pull_requests=true`,
+      ),
+    ]);
   expect(result.stdout).toContain("3 collected runs");
   expect(
     await readFile(join(fixture.directory, "summary.md"), "utf8"),
@@ -127,6 +134,51 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
   expect(failedReport.jobs[0].execution.seconds).toBe(55);
 });
 
+it("counts only confirmed prediction attempts and assigned portable runner time", async () => {
+  const at = new Date().toISOString();
+  const run = {
+    id: 72,
+    run_attempt: 1,
+    event: "pull_request",
+    status: "completed",
+    conclusion: "failure",
+    created_at: at,
+  };
+  const job = (name: string, seconds: number) =>
+    completedJobs(72, 1, name, "success", at, seconds)[0]!.jobs[0]!;
+  const classifier = job("Classify changes", 8);
+  const jobs = [
+    {
+      ...classifier,
+      steps: [
+        {
+          name: "Record affected-test prediction before the full suite",
+          conclusion: "success",
+        },
+      ],
+    },
+    { ...job("Test shard (1/12)", 50), runner_id: 1 },
+    { ...job("Source tests", 40), runner_id: 2 },
+    { ...job("Test shard (2/12)", 10), runner_id: 0, conclusion: "cancelled" },
+    { ...job("Test shard (3/12)", 10), runner_id: 3, completed_at: null },
+    { ...job("Static checks", 100), runner_id: 4 },
+  ];
+  const fixture = await createFixture([
+    { workflow_runs: [run] },
+    { workflow_runs: [] },
+    [{ jobs }],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.runs[0].selectionShadow).toEqual({
+    measuredSeconds: 90,
+    unknownJobs: 1,
+  });
+  expect(
+    await readFile(join(fixture.directory, "summary.md"), "utf8"),
+  ).toContain("1.5 observed source and shard runner-minutes");
+});
+
 it("records listing and per-run errors without claiming complete coverage", async () => {
   const recent = new Date().toISOString();
   const fixture = await createFixture([
@@ -145,12 +197,7 @@ it("records listing and per-run errors without claiming complete coverage", asyn
     { jobs: "malformed" },
   ]);
   await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.selection.exhaustive).toBe(false);
   expect(manifest.errors).toMatchObject([
     { scope: "workflow:Release" },
@@ -161,6 +208,48 @@ it("records listing and per-run errors without claiming complete coverage", asyn
     runAttempt: 2,
     status: "error",
   });
+});
+
+it("retains valid recent runs after malformed records in the same listing", async () => {
+  const recent = new Date().toISOString();
+  const run = (id: number, created_at: unknown = recent) => ({
+    id,
+    run_attempt: 1,
+    status: "completed",
+    created_at,
+  });
+  const fixture = await createFixture([
+    {
+      workflow_runs: [
+        run(81),
+        null,
+        run(82, { toString: null, valueOf: null }),
+        run(83, "2025-02-30T00:00:00Z"),
+        run(84, new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()),
+        run(0),
+        run(85),
+      ],
+    },
+    { workflow_runs: [] },
+    completedJobs(81, 1, "First", "success", recent, 10),
+    completedJobs(85, 1, "Later", "success", recent, 20),
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage).toMatchObject({
+    runsListed: 7,
+    selectedRuns: 2,
+    collectedRuns: 2,
+  });
+  expect(manifest.runs.map((record: { id: number }) => record.id)).toEqual([
+    81, 85,
+  ]);
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI", runId: null },
+    { scope: "workflow:CI", runId: 82 },
+    { scope: "workflow:CI", runId: 83 },
+    { scope: "workflow:CI", runId: 0 },
+  ]);
 });
 
 it("retains a partial manifest when its collection budget is exhausted", async () => {
@@ -196,12 +285,7 @@ it("retains a partial manifest when its collection budget is exhausted", async (
     ],
     { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
   );
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.coverage).toMatchObject({
     selectedRuns: 2,
     collectedRuns: 0,
@@ -212,6 +296,8 @@ it("retains a partial manifest when its collection budget is exhausted", async (
 });
 
 function completedJobs(
+  runId: number,
+  attempt: number,
   name: string,
   conclusion: string,
   startedAt: string,
@@ -221,6 +307,8 @@ function completedJobs(
     {
       jobs: [
         {
+          run_id: runId,
+          run_attempt: attempt,
           name,
           status: "completed",
           conclusion,
@@ -288,3 +376,51 @@ function fixtureEnvironment(
     GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"),
   };
 }
+
+it.each(["CI", "Release"] as const)(
+  "preserves the first observation when %s repeats an attempt",
+  async (repeatsIn) => {
+    const recent = new Date().toISOString();
+    const run = {
+      id: 42,
+      run_attempt: 2,
+      status: "completed",
+      created_at: recent,
+      conclusion: "failure",
+    };
+    const duplicate = { ...run, conclusion: "success" };
+    const anotherAttempt = { ...run, run_attempt: 1, conclusion: "cancelled" };
+    const fixture = await createFixture([
+      { workflow_runs: repeatsIn === "CI" ? [run, duplicate] : [run] },
+      {
+        workflow_runs:
+          repeatsIn === "Release"
+            ? [duplicate, anotherAttempt]
+            : [anotherAttempt],
+      },
+      completedJobs(42, 2, "First observation", "failure", recent, 5),
+      completedJobs(42, 1, "Other attempt", "cancelled", recent, 3),
+    ]);
+    await runBatch(fixture);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage).toMatchObject({
+      runsListed: 3,
+      selectedRuns: 2,
+      collectedRuns: 2,
+    });
+    expect(manifest.runs).toMatchObject([
+      { id: 42, runAttempt: 2, workflow: "CI", conclusion: "failure" },
+      { id: 42, runAttempt: 1, workflow: "Release", conclusion: "cancelled" },
+    ]);
+    expect(manifest.errors).toMatchObject([
+      { scope: `workflow:${repeatsIn}`, runId: 42, runAttempt: 2 },
+    ]);
+    const first = JSON.parse(
+      await readFile(
+        join(fixture.outputDirectory, "runs/42-2/report.json"),
+        "utf8",
+      ),
+    );
+    expect(first.jobs).toMatchObject([{ name: "First observation" }]);
+  },
+);

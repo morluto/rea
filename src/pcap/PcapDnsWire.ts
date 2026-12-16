@@ -1,8 +1,14 @@
+import { appendAll } from "../domain/appendAll.js";
 import { isIPv4, isIPv6 } from "node:net";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { isRecord as object } from "../kernel/isRecord.js";
+
+const INVALID_NAME_ENCODING =
+  "DNS name encoding or compression pointer is invalid";
+const INVALID_MESSAGE_FRAMING =
+  "DNS raw bytes, message framing or header coordinates are unavailable or invalid";
 
 interface DnsWireFailure {
   readonly kind: "invalid_dns_wire";
@@ -54,7 +60,7 @@ const fields = (source: unknown): Map<string, unknown[]> => {
           result.set(key, values);
         }
         if (key === "dns.id_raw") values.push(field);
-        else if (Array.isArray(field)) values.push(...field);
+        else if (Array.isArray(field)) appendAll(values, field);
         else values.push(field);
       }
       for (let index = keys.length - 1; index >= 0; index -= 1) {
@@ -110,33 +116,20 @@ const decodeName = (
     const length = message[at]!;
     if ((length & 0xc0) === 0xc0) {
       if (at + 2 > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       const pointer = ((length & 0x3f) << 8) | message[at + 1]!;
-      if (pointer >= at)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (pointer >= at) return invalidWire(INVALID_NAME_ENCODING);
       end ??= at + 2;
       at = pointer;
     } else {
-      if ((length & 0xc0) !== 0)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if ((length & 0xc0) !== 0) return invalidWire(INVALID_NAME_ENCODING);
       if (at + 1 + length > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       at += 1;
       if (length === 0)
         return ok({ labels, key: folded.join("."), end: end ?? at });
       expanded += length + 1;
-      if (expanded > 255)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (expanded > 255) return invalidWire(INVALID_NAME_ENCODING);
       const label = message.subarray(at, at + length);
       const hex = label.toString("hex");
       labels.push(hex);
@@ -189,24 +182,14 @@ const decodeMessage = (
     !Array.isArray(ids[0]) ||
     !Number.isSafeInteger(ids[0][1])
   )
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const header = (ids[0][1] as number) - (raw[1] as number);
-  if (header !== 0 && header !== 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (header !== 0 && header !== 2) return invalidWire(INVALID_MESSAGE_FRAMING);
   const bytes = Buffer.from(raw[0], "hex");
-  if (bytes.length < header + 12)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (bytes.length < header + 12) return invalidWire(INVALID_MESSAGE_FRAMING);
   const wire = new BinaryReader(bytes, false, "dns");
   if (header === 2 && wire.u16(0) !== bytes.length - 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const reader =
     header === 0
       ? wire
