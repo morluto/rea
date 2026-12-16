@@ -1,3 +1,4 @@
+import { compareUtf16Strings as compare } from "../../domain/canonicalOrdering.js";
 import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BigIntStats } from "node:fs";
@@ -323,9 +324,6 @@ const executableRoots = async (
     traversal: traversal.snapshot(),
   };
 };
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 /**
  * Resolve each root segment by segment, as dependency candidates are, so a
