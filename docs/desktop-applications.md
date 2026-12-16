@@ -167,6 +167,22 @@ or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each God
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 
+For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
+in a bounded single-pass JSON scanner sharing the 32 MiB directory
+representation budget (counting retained targets, library/section storage,
+assets, diagnostics, and parser nesting stack frames beyond schema depth without
+a separate fixed nesting cap) and records a `dotnet-deps-manifest` file fact
+in `row.facts` with
+`runtime_target` (the declared target string or `null`), `targets` (the
+declared target frameworks/RIDs), and `assets` (`target`, `library`
+`Name/Version` key, `asset_path`, `file_name`, and `asset_kind` of
+`"runtime"`, `"native"`, or `"resource"` from `runtime`, `native`, `resources`,
+and `runtimeTargets` sections). To look up a DLL, select the
+`dotnet-deps-manifest` fact for the manifest and match the DLL name against
+`assets[].file_name`. Filter by `assets[].target` if the manifest lists several
+targets. Each match reports the asset path and library key as declared,
+including keys for project assemblies.
+
 ## Probe ranking
 
 Each probe has a `priority`. `application` probes come first. They read code the
