@@ -229,6 +229,39 @@ describe("merging a later create's made object", () => {
     ).toContainEqual(made([{ member: "id", start: 31 }]));
   });
 
+  it("uses the first prior count and keeps the later member order", () => {
+    const held = made([
+      { member: "id", start: 31 },
+      { member: "serial", start: 4 },
+      { member: "id", start: 99 },
+    ]);
+    const incoming = made([
+      { member: "serial", start: 5 },
+      { member: "id", start: 32 },
+      { member: "id", start: 51 },
+    ]);
+    expect(
+      mergedCreatePlan(
+        { ...plan, rules: [title, held] },
+        { ...exemplar, subscription: { ...exemplar.subscription, serial: 4 } },
+        {
+          ...later,
+          entity: {
+            ...later.entity,
+            subscription: { ...later.entity.subscription, serial: 5 },
+          },
+          rules: [title, incoming],
+        },
+      )?.rules,
+    ).toContainEqual(
+      made([
+        { member: "serial", start: 4 },
+        { member: "id", start: 31 },
+        { member: "id", start: 31 },
+      ]),
+    );
+  });
+
   it("makes no count of a member creates past the exemplar held alike", () => {
     // Creates of 31 and 31 then 32 are no count: serving would make 31, 32, 33.
     expect(mergedCreatePlan(plan, exemplar, later, earlier(2))).toBeUndefined();
