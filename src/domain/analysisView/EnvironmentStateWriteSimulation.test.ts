@@ -24,6 +24,8 @@ import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
   checkItemRead,
+  collectionTarget,
+  entityTarget,
   itemTarget,
   SimulatedState,
 } from "./environmentStateWriteChecks.js";
@@ -2305,13 +2307,80 @@ describe("entities an unmodelled write made", () => {
     expect(retained).toBeGreaterThan(20_000);
   });
 
+  it("bounds write history probes after a collection check across unseen item reads", () => {
+    const size = 128;
+    const type = "/api/books";
+    const view = { shape: "item", type, pointer: "" } as StateItemView;
+    const unseen = new UnseenEntities([], {
+      state: new SimulatedState([], []),
+      io: {
+        withBody: () => {
+          throw new Error("a checked write cannot explain a new item");
+        },
+        retain: () => 0,
+      },
+      lastCheck: new Map([[collectionTarget(type, type), size]]),
+      idField: () => "id",
+    });
+    for (let i = 0; i < size; i++) unseen.unplanned(i);
+    let probes = 0;
+    type Predicate = (
+      value: unknown,
+      index: number,
+      list: unknown[],
+    ) => unknown;
+    const count = <T>(
+      method: (this: unknown[], test: Predicate, receiver?: unknown) => T,
+    ) =>
+      function (this: unknown[], test: Predicate, receiver?: unknown) {
+        if (
+          this.length !== size ||
+          this[0] !== 0 ||
+          this[size - 1] !== size - 1
+        )
+          return method.call(this, test, receiver);
+        return method.call(this, (value, index, list) => {
+          probes += 1;
+          return test.call(receiver, value, index, list);
+        });
+      };
+    const some = count(Array.prototype.some);
+    const findLast = count(Array.prototype.findLast);
+    const forward = vi.spyOn(Array.prototype, "some").mockImplementation(some);
+    const backward = vi
+      .spyOn(Array.prototype, "findLast")
+      .mockImplementation(findLast);
+    try {
+      for (let i = 1; i <= size; i++) {
+        const index = size + i;
+        unseen.adopt(view, {
+          index,
+          record: {
+            ordinal: index,
+            method: "GET",
+            path: `/api/books/${String(i)}`,
+            query: undefined,
+            status: 200,
+            timing: { start: undefined, end: undefined, endMs: undefined },
+          },
+        });
+      }
+    } finally {
+      backward.mockRestore();
+      forward.mockRestore();
+    }
+    expect(probes).toBeGreaterThanOrEqual(size);
+    expect(probes).toBeLessThanOrEqual(2 * size);
+  });
+
   it("finds no read's target among the held entities until an unplanned write came before the read", () => {
     const state = new SimulatedState([], []);
     const targets = vi.spyOn(state, "ofType");
+    const lastCheck = new Map<string, number>();
     const unseen = new UnseenEntities([], {
       state,
       io: { withBody: (_ordinal, use) => use(THIRD_BOOK), retain: () => 0 },
-      lastCheck: new Map(),
+      lastCheck,
       idField: () => "id",
     });
     const view = { shape: "item", type: "/api/books", pointer: "" };
@@ -2331,8 +2400,16 @@ describe("entities an unmodelled write made", () => {
     expect(adopt(1)).toBeUndefined();
     unseen.unplanned(2);
     expect(adopt(1)).toBeUndefined();
+    expect(adopt(2)).toBeUndefined();
     expect(targets).not.toHaveBeenCalled();
-    expect(adopt(3)).toMatchObject({ id: "3" });
+    unseen.unplanned(5);
+    unseen.unplanned(9);
+    unseen.unplanned(12);
+    lastCheck.set(collectionTarget(view.type, view.type), 2);
+    expect(adopt(5)).toBeUndefined();
+    lastCheck.set(entityTarget(view.type, view.type, "3"), 6);
+    expect(adopt(8)).toBeUndefined();
+    expect(adopt(10)).toMatchObject({ id: "3" });
   });
 
   it("takes back no book a modelled delete removed, so a list showing it again confirms no delete", () => {
