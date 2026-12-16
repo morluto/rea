@@ -1,11 +1,18 @@
 import { spawn } from "node:child_process";
-import { chmod, readFile, writeFile, access } from "node:fs/promises";
+import {
+  chmod,
+  readFile,
+  writeFile,
+  access,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
+import type { BoundedTerminalClose } from "../process/ExecFileBoundedOutput.js";
 import * as boundedCommands from "../process/ExecFileBoundedOutput.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { err, ok } from "../domain/result.js";
@@ -35,11 +42,11 @@ const readyPython = {
     path: "/usr/lib/x86_64-linux-gnu/libpython3.14.so.1.0",
   },
 } satisfies pythonRuntime.LinuxHopperPythonRuntime;
-const terminalClose = (fd: number, reason: string) => ({
+const terminalClose = (fd: number, reason: string): BoundedTerminalClose => ({
   handle: new OwnedFileHandle({
     fd,
     close: async () => undefined,
-  }),
+  } as FileHandle),
   cause: new Error(reason),
 });
 

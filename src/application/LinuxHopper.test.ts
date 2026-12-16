@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1008,7 +1008,7 @@ describe("Linux Hopper temporary cleanup ownership", () => {
         attempts += 1;
         if (attempts === 1) throw cause;
       },
-    });
+    } as FileHandle);
     const owner = new LinuxHopperTerminalCloseOwner();
     owner.retain([{ handle, cause }]);
     expect(await owner.retry()).toEqual({
@@ -1081,7 +1081,7 @@ it("keeps an installed launcher inspection failure distinct from confirmed absen
     handle: new OwnedFileHandle({
       fd: 4,
       close: async () => undefined,
-    }),
+    } as FileHandle),
     cause: new Error("tty busy"),
   };
   host.installPackage = async () => ({

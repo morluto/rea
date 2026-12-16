@@ -1270,8 +1270,13 @@ const runPackageManagerCommand = async (
       output.exitCode === "SIGKILL" ||
       output.exitCode === 137);
   const archiveHold: PackageArchiveHold = holdSpread({
-    unfinishedTransaction: output.unfinishedTransaction,
-    unfinishedDescendants: output.unfinishedDescendants,
+    ...(output.unfinishedTransaction === undefined
+      ? {}
+      : { unfinishedTransaction: output.unfinishedTransaction }),
+    ...(output.unfinishedDescendants === undefined ||
+    output.unfinishedDescendants.length === 0
+      ? {}
+      : { unfinishedDescendants: output.unfinishedDescendants }),
     ...(output.censusIncomplete === true || unconfirmedWrappedStop
       ? { censusIncomplete: true as const }
       : {}),
@@ -1323,12 +1328,10 @@ const runPackageManagerCommand = async (
   return { status: "failed", failure, ...archiveHold };
 };
 
-const processHold = (hold: PackageArchiveHold): PackageArchiveHold =>
-  holdSpread({
-    unfinishedTransaction: hold.unfinishedTransaction,
-    unfinishedDescendants: hold.unfinishedDescendants,
-    censusIncomplete: hold.censusIncomplete,
-  });
+const processHold = ({
+  terminalCloses: _terminalCloses,
+  ...process
+}: PackageArchiveHold): PackageArchiveHold => process;
 
 /** Preserve argument boundaries in a command shown to the user. */
 const formatCommandForDisplay = (command: PackageCommand): string =>
