@@ -7,7 +7,6 @@ import {
 } from "./analysisViewPageBudget.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
-import { compareUtf16Strings, sortedPrefix } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   applicationNodeSchema,
@@ -557,10 +556,24 @@ const factGroupPage = <Group>(
   if (offset >= groups.size || limit === 0) return [];
   const end = Math.min(groups.size, offset + limit);
   const compare = ([left]: [string, Group], [right]: [string, Group]) =>
-    compareUtf16Strings(left, right);
-  return end === 1 || end <= groups.size / 4
-    ? sortedPrefix(groups, end, compare).slice(offset)
-    : [...groups].sort(compare).slice(offset, end);
+    left < right ? -1 : left > right ? 1 : 0;
+  if (end === 1) {
+    let first: [string, Group] | undefined;
+    for (const entry of groups)
+      if (first === undefined || compare(entry, first) < 0) first = entry;
+    return first === undefined ? [] : [first];
+  }
+  if (end > groups.size / 4)
+    return [...groups].sort(compare).slice(offset, end);
+
+  const candidates: [string, Group][] = [];
+  for (const entry of groups) {
+    candidates.push(entry);
+    if (candidates.length < end * 2) continue;
+    candidates.sort(compare);
+    candidates.length = end;
+  }
+  return candidates.sort(compare).slice(offset, end);
 };
 
 export const projectJavaScriptFactGroups = (
