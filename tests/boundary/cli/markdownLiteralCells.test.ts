@@ -137,7 +137,6 @@ cliTest(
       records: { "0": { normalized_result: result } },
     });
     expect(await readFile(path, "utf8")).toBe(saved);
-    // Intraword underscores cannot form emphasis, so identifiers stay readable.
     expect(markdown.stdout).toContain(" source_index ");
     expect(markdown.stdout).toContain(
       " x__y__z \\_a_b\\_ 中_文 snake_case\\_ ",
@@ -166,10 +165,52 @@ cliTest(
     expect(html).toContain("left|right\\path<br>next");
     expect(html).not.toMatch(/<(?:em|strong|s|code|img)(?:\s|>)/u);
 
-    // Standalone reports share the same table owner as command output.
     expect(
       renderedCells(renderer.render(renderCliDocument(result, "md", false))),
     ).toEqual(expectedCells);
+  },
+);
+
+cliTest(
+  "keeps a long Markdown cell without padding every other row to its width",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-wide-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 96 }, (_, id) => ({
+      id,
+      note: id === 10 ? " a|b <T> ".repeat(512) : "ok",
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    expect(renderedCells(renderer.render(result.stdout), "data")).toEqual(
+      rows.flatMap(({ id, note }) => [String(id), note]),
+    );
+  },
+);
+
+cliTest(
+  "keeps sparse records in order without expanding missing fields into a grid",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-markdown-sparse-");
+    const path = join(root, "bundle.json");
+    const rows = Array.from({ length: 128 }, (_, id) => ({
+      id,
+      [`source_${id}`]: { label: "a|b", enabled: false },
+    }));
+    await writeLiteralBundle(path, { rows });
+    const result = await cli.run({
+      arguments: [...literalBundleArgs(path), "--format", "md"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.length).toBeLessThan(8 * JSON.stringify(rows).length);
+    const renderer = await createMarkdownRenderer(root, { linkify: false });
+    const cells = renderedCells(renderer.render(result.stdout), "data");
+    expect(cells.map((cell) => JSON.parse(cell))).toEqual(rows);
   },
 );
 
@@ -182,7 +223,6 @@ cliTest(
     const saved = await writeLiteralBundle(path, {
       rows: [{ [literal]: literal }],
     });
-    // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
         ...literalBundleArgs(path),
@@ -193,7 +233,6 @@ cliTest(
     });
     expect(markdown.exitCode, markdown.stderr).toBe(0);
     const renderer = await createMarkdownRenderer(root, { linkify: false });
-    // Full output also includes metadata tables; check the Evidence column.
     const column = tableColumnByHeader(
       renderer.render(markdown.stdout),
       literal,
@@ -237,6 +276,10 @@ cliTest(
       trailing: "archive ",
       trailingTab: "archive\t",
       trailingMixed: "archive \t ",
+      "\u7ae0\u3000": "\u3000\u7ae0\u3000",
+      "\u7ae0": "\u7ae0",
+      "\u00a0note\u202f": "\u00a0 \ttext\u202f\ufeff",
+      nextLine: "\u0085text\u0085",
       emoji: ":)",
       shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
       rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
@@ -263,9 +306,9 @@ cliTest(
         (node) =>
           "tagName" in node &&
           node.tagName === "h2" &&
+          // Remove only the permalink suffix. Edge whitespace belongs to the key.
           renderedText(node)
-            .replaceAll("\u200b", "")
-            .trim()
+            .replace(/ \u200b$/u, "")
             .endsWith(`.${key}`),
       );
       expect(index, key).toBeGreaterThanOrEqual(0);
@@ -412,7 +455,6 @@ cliTest(
     await runMd(warmupPath);
     const smallMs = await medianMs(smallPath, 40_000);
     const largeMs = await medianMs(largePath, 120_000);
-    // 3x input size grows ~9x under quadratic `$` regex backtracking vs ~1-3x linearly.
     expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(5);
   },
 );

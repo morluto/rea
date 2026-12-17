@@ -43,6 +43,17 @@ describe("parseTarNumber", () => {
     ).toBe(-1n);
     expect(parseTarNumber(Buffer.from("07x5\0"))).toBeUndefined();
   });
+
+  it.each([17, 18, 36])(
+    "parses %i octal digits exactly and rejects digits after a terminator",
+    (width) => {
+      const digits = "7".repeat(width);
+      expect(parseTarNumber(Buffer.from(`  ${digits}\0 `))).toBe(
+        (1n << BigInt(width * 3)) - 1n,
+      );
+      expect(parseTarNumber(Buffer.from(`${digits}\0 1`))).toBeUndefined();
+    },
+  );
 });
 
 describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
@@ -121,7 +132,6 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       latin1: ["uname"],
       binary: false,
     });
-    // Only the keywords that may hold raw bytes are decoded as Latin-1.
     const comment = Buffer.concat([
       Buffer.from("13 comment="),
       Buffer.from([0xff, 0x0a]),

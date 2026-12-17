@@ -4,7 +4,9 @@ import { err, ok, type Result } from "./result.js";
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
 
-/** Source declarations in the fixed DOS header, independent of load-module validity. */
+const dosMzMagic = (bytes: Buffer): MzHeaderEvidence["magic"] =>
+  bytes.length < 2 ? "incomplete" : hasDosMzMagic(bytes) ? "mz" : "other";
+
 export interface DosMzDeclarations {
   readonly lastPageBytes: number;
   readonly pages: number;
@@ -31,7 +33,6 @@ const fixedDosMzDeclarations = (reader: BinaryReader): DosMzDeclarations => {
   };
 };
 
-/** Admit only the fixed source header; malformed page and load declarations remain observable. */
 export const readDosMzDeclarations = (
   bytes: Buffer,
 ): Result<DosMzDeclarations, string> =>
@@ -39,7 +40,6 @@ export const readDosMzDeclarations = (
     ? err("invalid or truncated DOS MZ header")
     : ok(fixedDosMzDeclarations(new BinaryReader(bytes, true, "dos-mz")));
 
-/** Derive the initialized source extent from already admitted fixed declarations. */
 export const dosMzDeclaredImageByteLength = ({
   pages,
   lastPageBytes,
@@ -49,17 +49,9 @@ export const dosMzDeclaredImageByteLength = ({
   return ok((pages - 1) * 512 + (lastPageBytes === 0 ? 512 : lastPageBytes));
 };
 
-/**
- * Load-module offset of a header segment:offset pair. DOS adds the load
- * segment to each header segment in 16-bit arithmetic, so a segment can wrap
- * below the load segment: a COM program wrapped as an EXE declares CS:IP
- * FFF0:0100, the module's first byte. For a module smaller than 1 MiB, the
- * wrapped location inside it is the segment:offset sum modulo 1 MiB.
- */
 const dosModuleOffset = (segment: number, offset: number): number =>
   (segment * 16 + offset) % 0x100000;
 
-/** One validated relocation, retaining raw words and both target coordinate spaces. */
 export interface DosMzRelocation {
   readonly segment: number;
   readonly offset: number;
@@ -67,7 +59,6 @@ export interface DosMzRelocation {
   readonly fileOffset: number;
 }
 
-/** DOS load-module coordinates before applying the loader's segment relocation. */
 export interface DosMzHeader {
   readonly headerBytes: number;
   readonly imageBytes: number;
@@ -85,7 +76,6 @@ export type MzWindowsHeaderObservation =
   | { readonly state: "header-needed" }
   | { readonly state: "signature-needed"; readonly offset: number }
   | {
-      /** A nonzero pointer exists, but no Windows signature confirms it. */
       readonly state: "candidate";
       readonly offset: number;
       readonly signature: "other" | "unobserved";
@@ -96,19 +86,16 @@ export type MzWindowsHeaderObservation =
       readonly signature: "PE" | "NE" | "LE" | "LX";
     };
 
-/** Bytes observed at the DOS header's declared Windows-header offset. */
 export interface MzWindowsHeaderSignatureEvidence {
   readonly offset: number;
   readonly bytes: Buffer;
 }
 
-/** Structural bytes observed at a PE header's declared offset. */
 export interface MzWindowsHeaderRecordEvidence {
   readonly offset: number;
   readonly bytes: Buffer;
 }
 
-/** A reader's layout limitation does not invalidate a recognized Windows signature. */
 export const mzWindowsHeaderLayoutLimitation = (
   header: Extract<MzWindowsHeaderObservation, { state: "declared" }>,
 ): string | undefined =>
@@ -116,15 +103,6 @@ export const mzWindowsHeaderLayoutLimitation = (
     ? `Unsupported overlapping ${header.signature} header at file offset ${String(header.offset)}; this reader requires the Windows header outside the 64-byte DOS header`
     : undefined;
 
-/**
- * Observe the Windows new-header pointer without mistaking short DOS module
- * bytes for e_lfanew. A nonzero pointer in a complete DOS header is only a
- * candidate until a PE/NE/LE/LX signature is observed. For shorter DOS headers,
- * only a recognized signature confirms a candidate because the field may be
- * module data.
- * A bounded prefix that does not reach the candidate requests one bounded read
- * from its owner instead of treating unexamined bytes as absent.
- */
 export const observeMzWindowsHeader = (
   bytes: Buffer,
   fileSize = bytes.length,
@@ -137,8 +115,9 @@ const observeWindowsHeader = (
   fileSize: number,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
   declarations?: DosMzDeclarations,
+  magic = dosMzMagic(bytes),
 ): MzWindowsHeaderObservation => {
-  if (bytes.length >= 2 && !hasDosMzMagic(bytes)) return { state: "absent" };
+  if (magic === "other") return { state: "absent" };
   if (bytes.length < 64)
     return fileSize >= 64 ? { state: "header-needed" } : { state: "absent" };
   const reader = new BinaryReader(bytes, true, "dos-mz");
@@ -165,12 +144,6 @@ const observeWindowsHeader = (
     tableStart < 64 &&
     tableEnd > 60
   ) {
-    // A relocation table a DOS loader can honor owns dword60, even when those
-    // bytes point at planted PE data. A table that starts inside the fixed
-    // 28-byte header, or with invalid page fields, describes no DOS load
-    // module (corkami dllnullep.dll, nullEP.exe); the Windows loader then
-    // reads e_lfanew alone, so only a complete "PE\0\0" there declares a
-    // PE image, requested when the prefix does not hold it.
     const dosOwnsPointer =
       tableStart >= 28 && dosMzDeclaredImageByteLength(fields).ok;
     if (dosOwnsPointer || offset === 0) return { state: "absent" };
@@ -184,10 +157,6 @@ const observeWindowsHeader = (
   if (offset === 0) return { state: "absent" };
   if (signature !== "other" && signature !== "unobserved")
     return { state: "declared", offset, signature };
-  // A relocation table that ends inside a complete DOS header owns the rest of
-  // that header as padding. An observed non-Windows signature confirms that a
-  // dword in that padding is DOS data. An unread signature still requests the
-  // bounded follow-up read when enough bytes remain to recognize one.
   if (
     headerBytes >= 64 &&
     relocationCount > 0 &&
@@ -241,7 +210,6 @@ const parseDeclaredDosMzHeader = (
   if (!declarations.ok) return declarations;
   if (!Number.isSafeInteger(fileSize) || fileSize < bytes.length)
     return err("invalid DOS MZ file length");
-  // DOS structure is parsed independently from the meaning of bytes at 0x3c.
   const extent = dosMzDeclaredImageByteLength(declarations.value);
   if (!extent.ok) return extent;
   const imageBytes = extent.value;
@@ -287,10 +255,9 @@ const parseDeclaredDosMzHeader = (
   });
 };
 
-/** Preserve DOS structural facts and Windows-pointer evidence independently. */
 export interface MzHeaderEvidence {
+  readonly magic: "mz" | "other" | "incomplete";
   readonly declarations: Result<DosMzDeclarations, string>;
-  /** A source-bounded prefix read, independent of later DOS module validity. */
   readonly relocationTableRead?: {
     readonly offset: 0;
     readonly byteLength: number;
@@ -311,13 +278,13 @@ export const parseMzHeaderEvidence = (
     signatureEvidence,
   );
 
-/** Complete evidence using fixed declarations from the same captured source. */
 export const parseDeclaredMzHeaderEvidence = (
   bytes: Buffer,
   fileSize: number,
   declarations: Result<DosMzDeclarations, string>,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
 ): MzHeaderEvidence => {
+  const magic = dosMzMagic(bytes);
   const fields = declarations.ok ? declarations.value : undefined;
   const needed =
     fields !== undefined &&
@@ -328,6 +295,7 @@ export const parseDeclaredMzHeaderEvidence = (
     fields.relocationTableEnd <= fields.headerBytes &&
     fields.relocationTableEnd <= fileSize;
   return {
+    magic,
     declarations,
     ...(needed
       ? {
@@ -343,11 +311,11 @@ export const parseDeclaredMzHeaderEvidence = (
       fileSize,
       signatureEvidence,
       fields,
+      magic,
     ),
   };
 };
 
-/** Add a signature observation without reinterpreting the captured DOS structure. */
 export const withMzWindowsHeaderSignature = (
   bytes: Buffer,
   fileSize: number,
@@ -360,6 +328,7 @@ export const withMzWindowsHeaderSignature = (
     fileSize,
     signature,
     evidence.declarations.ok ? evidence.declarations.value : undefined,
+    evidence.magic,
   ),
 });
 

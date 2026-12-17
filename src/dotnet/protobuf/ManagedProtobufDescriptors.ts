@@ -51,11 +51,9 @@ import {
 const TYPE_REF_TABLE = 0x01;
 const MEMBER_REF_TABLE = 0x0a;
 const USER_STRING_TABLE = 0x70;
-/** A descriptor's base64 text is at most this many times its decoded bytes, plus padding. */
 const BASE64_EXPANSION = 4 / 3;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;
 
-/** The FileDescriptorProtos protobuf-es bundles, by file name. */
 const WELL_KNOWN_FILES: ReadonlyMap<string, FileDescriptorProto> = new Map(
   Object.values(wellKnown)
     .filter(
@@ -70,10 +68,8 @@ const WELL_KNOWN_FILES: ReadonlyMap<string, FileDescriptorProto> = new Map(
 
 const sha256 = (bytes: Uint8Array): string => sha256Hex(bytes);
 
-/** Accounted bytes for each message object a decoded descriptor creates. */
 const DESCRIPTOR_OBJECT_BYTES = 256;
 
-/** Each message field's nested schema, by field number. */
 const nestedSchemas = new WeakMap<
   DescMessage,
   ReadonlyMap<number, DescMessage>
@@ -97,10 +93,6 @@ const nestedSchemaOf = (
   return fields;
 };
 
-/**
- * Walk a FileDescriptorProto's wire form along its schema and charge every
- * nested message before the SDK builds them, in one pass over the bytes.
- */
 const descriptorShape = (
   bytes: Uint8Array,
   charge: (objects: number) => void,
@@ -129,7 +121,6 @@ const descriptorShape = (
     walk(FileDescriptorProtoSchema, bytes, 0);
     return ok(null);
   } catch (cause: unknown) {
-    // Budgets stop the call; anything else means the bytes are not a descriptor.
     if (
       cause instanceof ManagedRepresentationFailure ||
       (cause instanceof ParseFailureError && cause.failure.kind === "limit")
@@ -139,7 +130,6 @@ const descriptorShape = (
   }
 };
 
-/** One `repeated FileDescriptorProto file = 1` entry of a FileDescriptorSet. */
 const setEntry = (file: Uint8Array): Buffer => {
   const length: number[] = [];
   let left = file.length;
@@ -186,14 +176,6 @@ const summarize = (
   sha256: sha256(bytes),
 });
 
-/**
- * Recover the protobuf FileDescriptorProtos a managed assembly embeds the way
- * Google.Protobuf's generated `<File>Reflection` classes do: a static
- * constructor that concatenates string literals and passes them to
- * `System.Convert.FromBase64String`. The literals are read from the CIL in
- * order; nothing is loaded or run, and obfuscated or computed strings are
- * out of reach.
- */
 const recover = (
   bytes: Buffer,
   artifact: ProtobufDescriptors["artifact"],
@@ -222,7 +204,6 @@ const recover = (
   const maxBase64 =
     Math.ceil(input.max_descriptor_bytes * BASE64_EXPANSION) + 4;
 
-  // A call resolves to System.Convert.FromBase64String through its MemberRef.
   const fromBase64 = new Map<number, boolean>();
   const isFromBase64 = (table: number, row: number): boolean => {
     if (table !== MEMBER_REF_TABLE) return false;
@@ -265,6 +246,7 @@ const recover = (
   let decodeSites = 0;
   let unreadable = 0;
   let duplicates = 0;
+  let conflictingDuplicates = 0;
   let descriptorBytes = 0;
 
   const admit = (text: string, type: string, methodToken: string): void => {
@@ -282,8 +264,6 @@ const recover = (
         `Recovered descriptors exceed max_descriptor_bytes=${String(input.max_descriptor_bytes)}`,
         { name: "max_descriptor_bytes", maximum: input.max_descriptor_bytes },
       );
-    // Every nested message the SDK would build counts first, so a small
-    // descriptor cannot expand into millions of objects.
     const shape = descriptorShape(
       decoded,
       (objects) => budget.reserve(objects * DESCRIPTOR_OBJECT_BYTES, null),
@@ -301,8 +281,11 @@ const recover = (
     }
     if (proto.name === "")
       return reject("the FileDescriptorProto names no file");
-    if (recovered.has(proto.name)) {
+    const earlier = recovered.get(proto.name);
+    if (earlier !== undefined) {
       duplicates += 1;
+      if (Buffer.compare(earlier.bytes, decoded) !== 0)
+        conflictingDuplicates += 1;
       return;
     }
     recovered.set(proto.name, {
@@ -311,8 +294,6 @@ const recover = (
     });
   };
 
-  // Walk physical MethodDef rows; a MethodPtr table can reorder the type
-  // lists, so each owner comes from the shared ownership lookup.
   const ownerOf = memberDeclaringTypeRowLookup(bytes, layout, 6, memberLists);
   const methodRows = layout.table(6)?.rowCount ?? 0;
   for (let row = 1; row <= methodRows; row += 1) {
@@ -345,8 +326,6 @@ const recover = (
             memberRefKinds: new Map(),
           },
         );
-        // Literals since the last decode site; one literal may be loaded many
-        // times, so their length counts before anything is joined.
         let literals: string[] = [];
         let literalChars = 0;
         for (const instruction of tokenInstructions) {
@@ -381,10 +360,8 @@ const recover = (
             literalChars = 0;
           }
         }
-        // An incompletely decoded body may hide a decode site.
         if (!scanned) unreadable += 1;
       } catch (cause: unknown) {
-        // A budget stops the whole call; a malformed body is one omission.
         if (
           !(cause instanceof ManagedReaderFailure) ||
           cause instanceof ManagedRepresentationFailure
@@ -395,7 +372,6 @@ const recover = (
     }
   }
 
-  // Dependencies first; well-known imports come from the bundled descriptors.
   const ordered: Recovered[] = [];
   const visited = new Set<string>();
   const missing = new Set<string>();
@@ -451,6 +427,12 @@ const recover = (
     limitations.push(
       `${String(duplicates)} descriptor(s) repeat an earlier file name; only the first is listed.`,
     );
+  if (conflictingDuplicates > 0) {
+    limitations.push(
+      `${String(conflictingDuplicates)} descriptor(s) repeat an earlier file name with different bytes; only the first is listed.`,
+    );
+    coverage.recordOmission("conflicting file descriptors");
+  }
   if (missing.size > 0) {
     limitations.push(
       `${String(missing.size)} imported file(s) were neither recovered nor bundled; a registry built from the set lacks them.`,
@@ -479,11 +461,6 @@ const recover = (
   };
 };
 
-/**
- * {@link recover}, with the managed reader's refusals as parse failures: a
- * representation budget is a named limit, other issues malformed or
- * unsupported input.
- */
 export const recoverProtobufDescriptors = (
   ...args: Parameters<typeof recover>
 ): ProtobufDescriptors => {

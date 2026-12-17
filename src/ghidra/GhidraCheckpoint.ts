@@ -87,7 +87,6 @@ const checkpointState = (
     ? { kind: "initial-analysis" }
     : { kind: "retained", sha256: source.sha256 };
 
-/** Semantic generation is stable through the first save; edited states bind their digest. */
 export const ghidraCheckpointSelectionSchema = z
   .object({
     directory: z.string().min(1),
@@ -134,14 +133,7 @@ const failure = (directory: string, reason: string, cause?: unknown) =>
     },
   );
 
-/**
- * Another live REA session held this checkpoint's publication lease for the
- * whole bounded wait. The directory and its setting are valid, so this is
- * contention that ends when that publication finishes, not a configuration
- * fault. `wait` is the bound this session applied.
- */
 export class GhidraCheckpointBusyError extends Error {
-  /** Cleanup that also failed after the refusal; the refusal stays primary. */
   cleanupFailure: AnalysisError | undefined;
   constructor(
     readonly directory: string,
@@ -161,20 +153,8 @@ export class GhidraCheckpointBusyError extends Error {
   }
 }
 
-/**
- * The checkpoint no longer holds the generation this session selected or
- * restored. Nothing was published and the current checkpoint is unchanged:
- * a restore must reopen the target, and a save was refused instead of
- * overwriting the newer generation.
- */
 export class GhidraCheckpointSupersededError extends Error {
-  /** Cleanup that also failed after the refusal; the refusal stays primary. */
   cleanupFailure: AnalysisError | undefined;
-  /**
-   * Whether the session holds Program edits this refusal kept from being
-   * saved. Only a save refuses edits: a restore, including a session whose
-   * initial analysis was overtaken, has none and simply reopens.
-   */
   readonly refusesEdits: boolean;
   constructor(
     readonly directory: string,
@@ -190,7 +170,6 @@ export class GhidraCheckpointSupersededError extends Error {
   }
 }
 
-/** Hash large packed Programs with one 64 KiB buffer and stable descriptor identity. */
 export const hashGhidraPackedProgram = (
   path: string,
   resources: ArtifactResourceScope,
@@ -268,7 +247,6 @@ async function readVerifiedSource(
   return source;
 }
 
-/** A publication renames a new manifest file into place, so its identity changes. */
 const manifestIdentity = async (directory: string): Promise<string | null> => {
   try {
     const state = await lstat(appendCallerPath(directory, "current.json"), {
@@ -280,12 +258,6 @@ const manifestIdentity = async (directory: string): Promise<string | null> => {
   }
 };
 
-/**
- * Readers hold no lease. A publication replaces the manifest and then removes
- * the packed file it superseded, so a read that straddles one can find the
- * replaced manifest or the removed file. Only a read during which the manifest
- * was replaced is repeated; any other failure is reported as it is.
- */
 async function readSource(
   selection: CheckpointSelectionKey,
   resources: ArtifactResourceScope,
@@ -397,6 +369,19 @@ async function readInterruptedQueue(
 }
 
 /** Resolve storage and content identity once for the shared CLI/MCP analysis profile. */
+export const ghidraCheckpointKey = (
+  targetSha256: string,
+  profileDigest: string,
+  queueBuild?: string,
+): string =>
+  sha256Hex(
+    JSON.stringify([
+      targetSha256,
+      profileDigest,
+      ...(queueBuild === undefined ? [] : ["queue", queueBuild]),
+    ]),
+  );
+
 export async function resolveGhidraCheckpoint(
   root: string,
   targetSha256: string,
@@ -443,19 +428,16 @@ export class GhidraCheckpoint {
   #admission:
     | { readonly directory: string; readonly runId: string }
     | undefined;
-  /** The source this session's Program derives from; null before any publication. */
   #source: CheckpointSource | null | undefined;
   #restoredQueue: GhidraQueueRestoreProvenance | undefined;
   #queueAttempt: GhidraQueueAttempt | undefined;
   #state: GhidraCheckpointSelection["state"];
   readonly #pendingRemoval = new Set<string>();
-  /** Reported by every removal failure until a retry removes every file. */
   #cleanupRelease = new AnalysisCleanupRelease();
   #publishedInput: string | undefined;
   constructor(
     readonly selection: GhidraCheckpointSelection,
     private readonly resources: ArtifactResourceScope,
-    /** Bound on waiting for another session's publication, fixed for this session. */
     private readonly saveWait: GhidraCheckpointSaveWait = DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT,
   ) {
     this.#state = selection.state;
@@ -489,7 +471,6 @@ export class GhidraCheckpoint {
     };
   }
 
-  /** Verify the selected generation and return its packed Program, if one exists. */
   async admit(
     runId: string,
     signal?: AbortSignal,
@@ -590,10 +571,6 @@ export class GhidraCheckpoint {
     return this.#queueAttempt;
   }
 
-  /**
-   * Explain a failed private restore: a publication after admission removes
-   * the packed file this session was about to copy.
-   */
   async supersededRestore(
     signal?: AbortSignal,
   ): Promise<GhidraCheckpointSupersededError | undefined> {
@@ -624,29 +601,16 @@ export class GhidraCheckpoint {
     kind: CheckpointLeaseKind = "publication",
   ): Promise<void> {
     const deadline = Deadline.after(this.saveWait.waitMs);
-    // An owner that releases while a probe reads its identity, or another
-    // waiter recovering the released socket, ends within the wait; any other
-    // lease failure, or one that outlasts the wait, is reported unchanged.
-    // The owner-identity probe itself stops at the remaining wait or when
-    // this save is cancelled. A probe cut off by that wait is the busy
-    // refusal: the socket was accepted and no identity arrived in time.
     const handoff = new WeakSet<Error>();
     const probeTimedOut = new WeakSet<Error>();
     const probeAborted = new WeakSet<Error>();
     let heldBy:
       | { readonly runId: string; readonly processId: number }
       | undefined;
-    // A handoff that is still inside the wait. If the wait ends before the
-    // next probe, or that probe acquires only after the wait, this failure
-    // is the result: publication does not start.
     let handoffFailure: Error | undefined;
     for (;;) {
       assertArtifactReadActive(signal);
       let acquired: LeaseAcquisition | undefined;
-      // A probe given the rest of the wait ends exactly when the wait does.
-      // Its timeout is that fact: Node's timer runs on the event loop's
-      // cached clock, which can lag the clock the deadline reads, so the
-      // timer can fire before `deadline.expired()` agrees.
       const waitLeftMs = deadline.remainingMs();
       const probeTimeoutMs = Math.min(
         LEASE_OWNER_RESPONSE_TIMEOUT_MS,
@@ -697,9 +661,6 @@ export class GhidraCheckpoint {
           },
         });
       } catch (cause: unknown) {
-        // A probe this wait aborted has no cleanup of its own. Any other
-        // acquisition failure, including a directory handle whose close
-        // failed, stays primary and keeps the cancellation beside it.
         if (
           isAborted(signal) &&
           !(cause instanceof Error && probeAborted.has(cause)) &&
@@ -758,10 +719,6 @@ export class GhidraCheckpoint {
       await delay(GHIDRA_CHECKPOINT_SAVE_POLL_MS, undefined, { signal }).catch(
         () => undefined,
       );
-      // The poll callback can run after the wait when the event loop stalls.
-      // Contention already observed for this poll used the whole wait, so
-      // do not probe again. A holder becomes the busy refusal. A handoff
-      // that outlasts the wait is reported unchanged.
       assertArtifactReadActive(signal);
       if (!deadline.expired()) continue;
       if (sawHolder)
@@ -774,18 +731,6 @@ export class GhidraCheckpoint {
     }
   }
 
-  /**
-   * Publish a new immutable blob, then atomically replace its manifest, only
-   * while the checkpoint still holds the source this session started from.
-   * Two sessions that both analyzed a target without a checkpoint hold the
-   * same initial generation, so the later one adopts the published Program
-   * instead of publishing a second copy.
-   */
-  /**
-   * `leaseSignal` ends only the wait for another session's publication, which
-   * is this save's cancellation cutoff; once the lease is held, publication
-   * observes `signal` alone, so a close's save completes the bounded copy.
-   */
   async publish(
     path: string,
     signal?: AbortSignal,
@@ -829,8 +774,6 @@ export class GhidraCheckpoint {
         this.#publishedInput = path;
       } else if (sameSource(current, previous))
         await this.#replace(path, previous, signal);
-      // A session that never published holds only its initial analysis and no
-      // edits, so it is a superseded selection that a reopen restores.
       else
         throw new GhidraCheckpointSupersededError(
           admission.directory,
@@ -844,8 +787,6 @@ export class GhidraCheckpoint {
       await this.retryCleanup();
     } catch (cause: unknown) {
       if (!failed) throw cause;
-      // A refusal is the owner's typed outcome: keep it primary, unwrapped,
-      // so its consumers still read it, and carry the cleanup failure on it.
       if (
         primary instanceof GhidraCheckpointSupersededError ||
         primary instanceof GhidraCheckpointBusyError
@@ -863,7 +804,6 @@ export class GhidraCheckpoint {
     assertArtifactReadActive(signal);
   }
 
-  /** Runs under the publication lease after the compare-and-set admitted it. */
   async #replace(
     path: string,
     previous: CheckpointSource | null,

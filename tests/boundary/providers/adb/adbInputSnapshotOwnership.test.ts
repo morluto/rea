@@ -4,7 +4,10 @@ import { basename, dirname, join } from "node:path";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { adbDouble } from "../../../support/adb/adbProcessDouble.js";
 
-import { AdbProvider } from "../../../../src/adb/AdbProvider.js";
+import {
+  AdbProvider,
+  type AdbProviderOptions,
+} from "../../../../src/adb/AdbProvider.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { primaryAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -22,7 +25,6 @@ vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   runAdbProcess: (await import("../../../support/adb/adbProcessDouble.js"))
     .runAdbProcessDouble,
 }));
-// A running adb server makes `adb start-server` a successful no-op.
 vi.mock("../../../../src/adb/AdbServer.js", () => ({
   startAdbServer: async () => ({ ok: true, value: undefined }),
 }));
@@ -45,7 +47,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const fixture = async () => {
+const fixture = async (
+  createRuntimeRoot?: AdbProviderOptions["createRuntimeRoot"],
+) => {
   const root = await createTestTempDirectory("rea-adb-input-owner-");
   const binary = join(root, "adb");
   const source = join(root, "payload.bin");
@@ -68,7 +72,6 @@ const fixture = async () => {
   });
   adbDouble.device.mockImplementation(async (args) => {
     if (args[2] === "shell" && args[3] === "test" && args[5] === devicePath) {
-      // The selected destination is a file.
       if (args[4] === "-d") return { exitCode: 1 };
       if (args[4] === "-e")
         return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
@@ -97,7 +100,10 @@ const fixture = async () => {
     }
     throw new Error(`Unexpected ADB fixture command: ${JSON.stringify(args)}`);
   });
-  const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
+  const provider = new AdbProvider({
+    environment: { REA_ADB_PATH: binary },
+    ...(createRuntimeRoot === undefined ? {} : { createRuntimeRoot }),
+  });
   onTestFinished(() => provider.close());
   return {
     root,
@@ -118,15 +124,16 @@ const fixture = async () => {
 };
 
 test("retains failed snapshot cleanup ownership and retries it on close", async () => {
-  const f = await fixture();
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  vi.mocked(rm).mockImplementationOnce(async (path, options) => {
-    if (basename(String(path)).startsWith("rea-adb-input-"))
-      throw new Error("snapshot cleanup denied");
-    return actualFs.rm(path, options);
+  let closeAttempts = 0;
+  const f = await fixture(async (options) => {
+    const root = await PrivateRuntimeRoot.create(options);
+    return {
+      path: root.path,
+      close: async () => {
+        if (++closeAttempts === 1) throw new Error("snapshot cleanup denied");
+        await root.close();
+      },
+    };
   });
 
   const result = await f.provider.execute(f.request);
@@ -184,7 +191,7 @@ test("closes retained snapshot handles before removing their runtime root", asyn
     const handle = await originalOpen(...args);
     const path = String(args[0]);
     const isSource = path === f.source;
-    const isSnapshot = path.startsWith(`${runtimePath}/`);
+    const isSnapshot = dirname(path) === runtimePath;
     if (!isSource && !isSnapshot) return handle;
     if (isSnapshot) snapshotHandleOpen = true;
     return new Proxy(handle, {
@@ -209,8 +216,6 @@ test("closes retained snapshot handles before removing their runtime root", asyn
   expect(closeAttempts.get(join(runtimePath, "payload.bin"))).toBe(2);
   expect(rootClosedWithHandleOpen).toBe(false);
   if (!result.ok) {
-    // Both close owners failed in the snapshot boundary and recovered in the
-    // immediate runtime-root drain. Their old cleanup flags must not survive.
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
     expect(result.error.cause).toBeDefined();
@@ -634,19 +639,21 @@ test("resolves package-directory cleanup on the originating pull error", async (
 test.each([false, true])(
   "preserves cancellation and push receipt during final snapshot cleanup (cleanup failure: %s)",
   async (failCleanup) => {
-    const f = await fixture();
     const controller = new AbortController();
     const abortReason = new Error("caller stopped after snapshot cleanup");
-    const actualFs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    vi.mocked(rm).mockImplementationOnce(async (path, options) => {
-      if (basename(String(path)).startsWith("rea-adb-input-")) {
-        controller.abort(abortReason);
-        if (failCleanup) throw new Error("snapshot cleanup denied");
-      }
-      return actualFs.rm(path, options);
+    let closeAttempts = 0;
+    const f = await fixture(async (options) => {
+      const root = await PrivateRuntimeRoot.create(options);
+      return {
+        path: root.path,
+        close: async () => {
+          if (++closeAttempts === 1) {
+            controller.abort(abortReason);
+            if (failCleanup) throw new Error("snapshot cleanup denied");
+          }
+          await root.close();
+        },
+      };
     });
 
     const result = await f.provider.execute(f.request, {
@@ -845,7 +852,6 @@ test("retains the push input workspace until unfinished command cleanup succeeds
     device_digest_source: "unavailable",
   });
 
-  // A subsequent operation retries the retained root (and its child command) before admitting work.
   const blocked = await provider.execute({
     operation: "list_adb_devices",
     input: {},

@@ -18,11 +18,10 @@ import {
   parseCertificate,
   PeCertificateAsn1Failure,
   readAsn1,
+  type PeSignedAttributeDefect,
 } from "./PeCertificateAsn1.js";
 import { parsePeCertificatesFromHandle } from "./PeCertificateParser.js";
 
-// Independent boundary examples: changing an allowance requires reviewing
-// both the admitted and rejected certificate shapes.
 const ASN1_NODE_BUDGET = 16_384;
 const ASN1_DEPTH_BUDGET = 64;
 const MAX_OID_BYTES = 256;
@@ -35,7 +34,6 @@ const defaults = inspectPeCertificatesInputSchema.parse({
 
 const parse = (bytes: Buffer) => parsePeCertificateFixture(bytes, defaults);
 
-/** The certificate table parser's own refusal, with its parsed facts. */
 const tableFailure = (
   kind: "malformed" | "truncated" | "unsupported",
   detail: RegExp,
@@ -156,8 +154,6 @@ it("reports unsigned attribute OIDs and incomplete nested coverage", async () =>
   }
 });
 
-// The parser always reports the field (null when absent), so a report that
-// omits it is refused at that field rather than read as unknown.
 it("refuses a signer that omits unsigned_attribute_oids", async () => {
   const report = await parse(peCertificateFixture(false));
   const [entry] = report.entries;
@@ -259,8 +255,6 @@ it.each([false, true])(
         for (let missing = 1; missing <= gap; missing += 1) {
           const truncated = Buffer.from(bytes);
           truncated.writeUInt32LE(tableSize - missing, directoryAt + 4);
-          // Every advertised entry byte still exists; only its final
-          // alignment range extends beyond the declared table.
           expect(length).toBeLessThanOrEqual(tableSize - missing);
           await expect(parse(truncated)).rejects.toThrow(
             tableFailure("truncated", /alignment padding is truncated/u),
@@ -601,6 +595,237 @@ it("fails signedData whose signerInfos set is empty", async () => {
   );
 });
 
+const CONTENT_TYPE = "1.2.840.113549.1.9.3";
+const MESSAGE_DIGEST = "1.2.840.113549.1.9.4";
+const SIGNING_TIME = "1.2.840.113549.1.9.5";
+const signedAttributeType = (last: number) =>
+  der(
+    0x06,
+    Buffer.from([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, last]),
+  );
+const contentTypeAttribute = (value: Buffer) =>
+  derSeq(signedAttributeType(3), derSet(value));
+const messageDigestAttribute = derSeq(
+  signedAttributeType(4),
+  derSet(der(0x04, Buffer.alloc(32))),
+);
+const SPC_INDIRECT_DATA_OID = der(
+  0x06,
+  Buffer.from([0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x04]),
+);
+const parseSignerWith = (
+  eContentType: Buffer,
+  attributes: Buffer[] | null,
+  signedAttrsTag = 0xa0,
+) =>
+  parse(
+    peCertificateFixture(
+      false,
+      contentInfo(
+        derSeq(
+          derInt(1),
+          derSet(SHA256_ALG),
+          derSeq(eContentType),
+          derSet(
+            derSeq(
+              derInt(1),
+              derSeq(derSeq(), derInt(1)),
+              SHA256_ALG,
+              ...(attributes === null
+                ? []
+                : [der(signedAttrsTag, Buffer.concat(attributes))]),
+              SHA256_ALG,
+              der(0x04, Buffer.from([1])),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+const rejectsSignedAttribute = (
+  pending: Promise<unknown>,
+  signedAttribute: PeSignedAttributeDefect | null,
+  detail = /./u,
+) =>
+  expect(pending).rejects.toThrow(
+    expect.objectContaining({
+      name: "ParseFailureError",
+      failure: expect.objectContaining({
+        kind: "malformed",
+        detail: expect.stringMatching(detail),
+      }),
+      cause: expect.objectContaining({ signedAttribute }),
+    }),
+  );
+
+it("requires content-type and message-digest signed attributes", async () => {
+  const contentType = contentTypeAttribute(DATA_OID);
+  const digest = der(0x04, Buffer.alloc(32));
+  const signingTime = derSeq(
+    signedAttributeType(5),
+    derSet(der(0x17, Buffer.from("250101000000Z"))),
+  );
+  const report = (...attributes: Buffer[]) =>
+    parseSignerWith(DATA_OID, attributes);
+  const cases: [Buffer[], PeSignedAttributeDefect][] = [
+    [[], { reason: "missing", attribute: CONTENT_TYPE }],
+    [[messageDigestAttribute], { reason: "missing", attribute: CONTENT_TYPE }],
+    [[contentType], { reason: "missing", attribute: MESSAGE_DIGEST }],
+    [
+      [contentType, derSeq(signedAttributeType(4))],
+      { reason: "malformed", attribute: MESSAGE_DIGEST },
+    ],
+    [
+      [contentType, messageDigestAttribute, contentType],
+      { reason: "repeated", attribute: CONTENT_TYPE },
+    ],
+    [
+      [contentType, derSeq(signedAttributeType(4), derSet())],
+      { reason: "invalid-value", attribute: MESSAGE_DIGEST },
+    ],
+    [
+      [contentType, derSeq(signedAttributeType(4), derSet(digest, digest))],
+      { reason: "invalid-value", attribute: MESSAGE_DIGEST },
+    ],
+    [
+      [derSeq(signedAttributeType(3), derSet(digest)), messageDigestAttribute],
+      { reason: "invalid-value", attribute: CONTENT_TYPE },
+    ],
+    ...[Buffer.alloc(0), Buffer.from([0x81])].map(
+      (oid): [Buffer[], PeSignedAttributeDefect] => [
+        [
+          derSeq(signedAttributeType(3), derSet(der(0x06, oid))),
+          messageDigestAttribute,
+        ],
+        { reason: "invalid-value", attribute: CONTENT_TYPE },
+      ],
+    ),
+    [
+      [contentType, messageDigestAttribute, derSeq(signedAttributeType(5))],
+      { reason: "malformed", attribute: SIGNING_TIME },
+    ],
+    [
+      [contentType, messageDigestAttribute, derSeq(derInt(5), derSet())],
+      { reason: "malformed", attribute: null },
+    ],
+    [
+      [
+        contentType,
+        messageDigestAttribute,
+        derSeq(der(0x06, Buffer.alloc(0)), derSet()),
+      ],
+      { reason: "malformed", attribute: null },
+    ],
+    [
+      [
+        contentType,
+        messageDigestAttribute,
+        derSeq(signedAttributeType(5), derSet(), derInt(1)),
+      ],
+      { reason: "malformed", attribute: SIGNING_TIME },
+    ],
+  ];
+  for (const [attributes, signedAttribute] of cases)
+    await rejectsSignedAttribute(report(...attributes), signedAttribute);
+  for (const optional of [
+    signingTime,
+    derSeq(signedAttributeType(5), derSet(derInt(7))),
+    derSeq(der(0x06, Buffer.from([0x2a, 0x03, 0x04])), derSet()),
+  ])
+    expect(
+      (await report(messageDigestAttribute, optional, contentType)).entries[0]
+        ?.pkcs7?.signers[0]?.authenticated_attributes,
+    ).toBe(true);
+});
+
+it("matches signed attributes to the encapsulated content type", async () => {
+  const dataContentType = contentTypeAttribute(DATA_OID);
+  const indirectContentType = contentTypeAttribute(SPC_INDIRECT_DATA_OID);
+  const cases: [Buffer, Buffer[] | null, PeSignedAttributeDefect][] = [
+    // RFC 5652 11.1: the content-type value is the eContentType.
+    [
+      DATA_OID,
+      [indirectContentType, messageDigestAttribute],
+      { reason: "mismatched", attribute: CONTENT_TYPE },
+    ],
+    [
+      SPC_INDIRECT_DATA_OID,
+      [dataContentType, messageDigestAttribute],
+      { reason: "mismatched", attribute: CONTENT_TYPE },
+    ],
+    // RFC 5652 5.3: signedAttrs may be omitted only for id-data.
+    [SPC_INDIRECT_DATA_OID, null, { reason: "absent", attribute: null }],
+    [
+      SPC_INDIRECT_DATA_OID,
+      [dataContentType],
+      { reason: "missing", attribute: MESSAGE_DIGEST },
+    ],
+  ];
+  for (const [eContentType, attributes, signedAttribute] of cases)
+    await rejectsSignedAttribute(
+      parseSignerWith(eContentType, attributes),
+      signedAttribute,
+    );
+  const accepted: [Buffer, Buffer[] | null, boolean][] = [
+    [
+      SPC_INDIRECT_DATA_OID,
+      [indirectContentType, messageDigestAttribute],
+      true,
+    ],
+    [DATA_OID, null, false],
+  ];
+  for (const [eContentType, attributes, authenticated] of accepted)
+    expect(
+      (await parseSignerWith(eContentType, attributes)).entries[0]?.pkcs7
+        ?.signers[0]?.authenticated_attributes,
+    ).toBe(authenticated);
+  await rejectsSignedAttribute(
+    parseSignerWith(der(0x06, Buffer.alloc(0)), [
+      dataContentType,
+      messageDigestAttribute,
+    ]),
+    null,
+    /Empty OBJECT IDENTIFIER/u,
+  );
+  const unknown = derSeq(der(0x06, Buffer.from([0x2a, 0x03, 0x04])), derSet());
+  expect(
+    (
+      await parseSignerWith(DATA_OID, [
+        dataContentType,
+        unknown,
+        messageDigestAttribute,
+        unknown,
+      ])
+    ).entries[0]?.pkcs7?.signers[0]?.authenticated_attributes,
+  ).toBe(true);
+  const longArc = Buffer.concat([
+    Buffer.from([0x2a]),
+    Buffer.alloc(32, 0x81),
+    Buffer.from([0x01]),
+  ]);
+  await expect(
+    parseSignerWith(DATA_OID, [
+      dataContentType,
+      messageDigestAttribute,
+      derSeq(der(0x06, longArc), derSet()),
+    ]),
+  ).rejects.toThrow(
+    expect.objectContaining({
+      exhausted: { allowance: "oid-arc-bytes", limit: 32 },
+      signedAttribute: null,
+    }),
+  );
+  await rejectsSignedAttribute(
+    parseSignerWith(
+      SPC_INDIRECT_DATA_OID,
+      [indirectContentType, messageDigestAttribute],
+      0x31,
+    ),
+    null,
+    /missing its signature OCTET STRING/u,
+  );
+});
+
 it("keeps subjectKeyIdentifier bytes on the signer", async () => {
   const ski = Buffer.from([0x00, 0xab, 0xcd]);
   const signer = derSeq(
@@ -706,7 +931,6 @@ it("rejects a SignerInfo version that does not match its sid", async () => {
     ).toHaveLength(1);
 });
 
-// X.690 8.3.1 and 8.3.2 apply under BER as well as DER.
 const malformedSerials = [
   [],
   [0x00, 0x00],
@@ -827,7 +1051,6 @@ it("reads a dual-signed, timestamped signature as deep as signed Windows binarie
       unsigned_attribute_oids: ["1.3.6.1.4.1.311.2.4.1"],
     }),
   ]);
-  // The nested signature and its timestamp are not inventoried yet.
   expect(report.coverage).toMatchObject({
     status: "partial",
     certificates: 1,
@@ -846,8 +1069,6 @@ it("stops decoding a certificate payload at the ASN.1 depth budget", () => {
   );
 });
 
-// Walks definite-length DER on its own, so the fixture's depth does not depend
-// on the reader under test. The outermost value is level 0, as in the reader.
 const derDepth = (bytes: Buffer, level = 0): number => {
   let deepest = level;
   let at = 0;
@@ -868,8 +1089,6 @@ const derDepth = (bytes: Buffer, level = 0): number => {
 };
 
 it("builds the dual-signed fixture one level past the shared reader's default", () => {
-  // The shared reader admits level 32 by default. A shallower fixture would
-  // pass without the PE depth budget and prove nothing.
   expect(derDepth(pkcs7DualSignedTimestampedFixture())).toBe(33);
 });
 
@@ -1046,7 +1265,6 @@ it.each(["signature", "public-key", "issuer-id", "subject-id"] as const)(
       readAsn1(
         derSeq(
           derSeq(
-            // Unique identifiers need v2 or v3.
             der(0xa0, derInt(2)),
             derInt(1),
             SHA256_ALG,
@@ -1226,7 +1444,6 @@ it("accepts only RFC 5280 UTC validity instants", () => {
     expect(() => parseCertificate(certificate(der(tag, content)))).toThrow(
       PeCertificateAsn1Failure,
     );
-  // UTCTime 00 is 2000, a leap year; GeneralizedTime carries 2050 onward.
   for (const [tag, time] of [
     [0x17, "000229235959Z"],
     [0x17, "240229000000Z"],
@@ -1259,9 +1476,6 @@ it.each([
   },
 );
 
-// A DER form outside the decoder's coverage is not evidence of corrupt bytes:
-// the table reports it as unsupported, so a valid future file is never
-// blamed as malformed.
 it("refuses an unimplemented certificate name form as unsupported", async () => {
   const payload = pkcs7SignedDataFixture(undefined, undefined, undefined, [], {
     subject: directoryName(der(0x1b, Buffer.from("name"))),
@@ -1478,7 +1692,6 @@ it("rejects a certificate whose signatureAlgorithm differs from its TBS signatur
       ),
     );
   const sha1 = derSeq(der(0x06, Buffer.from([0x2b, 0x0e, 0x03, 0x02, 0x1a])));
-  // The same OID with explicit NULL parameters is still a different identifier.
   const sha256WithNull = der(
     0x30,
     Buffer.concat([SHA256_ALG.subarray(2), der(0x05, Buffer.alloc(0))]),
@@ -1523,7 +1736,6 @@ it("rejects malformed and repeated certificate extensions", () => {
     derSeq(ski, derInt(1)),
     derSeq(ski, derInt(1), skiValue),
     derSeq(ski, critical(0xff, 0xff), skiValue),
-    // X.690 11.1 requires DER TRUE=0xff; 11.5 omits DEFAULT FALSE.
     ...[0x00, 0x01, 0x7f, 0xfe].map((value) =>
       derSeq(ski, critical(value), skiValue),
     ),
@@ -1599,9 +1811,6 @@ it.each([
 );
 
 it("stops at max_entries lazily without materializing the rest of the table", async () => {
-  // Two well-formed 8-byte WIN_CERTIFICATE entries. With max_entries=1 the
-  // lazy walk must refuse on capacity after the first entry instead of
-  // retaining an array of every range up front.
   const entry = Buffer.alloc(8);
   entry.writeUInt32LE(8, 0);
   entry.writeUInt16LE(0x0200, 4);

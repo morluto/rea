@@ -14,12 +14,17 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
-import { webScreenshotSchema } from "../../dist/domain/webScreenshot.js";
+import {
+  compareWebScreenshotsInputSchema,
+  webScreenshotSchema,
+} from "../../dist/domain/webScreenshot.js";
 import { comparePngScreenshots } from "../../dist/domain/pngVisualDiff.js";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createVerifierCommands } from "./verify-commands.mjs";
 
-/** Verify a real, large PNG through production CLI and stdio MCP boundaries. */
+const compareScreenshots = (input) =>
+  comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
+
 export async function verifyLargeScreenshotE2e(endpoint, origin) {
   const commands = await createVerifierCommands();
   const entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url));
@@ -96,7 +101,6 @@ export async function verifyLargeScreenshotE2e(endpoint, origin) {
       args: [entrypoint, "mcp"],
       env: { ...env, REA_MCP_MAX_RESPONSE_BYTES: String(maxBufferSize) },
       stderr: "pipe",
-      // The SDK defaults to a 10 MiB receive buffer; inline PNG output is larger.
       maxBufferSize,
     });
     client = browserVerifierMcpClient("browser-screenshot-real-e2e");
@@ -118,7 +122,7 @@ export async function verifyLargeScreenshotE2e(endpoint, origin) {
     );
     const mcpScreenshot = mcpEvidence.normalized_result;
     assert.deepEqual(mcpScreenshot.artifact, screenshot.artifact);
-    const compared = comparePngScreenshots({
+    const compared = compareScreenshots({
       before: screenshot.artifact,
       after: mcpScreenshot.artifact,
       channel_threshold: 0,

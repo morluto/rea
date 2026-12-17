@@ -296,7 +296,6 @@ it("charges indirect form chains against a shared decode allowance", () => {
 
 it("stays complete when a walk uses exactly the decode allowance", () => {
   const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x16 }]);
-  // One step for the read and one per DW_FORM_indirect hop: hops + 2 steps.
   const chain = (hops: number) =>
     compileUnit({
       attributes: [Buffer.alloc(hops, 0x16), uleb(0x08), Buffer.from("a.c\0")],
@@ -627,7 +626,6 @@ it("decodes every unit of a page whose abbreviation tables exceed one table's bu
 });
 
 it("counts and pages units past 100000 framed units", () => {
-  // Zero-length units frame the next unit with only their initial length.
   const count = 100_003;
   const parsed = walk(Buffer.alloc(count * 4), null, {
     pageOffset: 100_001,

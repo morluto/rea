@@ -44,7 +44,6 @@ it("preserves Android sibling cleanup failures and retries only unfinished owner
     {
       env: {},
       serve: async (factory) => {
-        // The SDK can create a discovery probe followed by replacement servers.
         await factory({ era: "modern" });
         await factory({ era: "legacy" });
         await factory({ era: "modern" });
@@ -82,7 +81,6 @@ it("preserves Android sibling cleanup failures and retries only unfinished owner
       errors: failures,
     });
     expect(closes.map((close) => close.mock.calls.length)).toEqual([1, 1, 1]);
-    // One recovered owner leaves the exact remaining failure available.
     closes[0]?.mockResolvedValue(undefined);
     await expect(transport.closeAndroid()).rejects.toBe(failures[1]);
     expect(closes.map((close) => close.mock.calls.length)).toEqual([2, 2, 1]);
@@ -151,8 +149,6 @@ it.each(["server close", "server construction"] as const)(
           errors: [{ name: "AggregateError", errors: [failure] }],
         });
       }
-      // Failed construction also attempts cleanup before returning its partial
-      // owner. Both paths must preserve the same failed provider for fallback.
       expect(underlyingClose).toHaveBeenCalledTimes(1);
       await transport.closeAndroid();
       expect(underlyingClose).toHaveBeenCalledTimes(2);

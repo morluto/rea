@@ -46,13 +46,11 @@ const nativeAnalysisEnvironment = (
   return appEnvironment;
 };
 
-/** Native admission issues and an explicitly configured timeout's independent facts. */
 export interface NativeAnalysisConfigurationInspection {
   readonly issues: readonly ConfigurationSettingIssue[];
   readonly configuredHopperStartupTimeout?: Result<number, ConfigurationError>;
 }
 
-/** Inspect native admission without probing launchers or losing mixed-invalid diagnostics. */
 export const inspectNativeAnalysisConfiguration = (
   environment: Readonly<Record<string, string | undefined>>,
 ): NativeAnalysisConfigurationInspection => {
@@ -74,8 +72,6 @@ export const inspectNativeAnalysisConfiguration = (
       issues,
       configuredHopperStartupTimeout: ok(admitted.value.value),
     };
-  // Another setting may reject the aggregate before this supplied timeout's
-  // facts are available. Its dedicated diagnostic still uses the same schema.
   const timeout = providerStartupTimeoutSchema.safeParse(configuredTimeout);
   return {
     issues,
@@ -93,7 +89,6 @@ export const inspectNativeAnalysisConfiguration = (
   };
 };
 
-/** Parse provider configuration and runtime prerequisites at the composition root. */
 export const parseConfig = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Result<AppConfig, ConfigurationError> => {

@@ -23,6 +23,7 @@ import {
   EvidenceReferenceError,
 } from "../../domain/evidenceErrors.js";
 import { resolveArtifactInventoryEvidence } from "./ArtifactInventorySources.js";
+import { resolveArtifactComparisonSources } from "./ArtifactComparisonEvidence.js";
 import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import {
   artifactGraphDigest,
@@ -165,7 +166,6 @@ const hashesUnknown =
 
 type SummaryEra = "pre-ce1f4b1bb" | "pre-b395190e4" | "current";
 
-/** Recommit an inventory whose two independent unknowns exercise both migrations. */
 const unknownInventory = (target: Partial<EvidenceSubjectTarget> = {}) => {
   const original = ARTIFACT_COMPARISON_EXAMPLE.left;
   const inventory = artifactInventoryResultSchema.parse(
@@ -208,11 +208,6 @@ const unknownInventory = (target: Partial<EvidenceSubjectTarget> = {}) => {
   );
 };
 
-/**
- * Exact non-PCK/non-PyInstaller summary deltas checked against the projectors at
- * ce1f4b1bb^ and b395190e4^. The first omitted coverage and both caveats; the
- * second included coverage/traversal, but still omitted the hash caveat.
- */
 const resealSummary = (
   result: ReturnType<typeof artifactInventorySummaryViewResultSchema.parse>,
 ) => {
@@ -262,7 +257,6 @@ const summaryAtEra = async (era: SummaryEra, aliasPath?: string) => {
   };
 };
 
-// The Evidence format owner no longer rebuilds 6.7-era summary identities.
 it.each<SummaryEra>(["pre-ce1f4b1bb", "pre-b395190e4"])(
   "refuses the %s summary with recreate guidance",
   async (era) => {
@@ -384,8 +378,6 @@ it("authenticates a retained parent's content instead of trusting its original I
   });
   const tampered: Evidence = {
     ...parent,
-    // The Evidence ID commits to the raw result. The inventory summary
-    // omits it, so reprojection cannot detect this substitution.
     raw_result: { changed: true },
   };
   expect(await resolveForComparison(summary, () => tampered)).toMatchObject({
@@ -438,10 +430,42 @@ it("authenticates an alias summary of a selected flash image against its retaine
     view: { kind: "summary" },
   });
   if (!summary.ok) throw summary.error;
-  // The owner rebinds its retained parent to the alias with the selection, so
-  // the reprojected summary names the same path and Evidence ID.
   expect(await resolveForComparison(summary.value, () => parent)).toEqual({
     ok: true,
     value: parent,
+  });
+});
+
+it("preserves cancellation while the current inventory owner resolves a retained summary", async () => {
+  const { parent, summary } = await artifactSummary();
+  const right = ARTIFACT_COMPARISON_EXAMPLE.right;
+  const records = new Map(
+    [parent, summary, right].map((record) => [record.evidence_id, record]),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancelled during inventory source resolution");
+  let parentReads = 0;
+  const result = await resolveArtifactComparisonSources(
+    {
+      left: { kind: "retained-evidence", evidence_id: summary.evidence_id },
+      right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+    },
+    (id) => {
+      if (id === parent.evidence_id) {
+        parentReads += 1;
+        controller.abort(reason);
+      }
+      return records.get(id);
+    },
+    { signal: controller.signal },
+  );
+  expect(parentReads).toBeGreaterThan(0);
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCancelledError",
+      operation: "compare_artifacts",
+      cause: reason,
+    },
   });
 });

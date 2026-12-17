@@ -277,7 +277,7 @@ it("reuses complete collector pages for the requested attempt and falls back to 
       "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=1",
     );
   }
-  await api.getJobs("owner/rea", 10, 3);
+  await expect(api.getJobs("owner/rea", 10, 3)).rejects.toThrow(/attempt/u);
   expect(requests).toEqual([
     "repos/owner/rea/actions/runs/10/attempts/3/jobs?per_page=100&page=1",
   ]);
@@ -356,6 +356,112 @@ it("writes informational JSON and Markdown from the supplied manifest using only
   });
   expect(markdown).toContain("Informational only");
   expect(markdown).toContain("Unknown means evidence was incomplete");
+});
+
+it("reports live CI failures that fall outside the timing sample once per attempt", async () => {
+  const directory = await createTestTempDirectory("rea-ci-failure-index-");
+  const createdAfter = "2026-12-15T12:00:00.000Z";
+  const createdAt = "2026-12-16T11:00:00.000Z";
+  const indexCalls: string[] = [];
+  const attemptCalls: [number, number][] = [];
+  const api = createGitHubApi({
+    token: "fixture",
+    async apiRequest(method, endpoint) {
+      expect(method).toBe("GET");
+      const url = new URL(`https://api.github.com/${endpoint}`);
+      const attempt =
+        /^\/repos\/owner\/rea\/actions\/runs\/(\d+)\/attempts\/(\d+)$/u.exec(
+          url.pathname,
+        );
+      if (attempt) {
+        attemptCalls.push([Number(attempt[1]), Number(attempt[2])]);
+        return run({ id: Number(attempt[1]), run_attempt: Number(attempt[2]) });
+      }
+      expect(url.pathname).toBe(
+        "/repos/owner/rea/actions/workflows/ci.yml/runs",
+      );
+      indexCalls.push(endpoint);
+      const query = url.searchParams;
+      expect(query.get("created")).toBe(`>=${createdAfter}`);
+      expect(query.get("per_page")).toBe("100");
+      if (query.get("status") === "timed_out")
+        throw new Error("timed out listing unavailable");
+      const failure = { ...run(), created_at: createdAt };
+      return {
+        total_count: 5,
+        workflow_runs: [
+          failure,
+          { ...failure, id: 21, run_attempt: 2 },
+          { ...failure, id: 30, repository: { full_name: "another/rea" } },
+          { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },
+          { ...failure, id: 32, path: ".github/workflows/release.yml" },
+        ],
+      };
+    },
+  });
+  const failureIndex = await api.listRecentFailures("owner/rea", createdAfter);
+  expect(indexCalls).toHaveLength(2);
+  expect(failureIndex.runs.map(({ id }) => id)).toEqual([10, 21]);
+  const jobCalls: [number, number][] = [];
+  const report = await reportCiFailures({
+    repository: "owner/rea",
+    defaultBranch: "main",
+    batchManifest: {
+      repository: "owner/rea",
+      runs: [
+        {
+          id: 10,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
+        {
+          id: 21,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
+      ],
+    },
+    failureIndex,
+    api: {
+      ...api,
+      async getJobs(_repository, id, attempt) {
+        jobCalls.push([Number(id), attempt]);
+        return [
+          {
+            ...job({ name: "Test shard (1/12)" }),
+            run_id: Number(id),
+            run_attempt: attempt,
+          },
+        ];
+      },
+    },
+    outputDirectory: directory,
+  });
+  const expectedAttempts = [
+    [10, 1],
+    [21, 1],
+    [21, 2],
+  ];
+  expect(attemptCalls).toEqual(expectedAttempts);
+  expect(jobCalls).toEqual(expectedAttempts);
+  expect(
+    report.failures.map(({ runId, runAttempt }) => [runId, runAttempt]),
+  ).toEqual(expectedAttempts);
+  expect(report.boundedInput.failureIndex).toEqual({
+    indexedRuns: 2,
+    truncated: true,
+    errors: [
+      { conclusion: "timed_out", reason: "timed out listing unavailable" },
+    ],
+  });
 });
 
 it.each([
@@ -522,6 +628,21 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     artifacts,
   });
   const runRecord = { id: 10, head_sha: sha("a") };
+  const select = (runId: unknown, recordedId: unknown) => {
+    const candidate = {
+      ...artifact,
+      workflow_run: { ...artifact.workflow_run, id: recordedId },
+    };
+    return selectStaticCheckArtifact(
+      { total_count: 1, artifacts: [candidate] },
+      { ...runRecord, id: runId as NonNullable<CiRun["id"]> },
+      1,
+    );
+  };
+  expect(select([10], 10)).toBeNull();
+  expect(select(10, [10])).toBeNull();
+  expect(select(10, "10")).toMatchObject({ id: 12 });
+  expect(select("10", 10)).toMatchObject({ id: 12 });
   expect(selectStaticCheckArtifact(listing(1, artifact), runRecord, 1)).toBe(
     artifact,
   );
@@ -673,4 +794,150 @@ it("keeps verified static failure attribution across repository casing", () => {
     mainRun: { ...input.mainRun, repository: owner },
   });
   expect(result.classification).toBe("matching-main-diagnostics");
+});
+
+it("rejects incomplete live job evidence after a collector miss", async () => {
+  const item = {
+    id: 7,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const { page, problem } of [
+    { page: null, problem: /job_list_incomplete_or_malformed/u },
+    { page: { jobs: [item] }, problem: /total_count/u },
+    { page: { total_count: 2, jobs: [item] }, problem: /total_count/u },
+    {
+      page: { total_count: 2, jobs: [item, item] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      page: { total_count: 1, jobs: [{ ...item, run_attempt: 1 }] },
+      problem: /different workflow run or attempt/u,
+    },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async () => page,
+    });
+    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
+  }
+});
+
+it("does not fetch a different run or attempt by coercing malformed IDs", async () => {
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      return {};
+    },
+  });
+  for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
+    await expect(api.getRun("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(
+      api.getJobs("owner/rea", 10, invalid as unknown as number),
+    ).rejects.toThrow(/positive safe integers/u);
+  }
+  expect(calls).toEqual([]);
+});
+
+it.each(["run", "job"] as const)(
+  "rejects a noncanonical attempt in %s response evidence",
+  async (response) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-failure-report-identity-",
+    );
+    const calls: string[] = [];
+    const malformedAttempt = "01" as unknown as number;
+    const unexpected = async () => {
+      calls.push("unexpected");
+      throw new Error("Malformed evidence reached attribution");
+    };
+    const api: FailureReportApi = {
+      async getRun() {
+        calls.push("run");
+        return run({ run_attempt: response === "run" ? malformedAttempt : 1 });
+      },
+      async getJobs() {
+        calls.push("jobs");
+        return [
+          {
+            ...job(),
+            run_id: 10,
+            run_attempt: response === "job" ? malformedAttempt : 1,
+          },
+        ];
+      },
+      getStaticEvidence: unexpected,
+      getAncestry: unexpected,
+      verifyExecutionSource: unexpected,
+      getBlobIdentity: unexpected,
+    };
+    const result = await reportCiFailures({
+      repository: "owner/rea",
+      defaultBranch: "main",
+      batchManifest: {
+        repository: "owner/rea",
+        runs: [
+          {
+            id: 10,
+            runAttempt: 1,
+            workflow: "CI",
+            event: "pull_request",
+            conclusion: "failure",
+            status: "collected",
+          },
+        ],
+      },
+      outputDirectory,
+      api,
+    });
+    expect(result.failures).toEqual([
+      {
+        runId: 10,
+        runAttempt: 1,
+        classification: "unknown",
+        reason: `workflow_${response}_identity_mismatch`,
+      },
+    ]);
+    expect(calls).toEqual(response === "run" ? ["run"] : ["run", "jobs"]);
+  },
+);
+
+it("requires a distinct main occurrence for every repeated diagnostic", () => {
+  const repeated = { ...comparison(), diagnostics: [diagnostic, diagnostic] };
+  expect(classifyFailure(repeated)).toEqual({
+    classification: "unknown",
+    reason: "main_run_does_not_contain_the_same_structured_diagnostic",
+  });
+  expect(
+    classifyFailure({ ...repeated, mainDiagnostics: [diagnostic, diagnostic] })
+      .classification,
+  ).toBe("matching-main-diagnostics");
+});
+
+it("rejects coerced artifact IDs before attempting a download", async () => {
+  for (const artifactId of ["1e2", "0x10", " 4 ", true, [5]]) {
+    let requested = false;
+    await expect(
+      readStaticCheckArtifact({
+        repository: "owner/rea",
+        artifactId: artifactId as unknown as number,
+        token: "fixture-token",
+        fetchImpl: (async () => {
+          requested = true;
+          throw new Error("unexpected download");
+        }) as typeof fetch,
+      }),
+    ).rejects.toThrow("artifact ID must be a positive integer");
+    expect(requested).toBe(false);
+  }
 });

@@ -61,8 +61,6 @@ await withVerifierFixture(fixture, async () => {
       name: "inspect_keyed_archive",
       arguments: { path: "../other.plist" },
     });
-    // Standalone archives reject a path other than the admitted basename.
-    // KeyedArchiveReader throws AnalysisInputError; classification is invalid_request.
     assert.partialDeepStrictEqual(requireMcpToolError(invalid), {
       code: "invalid_request",
       details: {

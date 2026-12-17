@@ -86,7 +86,6 @@ it("reads extraction Evidence saved before files recorded their FFS owner", () =
     items: [{ source_index: 1 }, { source_index: 0 }],
     coverage: { total: 2 },
   });
-  // An unrecorded owner is unknown, so it matches no owner filter.
   expect(
     project(report, {
       kind: "uefi-extraction",

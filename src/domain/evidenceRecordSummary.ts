@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
@@ -9,15 +9,14 @@ import {
   type Evidence,
 } from "./evidence.js";
 import type { EvidenceBundle } from "./evidenceBundle.js";
+import type { InvestigationStatistics } from "./investigationLifecycle.js";
 import { nativeValueFlowMetadataSchema } from "./native/nativeValueFlow.js";
 
-/** Canonically ordered records and the committed Unknown revision count. */
 export interface EvidenceInspectionRecords {
   readonly records: readonly Evidence[];
   readonly unknownRevisions: number;
 }
 
-/** Exact retained-record selectors; selection never resolves a provider address. */
 export const evidenceRecordFiltersSchema = z.strictObject({
   evidence_id: prefixedDigestSchema("ev").optional(),
   operation: z.string().min(1).optional(),
@@ -29,7 +28,6 @@ export type EvidenceRecordFilters = z.infer<typeof evidenceRecordFiltersSchema>;
 
 const countSchema = z.int().nonnegative();
 
-/** Default metadata page size when the caller explicitly selects paging. */
 export const EVIDENCE_SUMMARY_SELECTION_LIMIT = 64;
 
 const nativeMetadataSchema = z.object({
@@ -61,7 +59,6 @@ const nativeSummarySchema = z.discriminatedUnion("available", [
   }),
 ]);
 
-/** Metadata for complete retained records, independent of analysis completeness. */
 export const evidenceBundleSummarySchema = z.strictObject({
   kind: z.literal("evidence-bundle-summary"),
   filters: z.record(z.string(), z.string()),
@@ -108,8 +105,6 @@ const nativeSummary = (
 ): z.infer<typeof nativeSummarySchema> => {
   if (evidence.operation !== "analyze_function")
     return { available: false, reason: "different-operation" };
-  // Read only producer metadata. Parsing the full dossier would allocate every
-  // large collection merely to discover its already authenticated parent ID.
   const parsed = nativeMetadataSchema.safeParse(evidence.normalized_result);
   if (!parsed.success)
     return { available: false, reason: "not-recorded-or-incompatible" };
@@ -141,7 +136,6 @@ const nativeSummary = (
   };
 };
 
-/** Caller-selected filters with omitted fields removed, echoed by every selection. */
 const selectedFilters = (
   filters: EvidenceRecordFilters,
 ): Record<string, string> => {
@@ -151,7 +145,6 @@ const selectedFilters = (
   return selected;
 };
 
-/** Apply the same filters to a scanned record or a point lookup. */
 const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
   if (
     (filters.evidence_id !== undefined &&
@@ -177,7 +170,6 @@ const matchEvidence = (evidence: Evidence, filters: EvidenceRecordFilters) => {
   return { evidence, native };
 };
 
-/** Scan in canonical bundle (Evidence ID) order. */
 function* matchingEvidenceRecords(
   bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters,
@@ -196,11 +188,48 @@ interface EvidenceRecordPage {
   readonly limit?: number | undefined;
 }
 
-/** Discover retained Evidence without reading or copying its complete payloads. */
+export interface EvidenceRecordLookup {
+  evidenceForAnalysis(id: string): Evidence | undefined;
+  hasEvidence(id: string): boolean;
+  investigationStatistics(): InvestigationStatistics;
+  evidenceInspectionRecords(): EvidenceInspectionRecords;
+}
+
+type EvidenceRecordSource =
+  | EvidenceInspectionRecords
+  | Pick<EvidenceBundle, "records" | "unknowns">
+  | EvidenceRecordLookup;
+
+const recordSource = (source: EvidenceRecordSource, id?: string) => {
+  if ("evidenceForAnalysis" in source) {
+    const hasEvidence = (link: string) => source.hasEvidence(link);
+    if (id === undefined) {
+      const { records, unknownRevisions } = source.evidenceInspectionRecords();
+      return { records, total: records.length, unknownRevisions, hasEvidence };
+    }
+    const record = source.evidenceForAnalysis(id);
+    const statistics = source.investigationStatistics();
+    return {
+      records: record === undefined ? [] : [record],
+      total: statistics.evidence_records,
+      unknownRevisions: statistics.unknown_revisions,
+      hasEvidence,
+    };
+  }
+  const retained = new Set(source.records.map(({ evidence_id: id }) => id));
+  return {
+    records: source.records,
+    total: source.records.length,
+    unknownRevisions:
+      "unknownRevisions" in source
+        ? source.unknownRevisions
+        : source.unknowns.length,
+    hasEvidence: (link: string) => retained.has(link),
+  };
+};
+
 export const summarizeEvidenceBundle = (
-  bundle:
-    | EvidenceInspectionRecords
-    | Pick<EvidenceBundle, "records" | "unknowns">,
+  source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage = {},
 ): EvidenceBundleSummary => {
@@ -209,14 +238,14 @@ export const summarizeEvidenceBundle = (
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
   const records: EvidenceBundleSummary["records"] = [];
-  const retained = new Set(bundle.records.map(({ evidence_id: id }) => id));
+  const bundle = recordSource(source, filters.evidence_id);
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
   for (const { evidence, native } of matchingEvidenceRecords(bundle, filters)) {
     for (const link of new Set(evidence.evidence_links)) {
       directLinks += 1;
-      if (!retained.has(link)) missingDirectLinks += 1;
+      if (!bundle.hasEvidence(link)) missingDirectLinks += 1;
     }
     const selected =
       !paged || (matchingRecords >= offset && records.length < limit);
@@ -238,12 +267,9 @@ export const summarizeEvidenceBundle = (
   return {
     kind: "evidence-bundle-summary",
     filters: selectedFilters(filters),
-    total_retained_records: bundle.records.length,
+    total_retained_records: bundle.total,
     matching_records: matchingRecords,
-    unknown_revisions:
-      "unknownRevisions" in bundle
-        ? bundle.unknownRevisions
-        : bundle.unknowns.length,
+    unknown_revisions: bundle.unknownRevisions,
     direct_links: directLinks,
     missing_direct_links: missingDirectLinks,
     records,
@@ -259,16 +285,13 @@ export const summarizeEvidenceBundle = (
   };
 };
 
-/** Default page size for complete record selection; each record may be large. */
 export const EVIDENCE_RECORD_SELECTION_LIMIT = 8;
 
-/** Labels every record selection as historical and as distinct from an importable bundle. */
 const EVIDENCE_RECORD_SELECTION_LIMITATIONS = [
   "Selected records are retained historical observations; they do not establish current live provider or database state.",
   "A record selection is not an Evidence bundle: it omits manifests and residual unknowns and cannot be imported. Use export_evidence_bundle for a portable bundle.",
 ] as const;
 
-/** Complete selected records with their retained identities and direct-link closure. */
 export const evidenceRecordSelectionSchema = z.strictObject({
   kind: z.literal("evidence-record-selection"),
   filters: z.record(z.string(), z.string()),
@@ -289,9 +312,8 @@ export type EvidenceRecordSelection = z.infer<
   typeof evidenceRecordSelectionSchema
 >;
 
-/** Select one page of complete authenticated records without copying the rest of the ledger. */
 export const selectEvidenceRecords = (
-  bundle: Pick<EvidenceInspectionRecords, "records">,
+  source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   page: EvidenceRecordPage = {},
 ): EvidenceRecordSelection => {
@@ -299,69 +321,19 @@ export const selectEvidenceRecords = (
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const records: Evidence[] = [];
+  const bundle = recordSource(source, filters.evidence_id);
   let matching = 0;
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     if (matching >= offset && records.length < limit) records.push(evidence);
     matching += 1;
   }
-  const retained = new Set(bundle.records.map(({ evidence_id: id }) => id));
-  return recordSelection(
-    filters,
-    offset,
-    limit,
-    records,
-    matching,
-    bundle.records.length,
-    (id) => retained.has(id),
-  );
-};
-
-export interface EvidenceRecordLookup {
-  evidenceForAnalysis(id: string): Evidence | undefined;
-  hasEvidence(id: string): boolean;
-  retainedEvidenceCount(): number;
-}
-
-/** Select at most one record with ledger membership for its direct links. */
-export const selectExactEvidenceRecord = (
-  lookup: EvidenceRecordLookup,
-  filters: EvidenceRecordFilters & { readonly evidence_id: string },
-  page: EvidenceRecordPage,
-): EvidenceRecordSelection => {
-  // optional-fact-default: a request default for paging, not an observed fact.
-  const offset = page.offset ?? 0;
-  const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
-  const evidence = lookup.evidenceForAnalysis(filters.evidence_id);
-  const matched =
-    evidence !== undefined && matchEvidence(evidence, filters) !== undefined;
-  const records = matched && offset === 0 && limit > 0 ? [evidence] : [];
-  return recordSelection(
-    filters,
-    offset,
-    limit,
-    records,
-    Number(matched),
-    lookup.retainedEvidenceCount(),
-    (id) => lookup.hasEvidence(id),
-  );
-};
-
-const recordSelection = (
-  filters: EvidenceRecordFilters,
-  offset: number,
-  limit: number,
-  records: Evidence[],
-  matching: number,
-  total: number,
-  hasEvidence: (id: string) => boolean,
-): EvidenceRecordSelection => {
   const missing = records.flatMap(({ evidence_links: links }) =>
-    links.filter((link) => !hasEvidence(link)),
+    links.filter((link) => !bundle.hasEvidence(link)),
   );
   return {
     kind: "evidence-record-selection",
     filters: selectedFilters(filters),
-    total_retained_records: total,
+    total_retained_records: bundle.total,
     matching_records: matching,
     offset,
     limit,
@@ -372,27 +344,22 @@ const recordSelection = (
   };
 };
 
-/** How far link inspection reads from the selected records. */
 export const evidenceLinkTraversalSchema = z.enum([
   "direct",
   "retained-closure",
 ]);
-/** Which target-matching links a page returns; counts precede this filter. */
 export const evidenceLinkStatusFilterSchema = z.enum([
   "missing",
   "retained",
   "all",
 ]);
 
-/** Default page size for link rows, which carry two identifiers each. */
 export const EVIDENCE_LINK_INSPECTION_LIMIT = 64;
 
-/** Bounds what link membership establishes, in every inspection. */
 const EVIDENCE_LINK_INSPECTION_LIMITATIONS = [
   "Link status is membership in this session or bundle: missing means absent here, not nonexistent, and neither status describes analysis coverage or a record's meaning.",
 ] as const;
 
-/** Direct links, or the retained closure, of selected records without their payloads. */
 export const evidenceLinkInspectionSchema = z.strictObject({
   kind: z.literal("evidence-link-inspection"),
   filters: z.record(z.string(), z.string()),
@@ -437,9 +404,23 @@ export type EvidenceLinkInspection = z.infer<
   typeof evidenceLinkInspectionSchema
 >;
 
-/** Read link membership without copying or parsing any record payload. */
+const linkSource = (source: EvidenceRecordSource, evidenceId?: string) => {
+  if ("evidenceForAnalysis" in source)
+    return {
+      ...recordSource(source, evidenceId),
+      getEvidence: (id: string) => source.evidenceForAnalysis(id),
+    };
+  const retained = indexEvidenceById(source.records);
+  return {
+    records: source.records,
+    total: source.records.length,
+    hasEvidence: (id: string) => retained.has(id),
+    getEvidence: (id: string) => retained.get(id),
+  };
+};
+
 export const inspectEvidenceLinks = (
-  bundle: Pick<EvidenceInspectionRecords, "records">,
+  source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage & {
     readonly traversal?:
@@ -458,9 +439,15 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const retained = indexEvidenceById(bundle.records);
+  const evidenceId = filters.evidence_id;
+  const pointLookup =
+    evidenceId !== undefined && "evidenceForAnalysis" in source
+      ? source
+      : undefined;
+  const bundle = linkSource(source, evidenceId);
   const examined = new Set<string>();
   const pending: Evidence[] = [];
+  const linkedRecords: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     examined.add(evidence.evidence_id);
     if (traversal === "retained-closure") pending.push(evidence);
@@ -471,22 +458,28 @@ export const inspectEvidenceLinks = (
     if (record === undefined) break;
     for (const link of record.evidence_links) {
       if (examined.has(link)) continue;
-      const linked = retained.get(link);
+      const linked = bundle.getEvidence(link);
       if (linked === undefined) continue;
       examined.add(link);
       pending.push(linked);
+      if (pointLookup !== undefined) linkedRecords.push(linked);
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
   let hasMissingLink = false;
   let matchingLinks = 0;
-  // Bundle order is canonical, so a page stays stable across requests.
-  for (const evidence of bundle.records) {
+  const ordered =
+    pointLookup === undefined || linkedRecords.length === 0
+      ? bundle.records
+      : examined.size * 2 >= bundle.total
+        ? pointLookup.evidenceInspectionRecords().records
+        : sortByStringKey([...bundle.records, ...linkedRecords], "evidence_id");
+  for (const evidence of ordered) {
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
     for (const link of uniqueSorted(evidence.evidence_links)) {
-      const status = retained.has(link) ? "retained" : "missing";
+      const status = bundle.hasEvidence(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
       counts.total += 1;
@@ -505,11 +498,10 @@ export const inspectEvidenceLinks = (
       ? {}
       : { linked_evidence_id: linkedEvidenceId }),
     link_status: linkStatus,
-    total_retained_records: bundle.records.length,
+    total_retained_records: bundle.total,
     matching_records: matching,
     examined_records: examined.size,
     links: counts,
-    // Nothing selected, or a direct read, supports no claim about a closure.
     retained_closure:
       traversal === "direct" || examined.size === 0
         ? null

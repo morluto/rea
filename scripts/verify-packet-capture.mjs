@@ -12,16 +12,19 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { estimateTokenCount } from "tokenx";
-import { execFile } from "node:child_process";
 import { readFile, writeFile, readdir, mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  createVerifierRun,
+  completeVerifierRun,
+  assertVerifierCleanupComplete,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import {
   VerifierFixture,
   withVerifierFixture,
@@ -36,7 +39,7 @@ if (process.platform !== "linux")
     "Real packet capture verification requires Linux with util-linux prlimit.",
   );
 if (!isAbsolute(process.env.REA_TSHARK_COMMAND ?? ""))
-  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x.");
+  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x or 5.x.");
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
@@ -45,7 +48,7 @@ const root = await VerifierFixture.open({
 });
 const path = join(root.path, "network with spaces.pcap");
 const bluetooth = join(root.path, "bluetooth.pcap");
-const execute = promisify(execFile);
+const commands = await createVerifierCommands();
 const environment = {
   ...process.env,
   TMPDIR: root.path,
@@ -55,14 +58,14 @@ const environment = {
 const client = completeEvidenceClient(
   new Client({ name: "packet-capture-verifier", version: "1" }),
 );
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
+  arguments: [entrypoint, "mcp"],
+  hostEnvironment: environment,
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
 
-// Independently synthesize PCAP bytes; no external captures or device access.
 const pcap = (linktype, packets) => {
   const header = Buffer.alloc(24);
   header.writeUInt32LE(0xa1b2c3d4, 0);
@@ -108,7 +111,6 @@ const source = pcap(1, [
   udp(5555, dnsQuery),
   udp(5555, dnsQuery),
 ]);
-// LINKTYPE_BLUETOOTH_HCI_H4 = 187; H4 command packet, HCI Reset opcode 0x0c03, no parameters.
 const bluetoothSource = pcap(187, [Buffer.from("01030c00", "hex")]);
 let cases = 0;
 const discoveryMeasurements = [];
@@ -117,9 +119,14 @@ const verifyAddressSpace = await captureAddressSpaceVerifier(
   process.env.REA_TSHARK_PRLIMIT_COMMAND,
 );
 
-// The root is removed only after the client and transport confirm.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport.close());
+root.releaseAfter(() => commands.close());
+let verifier;
+root.releaseAfter(async () => {
+  verifier = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(verifier.process_lineage);
+});
 await withVerifierFixture(root, async () => {
   await writeFile(path, source);
   await writeFile(bluetooth, bluetoothSource);
@@ -159,7 +166,7 @@ await withVerifierFixture(root, async () => {
       );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [
             entrypoint,
@@ -260,8 +267,6 @@ await withVerifierFixture(root, async () => {
   const hci = await inspect({ path: bluetooth, fields: ["bthci_cmd.opcode"] });
   assert.deepEqual(hci.packets[0]["bthci_cmd.opcode"], ["0x0c03"]);
   assert.deepEqual(await readFile(path), source);
-  // Exercise the incremental summary workflow against the same owned bytes
-  // using real installed Wireshark tools; these inputs are format fixtures.
   const pcapTool = (await client.listTools()).tools.find(
     (t) => t.name === "inspect_pcap_capture",
   );
@@ -271,7 +276,7 @@ await withVerifierFixture(root, async () => {
   assert.ok(pcapAjv.validateSchema(canonicalOutputSchema(pcapTool.name)));
   for (const capturePath of [path, bluetooth]) {
     const capinfosOutput = (
-      await execute(
+      await commands.exec(
         process.env.REA_CAPINFOS_COMMAND ?? "capinfos",
         ["-M", "-S", "--", capturePath],
         {
@@ -281,8 +286,6 @@ await withVerifierFixture(root, async () => {
         },
       )
     ).stdout;
-    // Expected instants come from the independently authored PCAP records above,
-    // rather than a second implementation of the product's epoch decoder.
     const captureStartText = /^(?:Earliest|First) packet time:[ \t]*(.+)$/mu
       .exec(capinfosOutput)?.[1]
       ?.trim();
@@ -320,7 +323,7 @@ await withVerifierFixture(root, async () => {
     const cli = parseEvidence(
       JSON.parse(
         (
-          await execute(
+          await commands.exec(
             process.execPath,
             [
               entrypoint,
@@ -393,7 +396,7 @@ await withVerifierFixture(root, async () => {
   const nativeProfile = join(root.path, "native-profile");
   await mkdir(nativeProfile);
   const native = (
-    await execute(process.env.REA_TSHARK_COMMAND, ["-G", "fields"], {
+    await commands.exec(process.env.REA_TSHARK_COMMAND, ["-G", "fields"], {
       env: { ...environment, WIRESHARK_CONFIG_DIR: nativeProfile },
       timeout: 30000,
       maxBuffer: 32 * 1024 * 1024,
@@ -458,7 +461,6 @@ await withVerifierFixture(root, async () => {
       returned: expectedPage.length,
       has_more:
         Math.max(0, expectedMatches.length - offset) > expectedPage.length,
-      // Verified selections fit one page; the page budget is covered by boundary tests.
       record_budget_reached: false,
     });
     discoveryMeasurements.push({
@@ -501,7 +503,7 @@ await withVerifierFixture(root, async () => {
     );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [entrypoint, "inspect-packet-fields", ...flags, "--format", "json"],
           { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
@@ -529,7 +531,7 @@ console.log(
       host: `${process.platform}/${process.arch}`,
       scope:
         "real TShark CLI/MCP; synthetic Ethernet/IPv4/UDP/DNS and Bluetooth HCI PCAP; no hardware acquisition",
-      ...(await completeVerifierRun(run)),
+      ...verifier,
     },
     null,
     2,

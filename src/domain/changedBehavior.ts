@@ -40,7 +40,6 @@ type ChangedBehaviorComparisonOperation = Exclude<
 type ChangedBehaviorComparison =
   ParsedComparisonEvidence<ChangedBehaviorComparisonOperation>;
 
-/** Input for aggregating existing comparison Evidence. */
 export const changedBehaviorInputSchema = z.strictObject({
   comparisons: z.array(evidenceInputSchema).min(1),
 });
@@ -49,7 +48,6 @@ const comparisonSelectionSchema = z.strictObject({
   comparisons: z.array(z.unknown()).min(1),
 });
 
-/** Admit the selection envelope without copying or authenticating full records. */
 export const readChangedBehaviorSelection = (
   input: unknown,
 ): Result<readonly unknown[], AnalysisInputError> => {
@@ -79,7 +77,6 @@ const findingSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** Truthful aggregate: runtime observations remain separate from static candidates. */
 export const changedBehaviorResultSchema = z
   .object({
     behavior_status: z.enum([
@@ -129,17 +126,12 @@ type Finding = z.infer<typeof findingSchema>;
 type ProcessComparison = z.infer<typeof processCaptureComparisonSchema>;
 type RuntimeStatus = ProcessComparison["status"];
 
-/** Find observed runtime changes and separately report static change candidates. */
 interface FoundChangedBehavior {
   readonly result: ChangedBehaviorResult;
-  /** Authenticated IDs retained from the comparisons used to compute result. */
   readonly comparisonEvidenceIds: readonly string[];
 }
 
 export const findChangedBehavior = (input: unknown): FoundChangedBehavior => {
-  // The public input schema remains available to clients; this internal
-  // admission only checks the list shape because readEvidence below owns
-  // validation and authentication of each retained Evidence item.
   const selection = readChangedBehaviorSelection(input);
   if (!selection.ok) throw selection.error;
   const comparisons = selection.value;
@@ -298,7 +290,6 @@ const processFindings = (
       ];
 };
 
-/** Unchanged dimensions do not establish equality while divergence stays unknown. */
 const unprovenEqualityReason = (
   result: ProcessComparison,
 ): string | undefined =>

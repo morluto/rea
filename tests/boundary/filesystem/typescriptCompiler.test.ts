@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,6 +145,38 @@ it("forwards build arguments and preserves real type errors and exit status", as
   );
 });
 
+it("preserves type errors when the launcher is invoked through a linked checkout", async () => {
+  const root = await createTestTempDirectory("rea-typescript-link-");
+  const linked = join(root, "linked checkout");
+  await symlink(
+    repository,
+    linked,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await writeFile(
+    join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { types: [] },
+      files: ["input.ts"],
+    }),
+  );
+  await writeFile(
+    join(root, "input.ts"),
+    'export const value: number = "invalid";\n',
+  );
+
+  const result = execute(join(linked, "scripts/run-typescript.mjs"), [
+    "-p",
+    root,
+    "--noEmit",
+    "--pretty",
+    "false",
+  ]);
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
+  expect(result.stdout + result.stderr).toContain("TS2322");
+});
+
 it.skipIf(process.platform === "win32")(
   "does not retry failed supported compilers with the official compiler",
   async () => {
@@ -171,7 +209,6 @@ it.skipIf(process.platform === "win32")(
     expect(result.status, result.stdout + result.stderr).toBe(42);
     expect(result.stderr).toContain("supported compiler failed");
     expect(result.stdout).not.toContain("unexpected fallback");
-    // The same selection must expose a missing installed launcher as a failure.
     await writeFile(
       join(root, "node_modules/tsrs/package.json"),
       JSON.stringify({

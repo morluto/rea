@@ -17,10 +17,11 @@ import {
   ExecFileOutputCancelledError,
   execFileBytes,
 } from "../process/ExecFileOutput.js";
+import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
+import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { McpRegistrationLocationContext } from "./McpRegistrationLocations.js";
 
-/** Git's observed active and primary worktree roots; neither grants mutation authority. */
 export interface KiloRegistrationWorktree {
   readonly activeDirectory: string;
   readonly root: string;
@@ -34,7 +35,6 @@ type GitQueryContext = Pick<
   "environment" | "platform" | "signal"
 >;
 
-/** Git metadata replies are paths and porcelain records, never bulk data. */
 const GIT_METADATA_BYTES = 1024 * 1024;
 
 const gitFailure = (cause: unknown): KiloWorktreeFailure =>
@@ -45,22 +45,73 @@ const gitFailure = (cause: unknown): KiloWorktreeFailure =>
         { cause },
       );
 
-/**
- * Run one short read-only Git query. The query leads its own process group,
- * which the stop signal reaches on cancellation or timeout, so no
- * process-table ownership sweep is needed for these probes.
- */
+const GIT_METADATA_TIMEOUT_MS = 10_000;
+
+const windowsGit = async (
+  context: GitQueryContext,
+): Promise<Result<string, KiloWorktreeFailure>> => {
+  const deadline = new ProviderStartupDeadline(
+    GIT_METADATA_TIMEOUT_MS,
+    context.signal,
+  );
+  try {
+    const located = await findWindowsExecutable("git", context.environment, {
+      signal: deadline.signal,
+      relativeEntries: "skip",
+    });
+    if (located.ok) return ok(located.value);
+    const failure = located.error;
+    if (failure.kind === "interrupted") {
+      if (deadline.interruption === "cancelled")
+        return err(
+          cancelledBy(
+            "Kilo project root discovery",
+            carriedReason(context.signal?.reason),
+          ),
+        );
+      return err(
+        new ConfigurationError(
+          "Kilo project root could not be established because locating Git on PATH exceeded the metadata deadline. No client settings were written.",
+        ),
+      );
+    }
+    if (failure.kind === "inspection")
+      return err(
+        new ConfigurationError(
+          `Kilo project root could not be established because ${failure.path} could not be inspected. No client settings were written.`,
+          { cause: failure.cause },
+        ),
+      );
+    if (failure.kind === "invalid_extension")
+      return err(
+        new ConfigurationError(
+          `Kilo project root could not be established because PATHEXT contains an invalid filename extension (${failure.extension}). Correct PATHEXT and retry. No client settings were written.`,
+        ),
+      );
+    return err(
+      new ConfigurationError(
+        "Kilo project root could not be established because Git was not found on PATH. No client settings were written.",
+      ),
+    );
+  } finally {
+    deadline.dispose();
+  }
+};
+
 const gitOutput = async (
   context: GitQueryContext,
   cwd: string,
   arguments_: readonly string[],
 ): Promise<Result<string, KiloWorktreeFailure>> => {
+  const command =
+    context.platform === "win32" ? await windowsGit(context) : ok("git");
+  if (!command.ok) return command;
   let observation: { readonly stdout: Buffer; readonly stderr: Buffer };
   try {
-    observation = await execFileBytes("git", arguments_, {
+    observation = await execFileBytes(command.value, arguments_, {
       cwd,
       env: context.environment,
-      timeout: 10_000,
+      timeout: GIT_METADATA_TIMEOUT_MS,
       maxBuffer: GIT_METADATA_BYTES,
       stopSignal: "SIGTERM",
       windowsHide: true,
@@ -72,7 +123,6 @@ const gitOutput = async (
   try {
     return ok(decodeStrictUtf8(observation.stdout, "strip-signature"));
   } catch {
-    // The failure keeps the exact observation it could not decode.
     return err(
       gitFailure(
         new Error(
@@ -86,7 +136,6 @@ const gitOutput = async (
   }
 };
 
-/** Each rev-parse invocation returns one path, so embedded whitespace remains path data. */
 const gitPath = async (
   context: GitQueryContext,
   cwd: string,
@@ -113,7 +162,6 @@ const gitPath = async (
   return ok(absoluteCallerPath(value, { cwd, platform: context.platform }));
 };
 
-/** Mastra Code uses the active Git worktree root and falls back to its cwd. */
 export const gitWorktreeRootOrCwd = async (
   context: GitQueryContext,
   cwd: string,
@@ -150,7 +198,6 @@ const primaryRoot = async (
   commonDirectory: string,
 ): Promise<Result<string | undefined, KiloWorktreeFailure>> => {
   if (gitDirectory === commonDirectory) return ok(root);
-  // Kilo reads the first record. A bare repository has no primary checkout.
   const output = await gitOutput(context, root, [
     "worktree",
     "list",
@@ -205,7 +252,6 @@ const failWithCancellation = (
   return err(failure);
 };
 
-/** Match the native nearest-.git and authoritative rev-parse worktree boundary. */
 export const resolveKiloRegistrationWorktree = async (
   context: McpRegistrationLocationContext,
 ): Promise<Result<KiloRegistrationWorktree, KiloWorktreeFailure>> => {

@@ -17,17 +17,11 @@ import { coverageStatusSchema } from "../coverage.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_DEB_PACKAGE_FILE_BYTES = 536870912;
-/** Hard ceiling on ar members examined in one package. */
 export const MAX_INSPECT_DEB_PACKAGE_AR_MEMBERS = 256;
-/** Hard ceiling on control.tar entries inventoried in one package. */
 export const MAX_INSPECT_DEB_PACKAGE_CONTROL_ENTRIES = 65536;
-/** Hard ceiling on data.tar entries inventoried in one package. */
 export const MAX_INSPECT_DEB_PACKAGE_DATA_ENTRIES = 65536;
-/** Hard ceiling on decompressed control.tar bytes. */
 export const MAX_INSPECT_DEB_PACKAGE_CONTROL_BYTES = 16 * 1024 * 1024;
-/** Hard ceiling on decompressed data.tar bytes. */
 export const MAX_INSPECT_DEB_PACKAGE_DATA_BYTES = 256 * 1024 * 1024;
 
 export const DEB_PACKAGE_LIMIT_MAXIMA = {
@@ -93,7 +87,6 @@ export const DEB_PACKAGE_BUDGETS = {
 export const debPackageBudgetLimit =
   parameterBudgetLimitFor(DEB_PACKAGE_BUDGETS);
 
-/** Debian relationship operators recorded from control text. */
 export const DEB_VERSION_OPERATORS = ["<<", "<=", "=", ">=", ">>"] as const;
 export type DebVersionOperator = (typeof DEB_VERSION_OPERATORS)[number];
 
@@ -162,12 +155,9 @@ export const DEB_CONTROL_RELATIONSHIP_NAMES: Readonly<
   enhances: "Enhances",
 };
 
-/** Global magic that begins every Unix ar archive, including Debian `.deb`. */
 export const DEB_AR_MAGIC = AR_MAGIC;
-/** Fixed 60-byte header preceding each Unix ar member. */
 export const DEB_AR_HEADER_BYTES = AR_HEADER_BYTES;
 
-/** A Debian package starts with the exact debian-binary ar member. */
 export const hasDebPackageHeader = (prefix: Uint8Array): boolean => {
   const end = AR_MAGIC.length + AR_HEADER_BYTES;
   if (prefix.length < end || !AR_MAGIC.every((byte, i) => prefix[i] === byte))
@@ -188,7 +178,6 @@ export const hasDebPackageHeader = (prefix: Uint8Array): boolean => {
   return value !== null && value.equals(Buffer.from("debian-binary"));
 };
 
-/** ar member role from its stored name; unknown members stay flagged, not guessed. */
 export const debArMemberRole = (name: string): DebArMemberRole => {
   const base = name.replace(/\/$/u, "").toLowerCase();
   if (base === "debian-binary") return "debian-binary";
@@ -198,7 +187,6 @@ export const debArMemberRole = (name: string): DebArMemberRole => {
   return "unknown";
 };
 
-/** Compression declared by a control/data member name; unknown when the suffix is not recognized. */
 export const debArchiveCompressionFromName = (
   name: string,
 ): DebArchiveCompression => {
@@ -212,37 +200,44 @@ export const debArchiveCompressionFromName = (
   return "unknown";
 };
 
-/** Epoch, upstream, and Debian revision as Debian Policy splits them; missing parts stay null. */
+const debianEpoch = z
+  .string()
+  .regex(/^[+-]?\d+$/u)
+  .transform(Number)
+  .pipe(z.int32().nonnegative());
+
 export const parseDebianVersion = (
   raw: string,
-): Readonly<NonNullable<z.output<typeof versionSchema>>> => {
+): {
+  readonly version: z.output<typeof versionSchema>;
+  readonly issue: string | null;
+} => {
   const trimmed = raw.trim();
   const colon = trimmed.indexOf(":");
-  const epochText = colon === -1 ? null : trimmed.slice(0, colon);
-  const rest = colon === -1 ? trimmed : trimmed.slice(colon + 1);
+  const rest = trimmed.slice(colon + 1);
   const dash = rest.lastIndexOf("-");
-  const epoch =
-    epochText === null || epochText.length === 0
-      ? null
-      : /^\d+$/u.test(epochText)
-        ? Number(epochText)
-        : null;
-  return {
-    raw: trimmed,
-    epoch,
-    upstream: dash === -1 ? rest : rest.slice(0, dash),
-    revision: dash === -1 ? null : rest.slice(dash + 1),
-  };
+  const upstream = dash === -1 ? rest : rest.slice(0, dash);
+  const revision = dash === -1 ? null : rest.slice(dash + 1);
+  if (upstream === "" || revision === "")
+    return {
+      version: null,
+      issue: "Version has an empty upstream version or Debian revision.",
+    };
+
+  let epoch: number | null = null;
+  let issue: string | null = null;
+  if (colon !== -1) {
+    const parsed = debianEpoch.safeParse(trimmed.slice(0, colon));
+    if (parsed.success) epoch = parsed.data === 0 ? 0 : parsed.data;
+    else
+      issue =
+        "Version epoch must be a non-negative decimal integer that fits in a signed 32-bit field.";
+  }
+  return { version: { raw: trimmed, epoch, upstream, revision }, issue };
 };
 
 const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>)/u;
 
-/**
- * Fixed allowance for relationship items (alternatives plus nested
- * architecture/profile list items) across a control file. Each separator or
- * bracketed token can become a report element, so counting before splitting
- * prevents small control text from expanding into millions of items.
- */
 export const MAX_DEB_RELATIONSHIP_ALTERNATIVES = 65_536;
 
 const isWhitespaceCode = (code: number, text: string, index: number): boolean =>
@@ -266,10 +261,6 @@ const countWhitespaceTokens = (text: string, limit: number): number => {
   return count;
 };
 
-/**
- * Count relationship alternatives plus nested architecture `[...]` and build
- * profile `<...>` list items before splitting. Stops early once past `limit`.
- */
 export const countDebianRelationshipItems = (
   value: string,
   limit?: number,
@@ -322,13 +313,11 @@ type ParsedDebianDependency = {
   } | null;
 };
 
-/** One relationship alternative: package name, optional arch qualifier, operator, and arch restriction. */
 export const parseDebianDependency = (
   spec: string,
   maxArchitectureItems: number = MAX_DEB_RELATIONSHIP_ALTERNATIVES,
 ): ParsedDebianDependency | null => {
   let rest = spec.trim();
-  // Architecture qualifiers may be hyphenated, as in `kfreebsd-amd64`.
   const nameMatch = /^([a-z0-9][a-z0-9+.\-]*)(?::([a-z0-9][a-z0-9-]*))?/iu.exec(
     rest,
   );
@@ -363,29 +352,26 @@ export const parseDebianDependency = (
     const tokens = text.split(/\s+/u);
     const negated = text.startsWith("!");
     if (tokens.some((token) => token.startsWith("!") !== negated)) return null;
-    arch_restriction = {
-      negated,
-      architectures: negated ? tokens.map((token) => token.slice(1)) : tokens,
-    };
+    const architectures = negated
+      ? tokens.map((token) => token.slice(1))
+      : tokens;
+    if (architectures.some((arch) => arch.length === 0 || arch.startsWith("!")))
+      return null;
+    arch_restriction = { negated, architectures };
     rest = rest.slice(close + 1).trim();
   }
   if (rest.length > 0) return null;
   return { name, arch_qualifier, operator, version, arch_restriction };
 };
 
-/** Comma-separated relationship groups, each a list of `|` alternatives. */
 export const parseDebianRelationshipField = (
   value: string,
 ): {
   readonly groups: readonly (readonly ParsedDebianDependency[])[];
-  /** How many alternatives the parser could not read. */
   readonly unreadCount: number;
-  /** The first unreadable alternative, as written, or null. */
   readonly firstUnread: string | null;
 } => {
   const groups: ParsedDebianDependency[][] = [];
-  // Count unreadable alternatives rather than collecting them, so a field of
-  // many `|` separators cannot grow the report with its input.
   let unreadCount = 0;
   let firstUnread: string | null = null;
   for (const group of value.split(",")) {
@@ -404,7 +390,6 @@ export const parseDebianRelationshipField = (
   return { groups, unreadCount, firstUnread };
 };
 
-/** Complete bounded inspection of one Debian .deb ar archive. */
 export const inspectDebPackageInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a Debian .deb package",
@@ -498,7 +483,6 @@ const tarEntrySchema = z.strictObject({
 });
 
 const maintainerScriptSchema = z.strictObject({
-  // Reports saved by earlier releases may list the triggers directive file.
   name: z.enum([...DEB_MAINTAINER_SCRIPTS, "triggers"]),
   interpreter: nullableText,
   bytes: uint,
@@ -534,7 +518,6 @@ const md5CrossCheckSchema = z
   })
   .nullable();
 
-/** Observed .deb identity, relationships, scripts, and tar inventory; unknowns stay null. */
 export const debPackageSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   ar: z.strictObject({

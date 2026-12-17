@@ -63,7 +63,6 @@ const megaDriveRegions = (): RegionDecoding<MegaDriveRom> => ({
   }),
 });
 
-/** Inventory a Mega Drive or Genesis ROM, including an SMD copier dump. */
 export class MegaDriveRomArtifactReader extends DecodedRegionArtifactReader<MegaDriveRom> {
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "mega-drive-rom", megaDriveRegions(), admitted);

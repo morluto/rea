@@ -43,8 +43,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-production-${{ github.event.pull_request.number || github.ref }}
-  # Let a main-branch baseline finish; supersede stale pull-request scans only.
+  # Keep the weekly baseline queued through main pushes.
+  group: >-
+    ${{ github.event_name == 'schedule' &&
+    format('codeql-production-scheduled-{0}', github.ref) ||
+    format('codeql-production-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -53,7 +56,7 @@ jobs:
     # this workflow; default setup rejects advanced CodeQL result uploads.
     if: vars.REA_CODEQL_ADVANCED == 'true'
     name: Select production languages
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
@@ -69,7 +72,7 @@ jobs:
             /scripts/ci/codeql-scope.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -84,7 +87,7 @@ jobs:
     needs: scope
     if: vars.REA_CODEQL_ADVANCED == 'true' && needs.scope.outputs.run == 'true'
     name: Analyze production (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read

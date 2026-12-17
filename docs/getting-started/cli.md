@@ -579,10 +579,32 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract an AmigaOS Hunk load file or object file:
+
+```sh
+rea inspect-artifact ./program.hunk --json
+rea extract-artifact ./program.hunk --json
+```
+
+See [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md) for
+hunk memory flags, relocation counts, and opening an extracted code hunk as
+raw big-endian m68k.
+
+Inventory and extract a Linux romfs filesystem image without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.romfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.romfs --json
+```
+
+See [Linux romfs images](../guides/firmware/romfs-images.md) for superblock and
+header checksum verification, symlink handling, special-node omissions, and
+traversal bounds.
+
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
-rea inspect-artifact ./game.gb --detail summary --json
+rea inspect-artifact ./game.gb --detail summary --evidence_output gameboy-evidence.json --json
 rea extract-artifact ./game.gba --json
 ```
 
@@ -593,7 +615,7 @@ checksums, logo match, and the limitations kept beside them.
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh
-rea inspect-artifact ./game.nds --detail summary --json
+rea inspect-artifact ./game.nds --detail summary --evidence_output nds-evidence.json --json
 rea extract-artifact ./game.nds --json
 ```
 
@@ -603,7 +625,7 @@ checksum and range limitations, and what is not decoded.
 Inventory and extract a Sega Mega Drive or Genesis ROM, including an SMD dump:
 
 ```sh
-rea inspect-artifact ./game.bin --detail summary --json
+rea inspect-artifact ./game.bin --detail summary --evidence_output megadrive-evidence.json --json
 rea extract-artifact ./game.smd --json
 ```
 
@@ -613,7 +635,7 @@ Inventory and extract a Nintendo 64 ROM. z64, v64 and n64 dumps all yield a
 big-endian `program.z64`:
 
 ```sh
-rea inspect-artifact ./game.z64 --detail summary --json
+rea inspect-artifact ./game.z64 --detail summary --evidence_output n64-evidence.json --json
 rea extract-artifact ./game.z64 --json
 ```
 
@@ -624,7 +646,7 @@ Inventory and extract a Lua precompiled chunk (`luac` output for Lua 5.1 to
 5.4). Each function prototype's instruction array is one member:
 
 ```sh
-rea inspect-artifact ./game.luac --detail summary --json
+rea inspect-artifact ./game.luac --detail summary --evidence_output lua-evidence.json --json
 rea extract-artifact ./game.luac --json
 ```
 
@@ -634,7 +656,7 @@ facts, member paths, limitations and the fixed ceilings.
 Inventory and extract a PlayStation executable (PS-X EXE):
 
 ```sh
-rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea inspect-artifact ./SLUS_000.01 --detail summary --evidence_output psx-evidence.json --json
 rea extract-artifact ./SLUS_000.01 --json
 ```
 
@@ -660,6 +682,17 @@ rea extract-artifact ./kernelcache.im4p --json
 
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
+
+Inventory and extract a Classic Mac OS PEF (`Joy!peff`) container:
+
+```sh
+rea inspect-artifact ./ClassicApp.pef --json
+rea extract-artifact ./ClassicApp.pef --json
+```
+
+See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md) for
+container header fields, section tables, CFM imports and exports, and stored
+section extraction.
 
 Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
 
@@ -761,6 +794,19 @@ including Tracker droid facts labelled derived, and derived observations such
 as argument length and a minimized ShowCommand. See
 [Windows Shell Link shortcuts](../guides/native/windows-shortcut.md).
 
+Inspect a Windows Prefetch (`.pf`) header without executing the recorded
+program:
+
+```bash
+rea inspect-artifact /absolute/path/to/GOOGLE.EXE-1A2B3C4D.pf --json
+```
+
+The workflow reports the executable name and its hash, the declared size beside
+the observed size, the recorded run count and whether a last-run timestamp is
+present. It reads the v17 and v23 fixed headers; MAM-compressed containers are
+identified but not decoded, and the timestamp value, volumes and read-ahead
+lists stay unknown. See [Windows Prefetch files](../guides/native/windows-prefetch.md).
+
 Inspect ELF PT_NOTE and SHT_NOTE tables without executing the image:
 
 ```bash
@@ -785,7 +831,7 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
-Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+Identify a Nim, Zig, GHC, OCaml, D or Fortran toolchain, including in a stripped image:
 
 ```bash
 rea identify-native-toolchain /absolute/path/to/program --json
@@ -879,10 +925,13 @@ rea inspect-kernel-module /absolute/path/to/module.ko --json
 ```
 
 The workflow reports ordered `.modinfo` keys (duplicate `alias` and `parm`
-entries preserved), `__versions` symbol CRCs, presence of
-`.gnu.linkonce.this_module` and `__ksymtab` sections, observed `.init.text`
-and `.exit.text` sizes, and an appended signature trailer. `struct module` is
-not decoded and the signature is not validated. Other ELF types are not
+entries preserved), `__versions` and `CONFIG_EXTENDED_MODVERSIONS`
+(`__version_ext_names` and `__version_ext_crcs`) symbol CRCs, presence of
+`.gnu.linkonce.this_module` and `__ksymtab*` sections, decoded
+__ksymtab_strings and raw __kcrctab / __kcrctab_gpl section ranges and digests, observed
+`.init.text` and `.exit.text` sizes, and an appended signature trailer.
+`struct module` is not decoded, `struct kernel_symbol` PREL32/pointer relocations
+are not resolved, and the signature is not validated. Other ELF types are not
 applicable. gzip, xz, and zstd containers are unsupported and name
 `external_decompression` as the next probe: decompress with an external
 utility, then inspect the decompressed file. See
@@ -914,6 +963,18 @@ rea inspect-python-pyc /absolute/path/to/module.pyc --json
 The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
+
+Inspect a Python wheel (`.whl`) without installing it, importing it or
+contacting a package index:
+
+```bash
+rea inspect-python-wheel /absolute/path/to/demo_pkg-1.2.3-py3-none-any.whl --json
+```
+
+The workflow reports the file name's tags, `METADATA` and `WHEEL` fields,
+declared entry points, and a ZIP contents inventory in which each member is
+compared with its `RECORD` digest. A member that does not match is reported in
+the result, not as a failure. See [Python wheel inspection](../guides/artifacts/python-wheel.md).
 
 Inspect a local Debian `.deb` without installing it or running maintainer
 scripts:
@@ -988,7 +1049,7 @@ unless `--no-include-env-values` is selected. Directory form only. See
 [OCI image layouts](../guides/artifacts/oci-image-layout.md).
 
 Scan a local file with YARA rule files you supply, using the installed `yara`
-command:
+command or YARA-X's `yr`:
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
@@ -996,9 +1057,10 @@ rea inspect-yara-matches /absolute/path/to/sample.bin \
 ```
 
 The workflow reports matching rules with tags, metadata and string match
-offsets, bound to the SHA-256 of the file and of each rule file. Set
-`REA_YARA_COMMAND` when `yara` is not on `PATH`. A rule that does not compile
-is an input error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
+offsets, bound to the SHA-256 of the file and of each rule file. REA uses
+`REA_YARA_COMMAND` when set, else `yara` on `PATH`, else `yr` on `PATH`
+(`brew install yara-x` on macOS). A rule that does not compile is an input
+error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
 
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and
@@ -1347,18 +1409,12 @@ ancestor on that same filesystem and removes the unused stage. Existing output
 protection still applies. A genuine pathname refusal uses `resource_constraint`
 with `details.reason: path-limit` and `boundary: filesystem-path`.
 
-For application traces and version comparisons, see
-[JavaScript application workflows](../guides/javascript/javascript-application-workflows.md).
 MCP [retained Evidence references](../reference/mcp-contracts.md#retained-application-evidence-inputs)
 belong to one connection. Separate CLI calls can consume full saved records or
-resolve exact retained IDs from an explicitly selected local bundle:
+resolve exact retained IDs from an explicitly selected local bundle.
+The [JavaScript module trace example](../guides/javascript/javascript-application-workflows.md#cli-and-verification)
+shows how to pass the complete graph's ID from one command to the next.
 
-```bash
-rea trace-application-feature request.json --evidence-bundle /absolute/path/evidence.json --json
-```
-
-Here `request.json` uses the same logical Evidence input as MCP, for example
-`"application": {"kind":"retained-evidence","evidence_id":"ev_<64 lowercase hex characters>"}`.
 Inline records and references may be mixed in the request's declared source
 fields, including arrays and nested inputs. The bundle is read and authenticated
 once for that command; no target is reopened, no producer is rerun, and no
@@ -1935,9 +1991,10 @@ breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
 cannot form emphasis and stay unescaped. These are presentation changes; retained
 Evidence and JSON output keep the original values. Nested objects and arrays
 use JSON inside their owning Markdown cells, retaining the field names and
-values instead of replacing them with an object label. Table widths are measured
-iteratively, so an admitted row page is not limited by the JavaScript function
-argument count.
+values. A column skips alignment padding when a long value would more than
+quadruple its text length. If more than three quarters of the cells would be
+missing, the table shows one JSON object per row in a single `Record` column.
+Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired

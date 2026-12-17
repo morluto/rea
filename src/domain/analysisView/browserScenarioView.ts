@@ -4,6 +4,7 @@ import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
+import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { z } from "zod";
@@ -23,7 +24,7 @@ import {
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedAnalysisTextPage } from "./analysisViewText.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -95,7 +96,6 @@ const summaryStep = (
   completeness: step.completeness.status,
 });
 
-/** The first unsuccessful step explains a failure; otherwise the final screen does. */
 const focusAccessibility = (
   steps: readonly Step[],
 ): z.infer<typeof focusAccessibilitySchema> => {
@@ -168,7 +168,6 @@ const stepRow = (
   return { ...step, artifacts, omitted_artifacts: omitted };
 };
 
-/** Scan matching rows once and materialize only the requested page. */
 const selectedPage = <Collection extends string, Input, Row>(
   source: readonly Input[],
   view: {
@@ -203,41 +202,47 @@ const selectedPage = <Collection extends string, Input, Row>(
   });
 };
 
-/** Text offsets are UTF-16 positions in the exact digest-bound retained artifact. */
 const textPage = (
   capture: BrowserScenarioCapture,
   view: Extract<BrowserScenarioViewRequest, { collection: "text" }>,
+  context: Record<string, unknown>,
 ) => {
   const artifact = capture.steps[view.step_index]!.artifacts[view.artifact];
   const value = artifact.state === "captured" ? artifact.value : null;
+  const itemsBase = {
+    collection: "text" as const,
+    step_index: view.step_index,
+    artifact: view.artifact,
+    state: artifact.state,
+    reason: "reason" in artifact ? artifact.reason : null,
+    sha256: value?.sha256 ?? null,
+    bytes: value?.bytes ?? null,
+    observed: artifact.state === "truncated" ? artifact.observed : null,
+    retained: artifact.state === "truncated" ? artifact.retained : null,
+  };
   const page =
     value === null
       ? ok({ item: { text: null }, coverage: unavailableViewCoverage() })
-      : analysisTextPage(
+      : byteBoundedAnalysisTextPage(
           value.text,
-          view.offset,
-          view.limit,
+          view,
+          {
+            ...context,
+            items: { ...itemsBase, text: "" },
+            coverage: WIDEST_VIEW_PAGE_COVERAGE,
+          } as JsonValue,
           "Scenario artifact text",
         );
   if (!page.ok) return page;
   return ok({
     items: {
-      collection: "text" as const,
-      step_index: view.step_index,
-      artifact: view.artifact,
-      state: artifact.state,
-      reason: "reason" in artifact ? artifact.reason : null,
-      sha256: value?.sha256 ?? null,
-      bytes: value?.bytes ?? null,
-      observed: artifact.state === "truncated" ? artifact.observed : null,
-      retained: artifact.state === "truncated" ? artifact.retained : null,
+      ...itemsBase,
       text: page.value.item.text,
     },
     coverage: page.value.coverage,
   });
 };
 
-/** One stable page of exact recorded facts; no whole-result filtering arrays. */
 const pageRecords = (
   capture: BrowserScenarioCapture,
   view: Exclude<BrowserScenarioViewRequest, { collection: "text" }>,
@@ -310,7 +315,6 @@ const pageRecords = (
   );
 };
 
-/** Project retained scenario Evidence without relaunching the browser or replaying actions. */
 export const projectBrowserScenarioView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -379,7 +383,7 @@ export const projectBrowserScenarioView = (
   };
   const page =
     view.collection === "text"
-      ? textPage(capture, view)
+      ? textPage(capture, view, context)
       : pageRecords(capture, view, context);
   if (!page.ok) return page;
   return ok({ ...context, ...page.value });
