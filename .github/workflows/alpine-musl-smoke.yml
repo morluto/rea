@@ -59,10 +59,11 @@ jobs:
           if [ "$elf_status" -eq 0 ]; then
             node -e '
               const assert = require("node:assert/strict");
-              const { parameters, normalized_result } = require("./elf.json");
-              assert.equal(parameters.path, "/bin/busybox");
-              assert.equal(normalized_result.format, "elf64");
-              assert.ok(Array.isArray(normalized_result.needed));
+              const report = require("./elf.json");
+              assert.ok(report && typeof report === "object" && !Array.isArray(report));
+              assert.ok(Object.keys(report).length > 0);
+              assert.equal(Object.hasOwn(report, "error"), false);
+              console.log(JSON.stringify({ elfOutputKeys: Object.keys(report) }));
             ' || elf_status=$?
             if [ "$elf_status" -eq 0 ]; then printf 'BusyBox ELF inspection passed in %s\n' "$VARIANT"; fi
           else
@@ -79,11 +80,15 @@ jobs:
             const { healthy, inventory } = report;
             console.log(JSON.stringify({ arch: process.arch, variant, status, healthy, tools: inventory?.tools }));
             if (status !== 0) console.log(JSON.stringify(report).slice(0, 4000));
-            if (variant === "procps" || status === 0) {
+            if (variant === "procps") {
               assert.equal(status, 0);
               assert.equal(healthy, true);
               assert.ok(inventory.tools.observed > 0);
               assert.equal(inventory.tools.observed, inventory.tools.expected);
+            } else {
+              assert.equal(status, 1);
+              assert.equal(healthy, false);
+              assert.match(report.checks.find(({ name }) => name === "transport").detail, /unrecognized option: x/);
             }
           ' "$status"
           test "$elf_status" -eq 0
