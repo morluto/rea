@@ -48,6 +48,24 @@ The default page is 128 resources with at most four 96-pixel thumbnails. Use
 `--max-resources`, `--max-previews` and `--thumbnail-side` to reduce output; a
 transport-budget error suggests these controls rather than silently dropping data.
 
+### Why a table candidate was rejected
+
+`tableRejections` counts candidate runs that passed the minimum record count
+and finished size checks, but did not produce an admitted size hypothesis.
+`noComparableOffsets` means there were no usable offset comparisons for the
+equations; identical aliases alone do not provide a size. `sizeMismatch` means
+none of the tested hypotheses met `min_consistency`. In that case the example
+includes the best attempted format enum, bit depth, offset unit and number of
+matching comparisons. The examples show the first two runs per cause, in scan
+order, at logical offsets. Counts are not limited by the example cap.
+
+These are candidate runs, not confirmed image tables. Non-matching bytes,
+short runs and scans stopped mid-candidate are not rejections. Check
+`coverage.complete`, `coverage.reason` and `coverage.nextOffset` separately for
+limit stops. An accepted table can still point at uncovered payload bytes; that
+is reported at resource level. Export records the same diagnostic summary
+under `discovery.tableRejections` in its manifest.
+
 ## Seeing index previews
 
 MCP `inspect_structured_raster_candidates` emits PNG image blocks alongside the

@@ -1,6 +1,9 @@
 import { discoverRasterRegistryFamily } from "../../domain/rasterRegistryFamily.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { discoverStructuredRasters } from "../../domain/structuredRasterDiscovery.js";
+import {
+  discoverStructuredRasters,
+  type StructuredRasterTableRejections,
+} from "../../domain/structuredRasterDiscovery.js";
 import {
   materializeRasterSegments,
   parseFgsRasterSegments,
@@ -118,4 +121,17 @@ export function prepareStructuredRasterAnalysis(
         )
       : undefined;
   return { logical, report, family };
+}
+
+export function projectRasterTableRejections(
+  report: StructuredRasterTableRejections,
+  logicalBase: number,
+): StructuredRasterTableRejections {
+  return {
+    counts: report.counts,
+    examples: report.examples.map((example) => ({
+      ...example,
+      offset: example.offset + logicalBase,
+    })),
+  };
 }

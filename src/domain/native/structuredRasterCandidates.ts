@@ -4,6 +4,7 @@ import {
   rasterRegistrySelectionInputSchema,
 } from "./rasterRendering.js";
 import { z } from "zod";
+import { TABLE_REJECTION_EXAMPLES_PER_REASON } from "../structuredRasterDiscovery.js";
 import {
   StructuredRasterControlError,
   validateStructuredRasterGrammar,
@@ -285,6 +286,20 @@ const resource = z.strictObject({
     })
     .optional(),
 });
+const tableRejectionExampleSchema = z.strictObject({
+  offset,
+  recordCount: offset,
+  reason: z.enum(["no-comparable-offsets", "size-mismatch"]),
+  best: z
+    .strictObject({
+      format: offset,
+      bitsPerPixel: positive,
+      offsetUnit: positive,
+      matches: offset,
+      comparisons: positive,
+    })
+    .nullable(),
+});
 export const structuredRasterCandidatesSchema = z.strictObject({
   resolved_controls: resolvedStructuredRasterControlsSchema,
   artifact: z.strictObject({
@@ -319,6 +334,15 @@ export const structuredRasterCandidatesSchema = z.strictObject({
       resources: z.array(resource),
     }),
   ),
+  tableRejections: z.strictObject({
+    counts: z.strictObject({
+      noComparableOffsets: offset,
+      sizeMismatch: offset,
+    }),
+    examples: z
+      .array(tableRejectionExampleSchema)
+      .max(2 * TABLE_REJECTION_EXAMPLES_PER_REASON),
+  }),
   coverage: z.strictObject({
     complete: z.boolean(),
     work: offset,

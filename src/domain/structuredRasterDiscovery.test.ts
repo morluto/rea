@@ -362,3 +362,79 @@ it("does not pool equal enums in unrelated tables", () => {
       ?.formats[0]?.hypotheses.some((h) => h.bitsPerPixel === 4),
   ).toBe(true);
 });
+
+it("counts evaluated table rejections by cause and bounds sample offsets", () => {
+  const bytes = Buffer.alloc(6 * 9 * 12, 255);
+  for (let run = 0; run < 6; run++) {
+    for (let i = 0; i < 8; i++) {
+      const at = (run * 9 + i) * 12;
+      bytes.writeUInt16LE(5, at);
+      bytes.writeUInt16LE(8, at + 2);
+      bytes.writeUInt16LE(8, at + 4);
+      bytes.writeUInt16LE(0, at + 6);
+      bytes.writeUInt32LE(run < 3 ? 0 : i * 13, at + 8);
+    }
+  }
+  const options = {
+    grammar: { ...DEFAULT_STRUCTURED_RASTER_GRAMMAR, scanAlignment: 12 },
+    bitsPerPixel: [1],
+    offsetUnits: [1],
+  };
+  const report = discoverStructuredRasters(bytes, options);
+  expect(report.tables).toEqual([]);
+  expect(report.coverage.rejectedUncorroboratedTables).toBe(6);
+  expect(report.tableRejections).toEqual({
+    counts: { noComparableOffsets: 3, sizeMismatch: 3 },
+    examples: [
+      {
+        offset: 0,
+        recordCount: 8,
+        reason: "no-comparable-offsets",
+        best: null,
+      },
+      {
+        offset: 108,
+        recordCount: 8,
+        reason: "no-comparable-offsets",
+        best: null,
+      },
+      {
+        offset: 324,
+        recordCount: 8,
+        reason: "size-mismatch",
+        best: {
+          format: 5,
+          bitsPerPixel: 1,
+          offsetUnit: 1,
+          matches: 0,
+          comparisons: 7,
+        },
+      },
+      {
+        offset: 432,
+        recordCount: 8,
+        reason: "size-mismatch",
+        best: {
+          format: 5,
+          bitsPerPixel: 1,
+          offsetUnit: 1,
+          matches: 0,
+          comparisons: 7,
+        },
+      },
+    ],
+  });
+  const stopped = discoverStructuredRasters(bytes.subarray(324), {
+    ...options,
+    maxWork: 9,
+  });
+  expect(stopped.coverage).toMatchObject({
+    complete: false,
+    reason: "work-limit",
+    rejectedUncorroboratedTables: 0,
+  });
+  expect(stopped.tableRejections).toEqual({
+    counts: { noComparableOffsets: 0, sizeMismatch: 0 },
+    examples: [],
+  });
+});

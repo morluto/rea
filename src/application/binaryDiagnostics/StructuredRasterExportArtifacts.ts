@@ -5,6 +5,7 @@ import {
   type StructuredRasterExportResult,
 } from "../../domain/native/structuredRasterExport.js";
 import type { SelectedRasterSnapshot } from "./SelectedRasterSnapshotReader.js";
+import { projectRasterTableRejections } from "./StructuredRasterAnalysis.js";
 import {
   type Plan,
   type ExportOutcome,
@@ -297,6 +298,10 @@ export async function writeExport(
           segmentsReference: segments,
           discovery: {
             coverage: prepared.report.coverage,
+            tableRejections: projectRasterTableRejections(
+              prepared.report.tableRejections,
+              prepared.logical.logicalBase,
+            ),
             complete: discovery_complete,
           },
           family: prepared.family

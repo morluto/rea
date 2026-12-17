@@ -91,9 +91,27 @@ export interface StructuredRasterTable {
   }[];
   resources: StructuredRasterResource[];
 }
+interface RejectedTableHypothesis {
+  format: number;
+  bitsPerPixel: number;
+  offsetUnit: number;
+  matches: number;
+  comparisons: number;
+}
+export const TABLE_REJECTION_EXAMPLES_PER_REASON = 2;
+export interface StructuredRasterTableRejections {
+  counts: { noComparableOffsets: number; sizeMismatch: number };
+  examples: {
+    offset: number;
+    recordCount: number;
+    reason: "no-comparable-offsets" | "size-mismatch";
+    best: RejectedTableHypothesis | null;
+  }[];
+}
 export interface StructuredRasterReport {
   grammar: StructuredRasterGrammar;
   tables: StructuredRasterTable[];
+  tableRejections: StructuredRasterTableRejections;
   coverage: {
     complete: boolean;
     work: number;
@@ -192,6 +210,10 @@ export function discoverStructuredRasters(
   const result: StructuredRasterReport = {
     grammar,
     tables: [],
+    tableRejections: {
+      counts: { noComparableOffsets: 0, sizeMismatch: 0 },
+      examples: [],
+    },
     coverage: {
       complete: true,
       work: 0,
@@ -351,6 +373,10 @@ export function discoverStructuredRasters(
     }
     const formatValues = [...pairsByFormat.keys()].sort((a, b) => a - b);
     const formats: StructuredRasterTable["formats"] = [];
+    const rejections = result.tableRejections;
+    let best: RejectedTableHypothesis | null = null;
+    const sampleSizeMismatch =
+      rejections.counts.sizeMismatch < TABLE_REJECTION_EXAMPLES_PER_REASON;
     for (const format of formatValues) {
       const pairs = pairsByFormat.get(format)!;
       const hypotheses: StructuredRasterFormatHypothesis[] = [];
@@ -369,6 +395,21 @@ export function discoverStructuredRasters(
               )
                 matches++;
             }
+            if (
+              sampleSizeMismatch &&
+              (!best ||
+                matches * best.comparisons > best.matches * pairs.length ||
+                (matches * best.comparisons === best.matches * pairs.length &&
+                  pairs.length > best.comparisons))
+            ) {
+              best = {
+                format,
+                bitsPerPixel,
+                offsetUnit,
+                matches,
+                comparisons: pairs.length,
+              };
+            }
             const consistency = matches / pairs.length;
             if (consistency >= minConsistency)
               hypotheses.push({
@@ -382,6 +423,16 @@ export function discoverStructuredRasters(
     }
     if (!formats.some((f) => f.hypotheses.length > 0)) {
       result.coverage.rejectedUncorroboratedTables++;
+      const compared = formats.some((f) => f.comparisons > 0);
+      const key = compared ? "sizeMismatch" : "noComparableOffsets";
+      if (rejections.counts[key]++ < TABLE_REJECTION_EXAMPLES_PER_REASON) {
+        rejections.examples.push({
+          offset: at,
+          recordCount: records.length,
+          reason: compared ? "size-mismatch" : "no-comparable-offsets",
+          best,
+        });
+      }
       continue;
     }
     if (result.tables.length === maxTables) {

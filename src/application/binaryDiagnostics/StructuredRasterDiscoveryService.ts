@@ -1,7 +1,10 @@
 import { walkRasterLogicalSegments } from "../../domain/rasterLogicalSegments.js";
 import { createRasterPreviews } from "./StructuredRasterPreviews.js";
 import { projectRasterFamily } from "./RasterFamilyProjection.js";
-import { prepareStructuredRasterAnalysis } from "./StructuredRasterAnalysis.js";
+import {
+  prepareStructuredRasterAnalysis,
+  projectRasterTableRejections,
+} from "./StructuredRasterAnalysis.js";
 import {
   inspectStructuredRasterCandidatesInputSchema,
   inspectStructuredRasterCandidatesRequestSchema,
@@ -147,6 +150,10 @@ export class StructuredRasterDiscoveryService extends SelectedRasterAnalysisServ
           );
           return {
             ...report,
+            tableRejections: projectRasterTableRejections(
+              report.tableRejections,
+              logical.logicalBase,
+            ),
             tables,
             ...(resourceFamily ? { resourceFamily } : {}),
             coverage: {
