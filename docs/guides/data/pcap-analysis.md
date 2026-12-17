@@ -20,10 +20,12 @@ Without explicit tool commands, this family resolves them through PATH and
 records that selection source. On Linux and macOS it runs the tool found in the
 first absolute PATH entry holding an executable file, the same selection the
 [packet capture tools](packet-captures.md) make; relative PATH entries are
-skipped. Windows keeps PATH/PATHEXT resolution in the process launcher. Client
-inspection reads no capture file; on hosts where PATH/PATHEXT does not expose
-an absolute candidate, its executable digest and resolved path are reported as
-unresolved. Otherwise the canonical executable path and SHA-256 are reported.
+skipped. On Windows, REA uses `PATH` and `PATHEXT` to find the first
+`.exe` or `.com` match in an absolute `PATH` entry and passes that path to the
+launcher. When no matching tool is found, the call returns a capability
+refusal naming the missing tool and its `REA_TSHARK_COMMAND` or
+`REA_CAPINFOS_COMMAND` setting. A successful `inspect_pcap_client` reports the
+canonical executable path and SHA-256 for both tools. It reads no capture file.
 The pcap provider and packet tools share the selected-tool identity check, and
 changes to a resolved executable during a run fail with artifact-changed
 Evidence. Capture

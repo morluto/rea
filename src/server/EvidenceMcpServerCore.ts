@@ -58,7 +58,7 @@ import type {
   AdvertisedToolDescriptor,
 } from "./toolCatalogSearch.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
@@ -385,7 +385,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                 inputSchema: captureInputValidation(
                   name,
                   presented.inputSchema as StandardSchemaWithJSON,
-                  this.advertisesTool(RETAINED_SUMMARY_VIEW_TOOL),
+                  this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
                   () => this.recordEvidence,
                 ),
               }),

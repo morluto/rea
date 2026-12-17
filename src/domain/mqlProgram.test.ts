@@ -37,6 +37,13 @@ const failureOf = (run: () => unknown) => {
   throw new Error("expected a parse failure");
 };
 
+it("does not produce empty resource-gap ranges", () => {
+  const layout = layoutOf(
+    mqlProgram({ resources: [{ name: "a", payload: Buffer.alloc(8) }] }),
+  );
+  expect(layout.unclaimedRanges ?? []).toEqual([]);
+});
+
 describe("MetaTrader program header", () => {
   it("reads the EX5 program type, build and property slots", () => {
     const { metadata, regions, limitations } = layoutOf(

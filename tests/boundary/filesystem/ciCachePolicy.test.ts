@@ -182,6 +182,7 @@ async function verifyPrefixedHashFiles(
     retentionEnv.CACHE_KEEP_KEY,
     retentionEnv.CACHE_DEEP_KEEP_KEY,
     retentionEnv.CACHE_KNIP_KEEP_KEY,
+    retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY,
   ];
   let targetHash: string | undefined;
   for (const expression of keyExpressions) {
@@ -265,7 +266,7 @@ async function exerciseTrustedRetentionWithLegacyTarget(
     legacyRoot,
   );
 
-  const prefix = "rea-static-v1-Linux-X64-";
+  const prefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   const keepKey = `${prefix}${targetHash}-${targetSha}`;
   const cacheFixture = {
     total_count: 4,
@@ -465,6 +466,62 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
           `${name}=${value}`,
         ]);
       }
+    }
+  });
+
+  it("uses an exact lock cache for the macOS ARM64 downloader", async () => {
+    const action = await readAction();
+    const command = z
+      .string()
+      .parse(action.runs.steps.find((step) => step.id === "context")?.run);
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-cache-platform-",
+    );
+    const npmStub = join(outputDirectory, "npm");
+    const nodeStub = join(outputDirectory, "node");
+    await writeFile(npmStub, "#!/bin/sh\nprintf '%s\\n' /npm-cache\n");
+    await writeFile(
+      nodeStub,
+      "#!/bin/sh\nprintf '%s\\n' \"$TEST_CACHE_ARCH\"\n",
+    );
+    await chmod(npmStub, 0o755);
+    await chmod(nodeStub, 0o755);
+    for (const [platform, arch, key, restoreKey] of [
+      ["macOS", "arm64", "npm-download-macOS-arm64-locked-v1-lock-hash", ""],
+      [
+        "macOS",
+        "x64",
+        "npm-download-macOS-x64-lock-hash",
+        "npm-download-macOS-x64-",
+      ],
+      [
+        "Linux",
+        "arm64",
+        "npm-download-Linux-arm64-lock-hash",
+        "npm-download-Linux-arm64-",
+      ],
+    ]) {
+      const output = join(outputDirectory, platform + "-" + arch);
+      execFileSync("bash", ["-euo", "pipefail", "-c", command], {
+        env: {
+          ...process.env,
+          PATH: outputDirectory + delimiter + (process.env.PATH ?? ""),
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_REF: "refs/pull/1/merge",
+          GITHUB_OUTPUT: output,
+          DEFAULT_BRANCH: "main",
+          LOCKFILES_HASH: "lock-hash",
+          RUNNER_OS: platform,
+          TEST_CACHE_ARCH: arch,
+        },
+      });
+      const lines = (await readFile(output, "utf8")).trimEnd().split(/\r?\n/u);
+      expect(lines).toEqual([
+        "can-save=false",
+        "path=/npm-cache",
+        "key=" + key,
+        "restore-key=" + restoreKey,
+      ]);
     }
   });
 
@@ -703,11 +760,12 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
   expect(retention).toBeDefined();
   const retentionEnv = z.record(z.string(), z.string()).parse(retention?.env);
-  expect(retentionEnv.CACHE_PREFIX).toBe(
-    "rea-static-v1-${{ runner.os }}-${{ runner.arch }}-",
-  );
+  expect(retentionEnv.CACHE_PREFIX).toBe("rea-static-v1-Linux-ARM64-");
   expect(retentionEnv.CACHE_PORTABLE_PREFIX).toBe(
     "rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-",
+  );
+  expect(retentionEnv.CACHE_PORTABLE_ARM64_PREFIX).toBe(
+    "rea-portable-build-v2-${{ runner.os }}-ARM64-",
   );
   expect(retentionEnv.CACHE_WINDOWS_BUILD_PREFIX).toBe(
     "rea-windows-build-v1-Windows-X64-",
@@ -746,19 +804,19 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       );
   const savedOnThisRun = "${{ github.event.workflow_run.head_sha }}";
   const deepPrefix = "rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-";
-  const knipPrefix = "knip-meta-v1-${{ runner.os }}-";
+  const knipPrefix = "knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-";
   const targetSourceKey = (steps: typeof deepSteps, id: string) =>
     publishedKey(steps, id)
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
-  expect(retentionEnv.CACHE_KEEP_KEY).toBe(
-    targetSourceKey(staticSteps, "static-cache"),
+  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
+    "${{ runner.os }}-${{ runner.arch }}",
+    "Linux-ARM64",
   );
+  expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
   const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
-  expect(
-    publishedKey(staticSteps, "static-cache").startsWith(staticPrefix),
-  ).toBe(true);
+  expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
   expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
     targetSourceKey(deepSteps, "static-cache"),
@@ -767,8 +825,13 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     true,
   );
   expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
-  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(
-    targetSourceKey(buildSteps, "knip-cache"),
+  const knipKey = targetSourceKey(buildSteps, "knip-cache");
+  expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(knipKey);
+  expect(retentionEnv.CACHE_KNIP_ARM64_PREFIX).toBe(
+    knipPrefix.replace("${{ runner.arch }}", "ARM64"),
+  );
+  expect(retentionEnv.CACHE_KNIP_ARM64_KEEP_KEY).toBe(
+    knipKey.replace("${{ runner.arch }}", "ARM64"),
   );
   expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
     true,
@@ -787,6 +850,16 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     expect(key).toContain(inputs);
     expect(key.endsWith("${{ github.sha }}")).toBe(true);
   }
+  expect(ci.jobs?.["static-deep"]).toHaveProperty(
+    "runs-on",
+    "ubuntu-24.04-arm",
+  );
+  const onDeepRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
+  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
+    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
+  );
   const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
   const windowsNativeKey = windowsNativeSteps.find(
     (step) => step.id === "windows-native-key",
@@ -867,10 +940,11 @@ it("publishes each hosted npm download cache from one writer", async () => {
       }
   expect(writers).toEqual([
     { file: "ci.yml", job: "static", save: "true" },
+    { file: "ci.yml", job: "build", save: expect.any(String) },
     {
       file: "ci.yml",
       job: "package-e2e",
-      save: "${{ matrix.os != 'ubuntu-latest' }}",
+      save: "${{ matrix.platform == 'darwin' }}",
     },
     {
       file: "ci.yml",
@@ -879,6 +953,18 @@ it("publishes each hosted npm download cache from one writer", async () => {
     },
   ]);
   const ci = workflows.find(({ file }) => file === "ci.yml");
+  expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  const buildWriter = writers.find(({ job }) => job === "build");
+  for (const [os, arch, saves] of [
+    ["Linux", "X64", true],
+    ["Linux", "ARM64", false],
+    ["macOS", "X64", false],
+    ["Windows", "X64", false],
+  ] as const) {
+    expect(
+      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+    ).toBe(saves);
+  }
   expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
   expect(ci?.workflow.jobs?.build?.permissions).toEqual({
     contents: "read",

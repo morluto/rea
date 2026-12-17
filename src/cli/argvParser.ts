@@ -148,8 +148,9 @@ const unknownFlagFailure = (
   raw: string,
 ): Result<never, CliArgvFailure> => {
   const flag = `${prefix}${raw}`;
+  const normalized = optionFlagName(raw);
   const key =
-    flags.get(optionFlagName(raw)) ?? flags.get(raw.replaceAll("-", "_"));
+    flags.get(normalized) ?? flags.get(normalized.replaceAll("-", "_"));
   if (key === undefined) return parseFailure(`Unknown flag: ${flag}`);
   const documented = `${prefix}${optionFlagName(key)}`;
   return err({
@@ -158,6 +159,25 @@ const unknownFlagFailure = (
     flag,
     documented,
   });
+};
+
+export const cliOptionValueFlags = (
+  schemas: CliArgvSchemas,
+): readonly string[] => {
+  const { options: optionsSchema, alias } = schemas;
+  const takesValue = (name: string): boolean =>
+    fieldOf(optionsSchema, name) !== undefined &&
+    !isBoolean(optionsSchema, name) &&
+    !isCount(optionsSchema, name);
+  const keyOf = optionKeysByFlag(Object.keys(optionsSchema?.shape ?? {}));
+  return [
+    ...[...keyOf]
+      .filter(([, name]) => takesValue(name))
+      .map(([flag]) => `--${flag}`),
+    ...Object.entries(alias ?? {})
+      .filter(([name]) => takesValue(name))
+      .map(([, short]) => `-${short}`),
+  ].sort();
 };
 
 export const parseCliArgv = (
@@ -203,7 +223,7 @@ export const parseCliArgv = (
   const applyBareFlag = (name: string): boolean => {
     if (isCount(optionsSchema, name)) {
       if (!retainedInvalidLiteral.has(name))
-        options[name] = ((options[name] as number | undefined) ?? 0) + 1;
+        options[name] = Number(options[name] ?? 0) + 1;
       return true;
     }
     if (!isBoolean(optionsSchema, name)) return false;

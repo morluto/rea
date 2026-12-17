@@ -422,6 +422,8 @@ it.each([
   ["UIImageView", "view"],
   ["NSColorWell", "control"],
   ["NSImage", "resource"],
+  ["UIImageNibPlaceholder", "resource"],
+  ["UIProxyObject", "placeholder"],
 ])("keeps %s UI identity separate from resource names", (className, kind) => {
   expect(
     parseInterfaceBuilderRecords({

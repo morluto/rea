@@ -47,7 +47,10 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
   as the page's lacing table delimits it, never from a later packet on the
   same page. A vendor that is not UTF-8, an OpusHead page without the
   beginning-of-stream flag or carrying another packet, and a page that ends
-  OpusTags and starts another packet are reported as limitations.
+  OpusTags and starts another packet are reported as limitations. Each
+  examined page's RFC 3533 CRC32 is verified; a mismatch is named in a
+  limitation with unknown coverage while the page regions and header facts
+  stay listed. The opaque `audio.bin` tail is not CRC-checked.
 - **RIFF/XMA2**: the RIFF declared size, each chunk id/offset/length inside
   the form, and the `fmt ` tag 0x166 fields (channels, rate, block align,
   bits). The fmt chunk is the first chunk, which recognition requires; a

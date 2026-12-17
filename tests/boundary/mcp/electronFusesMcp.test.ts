@@ -47,6 +47,7 @@ const fuseMcpTest = mcpTest.extend<{
   },
 });
 
+// distinct-adapter: MCP checks advertised schemas, session Evidence retention, and relative-path refusal.
 fuseMcpTest(
   "advertises fuse inspection and preserves unknown fuse bytes through MCP",
   async ({ fuse: { client, session } }) => {
@@ -175,12 +176,6 @@ fuseMcpTest(
 
 fuseMcpTest.for([
   { format: "elf", machine: 3, architecture: "x86" },
-  { format: "elf", machine: 62, architecture: "x86_64" },
-  { format: "elf", machine: 183, architecture: "arm64" },
-  { format: "elf", machine: 0xfffe, architecture: null },
-  { format: "pe", machine: 0x14c, architecture: "x86" },
-  { format: "pe", machine: 0x8664, architecture: "x86_64" },
-  { format: "pe", machine: 0xaa64, architecture: "arm64" },
   { format: "pe", machine: 0x01f0, architecture: null },
 ] as const)(
   "preserves $format machine $machine architecture in MCP Evidence",

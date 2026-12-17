@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
   {
@@ -54,9 +55,11 @@ if (process.env.GITHUB_OUTPUT)
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
       confirm_apple_tests: plan.confirmAppleTests,
+      advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
+      test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_shard_job: testShardJob(
         process.env.GITHUB_EVENT_NAME,
         tier,

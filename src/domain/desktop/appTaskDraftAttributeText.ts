@@ -1,3 +1,5 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
@@ -139,21 +141,28 @@ export const textAttributes = (
   );
 };
 
-export const readsText =
-  (checked: readonly { readonly element: string; readonly key: string }[]) =>
-  (pointer: string, view: JsonValue | null): boolean => {
-    // undefined defers the lookup. Null records that the pointer has no fact.
+export const readsText = (
+  checked: readonly { readonly element: string; readonly key: string }[],
+) => {
+  if (checked.length === 0)
+    return (_pointer: string, _view: JsonValue | null) => false;
+  const byElement = groupByNonNullKey(checked, (entry) => entry.element);
+  return (pointer: string, view: JsonValue | null): boolean => {
     let attribute: string | null | undefined;
     let runAttributes: Readonly<Record<string, JsonValue>> | null | undefined;
-    for (const { element, key } of checked) {
-      if (!pointer.startsWith(`${element}/`)) continue;
+    for (const prefix of slashPrefixes(pointer)) {
+      const entries = byElement.get(prefix);
+      if (entries === undefined) continue;
       if (attribute === undefined) attribute = attributeKeyOf(pointer) ?? null;
-      if (attribute === key) return true;
-      if (runAttributes === undefined) {
-        const run = resolvePointer(view, pointer, "xml");
-        runAttributes = isXmlElement(run) ? run.attributes : null;
+      for (const { key } of entries) {
+        if (attribute === key) return true;
+        if (runAttributes === undefined) {
+          const run = resolvePointer(view, pointer, "xml");
+          runAttributes = isXmlElement(run) ? run.attributes : null;
+        }
+        if (typeof runAttributes?.[key] === "string") return true;
       }
-      if (typeof runAttributes?.[key] === "string") return true;
     }
     return false;
   };
+};

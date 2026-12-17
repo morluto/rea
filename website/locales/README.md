@@ -125,23 +125,14 @@ setup guides, case studies, articles and Contributors. Like the other editions,
 it uses the labeled English fallback when a future source change leaves a
 required translation missing or pending review.
 
-Malayalam (`ml`) has a translated README and a pending website catalog. Its
-website messages remain untranslated and use the labeled, nonindexable English
-fallback described above; the README translation does not establish website
-translation coverage.
-
-Roman Urdu (`ur-Latn`) has a translated README written in Latin script, with
-English technical terms retained. Its text direction is left to right. The
-website catalog is pending and uses the same labeled, nonindexable English
-fallback; the README does not establish a translated website.
-
-Romanian (`ro`) has a complete translated README. Its website catalog is pending
-and uses the same labeled, nonindexable English fallback; the Romanian README
-does not establish website translation coverage.
-
-Bulgarian (`bg`) has a complete translated README in Cyrillic script. Its
-website catalog is pending and uses the same labeled, nonindexable English
-fallback; the Bulgarian README does not establish website translation coverage.
+Malayalam (`ml`), Roman Urdu (`ur-Latn`, written in Latin script, left to
+right), Romanian (`ro`), and Bulgarian (`bg`, written in Cyrillic script) also
+have translated READMEs and populated website catalogs (along with the newer
+editions listed in `languages.json`). Run
+`python3 scripts/website.py translations status` to inspect current translated,
+missing, and fuzzy counts for every catalog; any page that needs a missing or
+fuzzy translation uses the labeled, nonindexable English fallback described
+above.
 
 The first catalogs started with machine-assisted drafts. They include editorial
 corrections to navigation, prompts and technical terminology. Traditional Chinese
