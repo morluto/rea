@@ -28,9 +28,15 @@ const cases = [
     numberingWarning: null,
     bytes: uf2File([
       ...uf2Image(RP2040_FAMILY, 0x1000_0000, RP2040_APP),
-      ...uf2Image(RP2350_ARM_S_FAMILY, 0x1000_0000, RP2350_APP),
+      ...uf2Image(RP2350_ARM_S_FAMILY, 0x1000_0000, RP2350_APP, 128),
     ]),
-    root: { kind: "uf2", family_count: 2, region_count: 2 },
+    root: {
+      kind: "uf2",
+      family_count: 2,
+      numbering_group_count: 2,
+      block_count: 5,
+      region_count: 2,
+    },
     regions: {
       "family-0xe48bff56/0x10000000-0x1000012b.bin": RP2040_APP,
       "family-0xe48bff59/0x10000000-0x1000012b.bin": RP2350_APP,
@@ -117,9 +123,17 @@ cliTest.for(cases)(
     const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     for (const { limitations } of [inspection, result]) {
-      if (numberingWarning === null)
+      if (numberingWarning === null) {
         expect(limitations).not.toContain(UF2_MEMBERSHIP_WARNING);
-      else expect(limitations).toContain(numberingWarning);
+        expect(limitations).not.toContain(
+          uf2SequenceWarning(
+            RP2350_ARM_S_FAMILY,
+            { address: 0x1000_0000, declared: 2 },
+            3,
+            0x1000_0000,
+          ),
+        );
+      } else expect(limitations).toContain(numberingWarning);
     }
     for (const [path, expected] of Object.entries(regions))
       expect(
