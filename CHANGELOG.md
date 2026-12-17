@@ -407,6 +407,8 @@
 
 - Prepare keyword search only when MCP discovery needs it, and reuse alphabetical browse order across pages.
 
+- Defer loading retained-analysis views until the MCP runtime starts, reducing startup work for catalog-only connections.
+
 - Honor outer owner cancellation during MCP startup and close a transport handle that arrives after cancellation.
 
 - Finish closing other MCP runtime resources when a shutdown hook throws synchronously. [#19813](https://github.com/morluto/rea/pull/19813). Thanks @ShuaixinHuang01.
