@@ -278,9 +278,6 @@ describe("ZCode fallback uninstall", () => {
   it.each(["comment", "trailing-comma", "bom"])(
     "edits the owner's dialect instead of ZCode's strict fallback syntax: %s",
     async (mode) => {
-      // ~/.agents/mcp.json is FreeBuff's own configuration, so FreeBuff's
-      // dialect decides whether it is editable. ZCode's stricter fallback view
-      // must not block a removal the file's owner can perform.
       const { home } = await zcodeClient();
       const valid = await writeFallback(home, {
         rea: owned,

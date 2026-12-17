@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
+} from "./formatMetadata/applePefMetadata.js";
+import {
   dotnetAssemblyMetadataSchema,
   dotnetAssemblyResourceMetadataSchema,
 } from "./formatMetadata/dotnetAssemblyMetadata.js";
@@ -98,6 +102,7 @@ import {
   iso9660EntryMetadataSchema,
   iso9660MetadataSchema,
   ntfsMftMetadataSchema,
+  prefetchMetadataSchema,
   systemdJournalMetadataSchema,
 } from "./formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -177,6 +182,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
   ntfsMftMetadataSchema,
+  prefetchMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
   kubernetesAuditLogMetadataSchema,
@@ -192,6 +198,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
   mqlProgramMetadataSchema,
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
@@ -413,6 +421,8 @@ const declarationsByKind: {
     "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
   "ntfs-mft":
     "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
+  "windows-prefetch":
+    "Its fields come from the Prefetch header's own bytes, which content comparison covers.",
   "systemd-journal":
     "Its fields come from the file's own header and object headers, which content comparison covers.",
   "auditd-log":
@@ -554,6 +564,10 @@ const declarationsByKind: {
     ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
+  "apple-pef":
+    "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
+  "apple-pef-entry":
+    "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
 };
 
 export const COMPARED_FORMAT_METADATA_KINDS = Object.entries(

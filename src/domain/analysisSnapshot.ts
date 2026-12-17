@@ -1,4 +1,5 @@
 import { canonicalJsonSerializer } from "./canonicalDigest.js";
+import { canonicalJsonParts, bufferedJsonParts } from "./jsonSerialization.js";
 import { z } from "zod";
 
 import {
@@ -33,6 +34,7 @@ import {
 } from "./evidenceBundle.js";
 import {
   evidenceFileTarget,
+  isImmutableEvidence,
   evidenceLocationSchema,
   evidenceSubjectSchema,
   rebindEvidenceToTargetPath,
@@ -45,6 +47,7 @@ import {
   jsonObjectSchema,
   jsonValueSchema,
   ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   type JsonValue,
 } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
@@ -135,7 +138,7 @@ const bindingSchema = z
       });
   });
 const createEntrySchema = (
-  valueSchema: typeof jsonValueSchema,
+  valueSchema: z.ZodType<JsonValue>,
   objectSchema: typeof jsonObjectSchema,
 ) =>
   z.object({
@@ -236,21 +239,40 @@ const prepareEntry = <Entry extends AnalysisSnapshotEntry>(entry: Entry) => {
   };
 };
 
-export const prepareSnapshotEntry = (
-  input: unknown,
-  kind: "provider" | "workflow",
-): PreparedSnapshotEntry => {
-  const handle: PreparedSnapshotEntry = Object.freeze({
-    [preparedEntryBrand]: true as const,
-  });
-  preparedEntries.set(
-    handle,
-    kind === "provider"
-      ? { kind, ...prepareEntry(entrySchema.parse(input)) }
-      : { kind, ...prepareEntry(workflowEntrySchema.parse(input)) },
-  );
-  return handle;
-};
+const snapshotEntryPreparer = (
+  providerSchema: typeof entrySchema,
+  workflowSchema: typeof workflowEntrySchema,
+) =>
+  function prepareSnapshotEntry(
+    input: unknown,
+    kind: "provider" | "workflow",
+  ): PreparedSnapshotEntry {
+    const handle: PreparedSnapshotEntry = Object.freeze({
+      [preparedEntryBrand]: true as const,
+    });
+    preparedEntries.set(
+      handle,
+      kind === "provider"
+        ? { kind, ...prepareEntry(providerSchema.parse(input)) }
+        : { kind, ...prepareEntry(workflowSchema.parse(input)) },
+    );
+    return handle;
+  };
+
+export const prepareSnapshotEntry = snapshotEntryPreparer(
+  entrySchema,
+  workflowEntrySchema,
+);
+
+const ownedEntrySchema = createEntrySchema(
+  ownedJsonValueSchema,
+  jsonObjectSchema,
+);
+
+export const prepareOwnedSnapshotEntry = snapshotEntryPreparer(
+  ownedEntrySchema,
+  createWorkflowEntrySchema(ownedEntrySchema),
+);
 
 const snapshotFileHeaderSchema = z.object({
   target: targetSchema,
@@ -337,9 +359,12 @@ const snapshotContentDigest = (
   });
 };
 
+const restoredEntryDigests = new WeakMap<AnalysisSnapshotEntry, string>();
+
 const snapshotEntryContentDigest = (
   entry: AnalysisSnapshotEntry | AnalysisSnapshotWorkflowEntry,
 ): string =>
+  restoredEntryDigests.get(entry) ??
   snapshotContentDigest(
     entry.execution.result,
     entry.execution.raw_result,
@@ -351,12 +376,20 @@ const subjectContent = (subject: Evidence["subject"]) => ({
   local_path: subject.local_path,
 });
 
-const evidenceContentDigest = (evidence: Evidence): string =>
-  snapshotContentDigest(
+const immutableEvidenceDigests = new WeakMap<Evidence, string>();
+
+const evidenceContentDigest = (evidence: Evidence): string => {
+  const cached = immutableEvidenceDigests.get(evidence);
+  if (cached !== undefined) return cached;
+  const digest = snapshotContentDigest(
     evidence.normalized_result,
     evidence.raw_result,
     evidence,
   );
+  if (isImmutableEvidence(evidence))
+    immutableEvidenceDigests.set(evidence, digest);
+  return digest;
+};
 
 interface SnapshotExecution {
   readonly result: JsonValue;
@@ -708,14 +741,19 @@ const sealSnapshot = (snapshot: AnalysisSnapshot): AnalysisSnapshot => {
 const restoreEntryPayload = <Entry extends EntryMetadata | WorkflowMetadata>(
   entry: Entry,
   evidence: Evidence,
-) => ({
-  ...entry,
-  execution: {
-    ...entry.execution,
-    result: evidence.normalized_result,
-    raw_result: evidence.raw_result,
-  },
-});
+  digest: string,
+) => {
+  const restored = {
+    ...entry,
+    execution: {
+      ...entry.execution,
+      result: evidence.normalized_result,
+      raw_result: evidence.raw_result,
+    },
+  };
+  restoredEntryDigests.set(restored, digest);
+  return restored;
+};
 
 const restoreSnapshot = (
   header: Pick<AnalysisSnapshot, "target" | "binding">,
@@ -814,7 +852,7 @@ const restoreSnapshot = (
       "entry",
       entry.operation,
     );
-    return restoreEntryPayload(entry, evidence);
+    return restoreEntryPayload(entry, evidence, digest);
   });
   const workflow_entries = workflowRows.map(({ entry, digest }) => {
     const provider = entry.execution.analysis_profile.provider;
@@ -829,7 +867,7 @@ const restoreSnapshot = (
       "workflow entry",
       entry.operation,
     );
-    return restoreEntryPayload(entry, evidence);
+    return restoreEntryPayload(entry, evidence, digest);
   });
   return {
     target: header.target,
@@ -961,3 +999,17 @@ const matchesWorkflowEvidence = (
 
 export const serializeAnalysisSnapshot = (snapshot: AnalysisSnapshot): string =>
   `${canonicalJsonValidated(authenticateSnapshot(snapshot, false).parsed)}\n`;
+
+function* terminatedSnapshotJson(
+  snapshot: AnalysisSnapshot,
+): Generator<string> {
+  yield* canonicalJsonParts(snapshot);
+  yield "\n";
+}
+
+export const serializeAnalysisSnapshotParts = (
+  snapshot: AnalysisSnapshot,
+): Iterable<string> =>
+  bufferedJsonParts(
+    terminatedSnapshotJson(authenticateSnapshot(snapshot, false).parsed),
+  );

@@ -20,7 +20,6 @@ def launch(snapshot, cache):
     request = json.loads(Path(request_path).read_text(encoding="utf-8"))
     bridge = str(Path(__file__).with_name("core_context.py"))
     environment = dict(os.environ, REA_CORE_CONTEXT_REQUEST=request_path)
-    # Only fixed package code appears in the GDB Python command. Selected paths stay JSON data.
     command = "python exec(compile(open(" + repr(bridge) + ", 'rb').read(), " + repr(bridge) + ", 'exec'), {'__name__':'__main__','__file__':" + repr(bridge) + "})"
     try:
         os.execve(request["gdb"], [request["gdb"], "-nx", "-nh", "--batch", "--quiet",

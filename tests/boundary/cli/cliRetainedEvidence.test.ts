@@ -906,7 +906,6 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   expect(after.ino).toBe(before.ino);
   expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
 
-  // Cancelled failures keep the no-publication contract: never write, create, or renew cache files.
   const cancelledDir = join(root, "cancelled-cache");
   const cancelledByCode = await publish({
     error: { ...failure, code: "cancelled" },

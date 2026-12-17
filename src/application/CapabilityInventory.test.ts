@@ -179,7 +179,6 @@ it("reports the active resource session's dispatch policy without limiting indep
     "inspect_keyed_archive",
     "inspect_pe_imports",
     "inspect_desktop_application",
-    // A selected path needs no open target.
     "inspect_artifact",
     "close_binary",
   ])
@@ -1197,7 +1196,6 @@ describe("declared contract availability", () => {
     );
     expect(activeTarget.length).toBeGreaterThan(0);
     const tools = inventory({ processCaptureEnabled: false });
-    // A union input declares `path` inside its alternatives, not at the root.
     const requiredFields = (
       schema: Readonly<Record<string, unknown>>,
     ): readonly unknown[] => [
@@ -1218,7 +1216,6 @@ describe("declared contract availability", () => {
         z.toJSONSchema(contract.inputSchema, { io: "input" }),
       );
     };
-    // Controls: these file-taking tools require `path` only in alternatives.
     expect(requiredOf("inspect_python_pyc")).toContain("path");
     expect(requiredOf("inspect_erlang_beam")).toContain("path");
     for (const contract of activeTarget) {
