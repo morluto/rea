@@ -39,6 +39,7 @@ export type ChangePlan = Readonly<Record<string, unknown>> & {
   readonly files: readonly string[];
   readonly reasons: readonly string[];
   readonly testSelection: TestSelectionPlan;
+  readonly advertisedSchemaChecks: boolean;
   readonly confirmAppleTests: boolean;
   readonly testShards: readonly string[];
   readonly typedLintFiles: readonly string[] | null;

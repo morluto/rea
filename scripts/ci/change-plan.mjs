@@ -100,6 +100,12 @@ const DOCS_CHECK_SCRIPTS = [
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
 
+const isTestFile = (file) =>
+  /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+
+const isTestFileExcludedFromBuild = (file) =>
+  isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
+
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const TYPED_LINT_OUTPUT_MAX_BYTES = 16 * 1024;
 
@@ -323,7 +329,7 @@ export function planChanges(request, repository) {
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
-    if (/^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) {
+    if (isTestFile(file)) {
       selected.code = true;
       for (const [owner, { paths, testInputs }] of Object.entries(CI_LANES))
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
@@ -491,8 +497,9 @@ export function planChanges(request, repository) {
       reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
+  const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    event === "pull_request" && tier === "fast" && selected.code
+    fastPullRequest && selected.code
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {
@@ -502,6 +509,13 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    advertisedSchemaChecks:
+      selected.code &&
+      !(
+        fastPullRequest &&
+        files.length > 0 &&
+        files.every(isTestFileExcludedFromBuild)
+      ),
     confirmAppleTests:
       appleFromTestGates &&
       testSelection.mode === "selected" &&
