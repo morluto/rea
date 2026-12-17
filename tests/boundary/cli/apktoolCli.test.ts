@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+// distinct-adapter: CLI checks apktool launcher configuration refusals, locale option validation and per-invocation exit status. MCP boundary checks advertised schemas, locale bounds, provider pass-through and batched string-table requests.
 import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 
 import {
