@@ -1,3 +1,4 @@
+import { instantMembers } from "./environmentStateWriteCopies.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
@@ -230,4 +231,29 @@ it("accepts an update's re-sent reference with any value, as the entity it names
     others: [],
   }).body;
   expect(body.accepted).toEqual(["title", "parentId"]);
+});
+
+it("matches many disjoint dates and both edges of the derived window", () => {
+  const day = 86400000;
+  const date = (n: number) =>
+    new Date(Date.UTC(2001, 0, 1) + n * day).toISOString();
+  const entity = Object.fromEntries(
+    Array.from({ length: 4096 }, (_, i) => ["event" + i, date(i)]),
+  );
+  const body = Object.fromEntries(
+    Array.from({ length: 4096 }, (_, i) => ["absent" + i, date(i + 5000)]),
+  );
+  expect([
+    ...instantMembers(
+      {
+        ...body,
+        event0Start: date(-2),
+        event4095End: date(4097),
+        event0Early: date(-3),
+        unrelated: date(1),
+      },
+      entity,
+      Object.keys(entity),
+    ),
+  ]).toEqual(["event0Start", "event4095End"]);
 });
