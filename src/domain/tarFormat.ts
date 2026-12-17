@@ -7,6 +7,7 @@ export const TAR_BLOCK_BYTES = 512;
 const TAR_MAGIC_OFFSET = 257;
 const TAR_CHECKSUM_OFFSET = 148;
 const TAR_CHECKSUM_BYTES = 8;
+const SAFE_OCTAL_PREFIX_DIGITS = 17;
 
 /** RFC 1952 member header: ID1, ID2 and CM 8 (deflate). */
 export const hasGzipMagic = (prefix: Uint8Array): boolean =>
@@ -69,12 +70,20 @@ export const parseTarNumber = (field: Uint8Array): bigint | undefined => {
   }
   let index = 0;
   while (index < field.length && field[index] === 0x20) index++;
-  let value = 0n;
-  for (; index < field.length; index++) {
-    const byte = field[index]!;
-    if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
-    else if (byte === 0 || byte === 0x20) break;
-    else return undefined;
+  const prefixEnd = Math.min(index + SAFE_OCTAL_PREFIX_DIGITS, field.length);
+  let prefix = 0;
+  for (; index < prefixEnd; index++) {
+    const digit = field[index]! - 0x30;
+    if (digit < 0 || digit > 7) break;
+    prefix = prefix * 8 + digit;
+  }
+  let value = BigInt(prefix);
+  if (index === prefixEnd) {
+    for (; index < field.length; index++) {
+      const digit = field[index]! - 0x30;
+      if (digit < 0 || digit > 7) break;
+      value = value * 8n + BigInt(digit);
+    }
   }
   for (; index < field.length; index++)
     if (field[index] !== 0 && field[index] !== 0x20) return undefined;

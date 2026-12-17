@@ -1286,3 +1286,26 @@ describe("generated integer identities", () => {
     },
   );
 });
+
+describe("field difference previews", () => {
+  it("reports a missing deeply nested value without serializing the entire branch", () => {
+    let deep: JsonValue = 1;
+    for (let level = 0; level < 20000; level += 1) deep = [deep];
+    expect(compare({ deep }, {}).differences).toEqual([
+      {
+        category: "missing-field",
+        pointer: "/deep",
+        live: "[".repeat(120) + "…",
+      },
+    ]);
+  });
+
+  it("keeps exact fits and avoids splitting a surrogate pair across the cutoff", () => {
+    const exact = "x".repeat(118);
+    expect(
+      compare({}, { exact, longer: exact + "😀" }).differences.map(
+        (d) => d.env,
+      ),
+    ).toEqual([JSON.stringify(exact), '"' + exact + "…"]);
+  });
+});
