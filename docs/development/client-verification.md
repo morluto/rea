@@ -777,16 +777,20 @@ these changes. The narrower heuristic field names introduced in version 2 remain
 `answerHeuristicsMet`, `epistemicCuePresent`, `answerTermCoverageMet`, and
 `requiredAnswerTermGroups`.
 
-Regenerate the managed conformance manifest and Evidence completion ledger from
-live verification results, or check them for drift:
+Generate the portable managed conformance manifest and Evidence completion
+ledger with the first command. Use the second to check the generated files
+against the portable fixtures.
 
 ```bash
 npm run evidence:generate
 npm run evidence:check
 ```
 
-The records preserve unsupported and unverified coverage as explicit unknowns.
-Run the matching real-tool prerequisites described in this guide.
+Both commands exclude `REA_MANAGED_APP_MANIFEST_PATH` and `REA_ILSPY_CMD_PATH`
+from the verifier environment. A passing ledger check leaves local applications
+and ILSpy unverified. To check those inputs, configure
+them as described in the [managed guide](../guides/managed/managed-code-analysis.md#conformance-verification)
+and run `npm run verify:managed` separately.
 
 ### Focused tool-description trials
 
