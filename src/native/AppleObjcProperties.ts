@@ -89,13 +89,15 @@ const decodePropertyAttributes = (
 const splitAttributes = (
   attributes: string,
 ): { readonly tokens: string[]; readonly complete: boolean } => {
+  // Tokens are sliced from the source, so a long type attribute is scanned once.
   const tokens: string[] = [];
-  let current = "";
+  let start = 0;
   let quoted = false;
   let templateDepth = 0;
-  for (const character of attributes) {
+  for (let index = 0; index < attributes.length; index++) {
+    const character = attributes[index];
     if (character === '"') quoted = !quoted;
-    const inTypeAttribute = current.startsWith("T");
+    const inTypeAttribute = index > start && attributes[start] === "T";
     if (!quoted && inTypeAttribute && character === "<") templateDepth += 1;
     else if (
       !quoted &&
@@ -105,11 +107,11 @@ const splitAttributes = (
     )
       templateDepth -= 1;
     if (character === "," && !quoted && templateDepth === 0) {
-      tokens.push(current);
-      current = "";
-    } else current += character;
+      tokens.push(attributes.slice(start, index));
+      start = index + 1;
+    }
   }
-  tokens.push(current);
+  tokens.push(attributes.slice(start));
   return {
     tokens: tokens.filter((token) => token.length > 0),
     complete: !quoted && templateDepth === 0,

@@ -207,6 +207,7 @@ export const resolveSummaryParent = <Selected>(
 
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {
   readonly operation: string;
+  readonly readFileSource?: typeof readEvidenceFileSource;
   readonly resolveEvidence?: (
     evidence: Evidence,
     lookup: EvidenceLookup | undefined,
@@ -248,16 +249,21 @@ export const resolveEvidenceSource = async (
   options: EvidenceSourceResolutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   if ("kind" in input && input.kind === "evidence-file")
-    return readEvidenceFileSource(input.path, options, input.evidence_id, {
-      operation: options.operation,
-      path: [side],
-      resolveSelected: (selected, fileLookup) =>
-        options.resolveEvidence?.(
-          selected,
-          (id) => fileLookup(id) ?? lookup?.(id),
-          side,
-        ) ?? ok(selected),
-    });
+    return (options.readFileSource ?? readEvidenceFileSource)(
+      input.path,
+      options,
+      input.evidence_id,
+      {
+        operation: options.operation,
+        path: [side],
+        resolveSelected: (selected, fileLookup) =>
+          options.resolveEvidence?.(
+            selected,
+            (id) => fileLookup(id) ?? lookup?.(id),
+            side,
+          ) ?? ok(selected),
+      },
+    );
   const selected = resolveEvidenceInput(input, lookup);
   if (!selected.ok) return selected;
   const resolved = await (options.resolveEvidence?.(

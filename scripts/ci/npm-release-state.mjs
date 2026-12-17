@@ -10,7 +10,6 @@ function readRegistry(request, path, signal, accept = "application/json") {
   });
 }
 
-/** Parse fresh registry state using the channel already owned by qualification. */
 export async function readQualifiedNpmRelease(version, tag, request = fetch) {
   if (!["latest", "next"].includes(tag))
     throw new Error("Invalid qualified npm channel");
@@ -38,8 +37,6 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
       );
   }
 
-  // The cacheable package index can omit a version that the registry serves
-  // directly. Confirm absence independently before authorizing publication.
   const exact = await readRegistry(
     request,
     `${packageName}/${encodeURIComponent(version)}`,
@@ -95,7 +92,6 @@ function requireRecord(value) {
   return value;
 }
 
-/** Validate content before accepting a previously published or newly visible version. */
 export async function requireMatchingNpmRelease(tarball, version, published) {
   if (published.status !== "published")
     throw new Error(`rea-agents@${version} is not published`);

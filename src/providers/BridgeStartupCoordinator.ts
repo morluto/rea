@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
 import {
   AbortedWait,
@@ -67,13 +68,13 @@ export class BridgeStartupCoordinator<Started, Failure, CloseOutcome> {
   }
 
   start(signal?: AbortSignal): Promise<Result<Started, Failure>> {
-    if (signal?.aborted === true)
+    if (isAborted(signal))
       return Promise.resolve(err(this.#callbacks.cancelWait(signal)));
     const closing = this.#callbacks.activeClose();
     if (closing !== undefined) return this.#waitForClose(closing, signal);
     const current = this.#startupAttempt;
     if (current !== undefined)
-      return current.signal.aborted
+      return isAborted(current.signal)
         ? this.#retryAfterAbortedStartup(current, signal)
         : this.#waitForStartup(current, signal);
     const preFailure = this.#callbacks.beforeNewStartup?.();

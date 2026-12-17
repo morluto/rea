@@ -1,3 +1,4 @@
+import { appendAll } from "../appendAll.js";
 import {
   semanticCapturedSelectionsAfterPropertyRead,
   semanticProjectedSourceFactsAtRead,
@@ -525,8 +526,9 @@ const selectedRequireSourcesAt = (
       if (facts === undefined) {
         unknown = true;
         const retained = semanticBindingAtRead(binding, node, state).binding;
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             projectedLoaderSources(
               current,
@@ -549,8 +551,9 @@ const selectedRequireSourcesAt = (
             facts.retainsOrigin &&
             binding.directOrigins.length > 0
           );
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             projectedLoaderSources(current, facts.sources),
           ),
@@ -563,7 +566,7 @@ const selectedRequireSourcesAt = (
       }
       const sources = loaderObjectPropertySources(current, node, state);
       unknown ||= sources.length === 0;
-      pending.push(...inheritLoaderSourceContext(current, sources));
+      appendAll(pending, inheritLoaderSourceContext(current, sources));
     } else if (t.isSequenceExpression(node)) {
       const last = node.expressions.at(-1);
       if (last !== undefined) pending.push({ ...current, node: last });
@@ -602,8 +605,9 @@ const selectedRequireSourcesAt = (
           returned.unresolvedInvocation === true ||
           !t.isArrowFunctionExpression(callee) ||
           t.isBlockStatement(callee.body);
-        pending.push(
-          ...inheritLoaderSourceContext(
+        appendAll(
+          pending,
+          inheritLoaderSourceContext(
             current,
             returned.references.map((reference) => ({
               node: reference.node,

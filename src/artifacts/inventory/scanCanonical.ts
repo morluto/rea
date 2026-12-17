@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import {
@@ -42,6 +43,7 @@ import {
 import {
   createArtifactEdges,
   createRootNode,
+  indexArtifactOccurrencesById,
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
@@ -327,7 +329,7 @@ const scanCanonical = async <T = undefined>(
       cause instanceof ArtifactReaderFailure &&
       cause.reason === "unavailable" &&
       cause.partialObservation === undefined &&
-      options.signal?.aborted !== true
+      !isAborted(options.signal)
     ) {
       let retained: ArtifactInventorySnapshot | undefined;
       let rootFailure: unknown;
@@ -457,7 +459,7 @@ const cleanupInventoryOwners = async <T>({
     if (
       finalOutcome.kind === "completed" &&
       cleanupFailure === undefined &&
-      options.signal?.aborted === true
+      isAborted(options.signal)
     )
       finalOutcome = {
         kind: "failed",
@@ -585,12 +587,7 @@ const buildInventorySnapshot = async (
     });
   }
 
-  const occurrenceById = new Map(
-    input.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
-  );
+  const occurrenceById = indexArtifactOccurrencesById(input.occurrences);
   const integrityContradictions = buildIntegrityContradictions(
     input.pendingContradictions,
     occurrenceById,
@@ -599,6 +596,7 @@ const buildInventorySnapshot = async (
   const edgeResult = createArtifactEdges(
     rootNode.artifact_id,
     input.occurrences,
+    occurrenceById,
     input.traversal.status,
     reader?.provenance()[0],
   );

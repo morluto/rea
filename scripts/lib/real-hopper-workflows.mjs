@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Ground literal matching and graph identity in a real provider's function chain. */
 export async function verifyHopperWorkflows(call, invalid, procedure) {
   const address = procedure.address;
   const originalName = await call("address_name", { address });

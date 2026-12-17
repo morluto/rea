@@ -51,7 +51,7 @@ env:
 jobs:
   changes:
     name: Classify changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
       # Release Please must satisfy the existing required CI gate on the PR merge candidate.
@@ -232,7 +232,7 @@ jobs:
     name: Static checks
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.tier != 'reused' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - name: Require successful change classification
@@ -240,6 +240,8 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
         run: test "${CHANGES_RESULT}" = "success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -251,9 +253,16 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          # Linux x64 writer. Parallel Linux jobs restore this key.
+          # Linux ARM64 writer.
           save: "true"
       - run: npm ci
+      - name: Reject new source commentary
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
+          npm run lint:comments -- --staged HEAD^1
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache
@@ -267,11 +276,11 @@ jobs:
         if: needs.changes.outputs.workflows == 'true'
         env:
           ACTIONLINT_VERSION: "1.7.12"
-          ACTIONLINT_SHA256_LINUX_AMD64: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          ACTIONLINT_SHA256_LINUX_ARM64: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
         run: |
           archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL --retry 3 --retry-all-errors -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "$ACTIONLINT_SHA256_LINUX_AMD64  $archive" | sha256sum --check --strict
+          curl -fsSL --retry 3 --retry-all-errors -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz"
+          echo "$ACTIONLINT_SHA256_LINUX_ARM64  $archive" | sha256sum --check --strict
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
       # Code tiers run this source-only policy test in their existing shards.
@@ -395,7 +404,7 @@ jobs:
     # A selected PR subset runs its source tests in the selected test jobs.
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -408,7 +417,7 @@ jobs:
       - run: npm ci
       - name: Run source tests without waiting for build
         # Reserve job time for setup and the report upload.
-        timeout-minutes: 10
+        timeout-minutes: 13
         run: npm run test:fast -- --reporter=default --reporter=blob
         env:
           VITEST_BLOB_LABEL: source
@@ -513,7 +522,7 @@ jobs:
     name: Reverse tools quality
     needs: [changes, static]
     if: needs.changes.outputs.reverse_tools == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -576,6 +585,8 @@ jobs:
       - name: Cache npm package downloads
         id: npm-cache
         uses: ./.github/actions/npm-cache
+        with:
+          save: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
       - run: npm ci
       - name: Confirm whether selected tests require macOS
         id: apple-tests
@@ -727,7 +738,7 @@ jobs:
     outputs:
       windows_test_files: ${{ steps.test-report.outputs.windows_test_files }}
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     env:
       SHARD_RESULT: ${{ needs[needs.changes.outputs.test_shard_job].result }}
@@ -865,10 +876,19 @@ jobs:
           SOURCE_REQUIRED: ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}
           SOURCE_RESULT: ${{ needs.test-source.result }}
         run: |
-          if [ "${CODE_REQUIRED}" = "true" ]; then
-            test "${SHARD_RESULT}" = "success" || exit 1
-            test "${SOURCE_REQUIRED}" != "true" || test "${SOURCE_RESULT}" = "success"
+          if [ "${CODE_REQUIRED}" != "true" ]; then
+            exit 0
           fi
+          status=0
+          if [ "${SHARD_RESULT}" != "success" ]; then
+            printf '::error::Selected portable test shards ended with %s.\n' "${SHARD_RESULT:-missing}"
+            status=1
+          fi
+          if [ "${SOURCE_REQUIRED}" = "true" ] && [ "${SOURCE_RESULT}" != "success" ]; then
+            printf '::error::Required source tests ended with %s.\n' "${SOURCE_RESULT:-missing}"
+            status=1
+          fi
+          exit "$status"
 
   conformance-fixtures:
     name: Source-built conformance fixtures
@@ -1012,8 +1032,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          # ubuntu-latest is the Linux x64 writer above. Other hosts save their own key.
-          save: ${{ matrix.os != 'ubuntu-latest' }}
+          save: ${{ matrix.platform == 'darwin' }}
       - name: Verify native runtime identity
         env:
           EXPECTED_CI_PLATFORM: ${{ matrix.platform }}
@@ -1054,13 +1073,16 @@ jobs:
           retention-days: 7
 
   apple-artifacts:
-    name: Real Apple artifact CLI/MCP E2E
+    name: Real Apple artifact CLI/MCP E2E (${{ matrix.suite }})
     needs: [changes, static, build]
     if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Start the longer test row first when macOS runners are scarce.
+        suite: [tests, formats]
     runs-on: macos-15
-    # Passing runs took 10-15 minutes on macOS runners of varying speed before
-    # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
-    # budget cancelled about a third of runs. Keep a hang bounded.
+    # Keep hangs bounded while allowing for slower hosted macOS runners.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1077,6 +1099,7 @@ jobs:
           name: rea-build-cache
           path: .turbo/cache/
       - name: Verify Apple artifact formats and metadata
+        if: matrix.suite == 'formats'
         env:
           REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
@@ -1089,6 +1112,7 @@ jobs:
           node scripts/verify/apple/interface-builder.mjs
       # Tests gated to macOS run in the next step; these need macOS without a gate.
       - name: Run native Apple, iNES, and process boundary regressions
+        if: matrix.suite == 'tests'
         run: >-
           npm run test:focused --
           tests/acceptance/inesContainer.test.ts
@@ -1106,6 +1130,7 @@ jobs:
       # Linux lanes skip every test gated to macOS, so this lane discovers and
       # runs all of them rather than a hand-picked list.
       - name: Run every macOS-gated test
+        if: matrix.suite == 'tests'
         run: |
           tests="$(node scripts/ci/darwin-gated-tests.mjs)"
           npm run test:focused -- $tests
@@ -1414,7 +1439,7 @@ jobs:
     name: Documentation
     needs: changes
     if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1655,7 +1680,7 @@ jobs:
         android_metadata,
         website,
       ]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
