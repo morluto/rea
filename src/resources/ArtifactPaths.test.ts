@@ -113,6 +113,26 @@ describe("English Unicode case collisions", () => {
       );
   });
 
+  it("annotates duplicate occurrences with both ancestor and terminal collisions", () => {
+    const occurrences = ["Δ/NAME", "Δ/NAME", "Δ/name", "δ/else"].map(
+      (logical_path) => ({
+        entry_kind: "file" as const,
+        logical_path,
+        limitations: [] as string[],
+      }),
+    );
+    expect(annotateEnglishUnicodeCaseCollisions(occurrences)).toBe(
+      ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
+    );
+    for (const occurrence of occurrences.slice(0, 2)) {
+      expect(occurrence.limitations).toHaveLength(2);
+      expect(occurrence.limitations[0]).toContain("is under Δ");
+      expect(occurrence.limitations[0]).toContain("with δ;");
+      expect(occurrence.limitations[1]).toContain("Δ/NAME collides");
+      expect(occurrence.limitations[1]).toContain("with Δ/name;");
+    }
+  });
+
   it("retains every spelling in a high-cardinality folded sibling group", () => {
     const count = 8_192;
     const original = "abcdefghijklm";
@@ -236,6 +256,27 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
   expect(collision).toMatchObject({ reason: "path" });
   expect(collision.message).toBe('Artifact path collision: "a/b"');
   expect(collision.readerLimit).toBeUndefined();
+});
+
+it("adds children to an existing directory without spending its node allowance twice", () => {
+  const registry = new ArtifactPathRegistry({
+    group: "deno",
+    maxParts: 4,
+    maxNodes: 2,
+  });
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg")).toBe(true);
+  expect(registry.conflicts("pkg/member")).toBe(false);
+
+  registry.add("pkg/member", "file");
+  registry.add("pkg", "directory");
+  expect(registry.conflicts("pkg/member/alias")).toBe(true);
+  const refused = pathFailure(() => registry.reservePath("pkg/other"));
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
+  expect(registry.conflicts("pkg/other")).toBe(false);
 });
 
 it("reports a file prefix conflict without inserting the candidate", () => {

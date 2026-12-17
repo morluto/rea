@@ -8,6 +8,7 @@ import {
   inventoryArtifact,
   withArtifactResourceScope,
 } from "../../../tests/fixtures/artifactInventory.js";
+import { sha256 } from "../../../tests/support/sha256.js";
 import { extractArtifact } from "../extraction/ArtifactExtraction.js";
 import {
   artifactEdgeId,
@@ -348,8 +349,20 @@ describe("virtual directory identity", () => {
         size: 0,
         content_state: "virtual",
       });
-      expect(empty?.sha256).toBe(file?.sha256);
-      expect(empty?.artifact_id).not.toBe(file?.artifact_id);
+      const contentSha = sha256(directoryFingerprint);
+      expect(file?.sha256).toBe(contentSha);
+      expect(empty?.sha256).toBe(contentSha);
+      expect(file?.artifact_id).toBe(
+        `art_${sha256(`{"sha256":"${contentSha}"}`)}`,
+      );
+      expect(empty?.artifact_id).toBe(
+        `art_${sha256(`{"content_state":"virtual","sha256":"${contentSha}"}`)}`,
+      );
+      const { graph_sha256: graphSha, root_artifact_id: rootId } =
+        inventory.manifest;
+      expect(inventory.manifest.manifest_id).toBe(
+        `agm_${sha256(`{"graph_sha256":"${graphSha}","root_artifact_id":"${rootId}"}`)}`,
+      );
       expect(() =>
         parseArtifactInventoryEvidence(zipInventoryEvidence(path, inventory)),
       ).not.toThrow();
