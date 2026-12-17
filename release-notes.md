@@ -769,6 +769,7 @@
 * **ci:** run the Windows Inspector verifier once per matrix ([#19371](https://github.com/morluto/rea/issues/19371)) ([a1b058b](https://github.com/morluto/rea/commit/a1b058b3b936031f0ab06c0697bb9c7535b50311))
 * **ci:** run triage labels on Linux ARM64 ([#20232](https://github.com/morluto/rea/issues/20232)) ([b807e07](https://github.com/morluto/rea/commit/b807e0773a9e20e598e18ea03ccf2975e01e8ebf))
 * **ci:** run website checks on Linux ARM64 ([#20315](https://github.com/morluto/rea/issues/20315)) ([6a2fa8d](https://github.com/morluto/rea/commit/6a2fa8d2c832bc73f3068eb806f04a9b484c6a92))
+* **ci:** run Windows package and portable checks in parallel ([#20572](https://github.com/morluto/rea/issues/20572)) ([66b9e7b](https://github.com/morluto/rea/commit/66b9e7bc0ea24aba2cc9538edb23f6cbda085cf8))
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
 * **ci:** skip native registration for test project configuration ([#20306](https://github.com/morluto/rea/issues/20306)) ([3593182](https://github.com/morluto/rea/commit/35931823495f7d4914418312c1c5c22b9417625f))
 * **ci:** skip packaged schema checks for test-only PRs ([#20300](https://github.com/morluto/rea/issues/20300)) ([f2c09d1](https://github.com/morluto/rea/commit/f2c09d11e45405f14f97c52ccdea07305ade8691))
