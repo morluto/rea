@@ -633,6 +633,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         },
       }),
     );
+  expect(shards).toHaveLength(10);
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [
       group,
