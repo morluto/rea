@@ -1921,8 +1921,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-oci-image-layout": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/ociImageLayoutMcp.test.ts",
-        "advertises inspect_oci_image_layout and reads layout version",
+        "tests/acceptance/ociImageLayoutCli.test.ts",
+        "advertises inspect_oci_image_layout and matches CLI limits and recovery",
       ),
     ),
     covered(
