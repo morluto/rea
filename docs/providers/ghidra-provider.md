@@ -417,8 +417,10 @@ rea inspect-native-load-image <path> --provider ghidra --detail summary --eviden
 ```
 
 Read selected pages later through `inspect-analysis-view` using the returned
-parent ID and an `evidence-file` source pointing to that bundle. Complete
-delivery remains the default in both adapters.
+parent ID and an `evidence-file` source pointing to that bundle. With `detail`
+omitted, the CLI and MCP return complete Evidence inline when it fits the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
 
 An unsuccessful numeric procedure lookup reports the current Ghidra image base
 and gives the CLI commands above alongside the corresponding MCP operations.
