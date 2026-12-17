@@ -17,7 +17,6 @@ import {
   PYTHON_WHEEL_FORMAT,
   PYTHON_WHEEL_RECORD_ALGORITHMS,
   pythonWheelEntryRole,
-  pythonWheelLogicalPath,
   type InspectPythonWheelInput,
   type PythonWheel,
   type PythonWheelRecordAlgorithm,
@@ -33,6 +32,7 @@ import {
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -117,13 +117,11 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
 
 interface InventoriedMember {
   readonly entry: FileEntry;
-  /** ZIP member name as stored; RECORD rows are matched against it first. */
   readonly name: string;
   readonly path: string;
   readonly index: number;
 }
 
-/** The record_states counter each contents[].record state is counted under. */
 const RECORD_STATE_COUNTS: Readonly<
   Record<PythonWheelRecordState, keyof PythonWheel["record_states"]>
 > = {
@@ -142,7 +140,6 @@ const isRecordAlgorithm = (
 ): algorithm is PythonWheelRecordAlgorithm =>
   (PYTHON_WHEEL_RECORD_ALGORITHMS as readonly string[]).includes(algorithm);
 
-/** Hash one member's expanded bytes as a stream; nothing is retained. */
 const hashMember = async (
   member: InventoriedMember,
   algorithm: PythonWheelRecordAlgorithm,
@@ -152,15 +149,12 @@ const hashMember = async (
 ): Promise<{ digest: string; bytes: number }> => {
   const hash = createHash(algorithm);
   let bytes = 0;
-  // zip.js reports a sink failure as its own stream-state error, so the
-  // refusal raised while hashing is kept and rethrown as itself.
   let refusal: { readonly cause: unknown } | undefined;
   const writable = new WritableStream<Uint8Array>({
     write: (chunk) => {
       try {
         assertArtifactReadActive(signal);
         bytes += chunk.length;
-        // The verification budget was charged with the declared size.
         if (bytes > declared)
           throw malformedInput(
             PYTHON_WHEEL_FORMAT,
@@ -185,7 +179,6 @@ const hashMember = async (
   return { digest: hash.digest("base64url"), bytes };
 };
 
-/** Decode one bounded Python wheel without installing, importing, or network. */
 export const parsePythonWheel = async (
   source: PrefixedByteSource,
   artifact: { path: string; sha256: string; bytes: number },
@@ -197,7 +190,6 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  // Bytes without a ZIP signature are another format, not a damaged wheel.
   if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
@@ -210,8 +202,6 @@ export const parsePythonWheel = async (
   const limitations: string[] = [...BASE_LIMITATIONS];
   const zipAbort = signal === undefined ? undefined : new AbortController();
   const zipSignal = zipAbort?.signal;
-  // zip.js throws its signal's reason. Give it an owned cancellation record
-  // so an independent ZIP failure cannot be confused with the caller's reason.
   const onAbort = () =>
     zipAbort?.abort(
       new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
@@ -221,14 +211,11 @@ export const parsePythonWheel = async (
   const subscription = signal && addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
-    // Count while enumerating so an oversized directory stops at the budget
-    // instead of materializing and decoding every member first.
     const entries: Entry[] = [];
     try {
       for await (const { entry, declaredEntries } of zipDirectoryRecords(
         reader,
       )) {
-        // zip.js observes cancellation for member reads, but not for directory enumeration.
         assertArtifactReadActive(signal);
         if (entries.length >= input.max_entries)
           throw decodeLimit(
@@ -246,8 +233,6 @@ export const parsePythonWheel = async (
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    // The inventory comes from the central directory; local entries it omits
-    // are only visible as bytes no listed record accounts for.
     const directoryOffset = reader.directoryOffset;
     const listing = zipListingCoverage(
       directoryOffset === undefined
@@ -263,12 +248,11 @@ export const parsePythonWheel = async (
     const files: InventoriedMember[] = [];
     const contents: PythonWheel["contents"] = [];
     const membersByPath = new Map<string, InventoriedMember[]>();
-    // A RECORD row names a member as stored or by its logical path.
     const recordNames = new Set<string>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const path = pythonWheelLogicalPath(sourceName);
+      const path = zipLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(
@@ -287,7 +271,6 @@ export const parsePythonWheel = async (
         compressed_size: zipMemberSize(entry.compressedSize),
         role: pythonWheelEntryRole(path),
         encrypted: entry.encrypted === true,
-        // Settled below, once RECORD has been read.
         record: "not-verified",
       });
     }
@@ -314,7 +297,6 @@ export const parsePythonWheel = async (
       );
 
     let examinedMetadataBytes = 0;
-    /** Read one .dist-info text member; every reason it is absent is recorded. */
     const readText = async (
       name: string,
       required: boolean,
@@ -446,7 +428,6 @@ export const parsePythonWheel = async (
       entryPoints = declared;
     }
 
-    // RECORD.jws and RECORD.p7s sign RECORD and are not listed in it.
     const signatureMembers =
       distInfo === null
         ? []
@@ -460,9 +441,6 @@ export const parsePythonWheel = async (
     let recordRows: ReadonlyMap<string, PythonWheelRecordRow> | undefined;
     const recordText = await readText("RECORD", true);
     if (recordText?.text !== undefined) {
-      // Rows are read one at a time. A row is kept only when it names a
-      // member, so kept rows are bounded by the inventory; rows naming no
-      // member are kept up to max_entries and counted past it.
       const firstRows = new Map<string, PythonWheelRecordRow>();
       const withoutMember = new Set<string>();
       let rows = 0;
@@ -503,8 +481,6 @@ export const parsePythonWheel = async (
       };
     } else limitations.push(WHEEL_LIMITATIONS.noRecord);
 
-    // Compare every member with its RECORD row. Hashing is the only step
-    // that reads member data, so it alone is charged to max_verified_bytes.
     const budget = new Budget(input.max_verified_bytes);
     let stoppedByBudget = 0;
     let unsized = 0;
@@ -529,7 +505,6 @@ export const parsePythonWheel = async (
         unsized += 1;
         return "not-verified";
       }
-      // The directory's size already disagrees; hashing cannot change that.
       if (row.size !== null && row.size !== declared) return "size-mismatch";
       if (input.max_verified_bytes === 0) return "not-verified";
       if (!budget.tryCharge(declared)) {
@@ -616,7 +591,6 @@ export const parsePythonWheel = async (
       top_level: topLevel,
       contents,
       coverage: {
-        // Members listed with a digest that was not hashed are a known gap.
         status: unhashed
           ? joinCoverageStatus([listing.status, "partial"])
           : listing.status,

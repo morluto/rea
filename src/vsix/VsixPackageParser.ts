@@ -46,6 +46,7 @@ import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
@@ -59,7 +60,6 @@ import {
   isVsixInterestingMemberKind,
   vsixActivationIsEager,
   vsixMemberMagicKind,
-  vsixPackageLogicalPath,
   vsixPackagePathKind,
   vsixPackagePathTraverses,
   type InspectVsixPackageInput,
@@ -551,7 +551,7 @@ const parseVsixManifestDocument = (
       ? []
       : xmlChildrenNamed(assetsElement, "Asset", namespace).map((asset) => {
           const path = xmlTrimmedAttribute(asset, "Path");
-          const logical = path === null ? null : vsixPackageLogicalPath(path);
+          const logical = path === null ? null : zipLogicalPath(path);
           return {
             type: xmlTrimmedAttribute(asset, "Type"),
             path,
@@ -804,7 +804,7 @@ export const parseVsixPackage = async (
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
-      const path = vsixPackageLogicalPath(sourceName);
+      const path = zipLogicalPath(sourceName);
       if (path === "") continue;
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(

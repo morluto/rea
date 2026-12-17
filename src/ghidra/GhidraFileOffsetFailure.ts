@@ -1,11 +1,6 @@
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 
-/**
- * Bridge codes for a well-formed address without one exact original-file
- * offset. The bridge owns the classification; consumers read these codes,
- * never its message text.
- */
 const FILE_OFFSET_OUTCOMES = {
   address_unmapped: "unmapped",
   address_uninitialized: "uninitialized",
@@ -14,11 +9,9 @@ const FILE_OFFSET_OUTCOMES = {
   file_offset_unrepresentable: "unrepresentable",
 } as const;
 
-/** Why Ghidra established no single exact offset for a well-formed address. */
 export type GhidraFileOffsetOutcome =
   (typeof FILE_OFFSET_OUTCOMES)[keyof typeof FILE_OFFSET_OUTCOMES];
 
-/** Classify a bridge code, or undefined for any other remote failure. */
 export const ghidraFileOffsetOutcome = (
   code: string | undefined,
 ): GhidraFileOffsetOutcome | undefined =>
@@ -38,11 +31,6 @@ const REMEDIATION: Readonly<Record<GhidraFileOffsetOutcome, string>> = {
   unrepresentable: `Review Ghidra's source-file mappings with ${LOAD_IMAGE}; REA reports offsets only within the exact JSON integer range. ${UNCHANGED}`,
 };
 
-/**
- * Report the bridge's reason as the headline. The request satisfied its
- * contract, so the projection omits schema-repair recovery and names the
- * mapping outcome beside the caller's exact address.
- */
 export const ghidraFileOffsetUnavailable = (
   operation: string,
   outcome: GhidraFileOffsetOutcome,

@@ -24,7 +24,7 @@ concurrency:
 jobs:
   test-rules:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 3
     permissions:
       contents: read
@@ -40,8 +40,12 @@ jobs:
       - run: ruby .github/actions/triage-labels/route_test.rb
 
   route:
-    if: github.event_name == 'issues' || github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request'
-    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'issues' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'schedule' && 10 || 3 }}
     permissions:
       contents: read

@@ -33,6 +33,11 @@ encoded:
 - imports that are neither recovered nor bundled are listed in
   `missing_dependencies`, and coverage is then `partial`.
 
+Repeated file names keep the first descriptor and its original bytes.
+Identical repeats do not lower coverage. Different decoded bytes make coverage
+`partial` and add a limitation with the number of conflicting copies. Other
+recovered files remain available in the descriptor set.
+
 Request complete delivery, since a large result otherwise returns its summary,
 and write the set to a file to decode captured gRPC or protobuf payloads with
 [web network captures](../web/web-network-captures.md)

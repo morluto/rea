@@ -193,7 +193,6 @@ interface AddBindingInput extends BindingInput {
   readonly selfNameAssignment?: JavaScriptSemanticBindingState["selfNameAssignment"];
 }
 
-/** Recover lexical bindings, aliases, constants, and module links. */
 export const analyzeJavaScriptSemantics = (
   source: string,
   precision?: JavaScriptSemanticPrecisionInput,
@@ -210,7 +209,6 @@ export const analyzeJavaScriptSemantics = (
       );
 };
 
-/** Recover lexical references, optionally for one name, without evaluating values or provenance. */
 export const analyzeParsedJavaScriptReferences = (
   file: Pick<ParsedJavaScriptSource, "program">,
   name?: string,
@@ -222,7 +220,6 @@ export const analyzeParsedJavaScriptReferences = (
 
 const indexedAmbientWriteStates =
   new WeakSet<JavaScriptSemanticAnalysisState>();
-/** The ambient-write owner resolves the global roots a reference may alias. */
 const ambientRootPaths = (
   state: JavaScriptSemanticAnalysisState,
 ): SemanticAmbientRootPaths => {
@@ -230,10 +227,6 @@ const ambientRootPaths = (
   return (root) => resolver(root).paths;
 };
 
-/**
- * Whether effects on a resolved reference, other than those inside the
- * expression that created its object, may have changed it by `site`.
- */
 export const semanticReferenceChangedSinceDeclaration = (
   state: JavaScriptSemanticAnalysisState,
   site: t.Node,
@@ -272,7 +265,6 @@ function* indexAmbientWritesOnceSteps(
   indexedAmbientWriteStates.add(state);
 }
 
-/** Index alias-aware mutation facts only for consumers that request them. */
 export function* indexSemanticMemberMutationFactsSteps(
   state: JavaScriptSemanticAnalysisState,
 ): Generator<void, void> {
@@ -301,7 +293,6 @@ function* indexMemberMutationFactsOnceSteps(
     state,
     candidateDefaults,
   );
-  // Every guard is proved before any inactive write is excluded.
   if (inactiveWrites.length > 0) {
     retainSemanticInactiveMemberWrites(state, inactiveWrites);
     clearSemanticValueCaches(state);
@@ -309,7 +300,6 @@ function* indexMemberMutationFactsOnceSteps(
   invalidateSemanticRequireDelegateWrites(state);
 }
 
-/** Recover semantics from an already parsed JavaScript artifact. */
 export const analyzeParsedJavaScriptSemantics = (
   file: ParsedJavaScriptSource,
   staticImportResolutionMode: JavaScriptModuleResolutionMode = "import",
@@ -326,19 +316,6 @@ export const analyzeParsedJavaScriptSemantics = (
     ),
   );
 
-/**
- * Recover semantics from a parsed artifact with a yield between analysis
- * phases, so a caller can serve control messages within one large file.
- * Each phase completes before the next starts; results equal the synchronous
- * form.
- *
- * `lexicalIndex` continues from the index the static phase built for this
- * same program instead of collecting its definitions, ambient writes and
- * member-mutation facts a second time. It must come from
- * {@link indexJavaScriptBindingsWithReceiversSteps} with the same program,
- * resolution mode, precision and allowance; any other index is rejected. An
- * index continues one semantic phase and is rejected by a second.
- */
 export function* analyzeParsedJavaScriptSemanticsSteps(
   file: ParsedJavaScriptSource,
   staticImportResolutionMode: JavaScriptModuleResolutionMode = "import",
@@ -357,7 +334,6 @@ export function* analyzeParsedJavaScriptSemanticsSteps(
     );
     yield* collectDefinitionsSteps(file.program, state);
   } else {
-    // The static phase already collected these definitions from this program.
     state = sharedLexicalState(
       lexicalIndex,
       file.program,
@@ -456,12 +432,6 @@ export function* analyzeParsedJavaScriptSemanticsSteps(
   };
 }
 
-/**
- * Receiver identity facts for the overloaded `.open` syntax, plus
- * `configuration` for `.get` reads of a `getConfiguration(...)` result.
- */
-
-/** Lexical receiver identities that select static endpoint interpretations. */
 export interface JavaScriptReceiverFacts {
   readonly openReceivers: ReadonlyMap<number, JavaScriptOpenReceiverFact>;
   readonly rpcClientRoots: ReadonlySet<t.Node>;
@@ -471,7 +441,6 @@ export interface JavaScriptReceiverIndex extends JavaScriptBindingIndex {
   readonly receivers: JavaScriptReceiverFacts;
 }
 
-/** Inputs each shareable lexical state was created from. */
 const shareableLexicalStates = new WeakMap<
   JavaScriptSemanticAnalysisState,
   {
@@ -482,11 +451,6 @@ const shareableLexicalStates = new WeakMap<
   }
 >();
 
-/**
- * Admit a lexical index only when a fresh state would have been created from
- * identical inputs, and start the semantic phase as a new consumer of it, so
- * continuing from it cannot change semantic results.
- */
 const sharedLexicalState = (
   lexicalIndex: Pick<JavaScriptBindingIndex, "bindings">,
   program: t.Program,
@@ -506,18 +470,11 @@ const sharedLexicalState = (
     throw new TypeError(
       "A shared JavaScript lexical index must be built from the same program, resolution mode, precision and allowance, and can continue only one semantic phase",
     );
-  // The semantic phase appends its own module links and callable facts to
-  // this state, so a second phase would report them twice.
   shareableLexicalStates.delete(state);
   beginSemanticConsumer(state);
   return state;
 };
 
-/**
- * Index bindings and classify receivers from one definitions pass. Receiver
- * facts read the definitions-only phase. Consumers request ambient writes and
- * lexical references only when needed; each optional index is built once.
- */
 export function* indexJavaScriptBindingsWithReceiversSteps(
   program: t.Program,
   hostContext?: "commonjs-wrapper",
@@ -540,7 +497,6 @@ export function* indexJavaScriptBindingsWithReceiversSteps(
     state.bindingsById.set(binding.bindingId, binding);
   }
   yield* collectDefinitionsSteps(program, state);
-  // A host-context index declares a binding the semantic phase does not.
   if (hostContext === undefined)
     shareableLexicalStates.set(state, {
       precision,
@@ -648,9 +604,6 @@ function* classifyDefinitionReceiversSteps(
       if (fact !== undefined) facts.set(node.start ?? -1, fact);
       return;
     }
-    // A lexically bound receiver overrides ambient browser globals. Mark an
-    // otherwise unresolved local as local so name-based window.open
-    // heuristics do not hide its XHR-like overloads.
     facts.set(node.start ?? -1, "local");
     if (receiver === "indexedDB" || receiver === "caches") {
       facts.set(
@@ -716,7 +669,6 @@ function* classifyDefinitionReceiversSteps(
   return { openReceivers: facts, rpcClientRoots: roots };
 }
 
-/** VS Code passes extension state through ExtensionContext, not an import. */
 const isExtensionStateMember = (receiver: t.Node): boolean =>
   (t.isMemberExpression(receiver) || t.isOptionalMemberExpression(receiver)) &&
   (() => {
@@ -724,7 +676,6 @@ const isExtensionStateMember = (receiver: t.Node): boolean =>
     return key === "globalState" || key === "workspaceState";
   })();
 
-/** Require module evidence before treating a familiar member as VS Code state. */
 const importsVsCodeModule = (state: JavaScriptSemanticAnalysisState): boolean =>
   [...state.bindingsById.values()].some(
     (binding) =>
@@ -735,13 +686,6 @@ const importsVsCodeModule = (state: JavaScriptSemanticAnalysisState): boolean =>
       )?.origin.specifier === "vscode",
   );
 
-/**
- * Whether a call spells VS Code's `workspace.getConfiguration(section)`, whose
- * result `.get` reads setting keys rather than request paths. The `workspace`
- * member is required: a bare or differently scoped `getConfiguration` may be
- * an application's own HTTP client factory. Minifiers keep property names, so
- * bundled `x.workspace.getConfiguration` still matches.
- */
 const isConfigurationAccessorCall = (
   state: JavaScriptSemanticAnalysisState,
   node: t.Node,
@@ -791,12 +735,6 @@ const isConfigurationAccessorCall = (
   );
 };
 
-/**
- * Whether a `.get` receiver is a configuration accessor result, either inline
- * or through a binding whose only visible write is one unconditional
- * initializer. Minifiers emit `let` for such bindings, so declaration kind
- * alone does not decide.
- */
 const isConfigurationReceiver = (
   state: JavaScriptSemanticAnalysisState,
   receiver: t.Node,
@@ -841,11 +779,8 @@ const resolveGlobalAliasFact = (
   return openGlobalFact(name);
 };
 
-/** Shared lexical identity and visible-write proof for direct and wrapped calls. */
 export interface JavaScriptElectronIdentity {
-  /** Proven export paths keyed by call/construction root offset; absence is unknown. */
   readonly bindings: ReadonlyMap<number, readonly string[]>;
-  /** Conditional export paths whose require loader is not established. */
   readonly candidateBindings: ReadonlyMap<number, readonly string[]>;
   readonly intactExport: (path: readonly (string | null)[]) => boolean;
   readonly exportPath: (root: t.Node) => readonly string[] | undefined;
@@ -906,8 +841,6 @@ export function* indexJavaScriptElectronIdentitySteps(
       : undefined;
   };
   const rootExport = (root: t.Node): readonly string[] | undefined => {
-    // Possible origins must still cover writes through uncertain aliases.
-    // Admit positive reads separately, without caching their temporal validity.
     if (semanticDirectEvalRecorded(state) && t.isIdentifier(root)) {
       const binding = resolveSemanticBindingState(state, root, root.name);
       if (
@@ -1101,8 +1034,6 @@ export function* indexJavaScriptElectronIdentitySteps(
   };
 }
 
-// Read import and require origins directly; general value evaluation is
-// unnecessary here and costly across large vendor bundles.
 const electronExport = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
@@ -1137,7 +1068,6 @@ const electronRequireOrigin = (
   semanticRequireOrigin(node, state) ??
   semanticBundledRequireOrigin(node, state);
 
-/** Whether a read can see the binding's stable origin rather than an earlier value. */
 const originAvailableAt = (
   binding: JavaScriptSemanticBindingState,
   read: t.Node,
@@ -1149,19 +1079,9 @@ const originAvailableAt = (
   )
     return true;
   const access = semanticBindingAtRead(binding, read, state);
-  // An unresolved activation can still carry a possible identity, while an
-  // ordered read before its initializer cannot refer to that value.
   return access.status !== "ordered" || access.hasDefiniteInitializer;
 };
 
-/**
- * General provenance only knows literal `require`, so a bundled external held
- * in one binding and destructured from another (`const s=n(K);const{X}=s`)
- * is followed here through stable lexical aliases. Like provenance, a hop
- * stops at a rebindable binding that direct eval may have changed, and at an
- * alias read that runs before the aliased binding's initializer. The chain has
- * one alias per hop, so one visited set serves the whole walk.
- */
 const bindingOrigin = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
@@ -1179,8 +1099,6 @@ const bindingOrigin = (
     !semanticResolutionBlocked(state, source, source.name)
       ? resolveSemanticBindingState(state, source, source.name)
       : undefined;
-  // The alias walk shares the caller-selectable alias budget; running out is a
-  // reported resource limit, not a silent absence of the origin.
   const exhausted =
     alias !== undefined && visited.size >= state.precision.alias_selections;
   if (exhausted) state.observations.valueResourceLimits.add("alias-selections");
@@ -1268,7 +1186,6 @@ const globalCodeRoots = new Set([
   "self",
 ]);
 
-/** The first index step: every lexical scope, binding and callable. */
 const collectDefinitionsSteps = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -1321,14 +1238,8 @@ function* collectProgramDefinitionsSteps(
         isErasedJavaScriptValueChild(node, parent)
       ) {
         state.erasedSyntaxNodes.add(node);
-        // Ambient modules and `declare global` blocks declare bindings even
-        // though their values are erased. Index their structure and members
-        // for name resolution while keeping the subtree erased for every
-        // value-only traversal.
         const ambientStructure =
           t.isTSModuleDeclaration(node) || t.isTSModuleBlock(node);
-        // An ambient function declaration names a binding even though the
-        // declaration itself has no runtime value.
         const ambientFunction =
           t.isTSDeclareFunction(node) && t.isIdentifier(node.id);
         if (!(
@@ -1352,8 +1263,6 @@ function* collectProgramDefinitionsSteps(
         semanticMethodDefinitionExpression(parent ?? undefined, node) &&
         parentScope.parentScopeId !== null
       ) {
-        // A method definition expression is evaluated before entering the method's
-        // parameter and body environments.
         const keyScope = state.scopesById.get(parentScope.parentScopeId);
         if (keyScope !== undefined) {
           stack.push(keyScope);
@@ -1413,8 +1322,6 @@ function* collectProgramDefinitionsSteps(
           });
       }
       const scope = currentSemanticScope(stack);
-      // Other nodes inherit the nearest boundary through their AST parents.
-      // Avoid a second full-tree index for the same lexical relationship.
       if (parent === null || openedScopes.has(node))
         state.scopeByNode.set(node, scope);
       collectSemanticCallable({
@@ -1432,14 +1339,10 @@ function* collectProgramDefinitionsSteps(
           semanticStaticPropertyKey(node, true) === "Reflect")
       )
         mayReferenceReflect = true;
-      // Aliases and optional/call/apply/bind forms share the intrinsic owner;
-      // callee spelling alone cannot identify the property-read operation.
       if (t.isCallExpression(node) || t.isOptionalCallExpression(node))
         implicitReadCalls.push(node);
       if (t.isThrowStatement(node))
         thrownValues.push({ node, ancestors: readAncestors() });
-      // Every supported global-code origin starts with one of these decoded
-      // identifiers, including computed properties and destructured aliases.
       if (
         t.isThisExpression(node) ||
         (t.isIdentifier(node) && globalCodeRoots.has(node.name))
@@ -1480,8 +1383,6 @@ function* collectProgramDefinitionsSteps(
         stack.pop();
     },
   });
-  // A var declaration is instantiated in its variable environment, while its
-  // initializer assigns through the lexical environment at the source site.
   for (const { node, scope, owner } of displacedVarInitializers) {
     for (const identifier of semanticWriteTargets(node.id)) {
       if (!t.isIdentifier(identifier)) continue;
@@ -1497,8 +1398,6 @@ function* collectProgramDefinitionsSteps(
         declared === undefined
       )
         continue;
-      // Move the facts already parsed for this slot, including destructuring
-      // projections, defaults and rest copies, without reinterpreting its RHS.
       const belongsToDeclaration = (value: t.Node): boolean => {
         let candidate: t.Node | undefined = value;
         while (candidate !== undefined && candidate !== node)
@@ -1547,9 +1446,6 @@ function* collectProgramDefinitionsSteps(
     }
   }
   for (const { node, ancestors } of thrownValues) {
-    // A value not caught in its own function or class body reaches a
-    // caller's handler, and one thrown uncaught at the top level reaches the
-    // host's uncaught-exception handlers; neither is linked to the throw.
     let caught = false;
     let child: t.Node = node;
     for (let index = ancestors.length - 1; index >= 0; index--) {
@@ -1625,8 +1521,6 @@ function* collectProgramDefinitionsSteps(
   }
   if (needsPrototypeFacts)
     yield* indexPrototypeUncertaintySteps(program, state);
-  // All declarations must exist before resolving writes, including hoisted
-  // functions and local declarations that shadow an outer binding.
   for (const [
     index,
     { node, scope, conditionallySkipped },
@@ -1674,7 +1568,6 @@ function* collectProgramDefinitionsSteps(
   if (semanticDirectEvalRecorded(state)) clearSemanticValueCaches(state);
 }
 
-/** Preserve uncertainty when source can change or expose a built-in prototype. */
 function* indexPrototypeUncertaintySteps(
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -1782,8 +1675,6 @@ function* indexPrototypeUncertaintySteps(
         for (const [index, argument] of node.arguments.entries()) {
           const owner = prototypeOwner(argument) ?? globalOwner(argument);
           if (owner === undefined) continue;
-          // These intrinsics mutate only their first argument. Linking another
-          // object's prototype to this one does not mutate this prototype.
           if (method !== undefined && mutators.has(method) && index !== 0)
             continue;
           taint(owner);
@@ -1827,9 +1718,6 @@ const copyParameterToBody = (input: {
     binding.definitions.some(({ kind }) => kind === "function")
   )
     return;
-  // A separate body var environment starts with the parameter's value. The
-  // real parameter identifier retains its scope and source location; entryBody
-  // records when the copy occurs without inventing an expression in the AST.
   binding.initializers.unshift({
     node: identifier,
     projection: [],
@@ -1848,8 +1736,6 @@ const copyParameterToBody = (input: {
         initializer.node.name,
       ) === binding
     )
-      // Direct self-initialization preserves the prior value, including any
-      // actual overwrite before it. Keep the source definition/reference facts.
       binding.initializers.splice(index, 1);
   }
 };
@@ -1999,8 +1885,6 @@ const bindImportEquals = (
   });
 };
 
-// A parameter or catch binding starts with a caller-supplied value that a
-// conditional logical assignment can retain, so its RHS is not exact.
 const hasIncomingValue = (
   identifier: t.Identifier,
   scope: JavaScriptSemanticScopeState,
@@ -2088,8 +1972,6 @@ const bindAssignment = (
             node,
           );
       if (t.isForOfStatement(node))
-        // Keep the loop value unknown, but preserve references yielded into
-        // each bound slot so writes/escapes can reach their iterable origins.
         bindPattern({
           pattern,
           initializer: node,
@@ -2108,7 +1990,6 @@ type MappedArgumentsOwner = {
   readonly strictness: "sloppy" | "strict" | "unknown";
 };
 
-/** Find an implicit arguments object through stable local aliases. */
 const mappedArgumentsOwner = (
   expression: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -2154,7 +2035,6 @@ const mappedArgumentsOwner = (
   )
     return undefined;
 
-  // Duplicate formals map only their last occurrence to the shared binding.
   const mapped = new Map<number, t.Identifier>();
   const names = new Set<string>();
   for (let index = parameters.length - 1; index >= 0; index -= 1) {
@@ -2176,7 +2056,6 @@ const mappedArgumentsOwner = (
   };
 };
 
-/** A mapped arguments property write is another write to its formal binding. */
 const bindMappedArgumentWrite = (
   target: t.Node,
   writeSite: t.Node,
@@ -2219,9 +2098,6 @@ const bindMappedArgumentWrite = (
   }
 };
 
-// Exported namespace declarations belong to the shared exported-member owner;
-// every namespace block keeps a distinct private lexical environment. Ambient
-// namespace and module bodies export every member without an export wrapper.
 const namespaceDeclarationScope = (
   node: t.Node,
   scope: JavaScriptSemanticScopeState,
@@ -2234,10 +2110,6 @@ const namespaceDeclarationScope = (
     declaration = parent;
     parent = state.parentsByNode.get(declaration);
   }
-  // Ambient namespaces export ordinary declarations by default, but TypeScript
-  // keeps import aliases private unless they are explicitly exported. Storing
-  // a bare ambient alias in the shared owner would let it shadow a same-named
-  // program binding in reopened blocks.
   if (
     (t.isExportNamedDeclaration(parent) &&
       parent.declaration === declaration) ||
@@ -2248,13 +2120,10 @@ const namespaceDeclarationScope = (
   return scope;
 };
 
-/** Ambient declarations export their members by default, at any nesting depth. */
 const ambientNamespaceContext = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
-  // A declaration that is itself ambient (`declare namespace B`) exports its
-  // own name, so the walk starts at the declaration before climbing.
   let candidate: t.Node | undefined = node;
   while (candidate !== undefined) {
     if (
@@ -2267,11 +2136,6 @@ const ambientNamespaceContext = (
   return false;
 };
 
-/**
- * Whether a node sits inside an ambient (`declare`) namespace or module
- * declaration whose members still name bindings even though their values are
- * erased by the runtime-semantics traversal.
- */
 const ambientNamespaceAncestry = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -2285,11 +2149,6 @@ const ambientNamespaceAncestry = (
   return false;
 };
 
-/**
- * Identify a top-level `declare global` augmentation. Babel discriminates it
- * with `kind: "global"`; a nested or namespaced `declare namespace global`
- * carries `kind: "namespace"` and stays an ordinary named namespace.
- */
 const globalAugmentationDeclaration = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -2297,8 +2156,6 @@ const globalAugmentationDeclaration = (
   if (!t.isTSModuleDeclaration(node) || node.kind !== "global") return false;
   const parent = state.parentsByNode.get(node);
   if (t.isProgram(parent)) return node.declare === true;
-  // An ambient module can nest a global augmentation without repeating
-  // `declare`; Babel then carries `declare` on the enclosing module only.
   if (t.isTSModuleBlock(parent)) {
     const moduleDeclaration = state.parentsByNode.get(parent);
     return (
@@ -2309,11 +2166,6 @@ const globalAugmentationDeclaration = (
   return false;
 };
 
-/**
- * Return the outer scope holding `declare global` members, creating it once
- * per program. Augmentation members live outside the module scope so
- * file-local bindings shadow them instead of merging with them.
- */
 const globalAugmentationScope = (
   programScope: JavaScriptSemanticScopeState,
   state: JavaScriptSemanticAnalysisState,
@@ -2372,24 +2224,20 @@ const nestedScope = (
   let namespaceExportScopeId: string | undefined;
   if (t.isTSModuleBlock(node) && t.isTSModuleDeclaration(parent)) {
     if (globalAugmentationDeclaration(parent, state)) {
-      // Global augmentations contribute to the surrounding global
-      // environment, outside the module scope, so file-local bindings
-      // shadow them instead of merging with them.
       namespaceExportScopeId = globalAugmentationScope(
         programScopeForGlobalAugmentation(parentScope, state),
         state,
       ).scopeId;
     } else {
-      // Babel 8 stores dotted declarations as one qualified id, not nested
-      // TSModuleDeclaration bodies. Preserve every parsed segment in its owner.
       const names: string[] = [];
       let id = parent.id;
       while (t.isTSQualifiedName(id)) {
-        names.unshift(id.right.name);
+        names.push(id.right.name);
         id = id.left;
       }
       if (t.isIdentifier(id) || t.isStringLiteral(id)) {
-        names.unshift(t.isIdentifier(id) ? id.name : id.value);
+        names.push(t.isIdentifier(id) ? id.name : id.value);
+        names.reverse();
         let owner = namespaceDeclarationScope(parent, parentScope, state);
         for (const [index, name] of names.entries()) {
           const key = JSON.stringify([owner.scopeId, name]);
@@ -2439,8 +2287,6 @@ const functionNameScope = (
 ): JavaScriptSemanticScopeState | undefined => {
   if (!t.isFunctionExpression(node) || !t.isIdentifier(node.id))
     return undefined;
-  // A named expression has a private name environment outside its parameters
-  // and body. Parameters and local declarations may shadow that name.
   const scope: JavaScriptSemanticScopeState = {
     scopeId: `${semanticScopeId("block", node)}:function-name`,
     parentScopeId: parentScope.scopeId,
@@ -2478,11 +2324,7 @@ const scopeKind = (
     t.isForInStatement(node)
   )
     return "block";
-  // A switch body is one lexical scope shared by all its cases, so `let` in
-  // two cases must resolve to one binding rather than collide or leak.
   if (t.isSwitchCase(node)) return "block";
-  // Each `static {}` block is its own lexical scope; otherwise a `let` in two
-  // static blocks would collide in the enclosing class scope.
   if (t.isStaticBlock(node)) return "static-block";
   if (
     t.isBlockStatement(node) &&
@@ -2490,9 +2332,6 @@ const scopeKind = (
     t.isFunction(parent) &&
     parent.body === node
   ) {
-    // Parameter expressions cannot see declarations in the function body.
-    // Retain the outer function scope for parameters and callable ownership;
-    // body declarations belong to a separate variable environment.
     return functionParametersHaveExpressions(parent) ? "function" : undefined;
   }
   if (t.isBlockStatement(node)) return "block";
@@ -2848,8 +2687,6 @@ const addAssignment = (
   conditionallySkipped ||=
     lookup.kind !== "binding" && lookup.kind !== "ambient";
   if (binding === undefined) {
-    // Unbound identifiers can denote host wrapper bindings (such as require),
-    // which are separate from properties written through the global object.
     appendToMapList(state.ambientBindingWrites, identifier.name, mutation);
     return;
   }

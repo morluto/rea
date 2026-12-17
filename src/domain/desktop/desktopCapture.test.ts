@@ -190,7 +190,6 @@ describe("checkpointTaken", () => {
     const taken = checkpointTaken(
       checkpoint([
         ...caches.map((path, index) =>
-          // KDE apps hold their service cache open; a browser engine's cache can lie in a state directory.
           change(path, {
             opened_by_application: index === 0,
             in_state_directory: index >= 10,
@@ -221,7 +220,6 @@ describe("checkpointTaken", () => {
   });
 
   it("names a document a window title shows first, then a file selected itself, then files held open, under a selected folder or in state, then the rest, then caches and browser storage", () => {
-    // A saved document the app no longer holds open, as Gnumeric's, LyX's and Tiled's, is named by the title alone.
     const profile = `${HOME}/.config/libreoffice`;
     const ordered = [
       `${HOME}/Documents/drawing.odg`,
@@ -236,7 +234,6 @@ describe("checkpointTaken", () => {
     const marks: Readonly<Record<string, Partial<DesktopStateChange>>> = {
       [`${HOME}/Documents/held.txt`]: { opened_by_application: true },
       [`${HOME}/.config/app/app.conf`]: { in_state_directory: true },
-      // ghostwriter's QtWebEngine profile lies in its state directory.
       [ordered[7] ?? ""]: { in_state_directory: true },
     };
 
@@ -287,13 +284,17 @@ describe("checkpointTaken", () => {
     expect(taken.changed_files?.[0]).toBe("Documents/home-notebook.ctd");
   });
 
-  it("names ten changed files and counts the rest", () => {
+  it("keeps the ten highest-ranked files and counts the rest regardless of input order", () => {
     const taken = checkpointTaken(
-      checkpoint(
-        Array.from({ length: 13 }, (_, index) =>
-          change(`${HOME}/cache/${String(index).padStart(2, "0")}.png`),
+      checkpoint([
+        ...Array.from({ length: 13 }, (_, index) =>
+          change(`${HOME}/cache/${String(12 - index).padStart(2, "0")}.png`),
         ),
-      ),
+        change(`${HOME}/cache/00-folder`, {
+          before: facts("directory"),
+          after: facts("directory"),
+        }),
+      ]),
       HOME,
     );
 
@@ -303,6 +304,7 @@ describe("checkpointTaken", () => {
         (_, index) => `cache/${String(index).padStart(2, "0")}.png`,
       ),
     );
+    expect(taken.changes).toBe(14);
     expect(taken.more_changed_files).toBe(3);
   });
 });

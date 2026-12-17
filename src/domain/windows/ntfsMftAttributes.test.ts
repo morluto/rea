@@ -22,7 +22,6 @@ const nonresident = (): Buffer => {
   attribute.writeBigUInt64LE(9007199254740993n, 48);
   attribute.writeBigUInt64LE(1n, 56);
   attribute.writeBigUInt64LE(12288n, 64);
-  // VCN 0..1 -> LCN 10..11, VCN 2..4 sparse, VCN 5 -> LCN 8.
   attribute.set([0x11, 2, 10, 0x01, 3, 0x11, 1, 0xfe, 0], 72);
   return attribute;
 };

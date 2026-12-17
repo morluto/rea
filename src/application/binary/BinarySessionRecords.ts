@@ -150,10 +150,6 @@ export abstract class BinarySessionRecords {
     return this.#records.admitRecoveryObservation(input, operation, additional);
   }
 
-  retainedEvidenceCount(): number {
-    return this.#records.statistics().evidenceRecords;
-  }
-
   hasEvidence(evidenceId: string): boolean {
     return this.#records.hasEvidence(evidenceId);
   }
@@ -174,8 +170,8 @@ export abstract class BinarySessionRecords {
     return this.#records.exportEvidenceBundle();
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
-    return this.#records.evidenceInspectionRecords();
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    return this.#records.evidenceInspectionRecords(operation);
   }
 
   immutableEvidenceBundle(): EvidenceBundle {
@@ -478,7 +474,7 @@ export abstract class BinarySessionRecords {
     this.clearInvestigationRecords();
   }
 
-  protected investigationStatistics(): InvestigationStatistics {
+  investigationStatistics(): InvestigationStatistics {
     const statistics = this.#records.statistics();
     return {
       evidence_records: statistics.evidenceRecords,

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
 import { isPathWithinRoot } from "../../domain/localPath.js";
+import { withinRoots } from "../../domain/desktop/appExportUnowned.js";
 import {
   consentFileSchema,
   MAX_WITHHELD_BYTES,
@@ -147,9 +148,10 @@ export const planWithheld = async (
       "Name each file, or the folder holding it, as the draft's files list them.",
     );
   const consent = await readConsent(request.consent);
-  const seeded = seedFiles
-    .filter((file) => isWithinAny(file, files.value))
-    .sort();
+  const seeded =
+    files.value.length === 0
+      ? []
+      : seedFiles.filter(withinRoots(files.value)).sort();
   const shipped =
     consent === undefined ? undefined : `${JSON.stringify(consent, null, 2)}\n`;
   if (request.seedWithheld === true) {

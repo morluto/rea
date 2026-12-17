@@ -53,13 +53,6 @@ interface MethodCore {
   readonly implementation: ManagedMethodImplementationFlags;
 }
 
-/**
- * Fixed-width 4-byte mask at MethodDef +4 (ImplFlags u16 | Flags u16 << 16):
- * - ImplFlags 0x0003: non-IL codeType (native/optil/runtime)
- * - ImplFlags 0x0004: unmanaged code
- * - ImplFlags 0x1000: InternalCall
- * - Flags     0x2000 (<< 16 = 0x2000_0000): PinvokeImpl
- */
 const NATIVE_METHOD_FLAGS_MASK = 0x2000_1007;
 
 export const parseModuleRefs = (
@@ -82,7 +75,6 @@ export const parseModuleRefs = (
   return refs;
 };
 
-/** Decode only Field rows referenced by ImplMap instead of scanning every Field row. */
 export const readReferencedFieldNames = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -103,11 +95,6 @@ export const readReferencedFieldNames = (
   return names;
 };
 
-/**
- * Push the native-implementation predicate down to fixed-width MethodDef flags:
- * read the 4-byte ImplFlags+Flags word first and only decode rows/names for
- * matching native/runtime/unmanaged/PInvoke methods or ImplMap targets.
- */
 export const scanNativeMethods = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -391,7 +378,6 @@ export const cliNative = (
   };
 };
 
-/** Summarize declaration counts with the native facets of the CLI header. */
 export const nativeBoundarySummary = (
   cli: ManagedCliHeader | null,
   counts: Pick<

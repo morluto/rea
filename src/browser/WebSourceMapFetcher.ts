@@ -85,10 +85,6 @@ interface SourceMapFetchHost {
   readonly fetch: typeof fetch;
 }
 
-// Source maps are normally fetched as a small part of a larger inspection.
-// Bound a stalled server to 30 seconds and bound raw map input retained for
-// parsing to 64 MiB per inspection. Both limits apply at the network boundary;
-// hitting either produces an explicit fetch_failed item, never truncated data.
 const SOURCE_MAP_FETCH_TIMEOUT_MS = DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS;
 
 const sourceMapFetchDeadlineLimitation = (timeoutMs: number): string =>
@@ -105,7 +101,6 @@ type ResponseIdentity = {
   readonly bytes: number;
   readonly representation: "fetch-response-body-bytes";
 };
-type FailedSourceMapStatus = "fetch_failed" | "invalid" | "policy_filtered";
 interface SourceMapCollectionBudget {
   records: number;
   expandedBytes: number;
@@ -119,7 +114,6 @@ interface SourceMapDecodeContext {
   readonly budget: SourceMapCollectionBudget;
 }
 
-/** Fetch and validate approved source maps without browser credentials. */
 export const fetchWebSourceMaps = async (
   requests: readonly WebSourceMapRequest[],
   input: AnalyzeWebBundleInput,
@@ -199,11 +193,6 @@ export const fetchWebSourceMaps = async (
       kind: "web-source-map-fetch",
       source_maps: completedMaps(),
     } satisfies WebSourceMapFetchPartialObservation);
-  // Responses are fetched with bounded lookahead, but every budget is still
-  // consumed in request order, so inclusion and limitations stay deterministic.
-  // One response ahead, started when the current body is read: the next
-  // fetch overlaps this map's decode, while redirect chains and
-  // host-observable request order stay sequential.
   const prefetches = new Map<number, Promise<PrefetchedSourceMap>>();
   const startPrefetch = (index: number): void => {
     if (index >= requests.length || prefetches.has(index)) return;
@@ -218,8 +207,6 @@ export const fetchWebSourceMaps = async (
   let outcome: Result<WebSourceMaps, AnalysisError> | undefined;
   try {
     for (const [index, request] of requests.entries()) {
-      // A started prefetch carries retained-cleanup ownership; admitting it
-      // through fetchOne surfaces that cleanup instead of dropping it.
       if (signal?.aborted === true && !prefetches.has(index))
         throw signal.reason;
       const reservation = sourceMapFailureReservation(request) + 1;
@@ -256,8 +243,6 @@ export const fetchWebSourceMaps = async (
         budget,
         prefetched,
         () => {
-          // Start the next fetch only while its failure reservation still
-          // fits; a fetch whose result could never be admitted is not started.
           const next = requests[index + 1];
           if (
             next !== undefined &&
@@ -314,8 +299,6 @@ export const fetchWebSourceMaps = async (
       );
     else throw cause;
   } finally {
-    // Abort first so started-but-unadmitted fetches lose their deadline and
-    // caller-abort coverage before those controls are removed.
     if (prefetches.size > 0)
       operationController.abort(
         new Error("Source-map operation finished before admission."),
@@ -336,9 +319,6 @@ export const fetchWebSourceMaps = async (
               ...(limitation === undefined ? {} : { limitation }),
             }),
           );
-  // Lookahead can start maps that admission never consumes. Await each one
-  // and fold its cleanup into the result; a secondary note does not keep
-  // that map's remaining resources on the error the caller sees.
   const siblingCleanups: AnalysisError[] = [];
   for (const pending of prefetches.values()) {
     try {
@@ -354,9 +334,6 @@ export const fetchWebSourceMaps = async (
     }
   }
   const merged = mergeSiblingCleanup(outcome, siblingCleanups, retainCompleted);
-  // The caller listener is gone before this wait. A cancel that arrives while
-  // an unused response is released must still win, without dropping a failure
-  // or cleanup owner that the wait already recorded.
   if (signal?.aborted !== true) return merged;
   const cancellation = cancelledBy("analyze_web_bundle", signal);
   retainCompleted(cancellation);
@@ -366,7 +343,6 @@ export const fetchWebSourceMaps = async (
 
 const SOURCE_MAP_OPERATION = "analyze_web_bundle";
 
-/** One event-loop turn, so a cooperative cancel is visible without blocking on a host that ignores abort. */
 const nextEventTurn = (): Promise<void> =>
   new Promise((resolve) => {
     setImmediate(resolve);
@@ -399,12 +375,6 @@ const siblingCleanupFailure = (
         { operation: SOURCE_MAP_OPERATION },
       );
 
-/**
- * Keep every unadmitted map's live cleanup on the caller's result.
- * `analysisErrorWithCleanupDependencies` unions remaining resources and
- * stays incomplete until each owner releases; a successful admission keeps
- * its maps and reports only the cleanup that is still owned.
- */
 const mergeSiblingCleanup = (
   current: Result<WebSourceMaps, AnalysisError>,
   cleanups: readonly AnalysisError[],
@@ -465,7 +435,6 @@ const releaseUnreadPrefetch = async (
   return ownedCleanup(cleanup.failure);
 };
 
-/** Await one started map that admission did not consume, and return cleanup that is still owned. */
 const settleUnadmittedPrefetch = async (
   prefetched: PrefetchedSourceMap,
   signal: AbortSignal,
@@ -532,7 +501,6 @@ class SourceMapDeadlineError extends Error {
   }
 }
 
-/** Truthy transport reason prevents Fetch from substituting falsy caller reasons. */
 class SourceMapCallerAbort extends Error {
   reason: unknown;
   constructor() {
@@ -566,12 +534,10 @@ class SourceMapRedirectLocationError extends Error {
   }
 }
 
-/** Own the original cancellation promise; cancelling a closed reader cannot retry it. */
 class SourceMapResponseCleanup extends Error {
   readonly failure: AnalysisError;
   readonly completion: Promise<void>;
   #resource: { url: string; body: ReadableStream<Uint8Array> } | undefined;
-  /** Confirmed once the reader's cancellation completes and its lock is released. */
   readonly #released = new AnalysisCleanupRelease();
 
   get cleanupResources(): readonly string[] {
@@ -659,12 +625,10 @@ class SourceMapResponseCleanup extends Error {
   }
 }
 
-/** Retain a response that may arrive after its fetch caller stops waiting. */
 class SourceMapPendingFetch extends Error {
   readonly failure: AnalysisError;
   readonly settled: Promise<void>;
   #resource: { url: string; response?: Response } | undefined;
-  /** Confirmed once the late response and any body it carries are released. */
   readonly #released = new AnalysisCleanupRelease();
 
   get cleanupResources(): readonly string[] {
@@ -749,8 +713,6 @@ class SourceMapPendingFetch extends Error {
   }
 }
 
-// A redirect or refused response still owns its unread body until cancellation
-// completes; the caller may own a tee sibling that keeps cancellation pending.
 const cancelUnreadResponse = async (
   response: Response,
   resource: string,
@@ -786,7 +748,6 @@ const cancelUnreadResponse = async (
   }
 };
 
-/** A response fetched ahead of admission; budgets are still consumed in request order. */
 interface PrefetchedSourceMap {
   readonly fetched:
     | { readonly response: Response; readonly fetchedUrl: string }
@@ -868,7 +829,6 @@ const fetchOne = async (
       );
     const { response, fetchedUrl } = fetched;
     try {
-      // Admit the resolution identity before reading or retaining its body.
       consumeExpandedBytes(
         budget.decodedRecords,
         jsonByteLength(fetchedUrl) - 4,
@@ -900,8 +860,6 @@ const fetchOne = async (
       }
       throw cause;
     }
-    // This request asks for the whole map. Even valid JSON inside a byte
-    // range does not establish the complete source-map representation.
     if (!response.ok || response.status === 206) {
       const limitation =
         response.status === 206
@@ -921,15 +879,8 @@ const fetchOne = async (
       );
     }
     try {
-      checkOperation(
-        undefined,
-        signal,
-        budget.deadlineAt,
-        budget.deadlineLimitation,
-      );
+      checkOperation(signal, budget.deadlineAt, budget.deadlineLimitation);
     } catch (cause: unknown) {
-      // The response is already admitted even if the timer callback has not
-      // run yet; keep its unread body owned through the interrupted boundary.
       await cancelUnreadResponse(
         response,
         fetchedUrl,
@@ -954,8 +905,6 @@ const fetchOne = async (
         effectiveUrl,
         body.responseIdentity,
       );
-    // The next chain may start now: this chain's requests are complete, so
-    // host-observable order stays sequential while decode overlaps fetch.
     onBodyReady?.();
     return normalizeSourceMap(
       request,
@@ -973,8 +922,6 @@ const fetchOne = async (
     let caught = failure;
     if (caught instanceof SourceMapPendingFetch) {
       if (caught.cause instanceof SourceMapDeadlineError) {
-        // Native fetch reports abort completion asynchronously. Check the next
-        // event-loop turn without waiting for an uncooperative host indefinitely.
         await Promise.race([
           caught.settled,
           new Promise<void>((resolve) => setImmediate(resolve)),
@@ -1016,13 +963,6 @@ const fetchOne = async (
   }
 };
 
-/**
- * Fetch redirect statuses per WHATWG Fetch (redirect status list:
- * 301, 302, 303, 307, 308). Single owner for redirect decisions.
- * 300/304/305/306 carry `Location` without being redirects — following
- * them would replace the observed failure with an unrelated map.
- * See https://fetch.spec.whatwg.org/#redirect-status
- */
 export const isFetchRedirectStatus = (status: number): boolean =>
   status === 301 ||
   status === 302 ||
@@ -1097,7 +1037,6 @@ const readBoundedText = async (
   signal: AbortSignal | undefined,
   resource: string,
 ): Promise<{
-  /** The UTF-8 text, or why the bytes are not UTF-8. */
   text: Result<string, ParseFailureError<"malformed">>;
   responseIdentity: ResponseIdentity;
 }> => {
@@ -1132,8 +1071,6 @@ const readBoundedText = async (
     }
   } catch (caught: unknown) {
     let cause = caught;
-    // Fetch can error its body with the abort reason before read cancellation.
-    // A confirmed errored stream is already terminal and needs only its lock released.
     await Promise.resolve();
     if (
       signal?.aborted === true &&
@@ -1145,8 +1082,6 @@ const readBoundedText = async (
         streamFailure.cause === sourceMapCallerReason(cause)
       )
         throw cause;
-      // A distinct terminal reader failure is an observed physical failure,
-      // even when the abort notification wins the promise-delivery race.
       cause = streamFailure.cause;
     }
     cleanup = new SourceMapResponseCleanup(
@@ -1159,12 +1094,9 @@ const readBoundedText = async (
     );
     if (isSourceMapSizeLimitError(cause)) {
       try {
-        // Preserve the size-limit item's existing finalization boundary.
         const completion = cleanup.completion;
         await awaitWithAbort(() => completion, signal);
       } catch (completionFailure: unknown) {
-        // The original cancellation's rejection is retained by its owner.
-        // A caller abort during that join is a separate observed outcome.
         if (
           signal?.aborted === true &&
           completionFailure === signal.reason &&
@@ -1331,7 +1263,6 @@ const normalizeSourceMap = (
   try {
     const check = (): void =>
       checkOperation(
-        undefined,
         context.signal,
         context.deadlineAt,
         context.deadlineLimitation,
@@ -1472,8 +1403,6 @@ const normalizeSourceMap = (
           limitation: `Module edges are incomplete: ${modules.incomplete.length} of ${originalSources.filter(({ artifact }) => artifact !== null).length} original sources could not be parsed in full (${modules.incomplete.join(", ")}).`,
         };
   } catch (cause: unknown) {
-    // Failed interpretations retain completed body identity without consuming
-    // the collection budget needed for later valid maps.
     context.budget.expandedBytes = retainedBytesBeforeMap;
     context.budget.records = recordsBeforeMap;
     context.budget.resolvedSourceBytes = resolvedSourceBytesBeforeMap;
@@ -1504,7 +1433,6 @@ const normalizeSourceMap = (
 
 interface OriginalModuleEdges {
   readonly edges: ParsedSourceMapItem["original_module_edges"];
-  /** Original sources whose dependency edges may be incomplete. */
   readonly incomplete: readonly string[];
 }
 
@@ -1536,8 +1464,6 @@ const originalModuleEdges = (
       incomplete.push(sourceName);
       continue;
     }
-    // A recovered program still yields the imports it did parse, but nodes
-    // after an unrecoverable point are missing, so the edges are a subset.
     if (parsed.errors.length > 0) incomplete.push(sourceName);
     const seen = new Set<string>();
     let unboundRequires: ReadonlySet<string> | undefined;
@@ -1586,7 +1512,6 @@ const originalModuleEdges = (
   return { edges, incomplete };
 };
 
-/** Derive a language hint without changing the retained source URL identity. */
 const originalSourcePath = (source: string): string => {
   const path = URL.parse(source)?.pathname ?? source;
   try {
@@ -1599,12 +1524,10 @@ const originalSourcePath = (source: string): string => {
 };
 
 const checkOperation = (
-  callerSignal: AbortSignal | undefined,
   operationSignal: AbortSignal | undefined,
   deadlineAt: number,
   deadlineLimitation: string,
 ): void => {
-  if (callerSignal?.aborted === true) throw callerSignal.reason;
   if (operationSignal?.aborted === true) throw operationSignal.reason;
   if (performance.now() >= deadlineAt)
     throw new SourceMapDeadlineError(deadlineLimitation);
@@ -1623,7 +1546,6 @@ const approvedUrl = (
       allowedOrigins.includes(parsed.origin)
     );
   } catch (cause: unknown) {
-    // Non-URL input is not an approved source-map URL.
     void cause;
     return false;
   }
@@ -1655,10 +1577,9 @@ const failedSourceMapBase = (
       : `${limitation} Response text was not retained; completed response body identity is available.`,
 });
 
-/** A map that was filtered or whose complete body may not have been read. */
 const emptySourceMapItem = (
   request: WebSourceMapRequest,
-  status: Exclude<FailedSourceMapStatus, "invalid">,
+  status: "fetch_failed" | "policy_filtered",
   limitation: string,
   effectiveUrl: string | null = null,
   responseIdentity?: ResponseIdentity,
@@ -1680,7 +1601,6 @@ const emptySourceMapItem = (
       };
 };
 
-/** A completely read body that is not a usable map keeps its identity. */
 const invalidSourceMapItem = (
   request: WebSourceMapRequest,
   limitation: string,
@@ -1707,13 +1627,11 @@ const sanitizeSource = (value: string): string => {
   try {
     return sanitizeBrowserUrl(new URL(value).href).url;
   } catch (cause: unknown) {
-    // Non-URL sources are preserved verbatim.
     void cause;
     return value;
   }
 };
 
-/** Resolve and admit source identities once, before allocating public mapping rows. */
 const prepareResolvedSources = (
   leaves: readonly SourceMapLeaf[],
   mapUrl: string,
@@ -1797,8 +1715,6 @@ const artifactMetadataBytes = (mediaType: string, text: string): number =>
     }),
   ) - 2;
 
-// Price invariant envelopes once using the producer's representation. Dynamic
-// identities keep their own charges when the map's envelope changes.
 const EMPTY_SOURCE_MAP_FAILURE = emptySourceMapItem(
   { scriptKey: "", declaredUrl: "", fetchUrl: "" },
   "fetch_failed",
@@ -1815,24 +1731,10 @@ const SOURCE_MAP_SUCCESS_ENVELOPE_BYTES =
     }),
   ) - 4;
 
-const sourceMapFailureReservation = (
-  request: WebSourceMapRequest,
-  effectiveUrl: string | null = null,
-  limitation?: string,
-  status: FailedSourceMapStatus = "fetch_failed",
-): number =>
+const sourceMapFailureReservation = (request: WebSourceMapRequest): number =>
   SOURCE_MAP_FAILURE_ENVELOPE_BYTES +
   jsonByteLength(request.declaredUrl) +
-  jsonByteLength(request.scriptKey) +
-  (effectiveUrl === null ? 0 : jsonByteLength(effectiveUrl) - 4) +
-  Math.max(
-    0,
-    (limitation === undefined ? 0 : jsonByteLength(limitation)) -
-      SOURCE_MAP_FAILURE_LIMITATION_RESERVE -
-      2,
-  ) +
-  jsonByteLength(status) -
-  jsonByteLength("fetch_failed");
+  jsonByteLength(request.scriptKey);
 
 const sourceEntryOverheadBytes = (
   sourceIndex: number,
@@ -1878,7 +1780,6 @@ const resolveOriginalSource = (
   try {
     return sanitizeSource(new URL(specifier, base).href);
   } catch (cause: unknown) {
-    // Unresolvable source specifiers are represented by null.
     void cause;
     return null;
   }
@@ -1913,9 +1814,6 @@ const originalDependency = (
       ? null
       : { kind: "require", specifier, requireCallee: callee };
   }
-  // `import x = require("m")` is only legal at module top level and always
-  // refers to the host loader, so it needs no unbound-`require` check. An
-  // entity-name alias or an erased `import type` declares no dependency.
   if (t.isTSImportEqualsDeclaration(node)) {
     const specifier = semanticImportEqualsSpecifier(node);
     return specifier === null ? null : { kind: "require", specifier };

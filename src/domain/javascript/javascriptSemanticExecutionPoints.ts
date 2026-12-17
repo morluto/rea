@@ -8,40 +8,6 @@ import {
 } from "./javascriptAstValues.js";
 import { childNodes } from "./javascriptSemanticTraversal.js";
 
-/**
- * How evaluating one syntax node can run code that the analyzed source does
- * not spell as a call. Each kind names the language mechanism; operands are
- * the values that mechanism exposes to the code it may run.
- *
- * - `call`, `construction`, `tagged-template`: explicit invocation. Direct
- *   `eval` is a `call`; its rebinding authority belongs to the opaque-effect
- *   owner because it depends on scope resolution, not syntax.
- * - `property-read`, `property-write`: accessors (and Proxy traps) on member
- *   reads and on member or destructuring stores. Member nodes that are only
- *   written are still listed as reads; the enclosing `property-write`
- *   identifies them through its target.
- * - `destructuring`, `property-copy`: getters run by object patterns and by
- *   object spread/rest. Projections belong to `semanticPropertyReadSources`.
- * - `iteration`: the iterator protocol (for-of, array spread, spread
- *   arguments, array patterns, `yield*`).
- * - `enumeration`: for-in enumeration may invoke Proxy traps.
- * - `thenable`: `await` reads and calls `then` on its operand.
- * - `suspension`: `yield` hands its operand to whoever resumes the generator.
- * - `coercion`: user-defined primitive conversion and operator hooks
- *   (`Symbol.toPrimitive`, `valueOf`, `toString`, `Symbol.hasInstance`).
- * - `disposal`: `using` declarations call `Symbol.dispose` at scope exit.
- * - `class-definition`: heritage, computed keys, static blocks and static
- *   field values run when a class is defined.
- * - `decorator`: a class definition calls its decorators with the class or
- *   its members.
- * - `dynamic-import`: `import()` converts its specifier and reads its options.
- * - `dynamic-scope`: identifier lookups inside `with` read object properties.
- * - `jsx-element`: JSX compiles to a call into the configured runtime.
- * - `module-evaluation`: static imports and re-exports evaluate other modules
- *   before this module body runs.
- * - `unsupported-syntax`: proposal or flow-runtime syntax the parser does not
- *   enable; it may run code in ways this table does not describe.
- */
 export type JavaScriptExecutionKind =
   | "call"
   | "construction"
@@ -69,9 +35,7 @@ export type JavaScriptExecution =
       readonly kind: "property-write";
       readonly node: t.Node;
       readonly operands: readonly t.Node[];
-      /** The direct or destructuring target, from the write-site owner. */
       readonly target: t.Node;
-      /** Whether the site reads the previous target value before writing. */
       readonly readsFirst: boolean;
     }
   | {
@@ -81,10 +45,6 @@ export type JavaScriptExecution =
     };
 
 export interface JavaScriptExecutionOptions {
-  /**
-   * Proof that an operand is an object. Loose equality between two objects
-   * compares identity and performs no conversion.
-   */
   readonly isObject?: (operand: t.Node) => boolean;
 }
 
@@ -94,7 +54,6 @@ type Classifier<Node extends t.Node> = (
   options: JavaScriptExecutionOptions,
 ) => readonly JavaScriptExecution[];
 
-/** Syntax with no runtime representation: TypeScript and Flow type nodes. */
 type TypeOnlyNode = Exclude<
   t.Flow | t.TSType | t.TSTypeElement,
   t.EnumDeclaration
@@ -130,7 +89,6 @@ const argumentValues = (
     value === null ? [] : [t.isSpreadElement(value) ? value.argument : value],
   );
 
-/** Member stores may run setters on their receivers; binding stores cannot. */
 const writeSite = (node: t.Node): readonly JavaScriptExecution[] => {
   const target = semanticWriteSiteTarget(node);
   if (target === null) return [];
@@ -150,7 +108,6 @@ const writeSite = (node: t.Node): readonly JavaScriptExecution[] => {
       ];
 };
 
-/** Pattern-owning sites evaluate getters or the iterator of their source. */
 const patternSource = (
   node: t.Node,
   pattern: t.Node,
@@ -162,7 +119,6 @@ const patternSource = (
       ? [execution("iteration", node, [source])]
       : [];
 
-/** User-defined primitive conversion and operator hooks for one node. */
 const coercionOperands = (
   node: t.Node,
   parent: t.Node | null,
@@ -216,8 +172,6 @@ const coercion: Classifier<t.Node> = (node, parent, options) => {
   return operands.length === 0 ? [] : [execution("coercion", node, operands)];
 };
 
-/** Spread arguments are iterated before the call; consumers that model the
- * iterator protocol read them from the invocation node. */
 const call: Classifier<t.CallExpression | t.OptionalCallExpression> = (
   node,
 ) => [
@@ -238,7 +192,6 @@ const member: Classifier<t.MemberExpression | t.OptionalMemberExpression> = (
 
 const computedMember: Classifier<t.Node> = coercion;
 
-/** Decorators on the class and its members, called with the class definition. */
 const classDecorators = (node: t.Class): readonly t.Decorator[] => [
   ...(node.decorators ?? []),
   ...node.body.body.flatMap((member) =>
@@ -246,7 +199,6 @@ const classDecorators = (node: t.Class): readonly t.Decorator[] => [
   ),
 ];
 
-/** Members whose computed keys a definition evaluates and converts immediately. */
 const computedDefinitionMembers = (node: t.Function | t.Class) => {
   if (t.isObjectMethod(node))
     return javaScriptComputedDefinitionKey(node, node.key) ? [node] : [];
@@ -257,11 +209,6 @@ const computedDefinitionMembers = (node: t.Function | t.Class) => {
   );
 };
 
-/**
- * Expressions a definition runs immediately: heritage, computed keys,
- * decorators, static blocks and static field values. Deferred bodies and instance initializers
- * stay out; `this` inside static work is the class, not the enclosing receiver.
- */
 export const javaScriptDefinitionTimeExpressions = (
   node: t.Function | t.Class,
 ): t.Node[] => [
@@ -281,7 +228,6 @@ export const javaScriptDefinitionTimeExpressions = (
     : []),
 ];
 
-/** Computed definition keys converted when a function or class is defined. */
 export const javaScriptDefinitionKeyCoercions = (
   node: t.Function | t.Class,
 ): readonly t.Node[] =>
@@ -292,11 +238,7 @@ export const javaScriptDefinitionKeyCoercions = (
 const classDefinition: Classifier<t.ClassDeclaration | t.ClassExpression> = (
   node,
 ) => [
-  // Evaluating heritage reads `prototype` from the superclass.
   execution("class-definition", node, [node.superClass]),
-  // Each decorator is called with the class or one of its members, and a
-  // member decorator reaches the member's function or initializer, including
-  // an instance member the class itself does not run.
   ...(classDecorators(node).length === 0
     ? []
     : [
@@ -336,7 +278,6 @@ const jsxElement: Classifier<t.JSXElement | t.JSXFragment> = (node) => {
   ];
 };
 
-/** Syntax this table does not describe exposes every operand it holds. */
 const unsupported: Classifier<t.Node> = (node) => [
   execution("unsupported-syntax", node, childNodes(node)),
 ];
@@ -345,16 +286,11 @@ const moduleEvaluation: Classifier<t.Node> = (node) => [
   execution("module-evaluation", node, []),
 ];
 
-/**
- * One classifier per runtime Babel node type. The mapped type makes a new
- * Babel node type a compile error.
- */
 const classifiers: {
   readonly [Type in ClassifiedType]: Classifier<
     Extract<t.Node, { type: Type }>
   >;
 } = {
-  // Programs, statements and declarations without implicit work.
   File: none,
   Program: none,
   InterpreterDirective: none,
@@ -371,7 +307,6 @@ const classifiers: {
   IfStatement: none,
   LabeledStatement: none,
   ReturnStatement: none,
-  // Strict-equality case matching performs no conversion.
   SwitchStatement: none,
   SwitchCase: none,
   ThrowStatement: none,
@@ -382,7 +317,6 @@ const classifiers: {
   VariableDeclaration: none,
   StaticBlock: none,
   ClassBody: none,
-  // Literals and plain references.
   StringLiteral: none,
   NumericLiteral: none,
   NullLiteral: none,
@@ -390,13 +324,11 @@ const classifiers: {
   RegExpLiteral: none,
   BigIntLiteral: none,
   TemplateElement: none,
-  // A binding lookup itself is plain; `with` lookups are `dynamic-scope`.
   Identifier: none,
   ThisExpression: none,
   Super: none,
   MetaProperty: none,
   PrivateName: none,
-  // Expressions whose own evaluation is plain; operands classify separately.
   ArrayExpression: none,
   ObjectExpression: none,
   ConditionalExpression: none,
@@ -408,14 +340,12 @@ const classifiers: {
   FunctionExpression: none,
   ClassPrivateMethod: none,
   ClassPrivateProperty: none,
-  // Pattern leaves; their sources are classified at the owning site.
   AssignmentPattern: none,
   ArrayPattern: none,
   ObjectPattern: none,
   RestElement: (node, parent) =>
     t.isObjectPattern(parent) ? [execution("property-copy", node, [])] : [],
   VoidPattern: none,
-  // Module syntax.
   ImportDeclaration: moduleEvaluation,
   ExportAllDeclaration: moduleEvaluation,
   ExportNamedDeclaration: (node, parent, options) =>
@@ -432,7 +362,6 @@ const classifiers: {
   ImportExpression: (node) => [
     execution("dynamic-import", node, [node.source, node.options]),
   ],
-  // Explicit invocation.
   CallExpression: call,
   OptionalCallExpression: call,
   NewExpression: (node) => [
@@ -444,9 +373,7 @@ const classifiers: {
       ...node.quasi.expressions,
     ]),
   ],
-  // Evaluating the decorator expression is ordinary; the class calls it.
   Decorator: none,
-  // Accessors, conversion and protocols.
   MemberExpression: member,
   OptionalMemberExpression: member,
   AssignmentExpression: (node, parent, options) => [
@@ -482,8 +409,7 @@ const classifiers: {
       ? [execution("property-copy", node, [node.argument])]
       : t.isArrayExpression(parent)
         ? [execution("iteration", node, [node.argument])]
-        : // Call and construction arguments: classified by the invocation.
-          [],
+        : [],
   VariableDeclarator: (node, parent) => [
     ...(t.isVariableDeclaration(parent) &&
     (parent.kind === "using" || parent.kind === "await using")
@@ -500,7 +426,6 @@ const classifiers: {
   ClassDeclaration: classDefinition,
   ClassExpression: classDefinition,
   WithStatement: (node) => [execution("dynamic-scope", node, [node.object])],
-  // JSX: the element is the runtime call; its parts are its operands.
   JSXElement: jsxElement,
   JSXFragment: jsxElement,
   JSXAttribute: none,
@@ -516,7 +441,6 @@ const classifiers: {
   JSXText: none,
   JSXOpeningFragment: none,
   JSXClosingFragment: none,
-  // TypeScript declarations and erased wrappers.
   TSAsExpression: none,
   TSSatisfiesExpression: none,
   TSTypeAssertion: none,
@@ -540,13 +464,11 @@ const classifiers: {
   TSEnumMember: none,
   TSModuleDeclaration: none,
   TSModuleBlock: none,
-  // `import x = require(...)` evaluates a module; `import x = N.y` reads N.y.
   TSImportEqualsDeclaration: (node) => [
     t.isTSExternalModuleReference(node.moduleReference)
       ? execution("module-evaluation", node, [])
       : execution("property-read", node, []),
   ],
-  // Assignment semantics store the parameter on `this`.
   TSParameterProperty: (node) => [
     {
       kind: "property-write",
@@ -556,14 +478,11 @@ const classifiers: {
       operands: [],
     },
   ],
-  // Deprecated Babel 6 spellings the parser no longer produces.
   NumberLiteral: none,
   RegexLiteral: none,
   RestProperty: (node) => [execution("property-copy", node, [])],
   SpreadProperty: (node) => [execution("property-copy", node, [node.argument])],
-  // Flow enums compile to a runtime call; the parser enables no Flow syntax.
   EnumDeclaration: unsupported,
-  // Proposals the parser does not enable.
   Placeholder: unsupported,
   V8IntrinsicIdentifier: unsupported,
   ArgumentPlaceholder: unsupported,
@@ -579,12 +498,6 @@ const isTypeOnly = (node: t.Node): node is TypeOnlyNode =>
   !t.isEnumDeclaration(node) &&
   typeOnlyAliases.some((alias) => t.is(alias, node));
 
-/**
- * The single owner for "may evaluating this node run code it does not spell
- * as a call". An empty result is a proof that the node's own evaluation runs
- * no user code; operands still classify separately. Unknown node types are
- * classified as unsupported syntax rather than as inert.
- */
 export const javaScriptExecutions = (
   node: t.Node,
   parent: t.Node | null,

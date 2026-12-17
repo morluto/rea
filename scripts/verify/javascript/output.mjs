@@ -25,8 +25,6 @@ import {
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 
-// This opt-in format-boundary check writes one temporary file larger than the
-// actual engine string limit. Shared leaves keep the analysis input small.
 const format = process.argv[2] ?? "json";
 assert.ok(format === "json" || format === "jsonl", "Use json or jsonl");
 const leaf = "x".repeat(64 * 1024);
@@ -52,8 +50,6 @@ const sampler = setInterval(sampleRss, 25);
 sampler.unref();
 let finalReport;
 
-// The output stream writes under the root: it closes before the root is
-// removed.
 fixture.releaseAfter(async () => {
   clearInterval(sampler);
   if (destination !== undefined && !destination.closed) {
@@ -91,8 +87,6 @@ await withVerifierFixture(fixture, async () => {
     prefix = skeleton.slice(0, markerIndex);
     suffix = `${skeleton.slice(markerIndex + encodedMarker.length)}\n`;
   } else {
-    // Independent protocol golden: rows are lines; the final record retains
-    // every non-row fact and the caller's full-output envelope.
     prefix = "";
     suffix = `\n${JSON.stringify({
       $rea: "jsonl/v1",
@@ -174,7 +168,6 @@ await withVerifierFixture(fixture, async () => {
     let tokenText = "";
     const counterDestination = new Writable({
       write(chunk, _encoding, callback) {
-        // The numeric count is tiny; never retain a mistakenly emitted report.
         if (tokenText.length + chunk.length > 64) {
           callback(
             new Error("Token counter emitted more than a numeric count"),

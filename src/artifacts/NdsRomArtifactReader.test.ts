@@ -90,7 +90,6 @@ describe("Nintendo DS ROM reader", () => {
         ],
       },
     ]);
-    // The listed members still read normally.
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "arm9.bin",
       "arm7.bin",
