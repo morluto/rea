@@ -1613,6 +1613,7 @@
 * **cli:** save complete Evidence for reuse across commands ([#20478](https://github.com/morluto/rea/issues/20478)) ([e7ae45f](https://github.com/morluto/rea/commit/e7ae45f74212e3186d11ac6966d01c52524b6029))
 * **cli:** show supported version formats and how to export a TSV row ([#20623](https://github.com/morluto/rea/issues/20623)) ([76963b0](https://github.com/morluto/rea/commit/76963b073bf87fd5cd6ccd0daec8eefe1a738e11))
 * **cli:** state budgeted delivery for desktop, Android and Playwright ([#20670](https://github.com/morluto/rea/issues/20670)) ([533bcd1](https://github.com/morluto/rea/commit/533bcd124134e22c873af902533daaaba87324dc))
+* **cli:** state budgeted delivery for web captures and WASM ([#20675](https://github.com/morluto/rea/issues/20675)) ([61eab3d](https://github.com/morluto/rea/commit/61eab3d0ac106edf94cecd4cc973ffcaaf1f2873))
 * **cli:** stop limiting uninstall --project help to Pi and OpenCode ([#19536](https://github.com/morluto/rea/issues/19536)) ([0f61104](https://github.com/morluto/rea/commit/0f61104e4486c1605be14452c8d62d927c378bf8))
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
 * **desktop:** list checkpoint changed files in the capture's rank order ([#20429](https://github.com/morluto/rea/issues/20429)) ([e314a3f](https://github.com/morluto/rea/commit/e314a3fb82bcd076c7e6c11e31757fbbef26bf15))
