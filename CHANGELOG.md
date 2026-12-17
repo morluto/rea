@@ -288,6 +288,8 @@
 
 - Keep weekly CodeQL scans queued when new changes push to main.
 
+- Run reconstruction readiness on GitHub-hosted Linux ARM64 to reduce runner waits.
+
 - Let active Scorecard scans publish while replacing superseded pending push runs and keeping weekly scans independent.
 
 - Reuse the matching Unknown heads when paging the same filters.
