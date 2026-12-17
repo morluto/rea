@@ -138,7 +138,7 @@ it("requires complete inventories, known mergeability, and immutable head identi
 });
 
 it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous branch identities", () => {
-  const pull = validPull();
+  const pull = { ...validPull(), base: { ref: "main", repositoryId: 11 } };
   const matchSingleHead = (candidate: PrCiWorkflowRun) =>
     matchRunToPullRequest({
       run: candidate,
@@ -168,6 +168,45 @@ it("accepts event PR/head evidence for merge-SHA runs and refuses ambiguous bran
     ).kind,
   ).toBe("none");
 
+  const exact = {
+    number: pull.number!,
+    head: { sha: headSha, repo: { id: pull.head.repositoryId } },
+  };
+  const stale = { number: pull.number!, head: { sha: "c".repeat(40) } };
+  for (const associations of [
+    [exact, stale],
+    [stale, exact],
+  ])
+    expect(matchSingleHead(run({ pull_requests: associations })).kind).toBe(
+      "ambiguous",
+    );
+  expect(
+    matchSingleHead(
+      run({
+        pull_requests: [{ number: pull.number!, head: { repo: { id: 999 } } }],
+      }),
+    ).kind,
+  ).toBe("none");
+  const partial = {
+    number: pull.number!,
+    head: { repo: { id: pull.head.repositoryId } },
+    base: { ref: pull.base.ref, repo: { id: pull.base.repositoryId } },
+  };
+  expect(matchSingleHead(run({ pull_requests: [partial] }))).toEqual({
+    kind: "match",
+    basis: "event_unique_head_ref_and_repository_id",
+  });
+  for (const base of [
+    { ...partial.base, ref: "other-base" },
+    { ...partial.base, repo: { id: 999 } },
+  ]) {
+    for (const association of [partial, exact]) {
+      const conflicting = { ...association, base };
+      expect(matchSingleHead(run({ pull_requests: [conflicting] })).kind).toBe(
+        "none",
+      );
+    }
+  }
   const branchRun = run({ pull_requests: [] });
   expect(
     matchRunToPullRequest({
