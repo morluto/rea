@@ -35,7 +35,6 @@ it.each(["complete", "truncated"])(
     );
     output.read(0);
     await expect.poll(() => source.readCoverage().kind).toBe("complete");
-    // Let the source publish EOF while the validated output still buffers bytes.
     source.read(0);
     await expect.poll(() => source.closed).toBe(true);
     expect(output.readableLength).toBeGreaterThan(0);
@@ -49,7 +48,6 @@ it.each(["complete", "truncated"])(
   },
 );
 
-/** One complete physical read of `bytes`, as an ASAR member source. */
 const memberSource = (bytes: Buffer) => {
   let delivered = false;
   const read = (async (target: Buffer) => {

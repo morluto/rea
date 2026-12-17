@@ -34,11 +34,6 @@ export const commandSummaryContext = {
   source_parameters: jsonValueSchema,
 };
 
-/**
- * Keep every ordered result, asynchronous and unrecognized record. Stream
- * records carry the console, target and log text, which the summary reports
- * only by size; the retained parent keeps them.
- */
 export const gdbCommandSummarySchema = gdbCommandResultSchema
   .omit({ console: true, target: true, log: true })
   .extend({
@@ -56,11 +51,6 @@ export const gdbCommandSummarySchema = gdbCommandResultSchema
     }),
   });
 
-/**
- * Keep every completion fact and replace the opaque output text with its
- * size: a whole-binary disassembly can be megabytes. The complete text stays
- * in the retained parent.
- */
 export const objdumpCommandSummarySchema = commandObservationSchema
   .omit({ stdout: true, stderr: true })
   .extend({
@@ -77,7 +67,6 @@ const readCommandObservation = createAnalysisViewResultReader(
   commandObservationSchema,
 );
 
-/** Select existing owner facts without parsing a command or its output protocol. */
 export const projectCommandObservationView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

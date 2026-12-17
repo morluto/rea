@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger } from "../../domain/safeNonNegativeInteger.js";
 import type { CDPSession } from "playwright-core";
 import { z } from "zod";
 
@@ -10,22 +11,16 @@ import {
   cdpResourceTreeReplySchema,
 } from "./CdpFrameTree.js";
 
-// Playwright ships the generated Chrome DevTools Protocol command table. Its
-// names and parameter types are reused; its result types are unchecked casts,
-// so REA validates each reply with its own schema below.
 declare const protocolSend: CDPSession["send"];
 
-/** Every command name in the protocol version Playwright ships. */
 export type CdpProtocolMethod = Parameters<CDPSession["send"]>[0];
 
-/** A command whose reply REA does not read beyond its success. */
 const acknowledgement = z.object({});
 
 const coverageOffset = z.int().min(0);
 const nodeId = z.int().min(1);
 const positive = z.number().positive();
 
-/** CSS clip geometry and device-pixel viewport for one screenshot. */
 const layoutMetricsReply = z.object({
   visualViewport: z.object({
     clientWidth: positive,
@@ -41,7 +36,6 @@ const layoutMetricsReply = z.object({
   }),
 });
 
-/** Native listener descriptors; live remote handles are not read. */
 const eventListenersReply = z.object({
   listeners: z.array(
     z.object({
@@ -56,7 +50,6 @@ const eventListenersReply = z.object({
   ),
 });
 
-/** Precise coverage keeps every nested producer range; counts are not flattened. */
 const preciseCoverageReply = z.object({
   timestamp: z.number().min(0),
   result: z.array(
@@ -80,7 +73,6 @@ const preciseCoverageReply = z.object({
   ),
 });
 
-/** Browser identity read during browser-socket endpoint discovery. */
 const browserVersionReply = z.object({
   protocolVersion: z.string().min(1),
   product: z.string().min(1),
@@ -89,44 +81,25 @@ const browserVersionReply = z.object({
   jsVersion: z.string(),
 });
 
-/**
- * An inventory whose entries the reading section admits one by one, so one
- * malformed entry is counted there as a gap instead of rejecting the reply.
- */
 const inventory = z.array(z.unknown());
 
-/**
- * IndexedDB versions are exact non-negative integers. An omitted or other value
- * leaves only the version unknown; the database's stores stay readable.
- */
 const indexedDbVersion = z
   .unknown()
-  .transform((value) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-      ? value
-      : undefined,
-  )
+  .transform((value) => (isSafeNonNegativeInteger(value) ? value : undefined))
   .optional();
 
-/**
- * One result schema per command REA sends. Each schema is the only reader of
- * that command's raw reply; consumers receive its parsed output. Senders accept
- * only these names, so a new command needs its schema here before it compiles.
- */
 const CDP_COMMAND_REPLIES = {
   "DOM.describeNode": z.object({
     node: z.object({
       backendNodeId: nodeId,
       nodeName: z.string(),
       nodeType: z.int(),
-      // CDP omits isSVG for non-SVG nodes.
       isSVG: z.boolean().optional(),
     }),
   }),
   "DOM.disable": acknowledgement,
   "DOM.enable": acknowledgement,
   "DOM.getDocument": z.object({ root: z.object({ nodeId }) }),
-  // Zero is the protocol's "no match".
   "DOM.querySelector": z.object({ nodeId: z.int().min(0) }),
   "DOM.resolveNode": z.object({
     object: z.object({ objectId: z.string().min(1) }),
@@ -144,7 +117,6 @@ const CDP_COMMAND_REPLIES = {
     returnCount: z.int().min(0),
   }),
   "DOMSnapshot.captureSnapshot": z.object({
-    // A snapshot always describes at least one document.
     documents: inventory.min(1),
     strings: inventory,
   }),
@@ -190,7 +162,6 @@ const CDP_COMMAND_REPLIES = {
   "Page.createIsolatedWorld": z.object({ executionContextId: z.int() }),
   "Page.disable": acknowledgement,
   "Page.enable": acknowledgement,
-  // `data` is base64 PNG; its canonical decoding stays with the screenshot owner.
   "Page.captureScreenshot": z.object({ data: z.string() }),
   "Page.getFrameTree": cdpFrameTreeReplySchema,
   "Page.getLayoutMetrics": layoutMetricsReply,
@@ -216,7 +187,6 @@ const CDP_COMMAND_REPLIES = {
   "Profiler.takePreciseCoverage": preciseCoverageReply,
   "Runtime.disable": acknowledgement,
   "Runtime.enable": acknowledgement,
-  // The caller reads `result.value`; a thrown evaluation has no usable value.
   "Runtime.evaluate": z.object({
     result: z.object({ type: z.string(), value: z.unknown().optional() }),
     exceptionDetails: z.unknown().optional(),
@@ -230,14 +200,12 @@ const CDP_COMMAND_REPLIES = {
   }),
   "Target.activateTarget": acknowledgement,
   "Target.attachToTarget": z.object({ sessionId: z.string().min(1) }),
-  // Deprecated in the protocol but still sent; the verifiers check it.
   "Target.closeTarget": z.object({ success: z.boolean() }),
   "Target.createTarget": z.object({ targetId: z.string().min(1) }),
   "Target.detachFromTarget": acknowledgement,
   "Target.getTargetInfo": z.object({
     targetInfo: z.object({ targetId: z.string() }),
   }),
-  // Each discovery or worker reader admits target rows one by one.
   "Target.getTargets": z.object({ targetInfos: inventory }),
   "Target.sendMessageToTarget": acknowledgement,
   "Target.setAutoAttach": acknowledgement,
@@ -247,11 +215,6 @@ const CDP_COMMAND_REPLIES = {
 
 export type CdpCommand = keyof typeof CDP_COMMAND_REPLIES;
 
-/**
- * Whether a run-time name has a registered result schema. TypeScript senders
- * cannot name another command; this check covers JavaScript callers and keeps
- * prototype members such as `toString` from being read as schemas.
- */
 export const isCdpCommand = (method: string): method is CdpCommand =>
   Object.hasOwn(CDP_COMMAND_REPLIES, method);
 
@@ -259,16 +222,10 @@ type DomainOf<C, Verb extends string> = C extends `${infer Domain}.${Verb}`
   ? Domain
   : never;
 
-/**
- * A domain whose `${domain}.${verb}` command is registered. Code that builds a
- * command name at run time takes its domain as this type, so an unregistered
- * name fails to compile.
- */
 export type CdpDomainWith<Verb extends string> = DomainOf<CdpCommand, Verb>;
 
 export type CdpDomainDisableCommand = Extract<CdpCommand, `${string}.disable`>;
 
-/** Match an enable command to its registered domain cleanup command. */
 export const cdpDomainDisableFor = (
   method: CdpCommand,
 ): CdpDomainDisableCommand | undefined => {
@@ -285,7 +242,6 @@ export type CdpCommandResult<M extends CdpCommand> = z.output<
   (typeof CDP_COMMAND_REPLIES)[M]
 >;
 
-/** A well-formed JSON-RPC reply whose result does not match the command's schema. */
 export interface CdpMalformedReplyFacts {
   readonly command: CdpCommand;
   /** RFC 6901 pointer to the first rejected member of `result`. */
@@ -293,7 +249,6 @@ export interface CdpMalformedReplyFacts {
   readonly issue: string;
 }
 
-/** A command-level protocol failure; the connection itself stays usable. */
 export class CdpMalformedReply extends BrowserObservationError {
   readonly command: CdpCommand;
   readonly pointer: string;
@@ -318,7 +273,6 @@ const jsonPointer = (path: readonly PropertyKey[]): string =>
     )
     .join("");
 
-/** Parse one raw reply with its command's schema. Issue text never quotes producer values. */
 export const parseCdpCommandResult = <M extends CdpCommand>(
   command: M,
   value: unknown,
@@ -342,16 +296,6 @@ export const parseCdpCommandResult = <M extends CdpCommand>(
   });
 };
 
-/**
- * Admit one command reply at a transport boundary: `CdpConnection` and the
- * Playwright CDP sessions both call this. Only registered commands can be
- * sent, so every reply is parsed or rejected here.
- */
-/**
- * Refuse a command without a registered result schema before it reaches the
- * browser. TypeScript callers cannot name one; JavaScript verifiers can, and
- * the effects of a command REA cannot admit a reply for are not reviewed.
- */
 export function assertCdpCommand(
   method: string,
   operation: BrowserObservationOperation,

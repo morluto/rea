@@ -158,7 +158,6 @@ export const projectFirmwareVectorTableView = createReportProjector(
         ...details,
       },
     );
-    // Each page reads one collection, so its rows share that collection's shape.
     const selected =
       collection === "anomalies"
         ? selectByteBoundedViewRowsWithSingleRowFallback(

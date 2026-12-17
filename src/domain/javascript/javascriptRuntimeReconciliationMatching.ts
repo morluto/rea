@@ -20,7 +20,6 @@ export interface RuntimeMatchingProjection {
   readonly omittedItems: number;
 }
 
-/** Match runtime entities conservatively and emit only inferred observed_as edges. */
 export const reconcileRuntimeEntities = (input: {
   readonly entities: readonly RuntimeReconciliationEntity[];
   readonly candidates: readonly StaticRuntimeCandidate[];
@@ -88,8 +87,6 @@ const reconcileEntity = (
       index,
     });
 
-  // A factory's containing-file path is not a separate script location. Only
-  // suppress it when a located asset in the same layer is proven to contain it.
   const locatedAssets = new Set(
     locations.flatMap(({ candidate, mapping }) =>
       candidate.node.kind === "javascript-asset"
@@ -132,13 +129,6 @@ const reconcileEntity = (
   return withoutStaticCandidate(entity, mapped, "unknown");
 };
 
-/**
- * Classify an entity with no qualifying static candidate. Absence is claimed
- * only beneath an automatic or caller-declared mapping; without one, the
- * runtime location has no authorized static counterpart and stays unknown.
- * Captured bytes compared against every static digest support a high-confidence
- * absence; a location-only absence does not.
- */
 const withoutStaticCandidate = (
   entity: RuntimeReconciliationEntity,
   mapped: boolean,
@@ -181,8 +171,6 @@ const reconcileCapturedSource = (
     readonly index: CandidateIndex;
   },
 ): EvaluatedMatch => {
-  // A known mapped candidate owns the comparison. Unrelated equal bytes cannot
-  // repair a disagreement or establish the content of a candidate without a digest.
   const content =
     locations.length > 0
       ? locations
@@ -316,7 +304,6 @@ const indexCandidates = (
   };
 };
 
-/** Index the producer's asset -> chunk -> module containment facts once. */
 const indexContainingAssets = (
   candidates: readonly StaticRuntimeCandidate[],
 ): ReadonlyMap<string, ReadonlySet<string>> => {

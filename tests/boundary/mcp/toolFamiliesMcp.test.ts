@@ -17,7 +17,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 
-/** Bind `binary_session` the way production composition does. */
 const registerSessionStatus = (options: SessionStatusToolOptions): void =>
   registerServiceTools(
     options.server,
@@ -55,7 +54,6 @@ const withClient = async (
   }
 };
 
-/** Preserve owner-produced lifecycle facts while varying the route under test. */
 const sessionWithDirectOperations = () => {
   const session = createTestBinarySession(() => {
     throw new Error("Status projection must not acquire a provider");
@@ -248,7 +246,6 @@ it.each([
 );
 
 it("reports only advertised operations without erasing composed availability", async () => {
-  // Navigation composes operations outside the advertised session family.
   const server = scopedServer(new Set(["session"]));
   registerSessionStatus({
     server,

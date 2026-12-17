@@ -35,12 +35,10 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 
-/** The parsed `binary_session` request. */
 export type BinarySessionStatusInput = z.output<
   ReturnType<typeof toolContract<"binary_session">>["inputSchema"]
 >;
 
-/** Inputs required to report binary session status. */
 export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly server: EvidenceMcpServer;
   readonly session: BinarySessionPort;
@@ -48,11 +46,6 @@ export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly availabilityPolicy: () => AvailabilityPolicy;
 }
 
-/**
- * Probe only families this registration advertises. Scoped-out providers keep
- * the established not-configured shape instead of launching probes whose tools
- * cannot appear in the response.
- */
 const probeSessionAvailability = async (
   probes: CapabilityAvailabilityProbes,
   signal: AbortSignal,
@@ -111,7 +104,6 @@ const probeSessionAvailability = async (
   }
 };
 
-/** Report provider, target and tool availability for one status request. */
 export const readSessionStatus = async (
   options: SessionStatusToolOptions,
   input: BinarySessionStatusInput,
@@ -130,8 +122,6 @@ export const readSessionStatus = async (
       context.mcpReq.signal,
       server,
     );
-    // Snapshot the session only after readiness inspection finishes so
-    // session changes occurring before probe completion are reflected.
     status = await session.status({
       signal: context.mcpReq.signal,
       detail: input.detail,
@@ -144,9 +134,6 @@ export const readSessionStatus = async (
   const statusObject = status as unknown as Readonly<
     Record<string, import("../domain/jsonValue.js").JsonValue>
   >;
-  // Availability is derived from the complete provider facts: an
-  // advertised composed tool still depends on direct operations the
-  // registration hides. Advertisement narrows only the public report.
   const toolAvailability = buildCapabilityInventory(
     status,
     {

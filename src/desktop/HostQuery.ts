@@ -9,7 +9,6 @@ import {
 const COMMAND_TIMEOUT_MS = 30_000;
 const COMMAND_MAX_BUFFER = 4 * 1024 * 1024;
 
-/** A host query's output and exit status, or why it gave none: not installed, or it did not finish. */
 export type QueryOutcome =
   | {
       readonly stdout: string;
@@ -19,7 +18,6 @@ export type QueryOutcome =
   | "missing"
   | "failed";
 
-/** Run a read-only host command without a shell; replaceable in tests. */
 export type QueryRunner = (
   command: string,
   arguments_: readonly string[],
@@ -30,7 +28,6 @@ export type QueryRunner = (
   },
 ) => Promise<QueryOutcome>;
 
-/** Run a query command with a bounded time and output. */
 export const runHostQuery: QueryRunner = async (
   command,
   arguments_,
@@ -76,13 +73,11 @@ export const runHostQuery: QueryRunner = async (
   }
 };
 
-/** The output of a query that exited 0. */
 export const succeeded = (outcome: QueryOutcome): string | undefined =>
   typeof outcome === "object" && outcome.exitCode === 0
     ? outcome.stdout
     : undefined;
 
-/** Read text that supplies identifiers, withholding a query with undecodable output. */
 export const queryUtf8Text = async (
   runQuery: QueryRunner,
   command: string,

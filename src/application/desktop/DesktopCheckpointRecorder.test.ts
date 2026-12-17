@@ -64,7 +64,6 @@ describe.skipIf(!unprivileged)("CheckpointRecorder", () => {
       walkHomeState,
     );
     await recorder.record("baseline", "baseline", 0);
-    // The directory cannot be listed while the file changes.
     await writeFile(file, "version two");
     await chmod(directory, 0o000);
     try {

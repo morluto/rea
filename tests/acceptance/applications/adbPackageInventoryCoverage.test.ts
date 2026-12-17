@@ -18,7 +18,6 @@ interface AdbSelectorCase {
   readonly valid: string;
   readonly invalid: string;
   readonly constraint: Readonly<Record<string, unknown>>;
-  /** Positional arguments between the serial and the checked field. */
   readonly between?: Readonly<Record<string, string>>;
   readonly options?: readonly string[];
 }

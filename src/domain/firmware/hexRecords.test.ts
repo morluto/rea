@@ -153,6 +153,12 @@ describe("Intel HEX malformed records", () => {
       /line 6.*unknown.*06/iu,
     ],
     ["odd length", ":0000000\n", /line 1.*odd.*hex digits.*7/iu],
+    [
+      "odd invalid final digit",
+      ":000000G\n",
+      /line 1.*invalid.*0x47.*column 8/iu,
+    ],
+    ["first invalid digit", ":0G0000Z\n", /line 1.*invalid.*0x47.*column 3/iu],
     ["non-hex", ":00000001FG\n", /line 1.*invalid.*0x47.*column 11/iu],
     [
       "lone CR",
@@ -231,7 +237,6 @@ describe("Intel HEX lines, termination and limits", () => {
       metadata: { line_count: 5, record_count: 2 },
       regions: [{ start: 0x30, firstLine: 2, lastLine: 2 }],
     });
-    // A final record without a line ending still decodes.
     expect(image(":00000001FF").terminated).toBe(true);
   });
 

@@ -23,7 +23,6 @@ function assets({ markdownStatus = 200 } = {}) {
             : markdown
               ? markdownStatus
               : 200;
-        // A static asset revalidation need not carry representation headers.
         if (status === 304) delete headers["Content-Type"];
         return new Response(
           request.method === "HEAD" || status === 304
@@ -143,8 +142,6 @@ await test("HTML validators still work when the Markdown sidecar is missing", as
 });
 
 await test("methods other than GET and HEAD skip Markdown negotiation", async () => {
-  // A probe would take the body. The asset service must see the caller's
-  // method, body and validators exactly once.
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     const calls = [];
     const env = {
@@ -186,8 +183,6 @@ await test("methods other than GET and HEAD skip Markdown negotiation", async ()
 });
 
 await test("a Markdown preference keeps validators on responses without a Markdown route", async () => {
-  // The probe drops validators for the Markdown representation. A response
-  // that never reaches Markdown negotiation must still honor them.
   for (const path of ["/guide/page", "/assets/site.webmanifest"]) {
     const response = await fetchAsset(path, {
       headers: { Accept: "text/markdown", "If-None-Match": '"html"' },

@@ -49,7 +49,6 @@ if (
   );
 if (outputs.tier === "full" && selectedScopes.length !== CI_FLAGS.length)
   throw new Error("Full qualification requires every canonical CI scope");
-// Only a fast pull-request plan may run a selected test subset.
 const testMode = outputs.test_mode;
 if (
   !["full", "selected"].includes(testMode) ||

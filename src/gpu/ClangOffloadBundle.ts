@@ -54,7 +54,6 @@ export const readClangBundleDirectory = async (
     true,
     "clang offload bundle",
   ).word(CLANG_BUNDLE_MAGIC.length, 64);
-  // Each directory entry needs three 64-bit words before its variable ID.
   const sourceEnd = BigInt(source.size);
   const firstEntry = base + CLANG_BUNDLE_HEADER_BYTES;
   if (
@@ -71,9 +70,6 @@ export const readClangBundleDirectory = async (
       "hip-bundle-entries",
       "entries",
     );
-  // One wrapper/identity per admitted entry. Processor text is
-  // no longer than its admitted name; cumulative name bytes remain
-  // within the retained report directory budget before identities are allocated.
   const declarations: {
     object: GpuObject;
     amdTarget: AmdGpuTargetIdentity | null;
@@ -193,16 +189,12 @@ export const readCcobHeader = (bytes: Buffer, remaining: number) => {
   return { version, method, width, total, decoded, hash };
 };
 
-/** After failed/unsupported v1 decoding only: a marker is an uncertain recovery candidate. */
 export const findLegacyCcobRecoveryTotal = async (
   source: GpuSource,
   base: number,
   maxObjectBytes: number = DEFAULT_GPU_OBJECT_BYTES,
 ): Promise<number> => {
   const maxStart = Math.min(source.size, base + maxObjectBytes);
-  // Read up to 4 bytes past `maxStart` so a valid following CCOB magic starting
-  // at `base + maxObjectBytes` (when the corrupt v1 extent equals maxObjectBytes)
-  // is still observed without admitting markers starting beyond `maxStart`.
   const searchEnd = Math.min(source.size, maxStart + CCOB_MAGIC.length);
   const maxChunk = Math.max(
     1,

@@ -4,7 +4,6 @@ import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
 import type { DesktopApplication, DesktopFile } from "./desktopApplication.js";
 
-/** The most next probes this projection derives from any one fact. */
 export const DESKTOP_PROBES_PER_FACT = 2;
 
 const SATELLITE_ASSEMBLY = /\.resources\.dll$/iu;
@@ -31,7 +30,6 @@ const COMPONENT_MARKERS = [
     name: "BattlEye",
     category: "protection" as const,
   },
-  // Native UI stacks and runtimes, by the file names their releases ship.
   {
     expression:
       /(?:^|\/)(?:(?:lib)?qt[56]?core[^/]*\.(?:dll|so(?:\.[0-9]+)*|dylib)|qtcore\.framework|platforms\/(?:lib)?q(?:windows|xcb|cocoa|wayland[^/]*|offscreen|minimal)[^/]*\.(?:dll|so|dylib)|qt\.conf)$/iu,
@@ -61,9 +59,6 @@ const COMPONENT_MARKERS = [
     name: "Microsoft Visual C++ runtime",
     category: "runtime-library" as const,
   },
-  // Third-party service SDKs, by the libraries and frameworks they ship as.
-  // Crashpad and Squirrel.Mac are left out: Chromium and Electron ship them
-  // whether or not the application reports crashes or updates itself.
   {
     expression:
       /(?:^|\/)(?:(?:lib)?sentry\.(?:dll|so|dylib)|sentry\.framework)$/iu,
@@ -119,7 +114,6 @@ const COMPONENT_MARKERS = [
     category: "auto-update" as const,
   },
   {
-    // Electron-builder puts the packaged update feed configuration in resources.
     expression: /(?:^|\/)resources\/app-update\.yml$/iu,
     name: "electron-updater configuration",
     fileKind: "file" as const,
@@ -127,7 +121,6 @@ const COMPONENT_MARKERS = [
   },
 ] as const;
 
-/** Runtime facades a self-contained .NET or Mono release ships beside its own code. */
 const RUNTIME_FACADE =
   /^(?:system(?:\..+)?|microsoft\..+|mscorlib|netstandard|windowsbase|presentationcore|presentationframework|presentationui|reachframework|accessibility|uiautomation[^/]*|directwriteforwarder|mono\..+|unityengine(?:\..+)?)\.dll$/iu;
 
@@ -140,7 +133,6 @@ const stemOf = (name: string): string => {
 
 const COMPANION_SUFFIXES = [".runtimeconfig.json", ".deps.json", ".pdb"];
 
-/** Native executables a release starts from: the shallowest PE .exe or extensionless ELF/Mach-O images. */
 const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
   const executables = files.filter((file) =>
     file.facts.some((fact) => {
@@ -161,11 +153,8 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const classified = {
     managed: [] as DesktopFile[],
-    /** Stems the release names as its own code through .NET companion files. */
     applicationStems: new Set<string>(),
-    /** Managed assemblies whose CLI header declares manifest resources. */
     managedResources: new Set<DesktopFile>(),
-    /** Libraries exporting UniFFI scaffolding, with the namespace named. */
     uniffi: [] as { file: DesktopFile; namespace: string | null }[],
     mono: [] as DesktopFile[],
     monoDirectories: new Set<string>(),
@@ -288,7 +277,6 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   return classified;
 };
 
-/** Interpret only the facts admitted by the directory reader, never target bytes. */
 export const projectDesktopApplication = (
   files: readonly DesktopFile[],
 ): Pick<
@@ -346,9 +334,6 @@ export const projectDesktopApplication = (
     "An app.asar, or an app folder with a package.json, in a resources directory suggests an Electron application; archive validity and execution are unverified.",
     "inferred",
   );
-  // The Electron application is the release's own code. Its probes come
-  // first, so the stable priority sort keeps them ahead of bundled helpers,
-  // including a managed helper that ships its own .runtimeconfig.json.
   for (const file of classified.electron) {
     probe(
       "open_binary",
@@ -431,7 +416,6 @@ export const projectDesktopApplication = (
     (left, right) => Number(isOwn(right)) - Number(isOwn(left)),
   )) {
     const own = isOwn(file);
-    // Ownership wins over the name patterns below, as for every probe.
     if (!own && RUNTIME_FACADE.test(baseName(file.path))) {
       defer(
         "inspect_managed_artifact",
@@ -441,7 +425,6 @@ export const projectDesktopApplication = (
       );
       continue;
     }
-    // Localized satellite assemblies hold only translated resources.
     if (!own && SATELLITE_ASSEMBLY.test(baseName(file.path))) {
       defer(
         "inspect_artifact",
@@ -594,7 +577,6 @@ export const projectDesktopApplication = (
       ...semantic,
     });
   }
-  // Stable within each priority; application probes first.
   const ordered = [...probes.values()].sort(
     (left, right) =>
       Number(right.priority === "application") -

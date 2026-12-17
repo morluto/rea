@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { webScriptExportResultSchema } from "../../dist/domain/webScriptExport.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../dist/domain/javascript/javascriptApplicationAnalysis.js";
 
-/** Verify exact exported bytes and the independently authored source manifest. */
 export const assertWebScriptExport = async (evidence, capture, assets) => {
   const result = webScriptExportResultSchema.parse(evidence.normalized_result);
   assert.equal(result.source_evidence_id, capture.evidence_id);
@@ -52,7 +51,6 @@ export const assertWebScriptExport = async (evidence, capture, assets) => {
   }
   return result;
 };
-/** Verify existing application analysis and an observed relative module layout. */
 export const assertExportedScriptAnalysis = (evidence, modules, imports) => {
   const result = javascriptApplicationAnalysisResultSchema.parse(
     evidence.normalized_result,

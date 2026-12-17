@@ -8,7 +8,6 @@ import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
-/** Resolve caller paths and inspect static build metadata through the shared workflow. */
 export const registerGoCommands = (cli: CliInstance, logger: Logger): void => {
   const contract = contractNamed(GO_TOOL_CONTRACTS, "inspect_go_binary");
   registerContractCommand(

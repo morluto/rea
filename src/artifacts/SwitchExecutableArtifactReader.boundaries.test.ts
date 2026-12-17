@@ -313,7 +313,6 @@ it("charges a segment's stored bytes against the budget shared with later segmen
 
 it("reports invalid LZ4 data as a segment limitation", async () => {
   const bytes = buildNso();
-  // The text segment's literal-run length claims more literals than stored.
   bytes[0x101] = 200;
   const reader = new SwitchExecutableArtifactReader(
     await fixture(bytes),
@@ -425,7 +424,6 @@ it("keeps the NSO inventory when segment content is refused", async () => {
   expect(occurrence(truncated, "data.bin")).toMatchObject({
     hash_status: "unavailable",
   });
-  // The entry's limitation and the refusal's name one reason, reported once.
   expect(occurrence(truncated, "data.bin")?.limitations).toEqual([
     expect.stringContaining("data segment is truncated"),
   ]);
@@ -459,7 +457,6 @@ it("keeps the NSO inventory when segment content is refused", async () => {
 
 it("keeps NRO segments when the ASET header is cut short", async () => {
   const full = buildNro({ assets: { icon: Buffer.from("icon") } });
-  // Keep "ASET" and a few header bytes, well short of the 0x38-byte header.
   const imageSize = full.readUInt32LE(0x18);
   const reader = new SwitchExecutableArtifactReader(
     await fixture(full.subarray(0, imageSize + 0x10)),
@@ -503,7 +500,6 @@ it("reports 1-3 bytes after an NRO image as uninterpreted", async () => {
 it("reports an NRO shorter than its declared image size", async () => {
   const full = buildNro();
   const header = Buffer.from(full);
-  // Declare 16 bytes more image than the file holds; segments still fit.
   header.writeUInt32LE(full.readUInt32LE(0x18) + 16, 0x18);
   const reader = new SwitchExecutableArtifactReader(
     await fixture(header),
@@ -541,11 +537,9 @@ it("retires a compressed segment's decode when the reader closes", async () => {
     const text = entries.find((entry) => entry.path === "text.bin");
     const stream = await reader.open(text!);
     const read = buffer(stream).catch((cause: unknown) => cause);
-    // Let the owned stream start its carrier read and decode before close.
     await new Promise((resolve) => setImmediate(resolve));
     await reader.close();
     closed = true;
-    // Close waited for the owned member stream, as it does for stored ranges.
     expect(stream.destroyed).toBe(true);
     const failure = await read;
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);

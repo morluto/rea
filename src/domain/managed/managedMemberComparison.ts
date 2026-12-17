@@ -56,7 +56,6 @@ const distinctMemberSources = (
     });
 };
 
-/** Public member comparison selects records inline or by exact retained identity. */
 export const compareManagedMembersRequestSchema = z
   .strictObject(memberComparisonShape(evidenceInputSchema))
   .superRefine(distinctMemberSources);
@@ -135,7 +134,6 @@ const comparisonItemSchema = <
     }),
   ]);
 
-/** Stable codes for why one comparison item's facts stayed limited. */
 export const MANAGED_MEMBER_COMPARISON_LIMITATION_CODES = [
   "declaring-type-name-not-resolved",
   "counterpart-declaring-type-name-not-resolved",
@@ -157,7 +155,6 @@ export const MANAGED_MEMBER_COMPARISON_LIMITATION_CODES = [
   "layout-declarations-unavailable",
 ] as const;
 
-/** One reason a comparison item's facts stayed limited, with its explanation. */
 const comparisonItemLimitationSchema = z.strictObject({
   code: z.enum(MANAGED_MEMBER_COMPARISON_LIMITATION_CODES),
   side: z
@@ -227,7 +224,6 @@ const comparisonSideSchema = z.strictObject({
     ),
 });
 
-/** Obfuscation-resistant, execution-free managed member comparison. */
 export const managedMemberComparisonResultSchema = z.strictObject({
   comparison_id: prefixedDigestSchema("mmc"),
   algorithm: z.strictObject({
@@ -271,7 +267,6 @@ export type ManagedMemberComparisonResult = z.infer<
   typeof managedMemberComparisonResultSchema
 >;
 
-/** One authenticated side of a managed member comparison. */
 export interface ManagedMemberComparisonSide {
   readonly evidenceId: string;
   readonly result: ManagedMemberInspection;
@@ -302,7 +297,6 @@ const fieldAccessesByCaller = (
   return accesses;
 };
 
-/** Compare managed members with constrained exact and structural identities. */
 export const compareManagedMembers = (
   left: ManagedMemberComparisonSide,
   right: ManagedMemberComparisonSide,

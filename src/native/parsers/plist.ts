@@ -57,22 +57,15 @@ import {
 } from "../../domain/apple/carPlay.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/**
- * Input ceiling matches native command output; projection is bounded separately.
- * Provisional byte allowance. This release has no runtime override.
- */
 export const MAX_NATIVE_PLIST_BYTES = 64 * 1024 * 1024;
-/** Provisional decode allowance. This release has no runtime override. */
 const MAX_NATIVE_PLIST_DECODE_BYTES = 64 * 1024 * 1024;
 
-/** Recovery for the fixed source-size ceiling. */
 export const nativePlistInputAllowance = () =>
   fixedAllowanceOptions("The native plist input allowance", "input", {
     limit: MAX_NATIVE_PLIST_BYTES,
     unit: "bytes",
   });
 
-/** Stable bundle metadata projected from one plist value. */
 export interface PlistBundleMetadata {
   readonly identifier: string | null;
   readonly executable: string | null;
@@ -81,7 +74,6 @@ export interface PlistBundleMetadata {
   readonly short_version: string | null;
 }
 
-/** One decoded plist with bundle metadata, CarPlay facts and limitations. */
 export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
@@ -89,10 +81,8 @@ export interface ParsedPlist {
   readonly limitations: readonly string[];
 }
 
-/** Digits of a JSON number literal that has no fraction or exponent. */
 const INTEGRAL_LITERAL = /^-?\d+$/u;
 
-/** An unsafe integral JSON literal, kept separate from caller-authored objects. */
 class PlistJsonIntegerLiteral {
   constructor(
     readonly value: number,
@@ -100,11 +90,9 @@ class PlistJsonIntegerLiteral {
   ) {}
 }
 
-/** One JSON parse attempt, retaining its facts or failure for final projection. */
 export interface PlistJsonParseAttempt {
   readonly rootKind: "container" | "scalar" | "invalid";
   readonly nonFiniteNumberObserved: boolean;
-  /** Whether plutil should supply XML number types; false for malformed JSON. */
   readonly needsNumberTypes: boolean;
   project(xmlConversion?: string): Result<ParsedPlist, PlistParseError>;
 }
@@ -139,10 +127,6 @@ const plistDecodeBudgetError = (
     ),
   );
 
-/**
- * Project a decode failure. A broken internal assumption is a REA defect, not
- * a plist fault, so it is rethrown rather than reported as plist output.
- */
 const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
   if (cause instanceof InternalInvariantError) throw cause;
   if (cause instanceof PlistNestingLimitError) return plistNestingError(cause);
@@ -157,16 +141,11 @@ const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
   );
 };
 
-/**
- * Read plutil JSON once, retaining exact unsafe integral literals. Optional XML
- * classification and each independent output projection use these same facts.
- */
 export const readPlistJson = (output: string): PlistJsonParseAttempt => {
   let decoded: Result<unknown, unknown>;
   let needsNumberTypes = false;
   let nonFiniteNumberObserved = false;
   try {
-    // plutil output can carry a UTF-8 BOM, which JSON.parse rejects outright.
     const text = output.replace(/^\uFEFF/u, "");
     decoded = ok(
       parseLastWinsJson(
@@ -186,7 +165,6 @@ export const readPlistJson = (output: string): PlistJsonParseAttempt => {
             !INTEGRAL_LITERAL.test(source)
           )
             return item;
-          // JSON prints integral <real> and <integer> values alike.
           needsNumberTypes = true;
           return new PlistJsonIntegerLiteral(item, source);
         },
@@ -209,7 +187,6 @@ export const readPlistJson = (output: string): PlistJsonParseAttempt => {
   };
 };
 
-/** Recognize JSON source using fatal UTF-8; other encodings retain conversion. */
 export const readPlistJsonSource = (
   bytes: Buffer,
 ): PlistJsonParseAttempt | undefined => {
@@ -230,7 +207,6 @@ const projectPlistJsonAttempt = (
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
       throw new PlistNestingLimitError(MAX_NATIVE_PLIST_NESTING_DEPTH);
-    // A plist integer has no signed zero, so -0 can only come from a real.
     if (typeof item === "number" && Object.is(item, -0)) {
       negativeZeroRealCount += 1;
       const wrapped = negativeZeroReal();
@@ -256,7 +232,6 @@ const projectPlistJsonAttempt = (
   };
   let value: unknown;
   try {
-    // Preserve XML-before-JSON failure precedence during final projection.
     numbers = nativePlistNumbers(
       xmlConversion === undefined
         ? undefined
@@ -279,10 +254,6 @@ const projectPlistJsonAttempt = (
   });
 };
 
-/**
- * Parse plutil XML output for a plist that JSON cannot express, such as one
- * containing data, dates, or non-finite reals.
- */
 export const parsePlistXml = (
   output: string,
 ): Result<ParsedPlist, PlistParseError> => {
@@ -301,7 +272,6 @@ export const parsePlistXml = (
       });
 };
 
-/** Decode original XML bytes with their own numeric types and no conversion claim. */
 export const parsePlistXmlSource = (
   bytes: Buffer,
 ): Result<ParsedPlist, PlistParseError | XmlPlistTextDecodeError> => {
@@ -349,8 +319,6 @@ const projectPlistXml = (
   const value = mapJsonNumbers(projected.value, (item) =>
     literals.integers.has(item) ? numbers.project(item) : item,
   );
-  // Project before integer remapping replaces wrapper objects; the wrapped
-  // set above identifies exactly the wrappers this projection created.
   const carplay = projectCarPlayInfoPlist(projected.value, wrappedScalars);
   return ok({
     value,
@@ -364,7 +332,6 @@ const projectPlistXml = (
   });
 };
 
-/** Decode binary plist source bytes before conversion can erase scalar facts. */
 export const parsePlistBinary = (
   bytes: Buffer,
 ): Result<

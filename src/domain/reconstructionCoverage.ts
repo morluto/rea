@@ -192,7 +192,6 @@ export type ReconstructionVerifierContract = z.infer<
   typeof verifierContractSchema
 >;
 
-/** Owned coverage snapshot and its authenticated, unique lookup facts. */
 export interface ParsedReconstructionCoverage {
   readonly coverage: ReconstructionCoverageData;
   readonly evidenceById: ReadonlyMap<string, Evidence>;
@@ -222,7 +221,6 @@ const coverageEnvelopeSchema = reconstructionCoverageDataSchema.extend({
   evidence_bundle: z.unknown(),
 });
 
-/** Own workspace shape, source authentication, and reference lookup facts once. */
 export const readReconstructionCoverageData = (
   input: unknown,
   path: readonly (string | number)[] = [],
@@ -313,7 +311,6 @@ export type ReconstructionClosureResult = z.infer<
 
 type ClosureReason = z.infer<typeof closureReasonSchema>;
 
-/** Evaluate the owner's authenticated workspace and lookup facts. */
 export const evaluateParsedReconstructionClosure = (
   parsed: ParsedReconstructionCoverage,
   boundaryId: string,

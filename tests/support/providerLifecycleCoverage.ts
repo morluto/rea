@@ -1,23 +1,3 @@
-/**
- * Lifecycle regression coverage for every provider id in
- * `CAPABILITY_DECLARATIONS`.
- *
- * Each stage names a regression by file and title at its registration site,
- * or states why the stage does not apply. The coverage check reports any
- * applicable stage still marked as a gap.
- *
- * Stages: `launch` starts the owned process (including launch failure and
- * refusal at the launch boundary); `handshake` is the first readiness or
- * identity exchange after launch; `operation` is a completed analysis request;
- * `cancel` is caller cancellation of admitted work; `cleanup` retains and
- * reports a failed or unproven cleanup; `retry` releases a retained cleanup on
- * a later attempt.
- *
- * Providers that run in-process (no owned process or connection) are tracked
- * for operation and cancellation only. Their descriptor and snapshot cleanup
- * belongs to the resource owners' own tests.
- */
-
 export const LIFECYCLE_STAGES = [
   "launch",
   "handshake",
@@ -30,9 +10,7 @@ export const LIFECYCLE_STAGES = [
 export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
 
 export interface LifecycleRegression {
-  /** Repository-relative test file. */
   readonly path: string;
-  /** Title at the test registration site, before any parameter expansion. */
   readonly title: string;
 }
 
@@ -94,7 +72,6 @@ const typedFailures = (path: string) =>
 
 const HISTORICAL_DECODER =
   "tests/boundary/browser/historicalCaptureDecoder.test.ts";
-/** HAR, qlog, SAZ and mitmproxy captures share one owned decoder child. */
 const historicalCapture = (
   operation: StageCoverage,
 ): ProviderLifecycleCoverage => ({
@@ -1752,7 +1729,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/machoFunctionStartsCli.test.ts",
-        "reads Mach-O function starts identically over CLI and MCP",
+        "reads Mach-O function starts identically over CLI and packaged MCP",
       ),
     ),
     typedFailures("src/native/apple/MachoFunctionStartsProvider.test.ts"),

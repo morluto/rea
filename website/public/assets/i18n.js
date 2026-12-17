@@ -9,8 +9,6 @@ export function t(message, values = {}) {
   );
 }
 
-// A language chosen in the selector, accepted from the offer or declined by
-// dismissing it is the reader's choice; the offer never appears again.
 const LANGUAGE_CHOICE = "rea-language";
 
 function rememberLanguage(code) {
@@ -30,7 +28,6 @@ function followLanguage(link) {
     rememberLanguage(link.dataset.language);
   };
   link.addEventListener("click", choose);
-  // A middle click opens the edition in a new tab without a click event.
   link.addEventListener("auxclick", (event) => {
     if (event.button === 1) choose();
   });
@@ -51,7 +48,6 @@ if (picker !== null) {
   });
 }
 
-// Match an exact locale first, then the same language and requested script.
 function matchLanguage(preference, editions) {
   let locale;
   try {
@@ -68,7 +64,6 @@ function matchLanguage(preference, editions) {
     (edition) => edition.locale.language === locale.language,
   );
   if (locale.language === "zh" && locale.script === undefined) {
-    // With no explicit script, TW, HK and MO imply Traditional.
     const preferredRegion = ["TW", "HK", "MO"].includes(locale.region)
       ? "TW"
       : "CN";
@@ -107,14 +102,12 @@ function offerLanguage(link, current) {
   document.body.append(notice);
 }
 
-// Offer the edition that matches the browser's languages when it differs from
-// this page. Only editions with a complete translation of this page qualify.
 function suggestLanguage() {
   if (picker === null) return;
   try {
     if (localStorage.getItem(LANGUAGE_CHOICE) !== null) return;
   } catch {
-    return; // A choice that cannot be remembered would be offered on every page.
+    return;
   }
   const links = [...picker.querySelectorAll("a[data-language]")];
   const current = links.find(

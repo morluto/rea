@@ -26,7 +26,6 @@ const retained = (evidenceId: string) => ({
   evidence_id: evidenceId,
 });
 
-/** Two archives inspected in one stdio MCP session. */
 const inspectedPair = async (
   prefix: string,
   profile: "compact" = "compact",
@@ -100,7 +99,12 @@ cliTest.for(["compact"] as const)(
       path: bundle,
       evidence_id: right.evidence_id,
     };
+    const sameBundle = {
+      left: { ...rightInBundle, evidence_id: left.evidence_id },
+      right: rightInBundle,
+    };
     for (const input of [
+      sameBundle,
       { left: retained(left.evidence_id), right: retained(right.evidence_id) },
       { left: { kind: "evidence-file", path: leftFile }, right: rightInBundle },
       { left: retained(left.evidence_id), right: rightInBundle },
@@ -108,7 +112,6 @@ cliTest.for(["compact"] as const)(
     ])
       expect((await compare(input)).evidence_id).toBe(inline.evidence_id);
 
-    // A retained summary still resolves to its exact complete parent.
     const summary = await inspect(one, "summary");
     const { parent_evidence_id: parentId } = z
       .object({ parent_evidence_id: z.string() })
@@ -136,8 +139,6 @@ cliTest.for(["compact"] as const)(
       right: rightInBundle,
     };
 
-    // The CLI resolves relative file paths from its working directory and
-    // reaches the same comparison through the shared workflow.
     for (const [input, expectedId] of [
       [
         {
@@ -147,6 +148,7 @@ cliTest.for(["compact"] as const)(
         inline.evidence_id,
       ],
       [{ left, right: rightInBundle }, inline.evidence_id],
+      [sameBundle, inline.evidence_id],
       [fileSummary, viaSummary.evidence_id],
     ] as const) {
       const request = join(root, "request.json");
@@ -159,7 +161,6 @@ cliTest.for(["compact"] as const)(
       expect(parseEvidence(compared.json).evidence_id).toBe(expectedId);
     }
 
-    // A new server must resolve the summary's parent from its own source file.
     await client.close();
     const summaryOnly = join(root, "summary-only.json");
     await writeFile(summaryOnly, JSON.stringify(summary));
@@ -191,7 +192,6 @@ cliTest(
     const { root, one, call, right } = await inspectedPair(
       "rea-artifact-refusals-",
     );
-    // Evidence the CLI produced was never retained by this MCP session.
     const produced = await cli.run({
       arguments: ["inspect-artifact", one, "--json"],
     });
@@ -214,7 +214,11 @@ cliTest(
     const exported = await call("export_evidence_bundle", { path: bundle });
     expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
     const absent = await call("compare_artifacts", {
-      left: retained(right.evidence_id),
+      left: {
+        kind: "evidence-file",
+        path: bundle,
+        evidence_id: right.evidence_id,
+      },
       right: {
         kind: "evidence-file",
         path: bundle,
@@ -228,7 +232,6 @@ cliTest(
       },
     });
 
-    // A one-shot CLI command has no session to resolve a retained reference.
     const request = join(root, "request.json");
     await writeFile(
       request,

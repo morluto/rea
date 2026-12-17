@@ -251,7 +251,6 @@ it("replaces only delimited occurrences", () => {
   expect(replaceDelimited("2026", "2", "9")).toBe("2026");
 });
 
-// Known bug: a rejected match skips its whole length, hiding an overlapping delimited one.
 it("finds a delimited match that overlaps an undelimited one", () => {
   expect(delimitedOffsets("11-1-1", "1-1")).toEqual([3]);
 });
@@ -367,7 +366,6 @@ it("respells a clock in another format, padding its fraction digits to the forma
   expect(respellClock("2026-10-21T17:06:13.710410Z", iso("T", 0, "Z"))).toBe(
     "2026-10-21T17:06:13.710410Z",
   );
-  // An epoch spelling is formatted from the instant.
   expect(
     respellClock("2026-10-21T17:06:13Z", { kind: "epoch", unit: "s" }),
   ).toBe(Date.UTC(2026, 9, 21, 17, 6, 13) / 1000);
@@ -384,7 +382,6 @@ it("respells a clock at another offset with its own fraction digits, across a da
   expect(
     respellClock("2026-10-21T01:00:00.5+01:00", iso("T", 3, "-03:00")),
   ).toBe("2026-10-20T21:00:00.500-03:00");
-  // An epoch value's milliseconds are its fraction digits.
   const epochMs = Date.UTC(2026, 9, 21, 17, 6, 13, 250);
   expect(
     respellClock("1969-12-31T23:59:59.000010000Z", iso(" ", 0, "+00:01")),

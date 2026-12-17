@@ -5,6 +5,7 @@ import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 import {
   bodyProblem,
+  optionalFields,
   storedKinds,
   createdFields,
   renewUuids,
@@ -41,7 +42,6 @@ const callWith = (
   body,
 });
 
-/** Generated values the store would supply, recording which rules asked. */
 const generator = () => {
   const asked: GeneratedRule[] = [];
   const values = {
@@ -541,6 +541,37 @@ it.each<[string, WriteResponse, JsonValue | undefined, JsonValue | undefined]>([
   ).toEqual(ok(expected));
 });
 
+it("keeps optional response order and distinguishes sent blanks from recorded blanks", () => {
+  const result = writtenResponse(
+    answer("entity", ""),
+    { missing: 1, held: null, sent: null, time: "2026-03-04T05:06:07Z" },
+    {
+      id: "8",
+      fields: {
+        held: [],
+        sent: [],
+        time: "2026-03-04T06:06:07+01:00",
+        b: 2,
+        a: 1,
+      },
+      sent: ["sent"],
+      clocks: ["time"],
+    },
+    ["missing", "a", "b"],
+  );
+  expect(result).toEqual(
+    ok({ held: null, sent: [], time: "2026-03-04T05:06:07Z", a: 1, b: 2 }),
+  );
+  if (result.ok)
+    expect(Object.keys(result.value as JsonObject)).toEqual([
+      "held",
+      "sent",
+      "time",
+      "a",
+      "b",
+    ]);
+});
+
 it("spells an identity that is not an integer as a string where a number was recorded", () => {
   expect(
     writtenResponse(
@@ -793,3 +824,45 @@ it.each(["__proto__", "constructor"])(
     }
   },
 );
+
+it("validates a wide generated body in caller order and reports the first unknown field", () => {
+  const accepted = Array.from({ length: 4096 }, (_, i) => "field" + String(i));
+  const sent = Object.fromEntries(
+    accepted.toReversed().map((field) => [field, "ok"]),
+  );
+  const contract = { ...CONTRACT, accepted, required: accepted };
+  expect(bodyProblem(contract, callWith(sent), { entity: {} })).toBeUndefined();
+  expect(
+    bodyProblem(contract, callWith({ ...sent, extra: true, other: true }), {
+      entity: {},
+    }),
+  ).toContain("Member extra ");
+});
+
+it("checks references by input member and applies defaults only to echoes", () => {
+  expect(
+    optionalFields({
+      effect: "create",
+      body: {
+        ...CONTRACT,
+        accepted: ["title", "owner_id", "note", "tags"],
+        defaults: [
+          { member: "owner_id", value: null },
+          { member: "note", value: "" },
+        ],
+      },
+      rules: [
+        {
+          rule: "reference",
+          field: "owner",
+          member: "owner_id",
+          type: "user",
+          fields: [],
+        },
+        { rule: "echo", field: "note" },
+        { rule: "echo", field: "title" },
+        { rule: "echo", field: "tags" },
+      ],
+    }),
+  ).toEqual(["owner", "tags"]);
+});

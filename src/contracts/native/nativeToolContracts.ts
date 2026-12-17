@@ -87,7 +87,6 @@ const native = <
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
-/** Ordered single-line symbols; `swift-demangle` ends each result with LF. */
 export const swiftSymbolsSchema = z.array(
   z
     .string()
@@ -96,7 +95,6 @@ export const swiftSymbolsSchema = z.array(
     .regex(/^[^\x00]*$/u, "Swift symbols cannot contain NUL."),
 );
 
-/** Cross-platform native desktop window observation and scenario contracts. */
 export const NATIVE_UI_TOOL_CONTRACTS = [
   native(
     "observe_native_ui",
@@ -126,11 +124,9 @@ export const NATIVE_UI_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** macOS-only native binary and runtime tool contracts. */
 export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "observe_native_calls",
-    // The owned process can change files, show UI and use the network.
     toolEffects({
       mutatesSession: true,
       writesFilesystem: true,
@@ -198,7 +194,6 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Windows-only read-only runtime process sampling contracts. */
 export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   native(
     "sample_windows_process",
@@ -208,7 +203,6 @@ export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Provider-neutral native operations in public catalog order. */
 export const NATIVE_TOOL_CONTRACTS = [
   ...NATIVE_UI_TOOL_CONTRACTS,
   ...NATIVE_WINDOWS_TOOL_CONTRACTS,

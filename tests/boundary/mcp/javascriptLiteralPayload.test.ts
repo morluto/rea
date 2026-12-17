@@ -12,8 +12,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const boundedLargeLiteralPayloads = (): readonly string[] => {
-  // Preserve the former aggregate payload size while each normalized value
-  // stays within its independent semantic byte budget.
   const values = Array.from({ length: 16 }, (_, index) =>
     `rea_literal_payload_ğ\\"\0${String(index)}_`.padEnd(24, "x").repeat(4096),
   );
