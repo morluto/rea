@@ -112,7 +112,7 @@
 
 - Reuse canonical key ordering across repeated Evidence rows with matching field layouts.
 
-- Name the type of failed GitHub request in release proposal logs.
+- Include the HTTP status and request type in release proposal logs, including failed proposal ref updates.
 
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
 
@@ -126,9 +126,13 @@
 
 - Preserve the complete text and line order of long unclassified YARA-X diagnostics. [#20087](https://github.com/morluto/rea/pull/20087). Thanks @xu91102.
 
+- Preserve empty rows in single-column CSV and TSV exports. [#20511](https://github.com/morluto/rea/pull/20511). Thanks @WoWHellgarve-HolyDeeW and @xu91102, who reported the same bug in [#10296](https://github.com/morluto/rea/pull/10296).
+
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
 
 - Report unreached tail objects in truncated systemd journals and preserve overflow diagnostics for oversized offsets. [#20231](https://github.com/morluto/rea/pull/20231). Thanks @751836594.
+
+- Include PyTorch tensors used as dictionary keys and preserve a tensor's unique value path when it also appears as a key. [#20464](https://github.com/morluto/rea/pull/20464). Thanks @mvanhorn.
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
@@ -139,6 +143,8 @@
 - Preserve CLI exit status 130 for SIGINT and 143 for SIGTERM when reporting cancelled commands, including commands with CSV or TSV output. Thanks @r1shabhsharma05 for the [original exit-status fix](https://github.com/morluto/rea/pull/14028/commits/60b8715a04c57d5fdf92fe1e9887fb09b98d519b).
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
+
+- Keep malformed header lines and their continuations out of the preceding Python wheel metadata field. [#20480](https://github.com/morluto/rea/pull/20480). Thanks @2SinceJuly.
 
 - Verify U-Boot uImage payload CRCs with larger reads and one reusable buffer.
 
@@ -155,6 +161,8 @@
 - Speed up reference-field inference for wide lists and stop when an item lists different fields. [#19889](https://github.com/morluto/rea/pull/19889). Thanks @ShuaixinHuang.
 
 - Reuse exact stream lookups when paging retained qlog contributions, ranges, or final sizes.
+
+- Give Hopper callers recovery steps for unreadable replies and operations cancelled before sending a request. [#4829](https://github.com/morluto/rea/pull/4829). Thanks @prabhuramkarki.
 
 - Avoid repeated view projection lookups when identifying sortable environment array fields. [#20094](https://github.com/morluto/rea/pull/20094). Thanks @xu91102.
 
@@ -258,6 +266,8 @@
 - Reuse line membership for large desktop text checks while preserving the first failing request and incomplete-view results. [#19888](https://github.com/morluto/rea/pull/19888). Thanks @ShuaixinHuang.
 - Check desktop draft guard attribute numbering once per sibling list instead of once per sibling attribute.
 
+- Speed up desktop task drafting by reusing repeated pointer lookups within each draft pass. [#20481](https://github.com/morluto/rea/pull/20481). Thanks @2SinceJuly.
+
 - Cancel queued binary-session calls promptly while a session transition is still in progress. [#19748](https://github.com/morluto/rea/pull/19748). Thanks @ShuaixinHuang01.
 
 - Reduce temporary allocations when decoding binary property lists with large arrays and dictionaries.
@@ -316,7 +326,7 @@
 
 - Speed up MCP suggestions for manifest and occurrence IDs by reusing validated IDs and filtering them as you type.
 
-- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows before parsing records.
+- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations. Capture suggestions skip unrelated workflows and reuse validation results for unchanged records.
 
 - Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
 
@@ -770,6 +780,8 @@
 
 - Reject duplicate or descending GNU property types before deriving ELF hardening facts. [#10208](https://github.com/morluto/rea/pull/10208). Thanks @wunianze666-netizen.
 
+- Report stack protector and Fortify imports correctly on 64-bit s390 and Alpha with eight-byte ELF `DT_HASH` entries. [#20451](https://github.com/morluto/rea/pull/20451). Thanks @mvanhorn.
+
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
 - Skip packaged schema engine setup and validation on fast pull requests that change only test files excluded from the runtime build.
@@ -857,6 +869,7 @@
 
 - Honor the selected CLI output stream for terminal presentation, including agent-only results and formatted errors.
 
+- Advertise `--timings` as an optional CLI global with a default of `false` in command schemas and manifests. [#20432](https://github.com/morluto/rea/pull/20432). Thanks @mvanhorn.
 - Read embedded artifact inventory provenance only when a linked record is unavailable in the supplied sources.
 
 - Load artifact comparison commands only when requested, reducing inventory discovery startup work. [#17915](https://github.com/morluto/rea/pull/17915).
@@ -1193,6 +1206,7 @@
 
 - Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
 
+- List modules in PyInstaller archives built with Python 3.15 using bytecode magic 3666. [#20440](https://github.com/morluto/rea/pull/20440).
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)

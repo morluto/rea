@@ -8,7 +8,11 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
-import { draftGuards, MAX_SIBLINGS_READ } from "./appTaskDraftGuards.js";
+import {
+  draftGuards,
+  rankSiblings,
+  MAX_SIBLINGS_READ,
+} from "./appTaskDraftGuards.js";
 import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
@@ -608,4 +612,62 @@ describe("lineGuards text bound", () => {
       { kind: "lines_present", file: "Documents/note.txt", lines: ["milk"] },
     ]);
   });
+});
+
+it("prefers matching types over nearer siblings in a large XML list", () => {
+  const sheet = (label: string) =>
+    xml(
+      "<doc>" +
+        Array.from(
+          { length: 1001 },
+          (_, i) =>
+            '<item id="item' +
+            i +
+            '" ValueType="' +
+            (i % 2 ? "odd" : "even") +
+            '">' +
+            (i === 500 ? label : "value" + i) +
+            "</item>",
+        ).join("") +
+        "</doc>",
+    );
+  const guards = draftGuards(
+    {
+      file: FILE,
+      ends: { baseline: sheet("Old"), final: sheet("New") },
+      named: () => true,
+      noisy: () => false,
+      chars: 2000,
+    },
+    [
+      {
+        kind: "text_equals",
+        file: FILE,
+        pointer: "/root/children/[name=item][@id=item500]",
+        value: "New",
+      },
+    ],
+  );
+  expect(guards.map(pointerOf)).toEqual([
+    "/root/children/[name=item][@id=item498]",
+    "/root/children/[name=item][@id=item502]",
+  ]);
+});
+
+it("scores each sibling exactly once before ranking by score and proximity", () => {
+  const likes = [1, 2, 4, 5, 6].map((index) => ({
+    index,
+    item: String(index),
+  }));
+  const score = vi.fn((item: unknown) => (item === "6" ? 2 : 1));
+  expect(rankSiblings(likes, 3, score).map((row) => row.index)).toEqual([
+    6, 2, 4, 1, 5,
+  ]);
+  expect(score.mock.calls.map(([item]) => item).sort()).toEqual([
+    "1",
+    "2",
+    "4",
+    "5",
+    "6",
+  ]);
 });

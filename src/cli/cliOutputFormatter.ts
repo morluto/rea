@@ -240,10 +240,12 @@ export function* formatDelimitedOutputParts({
 }: PreparedDelimitedOutput): Generator<string> {
   yield `# rea-delimited-v1 ${JSON.stringify(metadata)}${lineEnding}`;
   yield `${encodedHeaders.join(delimiter)}${lineEnding}`;
-  for (const row of rows)
-    yield `${row
+  for (const row of rows) {
+    const record = row
       .map((value) => encodeDelimitedScalar(value, format))
-      .join(delimiter)}${lineEnding}`;
+      .join(delimiter);
+    yield `${record === "" ? '""' : record}${lineEnding}`;
+  }
 }
 
 const encodeDelimitedScalar = (

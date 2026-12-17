@@ -171,6 +171,15 @@ const providerCandidates = async (
   return ["auto", ...candidates];
 };
 
+const retainedCompletion = <Value>(read: (record: Evidence) => Value) => {
+  const cached = cachedImmutableJsonIndex(read);
+  return (record: Evidence) => cached(record) ?? read(record);
+};
+
+const isValidCapture = retainedCompletion(
+  (record) => parseProcessCaptureEvidence(record).ok,
+);
+
 const evidenceIdCandidates = (
   kind: "evidence" | "capture",
   session: BinarySessionPort | undefined,
@@ -184,7 +193,7 @@ const evidenceIdCandidates = (
     if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
     if (
       record.evidence_id.startsWith(prefix) &&
-      (kind === "evidence" || parseProcessCaptureEvidence(record).ok)
+      (kind === "evidence" || isValidCapture(record))
     )
       matches.push(record.evidence_id);
   }
@@ -223,8 +232,7 @@ const inventoryIdReader = (kind: "manifest" | "occurrence") => {
       throw cause;
     }
   };
-  const cached = cachedImmutableJsonIndex(read);
-  return (evidence: Evidence) => cached(evidence) ?? read(evidence);
+  return retainedCompletion(read);
 };
 
 const inventoryIds = {

@@ -2030,7 +2030,9 @@ fact; it does not mean complete coverage. The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`
-cells are empty; booleans and finite numbers use their ordinary text forms.
+cells are empty. In a single-column export, an empty cell is written as `""`
+so readers do not skip it as a blank line. Booleans and finite numbers use
+their ordinary text forms.
 String cells and headers that begin with spreadsheet formula syntax are refused
 with a structured error; unpaired surrogates in selected cells or headers are
 also refused. JSON retains those values unchanged.

@@ -382,7 +382,9 @@ named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
-collides with another row is treated the same way. A rebuild call whose
+collides with another row is treated the same way. A tensor found only in a
+mapping key also has a `null` pointer. A unique value path stays usable when its
+tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
 `coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
 functions above, for quantized, sparse, nested, meta, subclass and device
