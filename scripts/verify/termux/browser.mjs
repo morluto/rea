@@ -26,7 +26,6 @@ const observe = async (read, matches) => {
   }
 };
 
-// Inspect only this verifier and the child it starts under the Termux app UID.
 const probeProcessOwnership = async () => {
   const token = randomUUID();
   const child = spawn(
@@ -46,9 +45,7 @@ const probeProcessOwnership = async () => {
       resolve(code === 0 ? "exited" : "abnormal-exit"),
     ),
   );
-  child.stdin.on("error", () => {
-    // The direct child may exit before the verifier closes its input.
-  });
+  child.stdin.on("error", () => {});
   let evidence;
   let childExit;
   try {
@@ -122,7 +119,6 @@ const mcpDoctor = await execute(
     return "healthy";
   })
   .catch((cause) => {
-    // Collect the independent Chromium result even when stdio startup fails.
     console.error("MCP doctor failed", cause);
     return "failed";
   });

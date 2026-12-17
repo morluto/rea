@@ -128,7 +128,6 @@ export const bundleRuntime = async (root) => {
   }
 };
 
-/** Keep the dispatcher paths for builds on hosts that cannot run Rolldown. */
 const writeUnbundledRuntime = async (root) => {
   const compiledRoot = resolve(root, "dist");
   await Promise.all(
