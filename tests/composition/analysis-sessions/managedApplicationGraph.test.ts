@@ -1201,7 +1201,6 @@ describe("managed generic method call relations", () => {
         generic_method_token: "0x06000002",
         target_row_resolved: true,
       });
-    // Names deliberately collide: only the metadata row establishes this link.
     expect(members.methods.map(({ name }) => name)).toEqual(["Main", "Main"]);
     const tokens = new Map(
       graph.nodes.map((node) => [

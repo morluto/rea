@@ -105,7 +105,6 @@ export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
     "call_edges",
     rows.call_edges
       .extend({
-        // Full reports normalize historical omission; projected rows must not.
         generic_method_token: rows.call_edges.shape.generic_method_token
           .removeDefault()
           .describe(

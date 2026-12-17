@@ -97,7 +97,6 @@ export interface MemberCore {
   readonly genericArity?: number | null;
   readonly identitySha256?: string | null;
   readonly rowResolved?: boolean;
-  /** Validated MethodSpec base row; the operand token still names the instantiation. */
   readonly genericMethodToken?: string;
 }
 
