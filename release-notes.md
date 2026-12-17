@@ -883,6 +883,7 @@
 * **desktop:** reuse captured handle membership for export diagnostics ([#20000](https://github.com/morluto/rea/issues/20000)) ([c9843f4](https://github.com/morluto/rea/commit/c9843f478d84899e21a96fa605f90f0fb897545b))
 * **desktop:** reuse complete keyless row counts in SQLite drafts ([#20621](https://github.com/morluto/rea/issues/20621)) ([51ab3ed](https://github.com/morluto/rea/commit/51ab3ed1874f64db9d64ea4fb9e33aca2a3727f9))
 * **desktop:** reuse located pointers within one draft pass ([#20481](https://github.com/morluto/rea/issues/20481)) ([519ab39](https://github.com/morluto/rea/commit/519ab39d38b805503d5596ade4cc41158fba5e78))
+* **desktop:** reuse member pairings within one draft pass ([#20666](https://github.com/morluto/rea/issues/20666)) ([05ac8d3](https://github.com/morluto/rea/commit/05ac8d3619fd0307f5174ea1d2e3155af3645c38))
 * **desktop:** reuse numbered attribute checks across renamed members ([#20445](https://github.com/morluto/rea/issues/20445)) ([af0a998](https://github.com/morluto/rea/commit/af0a998358ecd9ad31373c510d53b52220406d0f))
 * **desktop:** reuse selector matches within one pointer cache scope ([#20603](https://github.com/morluto/rea/issues/20603)) ([5ba3456](https://github.com/morluto/rea/commit/5ba345624ff34149435a0125685b0a2af1bc113f))
 * **desktop:** reuse task names during export validation ([#20091](https://github.com/morluto/rea/issues/20091)) ([2647538](https://github.com/morluto/rea/commit/2647538048131ae462bfeeb8415df9a7fab1b8d9))
