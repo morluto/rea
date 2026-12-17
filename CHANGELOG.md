@@ -76,8 +76,6 @@
 
 ### Fixes
 
-- Recover CI run attribution through bounded exact-head lookups when the open pull request scan is incomplete.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -206,6 +204,8 @@
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
+
+- Recover CI run attribution through bounded exact-head lookups when the open pull request scan is incomplete.
 
 - Run Go binary verification on GitHub-hosted Linux ARM64 to reduce runner waits.
 
