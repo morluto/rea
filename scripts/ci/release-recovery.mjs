@@ -26,7 +26,6 @@ const versionSchema = z
   );
 const repositorySchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
-/** Require the original release's successful qualification and npm write. */
 export function selectRecoveryRelease({
   runId,
   repository,
@@ -197,7 +196,6 @@ export async function verifyRecoveryPackage({
     runAttempt,
     packageVersion: version,
     nodeVersion: process.version,
-    // Existing published releases retain their original v1 artifact; never rewrite it.
     allowLegacyManifest: true,
   });
   await verifyPublishedPackageIntegrity(tarball, integrity);

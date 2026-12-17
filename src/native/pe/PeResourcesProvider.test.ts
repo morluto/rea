@@ -47,7 +47,6 @@ describe("PE resource provider budget reporting", () => {
         required_read_bytes: expect.any(Number),
       },
     });
-    // The projected advice must not send the caller to worker write limits.
     expect(projectAnalysisError(error)).toMatchObject({
       retryable: false,
       remediation: { action: expect.stringContaining("max_file_bytes") },

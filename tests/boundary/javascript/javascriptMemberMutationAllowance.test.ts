@@ -8,7 +8,6 @@ import { javaScriptMemberMutationRefusal } from "../../../src/domain/javascript/
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
-/** Four conditional self-selections before one member write (#8294). */
 const SOURCE = [
   "function probe(input, env) { var m; if (env.first) m = env.first.info;",
   ...Array.from(
@@ -31,7 +30,6 @@ const createApplication = async (): Promise<string> => {
   return app;
 };
 
-/** The per-source analysis failure the application graph retains. */
 const sourceFailure = (value: unknown): Record<string, unknown> | undefined => {
   if (value === null || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
@@ -47,7 +45,6 @@ const sourceFailure = (value: unknown): Record<string, unknown> | undefined => {
   return undefined;
 };
 
-/** The static coverage of the one source whose member-mutation phase was refused. */
 const refusedCoverage = (value: unknown): unknown => {
   if (value === null || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
@@ -75,7 +72,6 @@ it("applies the selected member-mutation allowance and reports it on refusal", a
       source: "setting",
     },
     {
-      // The accepted runtime override wins over the launch seed.
       options: {
         environment: { REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES: "16" },
         settings: () => ({
@@ -92,7 +88,6 @@ it("applies the selected member-mutation allowance and reports it on refusal", a
       options,
     );
     if (!refused.ok) throw refused.error;
-    // Structured limit facts, and the recovery the owning formatter gives.
     const owner = javaScriptMemberMutationRefusal(
       "analyze_javascript_application",
       { aliasStates: 8, source },
@@ -113,7 +108,6 @@ it("applies the selected member-mutation allowance and reports it on refusal", a
       },
       remediation: { action: projectAnalysisError(owner).remediation.action },
     });
-    // The refused source keeps its syntax-level facts, marked with the phase.
     expect(refusedCoverage(refused.value), source).toMatchObject({
       path: "main.js",
       parse_status: "partial",

@@ -515,10 +515,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -581,9 +577,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,

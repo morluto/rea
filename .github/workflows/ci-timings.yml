@@ -17,7 +17,7 @@ permissions:
 jobs:
   report:
     name: Collect recent completed workflow attempts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       # Consume only API data and execute batch code from the trusted default branch.

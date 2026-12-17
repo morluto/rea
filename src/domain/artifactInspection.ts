@@ -13,6 +13,7 @@ import {
   artifactMd5PairSchema,
 } from "./artifactIntegrity.js";
 import { z } from "zod";
+import { basename } from "node:path";
 
 import {
   artifactInventoryResultSchema,
@@ -155,9 +156,14 @@ export interface ArtifactInspectionRootImage {
   readonly managed?: boolean | undefined;
 }
 
+export interface ArtifactInspectionRootPath {
+  readonly path: string;
+}
+
 export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
+  rootPath?: ArtifactInspectionRootPath,
 ): ArtifactInspectionResult => {
   const inventoryEvidence = parseInventoryEvidence(inventoryInput);
   const inventory = artifactInventoryResultSchema.parse(
@@ -172,7 +178,7 @@ export const createArtifactInspection = (
     inventoryEvidence.evidence_id,
     rootImage,
   );
-  const nextProbes = probesFor(inventory, rootImage);
+  const nextProbes = probesFor(inventory, rootImage, rootPath);
   const branches = allUnexploredBranches(
     inventory,
     inventoryEvidence.evidence_id,
@@ -366,9 +372,10 @@ const contradictions = (
 const probesFor = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
+  rootPath: ArtifactInspectionRootPath | undefined,
 ): ArtifactInspectionResult["next_probes"] => {
   const probes = uniqueOperations([
-    ...formatProbes(inventory, rootImage),
+    ...formatProbes(inventory, rootImage, rootPath),
     ...(rootImage === undefined ||
     rootImage.format === inventory.manifest.root_format
       ? []
@@ -396,6 +403,7 @@ const uniqueOperations = (
 const formatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
+  rootPath: ArtifactInspectionRootPath | undefined,
 ): ArtifactInspectionResult["next_probes"] => {
   const format = inventory.manifest.root_format;
   if (format === "node-sea")
@@ -478,7 +486,27 @@ const formatProbes = (
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
     return nativeImageProbes({ format, managed: rootImage?.managed });
+  const manifest = cargoManifestProbe(format, rootPath);
+  if (manifest !== undefined) return [manifest];
   return probesForFormat(format);
+};
+
+const CARGO_MANIFEST_FILE_NAME = "cargo.toml";
+
+const cargoManifestProbe = (
+  format: ArtifactInventoryResult["manifest"]["root_format"],
+  rootPath: ArtifactInspectionRootPath | undefined,
+): ArtifactInspectionResult["next_probes"][number] | undefined => {
+  if (format !== "file" && format !== "unknown") return undefined;
+  if (rootPath === undefined) return undefined;
+  if (basename(rootPath.path).toLowerCase() !== CARGO_MANIFEST_FILE_NAME)
+    return undefined;
+  return {
+    operation: "inspect_cargo_manifest",
+    rationale:
+      "Read this Cargo.toml with inspect_cargo_manifest: declarations are inventoried offline and no build, registry or network request runs.",
+    authority: "artifact-bytes",
+  };
 };
 
 const dotnetResourcesProbes = (

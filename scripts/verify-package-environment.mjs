@@ -4,7 +4,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { supportedClients } from "../dist/application/SupportedClients.js";
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 
-/** Create an isolated prefix, fake PATH, client configs, and environment. */
 export async function verifyPackageEnvironment({
   root,
   workspace,

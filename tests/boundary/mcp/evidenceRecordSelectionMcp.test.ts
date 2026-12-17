@@ -153,6 +153,57 @@ it("looks up exact record pages without enumerating inspection records", async (
   }
 });
 
+it("reads only the requested unfiltered record page", async () => {
+  const { client, select, session } = await connect();
+  const snapshot = session.evidenceInspectionRecords();
+  const offset = canonical(LEDGER).findIndex(
+    (record) => record.evidence_id === trace.evidence_id,
+  );
+  const visited: number[] = [];
+  const records = new Proxy(snapshot.records, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key))
+        visited.push(Number(key));
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const inspection = vi
+    .spyOn(session, "evidenceInspectionRecords")
+    .mockReturnValue({ ...snapshot, records });
+  const hasEvidence = vi.spyOn(session, "hasEvidence");
+  try {
+    const { selection } = await select({ filters: {}, offset, limit: 1 });
+    expect(selection).toMatchObject({
+      filters: {},
+      total_retained_records: LEDGER.length,
+      matching_records: LEDGER.length,
+      offset,
+      limit: 1,
+      next_offset: offset + 1 < LEDGER.length ? offset + 1 : null,
+      records: [{ evidence_id: trace.evidence_id }],
+      missing_evidence_links: [unretainedSource.evidence_id],
+    });
+    expect(visited).toEqual([offset]);
+    expect(hasEvidence.mock.calls).toHaveLength(2);
+    expect(hasEvidence).toHaveBeenCalledWith(pseudocode.evidence_id);
+    expect(hasEvidence).toHaveBeenCalledWith(unretainedSource.evidence_id);
+    visited.length = 0;
+    hasEvidence.mockClear();
+    const pastEnd = await select({ offset: Number.MAX_SAFE_INTEGER, limit: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: LEDGER.length,
+      records: [],
+      next_offset: null,
+    });
+    expect(visited).toEqual([]);
+    expect(hasEvidence).not.toHaveBeenCalled();
+  } finally {
+    hasEvidence.mockRestore();
+    inspection.mockRestore();
+    await client.close();
+  }
+});
+
 it("inspects retained pages without constructing an Evidence bundle", async () => {
   const { client, session, reply } = await connect({
     records: [...LEDGER].reverse(),
@@ -173,6 +224,28 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
   expect(unknown.isError).not.toBe(true);
   const canonicalBundle = session.immutableEvidenceBundle();
   expect(canonicalBundle.unknowns).toHaveLength(1);
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    for (const selection of [
+      { filters },
+      { filters, offset: 1 },
+      { filters: { ...filters, operation: "procedure_pseudo_code" } },
+      { filters: { evidence_id: unretainedSource.evidence_id } },
+    ]) {
+      const options = { detail: "summary" as const, ...selection };
+      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      if (!expected.ok) throw expected.error;
+      const result = await reply(options);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        result: expected.value,
+      });
+    }
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
   const snapshot = session.evidenceInspectionRecords();
   expect(snapshot).toBe(session.evidenceInspectionRecords());
   expect(Object.isFrozen(snapshot.records)).toBe(true);
@@ -196,6 +269,19 @@ it("inspects retained pages without constructing an Evidence bundle", async () =
     expect(builder).toHaveBeenCalledOnce();
     expect(session.evidenceInspectionRecords()).toBe(snapshot);
     expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    const updated = await reply({
+      detail: "summary",
+      filters: { evidence_id: trace.evidence_id },
+    });
+    expect(updated.structuredContent).toMatchObject({
+      result: {
+        total_retained_records: canonicalBundle.records.length + 1,
+        unknown_revisions: 1,
+        matching_records: 1,
+        direct_links: 2,
+        missing_direct_links: 0,
+      },
+    });
     expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
     const page = await reply({
       detail: "records",

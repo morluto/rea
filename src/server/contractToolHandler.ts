@@ -320,6 +320,7 @@ export const createDerivedToolHandler =
     session: BinarySessionPort,
     acquire: DerivedAcquisition,
     logger: Logger,
+    view?: ApplicationWorkflow["view"],
   ) =>
   (contract: ToolContract) => {
     const admission = sessionAdmission({ kind: "session", session });
@@ -360,7 +361,14 @@ export const createDerivedToolHandler =
           );
           return outcome.stage === "acquire"
             ? server.delivery.toCallToolResult(outcome, contract)
-            : deliverInvestigationWorkflow(server, session, contract, outcome);
+            : deliverInvestigationWorkflow(
+                server,
+                session,
+                contract,
+                outcome,
+                view?.(input),
+                context.mcpReq.signal,
+              );
         },
       );
   };

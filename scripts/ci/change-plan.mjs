@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { matchesGlob } from "node:path";
 import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
@@ -11,7 +10,6 @@ import {
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
-import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -112,6 +110,12 @@ const DOCS_CHECK_SCRIPTS = [
 const matchesAny = (file, patterns) =>
   patterns.some((pattern) => matchesGlob(file, pattern));
 
+const isTestFile = (file) =>
+  /^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file);
+
+const isTestFileExcludedFromBuild = (file) =>
+  isTestFile(file) && (file.startsWith("tests/") || file.endsWith(".test.ts"));
+
 const TYPED_LINT_FILE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 // Leave space in the Linux runner's environment for JSON-escaped job outputs
 // and the other lane outputs consumed by the required gate.
@@ -177,13 +181,13 @@ const owningLanes = (file, namedOnly = false) =>
 export function planChanges(request, repository) {
   const selected = Object.fromEntries(flags.map((flag) => [flag, false]));
   const reasons = [];
-  const full = (reason) => {
-    if (tier === "full") {
-      for (const flag of flags) selected[flag] = true;
-    } else {
-      selected.code = true;
-      selected.runtime = true;
-    }
+  const selectAll = (reason) => {
+    for (const flag of flags) selected[flag] = true;
+    reasons.push(reason);
+  };
+  const selectRuntime = (reason) => {
+    selected.code = true;
+    selected.runtime = true;
     reasons.push(reason);
   };
   function classifyPackage(base, head) {
@@ -220,12 +224,13 @@ export function planChanges(request, repository) {
       compilerScripts.some(lifecycleChanged);
     // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
-    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
-      lifecycleChanged,
-    );
-    selected.readiness ||= lifecycleChanged("verify:readiness");
+    selected.readiness ||= [
+      "build:fixtures",
+      "verify:fixtures",
+      "verify:readiness",
+    ].some(lifecycleChanged);
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
-      full("Package metadata or dependencies changed");
+      selectRuntime("Package metadata or dependencies changed");
       return;
     }
     selected.code = true;
@@ -284,7 +289,7 @@ export function planChanges(request, repository) {
         : [];
       if (scriptOwners.length && scriptOwners.every((owners) => owners.length))
         for (const owner of scriptOwners.flat()) selected[owner] = true;
-      else full(`Shared or unknown package script: ${script}`);
+      else selectRuntime(`Shared or unknown package script: ${script}`);
     }
   }
 
@@ -305,7 +310,7 @@ export function planChanges(request, repository) {
         : requestedFull
           ? "full"
           : "fast";
-  /** Select the lanes one changed path owns. */
+  /** Select the lanes one changed path owns on the fast tier. */
   const classifyFile = (file, base, head) => {
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
@@ -352,7 +357,7 @@ export function planChanges(request, repository) {
       selected.website ||= matchesAny(file, CI_LANES.website.paths);
       return;
     }
-    if (/^(src|tests)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) {
+    if (isTestFile(file)) {
       selected.code = true;
       for (const [owner, { paths, testInputs }] of Object.entries(CI_LANES))
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
@@ -385,12 +390,10 @@ export function planChanges(request, repository) {
     // it through a `**` directory glob is not. Several naming lanes means the
     // same registration file is listed by many lanes; fast qualification does
     // not fan those out or start the multi-host package matrix.
-    if (tier !== "full" && SHARED_BOUNDARY.test(file)) {
-      selected.code = true;
-      selected.runtime = true;
+    if (SHARED_BOUNDARY.test(file)) {
+      selectRuntime(`Shared boundary on fast tier: ${file}`);
       const owners = owningLanes(file, true);
       if (owners.length === 1) selected[owners[0]] = true;
-      reasons.push(`Shared boundary on fast tier: ${file}`);
       return;
     }
     const owners = owningLanes(file);
@@ -417,18 +420,15 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.readiness = true;
     if (file.startsWith("tests/")) return;
-    if (SHARED_BOUNDARY.test(file)) {
-      full(`Shared boundary: ${file}`);
-    } else if (owners.length) {
+    if (owners.length) {
       if (file.startsWith("src/") || file.startsWith("bridge/"))
         selected.runtime = true;
     } else if (/^(src|bridge)\//.test(file)) {
       // Unowned runtime sources keep the Linux x64 installed-package baseline;
       // full qualification retains every native host.
-      selected.runtime = true;
-      reasons.push(`Unowned runtime source: ${file}`);
+      selectRuntime(`Unowned runtime source: ${file}`);
     } else if (
       file.startsWith(".agents/skills/") ||
       file.startsWith(".cursor-plugin/skills/")
@@ -436,7 +436,7 @@ export function planChanges(request, repository) {
       selected.runtime = true;
       selected.docs = true;
     } else {
-      full(`Unclassified input: ${file}`);
+      selectRuntime(`Unclassified input: ${file}`);
     }
   };
   let files = [];
@@ -451,12 +451,8 @@ export function planChanges(request, repository) {
       "Main push warms shared static and build caches; scheduled fast sweeps verify full suites",
     );
   } else if (tier === "full") {
-    full("Full baseline requested by event or ci:full label");
-  } else if (
-    event === "pull_request" ||
-    event === "push" ||
-    event === "schedule"
-  ) {
+    selectAll("Full baseline requested by event or ci:full label");
+  } else {
     const { head } = request;
     let base;
     if (event === "pull_request") {
@@ -477,13 +473,12 @@ export function planChanges(request, repository) {
           // A scheduled fast sweep advances the verified schedule baseline.
           // Without a proven ancestor, select every canonical lane rather than
           // only code + runtime so changed providers cannot be skipped.
-          for (const flag of flags) selected[flag] = true;
-          reasons.push(
+          selectAll(
             baselineReason ||
               "No valid successful scheduled baseline ancestor; selecting all lanes",
           );
         } else {
-          full(
+          selectRuntime(
             baselineReason ||
               "No valid successful baseline ancestor; selecting all lanes",
           );
@@ -522,8 +517,6 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
-  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -565,8 +558,9 @@ export function planChanges(request, repository) {
       reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
+  const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    event === "pull_request" && tier === "fast" && selected.code
+    fastPullRequest && selected.code
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {
@@ -576,6 +570,13 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    advertisedSchemaChecks:
+      selected.code &&
+      !(
+        fastPullRequest &&
+        files.length > 0 &&
+        files.every(isTestFileExcludedFromBuild)
+      ),
     // Only refine a text match when the snapshot the build will parse covers
     // every changed test. Explicit Apple scopes and broad plans keep the lane.
     confirmAppleTests:
@@ -589,75 +590,3 @@ export function planChanges(request, repository) {
     typedLintFiles,
   };
 }
-
-/** Answer the plan's Git questions from the repository in `cwd`. */
-export const gitRepository = (cwd = process.cwd()) => {
-  const git = (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
-  return {
-    mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
-    // Disable rename detection so both the removed and added paths participate.
-    changedFiles: (base, head) =>
-      git("diff", "--name-only", "--no-renames", "-z", base, head)
-        .split("\0")
-        .filter(Boolean),
-    readFile: (revision, path) => git("show", `${revision}:${path}`),
-    listFiles: (revision, directories) =>
-      git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
-        .split("\0")
-        .filter(Boolean),
-    readFiles: (revision, paths) => {
-      if (!paths.length) return new Map();
-      const maxBuffer = 512 * 1024 * 1024;
-      const objects = new Map();
-      // Resolve small changed-test batches directly at their pinned revision.
-      // Read symbolic refs once and index the tree for large test graph reads.
-      const smallSnapshot =
-        paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
-      if (!smallSnapshot) {
-        const tree = execFileSync("git", ["ls-tree", "-rz", revision], {
-          cwd,
-          encoding: "utf8",
-          maxBuffer,
-        });
-        for (const entry of tree.split("\0")) {
-          // Let Git resolve replacement characters so invalid UTF-8 bytes
-          // cannot alias a requested path when the listing is decoded.
-          if (!entry || entry.includes("\uFFFD")) continue;
-          // Git separates the header from the raw path at the first tab.
-          const tab = entry.indexOf("\t");
-          const [, , oid] = entry.slice(0, tab).split(" ");
-          objects.set(entry.slice(tab + 1), oid);
-        }
-      }
-      const requests = paths.map(
-        (path) => objects.get(path) ?? `${revision}:${path}`,
-      );
-      const output = execFileSync(
-        "git",
-        ["cat-file", "--batch", "--buffer", "-z"],
-        {
-          cwd,
-          input: requests.join("\0") + "\0",
-          maxBuffer,
-        },
-      );
-      const contents = new Map();
-      let offset = 0;
-      for (const path of paths) {
-        const end = output.indexOf(10, offset);
-        const [, type, size] = output.toString("utf8", offset, end).split(" ");
-        if (type !== "blob")
-          throw new Error(`Git could not read ${revision}:${path}`);
-        const start = end + 1;
-        contents.set(
-          path,
-          output.toString("utf8", start, start + Number(size)),
-        );
-        offset = start + Number(size) + 1;
-      }
-      return contents;
-    },
-  };
-};

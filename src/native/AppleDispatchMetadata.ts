@@ -37,6 +37,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
   AnalysisTargetFailureError,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -46,7 +47,10 @@ import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderM
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  pushDispatchCoverage,
+  type DispatchCoverageInput,
+} from "./AppleDispatchCoverage.js";
 import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
@@ -205,12 +209,29 @@ export function* decodeAppleDispatchMetadataSteps(
     },
   ];
   const textAllowance = longStringAllowance(maxRecords);
-  const decodeFacets = (withholdLongStrings: boolean): ObjcSwiftMetadata => {
+  const decodeFacets = (
+    withholdLongStrings: boolean,
+  ): Omit<DispatchCoverageInput, "fixups"> => {
+    // Records that reference one string share its decoded value, or the
+    // failure that rejected it. A malformed string stays malformed and the
+    // remaining allowance only shrinks, so each string is read at most once.
     const strings = new Map<bigint, string>();
+    const refusals = new Map<bigint, unknown>();
     let longCharacters = 0;
     const string = (address: bigint) => {
       const cached = strings.get(address);
       if (cached !== undefined) return cached;
+      if (refusals.has(address)) throw refusals.get(address);
+      try {
+        const value = readString(address);
+        strings.set(address, value);
+        return value;
+      } catch (cause) {
+        refusals.set(address, cause);
+        throw cause;
+      }
+    };
+    const readString = (address: bigint) => {
       const remaining = textAllowance - longCharacters;
       const maximumBytes = withholdLongStrings
         ? LONG_METADATA_STRING_BYTES - 1
@@ -232,7 +253,6 @@ export function* decodeAppleDispatchMetadataSteps(
           throw longStringRefused(address, maxRecords, "decoded");
         longCharacters += value.length;
       }
-      strings.set(address, value);
       return value;
     };
     const result = objcSwiftMetadataSchema.parse({
@@ -292,6 +312,7 @@ export function* decodeAppleDispatchMetadataSteps(
       categoriesExamined,
       objcListScanTruncated,
       objcClassListScanTruncated,
+      classList,
     } = decodeObjcDispatchFacets({
       sections,
       segments,
@@ -373,7 +394,7 @@ export function* decodeAppleDispatchMetadataSteps(
         admit,
       },
     });
-    pushDispatchCoverage({
+    return {
       result,
       failures,
       categoryIssues,
@@ -381,18 +402,29 @@ export function* decodeAppleDispatchMetadataSteps(
       categoriesExamined,
       objcListScanTruncated,
       objcClassListScanTruncated,
+      classList,
       truncated: budget.truncated,
-      fixups,
       declarations,
       vtables: vtables.facts(),
       swift,
-    });
-    return result;
+    };
   };
-  const result = decodeFacets(false);
-  return representedLongCharacters(result, textAllowance) > textAllowance
-    ? decodeFacets(true)
-    : result;
+  const withinAllowance = (value: unknown) =>
+    representedLongCharacters(value, textAllowance) <= textAllowance;
+  // Rows and coverage reasons that copy a long string repeat it in the
+  // serialized result. Coverage joins the rows' names and the failure
+  // messages, so they are counted before it is built, and the result after.
+  // Past the allowance, decode again without long strings, so each record
+  // that needs one fails while the others remain. Fixups are decoded once
+  // for both passes, so withholding cannot shorten them.
+  const decoded = decodeFacets(false);
+  if (withinAllowance(decoded)) {
+    pushDispatchCoverage({ ...decoded, fixups });
+    if (withinAllowance(decoded.result)) return decoded.result;
+  }
+  const withheld = decodeFacets(true);
+  pushDispatchCoverage({ ...withheld, fixups });
+  return withheld.result;
 }
 
 const OPERATION = "inspect_native_dispatch_metadata";
@@ -485,7 +517,7 @@ export const inspectAppleDispatchMetadata = async (
     async ({ handle, initial: before }) => {
       if (before.size > maximumBytes)
         throw inputBudgetExceeded(admission, before.size);
-      if (signal?.aborted) throw cancelled();
+      if (isAborted(signal)) throw cancelled();
       const read = await readBoundedFileBytes(handle, maximumBytes, {
         signal,
         expectedSize: before.size,
@@ -513,7 +545,7 @@ export const inspectAppleDispatchMetadata = async (
   let next = steps.next();
   while (!next.done) {
     await immediate();
-    if (signal?.aborted) throw cancelled();
+    if (isAborted(signal)) throw cancelled();
     next = steps.next();
   }
   const envelope = nativeDispatchMetadataEnvelopeSchema.parse({

@@ -1,7 +1,4 @@
-import {
-  appendToMapList,
-  groupByNonNullKey,
-} from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
   isStandaloneArtifactFormat,
@@ -77,12 +74,7 @@ export const createOccurrence = (
           ? classifyArtifactPath(path)
           : ({ kind: "unknown", format: "unknown" } as const);
   return {
-    occurrence_id: `occ_${digestCanonicalValue(
-      duplicateOrdinal === 0
-        ? { path, kind: entry.kind }
-        : { path, kind: entry.kind, duplicate_ordinal: duplicateOrdinal },
-      "Artifact",
-    )}`,
+    occurrence_id: `scan:${entry.kind}:${String(duplicateOrdinal)}:${path}`,
     artifact_id: null,
     parent_occurrence_id: parent,
     logical_path: path,
@@ -146,25 +138,30 @@ export const materializeDirectoryNodes = (
   occurrences: ArtifactOccurrence[],
   nodes: Map<string, ArtifactNode>,
 ): void => {
-  const directories = occurrences
-    .filter(
-      ({ entry_kind: kind, hash_status }) =>
-        kind === "directory" && hash_status !== "unavailable",
-    )
-    .sort(
-      (left, right) => depth(right.logical_path) - depth(left.logical_path),
-    );
+  const directories: { directory: ArtifactOccurrence; depth: number }[] = [];
   const childrenByParent = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    if (occurrence.parent_occurrence_id === null) continue;
-    appendToMapList(
-      childrenByParent,
-      occurrence.parent_occurrence_id,
-      occurrence,
-    );
+  for (const directory of occurrences) {
+    if (
+      directory.entry_kind !== "directory" ||
+      directory.hash_status === "unavailable"
+    )
+      continue;
+    directories.push({
+      directory,
+      depth: directory.logical_path.split("/").length,
+    });
+    childrenByParent.set(directory.occurrence_id, []);
   }
-  for (const directory of directories) {
-    const children = (childrenByParent.get(directory.occurrence_id) ?? [])
+  if (directories.length === 0) return;
+
+  for (const occurrence of occurrences) {
+    if (occurrence.parent_occurrence_id !== null)
+      childrenByParent.get(occurrence.parent_occurrence_id)?.push(occurrence);
+  }
+  directories.sort((left, right) => right.depth - left.depth);
+  for (const { directory } of directories) {
+    const children = childrenByParent
+      .get(directory.occurrence_id)!
       .map(({ logical_path, artifact_id, entry_kind }) => ({
         name: logical_path.slice(directory.logical_path.length + 1),
         artifact_id,
@@ -285,39 +282,58 @@ export const rekeyOccurrences = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
 ): void => {
-  const replacements = new Map<string, string>();
+  const parentReplacements = new Map<string, string | undefined>();
+  for (const occurrence of occurrences)
+    if (occurrence.parent_occurrence_id !== null)
+      parentReplacements.set(occurrence.parent_occurrence_id, undefined);
+
   const ordinalByPath = new Map<string, number>();
   for (const occurrence of occurrences) {
     const ordinal = ordinalByPath.get(occurrence.logical_path) ?? 0;
     ordinalByPath.set(occurrence.logical_path, ordinal + 1);
-    replacements.set(
-      occurrence.occurrence_id,
-      occurrenceIdForLocation({
-        rootArtifactId,
-        logicalPath: occurrence.logical_path,
-        entryKind: occurrence.entry_kind,
-        ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
-      }),
-    );
+    const finalId = occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath: occurrence.logical_path,
+      entryKind: occurrence.entry_kind,
+      ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
+    });
+    if (parentReplacements.has(occurrence.occurrence_id))
+      parentReplacements.set(occurrence.occurrence_id, finalId);
+    occurrence.occurrence_id = finalId;
   }
-  for (const occurrence of occurrences) {
-    occurrence.occurrence_id =
-      replacements.get(occurrence.occurrence_id) ?? occurrence.occurrence_id;
+  if (parentReplacements.size === 0) return;
+  for (const occurrence of occurrences)
     if (occurrence.parent_occurrence_id !== null)
       occurrence.parent_occurrence_id =
-        replacements.get(occurrence.parent_occurrence_id) ??
+        parentReplacements.get(occurrence.parent_occurrence_id) ??
         occurrence.parent_occurrence_id;
-  }
+};
+
+export const indexNonRootParentArtifacts = (
+  occurrences: readonly ArtifactOccurrence[],
+  rootOccurrenceId?: string,
+): ReadonlyMap<string, string | null> => {
+  const artifacts = new Map<string, string | null>();
+  for (const { parent_occurrence_id } of occurrences)
+    if (
+      parent_occurrence_id !== null &&
+      parent_occurrence_id !== rootOccurrenceId
+    )
+      artifacts.set(parent_occurrence_id, null);
+  if (artifacts.size === 0) return artifacts;
+  for (const { occurrence_id, artifact_id } of occurrences)
+    if (artifacts.has(occurrence_id)) artifacts.set(occurrence_id, artifact_id);
+  return artifacts;
 };
 
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
+  parentArtifacts: ReadonlyMap<string, string | null>,
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  const byId = new Map(occurrences.map((item) => [item.occurrence_id, item]));
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
+  let byPath: ReturnType<typeof indexDestinationOccurrencesByPath> | undefined;
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -331,21 +347,25 @@ export const createArtifactEdges = (
         ? occurrence.logical_path.slice(0, -".map".length)
         : undefined;
     const sourceCandidates =
-      sourcePath === undefined ? [] : (byPath.get(sourcePath) ?? []);
+      sourcePath === undefined
+        ? undefined
+        : (byPath ??= indexDestinationOccurrencesByPath(occurrences)).get(
+            sourcePath,
+          );
     const mappedSource =
-      sourceCandidates.length === 1 &&
+      sourceCandidates?.length === 1 &&
       sourceCandidates[0]?.entry_kind === "file" &&
       sourceCandidates[0].artifact_id !== null
         ? sourceCandidates[0]
         : undefined;
     if (sourcePath !== undefined) {
       const unknownMapping =
-        sourceCandidates.length > 1
+        (sourceCandidates?.length ?? 0) > 1
           ? {
               occurrence: `Source-map target is unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
               coverage: `Source-map relationships are unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
             }
-          : sourceCandidates.length === 1 &&
+          : sourceCandidates?.length === 1 &&
               sourceCandidates[0]?.entry_kind === "file" &&
               mappedSource === undefined
             ? {
@@ -370,7 +390,7 @@ export const createArtifactEdges = (
       continue;
     const parentArtifactId =
       mappedSource?.artifact_id ??
-      byId.get(occurrence.parent_occurrence_id)?.artifact_id ??
+      parentArtifacts.get(occurrence.parent_occurrence_id) ??
       rootArtifactId;
     const semantic = {
       parent_artifact_id: parentArtifactId,
@@ -409,17 +429,17 @@ export interface ArtifactParentResolution {
 
 export const resolveOccurrenceParents = (
   occurrences: readonly ArtifactOccurrence[],
-  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
 ): ArtifactParentResolution => {
+  const parentsByPath = groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) &&
+    (occurrence.entry_kind === "directory" ||
+      expandedContainerIds.has(occurrence.occurrence_id))
+      ? occurrence.logical_path
+      : null,
+  );
   const root: ArtifactParentIndex = { children: new Map() };
-  for (const matches of byPath.values()) {
-    const parents = matches.filter(
-      (occurrence) =>
-        occurrence.entry_kind === "directory" ||
-        expandedContainerIds.has(occurrence.occurrence_id),
-    );
-    if (parents.length === 0) continue;
+  for (const [path, parents] of parentsByPath) {
     if (parents.length > 1)
       for (const parent of parents)
         if (parent.entry_kind === "directory") {
@@ -429,8 +449,6 @@ export const resolveOccurrenceParents = (
             "This directory occurrence cannot be materialized because multiple directory entries share its logical path.",
           );
         }
-    const path = matches[0]?.logical_path;
-    if (path === undefined) continue;
     let branch = root;
     for (const segment of path.split("/")) {
       let child = branch.children.get(segment);
@@ -459,11 +477,11 @@ export const resolveOccurrenceParents = (
       if (child === undefined) break;
       branch = child;
       prefix = prefix.length === 0 ? segment : `${prefix}/${segment}`;
-      const candidates = branch.occurrences ?? [];
-      if (candidates.length === 1) {
+      const candidates = branch.occurrences;
+      if (candidates?.length === 1) {
         parent = candidates[0];
         ambiguousParentPath = undefined;
-      } else if (candidates.length > 1) {
+      } else if (candidates !== undefined && candidates.length > 1) {
         parent = undefined;
         ambiguousParentPath = prefix;
       }
@@ -545,8 +563,8 @@ export const classifyArtifactContent = (
       );
     if (asarHeader.state === "matched")
       role = { kind: "container", format: "asar" };
-    else role = artifactRoleForFormat(path, contentFormat);
-  } else role = artifactRoleForFormat(path, contentFormat);
+    else role = artifactRoleForFormat(path, contentFormat, byPath);
+  } else role = artifactRoleForFormat(path, contentFormat, byPath);
   return {
     ...role,
     contentFormat,
@@ -558,8 +576,8 @@ export const classifyArtifactContent = (
 const artifactRoleForFormat = (
   path: string,
   format: ArtifactOccurrence["artifact_format"],
+  byPath = classifyArtifactPath(path),
 ): ReturnType<typeof classifyArtifactPath> => {
-  const byPath = classifyArtifactPath(path);
   if (format === "file" || format === byPath.format) return byPath;
   if (format === "unknown") return { kind: "unknown", format };
   if (format === "zip")
@@ -603,6 +621,8 @@ export const classifyArtifactHeader = (
     format,
     architecture: null,
   });
+  if (fileSize === 0 && prefix.length === 0 && suffix?.length === 0)
+    return only("file");
   // A refused or incomplete claim stays a file instead of another container.
   // The scan holds a bounded prefix, the trailer and the ISO 9660 descriptor
   // signature, so it cannot locate an ESP flash partition table, and a flash
@@ -691,5 +711,3 @@ const classifyFatArtifact = (
 
 const relationFor = (path: string): ArtifactEdge["relation"] =>
   path.toLowerCase().includes(".framework/") ? "embeds" : "contains";
-
-const depth = (path: string): number => path.split("/").length;

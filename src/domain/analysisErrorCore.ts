@@ -20,11 +20,6 @@ import {
   type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
-/**
- * The selected target at `path` could not be read, for the reason its owner
- * established. The failure's `kind` alone selects the public code, category,
- * retryability and recovery; see {@link TARGET_FAILURE_PROJECTIONS}.
- */
 export class AnalysisTargetFailureError extends AnalysisError {
   readonly _tag = "AnalysisTargetFailureError";
   readonly failure: TargetFailure;
@@ -42,14 +37,8 @@ export class AnalysisTargetFailureError extends AnalysisError {
   }
 }
 
-/** Where an unsupported or unrecognized target's owner located the failure. */
 type TargetFormSite = Pick<TargetFailureFacts, "offset" | "field">;
 
-/**
- * The target at `path` holds `format` in a form outside what `operation`
- * reads. `undecodedContent` says the target holds the content in that form.
- * Name the operations or providers that read it in `options.related`.
- */
 export const unsupportedTarget = (
   operation: string,
   path: string,
@@ -77,7 +66,6 @@ export const unsupportedTarget = (
     options,
   );
 
-/** No reader of `format` claims the target at `path` for `operation`. */
 export const unrecognizedTarget = (
   operation: string,
   path: string,
@@ -92,7 +80,6 @@ export const unrecognizedTarget = (
     options,
   );
 
-/** The failure of `error` when it is a target failure of one of `kinds`. */
 export const targetFailureOfKind = <Kind extends TargetFailureKind>(
   error: unknown,
   ...kinds: readonly Kind[]
@@ -102,7 +89,6 @@ export const targetFailureOfKind = <Kind extends TargetFailureKind>(
     ? (error.failure as TargetFailureOf<Kind>)
     : undefined;
 
-/** An analysis or transport resource failure, distinct from malformed input or unsupported coverage. */
 export const ANALYSIS_RESOURCE_KINDS = [
   "memory",
   "cpu",
@@ -111,20 +97,9 @@ export const ANALYSIS_RESOURCE_KINDS = [
   "capacity",
 ] as const;
 
-/** A measured resource constraint or bounded admission refusal. */
 export class AnalysisResourceConstraintError extends AnalysisError {
   readonly _tag = "AnalysisResourceConstraintError";
-  /**
-   * The one recovery this refusal carries. A fixed allowance and a separate
-   * remediation sentence do not co-occur; retryability belongs to that same
-   * object.
-   */
   readonly recovery: ResourceConstraintRecovery;
-  /**
-   * Whether the refused request reached its peer: false when it was refused
-   * before anything was sent, true when the peer received it and may have
-   * acted on it. Undefined when the producer does not know.
-   */
   readonly requestSent: boolean | undefined;
 
   constructor(
@@ -140,37 +115,23 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     this.requestSent = options?.requestSent;
   }
 
-  /** Projection of `recovery`. Absent when recovery names a fixed allowance. */
   get remediationAction(): string | undefined {
     return this.recovery.remediationAction;
   }
 
-  /**
-   * Projection of `recovery`. The fixed format, decoder, or capture allowance
-   * that refused the request. Worker limits and host resources do not raise
-   * it, so recovery derives from this allowance rather than from `resource`.
-   */
   get fixedAllowance(): FixedAllowance | undefined {
     return this.recovery.fixedAllowance;
   }
 
-  /** Launch-derived host admission facts, preserved through reattribution. */
   get hostCapacity(): HostCapacityAdmission | undefined {
     return this.recovery.hostCapacity;
   }
 
-  /**
-   * Projection of `recovery`. Whether retrying the same request can succeed.
-   * A caller-selected bound is deterministic for the same input, so it is not
-   * retryable even when its resource kind would otherwise be treated as
-   * admission capacity.
-   */
   get retryable(): boolean | undefined {
     return this.recovery.retryable;
   }
 }
 
-/** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,
@@ -187,6 +148,21 @@ export const measuredHeapConstraint = (
       remediationAction,
     },
   );
+
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
 
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
@@ -219,11 +195,6 @@ const resourceConstraintRecoveryFrom = (
   };
 };
 
-/**
- * Re-attribute a resource refusal to another operation. Recovery and the
- * structured setting limit travel with it; a new error that keeps only the
- * sentence drops the setting, source, and effective value.
- */
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
@@ -244,11 +215,6 @@ export const reattributedResourceConstraint = (
     },
   );
 
-/**
- * Refuse at a fixed ceiling that its producer named. The ceiling carries its
- * own value and recovery, so no other limit is reported beside it, and the
- * unchanged request is not retryable.
- */
 export const fixedCeilingConstraint = (
   operation: string,
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
@@ -262,13 +228,6 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
-/**
- * Project an observed file size against the per-call parameter that refused
- * it. The typed `limit` carries the measured need, so the shared adjustable
- * budget formatter derives recovery in the delivering adapter's spelling (the
- * CLI names `--max-file-bytes` and the command). A hand-written sentence here
- * would bypass that and drop the adapter's spelling.
- */
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
@@ -314,11 +273,6 @@ export const parameterFileSizeConstraint = (
   );
 };
 
-/**
- * Refuse while shared host capacity, such as open file descriptors, is
- * occupied. It clears when other work releases it, so the unchanged request
- * is retryable; the producer names how to free it.
- */
 export const occupiedHostCapacityConstraint = (
   operation: string,
   reason: string,
@@ -336,10 +290,6 @@ export const occupiedHostCapacityConstraint = (
     { ...options, retryable: true, measuredExhaustion: true },
   );
 
-/**
- * Refuse at a session setting the caller can change. The structured limit is
- * that setting. A parser limit still goes through `parseLimitConstraint`.
- */
 export const sessionSettingConstraint = (
   operation: string,
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
@@ -359,7 +309,6 @@ export const sessionSettingConstraint = (
     { ...options, retryable: false },
   );
 
-/** Carry one refusal's recovery to an error re-attributed or redacted elsewhere. */
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,
@@ -417,11 +366,6 @@ export const resourceConstraintRecovery = (
   };
 };
 
-/**
- * Producer-specific recovery, a fixed allowance, or a launch-derived host admission.
- * `measuredExhaustion` declares an observed runtime exhaustion or occupied
- * admission rather than a refusal, so recovery follows the resource kind.
- */
 export type ResourceConstraintRecovery =
   | {
       readonly remediationAction?: string;
@@ -445,26 +389,22 @@ export type ResourceConstraintRecovery =
       readonly retryable?: false;
     };
 
-/** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
-/**
- * How an input refusal relates to the advertised input contract.
- *
- * A contract violation (missing, unknown, mistyped or malformed arguments)
- * may leave recovery to the shared schema guidance. A refusal whose arguments
- * conform cannot be corrected by re-reading the schema, so its producer must
- * name the outcome and the next step; an ambiguous selection's refusal names
- * its own recovery.
- */
 export type AnalysisInputErrorOptions = AnalysisErrorOptions &
   (
     | {
         readonly conformsToInputContract?: false;
         readonly userMessage?: string;
-        /** Refusal-specific correction beside the input-contract advice. */
         readonly remediationAction?: string;
         readonly ambiguousSelector?: never;
       }
@@ -489,19 +429,11 @@ export type AnalysisInputErrorOptions = AnalysisErrorOptions &
       }
   );
 
-/** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
   readonly _tag = "AnalysisInputError";
   override readonly userMessage: string | undefined;
-  /** Refusal-specific correction, when the generic input-contract advice cannot fix it. */
   readonly remediationAction: string | undefined;
-  /**
-   * The refused values satisfy the advertised input contract; the selected
-   * target lacks the requested fact for them. Re-reading the schema cannot
-   * correct such a refusal, so it carries no input-contract recovery.
-   */
   readonly conformsToInputContract: boolean;
-  /** A schema-valid selector that matched several candidates. */
   readonly ambiguousSelector: AmbiguousSelector | undefined;
 
   constructor(
@@ -513,14 +445,12 @@ export class AnalysisInputError extends AnalysisError {
     this.userMessage = options?.userMessage;
     this.remediationAction = options?.remediationAction;
     this.ambiguousSelector = options?.ambiguousSelector;
-    // An ambiguous selection conforms to the schema; the contract is not at fault.
     this.conformsToInputContract =
       options?.conformsToInputContract ??
       options?.ambiguousSelector !== undefined;
   }
 }
 
-/** Secret-safe correction metadata for one rejected caller argument. */
 export interface AnalysisInputIssue {
   readonly path: readonly (string | number)[];
   readonly reason:
@@ -530,24 +460,19 @@ export interface AnalysisInputIssue {
     | "out_of_range"
     | "invalid_value"
     | "invalid_format";
-  /** Schema-authored correction guidance for cross-field or custom checks. */
   readonly message?: string;
   readonly expected?: JsonValue;
-  /** Producer-examined facts about the refused value, such as its location and shape. */
   readonly observed?: JsonValue;
   readonly minimum?: number;
   readonly maximum?: number;
 }
 
-/** Refusal-specific context a producer projects with an output failure. */
 export interface AnalysisOutputErrorOptions extends AnalysisErrorOptions {
-  /** Caller-facing explanation for a deterministic, diagnosable refusal. */
   readonly userMessage?: string;
   readonly remediationAction?: string;
   readonly cleanupOnly?: boolean;
 }
 
-/** Provider output failed provider-neutral application parsing. */
 export class AnalysisOutputError extends AnalysisError {
   readonly _tag = "AnalysisOutputError";
   override readonly userMessage: string | undefined;
@@ -564,33 +489,29 @@ export class AnalysisOutputError extends AnalysisError {
     this.remediationAction = options?.remediationAction;
     this.cleanupOnly = options?.cleanupOnly ?? false;
   }
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation:
+        this.remediationAction ??
+        this.userMessage ??
+        REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
-/** Selected provider cannot execute a declared analysis operation. */
 export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly _tag = "AnalysisCapabilityUnavailableError";
   override readonly userMessage: string | undefined;
   readonly remediationAction: string | undefined;
-  /** General recovery used only when a consumer has no more specific action. */
   readonly fallbackRemediationAction: string | undefined;
   readonly siblingOperations: readonly string[] | undefined;
   readonly siblingReasons: Readonly<Record<string, string>> | undefined;
-  /**
-   * Whether the capability can become available: `same_call` when the
-   * condition may clear by itself, `change_first` when the caller must act
-   * first (such as settling a debugger inferior), `never` when the provider
-   * does not support the operation. Incomplete cleanup is applied once, by
-   * the projection.
-   */
   readonly retry: "same_call" | "change_first" | "never";
-  /** The unchanged request may succeed once the condition clears. */
   get retryable(): boolean {
     return this.retry === "same_call" && !this.cleanupIncomplete;
   }
-  /**
-   * Operations the caller can run now that observe part of what this one
-   * would answer; the remediation states what they do not establish.
-   */
   readonly alternatives: readonly string[];
 
   constructor(
@@ -621,11 +542,6 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   }
 }
 
-/**
- * Cancellation, by the caller or by REA closing the work's owner, won before
- * provider-neutral work completed. Build it with `cancelledBy`, which requires
- * the reason; `cause` holds that reason.
- */
 export class AnalysisCancelledError extends AnalysisError {
   readonly _tag = "AnalysisCancelledError";
   override readonly userMessage: string | undefined;
@@ -639,27 +555,19 @@ export class AnalysisCancelledError extends AnalysisError {
     super(`Analysis operation was cancelled: ${operation}`, options);
     this.userMessage = options?.userMessage;
   }
+
+  override ownPresentation() {
+    return {
+      ...ANALYSIS_CANCELLED_CLASSIFICATION,
+      remediation: this.userMessage ?? "Start the analysis again when ready.",
+    };
+  }
 }
 
-/** Why REA ended work on its own authority when no caller abort exists. */
 export type OwnerCancellationKind =
-  /** The provider, session, or service owning the work was closed or disposed. */
   | "owner-closed"
-  /**
-   * The owner of a shared provider startup closed it. Startup consumers compare
-   * a startup signal's reason with this one to tell owner closure from a
-   * caller's cancellation, so only that startup's owner may abort with it.
-   */
   | "startup-owner-closed"
-  /**
-   * A bound REA set on its own work elapsed. The owner that set it reports the
-   * timeout; this reason only ends the bounded wait or request.
-   */
   | "deadline-elapsed"
-  /**
-   * REA stopped work whose result nobody will consume: its wait settled, its
-   * consumer closed, the last waiter left, or a sibling already failed.
-   */
   | "no-longer-needed";
 
 const OWNER_CANCELLATION_MESSAGES: Readonly<
@@ -672,43 +580,27 @@ const OWNER_CANCELLATION_MESSAGES: Readonly<
   "no-longer-needed": "REA stopped work whose result is no longer needed",
 };
 
-/**
- * A cancellation REA initiated itself, such as a provider closing. It stands
- * in for a caller abort reason, so it is never mistaken for one.
- */
 export class OwnerCancellation extends Error {
   override readonly name = "OwnerCancellation";
   private constructor(readonly kind: OwnerCancellationKind) {
     super(OWNER_CANCELLATION_MESSAGES[kind]);
   }
 
-  /**
-   * One shared reason per kind, so repeated owner cancellations compare equal
-   * the way repeated observations of one caller abort do.
-   */
   static readonly ownerClosed = new OwnerCancellation("owner-closed");
 
-  /** Reserved for the owner of a `SharedStartupAttempt`; see its kind. */
   static readonly startupOwnerClosed = new OwnerCancellation(
     "startup-owner-closed",
   );
 
-  /** An internal bound elapsed; see its kind. */
   static readonly deadlineElapsed = new OwnerCancellation("deadline-elapsed");
 
-  /** Work nobody will consume was stopped; see its kind. */
   static readonly noLongerNeeded = new OwnerCancellation("no-longer-needed");
 }
 
-/** How the caller ended work, as the CLI, MCP or HTTP adapter observed it. */
 export type CallerAbortKind =
-  /** The CLI or direct-analysis process received SIGINT. */
   | "interrupt"
-  /** The CLI or direct-analysis process received SIGTERM. */
   | "terminate"
-  /** The MCP client sent `notifications/cancelled` for the request. */
   | "request-cancelled"
-  /** The MCP or HTTP client left before its request settled. */
   | "client-disconnected";
 
 const CALLER_ABORT_MESSAGES: Readonly<Record<CallerAbortKind, string>> = {
@@ -718,67 +610,44 @@ const CALLER_ABORT_MESSAGES: Readonly<Record<CallerAbortKind, string>> = {
   "client-disconnected": "The client disconnected before this request settled",
 };
 
-/**
- * The abort reason an adapter gives when its caller ends work. It is the
- * platform's `AbortError` shape, so consumers that recognize a platform abort
- * keep recognizing it, and it records which adapter observed the abort and any
- * reason the client supplied. Like any caller reason it is opaque: its kind
- * never establishes failure origin or cleanup authority.
- */
 export class CallerAbort extends DOMException {
   constructor(
     readonly kind: CallerAbortKind,
-    /** The client's own stated reason, such as an MCP cancellation's `reason`. */
     readonly clientReason?: unknown,
   ) {
     super(CALLER_ABORT_MESSAGES[kind], "AbortError");
   }
 
-  /** The reason for a process signal delivered to a one-shot command. */
   static forProcessSignal(signal: "SIGINT" | "SIGTERM"): CallerAbort {
     return new CallerAbort(signal === "SIGINT" ? "interrupt" : "terminate");
   }
 }
 
-/** A caller abort reason recovered from an earlier observation of that abort. */
 export interface CarriedCancellationReason {
   readonly carried: unknown;
 }
 
-/** Mark a reason already observed from the caller's abort, such as an inner failure's recorded reason. */
 export const carriedReason = (reason: unknown): CarriedCancellationReason => ({
   carried: reason,
 });
 
-/**
- * Where a cancellation's reason comes from:
- * - an aborted signal, whose `reason` is the caller's (or parent operation's) reason;
- * - an earlier `AnalysisCancelledError`, whose reason is carried unchanged;
- * - a reason carried from another earlier observation;
- * - an owner cancellation that REA initiated itself.
- */
 export type CancellationReason =
   | AbortSignal
   | AnalysisCancelledError
   | CarriedCancellationReason
   | OwnerCancellation;
 
-/** A signal observed aborted, so its `reason` is the cancellation's reason. */
 export type AbortedSignal = AbortSignal & { readonly aborted: true };
 
-/** Whether an optional signal has aborted; narrows it to pass to `cancelledBy`. */
 export const isAborted = (
   signal: AbortSignal | undefined,
 ): signal is AbortedSignal => signal?.aborted === true;
 
-/** Options for a cancellation; its cause is always the required reason. */
 export type CancelledOptions = Omit<AnalysisErrorOptions, "cause"> & {
   readonly cause?: never;
   readonly userMessage?: string;
 };
 
-// Signals are matched structurally last: callers and tests may pass an
-// AbortSignal implementation from another realm or a signal-shaped fake.
 const cancellationCause = (reason: CancellationReason): unknown => {
   if (reason instanceof AnalysisCancelledError) return reason.cause;
   if (reason instanceof OwnerCancellation) return reason;
@@ -786,7 +655,6 @@ const cancellationCause = (reason: CancellationReason): unknown => {
   return reason.reason;
 };
 
-/** The one constructor for a cancellation: its reason is required. */
 export const cancelledBy = (
   operation: string,
   reason: CancellationReason,
@@ -797,21 +665,13 @@ export const cancelledBy = (
     cause: cancellationCause(reason),
   });
 
-/**
- * A provider's recovery for its elapsed deadline: which deadline elapsed, the
- * setting or action that changes it, the accepted setting, and the facts that
- * explain it.
- */
 export interface AnalysisTimeoutRecovery {
-  /** Provider-specific explanation of which deadline elapsed. */
   readonly userMessage?: string;
-  /** Provider-specific setting or action that changes that deadline. */
   readonly remediationAction?: string;
   readonly limit?: AnalysisErrorOptions["limit"];
   readonly diagnostics?: AnalysisErrorOptions["diagnostics"];
 }
 
-/** Provider-neutral operation exceeded its declared execution deadline. */
 export class AnalysisTimeoutError extends AnalysisError {
   readonly _tag = "AnalysisTimeoutError";
   override readonly userMessage: string | undefined;
@@ -831,7 +691,6 @@ export class AnalysisTimeoutError extends AnalysisError {
   }
 }
 
-/** Host filesystem permissions denied the selected read; this is not malformed caller input. */
 export class AnalysisAccessDeniedError extends AnalysisError {
   readonly _tag = "AnalysisAccessDeniedError";
   constructor(
@@ -847,10 +706,8 @@ export class AnalysisAccessDeniedError extends AnalysisError {
   }
 }
 
-/** Selected artifact acquisition observed a change, so no stable identity can be reported. */
 export class AnalysisArtifactChangedError extends AnalysisError {
   readonly _tag = "AnalysisArtifactChangedError";
-  /** The consistency check the producing reader named, when it named one. */
   readonly integrityCheck: ArtifactIntegrityCheck | undefined;
   constructor(
     readonly operation: string,

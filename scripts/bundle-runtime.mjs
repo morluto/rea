@@ -3,15 +3,8 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/**
- * Reduce filesystem resolution during CLI and MCP startup. Keep dependencies
- * external and original compiled worker entrypoints. Dynamic imports can split
- * into lazy chunks unless the same module is also statically reachable.
- */
 export const bundleRuntime = async (root) => {
   const compiledRoot = resolve(root, "dist");
-  // CLI, MCP, workers and updater fixtures share one release-identity owner.
-  // The recorded CLI command registrars stay one replaceable build fact too.
   const recordedModules = new Set(
     ["generatedPackageMetadata.js", "recordedCliCommandRegistrations.js"].map(
       (name) => join(compiledRoot, name),
@@ -44,7 +37,7 @@ export const bundleRuntime = async (root) => {
         ]),
       ),
       platform: "node",
-      treeshake: false,
+      treeshake: directory === "mcp",
       external: (source) =>
         isMetadataModule(source) ||
         (!source.startsWith(".") && !isAbsolute(source)),
@@ -61,8 +54,6 @@ export const bundleRuntime = async (root) => {
               sourcePath.startsWith(`..${sep}`)
             )
               throw new Error(`Runtime bundle input is outside dist: ${id}`);
-            // Each output directory is directly under dist. Preserve the original
-            // module URL, including URL escaping, for bridges and createRequire.
             const moduleUrl = `new URL(${JSON.stringify(`../${sourcePath.split(sep).map(encodeURIComponent).join("/")}`)}, import.meta.url).href`;
             const edits = [];
             const visit = (node) => {
@@ -81,7 +72,6 @@ export const bundleRuntime = async (root) => {
                 node.arguments[0].type === "StringLiteral" &&
                 Object.hasOwn(imports, node.arguments[0].value)
               )
-                // Package imports resolve in the same package scope after bundling.
                 return;
               if (
                 node.type === "MemberExpression" &&
@@ -120,7 +110,6 @@ export const bundleRuntime = async (root) => {
           directory === "mcp"
             ? "[name]-[hash].js"
             : (chunk) => {
-                // Keep lazy facades distinguishable when source basenames repeat.
                 if (typeof chunk.facadeModuleId !== "string")
                   return "[name]-[hash].js";
                 const path = relative(compiledRoot, chunk.facadeModuleId);
