@@ -67,6 +67,5 @@ it("retains nothing when the maximum is not a usable count", () => {
       omitted: 2,
     });
   }
-  // An infinite maximum still retains everything.
   expect(boundedList([1, 2], Infinity)).toEqual({ items: [1, 2], omitted: 0 });
 });
