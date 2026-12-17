@@ -416,13 +416,6 @@ const declarationsByKind: {
   ),
   "squashfs-image":
     "Its superblock facts and counts come from the image's own bytes, which content comparison covers.",
-  /**
-   * How the image declares a member, independent of where its blocks sit.
-   * Basic and extended inode layouts (1-7 and 8-14) are storage choices, so
-   * only the basic type is compared; the raw type stays in the metadata. A
-   * path stored with non-UTF-8 bytes also compares by those bytes, so its
-   * Latin-1 display spelling never equals the same characters stored as UTF-8.
-   */
   "squashfs-entry": {
     declaration: (metadata) => ({
       basic_inode_type: squashfsBasicInodeType(metadata.inode_type),

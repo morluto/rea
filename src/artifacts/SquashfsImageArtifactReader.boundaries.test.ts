@@ -42,7 +42,6 @@ const read = async (bytes: Buffer, expandedBytes?: number) => {
   }
 };
 
-/** Metadata stays uncompressed so records can be patched in place. */
 const plain = (...children: SquashfsFixtureNode[]): Buffer =>
   buildSquashfsImage(children, { uncompressedMetadata: true });
 
@@ -52,7 +51,6 @@ const file = (name: string): SquashfsFixtureNode => ({
   data: Buffer.from(`${name} bytes`),
 });
 
-/** Root listing entry `index` of one-letter names: 12-byte header, 9 per entry. */
 const rootEntry = (bytes: Buffer, index: number): number =>
   squashfsPlainLayout(bytes).directoryData + 12 + 9 * index;
 
@@ -75,7 +73,6 @@ describe("SquashFS image boundaries", () => {
   });
 
   it("refuses a directory cycle", async () => {
-    // Root is inode 1, d is 2 and x is 3; point x back at the root.
     const bytes = plain({
       kind: "directory",
       name: "d",
@@ -109,7 +106,6 @@ describe("SquashFS image boundaries", () => {
   });
 
   describe("a second name that reuses an inode number", () => {
-    // a and b are files 2 and 3; a's inode record is at offset 0, b's at 32.
     const reuse = (offset: number, type: number): Buffer => {
       const bytes = plain(file("a"), file("b"));
       const entry = rootEntry(bytes, 1);
@@ -243,7 +239,6 @@ describe("SquashFS image boundaries", () => {
 
 describe("SquashFS image expansion budget", () => {
   it("refuses declared file sizes beyond the budget before any entry", async () => {
-    // Three all-zero blocks are stored sparse: no data bytes, 12 KiB declared.
     const entries: ArtifactEntry[] = [];
     const reader = new SquashfsImageArtifactReader(
       await createTestTempFile(
@@ -293,7 +288,6 @@ describe("SquashFS image expansion budget", () => {
       shared,
       { kind: "hardlink", name: "b", file: shared },
     ]);
-    // The two names declare 16 KiB together; 8 KiB admits only one of them.
     await expect(read(bytes, 8192)).rejects.toMatchObject({
       reason: "limit",
       readerLimit: {
@@ -311,7 +305,6 @@ describe("SquashFS image expansion budget", () => {
       name: "a",
       data: Buffer.alloc(4000, 65),
     });
-    // Basic file inode: common header, then start/fragment/offset/file_size.
     bytes.writeUInt32LE(1, squashfsPlainLayout(bytes).inodeData + 16 + 12);
     await expect(read(bytes, 3999)).rejects.toMatchObject({
       reason: "limit",
@@ -342,9 +335,7 @@ describe("SquashFS image expansion budget", () => {
       data: Buffer.alloc(4000, 65),
     };
     const bytes = plain(shared, { kind: "hardlink", name: "b", file: shared });
-    // Extended file inode: common header, start block, then file size.
     bytes.writeBigUInt64LE(1n, squashfsPlainLayout(bytes).inodeData + 24);
-    // Two declared bytes plus 3,999 unreferenced physical bytes.
     await expect(read(bytes, 4000)).rejects.toMatchObject({
       reason: "limit",
       readerLimit: {
@@ -368,8 +359,6 @@ describe("SquashFS image expansion budget", () => {
         { kind: "file", name: "a", data: Buffer.alloc(2000, 65) },
         { kind: "file", name: "b", data: Buffer.alloc(2000, 66) },
       );
-      // The second basic inode follows the first 32-byte inode. Change its
-      // tail offset to cover identical, partially overlapping and disjoint ranges.
       bytes.writeUInt32LE(
         offset,
         squashfsPlainLayout(bytes).inodeData + 32 + 24,
@@ -475,9 +464,6 @@ describe("SquashFS image expansion budget", () => {
   );
 
   it("charges a shared fragment block decoded again against the budget", async () => {
-    // 18 fragment blocks of four 1000-byte tails each: more than the reader
-    // keeps decoded, so visiting one file per block twice decodes every block
-    // a second time.
     const files: SquashfsFixtureNode[] = Array.from(
       { length: 72 },
       (_, index) => ({
@@ -511,7 +497,6 @@ describe("SquashFS image expansion budget", () => {
         await reader.close();
       }
     };
-    // In image order each block decodes once, then serves its other tails.
     await openAll((entries) => [...entries, ...entries.slice(0, 4)]);
     const strided = (entries: ArtifactEntry[]) =>
       [0, 1].flatMap((round) =>
@@ -530,7 +515,6 @@ describe("SquashFS image expansion budget", () => {
 it.for([{ action: "close" as const }, { action: "abort" as const }])(
   "retires a paused file read on $action",
   async ({ action }) => {
-    // Several blocks of varied bytes, more than the stream buffers hold.
     const data = Buffer.alloc(512 * 1024);
     for (let index = 0; index < data.length; index += 1)
       data[index] = (index * 7919) % 251;

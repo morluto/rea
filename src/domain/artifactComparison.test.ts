@@ -1170,7 +1170,6 @@ it("compares a squashfs name stored as non-UTF-8 bytes by those bytes", () => {
     sparse_block_count: 0,
     fragment_tail_bytes: 4,
   };
-  // Byte ff shown as Latin-1 and UTF-8 c3bf share the display spelling "ÿ".
   expect(
     compareArtifacts(
       declared({ ...squashfsFile, stored_path_hex: "ff" }),

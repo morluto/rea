@@ -4,13 +4,6 @@ import { rejectMalformedBinary as rejectLz4 } from "../binaryContainer.js";
 
 const YIELD_EVERY_DECODED_BYTES = 4 * 1024 * 1024;
 
-/**
- * Decode a raw LZ4 block (not an LZ4 frame) into at most `capacity` bytes and
- * return the decoded bytes, which may be fewer. `assertActive` runs before
- * every sequence so a caller can cancel by throwing; decoding yields to the
- * event loop every 4 MiB of output. Throws `BinaryFormatFailure` for a block
- * that is malformed or does not fit `capacity`.
- */
 export const decodeLz4BlockWithin = async (
   input: Buffer,
   capacity: number,
@@ -59,7 +52,6 @@ export const decodeLz4BlockWithin = async (
     const match = length(token & 15, capacity - write - 4) + 4;
     let copied = Math.min(distance, match);
     output.copy(output, write, write - distance, write - distance + copied);
-    // Grow the already decoded pattern; Buffer.copy alone has memmove rather than LZ4 overlap semantics.
     while (copied < match) {
       const count = Math.min(copied, match - copied);
       output.copy(output, write + copied, write, write + count);
@@ -68,6 +60,5 @@ export const decodeLz4BlockWithin = async (
     write += match;
   }
   assertActive?.();
-  // Copy a short result so a retained block does not pin the whole capacity.
   return write === capacity ? output : Buffer.from(output.subarray(0, write));
 };

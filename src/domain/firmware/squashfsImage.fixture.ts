@@ -2,13 +2,6 @@ import { constants, deflateSync, zstdCompressSync } from "node:zlib";
 
 import type { SquashfsStoredCompressor } from "./squashfsCompression.js";
 
-/**
- * Builds SquashFS 4.0 little-endian images in the layout `mksquashfs` writes:
- * superblock, data and fragment blocks, inode table, directory table,
- * fragment table and id table. Directories are written children first, so
- * the root inode comes last.
- */
-
 const METADATA_SIZE = 8192;
 const INVALID = 0xffff_ffff_ffff_ffffn;
 const NO_FRAGMENT = 0xffff_ffff;
@@ -31,7 +24,6 @@ export type SquashfsFixtureNode =
       readonly minor: number;
     }
   | { readonly kind: "fifo" | "socket"; readonly name: string }
-  /** A second name for a file node that appears elsewhere in the tree. */
   | {
       readonly kind: "hardlink";
       readonly name: string;
@@ -47,26 +39,21 @@ export interface SquashfsFixtureDirectory {
 
 export interface SquashfsFixtureFile {
   readonly kind: "file";
-  /** Stored name bytes; a string is written as UTF-8. */
   readonly name: string | Buffer;
   readonly data: Buffer;
   readonly mode?: number;
-  /** Store the tail in a fragment block. Defaults to true. */
   readonly fragment?: boolean;
-  /** Write the extended inode layout. Hard-linked files always use it. */
   readonly extended?: boolean;
 }
 
 export interface SquashfsFixtureOptions {
   readonly compressor?: SquashfsStoredCompressor;
   readonly blockSize?: number;
-  /** Store all-zero data blocks as sparse holes. Defaults to true. */
   readonly sparse?: boolean;
   readonly mkfsTime?: number;
   readonly mtime?: number;
   readonly uid?: number;
   readonly gid?: number;
-  /** Store metadata blocks uncompressed so tests can patch them in place. */
   readonly uncompressedMetadata?: boolean;
 }
 
@@ -86,7 +73,6 @@ const compress = (
   }
 };
 
-/** A greedy LZ4 block encoder whose last sequence is literals only. */
 export const encodeLz4Block = (src: Buffer): Buffer => {
   if (src.length === 0) return Buffer.alloc(0);
   const out: number[] = [];
@@ -141,10 +127,8 @@ export const encodeLz4Block = (src: Buffer): Buffer => {
 const nameBytes = (name: string | Buffer): Buffer =>
   typeof name === "string" ? Buffer.from(name, "utf8") : name;
 
-/** Metadata stream: 8 KiB blocks, each behind a 16-bit size header. */
 class MetadataWriter {
   readonly #blocks: Buffer[] = [];
-  /** Stream offset of each block's size header. */
   readonly #starts: number[] = [];
   #written = 0;
   #pending: Buffer[] = [];
@@ -155,7 +139,6 @@ class MetadataWriter {
     readonly uncompressed = false,
   ) {}
 
-  /** (stored offset of the current block) << 16 | offset inside it. */
   get reference(): { readonly block: number; readonly offset: number } {
     return { block: this.#written, offset: this.#pendingBytes };
   }
@@ -171,7 +154,6 @@ class MetadataWriter {
     }
   }
 
-  /** Block start offsets relative to the stream, after the final flush. */
   finish(): { readonly bytes: Buffer; readonly starts: readonly number[] } {
     if (this.#pendingBytes > 0) this.#flush();
     return { bytes: Buffer.concat(this.#blocks), starts: [...this.#starts] };
@@ -210,7 +192,6 @@ interface FileData {
   readonly sparseBytes: number;
 }
 
-/** Build one image whose root directory holds `children`. */
 export const buildSquashfsImage = (
   children: readonly SquashfsFixtureNode[],
   options: SquashfsFixtureOptions = {},
@@ -224,7 +205,6 @@ export const buildSquashfsImage = (
   const uidIndex = 0;
   const gidIndex = ids.indexOf(options.gid ?? 0);
 
-  // Data area: every file's blocks, then fragment blocks as they fill.
   const data: Buffer[] = [Buffer.alloc(96)];
   let position = 96;
   const fragments: { start: number; word: number }[] = [];
@@ -432,8 +412,6 @@ export const buildSquashfsImage = (
     const sorted = [...node.children].sort((left, right) =>
       Buffer.compare(nameBytes(left.name), nameBytes(right.name)),
     );
-    // Subdirectories need this directory's number as their parent, so it is
-    // reserved before them; mksquashfs numbers the same way.
     inodeCount += 1;
     const self = inodeCount;
     const rows = sorted.map((child) => ({
@@ -560,7 +538,6 @@ export const buildSquashfsImage = (
   image.writeUInt32LE(fragments.length, 16);
   image.writeUInt16LE(COMPRESSOR_IDS[compressor], 20);
   image.writeUInt16LE(Math.log2(blockSize), 22);
-  // no-xattrs
   image.writeUInt16LE(1 << 9, 24);
   image.writeUInt16LE(ids.length, 26);
   image.writeUInt16LE(4, 28);
@@ -579,10 +556,6 @@ export const buildSquashfsImage = (
   return image;
 };
 
-/**
- * Where an image built with `uncompressedMetadata` keeps its records, for
- * patching. Small images hold each table in one block behind a 2-byte header.
- */
 export const squashfsPlainLayout = (
   image: Buffer,
 ): {
@@ -595,21 +568,18 @@ export const squashfsPlainLayout = (
   rootOffset: Number(image.readBigUInt64LE(32) & 0xffffn),
 });
 
-/** Directory entry fields, after a listing's 12-byte header. */
 export const SQUASHFS_ENTRY_FIELDS = {
   offset: 0,
   inodeDelta: 2,
   type: 4,
 } as const;
 
-/** Patch the superblock compressor id, as an image made by another compressor would declare. */
 export const withSquashfsCompressorId = (image: Buffer, id: number): Buffer => {
   const copy = Buffer.from(image);
   copy.writeUInt16LE(id, 20);
   return copy;
 };
 
-/** File bytes with a sparse middle block, a compressible block and a tail. */
 export const squashfsSampleBinary = (blockSize = 4096): Buffer =>
   Buffer.concat([
     Buffer.from("ELF-like header ".repeat(blockSize / 16), "latin1"),
@@ -620,11 +590,6 @@ export const squashfsSampleBinary = (blockSize = 4096): Buffer =>
     Buffer.from("tail bytes in a fragment"),
   ]);
 
-/**
- * A small router root filesystem: nested directories, a file with data
- * blocks, a sparse block and a fragment tail, a hard link, a symlink, a
- * device node and a fifo.
- */
 export const sampleSquashfsTree = (): readonly SquashfsFixtureNode[] => {
   const busybox: SquashfsFixtureFile = {
     kind: "file",

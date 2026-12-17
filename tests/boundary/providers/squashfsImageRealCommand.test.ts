@@ -43,7 +43,6 @@ const SKIP_REASON =
 const sha256 = (bytes: Buffer): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** Bytes that do not compress, so data blocks stay distinct and full size. */
 const noise = (length: number, seed: number): Buffer => {
   const out = Buffer.alloc(length);
   let state = seed >>> 0 || 1;
@@ -59,7 +58,6 @@ const noise = (length: number, seed: number): Buffer => {
 type SourceFile = {
   readonly kind: "file";
   readonly data: Buffer;
-  /** Written as a hard link to this earlier path. */
   readonly hardLinkOf?: string;
 };
 type SourceLink = { readonly kind: "symlink"; readonly target: string };
@@ -67,12 +65,6 @@ type SourceNode = SourceFile | SourceLink | { readonly kind: "directory" };
 
 const BLOCK = 128 * 1024;
 
-/**
- * A rootfs-shaped tree: nested directories, an empty directory, file and
- * directory symlinks, a hard link, an empty file, a multi-block file with a fragment tail,
- * small fragment-only files, a compressible file and a file with an all-zero
- * (sparse) block in the middle.
- */
 const sourceTree = (): ReadonlyMap<string, SourceNode> =>
   new Map<string, SourceNode>([
     ["bin", { kind: "directory" }],
@@ -197,7 +189,6 @@ const expectReaderMatchesTree = async (image: string): Promise<void> => {
   }
 };
 
-/** Regular files under `root`, as slash-separated paths. */
 const extractedFiles = async (root: string, prefix = ""): Promise<string[]> => {
   const rows: string[] = [];
   for (const name of await readdir(join(root, prefix))) {
@@ -232,8 +223,6 @@ const expectExtractionMatchesTree = async (
         sha256(node.data),
       );
     }
-    // Extraction materializes regular files only; directories appear as
-    // their parents, and symlinks stay inventory facts.
     expect((await extractedFiles(out)).sort()).toEqual(
       [...tree]
         .filter(([, node]) => node.kind === "file")
@@ -279,7 +268,6 @@ describe("real mksquashfs images", () => {
         block_size: blockSize,
         inventory: "available",
         file_count: files.length,
-        // The root directory is the image itself, not a counted entry.
         directory_count: tree.size - files.length - links.length,
         symlink_count: links.length,
         special_count: 0,
@@ -300,8 +288,6 @@ describe("real mksquashfs images", () => {
         const entry = (path: string) =>
           snapshot.occurrences.find((row) => row.logical_path === path)
             ?.format_metadata;
-        // mksquashfs packs a multi-block file's tail into a fragment only
-        // when asked; small files always go to fragments unless disabled.
         const tails = extra.includes("-always-use-fragments");
         expect(entry("bin/busybox")).toMatchObject({
           data_block_count: tails ? 3 : 4,

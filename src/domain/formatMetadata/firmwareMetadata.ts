@@ -522,11 +522,6 @@ export const ubiVolumeMetadataSchema = z.strictObject({
 });
 export type UbiVolumeMetadata = z.infer<typeof ubiVolumeMetadataSchema>;
 
-/**
- * SquashFS 4.0 superblock facts. Table offsets are null when the superblock
- * marks the table absent. `inventory` is unavailable when the compressor is
- * not decoded; the superblock facts are still read.
- */
 export const squashfsImageMetadataSchema = z.strictObject({
   kind: z.literal("squashfs-image"),
   magic: z.literal("hsqs"),
@@ -556,25 +551,18 @@ export const squashfsImageMetadataSchema = z.strictObject({
 });
 export type SquashfsImageMetadata = z.infer<typeof squashfsImageMetadataSchema>;
 
-/** One SquashFS inode as a directory entry names it. */
 export const squashfsEntryMetadataSchema = z.strictObject({
   kind: z.literal("squashfs-entry"),
   inode: uint32,
   inode_type: z.number().int().min(1).max(14),
-  /** Permission bits, including set-ID and sticky bits. */
   mode: z.number().int().min(0).max(0xffff),
   uid: uint32,
   gid: uint32,
   mtime: uint32,
-  /** Names this inode has in the image; above 1 for hard links. */
   link_count: uint32,
   data_block_count: uint32,
   sparse_block_count: uint32,
   fragment_tail_bytes: uint32,
-  /**
-   * Stored path bytes in hex, `/`-joined, present only when any component is
-   * not strict UTF-8 and the path shows it as Latin-1.
-   */
   stored_path_hex: z
     .string()
     .regex(/^(?:[0-9a-f]{2})+$/u)

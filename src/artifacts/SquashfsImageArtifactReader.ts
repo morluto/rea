@@ -51,7 +51,6 @@ type FragmentExtent = { readonly offset: number; readonly size: number };
 
 const FORMAT = "squashfs";
 const LABEL = "SquashFS image";
-/** Decoded fragment blocks kept for reuse; each is at most the 1 MiB block size. */
 const FRAGMENT_CACHE_BLOCKS = 16;
 
 const fragmentKey = (tail: SquashfsFragmentTail): string => {
@@ -72,7 +71,6 @@ const OMITTED_KINDS: Readonly<
   socket: "socket",
 };
 
-/** Inventory a SquashFS 4.0 image and stream its regular files. */
 export class SquashfsImageArtifactReader implements ArtifactReader {
   readonly format = "squashfs" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -86,12 +84,9 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   );
   readonly #expandedBytes: number | undefined;
   #image: SquashfsImage | undefined;
-  /** Plaintext work admitted so far against `#budget`. */
   #workBytes = 0;
   #budget = 0;
-  /** Recently decoded fragment blocks, least recently used first. */
   readonly #fragmentCache = new Map<string, Buffer>();
-  /** Distinct declared tail extents, credited once per physical fragment. */
   #fragmentReservations = new Map<string, FragmentExtent[]>();
 
   constructor(
@@ -183,8 +178,6 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
         },
         (tail, decode) => this.#fragmentBlock(tail, decode),
       );
-      // A paused stream is idle between chunks, so cancellation destroys it
-      // there; a pending read or decode reports its own outcome.
       const source = decodedArtifactMemberSource(lifecycle, (onStateChange) =>
         (async function* () {
           try {
@@ -241,11 +234,6 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     this.#image = undefined;
   }
 
-  /**
-   * Reuse a fragment block decoded for another file. A block decoded again
-   * after leaving the cache is charged against the expanded-bytes allowance,
-   * so files sharing one block cannot multiply decoding past it.
-   */
   async #fragmentBlock(
     tail: SquashfsFragmentTail,
     decode: () => Promise<Buffer>,
@@ -259,12 +247,8 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     }
     this.#assertExpansionBudget();
     const data = await decode();
-    // The format decoder bounds each allocation. Account its exact output
-    // before caching or yielding; declared tails are credited only once.
     const reserved = this.#fragmentReservations.get(key) ?? [];
     this.#fragmentReservations.delete(key);
-    // Alias names are charged separately at admission, but only the union of
-    // their actual decoded ranges can account for this physical block.
     const extents = reserved.map(({ offset, size }) => ({
       offset: Math.min(offset, data.length),
       size: Math.max(0, Math.min(size, data.length - offset)),
@@ -320,16 +304,12 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const image = parsed.value;
-    // Admit the plaintext every regular-file name declares before the
-    // inventory publishes an entry. Each name is charged, so one inode
-    // reached by several hard links counts once per name.
     const budget = this.#expandedBytes ?? artifactExpansionBudgetBytes(size);
     let declaredBytes = 0;
     const fragmentRanges = new Map<string, Map<number, number>>();
     for (const inode of image.entries) {
       const { size: declared } = inode;
       if (inode.kind !== "file" || declared === null) continue;
-      // The sum saturates at the exact-integer ceiling instead of overflowing.
       declaredBytes = Math.min(
         Number.MAX_SAFE_INTEGER,
         declaredBytes + declared,
@@ -434,7 +414,6 @@ const parseFailure = (failure: SquashfsParseError): ArtifactReaderFailure => {
   }
 };
 
-/** The returned entry, without the reader's private block map. */
 const publicEntry = ({
   inode: _inode,
   ...entry
@@ -465,9 +444,6 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
         : [
             `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
           ],
-    // Keyed by stored bytes so names sharing a display spelling stay distinct.
-    // Shared extraction preflight refuses colliding paths before any writes;
-    // callers can select either occurrence by its inventory identity.
     adapterKey:
       inode.storedPathHex === null
         ? `squashfs:inode:${String(inode.inode)}:path:${inode.path}`

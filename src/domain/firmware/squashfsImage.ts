@@ -18,61 +18,24 @@ import {
   type SquashfsStoredCompressor,
 } from "./squashfsCompression.js";
 
-/**
- * SquashFS 4.0 little-endian, as in Linux `squashfs_fs.h`. The superblock is
- * 96 bytes. Metadata is a stream of 8 KiB blocks with a 16-bit header.
- * Directory `file_size` counts the stored listing plus 3 for the synthetic
- * `.` and `..` entries the table does not contain.
- */
 const FORMAT = "squashfs";
 export const SQUASHFS_SUPERBLOCK_BYTES = 96;
 export const SQUASHFS_METADATA_SIZE = 8192;
 const SQUASHFS_INVALID_BLOCK = 0xffff_ffff_ffff_ffffn;
 const SQUASHFS_INVALID_FRAG = 0xffff_ffff;
 const SQUASHFS_MIN_BLOCK = 4096;
-/** Sparse output, which needs no I/O, gives the event loop a turn this often. */
 const SQUASHFS_SPARSE_YIELD_BYTES = 1024 * 1024;
 const SQUASHFS_MAX_BLOCK = 1024 * 1024;
 const FRAGMENTS_PER_BLOCK = SQUASHFS_METADATA_SIZE / 16;
 const IDS_PER_BLOCK = SQUASHFS_METADATA_SIZE / 4;
 
-/** Inventory stops at 2^20 inodes, before a hard-link fan-out allocates rows. */
 export const SQUASHFS_MAX_INODES = 1_048_576;
-/** Iterative walk bound. Real images nest far less deeply than this. */
 export const SQUASHFS_MAX_DIRECTORY_DEPTH = 256;
-/**
- * Decompressed inode, directory, fragment and id bytes retained while parsing,
- * plus `METADATA_BLOCK_RECORD_BYTES` for each retained block.
- */
 export const SQUASHFS_MAX_METADATA_BYTES = 32 * 1024 * 1024;
-/**
- * Charged per retained metadata block on top of its decoded bytes, so blocks
- * that decode to a few bytes cannot fill the cache with records the byte
- * allowance barely sees.
- */
 const METADATA_BLOCK_RECORD_BYTES = 64;
-/**
- * Data-block entries kept across all regular-file inodes (4 bytes each). One
- * 4-byte block-list word can be decoded by many inodes whose records overlap,
- * so the total is bounded rather than the metadata it came from.
- */
 export const SQUASHFS_MAX_DATA_BLOCKS = 8 * 1024 * 1024;
-/**
- * UTF-8 bytes of every full entry path the inventory retains, plus the hex
- * spelling of the stored bytes of each path that is not UTF-8.
- */
 export const SQUASHFS_MAX_PATH_BYTES = 64 * 1024 * 1024;
-/**
- * Longest single symlink target accepted: the Linux driver refuses a target
- * longer than one page, and 64 KiB covers the page sizes it commonly runs with.
- */
 const SQUASHFS_MAX_SYMLINK_TARGET_LENGTH = 64 * 1024;
-/**
- * Symlink target bytes retained: each target as read, and for each name that
- * reaches it, the text and hex spellings the inventory projects (up to four
- * bytes per stored byte). Distinct inode records can each hold a 64 KiB target
- * in overlapping metadata the metadata allowance charges only once.
- */
 export const SQUASHFS_MAX_SYMLINK_TARGET_BYTES = 64 * 1024 * 1024;
 
 export const SQUASHFS_INODE_COUNT_LIMIT = "SquashFS inode count";
@@ -89,7 +52,6 @@ export const SQUASHFS_IMAGE_LIMITATIONS = {
     "SquashFS inventory reads a version 4.0 little-endian superblock, the inode and directory tables, the fragment table and the id table. Regular files are streamed from data blocks and fragment tails, including sparse holes. Extended attributes and the export table are not decoded, xz, lzma and lzo images are not inventoried, and nothing is mounted.",
 } as const;
 
-/** Names the compressor whose directory tree this reader leaves unread. */
 export const squashfsCompressorLimitation = (compressor: string): string =>
   `SquashFS compressor ${compressor} is not decoded; directory inventory is unavailable.`;
 
@@ -133,7 +95,6 @@ export type SquashfsEntryKind =
   | "fifo"
   | "socket";
 
-/** One data block of a regular file, as `squashfsDataBlocks` derives it. */
 export interface SquashfsDataBlock {
   readonly offset: number;
   readonly storedSize: number;
@@ -146,47 +107,29 @@ export interface SquashfsFragmentTail {
   readonly offset: number;
   readonly storedSize: number;
   readonly uncompressed: boolean;
-  /** Byte offset of this tail inside the decompressed fragment block. */
   readonly dataOffset: number;
   readonly size: number;
 }
 
-/** Low 24 bits of a data or fragment block-size word: the stored byte length. */
 const SQUASHFS_BLOCK_STORED_SIZE_MASK = 0x00ff_ffff;
-/** Bit 24 of a data or fragment block-size word: the block is stored uncompressed. */
 const SQUASHFS_BLOCK_UNCOMPRESSED_BIT = 0x0100_0000;
 
-/** Stored byte length a block-size word declares; zero marks a sparse data block. */
 const squashfsBlockStoredSize = (word: number): number =>
   word & SQUASHFS_BLOCK_STORED_SIZE_MASK;
 
-/** Whether a block-size word declares its block stored without compression. */
 const squashfsBlockIsUncompressed = (word: number): boolean =>
   (word & SQUASHFS_BLOCK_UNCOMPRESSED_BIT) !== 0;
 
-/**
- * A regular file's data, kept compact: one on-disk block-size word per data
- * block (stored size in the low 24 bits, bit 24 set when stored uncompressed,
- * zero for a sparse block). `squashfsDataBlocks` expands it.
- */
 export interface SquashfsFileContent {
-  /** Image offset of the first stored data block. */
   readonly start: number;
   readonly blockWords: Uint32Array;
-  /** Words in `blockWords` that mark a sparse block. */
   readonly sparseBlockCount: number;
-  /** Decoded length of the last data block; earlier ones are the block size. */
   readonly lastBlockSize: number;
   readonly fragment: SquashfsFragmentTail | null;
 }
 
 export interface SquashfsEntry {
-  /** Display path; a name that is not UTF-8 is spelled as Latin-1. */
   readonly path: string;
-  /**
-   * Hex of the stored path bytes, `/`-joined, when any name on the path is
-   * not UTF-8; otherwise null and `path` is the exact UTF-8 spelling.
-   */
   readonly storedPathHex: string | null;
   readonly inode: number;
   readonly typeCode: number;
@@ -201,7 +144,6 @@ export interface SquashfsEntry {
   readonly symlink: Buffer | null;
   readonly major: number | null;
   readonly minor: number | null;
-  /** Present for regular files. Callers strip it from public inventory rows. */
   readonly content: SquashfsFileContent | null;
 }
 
@@ -253,11 +195,6 @@ export type SquashfsRead = (
   length: number,
 ) => Promise<Uint8Array>;
 
-/**
- * Supplies a fragment block's decoded bytes. Many files share one fragment
- * block, so a caller can return a block it already decoded instead of calling
- * `decode`, and charge any repeated decode against its work allowance.
- */
 export type SquashfsFragmentBlocks = (
   tail: SquashfsFragmentTail,
   decode: () => Promise<Buffer>,
@@ -265,7 +202,6 @@ export type SquashfsFragmentBlocks = (
 
 export interface SquashfsParseOptions {
   readonly checkpoint?: (yieldControl: boolean) => Promise<void>;
-  /** Lower ceilings, for tests; defaults are the exported maxima. */
   readonly limits?: {
     readonly maxDataBlocks?: number;
     readonly maxPathBytes?: number;
@@ -316,7 +252,6 @@ const u32le = (bytes: Uint8Array, offset: number): number =>
     ((bytes[offset + 3] ?? 0) << 24)) >>>
   0;
 
-/** Block size is a power of two from 4 KiB through 1 MiB, and the log matches. */
 export const plausibleSquashfsBlock = (
   blockSize: number,
   blockLog: number,
@@ -332,11 +267,6 @@ const truncatedSuperblock = (fileSize: number): string =>
 const unsupportedVariant = (name: string): string =>
   `${name} is not supported; this reader supports SquashFS 4.0 little-endian only`;
 
-/**
- * Recognize `hsqs` as SquashFS 4.0 little-endian. Older, big-endian and
- * vendor magics are refused by name. A 4.0 header whose block size is not a
- * supported power of two is refused rather than inventoried.
- */
 export const recognizeSquashfsImage = (
   prefix: Uint8Array,
   fileSize: number,
@@ -348,7 +278,6 @@ export const recognizeSquashfsImage = (
   const known = VENDOR_MAGICS[magic];
   if (known === undefined) return undefined;
   if (prefix.length < 32 || fileSize < 32) {
-    // Only the 4.0 magic is distinctive enough to claim without a version.
     if (magic !== "hsqs") return undefined;
     return fileSize < SQUASHFS_SUPERBLOCK_BYTES
       ? { state: "refused", reason: truncatedSuperblock(fileSize) }
@@ -392,14 +321,11 @@ const flagFacts = (
   return { names, unknown: flags & ~known & 0xffff };
 };
 
-/** Little-endian field reads with range checks, naming this format. */
 const le = createBinaryReaderCache(true, FORMAT);
 
-/** One key per inode record: its metadata block and offset inside it. */
 const inodeLocation = (block: number, offset: number): number =>
   block * 0x1_0000 + offset;
 
-/** The basic inode type (1-7) of a basic or extended (8-14) type code. */
 export const squashfsBasicInodeType = (typeCode: number): number =>
   typeCode > 7 ? typeCode - 7 : typeCode;
 
@@ -455,13 +381,10 @@ interface DirectoryItem {
 
 interface WalkFrame {
   readonly path: string;
-  /** UTF-8 length of `path`. */
   readonly pathBytes: number;
-  /** As `SquashfsEntry.storedPathHex`. */
   readonly storedPathHex: string | null;
   readonly depth: number;
   readonly inode: number;
-  /** The listing, read one entry at a time so pending rows are not copied. */
   readonly items: AsyncIterator<DirectoryItem>;
 }
 
@@ -469,7 +392,6 @@ interface MutableEntry extends SquashfsEntry {
   linkCount: number;
 }
 
-/** Decode a SquashFS 4.0 little-endian image into an inventory. */
 export const parseSquashfsImage = async (
   fileSize: number,
   read: SquashfsRead,
@@ -683,15 +605,11 @@ class SquashfsParser {
     if (inodeTable === null || root.directory === null)
       this.#malformed("SquashFS root directory is absent");
     const emitted: MutableEntry[] = [];
-    // Path identities: the UTF-8 path, or `/` and the stored-byte hex for a
-    // path with a name that is not UTF-8. A UTF-8 path never starts with `/`,
-    // so two distinct stored names never share an identity.
     const paths = new Set<string>();
     const rootLocation = inodeLocation(
       superblock.rootInodeBlock,
       superblock.rootInodeOffset,
     );
-    // Inode records by location, and the one location each number names.
     const cache = new Map<number, ParsedInode>([[rootLocation, root]]);
     const locations = new Map<number, number>([[root.inode, rootLocation]]);
     const names = new Map<number, number>();
@@ -737,8 +655,6 @@ class SquashfsParser {
                     Buffer.from(frame.path, "utf8").toString("hex")
                   }2f`
             }${item.name.toString("hex")}`;
-      // `paths` and the emitted rows share a UTF-8 path; charge it once. A
-      // stored-byte hex is kept by the row and, prefixed, by `paths`.
       const pathBytes =
         (frame.pathBytes === 0 ? 0 : frame.pathBytes + 1) +
         Buffer.byteLength(name, "utf8");
@@ -757,8 +673,6 @@ class SquashfsParser {
       paths.add(identity);
       if (active.has(item.inode))
         this.#malformed(`SquashFS directory cycle at ${path}`);
-      // Every name is checked against the record it points at, so a second
-      // name cannot borrow an inode number for another record or type.
       const location = inodeLocation(item.startBlock, item.offset);
       const bound = locations.get(item.inode);
       if (bound !== undefined && bound !== location)
@@ -774,7 +688,6 @@ class SquashfsParser {
         this.#malformed(
           `SquashFS directory entry ${path} points at inode ${String(item.inode)} but the inode number is ${String(parsed.inode)}`,
         );
-      // Directory entries store the basic type even for an extended inode.
       if (squashfsBasicInodeType(parsed.typeCode) !== item.typeCode)
         this.#malformed(
           `SquashFS directory entry ${path} type ${String(item.typeCode)} does not match inode type ${String(parsed.typeCode)}`,
@@ -807,7 +720,6 @@ class SquashfsParser {
           items: this.#directory(superblock, parsed.directory),
         });
       } else {
-        // Each name projects its own text and hex target spellings.
         if (parsed.symlink !== null)
           this.#chargeSymlinkBytes(parsed.symlink.length * 4);
         names.set(item.inode, (names.get(item.inode) ?? 0) + 1);
@@ -855,8 +767,6 @@ class SquashfsParser {
     if (location.listingSize === 0) return;
     const table = superblock.directoryTableStart;
     if (table === null) this.#malformed("SquashFS directory table is absent");
-    // The listing's blocks are charged as they load. Blocks already loaded
-    // were charged before, so refuse only when the rest cannot fit.
     const unloaded = this.#unloadedListingBytes(
       table + location.startBlock,
       location.offset,
@@ -921,11 +831,6 @@ class SquashfsParser {
       );
   }
 
-  /**
-   * Listing bytes that lie past the loaded run of metadata blocks starting at
-   * `offset`. Each unloaded block is charged in full when it loads, so this
-   * never exceeds what reading the listing still charges.
-   */
   #unloadedListingBytes(offset: number, inner: number, size: number): number {
     let rest = size;
     let at = offset;
@@ -939,7 +844,6 @@ class SquashfsParser {
     return rest;
   }
 
-  /** Display text for a stored name, and whether it is exact UTF-8. */
   #name(bytes: Buffer): { readonly text: string; readonly utf8: boolean } {
     if (bytes.includes(0) || bytes.includes(0x2f))
       this.#malformed("SquashFS directory entry name contains NUL or '/'");
@@ -1012,8 +916,6 @@ class SquashfsParser {
     Omit<ParsedInode, "typeCode" | "mode" | "uid" | "gid" | "mtime" | "inode">
   > {
     const long = typeCode === 8;
-    // Short directories store start_block before nlink. Long ones reverse that
-    // and append an index count, the metadata offset and an xattr reference.
     const rest = await cursor.read(long ? 24 : 16);
     const nlink = long ? le(rest).u32(0) : le(rest).u32(4);
     const fileSize = long ? le(rest).u32(4) : le(rest).u16(8);
@@ -1046,7 +948,6 @@ class SquashfsParser {
     let fragment: number;
     let fragmentOffset: number;
     if (long) {
-      // start_block, file_size, sparse, nlink, fragment, offset, xattr.
       const head = await cursor.read(40);
       startBlock = this.#u64(head, 0, "start_block");
       fileSize = this.#u64(head, 8, "file_size");
@@ -1068,8 +969,6 @@ class SquashfsParser {
           ? Math.ceil(fileSize / this.#blockSize)
           : Math.floor(fileSize / this.#blockSize);
     const tail = whole ? 0 : fileSize % this.#blockSize;
-    // Charge the list before reading it: overlapping inode records can make
-    // every inode decode the same words again.
     if (!this.#dataBlocks.tryCharge(blockCount))
       this.#limit(
         SQUASHFS_DATA_BLOCK_COUNT_LIMIT,
@@ -1152,8 +1051,6 @@ class SquashfsParser {
       this.#malformed(
         `SquashFS symlink target length ${String(size)} exceeds ${String(SQUASHFS_MAX_SYMLINK_TARGET_LENGTH)}`,
       );
-    // Charge the copy before reading it: distinct records can share the
-    // metadata blocks that hold their targets.
     this.#chargeSymlinkBytes(size);
     const target = size === 0 ? Buffer.alloc(0) : await cursor.read(size);
     if (typeCode === 10) await cursor.read(4);
@@ -1350,8 +1247,6 @@ class SquashfsParser {
         this.#metadata.used + charge,
         `SquashFS metadata bytes exceed the ${String(this.#metadata.maximum)} allowance`,
       );
-    // zlib, Zstandard and image reads can return views into larger buffers.
-    // Cache a tightly sized copy so the charge covers what the cache keeps alive.
     const retained =
       data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
         ? data
@@ -1435,7 +1330,6 @@ class SquashfsParser {
   }
 }
 
-/** Decompress one stored block, as a typed parse failure when it is unreadable. */
 const decodeSquashfsBlock = async (
   compressor: SquashfsStoredCompressor,
   stored: Buffer,
@@ -1461,7 +1355,6 @@ const decodeSquashfsBlock = async (
   }
 };
 
-/** Expand a file's compact block list into its data blocks, in file order. */
 export function* squashfsDataBlocks(
   content: SquashfsFileContent,
   blockSize: number,
@@ -1493,14 +1386,6 @@ export function* squashfsDataBlocks(
   }
 }
 
-/**
- * Stream one regular file: its data blocks in order, a zero run for each
- * sparse block, then its fragment tail. Regular blocks decode within their
- * declared share of the file; a block whose decoded length differs from that
- * file is malformed. `fragmentBlocks` may reuse a fragment block decoded for
- * another file. Throws `ParseFailureError`, or whatever `assertActive` or
- * `fragmentBlocks` throws.
- */
 export async function* squashfsFileChunks(
   superblock: SquashfsSuperblock,
   content: SquashfsFileContent,
@@ -1519,7 +1404,6 @@ export async function* squashfsFileChunks(
   for (const block of squashfsDataBlocks(content, superblock.blockSize)) {
     if (block.sparse) {
       if (sparseBytesSinceYield >= SQUASHFS_SPARSE_YIELD_BYTES) {
-        // A run of holes does no I/O, so let timers and cancellation run.
         sparseBytesSinceYield = 0;
         await setImmediate();
         assertActive?.();

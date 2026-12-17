@@ -4,17 +4,12 @@ import { BinaryFormatFailure } from "../binaryContainer.js";
 import { decodeLz4BlockWithin } from "../compression/lz4Block.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../compression/zstandardExactFrame.js";
 
-/**
- * SquashFS gzip blocks are zlib wrappers (RFC 1950), not gzip members.
- * Zstandard uses the shared decoder window ceiling.
- */
 export const SQUASHFS_ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTANDARD_WINDOW_LOG_MAX;
 
 const ZSTD_DECODE_PARAMS = {
   [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX,
 } as const;
 
-/** A compressed block broke its format, or its Zstandard window is too large. */
 export class SquashfsCompressionError extends Error {
   readonly reason: "malformed" | "window";
 
@@ -29,16 +24,8 @@ export class SquashfsCompressionError extends Error {
   }
 }
 
-/** Compressors this reader decodes. */
 export type SquashfsStoredCompressor = "gzip" | "lz4" | "zstd";
 
-/**
- * Decompress one block. `maxOutputLength` is the format's output bound
- * (8192 for metadata, the exact file share for regular data, and the image
- * block size for fragments). LZ4 uses the
- * shared block decoder, which calls `assertActive` before each sequence so a
- * caller can cancel; its failures other than malformed input propagate.
- */
 export const decompressSquashfsBlock = async (
   compressor: SquashfsStoredCompressor,
   stored: Buffer,

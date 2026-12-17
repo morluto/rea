@@ -273,7 +273,6 @@ it("keeps symlink targets that are not UTF-8 as bytes", async () => {
 });
 
 it("keeps names that are not UTF-8 distinct by their stored bytes", async () => {
-  // 0xff alone is Latin-1 "ÿ", the same text as the UTF-8 name c3 bf.
   const parsed = await image(
     buildSquashfsImage([
       { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("latin") },
@@ -319,8 +318,6 @@ it("refuses a repeated stored name that is not UTF-8", async () => {
 });
 
 it("reads a fragment table that spans two metadata blocks", async () => {
-  // 513 tails that each fill most of a 4 KiB fragment block need 513
-  // fragment records, more than one 8 KiB metadata block holds (512).
   const files = Array.from({ length: 513 }, (_, index) => ({
     kind: "file" as const,
     name: `f${String(index).padStart(3, "0")}`,
@@ -489,7 +486,6 @@ describe("refusals", () => {
     const bytes = buildSquashfsImage(sampleSquashfsTree(), {
       compressor: "lz4",
     });
-    // One stored byte, compressed: an LZ4 token with no literals and no match.
     const inodeStart = Number(bytes.readBigUInt64LE(64));
     bytes.writeUInt16LE(1, inodeStart);
     bytes[inodeStart + 2] = 0;
@@ -519,7 +515,6 @@ describe("refusals", () => {
   });
 
   it("bounds data-block entries summed across inodes", async () => {
-    // Three sparse blocks per file: each list fits alone, the second does not.
     const holes = (name: string): SquashfsFixtureNode => ({
       kind: "file",
       name,
@@ -549,7 +544,6 @@ describe("refusals", () => {
       { kind: "symlink", name: "a", target: "x".repeat(100) },
       { kind: "symlink", name: "b", target: "y".repeat(100) },
     );
-    // Each target is charged as read (100) and as projected (400).
     expect(
       (await parse(bytes, { limits: { maxSymlinkTargetBytes: 1000 } })).ok,
     ).toBe(true);
@@ -573,7 +567,6 @@ describe("refusals", () => {
     for (let depth = 0; depth < 8; depth += 1)
       nested = { kind: "directory", name, children: [nested] };
     const bytes = tree(nested);
-    // Paths grow by 201 bytes per level: 200 + 401 + ... + 1608 + the leaf.
     const total =
       Array.from({ length: 8 }, (_, level) => 201 * (level + 1) - 1).reduce(
         (sum, length) => sum + length,
@@ -599,8 +592,6 @@ describe("refusals", () => {
 });
 
 describe("table and listing refusals", () => {
-  // Uncompressed metadata keeps every record patchable in place. Each table in
-  // these small images is one metadata block behind a 2-byte header.
   const plain = (...children: SquashfsFixtureNode[]): Buffer =>
     buildSquashfsImage(children, { uncompressedMetadata: true });
   const inodeData = (bytes: Buffer): number =>
@@ -624,7 +615,6 @@ describe("table and listing refusals", () => {
     inodeDelta: ENTRY_DELTA,
     type: ENTRY_TYPE,
   } = SQUASHFS_ENTRY_FIELDS;
-  // Root listing of two one-letter names: header, then 9 bytes per entry.
   const second = (bytes: Buffer): number => directoryData(bytes) + 12 + 9;
   const malformed = async (bytes: Buffer, detail: string): Promise<void> => {
     expect(await failure(bytes)).toMatchObject({
@@ -635,7 +625,6 @@ describe("table and listing refusals", () => {
   };
 
   it("refuses a directory cycle", async () => {
-    // Root is inode 1; d is 2 and its only entry x is 3. Point x at the root.
     const bytes = plain({
       kind: "directory",
       name: "d",
@@ -649,7 +638,6 @@ describe("table and listing refusals", () => {
   });
 
   it("refuses a directory reached by two names", async () => {
-    // a and b are inodes 2 and 3; point b at a's record and number.
     const bytes = plain(emptyDirectory("a"), emptyDirectory("b"));
     bytes.writeUInt16LE(0, second(bytes) + ENTRY_OFFSET);
     bytes.writeInt16LE(0, second(bytes) + ENTRY_DELTA);
@@ -675,7 +663,6 @@ describe("table and listing refusals", () => {
   });
 
   describe("a second name for an inode already read", () => {
-    // a and b are files 2 and 3; a's record is at offset 0, b's at 32.
     const renamed = (offset: number, type: number): Buffer => {
       const bytes = plain(small("a"), small("b"));
       bytes.writeUInt16LE(offset, second(bytes) + ENTRY_OFFSET);
@@ -720,7 +707,6 @@ describe("table and listing refusals", () => {
   });
 
   it("refuses a fragment index outside the fragment table", async () => {
-    // a's basic file inode is first; fragment follows start_block.
     const bytes = plain(small("a"));
     bytes.writeUInt32LE(7, inodeData(bytes) + 16 + 4);
     await malformed(
@@ -736,7 +722,6 @@ describe("table and listing refusals", () => {
       data: Buffer.alloc(4096, 1),
       fragment: false,
     });
-    // The one block-size word follows the 16-byte basic file fields.
     bytes.writeUInt32LE(4097, inodeData(bytes) + 16 + 16);
     await malformed(
       bytes,
@@ -750,13 +735,10 @@ describe("table and listing refusals", () => {
       name,
       target: name,
     });
-    // Two subdirectories whose listings share the root's directory block.
     const bytes = plain(
       { kind: "directory", name: "a", children: [link("x")] },
       { kind: "directory", name: "b", children: [link("y")] },
     );
-    // Decoded inode, directory and id blocks; there is no fragment table.
-    // Each of the three retained blocks also costs a 64-byte record charge.
     const inodeStart = Number(bytes.readBigUInt64LE(64));
     const directoryStart = Number(bytes.readBigUInt64LE(72));
     const idIndex = Number(bytes.readBigUInt64LE(48));
@@ -784,7 +766,6 @@ describe("table and listing refusals", () => {
 
     it("refuses a listing that cannot fit before reading it", async () => {
       const oversized = Buffer.from(bytes);
-      // Root directory file_size, after the 16-byte base and start_block, nlink.
       oversized.writeUInt16LE(
         0xffff,
         inodeData(oversized) + rootOffset(oversized) + 16 + 8,
@@ -885,7 +866,6 @@ it("refuses regular data expanding beyond its declared file share", async () => 
         content,
         () => Promise.resolve(encoded),
       )) {
-        /* Consume the malformed file. */
       }
     })(),
   ).rejects.toMatchObject({ kind: "malformed" });

@@ -51,7 +51,6 @@ it("classifies SquashFS images as containers by their superblock, not by suffix"
 });
 
 it("inventories superblock facts, files, directories and symlinks", async () => {
-  // Device nodes are omissions, which leave coverage unknown; leave them out.
   const tree = sampleSquashfsTree().filter((node) => node.name !== "dev");
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("rootfs.sqfs", buildSquashfsImage(tree)),
@@ -220,7 +219,6 @@ it("refuses an inode count above the allowance with typed limit facts", async ()
 
 it("refuses a corrupt data block when the file is read", async () => {
   const bytes = buildSquashfsImage(sampleSquashfsTree());
-  // The first data block follows the 96-byte superblock.
   bytes.fill(0xee, 96, 140);
   const reader = new SquashfsImageArtifactReader(
     await writeCarrier("corrupt.sqfs", bytes),
