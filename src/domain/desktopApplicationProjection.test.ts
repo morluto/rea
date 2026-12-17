@@ -116,3 +116,27 @@ it("selects the shallowest executable across a large release inventory", () => {
     { family: "native", basis_file_ids: [main.file_id, alternate.file_id] },
   ]);
 });
+
+it("replaces deep executable ties and keeps later shallow peers", () => {
+  const header: DesktopFact = {
+    kind: "native-image-header",
+    offset: 0,
+    value: { format: "mach-o", signature: "cffaedfe" },
+  };
+  const files = [
+    "app/bin/first",
+    "app/bin/second",
+    "bin/main",
+    "extras/bin/last",
+    "bin/peer",
+  ].map((path, i) => ({
+    ...row(path, [header]),
+    file_id: "dsf_" + String(i).repeat(64),
+  }));
+  expect(projectDesktopApplication(files).candidates).toMatchObject([
+    {
+      family: "native",
+      basis_file_ids: [files[2]!.file_id, files[4]!.file_id],
+    },
+  ]);
+});
