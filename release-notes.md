@@ -709,6 +709,7 @@
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
+* **ci:** build warm package outputs on Linux ARM64 ([#20377](https://github.com/morluto/rea/issues/20377)) ([4c552f6](https://github.com/morluto/rea/commit/4c552f6070fa80aff053c34ff0b1f6c48c967581))
 * **ci:** cancel superseded native MCP registration runs ([#20053](https://github.com/morluto/rea/issues/20053)) ([b83007f](https://github.com/morluto/rea/commit/b83007f23174c81adcdac6f92f047ad9007ea5a3))
 * **ci:** coalesce duplicate pull request label routing ([#20407](https://github.com/morluto/rea/issues/20407)) ([e61667a](https://github.com/morluto/rea/commit/e61667a7288032848e6630492fa6bbe539db9d60))
 * **ci:** coalesce superseded Scorecard pushes ([#20329](https://github.com/morluto/rea/issues/20329)) ([34be41a](https://github.com/morluto/rea/commit/34be41a2730cac8617ebd512c8d03e991ff1df46))
