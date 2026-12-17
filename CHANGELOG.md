@@ -171,6 +171,8 @@
 
 - Browse small retained Evidence link closures without scanning every retained record.
 
+- Serve direct Evidence link pages with a single scan of the retained records.
+
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
 
 - Compare scalar fields directly when borrowing immutable Evidence to reduce temporary work on large parsed results.
