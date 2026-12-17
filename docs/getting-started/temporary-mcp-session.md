@@ -26,19 +26,28 @@ Saved Evidence and published output files remain separate from the connection.
 
 ## When the client needs a registration
 
-Identify the client's exact configuration file and scope before changing it. Preserve
-its existing contents and any existing `rea` entry. Follow
-[client configuration and troubleshooting](client-configuration.md) for the selected
-client and scope, then add the registration:
+Check the configuration file and scope for your client in
+[client configuration and troubleshooting](client-configuration.md). Reuse a working
+`rea` entry in that scope. Before adding or replacing an entry, back up the file if
+it exists.
+
+`rea mcp add --agent <client>` selects the client's global scope by default,
+even when run from a project. For a project-only Claude Code registration, run
+this from the project root instead:
 
 ```bash
-rea mcp add --agent <client>
+rea mcp add --agent claude-code --no-global
 ```
 
-A client that reads its configuration only at startup needs the registration in place
-before it starts. When the task is complete, remove only the entry introduced for this
-task, or restore the previous entry. Restore a whole-file backup only if no unrelated
-changes occurred meanwhile. Restart the affected client and verify its configuration.
+This writes the project's `.mcp.json`, not the user-level `.claude.json`.
+If your client doesn't support project registration, use its supported profile
+or registration scope rather than assuming it can isolate one project.
+
+A client that reads its configuration only at startup needs the registration in
+place before it starts. After the task, remove only the entry you added or restore
+the previous entry in that same file. Restore a whole-file backup only if no
+unrelated changes occurred meanwhile. Restart the affected client and verify its
+configuration.
 
 `rea mcp doctor` checks this installation's MCP adapter with the current runtime. It
 does not verify a client's registered command or launch environment, prove your client

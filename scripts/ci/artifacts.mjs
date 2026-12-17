@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { sameGitHubRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
@@ -166,7 +167,9 @@ export function selectStaticCheckArtifact(
   const [artifact] = matches;
   if (
     artifact.expired !== false ||
-    String(artifact.workflow_run?.id) !== String(run.id) ||
+    !isGitHubId(run?.id) ||
+    !isGitHubId(artifact.workflow_run?.id) ||
+    String(artifact.workflow_run.id) !== String(run.id) ||
     artifact.workflow_run?.head_sha !== run.head_sha
   )
     return null;
@@ -339,10 +342,9 @@ async function readLimitedBytes(response, limit) {
 }
 
 function positiveId(value) {
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id < 1)
+  if (!isGitHubId(value))
     throw new Error("artifact ID must be a positive integer");
-  return String(id);
+  return String(value);
 }
 
 function diagnosticKey(item) {

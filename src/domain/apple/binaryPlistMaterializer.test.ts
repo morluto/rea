@@ -65,6 +65,31 @@ it("expands shared containers and nonprimitive scalar references independently",
   expect(plistUidValue(value[7])).toBe(7);
 });
 
+it("resumes parent order after nested last children and empty containers", () => {
+  const bytes = binaryPlistFromObjects([
+    Buffer.from([0xa3, 1, 2, 3]),
+    Buffer.from([0xd2, 4, 5, 6, 7]),
+    Buffer.from([0xa0]),
+    text("tail"),
+    text("first"),
+    text("last"),
+    Buffer.from([0xa2, 8, 3]),
+    Buffer.from([0xd1, 5, 8]),
+    Buffer.from([0xd0]),
+  ]);
+  const value = decode(bytes) as [
+    { first: unknown[]; last: { last: unknown } },
+    unknown[],
+    string,
+  ];
+  expect(value).toEqual([
+    { first: [{}, "tail"], last: { last: {} } },
+    [],
+    "tail",
+  ]);
+  expect(value[0].first[0]).not.toBe(value[0].last.last);
+});
+
 it("keeps a source UID distinct from an ordinary UID-shaped dictionary", () => {
   const bytes = binaryPlistFromObjects([
     Buffer.from([0xa2, 1, 2]),
