@@ -737,6 +737,28 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
+it("requires both Apple verification rows and keeps their work independent", async () => {
+  const { jobs } = await workflow();
+  const apple = jobs["apple-artifacts"];
+  expect(apple?.strategy).toEqual({
+    "fail-fast": false,
+    matrix: { suite: ["tests", "formats"] },
+  });
+  expect(jobs.required?.needs).toContain("apple-artifacts");
+  const steps = stepsSchema.parse(apple?.steps);
+  const condition = (name: string) =>
+    steps.find((step) => step.name === name)?.if;
+  expect(condition("Verify Apple artifact formats and metadata")).toBe(
+    "matrix.suite == 'formats'",
+  );
+  expect(
+    condition("Run native Apple, iNES, and process boundary regressions"),
+  ).toBe("matrix.suite == 'tests'");
+  expect(condition("Run every macOS-gated test")).toBe(
+    "matrix.suite == 'tests'",
+  );
+});
+
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
   const { jobs } = await workflow();
   const buildSteps = z

@@ -1072,13 +1072,16 @@ jobs:
           retention-days: 7
 
   apple-artifacts:
-    name: Real Apple artifact CLI/MCP E2E
+    name: Real Apple artifact CLI/MCP E2E (${{ matrix.suite }})
     needs: [changes, static, build]
     if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Start the longer test row first when macOS runners are scarce.
+        suite: [tests, formats]
     runs-on: macos-15
-    # Passing runs took 10-15 minutes on macOS runners of varying speed before
-    # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
-    # budget cancelled about a third of runs. Keep a hang bounded.
+    # Keep hangs bounded while allowing for slower hosted macOS runners.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1095,6 +1098,7 @@ jobs:
           name: rea-build-cache
           path: .turbo/cache/
       - name: Verify Apple artifact formats and metadata
+        if: matrix.suite == 'formats'
         env:
           REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
@@ -1107,6 +1111,7 @@ jobs:
           node scripts/verify/apple/interface-builder.mjs
       # Tests gated to macOS run in the next step; these need macOS without a gate.
       - name: Run native Apple, iNES, and process boundary regressions
+        if: matrix.suite == 'tests'
         run: >-
           npm run test:focused --
           tests/acceptance/inesContainer.test.ts
@@ -1124,6 +1129,7 @@ jobs:
       # Linux lanes skip every test gated to macOS, so this lane discovers and
       # runs all of them rather than a hand-picked list.
       - name: Run every macOS-gated test
+        if: matrix.suite == 'tests'
         run: |
           tests="$(node scripts/ci/darwin-gated-tests.mjs)"
           npm run test:focused -- $tests
