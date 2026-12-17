@@ -30,6 +30,22 @@ rea inspect-model-artifact /absolute/path/model.gguf \
   --detail summary --evidence_output /absolute/path/model-evidence.json --json
 ```
 
+## Choosing a safetensors shard
+
+If the model directory contains `model.safetensors.index.json`, passing that
+JSON file to `inspect-model-artifact` returns `unsupported_target`. Look up
+the tensor name in the index's `weight_map`. For example, if it maps
+`output.weight` to `model-00002-of-00002.safetensors`, run this command
+from the model directory.
+
+```bash
+rea inspect-model-artifact model-00002-of-00002.safetensors --detail complete --hash full --json
+```
+
+Check `normalized_result.tensors` for `output.weight`. The tensor list and
+full-file SHA-256 cover only the selected shard. REA does not follow the
+index or check whether the other shards are present.
+
 ## Identity and reads
 
 The default `hash: "header"` reads only the metadata and tensor directory. The
