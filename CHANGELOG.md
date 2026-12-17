@@ -960,6 +960,8 @@
 
 - Preserve distinct binary integers in Interface Builder attributes, including values referenced through a UID. [#20205](https://github.com/morluto/rea/issues/20205).
 
+- Retry a silent Interface Builder fixture compiler exit once within the existing compile budget.
+
 - Read long Objective-C metadata strings through Mach-O file mappings. Preserve independent records when a string exceeds the decode budget. [#16356](https://github.com/morluto/rea/pull/16356). Thanks @Lew1sWong. Split long property attributes in one pass, count the names that coverage reasons copy before joining them, and read each failed string once. [#20006](https://github.com/morluto/rea/pull/20006).
 
 - Reuse validated inventory page metadata when assembling fragmented Evidence.
