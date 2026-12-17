@@ -628,7 +628,6 @@ void closeRuntime(Runtime& root) {
   root.closed = true;
 }
 
-// Release owner handles and registration without walking or deleting the tree.
 void keepRuntimeFiles(Runtime& root) {
   retryRetainedNativeHandles();
   if (root.closed) return;
