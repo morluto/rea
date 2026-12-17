@@ -1,6 +1,10 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { z } from "zod";
 
-import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  uniqueSorted,
+} from "../domain/canonicalOrdering.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import { parseProcessCaptureEvidence } from "../application/process/ProcessEvidence.js";
@@ -10,7 +14,6 @@ import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import { parseArtifactInventoryEvidence } from "../domain/artifactInventoryEvidence.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import type { Evidence } from "../domain/evidence.js";
 
 const documentListSchema = z.array(z.string().min(1));
 const providerStatusSchema = z.object({
@@ -36,13 +39,15 @@ export const createPromptCompletionSource = (
   session?: BinarySessionPort,
 ): PromptCompletionSource => ({
   async complete(kind, value, context) {
+    const prefix = normalize(value);
+    if (kind === "evidence" || kind === "capture")
+      return evidenceIdCandidates(kind, session, prefix);
     const candidates = await completionCandidates(
       kind,
       analysis,
       session,
       context,
     );
-    const prefix = normalize(value);
     const matches = candidates.filter(
       (candidate) =>
         candidate.length > 0 &&
@@ -53,7 +58,7 @@ export const createPromptCompletionSource = (
 });
 
 const completionCandidates = async (
-  kind: PromptCompletionKind,
+  kind: Exclude<PromptCompletionKind, "evidence" | "capture">,
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   context: CompletionContext | undefined,
@@ -69,11 +74,9 @@ const completionCandidates = async (
       );
     case "provider":
       return providerCandidates(session);
-    case "evidence":
-    case "capture":
     case "manifest":
     case "occurrence":
-      return evidenceCandidates(kind, session);
+      return inventoryCandidates(kind, session);
     case "unknown":
       return unknownCandidates(session);
   }
@@ -143,7 +146,7 @@ const completionInventoryLookup = async (
     session === undefined
       ? await analysis.execute(operation, parameters, options)
       : await session.executeIfProviderReady(operation, parameters, options);
-  return signal?.aborted === true ? undefined : result;
+  return isAborted(signal) ? undefined : result;
 };
 
 const providerCandidates = async (
@@ -164,30 +167,38 @@ const providerCandidates = async (
   return ["auto", ...candidates];
 };
 
-const evidenceCandidates = (
-  kind: "evidence" | "capture" | "manifest" | "occurrence",
+const evidenceIdCandidates = (
+  kind: "evidence" | "capture",
+  session: BinarySessionPort | undefined,
+  prefix: string,
+): readonly string[] => {
+  if (session === undefined) return [];
+  const exact = session.evidenceForAnalysis(prefix);
+  const records = exact === undefined ? session.recordsForAnalysis() : [exact];
+  const matches: string[] = [];
+  for (const record of records)
+    if (
+      record.evidence_id.startsWith(prefix) &&
+      (kind === "evidence" || parseProcessCaptureEvidence(record).ok)
+    )
+      matches.push(record.evidence_id);
+  return matches.sort(compareUtf16Strings);
+};
+
+const inventoryCandidates = (
+  kind: "manifest" | "occurrence",
   session: BinarySessionPort | undefined,
 ): readonly string[] => {
   if (session === undefined) return [];
   const candidates: string[] = [];
   for (const evidence of session.recordsForAnalysis())
-    for (const value of evidenceValues(kind, evidence)) candidates.push(value);
+    if (
+      evidence.operation === "inventory_artifact" ||
+      evidence.operation === "inspect_artifact"
+    )
+      for (const value of artifactInventoryValues(kind, evidence))
+        candidates.push(value);
   return candidates;
-};
-
-const evidenceValues = (
-  kind: "evidence" | "capture" | "manifest" | "occurrence",
-  evidence: Evidence,
-): readonly string[] => {
-  if (kind === "evidence") return [evidence.evidence_id];
-  if (kind === "capture")
-    return isProcessCaptureEvidence(evidence) ? [evidence.evidence_id] : [];
-  if (
-    evidence.operation === "inventory_artifact" ||
-    evidence.operation === "inspect_artifact"
-  )
-    return artifactInventoryValues(kind, evidence);
-  return [];
 };
 
 const artifactInventoryValues = (
@@ -202,19 +213,6 @@ const artifactInventoryValues = (
   } catch (cause: unknown) {
     if (cause instanceof EvidenceIntegrityError) return [];
     throw cause;
-  }
-};
-
-const isProcessCaptureEvidence = (evidence: Evidence): boolean => {
-  const parsed = parseProcessCaptureEvidence(evidence);
-  if (parsed.ok) return true;
-  switch (parsed.error.kind) {
-    case "wrong-workflow":
-    case "unsupported-provider":
-      return false;
-    case "invalid-evidence":
-    case "invalid-capture":
-      return false;
   }
 };
 
