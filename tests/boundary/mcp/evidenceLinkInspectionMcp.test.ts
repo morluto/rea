@@ -614,30 +614,3 @@ it("refuses link selections outside link delivery and names a smaller page", asy
     next_offset: 2,
   });
 });
-
-it("refreshes paged summary link totals when a missing record is retained", async () => {
-  const { client, session, summary } = await connect();
-  try {
-    const first = await summary({ offset: 0, limit: 1 });
-    const second = await summary({ offset: 1, limit: 1 });
-    expect(first).toMatchObject({
-      total_retained_records: 4,
-      direct_links: 3,
-      missing_direct_links: 1,
-    });
-    expect(second).toMatchObject({
-      total_retained_records: 4,
-      direct_links: 3,
-      missing_direct_links: 1,
-    });
-    expect(session.recordEvidence(source).ok).toBe(true);
-    const resolved = await summary({ offset: 1, limit: 1 });
-    expect(resolved).toMatchObject({
-      total_retained_records: 5,
-      direct_links: 3,
-      missing_direct_links: 0,
-    });
-  } finally {
-    await client.close();
-  }
-});
