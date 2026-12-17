@@ -156,6 +156,8 @@
 
 - Reuse encoded JSON keys across records during Evidence bundle authentication while recomputing each record's Evidence ID.
 
+- Validate freshly decoded Evidence bundle payloads without copying their JSON trees.
+
 - Reuse SQLite column positions for desktop task checks with 64 or more conditions. [#20109](https://github.com/morluto/rea/pull/20109) Thanks @Plastic-time.
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
