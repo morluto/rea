@@ -149,15 +149,65 @@ export const selectorTest = (
 };
 
 let activePointerCache: WeakMap<object, Map<string, Located>> | undefined;
+let activeSelectorCache:
+  | WeakMap<
+      object,
+      Map<
+        string,
+        { readonly matches: number; readonly first: JsonValue | undefined }
+      >
+    >
+  | undefined;
 
 export const withPointerCache = <T>(callback: () => T): T => {
   const previous = activePointerCache;
+  const previousSelectors = activeSelectorCache;
   activePointerCache = new WeakMap();
+  activeSelectorCache = new WeakMap();
   try {
     return callback();
   } finally {
     activePointerCache = previous;
+    activeSelectorCache = previousSelectors;
   }
+};
+
+const selectorMatches = (
+  items: readonly JsonValue[],
+  token: string,
+  conditions: readonly Condition[],
+  format: string | null | undefined,
+): { readonly matches: number; readonly first: JsonValue | undefined } => {
+  const cache = activeSelectorCache;
+  if (cache === undefined)
+    return countSelectorMatches(items, token, conditions, format);
+  let byKey = cache.get(items);
+  if (byKey === undefined) {
+    byKey = new Map();
+    cache.set(items, byKey);
+  }
+  const key = `${String(format)}\u0000${token}`;
+  const cached = byKey.get(key);
+  if (cached !== undefined) return cached;
+  const found = countSelectorMatches(items, token, conditions, format);
+  byKey.set(key, found);
+  return found;
+};
+
+const countSelectorMatches = (
+  items: readonly JsonValue[],
+  _token: string,
+  conditions: readonly Condition[],
+  format: string | null | undefined,
+): { readonly matches: number; readonly first: JsonValue | undefined } => {
+  let matches = 0;
+  let first: JsonValue | undefined;
+  for (const item of items)
+    if (selects(item, conditions, format)) {
+      matches += 1;
+      if (matches === 1) first = item;
+    }
+  return { matches, first };
 };
 
 /**
@@ -234,22 +284,25 @@ const locatePointerUncached = (
             }
           : { kind: "none", ...steps };
       steps.searched.push(array);
-      const matched = current.filter((item) =>
-        selects(item, conditions, currentFormat),
+      const matched = selectorMatches(
+        current,
+        token,
+        conditions,
+        currentFormat,
       );
-      if (matched.length > 1)
+      if (matched.matches > 1)
         return {
           kind: "unresolved",
-          problem: `${token} matches ${String(matched.length)} members, not one`,
+          problem: `${token} matches ${String(matched.matches)} members, not one`,
           ...steps,
         };
-      if (matched.length === 0) {
+      if (matched.matches === 0) {
         const reason = `${token} matches no member`;
         return position === segments.length - 1
           ? { kind: "none", reason, ...steps }
           : { kind: "unresolved", problem: reason, ...steps };
       }
-      current = matched[0] ?? null;
+      current = matched.first ?? null;
     } else if (isRecord(current) && Object.hasOwn(current, token)) {
       if (
         format === "zip" &&

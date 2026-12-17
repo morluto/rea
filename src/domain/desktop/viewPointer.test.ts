@@ -558,4 +558,45 @@ describe("withPointerCache", () => {
     });
     expect(outer).toMatchObject({ kind: "value", value: "text between" });
   });
+
+  it("reuses selector matches across different pointers that share a prefix inside one scope", () => {
+    const first = withPointerCache(() =>
+      locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@name=Hole]/attributes/type",
+        "xml",
+      ),
+    );
+    const second = withPointerCache(() =>
+      locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@name=Hole]/name",
+        "xml",
+      ),
+    );
+    expect(first).toMatchObject({ kind: "value", value: "Part::Cylinder" });
+    expect(second).toMatchObject({ kind: "value", value: "Object" });
+    const impossible = withPointerCache(() =>
+      locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@type=Part::Box]/name",
+        "xml",
+      ),
+    );
+    expect(impossible).toMatchObject({ kind: "unresolved" });
+  });
+
+  it("scopes selector matches to one callback and does not leak them across scopes", () => {
+    const unresolved = () =>
+      locatePointer(
+        VIEW,
+        "/root/children/[name=Object][@type=Part::Box]/name",
+        "xml",
+      );
+    const inside = withPointerCache(unresolved);
+    const outside = unresolved();
+    expect(inside).toMatchObject({ kind: "unresolved" });
+    expect(outside).toMatchObject({ kind: "unresolved" });
+    expect(outside).not.toBe(inside);
+  });
 });
