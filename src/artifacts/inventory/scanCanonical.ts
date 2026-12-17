@@ -190,10 +190,19 @@ const scanCanonical = async <T = undefined>(
     if (readerCreationFailure !== undefined) throw readerCreationFailure.cause;
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
+    const memberConsumer =
+      consume === undefined
+        ? undefined
+        : {
+            consume,
+            boundEntries: new Map<
+              ArtifactOccurrence,
+              ArtifactInventoryBoundEntry
+            >(),
+          };
     const {
       rootDigest: treeDigest,
       terminalLimit,
-      boundEntries,
       readerResources,
       ...scan
     } = await scanReader(
@@ -203,6 +212,7 @@ const scanCanonical = async <T = undefined>(
       options.integrity,
       options.asarHeaderAdmission,
       options.acquisitionLimits,
+      memberConsumer?.boundEntries,
     );
     const snapshot = await buildInventorySnapshot(
       {
@@ -223,7 +233,8 @@ const scanCanonical = async <T = undefined>(
     snapshotBuilt = true;
     if (terminalLimit === undefined) {
       let consumed = undefined as T;
-      if (consume !== undefined) {
+      if (memberConsumer !== undefined) {
+        const { consume: consumeMembers, boundEntries } = memberConsumer;
         const entriesById = new Map<string, ArtifactInventoryBoundEntry>();
         for (const [occurrence, bound] of boundEntries)
           entriesById.set(occurrence.occurrence_id, bound);
@@ -296,7 +307,7 @@ const scanCanonical = async <T = undefined>(
                 },
               }),
         };
-        consumed = await consume(snapshot, members);
+        consumed = await consumeMembers(snapshot, members);
       }
       outcome = { kind: "completed", snapshot, consumed };
     } else {
@@ -531,7 +542,7 @@ const cleanupInventoryOwners = async <T>({
 
 interface SnapshotBuildInput extends Omit<
   Awaited<ReturnType<typeof scanReader>>,
-  "rootDigest" | "terminalLimit" | "boundEntries" | "readerResources"
+  "rootDigest" | "terminalLimit" | "readerResources"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
