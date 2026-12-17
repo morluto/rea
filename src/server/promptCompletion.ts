@@ -5,9 +5,14 @@ import {
   compareUtf16Strings,
   uniqueSorted,
 } from "../domain/canonicalOrdering.js";
+import type { Evidence } from "../domain/evidence.js";
+import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
-import { parseProcessCaptureEvidence } from "../application/process/ProcessEvidence.js";
+import {
+  matchesProcessCaptureWorkflow,
+  parseProcessCaptureEvidence,
+} from "../application/process/ProcessEvidence.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { PromptCompletionKind } from "../contracts/promptContracts.js";
 import { listProceduresFact } from "../domain/native/nativeOperationFacts.js";
@@ -42,6 +47,10 @@ export const createPromptCompletionSource = (
     const prefix = normalize(value);
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
+    if (kind === "unknown")
+      return session?.listUnresolvedUnknownIds(prefix) ?? [];
+    if (kind === "manifest" || kind === "occurrence")
+      return inventoryCandidates(kind, session, prefix);
     const candidates = await completionCandidates(
       kind,
       analysis,
@@ -58,7 +67,7 @@ export const createPromptCompletionSource = (
 });
 
 const completionCandidates = async (
-  kind: Exclude<PromptCompletionKind, "evidence" | "capture">,
+  kind: "document" | "procedure" | "provider",
   analysis: AnalysisOperationPort,
   session: BinarySessionPort | undefined,
   context: CompletionContext | undefined,
@@ -74,11 +83,6 @@ const completionCandidates = async (
       );
     case "provider":
       return providerCandidates(session);
-    case "manifest":
-    case "occurrence":
-      return inventoryCandidates(kind, session);
-    case "unknown":
-      return unknownCandidates(session);
   }
 };
 
@@ -176,55 +180,57 @@ const evidenceIdCandidates = (
   const exact = session.evidenceForAnalysis(prefix);
   const records = exact === undefined ? session.recordsForAnalysis() : [exact];
   const matches: string[] = [];
-  for (const record of records)
+  for (const record of records) {
+    if (kind === "capture" && !matchesProcessCaptureWorkflow(record)) continue;
     if (
       record.evidence_id.startsWith(prefix) &&
       (kind === "evidence" || parseProcessCaptureEvidence(record).ok)
     )
       matches.push(record.evidence_id);
+  }
   return matches.sort(compareUtf16Strings);
 };
 
 const inventoryCandidates = (
   kind: "manifest" | "occurrence",
   session: BinarySessionPort | undefined,
+  prefix: string,
 ): readonly string[] => {
   if (session === undefined) return [];
-  const candidates: string[] = [];
-  for (const evidence of session.recordsForAnalysis())
+  const matches = new Set<string>();
+  const readIds = inventoryIds[kind];
+  for (const evidence of session.recordsForAnalysis()) {
     if (
-      evidence.operation === "inventory_artifact" ||
-      evidence.operation === "inspect_artifact"
+      evidence.operation !== "inventory_artifact" &&
+      evidence.operation !== "inspect_artifact"
     )
-      for (const value of artifactInventoryValues(kind, evidence))
-        candidates.push(value);
-  return candidates;
-};
-
-const artifactInventoryValues = (
-  kind: "manifest" | "occurrence",
-  evidence: unknown,
-): readonly string[] => {
-  try {
-    const { inventory } = parseArtifactInventoryEvidence(evidence);
-    return kind === "manifest"
-      ? [inventory.manifest.manifest_id]
-      : inventory.occurrences.map(({ occurrence_id: id }) => id);
-  } catch (cause: unknown) {
-    if (cause instanceof EvidenceIntegrityError) return [];
-    throw cause;
+      continue;
+    for (const id of readIds(evidence))
+      if (id.startsWith(prefix)) matches.add(id);
   }
+  return [...matches].sort(compareUtf16Strings);
 };
 
-const unknownCandidates = (
-  session: BinarySessionPort | undefined,
-): readonly string[] =>
-  session === undefined
-    ? []
-    : session
-        .listUnknowns()
-        .filter(({ status }) => status !== "resolved")
-        .map(({ unknown_id: id }) => id);
+const inventoryIdReader = (kind: "manifest" | "occurrence") => {
+  const read = (evidence: Evidence): readonly string[] => {
+    try {
+      const { inventory } = parseArtifactInventoryEvidence(evidence);
+      return kind === "manifest"
+        ? [inventory.manifest.manifest_id]
+        : inventory.occurrences.map(({ occurrence_id: id }) => id);
+    } catch (cause: unknown) {
+      if (cause instanceof EvidenceIntegrityError) return [];
+      throw cause;
+    }
+  };
+  const cached = cachedImmutableJsonIndex(read);
+  return (evidence: Evidence) => cached(evidence) ?? read(evidence);
+};
+
+const inventoryIds = {
+  manifest: inventoryIdReader("manifest"),
+  occurrence: inventoryIdReader("occurrence"),
+};
 
 const normalize = (value: string): string =>
   value.normalize("NFKC").toLowerCase();

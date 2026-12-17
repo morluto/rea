@@ -66,7 +66,10 @@ missing flag values and surplus positional arguments also fail with
 An option shown as `<array>` in help takes one value per flag: repeat the
 flag for each value, as in `--allowed-origins https://example.com
 --allowed-origins https://example.org`. A JSON array string counts as one
-value, not several.
+value, not several. The word after an option that takes a value is that
+value, even when it is spelled like one of REA's own flags:
+`rea instrument-with-frida spawn ./program --script-file probe.js --argument
+--version` passes `--version` to the program.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
@@ -337,11 +340,11 @@ The shared CLI/MCP workflow reports compiler version, modules, replacements,
 build settings, original bytes and SHA-256. See [Go binaries](../guides/native/go-binaries.md)
 for supported containers and absent or malformed metadata.
 
-Project that Evidence, or Rust dependency Evidence, as CycloneDX. The command
-prints JSON on stdout:
+Project Go or Rust dependency Evidence as CycloneDX. Use `--detail complete`
+to save the full record the view needs, even for a large dependency list.
 
 ```bash
-rea inspect-go-binary /absolute/path/to/program --json > go-evidence.json
+rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-evidence.json
 cat > cyclonedx-view.json <<'JSON'
 {"source":{"kind":"evidence-file","path":"go-evidence.json"},"view":{"kind":"cyclonedx"}}
 JSON
@@ -1455,11 +1458,16 @@ File selectors remain available only on contracts that explicitly support them.
 Compare two artifact inventories with `compare-artifacts`. It takes the same
 `left` and `right` input as MCP `compare_artifacts`: complete Evidence, or an
 `evidence-file` source with an optional `evidence_id` that selects one record
-from a bundle. Relative paths resolve from the working directory:
+from a bundle. Relative paths resolve from the working directory.
+
+Use `--detail complete` when saving the inspections for comparison or clustering.
+Otherwise, an inventory over the [agent result budget](../reference/limits-and-recovery.md#agent-result-budget)
+can leave a summary in the redirected file. Neither command can use that file
+as a complete inventory.
 
 ```bash
-rea inspect-artifact old.zip --json > old.json
-rea inspect-artifact new.zip --json > new.json
+rea inspect-artifact old.zip --detail complete --json > old.json
+rea inspect-artifact new.zip --detail complete --json > new.json
 rea compare-artifacts '{"left":{"kind":"evidence-file","path":"old.json"},"right":{"kind":"evidence-file","path":"new.json"}}' --json
 ```
 

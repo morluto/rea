@@ -338,6 +338,97 @@ it("settles admitted attempts in manifest order after the shared deadline", asyn
   expect(manifest.truncation.join(" ")).toContain("Time budget");
 });
 
+it.each([
+  {
+    diagnostic: "gh: API rate limit exceeded for fixture (HTTP 403)",
+    rateLimited: true,
+  },
+  {
+    diagnostic: "gh: Too Many Requests (HTTP 429)",
+    rateLimited: true,
+  },
+  {
+    diagnostic: "gh: Resource not accessible by integration (HTTP 403)",
+    rateLimited: false,
+  },
+])(
+  "settles admitted timing attempts after $diagnostic",
+  async ({ diagnostic, rateLimited }) => {
+    const startedAt = Date.now();
+    const ids = [8, 9, 10, 11, 12, 13];
+    const fixture = await createFixture([
+      {
+        workflow_runs: ids.map((id) => ({
+          id,
+          run_attempt: 1,
+          status: "completed",
+          created_at: new Date(startedAt - id * 1_000).toISOString(),
+        })),
+      },
+      { workflow_runs: [] },
+    ]);
+    const result = await executeWorkflowFixture(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    const { collectJobTimingsBatch } = await import(${JSON.stringify(pathToFileURL(batchScript).href)});
+    const started = [];
+    await collectJobTimingsBatch({
+      repository: "example/rea",
+      outputDirectory: process.env.CI_JOB_TIMINGS_DIRECTORY,
+      collect: async ({ runId }) => {
+        started.push(Number(runId));
+        if (runId === "8") {
+          throw Object.assign(new Error("fixture gh error"), {
+            stderr: ${JSON.stringify(diagnostic + "\n")},
+          });
+        }
+        await new Promise(setImmediate);
+        return { rawPath: "jobs.json", reportPath: "report.json", report: { jobs: [] } };
+      },
+    });
+    process.stdout.write(JSON.stringify(started));
+  `,
+      ],
+      { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
+    );
+    const expected = rateLimited ? ids.slice(0, 4) : ids;
+    expect(JSON.parse(result.stdout)).toEqual(expected);
+    const manifest = await readBatchManifest(fixture.outputDirectory);
+    expect(manifest.coverage).toMatchObject({
+      selectedRuns: ids.length,
+      collectedRuns: expected.length - 1,
+    });
+    expect(manifest.runs).toMatchObject(
+      expected.map((id) => ({ id, status: id === 8 ? "error" : "collected" })),
+    );
+    expect(manifest.errors).toMatchObject([{ scope: "run", runId: 8 }]);
+    expect(manifest.truncation).toEqual(
+      rateLimited
+        ? ["GitHub API rate limit reached while collecting timings."]
+        : [],
+    );
+  },
+);
+
+it("publishes a partial timing manifest when run inventory is throttled", async () => {
+  const fixture = await createFixture([
+    { error: "gh: You have exceeded a secondary rate limit. (HTTP 403)" },
+    { workflow_runs: [] },
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage.workflowsQueried).toEqual([]);
+  expect(manifest.errors).toMatchObject([{ scope: "workflow:CI" }]);
+  expect(manifest.truncation).toEqual([
+    "GitHub API rate limit reached while collecting timings.",
+  ]);
+  const calls = (await readFile(fixture.calls, "utf8")).trim().split("\n");
+  expect(calls).toHaveLength(1);
+});
+
 function completedJobs(
   runId: number,
   attempt: number,
@@ -397,7 +488,7 @@ const key = workflow ? workflow[1] : attempt ? attempt[1] + "-" + attempt[2] : u
 const responses = JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSES, "utf8"));
 const response = responses[key];
 if (response === undefined) throw new Error("Missing fixture response for " + endpoint);
-if (response && response.error) { process.stderr.write("fixture API error"); process.exitCode = 1; }
+if (response && response.error) { process.stderr.write(typeof response.error === "string" ? response.error : "fixture API error"); process.exitCode = 1; }
 else process.stdout.write(JSON.stringify(response));
 `,
   );

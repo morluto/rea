@@ -20,6 +20,7 @@ import {
   type LimitRef,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
 export const AVB_MAGIC = "AVB0";
@@ -172,6 +173,7 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
   readonly limitations: readonly string[];
   readonly imageSize: number;
@@ -950,6 +952,61 @@ const walkDescriptors = (
   return { descriptors, children, limitations, failure };
 };
 
+const auxiliaryAccounting = (
+  bytes: Buffer,
+  auxiliaryOffset: number,
+  header: HeaderFields,
+): { readonly accounted: boolean; readonly limitations: string[] } => {
+  const extents = [
+    { offset: header.publicKeyOffset, size: header.publicKeySize },
+    {
+      offset: header.publicKeyMetadataOffset,
+      size: header.publicKeyMetadataSize,
+    },
+    { offset: header.descriptorsOffset, size: header.descriptorsSize },
+  ]
+    .filter((extent) => extent.size > 0)
+    .sort((left, right) => left.offset - right.offset);
+  const padding: { offset: number; size: number }[] = [];
+  let reach = 0;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  const accountGap = (end: number): void => {
+    if (end <= reach) return;
+    if (
+      !nonzero(bytes.subarray(auxiliaryOffset + reach, auxiliaryOffset + end))
+    )
+      padding.push({ offset: reach, size: end - reach });
+  };
+  for (const extent of extents) {
+    if (extent.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= extent.offset;
+    } else accountGap(extent.offset);
+    reach = Math.max(reach, extent.offset + extent.size);
+  }
+  accountGap(header.auxiliarySize);
+  const gap = unaccountedBytes(0, header.auxiliarySize, [
+    ...extents,
+    ...padding,
+  ]);
+  return {
+    accounted: gap.firstOffset === null && firstOverlap === null,
+    limitations: [
+      ...(gap.firstOffset === null
+        ? []
+        : [
+            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(auxiliaryOffset + gap.firstOffset)}, inside the vbmeta auxiliary block belong to no listed child and contain non-NUL data. They were not exposed as entries.`,
+          ]),
+      ...(firstOverlap === null
+        ? []
+        : [
+            `${String(overlaps)} declared vbmeta auxiliary range(s), the first at file offset ${String(auxiliaryOffset + firstOverlap)}, overlap bytes already claimed by another declared auxiliary range.`,
+          ]),
+    ],
+  };
+};
+
 export const parseAndroidVbmeta = (
   bytes: Buffer,
   fileSize: number,
@@ -984,10 +1041,12 @@ export const parseAndroidVbmeta = (
           );
     const algorithmName =
       ALGORITHM_NAMES[header.algorithmType] ?? ("UNKNOWN" as const);
+    const auxiliary = auxiliaryAccounting(bytes, auxiliaryOffset, header);
     const limitations = [
       ANDROID_VBMETA_LIMITATIONS.unverified,
       ANDROID_VBMETA_LIMITATIONS.untrusted,
       ...walked.limitations,
+      ...auxiliary.limitations,
     ];
     const layoutSupported = header.major === AVB_SUPPORTED_MAJOR;
     if (!layoutSupported)
@@ -1026,6 +1085,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      auxiliaryAccounted: auxiliary.accounted,
       children,
       limitations,
       metadata: {

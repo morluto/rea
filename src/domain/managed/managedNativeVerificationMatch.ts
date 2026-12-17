@@ -248,7 +248,6 @@ const moduleCompatibility = (
   )
     return "unknown";
   const { module_path: path, module_name: name } = symbol;
-  // A filename-free path cannot establish module identity through a display name.
   if (path !== null && moduleFilename(path, false, platform).length === 0)
     return "unknown";
   const observedName =
