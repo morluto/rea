@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reuse case-fold groups when finding collisions in artifact inventories.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -422,6 +420,8 @@
 - Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs. [#19456](https://github.com/morluto/rea/pull/19456). Thanks @Plastic-time.
 
 - Reuse canonical path order to validate duplicate ordinals in artifact inventories.
+
+- Skip case folding where an artifact path has no sibling spellings.
 
 - Speed up creation detection when captured imports return many IDs and prior reads are available. [#19876](https://github.com/morluto/rea/pull/19876). Thanks @ShuaixinHuang.
 

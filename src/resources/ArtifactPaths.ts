@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { posix } from "node:path";
 
 import { logicalPathNfc } from "../domain/artifactIdentity.js";
@@ -278,7 +279,6 @@ const englishUnicodeCaseCollisions = (
   paths: readonly string[],
 ): ReadonlyMap<string, readonly CaseCollision[]> => {
   const root = emptyCaseNode();
-  let hasCollisions = false;
   for (const path of paths) {
     if (path.length === 0 || path === ".") continue;
     let node = root;
@@ -286,12 +286,7 @@ const englishUnicodeCaseCollisions = (
       let child = node.bySpelling.get(part);
       if (child === undefined) {
         const folded = englishCaseFold(part);
-        const spellings = node.spellingsByFold.get(folded);
-        if (spellings === undefined) node.spellingsByFold.set(folded, [part]);
-        else {
-          spellings.push(part);
-          hasCollisions = true;
-        }
+        appendToMapList(node.spellingsByFold, folded, part);
         child = emptyCaseNode();
         node.bySpelling.set(part, child);
       }
@@ -300,7 +295,6 @@ const englishUnicodeCaseCollisions = (
     node.terminals.push(path);
   }
   const collisions = new Map<string, readonly CaseCollision[]>();
-  if (!hasCollisions) return collisions;
   const pending: {
     readonly node: CaseNode;
     readonly prefix: string | undefined;
@@ -311,30 +305,29 @@ const englishUnicodeCaseCollisions = (
     if (chain !== undefined)
       for (const path of node.terminals)
         collisions.set(path, collisionsAlong(chain));
-    for (const spellings of node.spellingsByFold.values()) {
-      if (spellings.length > 1) spellings.sort(compareUnicodeCodePoints);
-      const [first, second] = spellings;
-      for (const spelling of spellings) {
-        const child = node.bySpelling.get(spelling)!;
-        const childPrefix =
-          prefix === undefined ? spelling : `${prefix}/${spelling}`;
-        const other = first === spelling ? second : first;
-        pending.push({
-          node: child,
-          prefix: childPrefix,
-          chain:
-            other === undefined
-              ? chain
-              : {
-                  collision: {
-                    prefix: childPrefix,
-                    other: prefix === undefined ? other : `${prefix}/${other}`,
-                    additional: spellings.length - 2,
-                  },
-                  parent: chain,
+    for (const spellings of node.spellingsByFold.values())
+      spellings.sort(compareUnicodeCodePoints);
+    for (const [spelling, child] of node.bySpelling) {
+      const childPrefix =
+        prefix === undefined ? spelling : `${prefix}/${spelling}`;
+      const spellings =
+        node.spellingsByFold.get(englishCaseFold(spelling)) ?? [];
+      const other = spellings[0] === spelling ? spellings[1] : spellings[0];
+      pending.push({
+        node: child,
+        prefix: childPrefix,
+        chain:
+          other === undefined
+            ? chain
+            : {
+                collision: {
+                  prefix: childPrefix,
+                  other: prefix === undefined ? other : `${prefix}/${other}`,
+                  additional: spellings.length - 2,
                 },
-        });
-      }
+                parent: chain,
+              },
+      });
     }
   }
   return collisions;
