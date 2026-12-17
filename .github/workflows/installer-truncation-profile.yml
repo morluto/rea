@@ -1,0 +1,74 @@
+name: Installer truncation profile
+
+on:
+  push:
+    branches: [test/ci-installer-truncation-profile]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 84f548873248493eb5a3f10054a90f7a013ec951
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+        with:
+          save: false
+      - run: npm ci
+      - name: Compare complete byte-accurate Bash runs
+        shell: bash
+        run: |
+          /bin/bash --version | sed -n '1p'
+          test "$(git rev-parse HEAD)" = "84f548873248493eb5a3f10054a90f7a013ec951"
+          python3 - <<'PY'
+          import json
+          import os
+          import resource
+          import subprocess
+          import time
+          from pathlib import Path
+
+          test = Path("tests/boundary/filesystem/installScript.test.ts")
+          original = test.read_text()
+          old_bound = "index += 16)"
+          old_slice = "offsets.slice(index, index + 16)"
+          assert original.count(old_bound) == original.count(old_slice) == 1
+          exact_name = "runs nothing and prints nothing until the closing brace arrives"
+          case_count = Path("install.sh").stat().st_size + 1
+          print(json.dumps({"offset_count": case_count, "runner_cpus": len(os.sched_getaffinity(0))}), flush=True)
+          try:
+              for bound in (16, 4):
+                  test.write_text(original.replace(old_bound, f"index += {bound})").replace(old_slice, f"offsets.slice(index, index + {bound})"))
+                  results = Path(os.environ["RUNNER_TEMP"]) / f"results-{bound}.json"
+                  command = [
+                      "node", "node_modules/vitest/vitest.mjs", "run", str(test), "-t", exact_name,
+                      "--reporter=json", f"--outputFile={results}",
+                  ]
+                  before = resource.getrusage(resource.RUSAGE_CHILDREN)
+                  start = time.monotonic()
+                  subprocess.run(command, check=True, timeout=540)
+                  wall = time.monotonic() - start
+                  after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                  data = json.loads(results.read_bytes())
+                  tracked = [case for row in data["testResults"] for case in row["assertionResults"] if case["title"] == exact_name]
+                  assert len(tracked) == 1 and tracked[0]["status"] == "passed"
+                  assert data["numPassedTests"] == 1 and data["numFailedTests"] == 0
+                  print(json.dumps({
+                      "batch": bound,
+                      "offset_count": case_count,
+                      "wall_seconds": round(wall, 3),
+                      "cpu_seconds": round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 3),
+                      "test_seconds": round(tracked[0]["duration"] / 1000, 3),
+                  }), flush=True)
+          finally:
+              test.write_text(original)
+          PY
