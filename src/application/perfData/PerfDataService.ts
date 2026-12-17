@@ -121,11 +121,9 @@ const readRecording = async (
 
 export interface PerfDataInspection {
   readonly evidence: Evidence;
-  /** The verified file snapshot, retained when cancellation follows the read. */
   readonly observation: PerfData["artifact"];
 }
 
-/** Shared CLI/MCP import: one verified file read, no network, no replay, no execution. */
 export const inspectPerfDataEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,

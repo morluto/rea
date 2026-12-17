@@ -87,7 +87,6 @@ describe("parsePerfData event attributes", () => {
       [0, 0],
       [1, 1],
     ]);
-    // A frequency is not a period: the flag is what makes the unit explicit.
     expect(archive.events.map((event) => event.sample_period)).toEqual([
       4000, 99,
     ]);
@@ -128,8 +127,6 @@ describe("parsePerfData rejection diagnostics", () => {
       expect.objectContaining({ code: "not-a-perf-data-file" }),
     ]);
     expect(archive.source_coverage.status).toBe("partial");
-    // The spec requires a null header for a non-perf file: nothing about the
-    // byte order, extents or feature bitmap was observed, so none is published.
     expect(archive.file_header).toEqual({
       magic: null,
       byte_order: null,
@@ -140,8 +137,6 @@ describe("parsePerfData rejection diagnostics", () => {
   });
 
   it("reports a file cut short inside the magic as truncated, not as another format", () => {
-    // Every byte present matches the magic, so the file is a damaged recording
-    // rather than unrelated input.
     const archive = parsed(Buffer.from("PERFI", "latin1"));
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "truncated-header" }),
@@ -166,9 +161,6 @@ describe("parsePerfData rejection diagnostics", () => {
   });
 
   it("names a missing size field as truncation, not an unsafe value", () => {
-    // Valid magic, but the file stops inside the size field, so no size was
-    // ever written. Reporting an over-long size here would name a value the
-    // file does not contain.
     const archive = parsed(buildPerfRecording().subarray(0, 0x0c));
     const messages = archive.diagnostics.map(({ message }) => message);
     expect(archive.diagnostics).toEqual([
@@ -283,8 +275,6 @@ describe("parsePerfData rejection diagnostics", () => {
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({
         code: "event-limit-reached",
-        // AGENTS.md: the control that stopped work carries its bound and the
-        // recovery, so a caller can tell that raising max_events finishes this.
         limit: {
           control_kind: "parameter",
           parameter: "max_events",
@@ -298,15 +288,12 @@ describe("parsePerfData rejection diagnostics", () => {
       }),
     ]);
     expect(archive.source_coverage.status).toBe("partial");
-    // The third entry's ids were never read, so the retained count is a prefix
-    // and the summary must not claim the recording's identifiers are present.
     expect(archive.summary.identifiers).toBe(2);
     expect(archive.summary.identifiers_present).toBe(false);
   });
 
   it("rejects an attribute section past the end of the file", () => {
     const bytes = buildPerfRecording();
-    // `attrs.offset` is at 0x18; move it past the file without moving the data.
     bytes.writeBigUInt64LE(BigInt(bytes.length + 4096), 0x18);
     const archive = parsed(bytes);
     expect(archive.events).toEqual([]);
@@ -368,9 +355,6 @@ describe("parsePerfData rejection diagnostics", () => {
   });
 
   it("rejects ids that point into a section the header already owns", () => {
-    // The ids extent here lands on the attribute section, so decoding it would
-    // publish attribute bytes as identifiers. An entry may share one ids extent
-    // with another entry, but not a range another section owns.
     const bytes = buildPerfRecording();
     bytes.writeBigUInt64LE(
       BigInt(PERF_HEADER_BYTES),
@@ -386,8 +370,6 @@ describe("parsePerfData rejection diagnostics", () => {
 
   it("marks the inventory incomplete when an ids section cannot be located", () => {
     const bytes = buildPerfRecording();
-    // An offset above the safe-integer range is unreadable, not absent: the
-    // group still owns identifiers this pass never saw.
     bytes.writeBigUInt64LE(
       0xffffffffffffffffn,
       PERF_HEADER_BYTES + PERF_ATTR_BYTES,
@@ -414,8 +396,6 @@ describe("parsePerfData rejection diagnostics", () => {
 describe("parsePerfData section accounting", () => {
   it("reports a header overlap as the header's fault, not the data extent's", () => {
     const bytes = buildPerfRecording();
-    // Point the attribute extent at bytes inside the file header while the data
-    // extent stays disjoint: only the header rule is broken.
     bytes.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES - 8), 0x18);
     const archive = parsed(bytes);
     expect(archive.diagnostics).toEqual([
@@ -443,8 +423,6 @@ describe("parsePerfData section accounting", () => {
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "empty-attribute-section" }),
     ]);
-    // Nothing was left unexamined, so the informational diagnostic must not
-    // present a fully read empty inventory as partial.
     expect(archive.summary.identifiers_present).toBe(true);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
   });
@@ -452,9 +430,6 @@ describe("parsePerfData section accounting", () => {
   it("reports a malformed stride even when the attribute section is empty", () => {
     const bytes = buildPerfRecording({ entries: [], attrBytes: 8 });
     const archive = parsed(bytes);
-    // An empty section alone leaves scope complete, so a stride that cannot
-    // hold an entry has to be reported on its own or the malformed header
-    // reads as a legitimate empty recording.
     expect(archive.diagnostics.map(({ code }) => code)).toEqual(
       expect.arrayContaining([
         "unsupported-attribute-size",
@@ -467,8 +442,6 @@ describe("parsePerfData section accounting", () => {
   it("marks the id inventory incomplete when a rejected stride blocks the walk", () => {
     const bytes = buildPerfRecording({ attrBytes: 8 });
     const archive = parsed(bytes);
-    // The section holds entries the walk never reached, so a `true` flag here
-    // would publish an unread inventory as a complete empty one.
     expect(archive.events).toEqual([]);
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "unsupported-attribute-size" }),
@@ -479,9 +452,6 @@ describe("parsePerfData section accounting", () => {
 
   it("reports a finite unusable stride before a rejected attribute extent", () => {
     const bytes = buildPerfRecording({ attrBytes: 8 });
-    // Point the attribute extent at a range inside the file header, which is
-    // rejected before the walk: the stride is still a header fact the report
-    // has to state.
     bytes.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES - 8), 0x18);
     const archive = parsed(bytes);
     expect(archive.events).toEqual([]);
@@ -510,9 +480,6 @@ describe("parsePerfData section accounting", () => {
 
   it("keeps readable attributes when an empty event-types offset is unrepresentable", () => {
     const bytes = buildPerfRecording();
-    // A serialized zero size owns no bytes, so an unrepresentable offset cannot
-    // create an overlap; dropping the whole attribute walk would state less
-    // than the file does.
     bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x38);
     bytes.writeBigUInt64LE(0n, 0x40);
     const archive = parsed(bytes);
@@ -525,8 +492,6 @@ describe("parsePerfData section accounting", () => {
 
   it("reports an unrepresentable stride even when the attribute extent is rejected", () => {
     const bytes = buildPerfRecording();
-    // The stride is a header fact of its own; a rejected attribute extent must
-    // not hide that the recorded value cannot be represented.
     bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x10);
     bytes.writeBigUInt64LE(5_000_000n, 0x18);
     bytes.writeBigUInt64LE(100n, 0x20);
@@ -542,8 +507,6 @@ describe("parsePerfData section accounting", () => {
 
   it("treats a zero-length data extent as empty rather than overlapping", () => {
     const bytes = buildPerfRecording();
-    // A zero-size data section that starts inside the attribute extent owns no
-    // bytes, so it cannot conflict with the attributes that do.
     bytes.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES), 0x28);
     bytes.writeBigUInt64LE(0n, 0x30);
     const archive = parsed(bytes);
@@ -576,7 +539,6 @@ describe("parsePerfData section accounting", () => {
       expect(archive.source_coverage.status).toBe("partial");
       expect(perfDataSchema.safeParse(archive).success).toBe(true);
 
-      // A feature table starts at the end of data, even when data is empty.
       bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
       const contested = parsed(bytes);
       expect(contested.events).toEqual([]);
@@ -698,7 +660,6 @@ describe("parsePerfData section accounting", () => {
     "keeps the event when an oversized %s range only overlaps its IDs",
     (_, headerField) => {
       const recording = buildPerfRecording();
-      // The feature descriptor follows data, after the original recording.
       const field = headerField ?? recording.length;
       const bytes =
         headerField === null
@@ -778,9 +739,6 @@ describe("parsePerfData section accounting", () => {
 
 describe("parsePerfData attribute widths", () => {
   it("reads the id descriptor at the end of the entry stride", () => {
-    // Keep the normal stride and shrink only the declared `perf_event_attr.size`.
-    // Shrinking `attrBytes` shrinks the stride with it, so the descriptor sits at
-    // the same offset either way and the case cannot tell the two apart.
     const bytes = buildPerfRecording();
     bytes.writeUInt32LE(64, PERF_HEADER_BYTES + 0x04);
     const archive = parsed(bytes);
@@ -803,27 +761,18 @@ describe("parsePerfData attribute widths", () => {
   });
 
   it("reads the freq bit where a big-endian writer puts it, not where the little-endian layout does", () => {
-    // `freq` is a C bitfield. A big-endian host writes it at numeric bit 53
-    // (0x0020000000000000) and `perf` reorders it with swap_bitfield on read;
-    // masking the raw word with 0x400 finds nothing there. The fixture writes
-    // the flag bytes verbatim, because its `freq` option encodes the
-    // little-endian bit position the parser used to assume.
     const bytes = buildPerfRecording({ little: false });
     bytes.writeBigUInt64BE(0x0020000000000000n, PERF_HEADER_BYTES + 0x28);
     expect(parsed(bytes).events[0]?.sample_freq).toBe(true);
   });
 
   it("does not mistake the little-endian freq bit for one on a big-endian recording", () => {
-    // The mirror image of the case above: a word that sets bit 10 in the
-    // big-endian sense leaves the field clear.
     const bytes = buildPerfRecording({ little: false });
     bytes.writeBigUInt64BE(0x0000_0000_0000_0400n, PERF_HEADER_BYTES + 0x28);
     expect(parsed(bytes).events[0]?.sample_freq).toBe(false);
   });
 
   it("binds an event id to its recording, not only to the attribute offsets", () => {
-    // Two recordings can hold the same ordinary attribute layout at the same
-    // offsets while being different files, so offsets alone alias their facts.
     const one = buildPerfRecording();
     const other = buildPerfRecording();
     const first = parsePerfData(
@@ -872,16 +821,12 @@ describe("parsePerfData attribute widths", () => {
         }),
         { maxEvents },
       );
-      // Both runs must actually reach the limit, or the ids below would be two
-      // `undefined`s and compare equal no matter what the id contains.
       expect(archive.diagnostics.map((entry) => entry.code)).toEqual([
         "event-limit-reached",
       ]);
       return archive.diagnostics[0]?.diagnostic_id;
     };
     expect(idAt(1)).toBeTruthy();
-    // Both runs report the same code at index 0, so the allowance is what
-    // keeps the two query-specific facts from sharing an id.
     expect(idAt(1)).not.toBe(idAt(2));
   });
 
@@ -889,7 +834,6 @@ describe("parsePerfData attribute widths", () => {
     const bytes = buildPerfRecording({
       entries: [perfEntry({ ids: [1] })],
     });
-    // The one id array follows the single attribute entry.
     bytes.writeBigUInt64LE(
       BigInt("18446744073709551615"),
       PERF_HEADER_BYTES + PERF_STRIDE,
@@ -918,8 +862,6 @@ describe("parsePerfData identifier completeness", () => {
     const bytes = buildPerfRecording({
       entries: [perfEntry(), perfEntry({ ids: [7, 8] })],
     });
-    // Shrink the attribute section so the second entry cannot fit: its ids are
-    // never examined, and the retained list is only a prefix.
     const firstStride = PERF_STRIDE;
     bytes.writeBigUInt64LE(BigInt(firstStride + 8), 0x20);
     const archive = parsed(bytes);
@@ -935,8 +877,6 @@ describe("parsePerfData identifier completeness", () => {
 
   it("does not report a rejected attribute section as a complete inventory", () => {
     const bytes = buildPerfRecording();
-    // Point the attribute section past the end of the file: no entry is
-    // examined, so the identifier inventory cannot be called complete.
     bytes.writeBigUInt64LE(0xffffn, 0x18);
     const archive = parsed(bytes);
     expect(archive.events).toEqual([]);

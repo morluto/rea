@@ -1,23 +1,9 @@
-/**
- * Builds `perf.data` files for tests from the documented on-disk layout rather
- * than from the parser's own helpers: a fixture that reused the reader would
- * keep passing if that reader were wrong.
- */
 export const PERF_ATTR_BYTES = 128;
-/** `attr_size` is `sizeof(perf_event_attr) + sizeof(perf_file_section)`. */
 export const PERF_STRIDE = PERF_ATTR_BYTES + 16;
 export const PERF_HEADER_BYTES = 0x68;
 export const PERF_HEADER_BYTES_WITHOUT_FEATURES = 0x48;
 export const PERF_ATTR_FLAG_FREQ = 0x400;
 
-/**
- * `perf_event_attr` stores `freq` in a C bitfield, which a big-endian host
- * writes from the high end of the 64-bit word: the flag that sits at bit 10
- * in the little-endian layout lands at bit 53 on disk there. `perf` undoes
- * this with `swap_bitfield` on read, so a fixture that wrote the same numeric
- * word in both byte orders would encode the little-endian assumption rather
- * than the file a big-endian recorder produces.
- */
 const bigEndianFlags = (flags: bigint): bigint => {
   let swapped = 0n;
   for (let bit = 0n; bit < 64n; bit += 1n)
@@ -56,7 +42,6 @@ const u32 = (value: number, little: boolean): Buffer => {
   return bytes;
 };
 
-/** Builds one attribute entry and points its ids section at `idsAt`. */
 const entry = (
   fields: PerfEntry,
   little: boolean,
@@ -87,7 +72,6 @@ export const perfEntry = (overrides: Partial<PerfEntry> = {}): PerfEntry => ({
   ...overrides,
 });
 
-/** Assembles a file whose id arrays follow the attribute section. */
 export const buildPerfRecording = (
   options: PerfRecordingOptions = {},
 ): Buffer => {
@@ -111,7 +95,6 @@ export const buildPerfRecording = (
   const attrSection = Buffer.concat(attributes);
   const idSection = Buffer.concat(idBlocks);
   const dataOffset = idsStart + idSection.length;
-  // The magic encodes the writer's byte order and reads PERFILE2 in it.
   const magic = little ? "PERFILE2" : "2ELIFREP";
   const header = Buffer.concat([
     Buffer.from(magic, "latin1"),

@@ -4,7 +4,6 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { evidenceEffects, toolContractMetadata } from "./toolEffects.js";
 import type { ToolContract } from "./toolContractTypes.js";
 
-/** Named, provider-free contract for one local Linux perf recording. */
 export const PERF_DATA_TOOL_CONTRACTS = [
   {
     name: "inspect_perf_data",

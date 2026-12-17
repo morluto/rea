@@ -14,32 +14,16 @@ import {
   type PerfEvent,
 } from "./perfData.js";
 
-/** The native format BinaryReader names in any failure it raises. */
 const PERF_DATA_READER_FORMAT = "perf-data";
 
-/**
- * `struct perf_file_header` (tools/perf/util/header.h):
- *   u64 magic, u64 size, u64 attr_size,
- *   perf_file_section attrs, data, event_types,
- *   unsigned long adds_features[HEADER_FEAT_BITS / BITS_PER_LONG].
- * Little- and big-endian recordings share the field order and differ only in
- * byte order, so one reader with an explicit endianness covers both.
- */
-/** Offset of `size`; the header extent is the writer's own `sizeof(header)`. */
 const HEADER_SIZE_FIELD = 0x08;
-/** `sizeof(perf_file_header)` up to (not including) `adds_features`. */
 const HEADER_BYTES_WITHOUT_FEATURES = 0x48;
-/** `sizeof(perf_file_header)` with a 256-bit feature bitmap. */
 const HEADER_BYTES_WITH_FEATURES = 0x68;
 const ATTR_SIZE_FIELD = 0x10;
 const ATTRS_SECTION_FIELD = 0x18;
 const DATA_SECTION_FIELD = 0x28;
 const EVENT_TYPES_SECTION_FIELD = 0x38;
 
-/**
- * `struct perf_event_attr` common prefix. Fields past the common prefix depend
- * on the selected `type`, so only the part every event shares is read.
- */
 const ATTR_TYPE_OFFSET = 0x00;
 const ATTR_SIZE_OFFSET = 0x04;
 const ATTR_CONFIG_OFFSET = 0x08;
@@ -47,23 +31,13 @@ const ATTR_SAMPLE_PERIOD_OFFSET = 0x10;
 const ATTR_SAMPLE_TYPE_OFFSET = 0x18;
 const ATTR_READ_FORMAT_OFFSET = 0x20;
 const ATTR_FLAGS_OFFSET = 0x28;
-/**
- * `PERF_ATTR_SIZE_VER0` is 64 bytes; `perf_event_attr.size` below that cannot
- * describe an event, and no later version shortened it.
- */
 const ATTR_SIZE_MIN = 64;
-/** Bit 10 of the little-endian flag word is `freq`: sample_period is a frequency. */
 const ATTR_FLAG_FREQ = 0x400n;
-/**
- * `attr_size` is `sizeof(struct perf_event_attr) + sizeof(perf_file_section)`:
- * each entry ends with the offset/size of that event's id array.
- */
 const PERF_FILE_SECTION_BYTES = 16;
 
 type Diagnostic = Omit<PerfData["diagnostics"][number], "diagnostic_id">;
 
 interface DecodeState {
-  /** Binds every derived fact id to the recording it was read from. */
   readonly recording: string;
   readonly events: PerfEvent[];
   readonly diagnostics: Diagnostic[];
@@ -71,19 +45,14 @@ interface DecodeState {
   readonly maxIdentifiers: number;
   identifierLimitReported: boolean;
   eventLimitReported: boolean;
-  /** Some input was left unexamined; an informational diagnostic is not that. */
   incomplete: boolean;
-  /** Identifiers read so far; an unusable section leaves a group's count unknown. */
   identifiers: number;
-  /** False once any entry's ids section could not be read as declared. */
   identifiersPresent: boolean;
 }
 
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-// A section can own in-file bytes even when its size is too large to report.
-// Keep exact half-open ranges for ownership, including the end of a u64 extent.
 interface Extent {
   readonly start: bigint;
   readonly end: bigint;
@@ -106,8 +75,6 @@ const diagnose = (
   limit?: Diagnostic["limit"],
 ): void => {
   if (code !== "empty-attribute-section") state.incomplete = true;
-  // Each admitted event produces at most one ID diagnostic. The header, its
-  // 256 feature bits and a single stop reason bound the remaining diagnostics.
   state.diagnostics.push({
     ordinal,
     code,
@@ -119,13 +86,6 @@ const diagnose = (
 const safeInteger = (value: bigint): number | null =>
   value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
 
-/**
- * `perf_event_attr` stores `freq` and its siblings in a C bitfield. A
- * big-endian host allocates those bits from the high end of the 64-bit word
- * and `perf` reorders them with `swap_bitfield` on read, so bit 10 is `freq`
- * only in the little-endian word the on-disk layout is defined around. The raw
- * big-endian word has to be mirrored before the same mask applies.
- */
 const flagBitSet = (flags: bigint, little: boolean): boolean => {
   const word = little ? flags : swapBitfield(flags);
   return (word & ATTR_FLAG_FREQ) !== 0n;
@@ -138,7 +98,6 @@ const swapBitfield = (word: bigint): bigint => {
   return swapped;
 };
 
-/** A zero extent the parser reports when it never trusted a section header. */
 const INERT_SECTION: Section = { offset: 0, size: 0, within_file: false };
 
 type Section = PerfData["data_section"];
@@ -147,7 +106,6 @@ type ExactSection = Section & { offset: number; size: number };
 const exact = (section: Section): section is ExactSection =>
   section.offset !== null && section.size !== null;
 
-// The complete descriptor lies in an admitted header, entry or feature table.
 const sectionAt = (
   read: BinaryReader,
   field: number,
@@ -169,7 +127,6 @@ const sectionAt = (
   };
 };
 
-/** Reserve the descriptor table and its payload extents without reading payloads. */
 const featureSections = (
   read: BinaryReader,
   data: Extent,
@@ -182,7 +139,6 @@ const featureSections = (
   ))
     for (let bits = byte; bits !== 0; bits &= bits - 1) count++;
   if (count === 0) return [];
-  // A nonempty descriptor table still needs the end of the data section.
   const table = {
     start: data.end,
     end: data.end + BigInt(count * PERF_FILE_SECTION_BYTES),
@@ -215,17 +171,11 @@ const featureSections = (
   return owners;
 };
 
-/**
- * Walks the attribute section. Each entry is `attr_size` bytes: a
- * `perf_event_attr` followed by the `perf_file_section` locating its ids.
- */
 const readEvents = (
   read: BinaryReader,
   state: DecodeState,
   section: InFileSection,
   stride: number,
-  // Ranges the header already owns. An ids extent inside one of them would
-  // decode those bytes as identifiers, so it is rejected instead.
   ownedSections: readonly Extent[],
 ): void => {
   const end = section.offset + section.size;
@@ -250,10 +200,6 @@ const readEvents = (
           },
         );
       state.eventLimitReported = true;
-      // The unread entries can carry identifiers this pass never saw, so the
-      // retained list is a prefix, not the recording's identifier inventory.
-      // Leaving `identifiersPresent` set would publish "identifiers are here"
-      // alongside a count that only covers the retained prefix.
       state.identifiersPresent = false;
       return;
     }
@@ -264,8 +210,6 @@ const readEvents = (
         "truncated-event-attribute",
         `The attribute section contains ${end - cursor} of ${stride} bytes for the entry at ${cursor}. The incomplete entry was not read.`,
       );
-      // The walk stopped early: later entries can carry identifiers this pass
-      // never saw, so the retained list is a prefix rather than the inventory.
       state.identifiersPresent = false;
       return;
     }
@@ -280,8 +224,6 @@ const readEvents = (
         "unsupported-attribute-size",
         `The entry at ${cursor} declares a ${declared}-byte attribute, which cannot fit the ${stride}-byte stride.`,
       );
-      // Same early stop as a truncated entry: the entries behind this one were
-      // never examined, so the identifier inventory stays incomplete.
       state.identifiersPresent = false;
       return;
     }
@@ -302,14 +244,9 @@ const readEvents = (
       );
       if (ids.size !== 0) state.identifiersPresent = false;
     } else {
-      // The writer places the id arrays outside the attribute entries, so an
-      // offset inside the entry is not required; containment in the file is.
       const overlaps = overlapsOwned(idsExtent, ownedSections);
       const invalidExtent = ids.size % 8 !== 0 || !ids.within_file;
       if (overlaps) {
-        // Entries may share one ids extent, which stays legitimate, but bytes
-        // the header already assigned to the header, attributes, data or event
-        // types are not an identifier array.
         diagnose(
           state,
           ordinal,
@@ -324,8 +261,6 @@ const readEvents = (
           `The entry at ${cursor} declares ids at ${ids.offset} for ${ids.size} bytes, which is not a whole number of in-file identifiers.`,
         );
       } else {
-        // Entries can all point at one large extent, so the retained identifier
-        // count is bounded independently of the file and event allowances.
         for (let at = ids.offset; at < ids.offset + ids.size; at += 8) {
           if (state.identifiers >= state.maxIdentifiers) {
             idsTruncated = true;
@@ -352,8 +287,6 @@ const readEvents = (
             break;
           }
           const id = safeInteger(read.word(at, 64));
-          // An identifier above a safe integer is still an identifier; stopping
-          // here silently would publish a shorter extent as the whole one.
           if (id === null) {
             diagnose(
               state,
@@ -369,9 +302,6 @@ const readEvents = (
           state.identifiers++;
         }
       }
-      // An extent that was rejected rather than decoded leaves this group's
-      // identifiers unknown, the same as one that is not a whole number of
-      // identifiers, so the summary cannot report a complete inventory.
       if (ids.size > 0 && (invalidExtent || overlaps))
         state.identifiersPresent = false;
     }
@@ -415,11 +345,6 @@ const LIMITATIONS = [
   "Callchains, sampled instruction addresses, module build identities and symbol names are absent; resolved functions require a later step.",
 ];
 
-/**
- * A recording whose magic was not found: the byte order, header extent and
- * stride were never observed, so each stays unknown instead of naming the
- * layout the caller happened to expect.
- */
 const noHeaderRecording = (
   artifact: PerfDataArtifact,
   diagnostics: Diagnostic[],
@@ -428,8 +353,6 @@ const noHeaderRecording = (
   format: "perf-data",
   artifact,
   file_header: {
-    // A file that failed the magic check stated no layout, so reporting the
-    // expected magic here would pair a rejection with a value never observed.
     magic: null,
     byte_order: null,
     header_bytes: null,
@@ -450,11 +373,6 @@ const noHeaderRecording = (
   limitations: LIMITATIONS,
 });
 
-/**
- * A recording whose header was read but whose sections were not walked: the
- * magic and byte order are kept, and the extents are stated as 0 because this
- * inventory published no attribute or data section from them.
- */
 const emptyRecording = (
   artifact: PerfDataArtifact,
   diagnostics: Diagnostic[],
@@ -470,12 +388,6 @@ const emptyRecording = (
   },
 });
 
-/**
- * Every fact id is bound to the recording it was read from. Two different
- * recordings can hold identical attribute sections — the same ordinary
- * event layout at the same offsets — so hashing offsets alone would give
- * their events the same id and alias unrelated facts across artifacts.
- */
 const withIds = (
   diagnostics: readonly Diagnostic[],
   recording: string,
@@ -513,9 +425,6 @@ export const parsePerfData = (
   };
   const little = perfDataByteOrder(bytes);
   if (little === null) {
-    // A file cut short inside the magic is a damaged recording, not unrelated
-    // input: reporting it as a wrong format sends callers looking at the wrong
-    // thing, so the truncation wins when the bytes present all match.
     const truncatedMagic = hasTruncatedPerfDataMagic(bytes);
     diagnose(
       state,
@@ -556,12 +465,7 @@ export const parsePerfData = (
     return ok(emptyRecording(artifact, state.diagnostics, order));
   }
   const rawStride = safeInteger(read.word(ATTR_SIZE_FIELD, 64));
-  // A present-but-unrepresentable field stays unknown instead of becoming the
-  // zero-byte stride a different diagnostic would report.
   const stride = rawStride ?? 0;
-  // The stride is a header fact independent of the section extents below, so
-  // report it before any extent branch can return early; otherwise a rejected
-  // attribute extent hides that the recorded stride itself is unreadable.
   if (rawStride === null)
     diagnose(
       state,
@@ -569,10 +473,6 @@ export const parsePerfData = (
       "unsafe-attribute-size",
       `The attribute entry stride exceeds Number.MAX_SAFE_INTEGER, so the recorded value cannot be represented and the events were not read.`,
     );
-  // A representable stride that cannot hold an attribute and its ids section is
-  // a header fact too, so it is reported before any extent branch can return
-  // early; otherwise a rejected attribute extent hides that the stride itself
-  // is unusable.
   const strideFitsEntry =
     rawStride !== null && stride >= ATTR_SIZE_MIN + PERF_FILE_SECTION_BYTES;
   if (rawStride !== null && !strideFitsEntry)
@@ -609,8 +509,6 @@ export const parsePerfData = (
     { kind: "data", ranges: [data] },
     { kind: "feature", ranges: features ?? [] },
   ].find(({ ranges }) => overlapsOwned(attributes, ranges));
-  // Do not publish events whose bytes are assigned to another section or whose
-  // feature ownership is undecidable. An empty extent owns no bytes.
   if (!exact(attributeSection)) {
     if (attributeSection.size !== 0) state.identifiersPresent = false;
   } else if (attributeSection.size === 0 && attributeSection.within_file) {

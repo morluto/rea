@@ -30,7 +30,6 @@ export const registerPerfDataCommand = (
     inspectWithService(createPerfDataService, PERF_DATA_PROVIDER.id, "path"),
   );
 
-/** One-shot recording inspection that owns the file it opens. */
 const createPerfDataService = () =>
   createArtifactInspectionService(
     PERF_DATA_PROVIDER,

@@ -814,8 +814,6 @@ it("recognizes perf.data in either byte order at the discovery boundary", () => 
     Buffer.from("PERFILE2", "latin1"),
     Buffer.alloc(64),
   ]);
-  // The reversed spell is the same eight bytes read on a byte-swapped host, so
-  // discovery must accept it instead of treating big-endian recordings as unknown.
   const swapped = Buffer.from(native.subarray(0, 8)).reverse();
   const bytes = Buffer.concat([swapped, native.subarray(8)]);
   for (const prefix of [native, bytes])
