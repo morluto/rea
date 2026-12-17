@@ -44,16 +44,20 @@ export interface ArHeader {
   readonly mode: number | null;
 }
 
-export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
-  "/",
-  "/SYM64/",
+export const AR_BSD_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF",
   "__.SYMDEF SORTED",
   "__.SYMDEF_64",
   "__.SYMDEF_64 SORTED",
 ]);
 
-const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
+  "/",
+  "/SYM64/",
+  ...AR_BSD_SYMBOL_NAMES,
+]);
+
+export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
 
 export const readArHeader = (
   bytes: Uint8Array,
