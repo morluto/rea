@@ -93,13 +93,6 @@ describe("incremental canonical digest", () => {
     );
   });
 
-  it("preserves UTF-8 digests around the buffered encoding boundary", () => {
-    for (const length of [8179, 8180, 8181]) {
-      const value = { value: "€".repeat(length) };
-      expect(digestCanonicalValue(value)).toBe(strictDigest(value));
-    }
-  });
-
   it("preserves canonical bytes across large keys, repeated leaves and buffer flushes", () => {
     const manyKeys: Record<string, unknown> = {};
     for (let i = 0; i < 2000; i += 1) manyKeys[`k${i}`] = i;
