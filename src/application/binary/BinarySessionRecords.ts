@@ -558,6 +558,10 @@ export abstract class BinarySessionRecords {
     return this.#records.listUnknownsPage(query);
   }
 
+  listUnresolvedUnknownIds(prefix: string): string[] {
+    return this.#records.listUnresolvedUnknownIds(prefix);
+  }
+
   verifyUnknownResolution(unknownId: string): Result<
     {
       readonly valid: boolean;

@@ -171,6 +171,8 @@
 
 - Browse small retained Evidence link closures without scanning every retained record.
 
+- Serve direct Evidence link pages with a single scan of the retained records.
+
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
 
 - Compare scalar fields directly when borrowing immutable Evidence to reduce temporary work on large parsed results.
@@ -294,7 +296,7 @@
 
 - Keep counters independent when replaying captured creates whose field names contain slashes or collection paths. [#20032](https://github.com/morluto/rea/pull/20032). Thanks @ShuaixinHuang01.
 
-- Speed up MCP prompt completion for Evidence and process capture IDs in large investigations.
+- Speed up MCP prompt completion for Evidence, process capture, and unresolved Unknown IDs in large investigations.
 
 - Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
 
@@ -351,6 +353,7 @@
 
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
+- Run both nightly reverse tools mutation sweeps on Linux ARM64.
 - Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
 - Run the reverse tools coverage and mutation preflight job on Linux ARM64.
 
